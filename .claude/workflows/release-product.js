@@ -183,12 +183,13 @@ const GATES_SCHEMA = {
   type: 'object',
   properties: {
     checkCi: { enum: ['pass', 'fail'] },
+    releaseAudit: { enum: ['pass', 'fail'] },
     failures: { type: 'array', items: { type: 'string' } },
     frozenInstall: { enum: ['pass', 'fail'] },
     releaseFamilyDryRun: { enum: ['pass', 'fail', 'skipped'] },
     dryRunNotes: { type: 'string' }
   },
-  required: ['checkCi', 'failures', 'frozenInstall', 'releaseFamilyDryRun']
+  required: ['checkCi', 'releaseAudit', 'failures', 'frozenInstall', 'releaseFamilyDryRun']
 }
 
 phase('Facts')
@@ -238,7 +239,9 @@ const starDemoCmd = facts.repoStats
   ? `bun scripts/render-star-demo.ts --stars ${facts.repoStats.stars} --forks ${facts.repoStats.forks} --watching ${facts.repoStats.watching}`
   : 'bun scripts/render-star-demo.ts --stars <n> --forks <n> --watching <n>'
 
-const WORKSTREAMS = [
+// Stage 1: finalize versions, changelogs, and docs BEFORE drafting release-note/demo/banner
+// so announcement writers read every verified [version] changelog entry instead of working from memory.
+const PREP_WORKSTREAMS = [
   {
     key: 'versions',
     section: '2. Versions and lockfile',
@@ -247,7 +250,7 @@ const WORKSTREAMS = [
   {
     key: 'changelog-product',
     section: '1. Changelogs',
-    task: `Write the ${version} entries in CHANGELOG.md and in the CHANGELOG.md of every apps/* and packages/* folder that changed since the base commit. Follow the Changelogs paragraph in RELEASE_POLICY.md for which change goes where. Put open gaps the maintainer chose to ship only in the hocuspocus Security section.`
+    task: `Write the ${version} entries in CHANGELOG.md and in the CHANGELOG.md of every apps/* and packages/* folder that changed since the base commit, strictly scoped to milestone v${version}. Follow the Changelogs paragraph in RELEASE_POLICY.md for which change goes where. Check git merge-base --is-ancestor against the previous tag before crediting a gain to ${version}. Put open gaps the maintainer chose to ship only in the hocuspocus Security section.`
   },
   ...(publishExtensions
     ? [
@@ -262,56 +265,70 @@ const WORKSTREAMS = [
     key: 'docs-sync',
     section: '3. Docs sync',
     task: `Update every page this release makes wrong. Refresh .github/assets/star-demo-light.webp and .github/assets/star-demo-dark.webp with \`${starDemoCmd}\` if local Playwright and img2webp are available; otherwise note that the main loop must run it. Do not touch CHANGELOG files or docs/DEMO.md; other agents own them.`
-  },
+  }
+]
+
+const runWorkstreams = (streams) =>
+  pipeline(
+    streams,
+    (w) =>
+      agent(
+        `${RULES}\nSection: "${w.section}".${context}\n\nYour workstream: ${w.key}.\n${w.task}\nReturn the files you changed and every factual claim with its evidence.`,
+        {
+          label: `draft:${w.key}`,
+          phase: 'Draft',
+          schema: DRAFT_SCHEMA
+        }
+      ),
+    (draft, w) =>
+      agent(
+        `${RULES}\nSection: "${w.section}".${context}\n\nYou are a skeptic. Try to refute the ${w.key} work below. Check each claim against git, the code and gh. Check the house rules and the section rules.
+Report only real problems, each with an exact fix.
+Work: ${JSON.stringify(draft)}`,
+        {
+          label: `verify:${w.key}`,
+          phase: 'Verify',
+          schema: VERIFY_SCHEMA
+        }
+      ).then((v) => ({ draft, findings: v?.findings ?? [] })),
+    async (checked, w) => {
+      if (!checked.findings.length)
+        return { key: w.key, ...checked, fix: { fixed: [], skipped: [] } }
+      const fix = await agent(
+        `${RULES}\nSection: "${w.section}".${context}\n\nApply these findings to the ${w.key} files. Skip a finding you can prove wrong, and say why.
+Findings: ${JSON.stringify(checked.findings)}`,
+        { label: `fix:${w.key}`, phase: 'Fix', schema: FIX_SCHEMA }
+      )
+      return { key: w.key, ...checked, fix }
+    }
+  )
+
+const prepResults = await runWorkstreams(PREP_WORKSTREAMS)
+
+// Stage 2: release note first (reads every finalized changelog + runs note-coverage.ts),
+// then demo page & banner brief (mirror every user-facing entry and benchmark row).
+const noteResults = await runWorkstreams([
   {
     key: 'release-note',
     section: '4. Release note, plus the launch skill references/shipped-changes.md',
-    task: `Write ${notesDir}/RELEASE-NOTES.md, the GitHub Release body. Start with the banner <picture> from https://docs.plus/demo-assets/release-${version}-banner.png and -dark.png. Include a stats section. Never mention known gaps.`
-  },
+    task: `Read every finalized [${version}] CHANGELOG.md (root, apps/*, packages/*, and any touched extensions/*) and write ${notesDir}/RELEASE-NOTES.md, the GitHub Release body. Start with the banner <picture> from https://docs.plus/demo-assets/release-${version}-banner.png and -dark.png. Include a stats section and Change column (whole round-down %, "% less time", "none" for count-to-zero). Run bun .agents/skills/release-product/scripts/note-coverage.ts ${version} and write ${notesDir}/COVERAGE.md with an explicit decision for every printed line. Never mention known gaps or issues outside milestone v${version}.`
+  }
+])
+
+const announceResults = await runWorkstreams([
   {
     key: 'demo-page',
     section: '5. Demo page',
-    task: `Audit every claim in docs/DEMO.md against the code and fix the wrong lines. Then append the final H1 for ${version} with the banner image /demo-assets/release-${version}-banner.png. Then write ${notesDir}/DEMO-PICTURES.md: every section this release adds or visibly changes that has no picture, with its facts and source files, for the main loop (skill §5).`
+    task: `Audit every claim in docs/DEMO.md against the code and fix the wrong lines. Then add \`## docs.plus ${version}\` directly under \`# 🆕 What's new\` (newest release first; never add a second What's new H1), mirroring every user-facing change, security win and Faster and steadier benchmark row from ${notesDir}/RELEASE-NOTES.md with the banner image /demo-assets/release-${version}-banner.png. Use editor formats (==highlight==, - [x] task list, table, blockquote) and a unique /demo/<term> filter link with zero collisions against existing /demo/ links. Verify with bun .agents/skills/release-product/scripts/check-release.ts ${version}. Then write ${notesDir}/DEMO-PICTURES.md: every section this release adds or visibly changes that has no picture, with its facts and source files, for the main loop (skill §5).`
   },
   {
     key: 'banner-brief',
     section: '6. Banner',
-    task: `Write ${notesDir}/BANNER-BRIEF.md for the main loop, which builds the banner on the Design canvas. List the headline, the numbers with their sources, the scene pieces, and every third-party logo with a note on whether "works with" is true.`
+    task: `Write ${notesDir}/BANNER-BRIEF.md for the main loop, which builds the banner on the Design canvas. List the headline, only live-site/live-server/live-pipeline audited Ready numbers shipped IN ${version} (no laptop/dev-build numbers, no earlier-release gains, no rounded abbreviations, use "none" for count-to-zero), the scene pieces, and every third-party logo with a note on whether "works with" is true.`
   }
-]
+])
 
-const results = await pipeline(
-  WORKSTREAMS,
-  (w) =>
-    agent(
-      `${RULES}\nSection: "${w.section}".${context}\n\nYour workstream: ${w.key}.\n${w.task}\nReturn the files you changed and every factual claim with its evidence.`,
-      {
-        label: `draft:${w.key}`,
-        phase: 'Draft',
-        schema: DRAFT_SCHEMA
-      }
-    ),
-  (draft, w) =>
-    agent(
-      `${RULES}\nSection: "${w.section}".${context}\n\nYou are a skeptic. Try to refute the ${w.key} work below. Check each claim against git, the code and gh. Check the house rules and the section rules.
-Report only real problems, each with an exact fix.
-Work: ${JSON.stringify(draft)}`,
-      {
-        label: `verify:${w.key}`,
-        phase: 'Verify',
-        schema: VERIFY_SCHEMA
-      }
-    ).then((v) => ({ draft, findings: v?.findings ?? [] })),
-  async (checked, w) => {
-    if (!checked.findings.length) return { key: w.key, ...checked, fix: { fixed: [], skipped: [] } }
-    const fix = await agent(
-      `${RULES}\nSection: "${w.section}".${context}\n\nApply these findings to the ${w.key} files. Skip a finding you can prove wrong, and say why.
-Findings: ${JSON.stringify(checked.findings)}`,
-      { label: `fix:${w.key}`, phase: 'Fix', schema: FIX_SCHEMA }
-    )
-    return { key: w.key, ...checked, fix }
-  }
-)
+const results = [...prepResults, ...noteResults, ...announceResults]
 
 // The panel needs every workstream finished, so this is a real barrier.
 phase('Readiness')
@@ -345,7 +362,7 @@ const [panel, gates] = await Promise.all([
     )
   ),
   agent(
-    `${RULES}\nSection: "7. Readiness".\nRun LC_ALL=en_US.UTF-8 bun run check:ci and bun install --frozen-lockfile.${publishExtensions ? ' Then run bun run release:family --dry-run; only the clean-tree and npm-login checks may fail.' : ''} Do not fix anything. Report the results.`,
+    `${RULES}\nSection: "7. Readiness".\nRun bun .agents/skills/release-product/scripts/check-release.ts ${version}, LC_ALL=en_US.UTF-8 bun run check:ci and bun install --frozen-lockfile.${publishExtensions ? ' Then run bun run release:family --dry-run; only the clean-tree and npm-login checks may fail.' : ''} Do not fix anything. Report the results.`,
     {
       label: 'gates',
       phase: 'Readiness',
@@ -358,6 +375,7 @@ const verdicts = panel.filter(Boolean)
 const ready =
   verdicts.every((v) => v.verdict === 'ready') &&
   gates?.checkCi === 'pass' &&
+  gates?.releaseAudit === 'pass' &&
   gates?.frozenInstall === 'pass'
 return {
   mode: 'draft',
