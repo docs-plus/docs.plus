@@ -26,9 +26,16 @@ export async function nextServerConflict(
   const processes = await $`ps -ax -o pid=,command=`.quiet().nothrow()
   if (processes.exitCode !== 0) return 'Cannot inspect running Next servers safely'
 
+  // Skip shell `-c` wrappers (e.g. `zsh -c "... bun next dev > log && ..."`):
+  // their command string contains shell redirections/operators, and any live
+  // child `bun`/`node`/`next` server appears as its own process in `ps`.
+  const shellCommand =
+    /^(?:\/usr\/bin\/env\s+)?(?:\/\S+\/)?(?:ba|da|k|z|fi)?sh(?:\s+-[a-zA-Z]+)*\s+-[a-zA-Z]*c\b/
+
   for (const line of processes.stdout.toString().split('\n')) {
     const match = line.trim().match(/^(\d+)\s+(.+)$/)
     if (!match) continue
+    if (shellCommand.test(match[2])) continue
     const launch = match[2].match(/\bnext\s+(dev|start)\b(.*)$/)
     if (!launch) continue
     const pid = Number(match[1])

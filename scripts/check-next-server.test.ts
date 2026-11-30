@@ -128,3 +128,24 @@ test('fails closed on multiple positional app paths in the process listing', asy
     expect(await nextServerConflict(checkout)).toContain('Cannot resolve ambiguous app arguments')
   }, ['first', 'second'])
 })
+
+test('ignores a shell -c wrapper whose command text contains next dev redirections', async () => {
+  const child = Bun.spawn(
+    [
+      '/bin/sh',
+      '-c',
+      'sleep 10; true # bun next dev -p 4250 > /tmp/next.log 2>&1 && pwd -P > /tmp/cwd'
+    ],
+    {
+      cwd: otherCheckout,
+      stdout: 'ignore',
+      stderr: 'ignore'
+    }
+  )
+  try {
+    expect(await nextServerConflict(checkout)).toBeNull()
+  } finally {
+    child.kill()
+    await child.exited
+  }
+})
