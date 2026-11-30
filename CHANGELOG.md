@@ -36,17 +36,6 @@ This file is the product changelog. Every app, package and extension keeps its o
   if the slot stays busy; the pad shows `"This document is busy. Try again in a few seconds."`.
   Detail: `apps/hocuspocus.server/CHANGELOG.md`
   ([#754](https://github.com/docs-plus/docs.plus/issues/754)).
-- An AI app's edit returns sooner. The server no longer waits 1 s after each of the two saves in
-  one edit. Estimate, not measured: about 2 s less per edit; the local after will measure it
-  ([#726](https://github.com/docs-plus/docs.plus/issues/726)).
-- History no longer gains a second version when one pad state is saved twice, as happens when two
-  servers hold the same pad. The latest version is kept, and it lists every editor of that save
-  ([#704](https://github.com/docs-plus/docs.plus/issues/704)).
-
-- Diagrams draw with Pele 1.13.0, up from 1.8.0. Labels take more HTML tags, such as `<sub>`,
-  `<sup>`, `<code>` and `<kbd>`, and text such as `List<T>` stays whole. Labels on a custom fill
-  stay readable in dark themes. When an agent writes a diagram with a mistake, the MCP now names
-  its line ([#805](https://github.com/docs-plus/docs.plus/issues/805)).
 - Bold, italic, strike, highlight and links can now sit on inline code, as in Notion. Before,
   Markdown import dropped the bold from ``**`x`**`` and the MCP refused the write ([#721](https://github.com/docs-plus/docs.plus/issues/721)).
 - Replace with a file now has a cap per person. The document owner may upload a Word file of up to
@@ -63,10 +52,6 @@ This file is the product changelog. Every app, package and extension keeps its o
   [#789](https://github.com/docs-plus/docs.plus/issues/789),
   [#790](https://github.com/docs-plus/docs.plus/issues/790),
   [#791](https://github.com/docs-plus/docs.plus/issues/791)).
-- Each person now gets one save notice and one access notice per event, not one per
-  collaboration replica. With 2 replicas in a local test, each client got 2 save notices per save
-  before and 1 after (50 % fewer). Detail: `apps/hocuspocus.server/CHANGELOG.md`
-  ([#758](https://github.com/docs-plus/docs.plus/issues/758)).
 - The OAuth consent page now evaluates every registered redirect URI (weakest trust wins), marks
   Cursor as `"On this computer"` (`local`), and limits client redirect lookups
   ([#810](https://github.com/docs-plus/docs.plus/issues/810)).
@@ -105,10 +90,6 @@ This file is the product changelog. Every app, package and extension keeps its o
 
 ### Fixed
 
-- A new pad keeps saving when the collaboration server restarts in its first seconds. Before,
-  typing after such a restart could stay in the browser only. In a local test, 7 of 10 pads saved
-  nothing before, and none after. Detail: `apps/webapp/CHANGELOG.md`
-  ([#799](https://github.com/docs-plus/docs.plus/issues/799)).
 - Markdown paste no longer freezes a live pad on deep input, keeps pasted links on `hyperlink`,
   and reliably detects tables, task lists, and multi-heading pastes
   ([#817](https://github.com/docs-plus/docs.plus/issues/817)).
@@ -134,12 +115,6 @@ This file is the product changelog. Every app, package and extension keeps its o
   documents fall from 21 to 1 (95 % fewer), in a local production build
   ([#781](https://github.com/docs-plus/docs.plus/issues/781),
   [#782](https://github.com/docs-plus/docs.plus/issues/782)).
-- When a chat message fails to send, the list now scrolls with the taller failed message, so its
-  Retry button shows in full. In a local Linux test, the list stopped 16 px short before, and only
-  8 of 24 px of Retry showed ([#730](https://github.com/docs-plus/docs.plus/issues/730)).
-- When a client closes a media upload before the body finishes, the server now logs
-  `499 CLIENT_CLOSED_REQUEST` instead of `500` and sends no error alert
-  ([#803](https://github.com/docs-plus/docs.plus/issues/803)).
 - GlitchTip web and worker containers now share a named `glitchtip-uploads` volume at
   `/code/uploads`. Uploaded webapp sourcemaps persist across restarts, assemble into
   `sourcecode_debugsymbolbundle` (`0` to `110` bundles), and symbolicate live production client
@@ -174,57 +149,14 @@ This file is the product changelog. Every app, package and extension keeps its o
 
 ### Security
 
-- Traefik moves to pinned `v3.7.18` with `aliasHeadersStrategy: delete`, `cpus: '2.0'`, and a
-  `300s` HTTPS `readTimeout`, drops `www.new.docs.plus`, and redirects `www.docs.plus` to `docs.plus`
-  ([#746](https://github.com/docs-plus/docs.plus/issues/746),
-  [#802](https://github.com/docs-plus/docs.plus/issues/802),
-  [#803](https://github.com/docs-plus/docs.plus/issues/803)). **Self-hosters:** pull
-  `traefik:v3.7.18` before you deploy, remove `dynamic/redirects.yml` beside `dynamic/tiny.yml`,
-  and roll back the image tag and `scripts/traefik/traefik.yml` together because `v3.6` refuses
-  `aliasHeadersStrategy`.
 - Every import is now refused when it holds more than 50,000 nodes, nests deeper than 100
   levels, or when its saved state would pass 12 MiB. A larger document could not open in a browser
   ([#722](https://github.com/docs-plus/docs.plus/issues/722)).
-- Grafana's internal `/metrics` page is no longer public. Grafana stops making those metrics, and
-  the public router refuses any path under `/metrics` ([#745](https://github.com/docs-plus/docs.plus/issues/745)).
-- New dependency versions now wait 3 days before `bun add`, a new resolve, Dependabot or
-  `bun run update` takes them, so a hijacked release can be pulled first. A frozen install of the
-  lockfile is unaffected. `bunx` ignores that wait, so `bun run update` and the manual recipe in
-  `AGENTS.md` pin `npm-check-updates` to 23.1.1 ([#653](https://github.com/docs-plus/docs.plus/issues/653)).
-- The webapp's image route, `/_next/image`, no longer fetches and resizes pictures from other
-  sites. No page uses it. On production, 3 of 3 remote test pictures came back before, and none
-  after ([#641](https://github.com/docs-plus/docs.plus/issues/641)).
-- A Word import now parses one at a time per server process. A second import at the same moment
-  gets `503 IMPORT_BUSY` and can retry after 10 s. A Word file with more than 128 pictures is
-  refused with `413 TOO_MANY_IMAGES`, and a zip whose entry counts disagree is refused with `422`.
-  On one laptop, three imports at once held `/health` for at most 978 ms, against 1678 ms (41 %
-  less time). Detail: `apps/hocuspocus.server/CHANGELOG.md`
-  ([#577](https://github.com/docs-plus/docs.plus/issues/577)).
-- The production server now runs Debian 13. It moved in place from Debian 11, whose security
-  support had ended, one release at a time. Known security issues (CVEs) in its installed
-  packages fell from 6,515 to 1,527 (76 % fewer). The Linux kernel went from 5.10 to 6.12,
-  OpenSSL from 1.1.1w to 3.5.7 and OpenSSH from 8.4p1 to 10.0p1. In the 24 h after the move, no
-  alert fired and no save job failed ([#747](https://github.com/docs-plus/docs.plus/issues/747),
-  [#708](https://github.com/docs-plus/docs.plus/issues/708)).
 - The MCP HTTP transport now limits JSON-RPC batch amplification, bounds open SSE streams,
   closes rate-limit bypasses, and bounds Markdown nesting depth (`MAX_MARKDOWN_NESTING = 32`)
   and AST size before recursive walks
   ([#811](https://github.com/docs-plus/docs.plus/issues/811),
   [#812](https://github.com/docs-plus/docs.plus/issues/812)).
-- The production deploy now writes its env files as owner-only, with `install -m 600`. `cp` kept
-  an existing copy's mode, so a `chmod` on the host source never reached the copies. Plain `cp`
-  copy sites fall from 4 to none ([#742](https://github.com/docs-plus/docs.plus/issues/742)).
-- The production deploy runner now runs in `/opt/actions-runner/prod` under its `svc.sh` systemd
-  unit with a runner-only `.env`. Deploy jobs no longer inherit production app secrets (`74` to
-  `0` keys in `Runner.Worker`) ([#743](https://github.com/docs-plus/docs.plus/issues/743)).
-- Production SSH is now keys-only (`PasswordAuthentication no`, offered auth methods `2` to `1`:
-  `publickey`), with `fail2ban` protecting `sshd` through the `systemd` backend and an out-of-band
-  Recovery Console path proven ([#744](https://github.com/docs-plus/docs.plus/issues/744)).
-- Google Analytics is turned off for production until a cookie notice and opt-out exist. In-app
-  Home-to-pad navigation no longer leaks pad addresses to Google (`5 of 5` to `0 of 5` trials),
-  stored `page_location`, `page_title` and `page_referrer` values are queued for deletion with
-  2-month retention, and the privacy page no longer lists Google Analytics
-  ([#741](https://github.com/docs-plus/docs.plus/issues/741)).
 - Added automated CodeQL (`javascript-typescript` and GitHub `actions`, `security-extended`) and
   OpenSSF Scorecard (`publish_results: true`) workflows on GitHub-hosted runners, hardened all
   three legacy Discord workflows with top-level `permissions: {}` and safe env-var shell reads,
@@ -238,17 +170,6 @@ This file is the product changelog. Every app, package and extension keeps its o
 - `README.md` now includes a top-bar `Status` link to `https://status.docs.plus` and live
   `Uptime (30d)`, `OpenSSF Scorecard`, and `CodeQL` badges, and `.github/WORKFLOWS.md` documents
   the new Compose deploy and security workflows.
-
-- Published [`docs/benchmarks/bun-1.4.md`](docs/benchmarks/bun-1.4.md), a consolidated Bun 1.4.x
-  benchmark report covering type checking, formatting, unit tests, sync-byte bounds, lockfile
-  guards and image installs with audited ranges and conditions
-  ([#660](https://github.com/docs-plus/docs.plus/issues/660),
-  [#649](https://github.com/docs-plus/docs.plus/issues/649)).
-- `README.md` now shows an animated light and dark star demo under Community and support. The loop zooms onto the Star button, plays a golden starburst, and rolls the count from 99 to 100.
-- Self-hosting: `docker-compose.prod.yml` now has seven `Host(` lines, not six. The new
-  `rest-api-mcp` router serves `/api/mcp`. With the bundled Traefik, edit its `Host` too, as
-  [Install, step 4](docs/self-hosting/install.md#4-point-your-domains-at-the-server) lists
-  ([#726](https://github.com/docs-plus/docs.plus/issues/726)).
 - The demo's 2.3.0 section names more fixes: the link rename, the empty title heading, imported
   links, phone link sheets, the iPhone chat icon, Google sign-in branding, the title-row Delete,
   Documents list rows that open in a new tab, and a link preview that no longer changes the
@@ -262,10 +183,6 @@ This file is the product changelog. Every app, package and extension keeps its o
   reader must see first.
 - The demo now states the Word import cap per caller, shows bold inline code, and says a
   connected AI app can move a picture or rewrite a section without deleting media.
-- `CONTRIBUTING.md`, the three app READMEs and the `eslint-config` README now name `bun fmt` and
-  `bun check --no-script` as the format and type-check commands
-  ([#794](https://github.com/docs-plus/docs.plus/issues/794),
-  [#795](https://github.com/docs-plus/docs.plus/issues/795)).
 - Corrected MCP documentation (`docs/mcp/`, `apps/hocuspocus.server/API.md`, `ENV.md`) and
   `context7.json` rules to match shipped code ([#461](https://github.com/docs-plus/docs.plus/issues/461)),
   and documented `APP_URL` in self-hosting MCP setup
@@ -273,6 +190,12 @@ This file is the product changelog. Every app, package and extension keeps its o
 
 ### Internal
 
+- Upgraded the `release-product` skill (`.agents/skills/release-product/SKILL.md`), refactored
+  `.claude/workflows/release-product.js` into three sequential stages (`Prep` → `release-note` and
+  `COVERAGE.md` → `demo-page` and `banner-brief`), and added
+  `.agents/skills/release-product/scripts/check-release.ts` to verify release versions, banners,
+  `note-coverage.ts`, `docs/DEMO.md` benchmark parity and filter-link collisions, prose hygiene,
+  and `git merge-base` shipping-release credit before handover.
 - Shared the extension byte-budget bench runner under `scripts/lib/extension-bench/`, added PR CI
   checks for `@docs.plus/extension-hypermultimedia` and `@docs.plus/extension-mermaid` alongside
   `@docs.plus/extension-hyperlink`, and deferred `helperOnlyGz` limits on the two new benches
@@ -283,120 +206,16 @@ This file is the product changelog. Every app, package and extension keeps its o
   strict FIFO retries, 15 s fetch timeouts, live triage updates), cleaned
   `apps/admin-dashboard/docker/Dockerfile.bun`, and hardened `backup-prod.sh` and
   `upgrade-host.sh`.
-- Guarded the all-zeros `github.event.before` fallback in `.github/workflows/prod.docs.plus.yml`
-  to `push` events so pull requests evaluate change scopes instead of forcing every suite. Live
-  draft-PR checks confirm README media skips extension suites (`1` to `0` jobs, `49 s` wall),
-  docs-only and `.agents/**` skill script PRs pass in `52 s` median (`48–55 s`, `81 %` less time
-  vs `278 s` median, `0 of 3` build/test jobs), and admin-only PRs run `2 of 4` gate jobs
-  ([#562](https://github.com/docs-plus/docs.plus/issues/562),
-  [#563](https://github.com/docs-plus/docs.plus/issues/563),
-  [#759](https://github.com/docs-plus/docs.plus/issues/759)).
 - Isolated `apps/hocuspocus.server/tests/integration/documents.test.ts` from the live Redis
   duplicate rate limiter via `createDocumentsRouter` so back-to-back `bun run check:ci` runs with
   local Redis up no longer fail with `429 Too Many Requests`.
 - Replaced the three legacy Discord workflows (`discord-activity.yml`, `discord-github.yml`, `discord-release.yml`) and their webhook secrets with the standalone `@docs.plus/github-relay` Bun and SQLite service (`apps/github-relay/`, `docker-compose.github-relay.yml`, `.github/workflows/github-relay.docs.plus.yml`), posting live-updating Components V2 cards, weekday `#triage` digests, and 2-week and monthly `#github` shipped reports alongside workspace `Dockerfile.bun` manifest copies and the `scripts/check-ci.ts` test gate. Detail: [`apps/github-relay/CHANGELOG.md`](apps/github-relay/CHANGELOG.md) and [`.github/WORKFLOWS.md`](.github/WORKFLOWS.md).
-- Added `scripts/render-star-demo.ts` and `.github/assets/star-demo.source.html` to build the light and dark README star WebP demos offline using workspace Playwright and `img2webp`. Wired the refresh command into `.claude/workflows/release-product.js` and `.agents/skills/release-product/SKILL.md` so product releases keep the counts current.
-- The web app and the admin dashboard keep `@sentry/nextjs` at 11.10.0. From 11.13.0 the package
-  loads a Bun-only file that the Next standalone image does not hold, so the new web app did not
-  start. The deploy rolled back on its own, and the site stayed up ([#807](https://github.com/docs-plus/docs.plus/issues/807)).
-- The critical store-failure alert now pages on one save that failed all its attempts. A retry
-  no longer counts as a failure. `/api/mcp` gets its own Traefik router, so the App Performance
-  dashboard shows its edge latency on its own panel ([#726](https://github.com/docs-plus/docs.plus/issues/726)).
-- CI runs Bun 1.4.5, up from 1.4.4. The release brings security fixes for TLS, DNS and HTTP/3,
-  through newer BoringSSL, c-ares and llhttp. The production images already ran 1.4.5, so CI
-  now tests the version production runs again
-  ([#806](https://github.com/docs-plus/docs.plus/issues/806)).
-- The `release-product` skill now requires a release note to cover every user-facing changelog
-  entry. `.agents/skills/release-product/scripts/note-coverage.ts` lists each entry the note does
-  not mention, as whole issue and commit tokens, and checks each sub-bullet. The 2.3.0 note had
-  missed nineteen user-facing changes before this check. The `release-extensions` skill now says to
-  re-record a package's demo GIF before a publish, because npm freezes the README.
-- `note-coverage.ts` now lists entries whose issue the note cites but that share it with other
-  entries. One `#242` link had marked eighteen entries as covered, among them the link keys and
-  three privacy fixes. The skill now asks for a written decision per line in
-  `Notes/release-X.Y.Z/COVERAGE.md`, and records the rule that a half mention is a miss.
-- The observability deploy now loads the Grafana alert rules in a throwaway container first, so
-  a broken rule file stops the deploy instead of looping Grafana. After the deploy it fails on any
-  rule in error health and names each one ([#753](https://github.com/docs-plus/docs.plus/issues/753)).
-- Prometheus now keeps up to 45 days of metrics, up from 15. Its size cap drops from 4 GiB to
-  3 GiB, and Prometheus removes the oldest data first at that cap. The before-and-after reads for
-  the host move need more than 15 days of history. Two new warnings watch Prometheus itself.
-  `prometheus-tsdb-loss` fires when it deletes history at the size cap or fails a compaction.
-  `prometheus-tsdb-near-cap` fires when its history passes 80 % of the cap
-  ([#749](https://github.com/docs-plus/docs.plus/issues/749)).
-- Alert rules leave out health probes and metric scrapes, which were 92.8 % of REST requests (441,735 of 476,161 in the 7 days to 2026-11-10). A
-  failing database health check now warns on its own, and MCP latency has its own 5 s rule. The
-  App Performance dashboard now follows the same rules. Its latency panels leave out `hocuspocus`,
-  and code 0 counts as an error only on HTTP services. The commit, rollback and cache-hit panels
-  read only `prod_docsplus`, not every database on the shared cluster. Panels with a wrong value
-  fall from 10 to none ([#710](https://github.com/docs-plus/docs.plus/issues/710)).
-- The dead stage pipeline is removed: `stage.docs.plus.yml`, the staging env template and the stage
-  notes in the agent docs ([#725](https://github.com/docs-plus/docs.plus/issues/725)). It never ran, because no `dev` branch exists, so CI
-  time is unchanged.
-- The chatroom and editor browser suites now alert Telegram only when a suite turns red after a
-  green run. Over the last 30 chatroom and 16 editor push runs, that is 3 alerts in all instead of
-  27, one per red run ([#557](https://github.com/docs-plus/docs.plus/issues/557)).
-- Loki refuses a log query that spans more than 169 hours, or any range inside a query longer than 25
-  hours, instant queries included. One 7-day instant query had read 2.7 GB and taken Loki to
-  94.8 % of its memory limit ([#712](https://github.com/docs-plus/docs.plus/issues/712)).
-- Loki gets 768 MiB, up from 512 MiB, with `GOMEMLIMIT` at 576 MiB. It idled at 448–485 MiB of
-  its old 512 MiB limit ([#712](https://github.com/docs-plus/docs.plus/issues/712)).
-- Alloy drops the routine lines of `loki`, `glitchtip-worker` and `docker-socket-proxy` before
-  they reach Loki. Together they wrote a median of 1,392,680 lines a day (2026-11-04 to 2026-11-10), 92.5 to 94.2 % of all stored lines.
-  Warn and error lines, Loki's slow-query log and refused proxy calls still arrive. No drop touches
-  an app service. A new warning, `loki-memory-high`, fires when Loki stays above 80 % of its
-  memory limit for 10 minutes ([#712](https://github.com/docs-plus/docs.plus/issues/712)).
-- Three new alert rules watch the shared collab Postgres cluster. Two fire when the size of its
-  databases plus WAL room passes 60 % of the disk (warning) and 80 % (critical). The third warns
-  when they grow more than 256 MiB in 24 hours. Over 15 days of history it would not have fired;
-  the 2026-11-07 event (199.1 MB) sits under that bar. A new App Performance panel shows the size
-  of each database and of the `Documents` table, without WAL
-  ([#727](https://github.com/docs-plus/docs.plus/issues/727)).
-- A new App Performance panel shows document store outcomes per minute, from the new
-  `document_store_outcome_total` counter ([#703](https://github.com/docs-plus/docs.plus/issues/703)).
-- Alloy keeps its log positions on its volume again (`--storage.path`). The compose command had
-  dropped the flag, so a recreate read every container log again. In a local test, Loki received
-  271,824 lines across one recreate before, and 176 after (99 % fewer). On production, Loki still
-  sends Alloy a few `400` rejections each hour, and their cause is still open
-  ([#783](https://github.com/docs-plus/docs.plus/issues/783)).
-- `scripts/ops/upgrade-host.sh` runs every production host change in stages: `patch` monthly,
-  `reboot`, `drain`, `hop`, `check` and `start` for a release, and `cleanup` after the last hop.
-  Each stage logs its whole session and ends with one `RESULT` line. PM2 now runs on bun and
-  restores TinyDocy's apps after a boot; its boot service had failed since 2026-05-01. The
-  `cleanup` stage removed 259 old packages and 3 old kernels
-  ([#747](https://github.com/docs-plus/docs.plus/issues/747),
-  [#708](https://github.com/docs-plus/docs.plus/issues/708)). It also removed `libicu76`, which
-  the GitHub Actions runner loads, so no production deploy ran from 2026-11-18 to 2026-11-21.
-  `cleanup` now keeps that library, and `preflight` and `cleanup` check that a new runner
-  process starts.
 - `scripts/ops/backup-prod.sh` and three systemd units add off-host backups of the production
   stores. Each dump streams through `age` into object storage, daily or weekly, and nothing is
-  staged on the host disk. The host fills the `@DEPLOY_USER@` placeholder. The store list and the
-  schedule follow the recommended rulings, which are still open
-  ([#748](https://github.com/docs-plus/docs.plus/issues/748)).
-- The image build step samples host load every 5 s and prints an "Image build calls" summary. It
-  holds each call's exit code and seconds, peak load, lowest free memory, swap, restarts and the
-  open WebSocket count. The two calls still run one after the other, so the first deploys give a
-  serial baseline. The first sample took 517 s: 83 s backend, 433 s front
+  staged on the host disk ([#748](https://github.com/docs-plus/docs.plus/issues/748)).
+- The image build step samples host load every 5 s and prints an "Image build calls" summary.
+  The first sample took 517 s: 83 s backend, 433 s front
   ([#567](https://github.com/docs-plus/docs.plus/issues/567)).
-- CI now counts a change under `.agents/**` as docs. No gate except lint reads it. So a skill or
-  memory edit no longer starts Type Check, Webapp Unit Tests and Build Verification: 3 of 3 jobs
-  before, none after. A path under a `src/` folder still counts as code
-  ([#759](https://github.com/docs-plus/docs.plus/issues/759)).
-- The `release-product` skill gains one content-safety checklist, one Measured comment format and
-  one Benchmark section ([#762](https://github.com/docs-plus/docs.plus/issues/762)).
-- The chatroom and editor browser suites pass on `main` again. On the fix commit, 5 back-to-back
-  dispatches per suite failed 0 of 5. Before the paste fix, the editor dispatches failed 2 of 3.
-  Detail: `apps/webapp/CHANGELOG.md` ([#730](https://github.com/docs-plus/docs.plus/issues/730)).
-- `bun run typecheck` runs `bun check --no-script` in all 15 workspaces, not `tsc --noEmit`. On one
-  laptop it took 0.44 s, against 5.28 s (91 % less time, median of 5). The 12 lines that TS 7 and
-  `bun check` refused are fixed. `typescript` stays installed for editors, `next build`,
-  declaration builds and lint ([#794](https://github.com/docs-plus/docs.plus/issues/794)).
-- The format gate runs `bun fmt`, not Prettier: the `format` scripts, the lint-staged tasks and
-  `check:ci`. `bun fmt` formats 0 of the 2,582 gate files differently, Tailwind class sort
-  included. On one laptop, median of 5, the format check took 0.15 s against 10.82 s (98 % less
-  time). `check:ci` took 85.54 s against 97.24 s (12 % less time). Prettier stays installed until
-  the CI step is read ([#795](https://github.com/docs-plus/docs.plus/issues/795)).
 - Added `scripts/bench-sync-chip.ts`, `scripts/check-sync-chip.ts`, and `scripts/proxy-ws-delay.ts`
   to benchmark pad sync-chip timing over a delayed WebSocket proxy and verify content safety
   checks ([#835](https://github.com/docs-plus/docs.plus/issues/835)).
@@ -407,6 +226,239 @@ This file is the product changelog. Every app, package and extension keeps its o
   live before Next.js content negotiation serves `Accept: text/markdown`
   ([#822](https://github.com/docs-plus/docs.plus/issues/822)). See
   [`apps/hocuspocus.server/CHANGELOG.md`](apps/hocuspocus.server/CHANGELOG.md#migration).
+
+## [2.3.7] — 2026-11-30
+
+### Highlights
+
+- **New pads keep saving through an early server restart.** In a local test that killed the
+  collaboration server inside a new pad's first 10 s window, 7 of 10 pads saved nothing before,
+  and 0 of 10 after (100 % fewer, n = 10; 7-day production and real iPhone checks pass)
+  ([#799](https://github.com/docs-plus/docs.plus/issues/799)).
+- **Safari's offline copy stays compact and never blocks live sync.** In Safari 27.2, 13 offline
+  update rows compact to 1 row on every reload across 5 reloads, and deleting the offline copy
+  keeps live edits syncing to another browser in 452 ms ([#751](https://github.com/docs-plus/docs.plus/issues/751)).
+- **Word import and export stay within safe memory bounds.** A crafted Word table cell that added
+  577.6 MB on export now adds 10.6 MB (98 % less memory, one laptop, n = 5), and Word import
+  warns when tracked changes were accepted ([#677](https://github.com/docs-plus/docs.plus/issues/677)).
+  A 298 KiB Word file that unpacked to 39 MiB and added 841.9 MiB is now refused; no admitted file
+  measured adds more than 219.0 MiB (73 % less memory, one laptop, n = 5)
+  ([#577](https://github.com/docs-plus/docs.plus/issues/577)).
+- **Richer Mermaid diagrams with Pele 1.13.0.** Diagram labels accept `<sub>`, `<sup>`, `<code>`
+  and `<kbd>`, keep `List<T>` intact, stay readable on custom fills in dark themes, and report
+  error line numbers through MCP ([#805](https://github.com/docs-plus/docs.plus/issues/805)).
+- **Faster AI-app edits and zero duplicate versions.** On one laptop (n = 5), an MCP edit on a
+  3.6 MB pad fell from 2,273.5 ms to 274.5 ms held (87 % less time) and 3,470.9 ms to 1,554.4 ms
+  cold (55 % less time) ([#726](https://github.com/docs-plus/docs.plus/issues/726)). In production
+  over 7 days, duplicate byte-equal adjacent versions fell from 5 of 414 (1.20 %) to 0 of 624
+  (0 %, with 7 live unchanged saves skipped), and local orphan save data fell from 298 MB to none
+  ([#704](https://github.com/docs-plus/docs.plus/issues/704)).
+- **Hardened production stack and faster engineering loops.** Production moved in place from
+  Debian 11 to Debian 13 (known package CVEs 6,515 to 1,527, 76 % fewer; [#747](https://github.com/docs-plus/docs.plus/issues/747)),
+  Traefik moved to v3.7.18 with 300 s upload timeouts and doubled CPU ([#746](https://github.com/docs-plus/docs.plus/issues/746),
+  [#802](https://github.com/docs-plus/docs.plus/issues/802), [#803](https://github.com/docs-plus/docs.plus/issues/803)),
+  monitoring self-logs fell 99 % (1,392,680 to 1,343 lines/day; [#712](https://github.com/docs-plus/docs.plus/issues/712)),
+  webapp Docker installs (shipped in 2.3.0, measured here) fell 84 % (158.0 s to 24.8 s; [#559](https://github.com/docs-plus/docs.plus/issues/559)),
+  docs-only CI fell 81 % (278 s to 52 s; [#563](https://github.com/docs-plus/docs.plus/issues/563)),
+  and Bun 1.4.5 typecheck/format gates cut local checks by 91 % and 98 % ([#794](https://github.com/docs-plus/docs.plus/issues/794),
+  [#795](https://github.com/docs-plus/docs.plus/issues/795)).
+
+### Changed
+
+- An AI app's edit returns sooner. The server no longer waits 1 s after each of the two saves in
+  one edit. On one laptop (n = 5, 3.6 MB pad, `804fc4aa0` confound), an MCP edit fell from
+  2,273.5 ms to 274.5 ms held (87 % less time) and from 3,470.9 ms to 1,554.4 ms cold (55 % less
+  time); store job mean rose 11 % held and 27 % cold, and cold reads rose 22 %. Detail:
+  `apps/hocuspocus.server/CHANGELOG.md` ([#726](https://github.com/docs-plus/docs.plus/issues/726)).
+- History no longer gains a second version when one pad state is saved twice, as happens when two
+  servers hold the same pad. The latest version is kept, and it lists every editor of that save.
+  Over 7 days in production, byte-equal adjacent versions fell from 5 of 414 (1.20 %) to 0 of 624
+  (0 %, 7 live unchanged saves skipped), and local orphan claim-check data fell from 298 MB to
+  none (n = 5). Detail: `apps/hocuspocus.server/CHANGELOG.md`
+  ([#704](https://github.com/docs-plus/docs.plus/issues/704)).
+- Diagrams draw with Pele 1.13.0, up from 1.8.0. Labels take more HTML tags, such as `<sub>`,
+  `<sup>`, `<code>` and `<kbd>`, and text such as `List<T>` stays whole. Labels on a custom fill
+  stay readable in dark themes. When an agent writes a diagram with a mistake, the MCP now names
+  its line ([#805](https://github.com/docs-plus/docs.plus/issues/805)).
+- Word import warns when tracked changes were accepted (`17 of 17` tracked files warned first,
+  `0 of 130` clean files had false warnings), and Word export clamps extreme table spans
+  (`MAX_TABLE_SPAN = 64`), cutting memory added by one crafted cell from 577.6 MB to 10.6 MB
+  (98 % less memory, one laptop, n = 5) ([#677](https://github.com/docs-plus/docs.plus/issues/677)).
+- Each person now gets one save notice and one access notice per event, not one per
+  collaboration replica. With 2 replicas in a local test, each client got 2 save notices per save
+  before and 1 after (50 % fewer). Detail: `apps/hocuspocus.server/CHANGELOG.md`
+  ([#758](https://github.com/docs-plus/docs.plus/issues/758)).
+- Typing in a pad no longer writes the same save status to the workspace store on every keystroke
+  (101 writes per 100 characters to 2, local profiling build, n = 5; not a speed gain). Detail:
+  `apps/webapp/CHANGELOG.md` ([#736](https://github.com/docs-plus/docs.plus/issues/736)).
+
+### Fixed
+
+- A new pad keeps saving when the collaboration server restarts in its first seconds. Before,
+  typing after such a restart could stay in the browser only. In a local test, 7 of 10 pads saved
+  nothing before, and 0 of 10 after (100 % fewer, n = 10); 7-day production and real iPhone
+  checks pass. Detail: `apps/webapp/CHANGELOG.md`
+  ([#799](https://github.com/docs-plus/docs.plus/issues/799)).
+- Safari's offline copy compacts reliably and a closed offline copy never stops live sync. In
+  Safari 27.2, 13 update rows compact to 1 row on every reload across 5 reloads, deleting the
+  offline copy keeps live edits syncing in 452 ms, and 7-day production `idb:compact` traces fell
+  to 2 (71 % fewer than the 7-trace bar) with 0 uncaught errors. Detail:
+  `apps/webapp/CHANGELOG.md` ([#751](https://github.com/docs-plus/docs.plus/issues/751)).
+- When a chat message fails to send, the list now scrolls with the taller failed message, so its
+  Retry button shows in full. In a local Linux test, the list stopped 16 px short before, and only
+  8 of 24 px of Retry showed ([#730](https://github.com/docs-plus/docs.plus/issues/730)).
+- Slow media uploads past 60 s now finish (`readTimeout: 300s`; 5 of 5 10 MiB uploads over
+  102.49–102.52 s returned `200` vs `502` at 60.21 s before), and when a client closes a media
+  upload before the body finishes, the server logs `499 CLIENT_CLOSED_REQUEST` instead of `500` and
+  sends no error alert ([#803](https://github.com/docs-plus/docs.plus/issues/803)).
+- GlitchTip browser counts are usable again: `next-pwa` service-worker register rejections are
+  filtered (0 in 7-day production read), and the temporary Safari IndexedDB flood throttle was
+  removed after `#751` passed 7 days in production. Detail: `apps/webapp/CHANGELOG.md`
+  ([#752](https://github.com/docs-plus/docs.plus/issues/752)).
+- Fixed the README demo link for the table of contents so it opens the TOC section instead of an
+  empty view ([#809](https://github.com/docs-plus/docs.plus/issues/809)).
+- Rebuilt `packages/supabase/seed.sql` for the `#755` function revokes and gated seed drift in
+  `check:ci` ([#808](https://github.com/docs-plus/docs.plus/issues/808)).
+
+### Security
+
+- Traefik moves to pinned `v3.7.18` with `aliasHeadersStrategy: delete`, `cpus: '2.0'`, and a
+  `300s` HTTPS `readTimeout`, drops `www.new.docs.plus`, and redirects `www.docs.plus` to
+  `docs.plus` ([#746](https://github.com/docs-plus/docs.plus/issues/746),
+  [#802](https://github.com/docs-plus/docs.plus/issues/802),
+  [#803](https://github.com/docs-plus/docs.plus/issues/803)). Under a local flood test (n = 5),
+  edge CPU throttling fell from 23.18 s to 0.05–0.19 s (99 % less) and median `/health` fell from
+  0.261 s to 0.012–0.118 s. **Self-hosters:** see Migration.
+- A Word import now parses one at a time per server process, caps unpacked Word XML text at
+  2.5 MiB and 14,500 tags, caps pictures at 128 (`413 TOO_MANY_IMAGES`), and rejects zip files
+  whose entry counts disagree (`422`). A 298 KiB Word file that unpacks to 39 MiB used to add
+  841.9 MiB; now it is refused and no admitted file we measured adds more than 219.0 MiB (73 %
+  less memory, one laptop, n = 5). Three concurrent imports held `/health` for at most 978 ms vs
+  1,678 ms (41 % less time). Detail: `apps/hocuspocus.server/CHANGELOG.md`
+  ([#577](https://github.com/docs-plus/docs.plus/issues/577)).
+- The production server moved in place from Debian 11 to Debian 13, one release at a time. Known
+  security issues (CVEs) in installed packages fell from 6,515 to 1,527 (76 % fewer), fixed-not-installed
+  from 117 to 11 (90 % fewer). Linux kernel 5.10 to 6.12, OpenSSL 1.1.1w to 3.5.7, OpenSSH 8.4p1
+  to 10.0p1, Docker 29.1.3 to 29.10.0. In the 24 h after the move, 0 alerts fired and 0 save jobs
+  failed ([#747](https://github.com/docs-plus/docs.plus/issues/747),
+  [#708](https://github.com/docs-plus/docs.plus/issues/708)).
+- Grafana's internal `/metrics` page is no longer public (4 of 6 paths to 0; `/metrics` 905,142 B
+  `200` to 19 B `404`, 99 % fewer bytes) ([#745](https://github.com/docs-plus/docs.plus/issues/745)).
+- The webapp's image route, `/_next/image`, no longer fetches remote hosts (3 of 3 remote probe
+  pictures came back before, 0 of 3 after) ([#641](https://github.com/docs-plus/docs.plus/issues/641)).
+- New dependency versions now wait 3 days before `bun add`, a new resolve, Dependabot or
+  `bun run update` takes them (3 of 3 intake paths), and `npm-check-updates` is pinned to 23.1.1
+  ([#653](https://github.com/docs-plus/docs.plus/issues/653)).
+- The production deploy writes env files as owner-only (`install -m 600`; world-readable prod env
+  files 10 to 0) ([#742](https://github.com/docs-plus/docs.plus/issues/742)).
+- The production deploy runner moved to `/opt/actions-runner/prod` under its `svc.sh` systemd unit
+  with a runner-only `.env`; `Runner.Worker` app secret keys fell from 74 to 0 (100 % fewer)
+  ([#743](https://github.com/docs-plus/docs.plus/issues/743)).
+- Production SSH is now keys-only (`PasswordAuthentication no`, offered auth methods 2 to 1), with
+  `fail2ban` protecting `sshd` through the `systemd` backend and Recovery Console proven
+  ([#744](https://github.com/docs-plus/docs.plus/issues/744)).
+- Google Analytics is turned off for production: Home-to-pad navigation no longer leaks pad
+  addresses to Google (`5 of 5` to `0 of 5` trials), stored values are queued for deletion with
+  2-month retention, and `/privacy` no longer lists Google Analytics
+  ([#741](https://github.com/docs-plus/docs.plus/issues/741)).
+- Per-connection collaboration sync byte histograms (`ws_sync_message_bytes`,
+  `ws_sync_window_bytes`) are live in production to measure sync traffic budgets
+  ([#659](https://github.com/docs-plus/docs.plus/issues/659)).
+
+### Documentation
+
+- Published [`docs/benchmarks/bun-1.4.md`](docs/benchmarks/bun-1.4.md), a consolidated Bun 1.4.x
+  benchmark report covering type checking, formatting, unit tests, sync-byte bounds, lockfile
+  guards and image installs with audited ranges and conditions
+  ([#660](https://github.com/docs-plus/docs.plus/issues/660),
+  [#649](https://github.com/docs-plus/docs.plus/issues/649)).
+- Self-hosting: `docker-compose.prod.yml` now has seven `Host(` lines, not six. The new
+  `rest-api-mcp` router serves `/api/mcp`. With the bundled Traefik, edit its `Host` too, as
+  [Install, step 4](docs/self-hosting/install.md#4-point-your-domains-at-the-server) lists
+  ([#726](https://github.com/docs-plus/docs.plus/issues/726)).
+- `CONTRIBUTING.md`, the three app READMEs and the `eslint-config` README now name `bun fmt` and
+  `bun check --no-script` as the format and type-check commands
+  ([#794](https://github.com/docs-plus/docs.plus/issues/794),
+  [#795](https://github.com/docs-plus/docs.plus/issues/795)).
+- `README.md` now shows an animated light and dark star demo under Community and support, refreshed to live repository counts (`100` stars, `17` forks, `6` watching) for 2.3.7.
+- Added a `docs.plus 2.3.7` section to `docs/DEMO.md` with its audited numbers and light/dark
+  release banner.
+
+### Migration
+
+- **Traefik `v3.7.18`:** Pull `traefik:v3.7.18` before deploying, remove `dynamic/redirects.yml`
+  beside `dynamic/tiny.yml`, and roll back the image tag and `scripts/traefik/traefik.yml`
+  together because `v3.6` refuses `aliasHeadersStrategy`
+  ([#746](https://github.com/docs-plus/docs.plus/issues/746)).
+- **MCP Traefik router:** Edit the new `rest-api-mcp` `Host(` line in `docker-compose.prod.yml`
+  if you use the bundled Traefik ([#726](https://github.com/docs-plus/docs.plus/issues/726)).
+- **Observability deploy order:** Deploy `back` before `observability` so `worker-job-failures`
+  does not page on retries counted by older workers. See
+  [`apps/hocuspocus.server/CHANGELOG.md`](apps/hocuspocus.server/CHANGELOG.md#migration).
+
+### Internal
+
+- Added `scripts/render-star-demo.ts` and `.github/assets/star-demo.source.html` to build the light and dark README star WebP demos offline using workspace Playwright and `img2webp`, wired into `.claude/workflows/release-product.js` and `.agents/skills/release-product/SKILL.md`.
+- Webapp Docker image installs fell from 158.0 s to 24.8 s (84 % less time, n = 6 before / n = 15
+  after; install changes shipped in 2.3.0, measured here) ([#559](https://github.com/docs-plus/docs.plus/issues/559)).
+- Guarded the all-zeros `github.event.before` fallback in `.github/workflows/prod.docs.plus.yml`
+  to `push` events so pull requests evaluate change scopes. Docs-only and `.agents/**` PRs pass
+  CI in 52 s median (48–55 s, 81 % less time vs 278 s median, 0 of 3 build/test jobs), README
+  media skips extension suites (1 to 0 jobs), and admin-only PRs run 2 of 4 gate jobs
+  ([#562](https://github.com/docs-plus/docs.plus/issues/562),
+  [#563](https://github.com/docs-plus/docs.plus/issues/563),
+  [#759](https://github.com/docs-plus/docs.plus/issues/759)).
+- The web app and the admin dashboard pin `@sentry/nextjs` at 11.10.0 because 11.13.0+ loads a
+  Bun-only file that Next standalone does not trace ([#807](https://github.com/docs-plus/docs.plus/issues/807)).
+- The critical store-failure alert now pages on one save that failed all attempts (`retried`
+  counted separately), and `/api/mcp` gets its own Traefik router and edge latency panel
+  ([#726](https://github.com/docs-plus/docs.plus/issues/726)).
+- CI runs Bun 1.4.5, up from 1.4.4, matching production images
+  ([#806](https://github.com/docs-plus/docs.plus/issues/806)).
+- `bun run typecheck` runs `bun check --no-script` across all 15 workspaces: 5.28 s to 0.44 s on
+  one laptop (91 % less time, n = 5; 22 s to 2 s in CI, 90 % less time)
+  ([#794](https://github.com/docs-plus/docs.plus/issues/794)).
+- The format gate runs `bun fmt` instead of Prettier: 10.82 s to 0.15 s on one laptop (98 % less
+  time, n = 5; `check:ci` 97.24 s to 85.54 s, 12 % less time)
+  ([#795](https://github.com/docs-plus/docs.plus/issues/795)).
+- Monitoring self-logs dropped from 1,392,680 to 1,343 lines a day (99 % fewer, 7 days in
+  production), Loki got 768 MiB and query range caps, and Alloy keeps log positions on its volume
+  (271,824 to 176 re-sent lines on recreate, 99 % fewer)
+  ([#712](https://github.com/docs-plus/docs.plus/issues/712),
+  [#783](https://github.com/docs-plus/docs.plus/issues/783)).
+- Prometheus keeps 45 days of metrics (up from 15 d) under a 3 GiB cap with `prometheus-tsdb-loss`
+  and `prometheus-tsdb-near-cap` rules; 18-day read confirmed baseline `1793145600` intact at
+  33.0 % of cap ([#749](https://github.com/docs-plus/docs.plus/issues/749)).
+- Observability deploys validate Grafana rules in a throwaway container before deploying and fail
+  on any rule in error health ([#753](https://github.com/docs-plus/docs.plus/issues/753)).
+- Alert rules and App Performance panels exclude health probes (which were 92.8 % of REST
+  requests), fix wrong panel values (10 to none), add Postgres disk/growth alerts (256 MiB / 24 h),
+  event-loop 1 s stall panel and warning, store phase/size/loaded-bytes metrics, worker
+  concurrency=1 with 2 GiB cap, push deactivation metrics, shutdown open-work logs, and alert text
+  fixes ([#607](https://github.com/docs-plus/docs.plus/issues/607),
+  [#642](https://github.com/docs-plus/docs.plus/issues/642),
+  [#703](https://github.com/docs-plus/docs.plus/issues/703),
+  [#710](https://github.com/docs-plus/docs.plus/issues/710),
+  [#727](https://github.com/docs-plus/docs.plus/issues/727),
+  [#729](https://github.com/docs-plus/docs.plus/issues/729),
+  [#737](https://github.com/docs-plus/docs.plus/issues/737),
+  [#750](https://github.com/docs-plus/docs.plus/issues/750),
+  [#760](https://github.com/docs-plus/docs.plus/issues/760),
+  [#761](https://github.com/docs-plus/docs.plus/issues/761)).
+- Removed the dead stage pipeline (`stage.docs.plus.yml`, env template, docs)
+  ([#725](https://github.com/docs-plus/docs.plus/issues/725)).
+- Made CI failure alerts reach Telegram (`runner-watchdog` secrets set; browser suites alert only
+  on green-to-red flips) and fixed both browser suites to pass 10 consecutive runs on `main`
+  ([#557](https://github.com/docs-plus/docs.plus/issues/557),
+  [#730](https://github.com/docs-plus/docs.plus/issues/730)).
+- Cleaned up `apps/hocuspocus.server/bunfig.toml` (removed stray `~` folder; `bun test` 16.93 s to
+  16.21 s, 4 % less time) ([#657](https://github.com/docs-plus/docs.plus/issues/657)).
+- Added `scripts/ops/upgrade-host.sh` (staged host upgrade + ICU guard for runner)
+  ([#747](https://github.com/docs-plus/docs.plus/issues/747),
+  [#708](https://github.com/docs-plus/docs.plus/issues/708)).
+- Added the shared content-safety checklist, Measured format, Benchmark template, and
+  `note-coverage.ts` verification to the `release-product` skill
+  ([#762](https://github.com/docs-plus/docs.plus/issues/762)).
 
 ## [2.3.6] — 2026-11-16
 

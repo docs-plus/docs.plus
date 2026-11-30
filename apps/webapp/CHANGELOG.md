@@ -49,13 +49,6 @@ seconds."` when a large snapshot decode times out waiting for the `rest-api` dec
   installed app uses the owner caps ([#722](https://github.com/docs-plus/docs.plus/issues/722)).
 - In the pad, bold, italic, strike, highlight and links can sit on inline code. Inline code still
   turns an old `code` span into inline code ([#721](https://github.com/docs-plus/docs.plus/issues/721)).
-- Typing in a pad no longer writes the same save status to the workspace store on every
-  keystroke. On a local profiling build on one laptop (n = 5, 100 characters at 8 per second, 4×
-  CPU throttle), store writes per 100 characters fall from 101 to 2. React commits and typing INP
-  did not fall, so this is not a speed gain ([#736](https://github.com/docs-plus/docs.plus/issues/736) Step 0).
-- The import card names two new refusals. `TOO_MANY_IMAGES` says an import holds at most 128
-  pictures, and `IMPORT_BUSY` says the server is busy with another import. Both showed in
-  Chromium and WebKit in a local check ([#577](https://github.com/docs-plus/docs.plus/issues/577)).
 - `/oauth/consent` evaluates every registered redirect URI through `appTrust.ts`, downgrades
   Cursor to `"On this computer"` (`local`), and names Invite only defaults clearly on consent
   ([#810](https://github.com/docs-plus/docs.plus/issues/810),
@@ -75,20 +68,12 @@ seconds."` when a large snapshot decode times out waiting for the `rest-api` dec
   names and ARIA roles (`aria-activedescendant` on the trigger, `tabIndex={-1}` on portaled
   options, and per-view HeadingActions selection/hover lifecycle cleanup)
   ([#819](https://github.com/docs-plus/docs.plus/issues/819)).
-- Removed Google Analytics from `apps/webapp/src/pages/privacy.tsx` (dropped the analytics bullet
-  and narrowed Google to sign-in only) to match turning `NEXT_PUBLIC_GA_ID` off in production
-  ([#741](https://github.com/docs-plus/docs.plus/issues/741)).
 - Upgraded `@tiptap/*` to `3.33.1` and `@tiptap/y-tiptap` to `^3.3.0`, and dropped
   `patches/@tiptap%2Fy-tiptap@3.0.10.patch`. Added `captureMessageOnce('onContentError', ...)` in
   `TipTap.tsx` ([#701](https://github.com/docs-plus/docs.plus/issues/701)).
 
 ### Fixed
 
-- A new pad keeps saving when the collaboration server restarts in its first seconds. A restart
-  before the first save could mark the pad as an unsaved draft again, and typing never cleared
-  the mark, so nothing saved until the editor lost focus and got it back. In a local test that
-  killed the server in that window, 7 of 10 pads saved nothing before, and none after
-  ([#799](https://github.com/docs-plus/docs.plus/issues/799)).
 - Bold, italic, strike, underline or code on part of a link keeps the whole link, in the pad and in
   chat ([#770](https://github.com/docs-plus/docs.plus/issues/770)).
 - A link keeps its own address when you type a space or format next to it, even when its text looks
@@ -105,26 +90,8 @@ seconds."` when a large snapshot decode times out waiting for the `rest-api` dec
   editor; it is now rebuilt when the editor changes. After 20 pad switches, live documents fall
   from 2 to 1 (50 % fewer), in dev and in a local production build (2 runs each)
   ([#782](https://github.com/docs-plus/docs.plus/issues/782)).
-- Closed offline copies no longer break `Y.Doc` updates, and offline compaction commits
-  atomically. The `y-indexeddb` `9.0.12` patch wraps every write so an aborted or closing store
-  emits an `'error'` event instead of breaking the update listener, and runs `storeState` inside
-  a fresh `readwrite` transaction so add and delete roll back together. Over 7 days in production
-  on GlitchTip (`28037ba77` onward, `2026-11-17` to `2026-11-24`), `idb:compact` dropped to `2`
-  traces (below the `< 7` bar, `71 %` fewer) with `0` uncaught `197`, `200`, or `192` errors
-  ([#751](https://github.com/docs-plus/docs.plus/issues/751)).
 - Dictation, an IME phrase or a text replacement that inserts a URL in the middle of a phrase now
   links it, as typed words do ([#780](https://github.com/docs-plus/docs.plus/issues/780)).
-- GlitchTip browser counts are usable again. `next-pwa` service-worker register errors (`AbortError`,
-  `Cache.add`, and `Error: Rejected` with a `register` frame) are filtered (`0` in the 7-day
-  production read on `28037ba77` to `e4d36ae0f`). Network failures and closed-database errors
-  still report. The temporary Safari IndexedDB flood throttle added during rollout (`252 -> 1` per
-  trace in local checks) was removed after `#751` passed 7 days in production
-  ([#752](https://github.com/docs-plus/docs.plus/issues/752)).
-- A failed chat send no longer hides its Retry button. The three status flips that follow a
-  network reply pass `'smooth'` to Virtuoso's `data.map`, so a list at the bottom follows the
-  taller failed row. A reader who scrolled up stays where they were. In a local Linux test, the
-  list stopped 16 px short before, with 8 of 24 px of Retry showing. After, the gap is 0 px and all
-  24 px show ([#730](https://github.com/docs-plus/docs.plus/issues/730)).
 - The pad sync status chip (`CollabSession` + `useYdocAndProvider`) is driven by provider
   `unsyncedChanges` with a `300 ms` settle hold, read-only and clean-IDB reload drain guards, and
   `offline`/`error`/`unauthenticated` precedence. Under a `1,000 ms` one-way WebSocket delay
@@ -168,6 +135,66 @@ seconds."` when a large snapshot decode times out waiting for the `rest-api` dec
   pad comment triggers stay enabled on read-only documents and block during `providerStatus === 'error'`
   ([#825](https://github.com/docs-plus/docs.plus/issues/825)).
 
+### Internal
+
+- `docker/Dockerfile.bun` copies `apps/github-relay/package.json` so `bun install --frozen-lockfile` resolves the workspace member.
+- Added `apps/webapp/scripts/bench-pad-fill.ts` to time cold `/demo` fills and sum collab
+  WebSocket bytes via CDP ([#738](https://github.com/docs-plus/docs.plus/issues/738)).
+
+## [2.3.7] — 2026-11-30
+
+### Highlights
+
+- **New pads keep saving through an early server restart.** In a local test that killed the
+  collaboration server inside the first 10 s window, 7 of 10 pads saved nothing before, and 0 of
+  10 after (100 % fewer, n = 10; 7-day production and real iPhone checks pass)
+  ([#799](https://github.com/docs-plus/docs.plus/issues/799)).
+- **Safari's offline copy compacts to 1 row and never blocks live sync.** In Safari 27.2, 13
+  update rows compact to 1 row across 5 reloads, deleting the offline copy keeps live edits
+  syncing in 452 ms, and 7-day production `idb:compact` traces fell to 2 (71 % fewer than the
+  7-trace bar) ([#751](https://github.com/docs-plus/docs.plus/issues/751)).
+
+### Changed
+
+- Typing in a pad no longer writes the same save status to the workspace store on every
+  keystroke. On a local profiling build on one laptop (n = 5, 100 characters at 8 per second, 4×
+  CPU throttle), store writes per 100 characters fall from 101 to 2. React commits and typing INP
+  did not fall, so this is not a speed gain ([#736](https://github.com/docs-plus/docs.plus/issues/736) Step 0).
+- The import card names two new refusals. `TOO_MANY_IMAGES` says an import holds at most 128
+  pictures, and `IMPORT_BUSY` says the server is busy with another import. Both showed in
+  Chromium and WebKit in a local check ([#577](https://github.com/docs-plus/docs.plus/issues/577)).
+- Removed Google Analytics from `apps/webapp/src/pages/privacy.tsx` (dropped the analytics bullet
+  and narrowed Google to sign-in only) to match turning `NEXT_PUBLIC_GA_ID` off in production
+  ([#741](https://github.com/docs-plus/docs.plus/issues/741)).
+
+### Fixed
+
+- A new pad keeps saving when the collaboration server restarts in its first seconds. A restart
+  before the first save could mark the pad as an unsaved draft again, and typing never cleared
+  the mark, so nothing saved until the editor lost focus and got it back. In a local test that
+  killed the server in that window, 7 of 10 pads saved nothing before, and 0 of 10 after (100 %
+  fewer, n = 10; 7-day production and real iPhone checks pass)
+  ([#799](https://github.com/docs-plus/docs.plus/issues/799)).
+- Closed offline copies no longer break `Y.Doc` updates, and offline compaction commits
+  atomically. The `y-indexeddb` `9.0.12` patch wraps every write so an aborted or closing store
+  emits an `'error'` event instead of breaking the update listener, and runs `storeState` inside
+  a fresh `readwrite` transaction so add and delete roll back together. Over 7 days in production
+  on GlitchTip (`28037ba77` onward, `2026-11-17` to `2026-11-24`), `idb:compact` dropped to `2`
+  traces (below the `< 7` bar, `71 %` fewer) with `0` uncaught `197`, `200`, or `192` errors. In
+  real Safari 27.2, 13 rows compacted to 1 row on all 5 reloads and deleting the offline copy
+  synced live edits in 452 ms ([#751](https://github.com/docs-plus/docs.plus/issues/751)).
+- GlitchTip browser counts are usable again. `next-pwa` service-worker register errors (`AbortError`,
+  `Cache.add`, and `Error: Rejected` with a `register` frame) are filtered (`0` in the 7-day
+  production read on `28037ba77` to `e4d36ae0f`). Network failures and closed-database errors
+  still report. The temporary Safari IndexedDB flood throttle added during rollout (`252 -> 1` per
+  trace in local checks) was removed after `#751` passed 7 days in production
+  ([#752](https://github.com/docs-plus/docs.plus/issues/752)).
+- A failed chat send no longer hides its Retry button. The three status flips that follow a
+  network reply pass `'smooth'` to Virtuoso's `data.map`, so a list at the bottom follows the
+  taller failed row. A reader who scrolled up stays where they were. In a local Linux test, the
+  list stopped 16 px short before, with 8 of 24 px of Retry showing. After, the gap is 0 px and all
+  24 px show ([#730](https://github.com/docs-plus/docs.plus/issues/730)).
+
 ### Security
 
 - Production `next.config.js` sets no `images.remotePatterns`, so `/_next/image` fetches no remote
@@ -182,22 +209,18 @@ seconds."` when a large snapshot decode times out waiting for the `rest-api` dec
 
 ### Internal
 
-- `docker/Dockerfile.bun` copies `apps/github-relay/package.json` so `bun install --frozen-lockfile` resolves the workspace member.
 - `@sentry/nextjs` is pinned at 11.10.0. From 11.13.0 its `bun` export loads
   `build/cjs/index.bun.js`, which Next standalone does not trace, so the image failed to start on
   Bun with `Cannot find module` ([#807](https://github.com/docs-plus/docs.plus/issues/807)).
 - The chatroom and editor browser suites pass on `main` again
   ([#730](https://github.com/docs-plus/docs.plus/issues/730)). On the fix commit, 5 back-to-back
-  dispatches per suite failed 0 of 5.
-  - `attachments.cy.ts` serves its picture from `cypress/fixtures/feed-image-32.png`. Cypress
-    16.2.1 refuses a fixture path outside that folder, which failed 14 of 21 tests.
-  - `paste-keeps-toc-ids.cy.js` presses Ctrl for Mod on Linux, where ProseMirror reads Mod as Ctrl.
-  - The same spec stops the `/editor` playground's own copy hook at `body`. That hook's second copy
-    replaced the pad slice on Linux. The spec failed 3 of 10 Linux runs before, and 0 of 10 after.
+  dispatches per suite failed 0 of 5 (and 10 consecutive green runs on `main`: chatroom 229 s,
+  editor 723.5 s median).
+  - `attachments.cy.ts` serves its picture from `cypress/fixtures/feed-image-32.png`.
+  - `paste-keeps-toc-ids.cy.js` presses Ctrl for Mod on Linux and stops the `/editor` playground's
+    copy hook at `body` (3 of 10 Linux failures before, 0 of 10 after).
 - `typecheck` runs `bun check --no-script`, not `tsc --noEmit`
   ([#794](https://github.com/docs-plus/docs.plus/issues/794)).
-- Added `apps/webapp/scripts/bench-pad-fill.ts` to time cold `/demo` fills and sum collab
-  WebSocket bytes via CDP ([#738](https://github.com/docs-plus/docs.plus/issues/738)).
 
 ## [2.3.6] — 2026-11-16
 

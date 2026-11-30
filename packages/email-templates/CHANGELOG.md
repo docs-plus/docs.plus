@@ -10,6 +10,8 @@ This package is private and ships inside docs.plus, so each heading names the do
 
 ## [Unreleased]
 
+## [2.3.7] — 2026-11-30
+
 ### Internal
 
 - `typecheck` runs `bun check --no-script`, not `tsc --noEmit`

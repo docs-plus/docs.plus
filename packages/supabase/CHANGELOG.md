@@ -10,6 +10,8 @@ This package is private and ships inside docs.plus, so each heading names the do
 
 ## [Unreleased]
 
+## [2.3.7] — 2026-11-30
+
 ### Fixed
 
 - Rebuilt `seed.sql` so fresh local resets and pgTAP runs pick up the `#755` function revokes, and

@@ -10,6 +10,8 @@ This package is private and ships inside docs.plus, so each heading names the do
 
 ## [Unreleased]
 
+## [2.3.7] — 2026-11-30
+
 ### Removed
 
 - `stage.docs.plus` and `*.stage.docs.plus` are no longer allowed as the Swarm Host, because stage no

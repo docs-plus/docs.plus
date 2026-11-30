@@ -34,21 +34,6 @@ This file is the operator and API changelog. The pad product lives in the [root 
 - MCP `move_block` and `rewrite_section`, with their own hop modes `move` and `rewrite`. Both check
   ownership and the section `rev`. `rewrite_section` clones every kept media node into place and
   never re-creates media from Markdown ([#719](https://github.com/docs-plus/docs.plus/issues/719)), ([#720](https://github.com/docs-plus/docs.plus/issues/720)).
-
-- New metrics ([#750](https://github.com/docs-plus/docs.plus/issues/750)):
-  - `document_head_bytes` observes each stored version row, after merge and strip.
-  - `store_job_phase_seconds{phase, size_class}` times the store-job phases `state_fetch`,
-    `head_read`, `merge_strip`, `insert`, `commit` and `card`.
-  - `ws_loaded_state_bytes` and `ws_loaded_state_max_bytes` gauge the loaded room bytes on each
-    WebSocket replica. The new alert rule `realtime-ws-loaded-bytes` fires above 30e6 B for 5 min.
-- The worker logs one `warn` line, "Document head size warning", for a head above 4 MiB (`large`).
-  It also logs one for a head of 1 MiB or more that grew by 25 % or more (`growth`).
-- `store_job_wait_seconds` times how long a store job waits before its first start. Retries and
-  stall reruns are left out ([#737](https://github.com/docs-plus/docs.plus/issues/737)).
-- Two alert rules ([#737](https://github.com/docs-plus/docs.plus/issues/737)): `incident-oom-kill` fires
-  on any kernel OOM kill in 10 min, and `incident-rss-peak` warns when a process passes 80 % of its
-  memory limit in 5 min.
-
 - Link-metadata metrics ([#792](https://github.com/docs-plus/docs.plus/issues/792)):
   `link_metadata_shed_total`, `link_metadata_cache_timeouts_total{op}`,
   `link_metadata_joins_total`, `link_metadata_image_busy_total`,
@@ -57,21 +42,6 @@ This file is the operator and API changelog. The pad product lives in the [root 
   the App Performance dashboard shows them. On a CPU-bound bench at 16 in flight, answers per second
   read 4282.67-4998.47 with the metrics and 4288.2-4974.07 without (3 sessions each), so their cost
   is below what the bench can see.
-- `ws_sync_message_bytes` observes each inbound sync payload. `ws_sync_window_bytes` observes the
-  peak 60 s sliding sum of one connection, once a minute and once at the close. Both are seeded
-  at 0. Nothing refuses or closes yet: a week of both sets the budget for the later refusal. On one
-  laptop, a sync message took 4,439.5 ns against 4,319.5 ns without the extension (median, n = 8),
-  2 % more time. The two ranges overlap ([#659](https://github.com/docs-plus/docs.plus/issues/659)).
-- `document_store_outcome_total{outcome}` counts what each save did to the version rows:
-  `inserted`, `unchanged`, `coalesced` or `head-moved`. Only `inserted` moves today. The other
-  three are seeded at 0, so #704 and #706 have a before
-  ([#703](https://github.com/docs-plus/docs.plus/issues/703)).
-- `ws_redis_subscriber_reconnects_total` counts each Redis subscriber reconnect after the first
-  connect. It is seeded at 0 ([#758](https://github.com/docs-plus/docs.plus/issues/758)).
-- When the 10 s drain bound fires, rest-api logs one `warn` line, "REST server did not drain in
-  time — continuing shutdown", with `pendingRequests` and `pendingWebSockets`. The WebSocket bound
-  line gains `documentsLoaded`, a count with no pad ids. A long retire then names the open work
-  ([#760](https://github.com/docs-plus/docs.plus/issues/760)).
 
 ### Changed
 
@@ -84,57 +54,6 @@ This file is the operator and API changelog. The pad product lives in the [root 
   concurrent `docx` exports serialized (`run: 1, waited: 1` on `5 of 5` runs) and dropped peak
   RSS from `821.8 MiB` to `769.4 MiB` (`-52.4 MiB`; `md` dropped `700.2 -> 672.4 MiB`,
   `-27.8 MiB`) ([#754](https://github.com/docs-plus/docs.plus/issues/754)).
-- A content write on a direct connection, such as an MCP edit, no longer sleeps 1 s after each
-  of its two saves. The `@hocuspocus/extension-redis` 3.4.4 patch gains a `storeDelay` option for
-  the wait after a direct-connection store. It defaults to `disconnectDelay`, and
-  `hocuspocus.config.ts` sets it to `0`. The 1 s unload grace (`beforeUnloadDocument`) stays at
-  `disconnectDelay`. The #229 commit wait and the #704 skip rule do not change. Estimate, not
-  measured: about 2 s less per write; the local after measures it. Roll back by reverting the
-  patch hunk and the config line, then deploy a `(build): back` tip ([#726](https://github.com/docs-plus/docs.plus/issues/726)).
-- `jobs_total{queue="store-documents"}` counts `status="failed"` only for a job's last attempt,
-  the one that dead-letters. Each earlier attempt counts the new `status="retried"`, seeded at 0.
-  The email, push and change-summary queues still count every attempt as `failed`. The critical
-  rule `worker-job-failures` now fires on one failed job (`> 0`, `for: 0s`), because a lost save
-  must page. Before, it needed more than 5 in 10 min held for 10 min, so one job that failed all
-  5 attempts did not page. Read retries as `failed` plus `retried`. Deploy the `back` change
-  first, then the `observability` change. An older worker still counts each retry as `failed`,
-  so the new rule would page on it ([#726](https://github.com/docs-plus/docs.plus/issues/726)).
-- `/api/mcp` has its own Traefik router and service, `rest-api-mcp`, on the same port 4000 with
-  the same `/health/live` check. It keeps the `/api` middlewares, `retry@file` included. So
-  `traefik_service_*` shows MCP apart. Traefik builds a middleware once per router, so MCP gets
-  its own `rate-limit-api` bucket, at the old 800 a second and burst 900 per address. The Edge p95
-  rule already leaves `.*mcp.*` out. App Performance gains the panel "MCP Edge Latency p50 / p95 /
-  p99 (Traefik)", and no new alert rule: `slo-latency-p95-mcp` covers MCP latency. A self-hoster
-  with the bundled Traefik edits the `Host` in the new `rest-api-mcp` rule too ([#726](https://github.com/docs-plus/docs.plus/issues/726)).
-- A save that adds nothing no longer mints a version row
-  ([#704](https://github.com/docs-plus/docs.plus/issues/704)). An unnamed `websocket` save whose
-  merged bytes equal the head's bytes keeps the head row, and its `contributors` merge into it.
-  The worker skips the change summary, the previews and the content-change fan-out for it, and
-  counts `document_store_outcome_total{outcome="unchanged"}`. Named, forced, `api`, `mcp`,
-  restore and machine saves always insert. Every head + 1 writer now takes a per-document advisory
-  lock first, and `store_job_phase_seconds` gains the `lock_wait` phase. A save whose job id has
-  already finished writes no claim-check key, so it no longer leaves an orphan key in Redis for
-  1 h. Roll back the skip with `DOC_STORE_SKIP_UNCHANGED=0` in the host source `.env`.
-
-- The MCP diagram check keeps Pele's line number in its error message. `pele` `1.13.0` counts
-  the line in the source as written, including front matter and comments. The check dropped the
-  number before, because older Pele counted from the diagram header. `pele` moves from `1.8.0` to
-  `1.13.0` ([#805](https://github.com/docs-plus/docs.plus/issues/805)).
-- Each worker replica runs one store job at a time. `BULLMQ_CONCURRENCY` on the worker now reads
-  `WORKER_STORE_CONCURRENCY` (default `1`), not `WORKER_DB_POOL_SIZE`. The worker memory limit rises
-  from 1G to 2G ([#737](https://github.com/docs-plus/docs.plus/issues/737)). Roll back with
-  `WORKER_STORE_CONCURRENCY=10` in the host source `.env`.
-- `document_load_duration_seconds` and `document_persist_duration_seconds` carry a `size_class`
-  label: `lt1m`, `1to4m`, `4to16m` or `ge16m`. Each class is seeded at 0 on the WebSocket process.
-  The load ladder now runs to 30 s ([#750](https://github.com/docs-plus/docs.plus/issues/750)).
-- `job_duration_seconds` gains the buckets 20, 30, 60 and 120 s and keeps every old edge.
-  Quantiles above 10 s across this change are not comparable
-  ([#750](https://github.com/docs-plus/docs.plus/issues/750)).
-- The metrics extension runs at priority 1001, above the Redis extension. The load timer no
-  longer holds the Redis subscribe. The store-hook timer now holds the redlock acquire, and drops
-  the lock release and the 1 s direct-connection sleep. Compare both timers by exact mean
-  (`_sum/_count`), on one side of this change only
-  ([#726](https://github.com/docs-plus/docs.plus/issues/726)).
 - `POST /api/documents/:docId/import` caps a Word upload by caller: 40 MiB for the owner and
   10 MiB for everyone else. The unpacked text stays capped at 40 MiB for both. The route's body
   limit follows the owner cap. `MAX_MARKDOWN_CHARS` stays 64 KiB
@@ -203,13 +122,6 @@ This file is the operator and API changelog. The pad product lives in the [root 
 - `documentSearch.service.ts` and `documentDuplicate.service.ts` are extracted out of
   `documents.service.ts` (`1,098 -> 557` lines)
   ([#820](https://github.com/docs-plus/docs.plus/issues/820)).
-- `document:saved`, `readOnly`, `private` and `deleted` frames go only to each replica's own
-  connections (`sendToLocalConnections` in `src/lib/accessRealtime.ts`). Every replica already
-  gets the Redis event. `broadcastStateless` also published each frame on the room channel, so
-  each peer sent it once more. With 2 replicas in a local test, each client got 2 frames per save
-  before and 1 after (50 % fewer). Room-channel publishes for 22 events fell from 44 to none. A
-  replica whose subscriber is down now leaves its own clients without these frames until it
-  reconnects ([#758](https://github.com/docs-plus/docs.plus/issues/758)).
 - `stripSnapshotMetadata` now calls `clearPositionMigrations` to clear all
   `__tiptap_position_migrations:*` roots in place in one transaction. State vectors stay
   byte-equal, and the `Y.Doc` is never rebuilt. On the deterministic `12,551,504 B` seed
@@ -228,11 +140,6 @@ This file is the operator and API changelog. The pad product lives in the [root 
 
 ### Fixed
 
-- When a client disconnects while streaming a media upload (`POST /api/plugins/hypermultimedia/:documentId`),
-  the route now logs at `info` and returns `499 CLIENT_CLOSED_REQUEST` instead of `500` with a
-  GlitchTip error event. Both multipart `formData()` reads and chunked `bodyLimit` reads handle the
-  abort, while upstream storage aborts still return `500` and capture
-  ([#803](https://github.com/docs-plus/docs.plus/issues/803)).
 - Fixed MCP read media markers (`[image]`, `[file]`), fail-closed access error accuracy, and
   protocol metadata (`icons`, `websiteUrl`, `description`, tool annotations), and fixed
   `replace_text`, `append_to_document`, `rewrite_section`, and heading-guard bugs in
@@ -263,17 +170,6 @@ This file is the operator and API changelog. The pad product lives in the [root 
   (`TOO_LARGE_TO_OPEN`). A larger document could not open in a browser.
   `scripts/bench-import.ts` holds the adversarial bench
   ([#722](https://github.com/docs-plus/docs.plus/issues/722)).
-- The import route parses one import at a time per process (`src/lib/largeDecodeGate.ts`). A
-  second import gets `503 IMPORT_BUSY` with `Retry-After: 10`. An import with more than
-  `MAX_IMPORT_IMAGES` (128) images answers `413 TOO_MANY_IMAGES`, and no image past the cap is
-  uploaded. `zipInflateSize` counts the central directory itself. It answers `422` when the two
-  EOCD counts differ from each other or from that count. `API.md` and the OpenAPI spec list both
-  new codes ([#577](https://github.com/docs-plus/docs.plus/issues/577)).
-  - On one laptop (n = 5), three imports at once held `/health` for at most 978 ms, against
-    1678 ms (41 % less time). Their wall time was 1098 ms, against 2932 ms (62 % less time).
-  - An 8192-image file uploaded 128 images before the refusal, against 8192 (98 % fewer).
-  - The memory of one large parse did not change. The worst file the walk admits still adds
-    845.6 MiB (median). A per-part text cap waits on a ruling.
 - Hardened `/api/mcp` HTTP transport against batch amplification, bounded open SSE streams, and
   enforced `mcpRateLimit` + per-caller budgets (`mcp-req` 300/min, `mcp-sub` 60/min)
   ([#811](https://github.com/docs-plus/docs.plus/issues/811)).
@@ -286,58 +182,18 @@ This file is the operator and API changelog. The pad product lives in the [root 
   loopback, link-local (`169.254.169.254`), and multicast peer SSRF
   ([#816](https://github.com/docs-plus/docs.plus/issues/816)).
 
-### Removed
-
-- The `docker/config-templates/env.staging` template is removed, with the stage notes in ENV.md
-  and CLAUDE.md ([#725](https://github.com/docs-plus/docs.plus/issues/725)).
-
-### Documentation
-
-- `Readme.md` names `bun check --no-script` as the type check
-  ([#794](https://github.com/docs-plus/docs.plus/issues/794)).
-
 ### Internal
 
 - `docker/Dockerfile.bun` copies `apps/github-relay/package.json` so `bun install --frozen-lockfile` resolves the workspace member.
-- `scripts/bench-content-write.ts` mixed mode checks each write through replica B: replica A's
-  live room must hold its text within 500 ms of B's answer, or the run fails. The guard's wait
-  comes out of `--gap-ms`, so the writes keep their spacing. W4 now reads `failed` plus `retried`.
-  Section 5 of `scripts/e2e-store-pipeline.ts` runs a job through all 5 attempts and checks one
-  `failed` and four `retried` ([#726](https://github.com/docs-plus/docs.plus/issues/726)).
-- `seedRestAlertSeries` seeds the `GET /health/database` 503 series at 0, so the database-health
-  alert counts the first 503 after a deploy ([#710](https://github.com/docs-plus/docs.plus/issues/710)).
-- `scripts/bench-mcp-session.ts` drives the #726 MCP write benchmark through the public `/api/mcp`
-  route on a private scratch pad, then deletes it ([#726](https://github.com/docs-plus/docs.plus/issues/726)).
 - `scripts/bench-link-tolerance/` measures how much load the link-metadata routes take, against a
   fake origin on loopback, with no traffic off the machine. At the production limits (one replica,
   1 CPU, 512M), on one laptop, before #786 the image relay ran out of memory first. REST held
   50/s of 2 MiB images from a 2.5 s origin, and was OOM-killed at 100/s or 200/s. The module
   `BENCHMARK.md` holds the numbers.
-- `bunfig.toml` drops keys that never applied and default test coverage. The backend unit suite takes
-  16.21 s, down from 16.93 s (median of 5, one laptop), and no run writes a literal `~` folder
-  ([#657](https://github.com/docs-plus/docs.plus/issues/657)).
-- `scripts/bench-import.ts docx` runs 5 child processes per size and records the added RSS. Its
-  `docx-images` case benches the image count
-  ([#577](https://github.com/docs-plus/docs.plus/issues/577)).
 - `scripts/probe-ws-frame-repeat.ts` checks whether the WebSocket server repeats large frames, with
   permessage-deflate off and on. On Bun 1.4.4 arm64, wire bytes matched sent bytes in all 30 runs.
   Bun 1.4.3, the control, repeated frames at 4 MiB in 5 of 5 runs. The amd64 run is still owed
   ([#602](https://github.com/docs-plus/docs.plus/issues/602)).
-- `scripts/redis-sync-probe.ts` gains two modes ([#703](https://github.com/docs-plus/docs.plus/issues/703),
-  [#758](https://github.com/docs-plus/docs.plus/issues/758)).
-  - `--mode saved` counts the save and access frames each client gets across replicas.
-  - `--mode rows` runs N collaboration replicas over one Redis, with typers on k of them, and
-    counts version rows (`--instances`, `--typers`, `--sockets`).
-  - `--fixture-seed 726` builds the #726 text in the probe, so every run gets the same
-    3,571,053 B. The replicas start through `prodModeStack.spawnWs`, which now takes a
-    per-instance env.
-- The e2e harness picks ports from 20000-31999, checks each one is free, and never hands one out
-  twice in a run. `freePort` asked the system for port 0, from the range that outbound sockets
-  also use. The test process's own Postgres or Redis client could take that port first. On
-  2026-11-16 that failed Backend E2E with `EADDRINUSE`, and the deploy was skipped ([#730](https://github.com/docs-plus/docs.plus/issues/730)).
-- `typecheck` runs `bun check --no-script`, not `tsc --noEmit`. `markdownExport.ts` names its
-  `flatMap` type, so TS 7 no longer infers `unknown`
-  ([#794](https://github.com/docs-plus/docs.plus/issues/794)).
 
 ### Migration
 
@@ -348,6 +204,156 @@ This file is the operator and API changelog. The pad product lives in the [root 
   `HOCUSPOCUS_INTERNAL_URL`) configure multi-replica Redis room-owner routing; single-replica and
   Compose multi-A setups work with defaults
   ([#816](https://github.com/docs-plus/docs.plus/issues/816)).
+
+## [2.3.7] — 2026-11-30
+
+### Highlights
+
+- **Faster MCP edits and zero duplicate version rows.** Dropping the 1 s `storeDelay` after direct
+  stores cut MCP edits on a 3.6 MB pad from 2,273.5 ms to 274.5 ms held (87 % less time) and
+  3,470.9 ms to 1,554.4 ms cold (55 % less time, one laptop, n = 5, `804fc4aa0` confound)
+  ([#726](https://github.com/docs-plus/docs.plus/issues/726)). Unchanged saves now keep the head
+  row and merge contributors: duplicate byte-equal adjacent versions in production fell from 5 of
+  414 (1.20 %) to 0 of 624 (0 % over 7 days, 7 live skips), and local orphan claim-check data fell
+  from 298 MB to none ([#704](https://github.com/docs-plus/docs.plus/issues/704)).
+- **Bounded Word import and export memory.** Word export clamps `colspan`/`rowspan` at 64, cutting
+  a crafted table cell from 577.6 MB to 10.6 MB (98 % less memory, one laptop, n = 5), and Word
+  import warns on accepted tracked changes ([#677](https://github.com/docs-plus/docs.plus/issues/677)).
+  Word import caps unpacked XML parts at 2.5 MiB / 14,500 tags and 128 images, cutting worst
+  admitted import memory from 841.9 MiB to 219.0 MiB (73 % less, one laptop, n = 5)
+  ([#577](https://github.com/docs-plus/docs.plus/issues/577)).
+
+### Migration
+
+1. **Traefik `v3.7.18`:** Pull `traefik:v3.7.18` before deploying, remove `dynamic/redirects.yml`
+   beside `dynamic/tiny.yml`, and roll back the image tag and `scripts/traefik/traefik.yml`
+   together because `v3.6` refuses `aliasHeadersStrategy`
+   ([#746](https://github.com/docs-plus/docs.plus/issues/746)).
+2. **MCP router host:** `docker-compose.prod.yml` adds a seventh `Host(` rule (`rest-api-mcp` for
+   `/api/mcp`). Update its `Host` when using the bundled Traefik
+   ([#726](https://github.com/docs-plus/docs.plus/issues/726)).
+3. **Observability deploy order:** Deploy `back` before `observability` so `worker-job-failures`
+   (`> 0`, `for: 0s`) does not page on retries counted as `failed` by older workers
+   ([#726](https://github.com/docs-plus/docs.plus/issues/726)).
+
+### Added
+
+- New metrics ([#750](https://github.com/docs-plus/docs.plus/issues/750)):
+  - `document_head_bytes` observes each stored version row, after merge and strip.
+  - `store_job_phase_seconds{phase, size_class}` times the store-job phases `state_fetch`,
+    `head_read`, `merge_strip`, `insert`, `commit` and `card`.
+  - `ws_loaded_state_bytes` and `ws_loaded_state_max_bytes` gauge the loaded room bytes on each
+    WebSocket replica. The new alert rule `realtime-ws-loaded-bytes` fires above 30e6 B for 5 min.
+- The worker logs one `warn` line, "Document head size warning", for a head above 4 MiB (`large`).
+  It also logs one for a head of 1 MiB or more that grew by 25 % or more (`growth`).
+- `store_job_wait_seconds` times how long a store job waits before its first start. Retries and
+  stall reruns are left out ([#737](https://github.com/docs-plus/docs.plus/issues/737)).
+- Two alert rules ([#737](https://github.com/docs-plus/docs.plus/issues/737)): `incident-oom-kill`
+  fires on any kernel OOM kill in 10 min, and `incident-rss-peak` warns when a process passes 80 %
+  of its memory limit in 5 min.
+- `ws_sync_message_bytes` observes each inbound sync payload. `ws_sync_window_bytes` observes the
+  peak 60 s sliding sum of one connection, once a minute and once at the close. Both are seeded
+  at 0. On one laptop, a sync message took 4,439.5 ns against 4,319.5 ns without the extension
+  (median, n = 8, 2 % more time; overlapping ranges)
+  ([#659](https://github.com/docs-plus/docs.plus/issues/659)).
+- `document_store_outcome_total{outcome}` counts `inserted`, `unchanged`, `coalesced`, and
+  `head-moved` ([#703](https://github.com/docs-plus/docs.plus/issues/703)).
+- `ws_redis_subscriber_reconnects_total` counts each Redis subscriber reconnect after the first
+  connect ([#758](https://github.com/docs-plus/docs.plus/issues/758)).
+- `push_subscriptions_deactivated_total{reason}` counts expired push subscriptions turned off by
+  the worker ([#607](https://github.com/docs-plus/docs.plus/issues/607)).
+- When the 10 s drain bound fires, rest-api logs one `warn` line, "REST server did not drain in
+  time — continuing shutdown", with `pendingRequests` and `pendingWebSockets`. The WebSocket bound
+  line gains `documentsLoaded` ([#760](https://github.com/docs-plus/docs.plus/issues/760)).
+
+### Changed
+
+- A content write on a direct connection, such as an MCP edit, no longer sleeps 1 s after each
+  of its two saves. The `@hocuspocus/extension-redis` 3.4.4 patch gains a `storeDelay` option
+  set to `0` in `hocuspocus.config.ts` while keeping the 1 s `beforeUnloadDocument` grace. On one
+  laptop (n = 5, 3.6 MB pad, `804fc4aa0` confound), MCP edits fell from 2,273.5 ms to 274.5 ms
+  held (87 % less time) and 3,470.9 ms to 1,554.4 ms cold (55 % less time)
+  ([#726](https://github.com/docs-plus/docs.plus/issues/726)).
+- `jobs_total{queue="store-documents"}` counts `status="failed"` only for a job's last attempt,
+  the one that dead-letters. Earlier attempts count `status="retried"`, seeded at 0.
+  `worker-job-failures` now fires on one failed job (`> 0`, `for: 0s`)
+  ([#726](https://github.com/docs-plus/docs.plus/issues/726)).
+- `/api/mcp` has its own Traefik router and service, `rest-api-mcp`, with its own `rate-limit-api`
+  bucket and App Performance "MCP Edge Latency p50 / p95 / p99 (Traefik)" panel
+  ([#726](https://github.com/docs-plus/docs.plus/issues/726)).
+- A save that adds nothing no longer mints a version row
+  ([#704](https://github.com/docs-plus/docs.plus/issues/704)). An unnamed `websocket` save whose
+  merged bytes equal the head's bytes keeps the head row, merges `contributors`, skips summaries,
+  previews and fan-out, and counts `document_store_outcome_total{outcome="unchanged"}`. Every
+  head + 1 writer takes a per-document advisory lock (`lock_wait` phase). Duplicate job IDs no
+  longer leave orphan Redis claim-check keys. Roll back the skip with `DOC_STORE_SKIP_UNCHANGED=0`.
+- The MCP diagram check keeps Pele's line number in its error message (`pele` `1.8.0` to `1.13.0`)
+  ([#805](https://github.com/docs-plus/docs.plus/issues/805)).
+- Each worker replica runs one store job at a time (`WORKER_STORE_CONCURRENCY`, default `1`), and
+  worker memory rises from 1G to 2G. Locally (n = 5, 4 large saves), peak worker RSS fell from
+  1,255.6 MiB to 882.8 MiB (29 % less) ([#737](https://github.com/docs-plus/docs.plus/issues/737)).
+- `document_load_duration_seconds` and `document_persist_duration_seconds` carry `size_class`
+  (`lt1m`, `1to4m`, `4to16m`, `ge16m`), and `job_duration_seconds` adds 20, 30, 60 and 120 s
+  buckets ([#750](https://github.com/docs-plus/docs.plus/issues/750)).
+- `metricsExtension` runs at priority 1001 above the Redis extension
+  ([#726](https://github.com/docs-plus/docs.plus/issues/726)).
+- `document:saved`, `readOnly`, `private` and `deleted` frames go only to each replica's own
+  connections (`sendToLocalConnections` in `src/lib/accessRealtime.ts`), cutting client save
+  confirmations from 2 to 1 per save at 2 replicas (50 % fewer)
+  ([#758](https://github.com/docs-plus/docs.plus/issues/758)).
+
+### Fixed
+
+- When a client disconnects while streaming a media upload (`POST /api/plugins/hypermultimedia/:documentId`),
+  the route now logs at `info` and returns `499 CLIENT_CLOSED_REQUEST` instead of `500` with a
+  GlitchTip error event. Both multipart `formData()` reads and chunked `bodyLimit` reads handle the
+  abort, while upstream storage aborts still return `500` and capture
+  ([#803](https://github.com/docs-plus/docs.plus/issues/803)).
+- Word import reports `tracked-changes-accepted` first when a `.docx` has tracked changes (17 of
+  17 corpus files warned, 0 of 130 clean false warnings), and Word export clamps extreme table
+  `colspan`/`rowspan` values (`MAX_TABLE_SPAN = 64`), cutting crafted cell export RSS from
+  577.6 MB to 10.6 MB (98 % less, one laptop, n = 5)
+  ([#677](https://github.com/docs-plus/docs.plus/issues/677)).
+
+### Security
+
+- The import route parses one import at a time per process (`src/lib/largeDecodeGate.ts`; `503
+IMPORT_BUSY` with `Retry-After: 10`), caps unpacked Word XML parts at 2.5 MiB sum and 14,500
+  tags (`WORD_PART_TOO_LARGE`, `WORD_TOO_MANY_TAGS`), caps pictures at 128 (`413 TOO_MANY_IMAGES`),
+  and rejects zip files whose EOCD counts disagree (`422`). Worst admitted file memory fell from
+  841.9 MiB to 219.0 MiB (73 % less, one laptop, n = 5), and 3 concurrent imports held `/health`
+  for at most 978 ms vs 1,678 ms (41 % less time)
+  ([#577](https://github.com/docs-plus/docs.plus/issues/577)).
+
+### Removed
+
+- The `docker/config-templates/env.staging` template is removed, with the stage notes in ENV.md
+  and CLAUDE.md ([#725](https://github.com/docs-plus/docs.plus/issues/725)).
+
+### Documentation
+
+- `README.md` names `bun check --no-script` as the type check
+  ([#794](https://github.com/docs-plus/docs.plus/issues/794)).
+
+### Internal
+
+- `scripts/bench-content-write.ts`, `scripts/bench-mcp-session.ts`, and `scripts/e2e-store-pipeline.ts`
+  support mixed mode, 5-attempt failure checks, and public `/api/mcp` benchmarking
+  ([#726](https://github.com/docs-plus/docs.plus/issues/726)).
+- `seedRestAlertSeries` seeds the `GET /health/database` 503 series at 0
+  ([#710](https://github.com/docs-plus/docs.plus/issues/710)).
+- `bunfig.toml` drops keys that never applied and default test coverage (`bun test` 16.93 s to
+  16.21 s, 4 % less time; no stray `~` folder)
+  ([#657](https://github.com/docs-plus/docs.plus/issues/657)).
+- `scripts/bench-import.ts docx` benches import RSS and image caps
+  ([#577](https://github.com/docs-plus/docs.plus/issues/577)).
+- `scripts/redis-sync-probe.ts` gains `--mode saved`, `--mode rows`, and `--fixture-seed 726`
+  ([#703](https://github.com/docs-plus/docs.plus/issues/703),
+  [#758](https://github.com/docs-plus/docs.plus/issues/758)).
+- The e2e harness picks ports from 20000-31999 to prevent `EADDRINUSE` flakes
+  ([#730](https://github.com/docs-plus/docs.plus/issues/730)).
+- `typecheck` runs `bun check --no-script`, not `tsc --noEmit`
+  ([#794](https://github.com/docs-plus/docs.plus/issues/794)).
 
 ## [2.3.6] — 2026-11-16
 

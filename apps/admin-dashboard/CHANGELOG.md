@@ -10,6 +10,12 @@ This app is private and ships inside docs.plus, so each heading names the docs.p
 
 ## [Unreleased]
 
+### Internal
+
+- `docker/Dockerfile.bun` copies `apps/github-relay/package.json` so `bun install --frozen-lockfile` resolves the workspace member.
+
+## [2.3.7] — 2026-11-30
+
 ### Documentation
 
 - `README.md` names `bun check --no-script` as the type check
@@ -17,7 +23,6 @@ This app is private and ships inside docs.plus, so each heading names the docs.p
 
 ### Internal
 
-- `docker/Dockerfile.bun` copies `apps/github-relay/package.json` so `bun install --frozen-lockfile` resolves the workspace member.
 - `tsconfig.json` drops `baseUrl` and gives its 8 `paths` a leading `./`, so TS 7 and `bun check`
   accept it. `bun check` now checks 74 files here, not 0. `typecheck` runs `bun check --no-script`,
   not `tsc --noEmit` ([#794](https://github.com/docs-plus/docs.plus/issues/794)).
