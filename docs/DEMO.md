@@ -1049,6 +1049,60 @@ Filtered to this section? [Show the whole document](/demo).
 
 The newest release comes first. Most parts end with a filter link to the place on this page that shows it.
 
+## docs.plus 2.3.7
+
+![docs.plus 2.3.7: 54 wins. Zero duplicates. 76 % fewer flaws. A pad shows a 1.13.0 flowchart with H2O, List<T> on a custom fill, and a Word tracked-changes warning, with three live proof cards: Safari 27.2 local cache rows falling from 13 to 1 (92 % fewer), duplicate versions falling from 5 of 414 to 0 of 624 (none), and known server security issues falling from 6,515 to 1,527 on Debian 13 (76 % fewer) with Google Analytics off](/demo-assets/release-2.3.7-banner.png)
+
+Released on 30 November 2026.
+
+This release is built on measured improvements: 54 public tasks closed and 15 audited before-and-after benchmarks across reliability, memory, speed, and security.
+
+### Faster and steadier
+
+==Safari 27.2 local cache rows fell 92 % (13 to 1 on every reload), duplicate versions in document history dropped to 0 of 624 over 7 days, and server security issues fell 76 % on Debian 13.==
+
+We measured the old and the new the same way. Each row says where we measured it.
+
+|                                                              | Before          | Now                    | Change                  | Measured on                                       |
+| ------------------------------------------------------------ | --------------- | ---------------------- | ----------------------- | ------------------------------------------------- |
+| Safari local cache rows after reload                         | 13 rows         | **1 row**              | **92 % fewer**          | our live site in Safari 27.2, 5 reloads in a row  |
+| Duplicate versions in document history                       | 5 of 414        | **0 of 624**           | **none**                | our live site, 7 days (2026-11-23 to 2026-11-30)  |
+| New pads that lost saves on an early server restart          | 7 of 10         | **0 of 10**            | **100 % fewer**         | local server test, 10 runs each                   |
+| AI-app edit on a 3.6 MB pad, pad already open                | 2,273.5 ms      | **274.5 ms**           | **87 % less time**      | one laptop, middle of 5 runs                      |
+| AI-app edit on a 3.6 MB pad, pad closed                      | 3,470.9 ms      | **1,554.4 ms**         | **55 % less time**      | one laptop, middle of 5 runs                      |
+| Memory added by one crafted Word table cell on export        | 577.6 MB        | **10.6 MB**            | **98 % less memory**    | one laptop, middle of 5 runs                      |
+| Memory added by the largest admitted Word import we measured | 841.9 MiB       | **219.0 MiB**          | **73 % less memory**    | one laptop, middle of 5 runs                      |
+| Known security issues in installed server packages           | 6,515           | **1,527**              | **76 % fewer**          | our live server, Debian 11 to Debian 13 in place  |
+| Edge router CPU throttling under a local flood test          | 23.18 s         | **0.05–0.19 s**        | **99 % less**           | local Docker flood test, 5 runs                   |
+| Monitoring self-logs stored per day                          | 1,392,680 lines | **1,343 lines**        | **99 % fewer**          | our live site, 7 days before vs 7 days after      |
+| Docs-only checks in CI                                       | 278 s           | **52 s**               | **81 % less time**      | our CI pipeline, 7 runs before vs 5 runs after    |
+| Type-checking all 15 workspaces                              | 5.28 s (22 s)   | **0.44 s (2 s in CI)** | **91 % less (90 % CI)** | one laptop, middle of 5 runs (and 7 vs 5 CI runs) |
+| Code format check across the repo                            | 10.82 s         | **0.15 s**             | **98 % less time**      | one laptop, middle of 5 runs                      |
+| Webapp container install time during deploys                 | 158.0 s         | **24.8 s**             | **84 % less time**      | our deploy pipeline, 6 deploys before vs 15 after |
+
+_On the AI-app laptop run, background store-job time rose 11 % (open) and 27 % (closed), cold reads rose 22 %, and a nearby commit was present in the after run; on our live site over 7 days, all 462 AI-app calls ran with zero failed saves. The Debian 11 to Debian 13 row is a server upgrade (Linux 5.10 to 6.12, OpenSSL 1.1.1w to 3.5.7, OpenSSH 8.4p1 to 10.0p1), not a docs.plus code change. The webapp install changes behind the last row shipped in 2.3.0, and this release measured them on our live pipeline._
+
+On this page: [/demo/duplicate versions](/demo/duplicate%20versions).
+
+### Enhancements and fixes
+
+- [x] **New pads keep saving through an early restart.** If our live sync server restarts in a new pad's first seconds, your typing keeps saving instead of stalling in your browser. In a local test, 7 of 10 pads saved nothing before, and 0 of 10 after (100 % fewer).
+- [x] **Safari's local browser cache stays small.** In Safari 27.2 on our live site, 13 saved update rows compact to 1 row on every reload (92 % fewer, 5 reloads in a row). Even if Safari clears that local cache while you type, live edits still reach another browser in 452 ms.
+- [x] **Zero duplicate versions in history.** When two servers save the same state, history now keeps one version and lists every contributor. Over 7 days on our live site, identical back-to-back versions fell from 5 of 414 (1.20 %) to 0 of 624 (0 %, none).
+- [x] **Richer flowcharts and charts.** Our chart engine moved from 1.8.0 to 1.13.0, drawing 11 new HTML tags (`<sub>`, `<sup>`, `<code>`, `<kbd>`, `<samp>`, `<tt>`, `<u>`, `<ins>`, `<var>`, `<cite>`, `<dfn>`), keeping text like `List<T>` intact, staying readable on custom fills in dark themes, and naming exact source lines on mistakes.
+- [x] **Safer Word imports and exports.** Importing a Word file with tracked changes warns you first that tracked changes were accepted. Exporting clamps extreme table cell spans at 64, and imports cap pictures at 128 and show clear busy or picture-cap notices.
+- [x] **Slow uploads and chat retries.** Slow media uploads now have up to 5 minutes (300 seconds, up from 60 seconds; 5 of 5 slow 10 MiB uploads over 102.49–102.52 s finished cleanly vs failing at 60.21 s), and a failed chat message scrolls its full 24 px Retry button into view.
+
+> One crafted Word table cell asking to span `100,000` columns used to add **577.6 MB** on export — bigger than the server's whole 512 MB cap. Clamping spans at `64` cut that to **10.6 MB** (98 % less memory, one laptop).
+
+### Safer by default
+
+- **Google Analytics is turned off on docs.plus.** Pad addresses are no longer sent to Google (5 of 5 leaking visits before, 0 of 5 after), and our Privacy page now lists Google for sign-in only.
+- **Closed internal and remote image endpoints.** Our web app's `/_next/image` route fetches 0 of 3 remote probe hosts (was 3 of 3), and Grafana's internal `/metrics` page is closed to the public (99 % fewer bytes).
+- **Upgraded edge router and server host.** Production moved to Traefik `v3.7.18` with doubled CPU headroom and Debian 13, switched SSH to keys only with `fail2ban`, locked secret files to the deploy user only, isolated deploy jobs from app secrets (74 keys to none), and added a 3-day wait on new third-party packages.
+
+Read every change in the [GitHub Release](https://github.com/docs-plus/docs.plus/releases/tag/v2.3.7) and the [CHANGELOG](https://github.com/docs-plus/docs.plus/blob/main/CHANGELOG.md).
+
 ## docs.plus 2.3.6
 
 ![docs.plus 2.3.6: the home page sends 75 % less code, from 3,869,403 to 965,119 bytes. Three cards show faster document reads after our database moved to London: 180 to 7.5 ms (96 % less time), 1,365 to 46.5 ms (97 % less), and 72.6 to 5.0 ms (93 % less)](/demo-assets/release-2.3.6-banner.png)
