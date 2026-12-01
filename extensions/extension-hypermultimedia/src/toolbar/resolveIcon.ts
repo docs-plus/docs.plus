@@ -4,7 +4,7 @@ import { getCurrentMediaPlacement, type MediaPlacementId } from '../utils/media-
 import type { MediaActionContext } from './types'
 
 type BuiltinIconKey =
-  'caption' | 'view-original' | 'download' | 'replace' | 'copy' | 'delete' | 'more'
+  'caption' | 'view-original' | 'download' | 'replace' | 'alt-text' | 'copy' | 'delete' | 'more'
 
 type PlacementIconKey = `align:${MediaPlacementId}`
 
@@ -38,6 +38,7 @@ const BUILTIN_MATERIAL: Record<BuiltinIconKey, () => string> = {
   'view-original': () => Icons.ExternalLink({ size: ICON_SIZE }),
   download: () => Icons.Download({ size: ICON_SIZE }),
   replace: () => Icons.Replace({ size: ICON_SIZE }),
+  'alt-text': () => Icons.AltText({ size: ICON_SIZE }),
   copy: () => Icons.Copy({ size: ICON_SIZE }),
   delete: () => Icons.Trash({ size: ICON_SIZE }),
   more: () => Icons.More({ size: ICON_SIZE })

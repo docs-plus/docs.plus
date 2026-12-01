@@ -139,6 +139,8 @@ describe('media toolbar overlay', () => {
     cy.realPress('Enter')
     cy.get('.media-toolbar__menu[role="menu"] [data-action-id="replace"]').should('have.focus')
     cy.realPress('ArrowDown')
+    cy.get('.media-toolbar__menu [data-action-id="alt-text"]').should('have.focus')
+    cy.realPress('ArrowDown')
     cy.get('.media-toolbar__menu [data-action-id="copy"]').should('have.focus')
     cy.realPress('Escape')
     cy.get('.media-toolbar__menu').should('not.exist')
@@ -149,6 +151,7 @@ describe('media toolbar overlay', () => {
     // The menu sits outside the editor, where one press must not delete media (#376).
     cy.realPress('Backspace')
     cy.nodeCount('image').should('eq', 1)
+    cy.realPress('ArrowDown')
     cy.realPress('ArrowDown')
     cy.realPress('Enter')
     cy.get('.media-toolbar__menu').should('not.exist')
@@ -212,6 +215,50 @@ describe('media toolbar overlay', () => {
       .and('have.text', 'Enter a valid YouTube URL')
     cy.get('.floating-popover .media-toolbar__input').should('have.attr', 'aria-invalid', 'true')
     cy.nodeAttr('youtube', 'src').should('eq', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ')
+    // Alt text is image-only — video/embed overflow menus do not include it.
+    cy.get('body').click(5, 5)
+    cy.get('#editor .hypermultimedia--youtube__content').trigger('mouseover', { force: true })
+    cy.get('#editor .media-toolbar .media-toolbar__more').click()
+    cy.get('.floating-popover .media-toolbar__menu [data-action-id="alt-text"]').should('not.exist')
+  })
+
+  it('edits and clears image alt text in place, updates the live DOM, restores on undo, and exports to Markdown', () => {
+    cy.visitPlayground()
+    cy.getEditor().then((editor) => {
+      editor.commands.setImage({
+        src: 'https://example.com/photo.png',
+        width: 320,
+        height: 200,
+        alt: 'Initial description'
+      })
+    })
+    cy.get('#editor img').should('have.attr', 'alt', 'Initial description')
+
+    cy.activateImageGripper()
+    cy.get('#editor .media-toolbar .media-toolbar__more').click()
+    cy.get('.floating-popover .media-toolbar__menu [data-action-id="alt-text"]').click()
+    cy.get('.floating-popover[aria-label="Alt text"]').should('be.visible')
+    cy.get('.floating-popover .media-toolbar__input').should('have.value', 'Initial description')
+    cy.get('.floating-popover .media-toolbar__input').clear().type('A sunset over the harbor')
+    cy.get('.floating-popover .media-toolbar__submenu-item').contains('Save').click()
+
+    // Live DOM <img> and node attr both update in place, and Markdown export carries the new alt.
+    cy.get('#editor img').should('have.attr', 'alt', 'A sunset over the harbor')
+    cy.nodeAttr('image', 'alt').should('eq', 'A sunset over the harbor')
+    cy.getEditor().then((editor) => {
+      expect(editor.getMarkdown()).to.include('![A sunset over the harbor](')
+      editor.commands.undo()
+    })
+    cy.get('#editor img').should('have.attr', 'alt', 'Initial description')
+    cy.nodeAttr('image', 'alt').should('eq', 'Initial description')
+
+    // Clearing alt text is allowed (decorative image) and writes empty alt="" to the DOM.
+    cy.activateImageGripper()
+    cy.get('#editor .media-toolbar .media-toolbar__more').click()
+    cy.get('.floating-popover .media-toolbar__menu [data-action-id="alt-text"]').click()
+    cy.get('.floating-popover .media-toolbar__input').clear().type('{enter}')
+    cy.get('#editor img').should('have.attr', 'alt', '')
+    cy.nodeAttr('image', 'alt').should('eq', '')
   })
 })
 

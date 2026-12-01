@@ -15,6 +15,7 @@ import { Video, VideoOptions } from './nodes/video/video'
 import { Vimeo, VimeoOptions } from './nodes/vimeo/vimeo'
 import { X, XOptions } from './nodes/x/x'
 import { Youtube, YoutubeOptions } from './nodes/youtube/youtube'
+import type { AltTextPopoverFactory } from './toolbar/altText'
 import type { ReplaceUrlPopoverFactory } from './toolbar/replaceUrl'
 import type { MediaToolbarIconsResolver } from './toolbar/resolveIcon'
 import type { MediaActionContext, MediaActionsResolver, MediaToolbarFactory } from './toolbar/types'
@@ -52,6 +53,12 @@ export interface HyperMultimediaKitOptions {
    * sheet). Omit to use the built-in URL editor.
    */
   replaceUrlPopover?: ReplaceUrlPopoverFactory
+  /**
+   * Alt-text popover slot for images. Return the popover content for the
+   * node-anchored dialog, or `null` to opt out so the host renders its own
+   * surface. Omit to use the built-in alt text editor.
+   */
+  altTextPopover?: AltTextPopoverFactory
   /** Return true for host-uploaded assets so "View original" is hidden (image/video/audio). */
   isUploadedMedia?: (ctx: MediaActionContext) => boolean
 }
@@ -81,6 +88,7 @@ export const HyperMultimediaKit = Extension.create<HyperMultimediaKitOptions>({
       mediaActions: this.options.mediaActions,
       mediaToolbarIcons: this.options.mediaToolbarIcons,
       replaceUrlPopover: this.options.replaceUrlPopover,
+      altTextPopover: this.options.altTextPopover,
       isUploadedMedia: this.options.isUploadedMedia
     }
   },

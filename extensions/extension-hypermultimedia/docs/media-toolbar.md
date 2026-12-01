@@ -16,6 +16,7 @@ A tap opens the same toolbar for `image` and `audio` only. Every provider embed 
 | View original              | `view-original` | inline    | any node with a `src`; `isUploadedMedia` hides it for an uploaded image, video or audio |
 | Download                   | `download`      | inline    | image, video, audio — and only with a `src`                                             |
 | Replace URL                | `replace`       | overflow  | every node, including one with an empty or broken `src`                                 |
+| Alt text                   | `alt-text`      | overflow  | image                                                                                   |
 | Copy                       | `copy`          | overflow  | all                                                                                     |
 | Delete                     | `delete`        | overflow  | all                                                                                     |
 | Post options (size, theme) | `x-options`     | overflow  | x                                                                                       |
@@ -75,15 +76,15 @@ A `MediaAction` is `{ id, label, icon?, placement: 'inline' | 'overflow', isVisi
 
 `mediaToolbarIcons` swaps SVG markup without touching toolbar layout. Keys:
 
-| Key                                                                                    | Slot                                                                                                      |
-| -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `caption`, `view-original`, `download`, `replace`, `copy`, `delete`, `more`            | Built-in toolbar / overflow                                                                               |
-| `align:inline`, `align:center`, `align:right`, `align:float-left`, `align:float-right` | Inline align button + alignment submenu. `align:inline` is the Left placement, not the inline node group. |
-| Custom action `id` (for example `comment`)                                             | Actions you add through `mediaActions`                                                                    |
+| Key                                                                                     | Slot                                                                                                      |
+| --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `caption`, `view-original`, `download`, `replace`, `alt-text`, `copy`, `delete`, `more` | Built-in toolbar / overflow                                                                               |
+| `align:inline`, `align:center`, `align:right`, `align:float-left`, `align:float-right`  | Inline align button + alignment submenu. `align:inline` is the Left placement, not the inline node group. |
+| Custom action `id` (for example `comment`)                                              | Actions you add through `mediaActions`                                                                    |
 
 Return `null` or `undefined` to keep the built-in Material Symbols icon; return markup to override it.
 
-`replaceUrlPopover` swaps the Replace URL form content. The factory receives `ReplaceUrlPopoverOptions` — `{ editor, nodeType, nodePos, src, validate, apply, close }`. `validate` returns an error message or `null`, and `apply` commits the normalized URL and closes. Return the element to mount, or `null` so the host renders its own surface. The docs.plus webapp returns `null` and opens a bottom sheet on mobile. The built-in content `createReplaceUrlPopover` and the action's open path `openReplaceUrlPopover` are both exported for reuse.
+`replaceUrlPopover` swaps the Replace URL form content. The factory receives `ReplaceUrlPopoverOptions` — `{ editor, nodeType, nodePos, src, validate, apply, close }`. `validate` returns an error message or `null`, and `apply` commits the normalized URL and closes. Return the element to mount, or `null` so the host renders its own surface. The docs.plus webapp returns `null` and opens a bottom sheet on mobile. The built-in content `createReplaceUrlPopover` and the action's open path `openReplaceUrlPopover` are both exported for reuse. `altTextPopover` follows the same slot contract for image alt text (`AltTextPopoverOptions`: `{ editor, nodeType, nodePos, alt, apply, close }`, with `createAltTextPopover` and `openAltTextPopover` exported).
 
 `isUploadedMedia` marks which `image`, `video` and `audio` nodes are host uploads, so View original stays hidden for them. View original always shows for a provider embed that carries a `src`:
 

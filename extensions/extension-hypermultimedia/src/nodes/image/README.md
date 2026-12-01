@@ -91,7 +91,7 @@ Hover the image (desktop) or tap it (touch) to activate the gripper. Four side h
 
 ## Toolbar
 
-The shared media toolbar mounts in the image's top-right corner — inline: alignment, wrap margin, caption, view original, download; overflow `…`: Replace URL, copy, delete. Customize it with the kit-level `mediaActions` / `mediaToolbar` hooks — see the [media toolbar guide](https://github.com/docs-plus/docs.plus/blob/main/extensions/extension-hypermultimedia/docs/media-toolbar.md).
+The shared media toolbar mounts in the image's top-right corner — inline: alignment, wrap margin, caption, view original, download; overflow `…`: Replace URL, Alt text, copy, delete. Save on Alt text updates the `alt` attribute and live `<img>` in one undoable transaction, and Markdown export writes `![alt](src)`. Customize it with the kit-level `mediaActions` / `mediaToolbar` hooks — see the [media toolbar guide](https://github.com/docs-plus/docs.plus/blob/main/extensions/extension-hypermultimedia/docs/media-toolbar.md).
 
 ## Caption
 

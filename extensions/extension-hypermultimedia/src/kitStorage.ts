@@ -1,6 +1,7 @@
 import type { Editor } from '@tiptap/core'
 
 import type { MediaLoadingShellOption } from './loading/types'
+import type { AltTextPopoverFactory } from './toolbar/altText'
 import type { ReplaceUrlPopoverFactory } from './toolbar/replaceUrl'
 import type { MediaToolbarIconsResolver } from './toolbar/resolveIcon'
 import type { MediaActionContext, MediaActionsResolver, MediaToolbarFactory } from './toolbar/types'
@@ -14,6 +15,7 @@ export interface HyperMultimediaKitStorage {
   mediaActions?: MediaActionsResolver
   mediaToolbarIcons?: MediaToolbarIconsResolver
   replaceUrlPopover?: ReplaceUrlPopoverFactory
+  altTextPopover?: AltTextPopoverFactory
   isUploadedMedia?: (ctx: MediaActionContext) => boolean
 }
 

@@ -45,12 +45,15 @@ export type { AddXOptions } from './nodes/x/x'
 export { isValidYoutubeUrl, parseYoutubeVideoId } from './nodes/youtube/helper'
 export type { SetYoutubeVideoOptions } from './nodes/youtube/youtube'
 export {
+  type AltTextPopoverFactory,
+  type AltTextPopoverOptions,
   attachTooltip,
   canViewOriginal,
   closeMediaToolbar,
   closeToolbarPopover,
   composeMediaActions,
   copyMediaNode,
+  createAltTextPopover,
   createMediaToolbar,
   createReplaceUrlPopover,
   downloadMedia,
@@ -70,6 +73,7 @@ export {
   type MediaToolbarIconsResolver,
   type MediaToolbarLayout,
   type MediaToolbarOptions,
+  openAltTextPopover,
   openMediaPopover,
   openMediaToolbar,
   openReplaceUrlPopover,

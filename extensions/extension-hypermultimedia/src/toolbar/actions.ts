@@ -11,6 +11,7 @@ import {
   MEDIA_MARGIN_OPTIONS,
   MEDIA_PLACEMENT_OPTIONS
 } from '../utils/media-placement'
+import { openAltTextPopover } from './altText'
 import type { MediaActionsBuilder } from './compose'
 import {
   canViewOriginal,
@@ -193,6 +194,13 @@ export const BASE_ACTIONS: MediaActionList = [
   }
 ]
 
+const ALT_TEXT_ACTION: MediaAction = {
+  id: 'alt-text',
+  label: () => 'Alt text',
+  placement: 'overflow',
+  run: openAltTextPopover
+}
+
 const X_OPTIONS_ACTION: MediaAction = {
   id: 'x-options',
   label: () => 'Post options',
@@ -205,5 +213,6 @@ export const NODE_ACTION_RECIPES: Record<
   string,
   (builder: MediaActionsBuilder) => MediaActionsBuilder
 > = {
+  image: (builder) => builder.add(ALT_TEXT_ACTION, { after: 'replace' }),
   x: (builder) => builder.add(X_OPTIONS_ACTION, { after: 'replace' })
 }

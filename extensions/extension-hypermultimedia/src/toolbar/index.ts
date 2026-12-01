@@ -1,4 +1,10 @@
 export {
+  type AltTextPopoverFactory,
+  type AltTextPopoverOptions,
+  createAltTextPopover,
+  openAltTextPopover
+} from './altText'
+export {
   composeMediaActions,
   layoutMediaActions,
   type MediaActionAnchor,

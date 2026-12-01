@@ -9,8 +9,8 @@ import { normalizeXUrl } from '../nodes/x/helper'
 import { isValidYoutubeUrl } from '../nodes/youtube/helper'
 import { applyNodeAttributes } from '../utils/media-node-attrs'
 import { isSafeMediaSrc } from '../utils/mediaUrl'
-import { closeToolbarPopover, openMediaPopover } from './menu'
-import { type MediaToolbarIconScope, resolveMediaToolbarIcon } from './resolveIcon'
+import { createFieldDialog, mountMediaDialog } from './fieldDialog'
+import { closeToolbarPopover } from './menu'
 import type { MediaActionContext } from './types'
 
 const validatedUrl =
@@ -50,56 +50,26 @@ export interface ReplaceUrlPopoverOptions {
 
 export type ReplaceUrlPopoverFactory = (options: ReplaceUrlPopoverOptions) => HTMLElement | null
 
-export const createReplaceUrlPopover: ReplaceUrlPopoverFactory = (options) => {
-  const body = document.createElement('div')
-  body.className = 'media-toolbar__submenu'
-
-  const input = document.createElement('input')
-  input.type = 'url'
-  input.className = 'media-toolbar__input'
-  input.value = options.src
-  input.setAttribute('aria-label', 'Media URL')
-
-  const error = document.createElement('p')
-  error.className = 'media-toolbar__error'
-  error.hidden = true
-
-  const submit = () => {
-    const value = input.value.trim()
-    if (!value || value === options.src) {
-      options.close()
-      return
-    }
-    const message = options.validate(value)
-    if (message) {
-      error.textContent = message
-      error.hidden = false
-      input.setAttribute('aria-invalid', 'true')
-      return
-    }
-    options.apply(value)
-  }
-
-  input.onkeydown = (event) => {
-    if (event.key !== 'Enter') return
-    event.preventDefault()
-    submit()
-  }
-
-  const confirm = document.createElement('button')
-  confirm.type = 'button'
-  confirm.className = 'media-toolbar__submenu-item'
-  const iconScope: MediaToolbarIconScope = {
+export const createReplaceUrlPopover: ReplaceUrlPopoverFactory = (options) =>
+  createFieldDialog({
     editor: options.editor,
-    nodeType: options.nodeType
-  }
-  const icon = resolveMediaToolbarIcon(iconScope, 'replace') ?? ''
-  confirm.innerHTML = `${icon}<span>Replace</span>`
-  confirm.onclick = submit
-
-  body.append(input, confirm, error)
-  return body
-}
+    nodeType: options.nodeType,
+    inputType: 'url',
+    value: options.src,
+    ariaLabel: 'Media URL',
+    submitLabel: 'Replace',
+    iconKey: 'replace',
+    onSubmit: (raw) => {
+      const value = raw.trim()
+      if (!value || value === options.src) {
+        options.close()
+        return
+      }
+      const message = options.validate(value)
+      if (message) return message
+      options.apply(value)
+    }
+  })
 
 export function openReplaceUrlPopover(ctx: MediaActionContext): void {
   const factory = getKitStorage(ctx.editor).replaceUrlPopover ?? createReplaceUrlPopover
@@ -124,20 +94,11 @@ export function openReplaceUrlPopover(ctx: MediaActionContext): void {
     },
     close
   })
-  // Null = host surface; still dismiss the overflow menu the action was invoked from.
-  if (!content) {
-    close()
-    return
-  }
 
-  openMediaPopover({
+  mountMediaDialog({
+    ctx,
     kind: 'media-replace',
-    content,
-    trigger: ctx.wrapper,
-    variant: 'dialog',
-    role: 'dialog',
     ariaLabel: 'Replace URL',
-    toggle: false
+    content
   })
-  content.querySelector('input')?.focus()
 }

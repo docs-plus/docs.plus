@@ -97,6 +97,12 @@ export function createImageNodeView(options: ImageOptions, editor: Editor) {
           })
         }
 
+        if (updatedNode.attrs.alt !== attrsSnapshot.alt) {
+          const nextAlt = updatedNode.attrs.alt
+          if (nextAlt !== undefined && nextAlt !== null) img.setAttribute('alt', String(nextAlt))
+          else img.removeAttribute('alt')
+        }
+
         caption.sync(readCaption(updatedNode))
         attrsSnapshot = updatedNode.attrs
         return true
