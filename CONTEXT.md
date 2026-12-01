@@ -140,7 +140,7 @@ Shared names for docs.plus domain concepts. Architecture reviews and deepenings 
 - **Status** — writing `users.status`. Heartbeat and visibility stay `updateUser` plus RLS. Tab close is a keepalive `PATCH` to Supabase REST. The client never reads it back, and migration `20261009120500` removed the client SELECT grant (#434). Not a Hono route.
 - **Confirm** — unused Next `GET /api/auth/callback/confirm`. Deleted. No Hono stand-in and no Pages `auth/callback` page.
   _Avoid_: validate-email, updateUserStatus
-- **Email setup** — the admin dashboard page (`apps/admin-dashboard/src/pages/email.tsx`) and its two routes, `GET /api/admin/email/setup` and `POST /api/admin/email/setup/test-send`. It shows each secret as `set` or `missing`, never its value. No route writes `.env` (#423).
+- **Email setup** — the admin dashboard Delivery page (`apps/admin-dashboard/src/pages/delivery.tsx`) and its two routes, `GET /api/admin/email/setup` and `POST /api/admin/email/setup/test-send`. It shows each secret as `set` or `missing`, never its value. No route writes `.env` (#423).
   _Avoid_: email health (the public `GET /api/email/health` is the Email gateway status, which returns `status` and `queue_connected` only)
 - **Push gateway status** — `GET /api/admin/push/gateway`, admin only. It answers 200 even when push is not configured, so read the VAPID and queue flags in the body. The public `GET /health/push` is removed and answers 404 (#433).
   _Avoid_: push health
