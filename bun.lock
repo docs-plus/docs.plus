@@ -49,6 +49,7 @@
       "name": "@docs.plus/admin-dashboard",
       "version": "1.0.0",
       "dependencies": {
+        "@floating-ui/react": "^0.27.20",
         "@sentry/nextjs": "11.10.0",
         "@supabase/supabase-js": "catalog:",
         "@tanstack/react-query": "catalog:",
