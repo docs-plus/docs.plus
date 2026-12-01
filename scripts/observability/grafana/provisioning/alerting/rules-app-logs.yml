@@ -345,3 +345,45 @@ groups:
               conditions:
                 - evaluator: { type: gt, params: [50] }
               refId: C
+
+      - uid: incident-github-relay-delivery
+        title: GitHub relay delivery failure
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: 'GitHub relay dropped a Discord job, failed a channel permission check, or failed a scheduled digest. Check docsplus-github-relay logs, fix the cause, then redeliver the webhook from GitHub or trigger POST /internal/digest with force: true.'
+          runbook_url: 'https://github.com/docs-plus/docs.plus/blob/main/apps/github-relay/README.md#discord-bot-setup'
+        data:
+          - refId: A
+            queryType: instant
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: loki
+            model:
+              datasource: { type: loki, uid: loki }
+              # Scoped to github-relay so Grafana and Loki query logs never self-fire.
+              expr: 'sum(count_over_time({service="github-relay"} |~ "Dropping (non-retryable )?job |Channel permission check failed|(Daily digest|2-week report|Monthly report) failed:" [10m])) or vector(0)'
+              queryType: instant
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              datasource: { type: __expr__, uid: __expr__ }
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              datasource: { type: __expr__, uid: __expr__ }
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+              refId: C
