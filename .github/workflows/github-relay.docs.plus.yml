@@ -84,6 +84,41 @@ jobs:
           done
           [ "${ok}" = 1 ] || { echo "::error::github-relay not healthy after 45s"; exit 1; }
 
+      - name: 🔑 Verify Discord channel permissions
+        if: inputs.action != 'restart'
+        run: |
+          docker compose -f "${COMPOSE_FILE}" --env-file "${ENV_FILE}" exec -T github-relay \
+            bun -e "
+              const url = 'http://127.0.0.1:' + (process.env.PORT || '4050') + '/health';
+              for (let i = 0; i < 15; i++) {
+                const body = await fetch(url).then((r) => r.json());
+                const ch = body.channels;
+                if (!ch) {
+                  console.log('::warning::/health does not expose channels field; skipping check');
+                  process.exit(0);
+                }
+                if (ch.checkedAt) {
+                  for (const r of ch.results || []) {
+                    const name = r.channelName ? r.channelKey + ' (' + r.channelName + ')' : r.channelKey;
+                    const detail = r.ok ? 'OK' : (r.error || 'missing ' + (r.missing || []).join(', '));
+                    console.log('[' + r.status + '] ' + name + ': ' + detail);
+                  }
+                  if (ch.hasDenied) {
+                    console.log('::error::Discord channel permissions missing or unsupported; check output above');
+                    process.exit(1);
+                  }
+                  if (ch.hasTransientError) {
+                    console.log('::warning::Discord API returned a transient error during permission check; relay is healthy and will retry');
+                    process.exit(0);
+                  }
+                  console.log('✅ Discord channel permissions verified');
+                  process.exit(0);
+                }
+                await Bun.sleep(1000);
+              }
+              console.log('::warning::Discord permission check still pending after 15s; relay is healthy');
+            "
+
       - name: 📣 Notify failure
         if: failure()
         run: bash scripts/ci/notify-telegram.sh "${OBS_ENV_SOURCE}" "📣 GitHub Relay deploy FAILED (${GITHUB_SHA}, run ${GITHUB_RUN_ID})"
