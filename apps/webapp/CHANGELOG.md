@@ -32,6 +32,8 @@ plus the house order in [`RELEASE_POLICY.md`](../../RELEASE_POLICY.md).
 
 ### Changed
 
+- `mediaToolbarLucide.ts` maps the new `alt-text` toolbar icon key to `LuFileText`
+  ([#798](https://github.com/docs-plus/docs.plus/issues/798)).
 - `conversionErrors.ts` now maps HTTP `503` to `"This document is busy. Try again in a few
 seconds."` when a large snapshot decode times out waiting for the `rest-api` decode slot
   ([#754](https://github.com/docs-plus/docs.plus/issues/754)).
@@ -137,6 +139,12 @@ seconds."` when a large snapshot decode times out waiting for the `rest-api` dec
 
 ### Internal
 
+- `src/utils/logger.ts` now emits single-line Pino-compatible JSON (`level`: `20`/`30`/`40`/`50`,
+  `time`, `msg`, cycle-safe serialized `Error`/context fields, and non-overwritable core keys) on
+  the server in non-development environments so Alloy extracts `level` labels for Loki and
+  `incident-error-surge`, aligned `logger.structured()` to numeric Pino levels, and routed
+  fallback logs in `src/utils/observability.ts` and `src/utils/supabase/error-handler.ts` through
+  `logger` (`src/utils/logger.test.ts`) ([#711](https://github.com/docs-plus/docs.plus/issues/711)).
 - `docker/Dockerfile.bun` copies `apps/github-relay/package.json` so `bun install --frozen-lockfile` resolves the workspace member.
 - Added `apps/webapp/scripts/bench-pad-fill.ts` to time cold `/demo` fills and sum collab
   WebSocket bytes via CDP ([#738](https://github.com/docs-plus/docs.plus/issues/738)).

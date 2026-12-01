@@ -8,6 +8,20 @@ historical Conventional Commits format. The project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- Added an **Alt text** action (`alt-text`) in the image node's `…` More actions overflow menu
+  (`NODE_ACTION_RECIPES.image`), backed by `createAltTextPopover` / `openAltTextPopover` and the
+  `altTextPopover` kit slot, allowing users to edit or clear image `alt` text in one undoable
+  transaction with Markdown export round-trip support
+  ([#798](https://github.com/docs-plus/docs.plus/issues/798)).
+
+### Fixed
+
+- Synced `updatedNode.attrs.alt` to the live `<img>` DOM attribute inside `createImageNodeView`'s
+  `update()` handler so editing or undoing image `alt` text updates the rendered element in place
+  without a reload ([#798](https://github.com/docs-plus/docs.plus/issues/798)).
+
 ### Security
 
 - Replaced the backtracking image-URL regex in `isImageUrl` with WHATWG `URL` parsing and an

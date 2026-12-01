@@ -10,6 +10,14 @@ This app is private and ships inside docs.plus, so each heading names the docs.p
 
 ## [Unreleased]
 
+### Fixed
+
+- `ActionsDropdown` now renders through `@floating-ui/react` (`FloatingPortal`, `strategy: 'fixed'`,
+  `flip`, `shift`, `useClick`, `useDismiss`, `useRole`) so the Documents table's `overflow-x-auto`
+  wrapper no longer clips the row-actions menu on the last row or single-row searches, while
+  adding `Escape` dismissal and removing per-row document `mousedown` listeners
+  ([#849](https://github.com/docs-plus/docs.plus/issues/849)).
+
 ### Internal
 
 - `docker/Dockerfile.bun` copies `apps/github-relay/package.json` so `bun install --frozen-lockfile` resolves the workspace member.

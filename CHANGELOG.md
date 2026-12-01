@@ -12,6 +12,9 @@ This file is the product changelog. Every app, package and extension keeps its o
 
 ### Added
 
+- Images now include an **Alt text** action in the media toolbar's `⋯` More actions menu to edit
+  or clear a picture's description in one undoable step, syncing the live `<img>` DOM and Markdown
+  export ([#798](https://github.com/docs-plus/docs.plus/issues/798)).
 - Anyone signed in can now duplicate any readable public or Open document into their own copy
   ([#820](https://github.com/docs-plus/docs.plus/issues/820)).
 - AI coding agents and crawlers get `/llms.txt` (`200 text/plain; charset=utf-8`), and Command
@@ -146,6 +149,9 @@ This file is the product changelog. Every app, package and extension keeps its o
   ([#825](https://github.com/docs-plus/docs.plus/issues/825)).
 - The MCP connector no longer advertises `tools.listChanged`, matching its fixed tool set. Detail:
   `apps/hocuspocus.server/CHANGELOG.md` ([#460](https://github.com/docs-plus/docs.plus/issues/460)).
+- The admin Documents row-actions menu now renders in a Floating UI portal so it is never clipped
+  by the table's horizontal scroll box, even on single-row search results. Detail:
+  `apps/admin-dashboard/CHANGELOG.md` ([#849](https://github.com/docs-plus/docs.plus/issues/849)).
 
 ### Security
 
@@ -190,6 +196,10 @@ This file is the product changelog. Every app, package and extension keeps its o
 
 ### Internal
 
+- Webapp server logs in production now write single-line Pino JSON (`level` `20`/`30`/`40`/`50`,
+  `time`, `msg`, and cycle-safe serialized errors/context) so Alloy extracts `level="50"` for
+  Loki and Grafana alerts without changing browser or local dev logs. Detail:
+  `apps/webapp/CHANGELOG.md` ([#711](https://github.com/docs-plus/docs.plus/issues/711)).
 - Upgraded the `release-product` skill (`.agents/skills/release-product/SKILL.md`), refactored
   `.claude/workflows/release-product.js` into three sequential stages (`Prep` → `release-note` and
   `COVERAGE.md` → `demo-page` and `banner-brief`), and added
