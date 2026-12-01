@@ -352,19 +352,18 @@ revoke all on function public.consume_push_queue(int, int) from public, anon, au
 grant execute on function public.consume_push_queue(int, int) to service_role;
 
 
--- Acknowledge processed message (archive to pgmq.a_push_notifications for stats)
+-- Acknowledge processed message (delete from queue so archive does not grow unbounded)
 create or replace function public.ack_push_message(p_msg_id bigint)
 returns boolean
 language sql
 security definer
 set search_path = public
 as $$
-    select pgmq.archive('push_notifications', p_msg_id);
+    select pgmq.delete('push_notifications', p_msg_id);
 $$;
 
 comment on function public.ack_push_message(bigint) is
-'Acknowledges a push notification message was processed successfully.
-Archives the message (moves to pgmq.a_push_notifications) for stats tracking.';
+'Acknowledges a push notification message was processed successfully and deletes it from the queue.';
 
 revoke all on function public.ack_push_message(bigint) from public, anon, authenticated;
 grant execute on function public.ack_push_message(bigint) to service_role;
@@ -448,49 +447,48 @@ grant execute on function public.unregister_push_subscription(text) to authentic
 -- 7. Admin/Monitoring Functions
 -- =============================================================================
 
--- 7a. Push queue stats (pipeline health, archive counts, last push sent)
+-- 7a. Push queue stats (pipeline health via pgmq.metrics — no archive table scan)
 create or replace function public.get_push_queue_stats()
 returns jsonb
 language sql
 security definer
 set search_path = public
 as $$
-    with queue_stats as (
+    with queue_metrics as (
         select
-            count(*) as queue_length,
-            extract(epoch from (now() - min(enqueued_at))) as oldest_msg_age_sec
-        from pgmq.q_push_notifications
-    ),
-    archive_stats as (
-        select
-            count(*) as messages_processed,
-            max(archived_at) as last_archived_at
-        from pgmq.a_push_notifications
+            coalesce(queue_length, 0) as queue_length,
+            coalesce(oldest_msg_age_sec, 0) as oldest_msg_age_sec,
+            coalesce(total_messages, 0) as total_messages
+        from pgmq.metrics('push_notifications')
     ),
     subscription_stats as (
         select
             count(*) filter (where is_active) as active_subscriptions,
             count(*) filter (where not is_active) as inactive_subscriptions,
-            count(*) filter (where failed_count > 0) as failed_subscriptions,
+            count(*) filter (where failed_count > 0 or last_error is not null) as failed_subscriptions,
             max(last_used_at) as last_push_sent
         from public.push_subscriptions
     )
     select jsonb_build_object(
-        'queue_length', coalesce(q.queue_length, 0),
-        'oldest_message_age_seconds', coalesce(q.oldest_msg_age_sec, 0),
+        'queue_length', coalesce((select queue_length from queue_metrics), 0),
+        'oldest_message_age_seconds', coalesce((select oldest_msg_age_sec from queue_metrics), 0),
         'active_subscriptions', coalesce(s.active_subscriptions, 0),
         'inactive_subscriptions', coalesce(s.inactive_subscriptions, 0),
         'failed_subscriptions', coalesce(s.failed_subscriptions, 0),
-        'messages_processed', coalesce(a.messages_processed, 0),
-        'last_push_sent', coalesce(s.last_push_sent, a.last_archived_at),
+        'messages_processed', greatest(
+            coalesce((select total_messages from queue_metrics), 0)
+            - coalesce((select queue_length from queue_metrics), 0),
+            0
+        ),
+        'last_push_sent', s.last_push_sent,
         'consumer_status', case
-            when coalesce(q.queue_length, 0) = 0 then 'idle'
-            when coalesce(q.queue_length, 0) < 100 then 'healthy'
-            when coalesce(q.queue_length, 0) < 1000 then 'backlog'
+            when coalesce((select queue_length from queue_metrics), 0) = 0 then 'idle'
+            when coalesce((select queue_length from queue_metrics), 0) < 100 then 'healthy'
+            when coalesce((select queue_length from queue_metrics), 0) < 1000 then 'backlog'
             else 'critical'
         end
     )
-    from queue_stats q, archive_stats a, subscription_stats s;
+    from subscription_stats s;
 $$;
 
 comment on function public.get_push_queue_stats() is
@@ -591,8 +589,8 @@ begin
         ps.created_at
     from public.push_subscriptions ps
     join public.users u on ps.user_id = u.id
-    where ps.failed_count > 0
-    order by ps.failed_count desc
+    where ps.failed_count > 0 or ps.last_error is not null
+    order by ps.failed_count desc, ps.updated_at desc
     limit p_limit;
 end;
 $$;
@@ -662,6 +660,11 @@ begin
     and updated_at < now() - interval '30 days';
 
     get diagnostics v_deleted = row_count;
+
+    -- Prune legacy archived push messages so pgmq.a_push_notifications stays bounded
+    delete from pgmq.a_push_notifications
+    where archived_at < now() - interval '30 days';
+
     return v_deleted;
 end;
 $$;

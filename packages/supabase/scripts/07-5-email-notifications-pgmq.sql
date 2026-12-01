@@ -880,45 +880,10 @@ $$;
 
 
 -- =============================================================================
--- 11. Stats Function
+-- 11. Stats Function (removed — unused)
 -- =============================================================================
 
-create or replace function public.get_email_notification_stats()
-returns jsonb
-language plpgsql
-security definer
-stable
-set search_path = public
-as $$
-declare
-    queue_depth bigint;
-begin
-    -- Get pgmq queue depth
-    select count(*) into queue_depth
-    from pgmq.q_email_notifications_queue;
-
-    return jsonb_build_object(
-        'architecture', 'pgmq_consumer',
-        'queue', jsonb_build_object(
-            'name', 'email_notifications_queue',
-            'depth', queue_depth
-        ),
-        'email_queue', jsonb_build_object(
-            'total', (select count(*) from public.email_queue),
-            'pending', (select count(*) from public.email_queue where status = 'pending'),
-            'processing', (select count(*) from public.email_queue where status = 'processing'),
-            'sent', (select count(*) from public.email_queue where status = 'sent'),
-            'skipped', (select count(*) from public.email_queue where status = 'skipped'),
-            'failed', (select count(*) from public.email_queue where status = 'failed')
-        ),
-        'users_with_email_enabled', (
-            select count(*)
-            from public.users
-            where (notification_preferences->>'email_enabled')::boolean = true
-        )
-    );
-end;
-$$;
+drop function if exists public.get_email_notification_stats();
 
 
 -- =============================================================================
@@ -1061,10 +1026,6 @@ grant  execute on function public.update_email_status(uuid, text, text) to servi
 revoke execute on function public.cleanup_email_queue() from public, anon, authenticated;
 grant  execute on function public.cleanup_email_queue() to service_role;
 
--- Admin stats
-revoke execute on function public.get_email_notification_stats() from public, anon, authenticated;
-grant  execute on function public.get_email_notification_stats() to service_role;
-
 -- Unsubscribe write. Called from the /unsubscribe route with service_role,
 -- after Node has verified the token.
 revoke execute on function public.apply_unsubscribe(uuid, text) from public, anon, authenticated;
@@ -1089,5 +1050,4 @@ ALTER FUNCTION internal.get_email_preferences(p_user_id uuid) SET search_path = 
 ALTER FUNCTION public.queue_email_notification() SET search_path = public;
 ALTER FUNCTION public.process_email_queue() SET search_path = public;
 ALTER FUNCTION public.cleanup_email_queue() SET search_path = public;
-ALTER FUNCTION public.get_email_notification_stats() SET search_path = public;
 ALTER FUNCTION public.apply_unsubscribe(p_user_id uuid, p_action text) SET search_path = public;

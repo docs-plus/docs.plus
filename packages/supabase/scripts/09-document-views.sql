@@ -225,13 +225,15 @@ comment on table public.document_view_stats is
 -- One row per document per day. Used for trend visualization.
 
 create table if not exists public.document_views_daily (
-    document_slug   text not null,
-    view_date       date not null,
-    views           integer not null default 0,
-    unique_sessions integer not null default 0,
-    unique_users    integer not null default 0,
-    avg_duration_ms integer not null default 0,
-    bounce_count    integer not null default 0,
+    document_slug        text not null,
+    view_date            date not null,
+    views                integer not null default 0,
+    unique_sessions      integer not null default 0,
+    unique_users         integer not null default 0,
+    total_duration_ms    bigint not null default 0,
+    duration_views_count integer not null default 0,
+    avg_duration_ms      integer not null default 0,
+    bounce_count         integer not null default 0,
 
     primary key (document_slug, view_date)
 );
@@ -239,15 +241,26 @@ create table if not exists public.document_views_daily (
 create index if not exists idx_document_views_daily_date
     on public.document_views_daily (view_date desc);
 
-comment on table public.document_views_daily is
-'Daily aggregated view counts per document. Used for trend charts in admin dashboard.';
+create index if not exists idx_document_views_daily_date_cover
+    on public.document_views_daily (view_date desc)
+    include (document_slug, views, unique_users, total_duration_ms, duration_views_count, bounce_count);
 
+comment on table public.document_views_daily is
+'Daily aggregated view counts per document. Used for trend charts and rolling view totals in admin dashboard.';
+
+create table if not exists internal.document_views_rollup_state (
+    id                boolean primary key default true check (id),
+    last_processed_at timestamp with time zone not null default now()
+);
 
 -- -----------------------------------------------------------------------------
 -- 4. Create pgmq Queue for Document Views
 -- -----------------------------------------------------------------------------
 
 select from pgmq.create('document_views');
+
+create index if not exists idx_q_document_views_view_id
+    on pgmq.q_document_views ((message->>'view_id'));
 
 -- Enable RLS on the queue table (for consistency with other queues)
 alter table pgmq.q_document_views enable row level security;
@@ -515,22 +528,62 @@ set search_path = public
 as $$
 declare
     v_docs_updated integer := 0;
+    v_docs_decayed integer := 0;
     v_daily_updated integer := 0;
     v_start_time timestamp := clock_timestamp();
+    v_now timestamptz := now();
     v_last_run timestamptz;
-    v_cutoff_30d timestamptz := now() - interval '30 days';
+    v_rebuild_since date;
+    v_cutoff_7d timestamptz := (current_date - 6)::timestamptz;
+    v_cutoff_30d timestamptz := (current_date - 29)::timestamptz;
 begin
-    -- Get last successful run time (for incremental processing)
-    select max(stats_updated_at) into v_last_run from public.document_view_stats;
-    -- Default to 30 days ago if no previous run
-    v_last_run := coalesce(v_last_run - interval '1 minute', v_cutoff_30d);
+    select last_processed_at
+    into v_last_run
+    from internal.document_views_rollup_state
+    where id = true;
 
-    -- Only process documents with views since last run (incremental)
-    -- Use 30-day window for time-based stats (covers all needed data)
+    v_last_run := coalesce(v_last_run, v_cutoff_30d);
+    v_rebuild_since := least((v_last_run - interval '15 minutes')::date, current_date - 1);
+
+    -- 1. Rebuild daily rollups from the stored watermark (recovers from cron outages
+    --    and captures late update_view_duration writes without rewriting history).
+    with daily_raw as (
+        select
+            document_slug,
+            view_date,
+            count(*) as views,
+            count(distinct session_id) as unique_sessions,
+            count(distinct user_id) filter (where user_id is not null) as unique_users,
+            coalesce(sum(duration_ms) filter (where duration_ms > 0), 0)::bigint as total_duration_ms,
+            count(*) filter (where duration_ms > 0)::integer as duration_views_count,
+            coalesce(avg(duration_ms) filter (where duration_ms > 0), 0)::integer as avg_duration_ms,
+            count(*) filter (where is_bounce) as bounce_count
+        from public.document_views
+        where view_date >= v_rebuild_since
+        group by document_slug, view_date
+    )
+    insert into public.document_views_daily (
+        document_slug, view_date, views, unique_sessions,
+        unique_users, total_duration_ms, duration_views_count, avg_duration_ms, bounce_count
+    )
+    select * from daily_raw
+    on conflict (document_slug, view_date) do update set
+        views = excluded.views,
+        unique_sessions = excluded.unique_sessions,
+        unique_users = excluded.unique_users,
+        total_duration_ms = excluded.total_duration_ms,
+        duration_views_count = excluded.duration_views_count,
+        avg_duration_ms = excluded.avg_duration_ms,
+        bounce_count = excluded.bounce_count;
+
+    get diagnostics v_daily_updated = row_count;
+
+    -- 2. Upsert lifetime counters for documents touched since watermark - 15m.
+    --    Use greatest() floors so dropping 6-month partitions never erases lifetime totals.
     with docs_to_update as (
         select distinct document_slug
         from public.document_views
-        where viewed_at >= v_last_run
+        where viewed_at >= v_last_run - interval '15 minutes'
     ),
     raw_stats as (
         select
@@ -538,27 +591,23 @@ begin
             count(*) as total_views,
             count(distinct session_id) as unique_sessions,
             count(distinct user_id) filter (where user_id is not null) as unique_users,
-            -- User type breakdown
             count(*) filter (where is_authenticated and not is_anonymous) as authenticated_views,
             count(*) filter (where is_anonymous) as anonymous_views,
             count(*) filter (where not is_authenticated and not is_anonymous) as guest_views,
-            -- Device breakdown
             count(*) filter (where device_type = 'desktop') as views_desktop,
             count(*) filter (where device_type = 'mobile') as views_mobile,
             count(*) filter (where device_type = 'tablet') as views_tablet,
-            -- Engagement
-            coalesce(sum(duration_ms), 0) as total_duration_ms,
+            coalesce(sum(duration_ms) filter (where duration_ms > 0), 0) as total_duration_ms,
             coalesce(avg(duration_ms) filter (where duration_ms > 0), 0)::integer as avg_duration_ms,
             count(*) filter (where is_bounce) as bounce_count,
-            -- Time windows
             count(*) filter (where viewed_at >= current_date) as views_today,
-            count(*) filter (where viewed_at >= current_date - interval '7 days') as views_7d,
+            count(*) filter (where viewed_at >= v_cutoff_7d) as views_7d,
             count(*) filter (where viewed_at >= v_cutoff_30d) as views_30d,
-            count(distinct user_id) filter (
-                where user_id is not null and viewed_at >= current_date - interval '7 days'
+            count(distinct coalesce(user_id::text, session_id)) filter (
+                where viewed_at >= v_cutoff_7d
             ) as unique_users_7d,
-            count(distinct user_id) filter (
-                where user_id is not null and viewed_at >= v_cutoff_30d
+            count(distinct coalesce(user_id::text, session_id)) filter (
+                where viewed_at >= v_cutoff_30d
             ) as unique_users_30d,
             min(viewed_at) as first_viewed_at,
             max(viewed_at) as last_viewed_at
@@ -584,64 +633,83 @@ begin
             else 0
         end,
         views_today, views_7d, views_30d, unique_users_7d, unique_users_30d,
-        first_viewed_at, last_viewed_at, now()
+        first_viewed_at, last_viewed_at, v_now
     from raw_stats
     on conflict (document_slug) do update set
-        total_views = excluded.total_views,
-        unique_sessions = excluded.unique_sessions,
-        unique_users = excluded.unique_users,
-        authenticated_views = excluded.authenticated_views,
-        anonymous_views = excluded.anonymous_views,
-        guest_views = excluded.guest_views,
-        views_desktop = excluded.views_desktop,
-        views_mobile = excluded.views_mobile,
-        views_tablet = excluded.views_tablet,
-        total_duration_ms = excluded.total_duration_ms,
+        total_views = greatest(document_view_stats.total_views, excluded.total_views),
+        unique_sessions = greatest(document_view_stats.unique_sessions, excluded.unique_sessions),
+        unique_users = greatest(document_view_stats.unique_users, excluded.unique_users),
+        authenticated_views = greatest(document_view_stats.authenticated_views, excluded.authenticated_views),
+        anonymous_views = greatest(document_view_stats.anonymous_views, excluded.anonymous_views),
+        guest_views = greatest(document_view_stats.guest_views, excluded.guest_views),
+        views_desktop = greatest(document_view_stats.views_desktop, excluded.views_desktop),
+        views_mobile = greatest(document_view_stats.views_mobile, excluded.views_mobile),
+        views_tablet = greatest(document_view_stats.views_tablet, excluded.views_tablet),
+        total_duration_ms = greatest(document_view_stats.total_duration_ms, excluded.total_duration_ms),
         avg_duration_ms = excluded.avg_duration_ms,
-        bounce_count = excluded.bounce_count,
+        bounce_count = greatest(document_view_stats.bounce_count, excluded.bounce_count),
         bounce_rate = excluded.bounce_rate,
         views_today = excluded.views_today,
         views_7d = excluded.views_7d,
         views_30d = excluded.views_30d,
         unique_users_7d = excluded.unique_users_7d,
         unique_users_30d = excluded.unique_users_30d,
-        first_viewed_at = coalesce(document_view_stats.first_viewed_at, excluded.first_viewed_at),
-        last_viewed_at = excluded.last_viewed_at,
-        stats_updated_at = now();
+        first_viewed_at = least(coalesce(document_view_stats.first_viewed_at, excluded.first_viewed_at), excluded.first_viewed_at),
+        last_viewed_at = greatest(coalesce(document_view_stats.last_viewed_at, excluded.last_viewed_at), excluded.last_viewed_at),
+        stats_updated_at = v_now;
 
     get diagnostics v_docs_updated = row_count;
 
-    -- Update daily stats only for today and yesterday (incremental)
-    with daily_raw as (
+    -- 3. Decay rolling 1d/7d/30d counters across quiet documents so frozen counts
+    --    expire automatically even when no new views arrive.
+    with active_window as (
         select
             document_slug,
-            view_date,
-            count(*) as views,
-            count(distinct session_id) as unique_sessions,
-            count(distinct user_id) filter (where user_id is not null) as unique_users,
-            coalesce(avg(duration_ms) filter (where duration_ms > 0), 0)::integer as avg_duration_ms,
-            count(*) filter (where is_bounce) as bounce_count
+            count(*) filter (where viewed_at >= current_date)::integer as views_today,
+            count(*) filter (where viewed_at >= v_cutoff_7d)::integer as views_7d,
+            count(*)::integer as views_30d,
+            count(distinct coalesce(user_id::text, session_id)) filter (
+                where viewed_at >= v_cutoff_7d
+            )::integer as unique_users_7d,
+            count(distinct coalesce(user_id::text, session_id))::integer as unique_users_30d
         from public.document_views
-        where view_date >= current_date - 1  -- Only today and yesterday
-        group by document_slug, view_date
+        where viewed_at >= v_cutoff_30d
+        group by document_slug
     )
-    insert into public.document_views_daily (
-        document_slug, view_date, views, unique_sessions,
-        unique_users, avg_duration_ms, bounce_count
-    )
-    select * from daily_raw
-    on conflict (document_slug, view_date) do update set
-        views = excluded.views,
-        unique_sessions = excluded.unique_sessions,
-        unique_users = excluded.unique_users,
-        avg_duration_ms = excluded.avg_duration_ms,
-        bounce_count = excluded.bounce_count;
+    update public.document_view_stats s
+    set
+        views_today = coalesce(aw.views_today, 0),
+        views_7d = coalesce(aw.views_7d, 0),
+        views_30d = coalesce(aw.views_30d, 0),
+        unique_users_7d = coalesce(aw.unique_users_7d, 0),
+        unique_users_30d = coalesce(aw.unique_users_30d, 0),
+        stats_updated_at = v_now
+    from (
+        select s2.document_slug
+        from public.document_view_stats s2
+        where s2.views_today > 0 or s2.views_7d > 0 or s2.views_30d > 0
+           or s2.unique_users_7d > 0 or s2.unique_users_30d > 0
+    ) candidates
+    left join active_window aw on aw.document_slug = candidates.document_slug
+    where s.document_slug = candidates.document_slug
+      and (
+        s.views_today is distinct from coalesce(aw.views_today, 0)
+        or s.views_7d is distinct from coalesce(aw.views_7d, 0)
+        or s.views_30d is distinct from coalesce(aw.views_30d, 0)
+        or s.unique_users_7d is distinct from coalesce(aw.unique_users_7d, 0)
+        or s.unique_users_30d is distinct from coalesce(aw.unique_users_30d, 0)
+      );
 
-    get diagnostics v_daily_updated = row_count;
+    get diagnostics v_docs_decayed = row_count;
+
+    insert into internal.document_views_rollup_state (id, last_processed_at)
+    values (true, v_now)
+    on conflict (id) do update set last_processed_at = excluded.last_processed_at;
 
     return jsonb_build_object(
         'success', true,
         'documents_updated', v_docs_updated,
+        'documents_decayed', v_docs_decayed,
         'daily_records_updated', v_daily_updated,
         'duration_ms', extract(milliseconds from clock_timestamp() - v_start_time)::integer
     );
@@ -649,7 +717,7 @@ end;
 $$;
 
 comment on function public.aggregate_document_view_stats() is
-'Incrementally aggregates views into pre-computed stats. Only processes documents with new views.';
+'Aggregates views into daily and per-document stats from a stored watermark and decays quiet rolling windows.';
 
 
 -- -----------------------------------------------------------------------------
@@ -704,7 +772,7 @@ comment on function public.cleanup_old_document_views() is
 -- 10. Admin Query Functions (for Dashboard)
 -- -----------------------------------------------------------------------------
 
--- Get overall view statistics
+-- Get overall view statistics (rolling views from daily rollup, exact visitors from partitions)
 create or replace function public.get_document_views_summary()
 returns jsonb
 language sql
@@ -712,47 +780,76 @@ security definer
 stable
 set search_path = public
 as $$
+    with lifetime as (
+        select
+            coalesce(sum(total_views), 0) as total_views,
+            coalesce(sum(authenticated_views), 0) as authenticated_views,
+            coalesce(sum(anonymous_views), 0) as anonymous_views,
+            coalesce(sum(guest_views), 0) as guest_views,
+            coalesce(sum(views_desktop), 0) as views_desktop,
+            coalesce(sum(views_mobile), 0) as views_mobile,
+            coalesce(sum(views_tablet), 0) as views_tablet,
+            coalesce(sum(bounce_count), 0) as bounce_count,
+            count(*) as documents_with_views,
+            max(stats_updated_at) as last_updated
+        from public.document_view_stats
+    ),
+    daily_windows as (
+        select
+            coalesce(sum(views) filter (where view_date = current_date), 0)::bigint as views_today,
+            coalesce(sum(views) filter (where view_date >= current_date - 6), 0)::bigint as views_7d,
+            coalesce(sum(views) filter (where view_date >= current_date - 29), 0)::bigint as views_30d,
+            coalesce(sum(views) filter (where view_date >= current_date - 89), 0)::bigint as views_90d,
+            coalesce(sum(total_duration_ms) filter (where view_date >= current_date - 29), 0)::bigint as dur_sum_30d,
+            coalesce(sum(duration_views_count) filter (where view_date >= current_date - 29), 0)::bigint as dur_cnt_30d
+        from public.document_views_daily
+        where view_date >= current_date - 89
+    ),
+    distinct_visitors as (
+        select
+            count(distinct coalesce(user_id::text, session_id)) filter (
+                where viewed_at >= (current_date - 6)::timestamptz
+            )::bigint as visitors_7d,
+            count(distinct coalesce(user_id::text, session_id)) filter (
+                where viewed_at >= (current_date - 29)::timestamptz
+            )::bigint as visitors_30d,
+            count(distinct coalesce(user_id::text, session_id))::bigint as visitors_90d
+        from public.document_views
+        where viewed_at >= (current_date - 89)::timestamptz
+    )
     select jsonb_build_object(
-        'total_views', coalesce(sum(total_views), 0),
-        'unique_visitors', coalesce(sum(unique_users), 0),
-        -- Derived at read time: the stored per-doc views_today snapshot goes stale
-        -- across the UTC day boundary for documents not touched today.
-        'views_today', coalesce(
-            (select sum(views) from public.document_views_daily where view_date = current_date),
-            0
-        ),
-        'views_7d', coalesce(sum(views_7d), 0),
-        'views_30d', coalesce(sum(views_30d), 0),
-        'avg_duration_ms', coalesce(
-            (sum(total_duration_ms)::numeric / nullif(sum(total_views), 0))::integer,
-            0
-        ),
-        'bounce_rate', coalesce(
-            round((sum(bounce_count)::numeric / nullif(sum(total_views), 0)) * 100, 2),
-            0
-        ),
+        'total_views', l.total_views,
+        'unique_visitors', dv.visitors_30d,
+        'unique_visitors_7d', dv.visitors_7d,
+        'unique_visitors_30d', dv.visitors_30d,
+        'unique_visitors_90d', dv.visitors_90d,
+        'views_today', dw.views_today,
+        'views_7d', dw.views_7d,
+        'views_30d', dw.views_30d,
+        'views_90d', dw.views_90d,
+        'avg_duration_ms', coalesce((dw.dur_sum_30d::numeric / nullif(dw.dur_cnt_30d, 0))::integer, 0),
+        'bounce_rate', coalesce(round((l.bounce_count::numeric / nullif(l.total_views, 0)) * 100, 2), 0),
         'user_types', jsonb_build_object(
-            'authenticated', coalesce(sum(authenticated_views), 0),
-            'anonymous', coalesce(sum(anonymous_views), 0),
-            'guest', coalesce(sum(guest_views), 0)
+            'authenticated', l.authenticated_views,
+            'anonymous', l.anonymous_views,
+            'guest', l.guest_views
         ),
         'devices', jsonb_build_object(
-            'desktop', coalesce(sum(views_desktop), 0),
-            'mobile', coalesce(sum(views_mobile), 0),
-            'tablet', coalesce(sum(views_tablet), 0)
+            'desktop', l.views_desktop,
+            'mobile', l.views_mobile,
+            'tablet', l.views_tablet
         ),
-        'documents_with_views', count(*),
-        'last_updated', max(stats_updated_at)
+        'documents_with_views', l.documents_with_views,
+        'last_updated', l.last_updated
     )
-    from public.document_view_stats;
+    from lifetime l, daily_windows dw, distinct_visitors dv;
 $$;
 
 comment on function public.get_document_views_summary() is
-'Returns overall document view statistics for admin dashboard.
-Includes user type breakdown (authenticated/anonymous/guest) and device breakdown.';
+'Returns overall document view statistics with accurate rolling windows and exact distinct visitor counts.';
 
 
--- Get top viewed documents
+-- Get top viewed documents (supports 7, 30, 90 days, or null for all-time)
 create or replace function public.get_top_viewed_documents(
     p_limit integer default 10,
     p_days integer default 7
@@ -764,37 +861,67 @@ returns table (
     avg_duration_ms integer,
     bounce_rate numeric
 )
-language sql
+language plpgsql
 security definer
 stable
 set search_path = public
 as $$
-    select
-        document_slug,
-        case when p_days = 7 then views_7d
-             when p_days = 30 then views_30d
-             else total_views
-        end as views,
-        case when p_days = 7 then unique_users_7d
-             when p_days = 30 then unique_users_30d
-             else unique_users
-        end as unique_visitors,
-        avg_duration_ms,
-        bounce_rate
-    from public.document_view_stats
-    order by
-        case when p_days = 7 then views_7d
-             when p_days = 30 then views_30d
-             else total_views
-        end desc
-    limit p_limit;
+declare
+    v_days integer := least(greatest(coalesce(p_days, 0), 0), 365);
+    v_limit integer := least(greatest(coalesce(p_limit, 10), 1), 100);
+begin
+    if p_days is null or v_days = 0 then
+        return query
+        select
+            s.document_slug,
+            s.total_views as views,
+            s.unique_users as unique_visitors,
+            s.avg_duration_ms,
+            s.bounce_rate
+        from public.document_view_stats s
+        order by s.total_views desc
+        limit v_limit;
+    else
+        return query
+        with top_docs as (
+            select
+                d.document_slug,
+                sum(d.views)::bigint as views,
+                coalesce((sum(d.total_duration_ms)::numeric / nullif(sum(d.duration_views_count), 0))::integer, 0) as avg_duration_ms,
+                coalesce(round((sum(d.bounce_count)::numeric / nullif(sum(d.views), 0)) * 100, 2), 0) as bounce_rate
+            from public.document_views_daily d
+            where d.view_date >= current_date - (v_days - 1)
+            group by d.document_slug
+            order by sum(d.views) desc
+            limit v_limit
+        ),
+        exact_visitors as (
+            select
+                dv.document_slug,
+                count(distinct coalesce(dv.user_id::text, dv.session_id))::bigint as unique_visitors
+            from public.document_views dv
+            where dv.document_slug in (select t.document_slug from top_docs t)
+              and dv.viewed_at >= (current_date - (v_days - 1))::timestamptz
+            group by dv.document_slug
+        )
+        select
+            t.document_slug,
+            t.views,
+            coalesce(ev.unique_visitors, 0)::bigint as unique_visitors,
+            t.avg_duration_ms,
+            t.bounce_rate
+        from top_docs t
+        left join exact_visitors ev on ev.document_slug = t.document_slug
+        order by t.views desc;
+    end if;
+end;
 $$;
 
 comment on function public.get_top_viewed_documents(integer, integer) is
-'Returns top viewed documents for admin dashboard. p_days: 7, 30, or null for all time.';
+'Returns top viewed documents for 7/30/90 days (or null for all-time) with exact distinct visitors.';
 
 
--- Get view trend for a document or all documents
+-- Get view trend for a document or all documents (exact daily distinct visitors)
 create or replace function public.get_document_views_trend(
     p_document_slug text default null,
     p_days integer default 30
@@ -809,19 +936,70 @@ security definer
 stable
 set search_path = public
 as $$
+    with days_series as (
+        select generate_series(
+            current_date - (least(greatest(coalesce(p_days, 30), 1), 180) - 1),
+            current_date,
+            interval '1 day'
+        )::date as d
+    ),
+    daily_views as (
+        select
+            d.view_date,
+            sum(d.views)::bigint as views
+        from public.document_views_daily d
+        where d.view_date >= current_date - (least(greatest(coalesce(p_days, 30), 1), 180) - 1)
+          and (p_document_slug is null or d.document_slug = lower(trim(p_document_slug)))
+        group by d.view_date
+    ),
+    daily_visitors as (
+        select
+            dv.view_date,
+            count(distinct coalesce(dv.user_id::text, dv.session_id))::bigint as unique_visitors
+        from public.document_views dv
+        where dv.viewed_at >= current_date - (least(greatest(coalesce(p_days, 30), 1), 180) - 1)
+          and (p_document_slug is null or dv.document_slug = lower(trim(p_document_slug)))
+        group by dv.view_date
+    )
     select
-        view_date,
-        sum(views)::bigint as views,
-        sum(unique_users)::bigint as unique_visitors
-    from public.document_views_daily
-    where view_date >= current_date - (p_days || ' days')::interval
-      and (p_document_slug is null or document_slug = p_document_slug)
-    group by view_date
-    order by view_date;
+        ds.d as view_date,
+        coalesce(v.views, 0)::bigint as views,
+        coalesce(u.unique_visitors, 0)::bigint as unique_visitors
+    from days_series ds
+    left join daily_views v on v.view_date = ds.d
+    left join daily_visitors u on u.view_date = ds.d
+    order by ds.d;
 $$;
 
 comment on function public.get_document_views_trend(text, integer) is
-'Returns daily view counts for trend charts. Pass document_slug for single doc, null for all.';
+'Returns daily view counts and exact daily distinct visitors for trend charts.';
+
+-- Batch read of per-document rolling view stats (replaces chunked PostgREST GET loops)
+create or replace function public.get_document_view_stats_batch(p_slugs text[])
+returns table (
+    document_slug text,
+    views_7d integer,
+    views_30d integer,
+    unique_users_7d integer,
+    last_viewed_at timestamptz
+)
+language sql
+security definer
+stable
+set search_path = public
+as $$
+    select
+        s.document_slug,
+        s.views_7d,
+        s.views_30d,
+        s.unique_users_7d,
+        s.last_viewed_at
+    from public.document_view_stats s
+    where s.document_slug = any(coalesce(p_slugs, array[]::text[]));
+$$;
+
+comment on function public.get_document_view_stats_batch(text[]) is
+'Batch lookup of per-document rolling view stats by lower(documentId) array.';
 
 
 -- Get views for specific document
@@ -882,14 +1060,13 @@ create policy "Admins can read document_views_daily"
 -- 12. pg_cron Scheduling
 -- -----------------------------------------------------------------------------
 
--- Process document views queue every 10 minutes. Explicit 5-field schedule:
--- the previous 6-field '*/10 * * * * *' was intended as 10-second syntax but
--- pg_cron parsed it as every 10 minutes — keep the observed prod cadence.
+-- Process document views queue every minute so queue scans stay small and
+-- new documents show views before aggregation runs.
 do $$
 begin
     perform cron.schedule(
         'process_document_views_queue',
-        '*/10 * * * *',
+        '* * * * *',
         'select public.process_document_views_queue();'
     );
 exception when others then
@@ -946,10 +1123,12 @@ revoke execute on function public.get_document_views_summary() from public, anon
 revoke execute on function public.get_top_viewed_documents(integer, integer) from public, anon, authenticated;
 revoke execute on function public.get_document_views_trend(text, integer) from public, anon, authenticated;
 revoke execute on function public.get_document_view_stats(text) from public, anon, authenticated;
+revoke execute on function public.get_document_view_stats_batch(text[]) from public, anon, authenticated;
 grant execute on function public.get_document_views_summary() to service_role;
 grant execute on function public.get_top_viewed_documents(integer, integer) to service_role;
 grant execute on function public.get_document_views_trend(text, integer) to service_role;
 grant execute on function public.get_document_view_stats(text) to service_role;
+grant execute on function public.get_document_view_stats_batch(text[]) to service_role;
 
 -- pg_cron runs these as the owner. No browser path calls them.
 revoke all on function public.create_document_views_partitions() from public, anon, authenticated;

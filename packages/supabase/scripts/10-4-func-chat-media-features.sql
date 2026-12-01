@@ -139,6 +139,79 @@ comment on function internal.media_workspace_quota_bytes() is
 
 revoke all on function internal.media_workspace_quota_bytes() from public, anon, authenticated;
 
+create table if not exists internal.workspace_media_usage (
+  workspace_id varchar(36) primary key references public.workspaces(id) on delete cascade,
+  total_bytes bigint not null default 0,
+  object_count bigint not null default 0,
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_workspace_media_usage_bytes
+  on internal.workspace_media_usage (total_bytes desc);
+
+create or replace function internal.sync_workspace_media_usage()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, storage
+as $$
+declare
+  v_old_ws varchar(36);
+  v_new_ws varchar(36);
+  v_old_bytes bigint := 0;
+  v_new_bytes bigint := 0;
+begin
+  if tg_op in ('DELETE', 'UPDATE') and old.bucket_id = 'media' then
+    select c.workspace_id into v_old_ws
+    from public.channels c
+    where c.id = split_part(old.name, '/', 2);
+    v_old_bytes := coalesce((old.metadata->>'size')::bigint, 0);
+  end if;
+
+  if tg_op in ('INSERT', 'UPDATE') and new.bucket_id = 'media' then
+    select c.workspace_id into v_new_ws
+    from public.channels c
+    where c.id = split_part(new.name, '/', 2);
+    v_new_bytes := coalesce((new.metadata->>'size')::bigint, 0);
+  end if;
+
+  if v_old_ws is not null and v_old_ws = v_new_ws then
+    update internal.workspace_media_usage
+    set total_bytes = greatest(0, total_bytes - v_old_bytes + v_new_bytes),
+        updated_at = now()
+    where workspace_id = v_new_ws;
+    return coalesce(new, old);
+  end if;
+
+  if v_old_ws is not null then
+    update internal.workspace_media_usage
+    set total_bytes = greatest(0, total_bytes - v_old_bytes),
+        object_count = greatest(0, object_count - 1),
+        updated_at = now()
+    where workspace_id = v_old_ws;
+  end if;
+
+  if v_new_ws is not null then
+    insert into internal.workspace_media_usage (workspace_id, total_bytes, object_count, updated_at)
+    values (v_new_ws, v_new_bytes, 1, now())
+    on conflict (workspace_id) do update set
+      total_bytes = internal.workspace_media_usage.total_bytes + excluded.total_bytes,
+      object_count = internal.workspace_media_usage.object_count + 1,
+      updated_at = now();
+  end if;
+
+  return coalesce(new, old);
+end;
+$$;
+
+revoke all on function internal.sync_workspace_media_usage() from public, anon, authenticated;
+
+drop trigger if exists sync_workspace_media_usage on storage.objects;
+create trigger sync_workspace_media_usage
+after insert or update or delete on storage.objects
+for each row
+execute function internal.sync_workspace_media_usage();
+
 create or replace function internal.media_workspace_usage_rows()
 returns table(
   workspace_id varchar(36),
@@ -151,17 +224,15 @@ security definer
 set search_path = public, storage
 as $$
   select
-    c.workspace_id,
-    coalesce(sum((o.metadata->>'size')::bigint), 0)::bigint as total_bytes,
-    count(*)::bigint as object_count
-  from storage.objects o
-  inner join public.channels c on c.id = split_part(o.name, '/', 2)
-  where o.bucket_id = 'media'
-  group by c.workspace_id;
+    u.workspace_id,
+    u.total_bytes,
+    u.object_count
+  from internal.workspace_media_usage u
+  where u.total_bytes > 0 or u.object_count > 0;
 $$;
 
 comment on function internal.media_workspace_usage_rows() is
-  'Aggregates media bucket usage by workspace (channel_id = split_part(path, ''/'', 2)).';
+  'Reads per-workspace chat media usage from the trigger-maintained internal.workspace_media_usage rollup.';
 
 revoke all on function internal.media_workspace_usage_rows() from public, anon, authenticated;
 
@@ -280,6 +351,80 @@ comment on function public.get_workspace_media_storage_summary() is
 revoke all on function public.get_workspace_media_storage_summary() from public, anon, authenticated;
 grant execute on function public.get_workspace_media_storage_summary() to service_role;
 
+create or replace function public.list_workspace_media_storage(
+  p_search text default null,
+  p_sort_by text default 'total_bytes',
+  p_sort_dir text default 'desc',
+  p_limit integer default 20,
+  p_offset integer default 0
+)
+returns table(
+  workspace_id varchar(36),
+  slug text,
+  name text,
+  total_bytes bigint,
+  object_count bigint,
+  quota_bytes bigint,
+  usage_percent int,
+  total_count bigint
+)
+language sql
+stable
+security definer
+set search_path = public, storage
+as $$
+  with quota as (
+    select internal.media_workspace_quota_bytes() as q
+  ),
+  filtered as (
+    select
+      u.workspace_id,
+      w.slug,
+      w.name,
+      u.total_bytes,
+      u.object_count,
+      quota.q as quota_bytes,
+      case
+        when quota.q > 0 then round((u.total_bytes::numeric / quota.q) * 100)::int
+        else 0
+      end as usage_percent
+    from internal.media_workspace_usage_rows() u
+    left join public.workspaces w on w.id = u.workspace_id
+    cross join quota
+    where p_search is null
+       or trim(p_search) = ''
+       or u.workspace_id ilike '%' || trim(p_search) || '%'
+       or coalesce(w.slug, '') ilike '%' || trim(p_search) || '%'
+       or coalesce(w.name, '') ilike '%' || trim(p_search) || '%'
+  )
+  select
+    f.workspace_id,
+    f.slug,
+    f.name,
+    f.total_bytes,
+    f.object_count,
+    f.quota_bytes,
+    f.usage_percent,
+    count(*) over ()::bigint as total_count
+  from filtered f
+  order by
+    case when p_sort_by = 'object_count' and p_sort_dir = 'asc' then f.object_count end asc,
+    case when p_sort_by = 'object_count' and p_sort_dir <> 'asc' then f.object_count end desc,
+    case when p_sort_by = 'name' and p_sort_dir = 'asc' then coalesce(f.name, f.slug, f.workspace_id) end asc,
+    case when p_sort_by = 'name' and p_sort_dir <> 'asc' then coalesce(f.name, f.slug, f.workspace_id) end desc,
+    case when p_sort_by not in ('object_count', 'name') and p_sort_dir = 'asc' then f.total_bytes end asc,
+    case when p_sort_by not in ('object_count', 'name') and p_sort_dir <> 'asc' then f.total_bytes end desc,
+    f.workspace_id asc
+  limit least(greatest(coalesce(p_limit, 20), 1), 100)
+  offset greatest(coalesce(p_offset, 0), 0);
+$$;
+
+comment on function public.list_workspace_media_storage(text, text, text, integer, integer) is
+  'Paginated fleet list of workspace chat media usage backed by internal.workspace_media_usage.';
+
+revoke all on function public.list_workspace_media_storage(text, text, text, integer, integer) from public, anon, authenticated;
+grant execute on function public.list_workspace_media_storage(text, text, text, integer, integer) to service_role;
+
 alter function public.fetch_media_message_window(varchar, bigint, int) set search_path = public;
 alter function public.fetch_media_messages_since(varchar, bigint, int) set search_path = public;
 alter function public.get_workspace_media_storage_stats(varchar) set search_path = public, storage;
@@ -308,11 +453,10 @@ begin
     v_incoming := coalesce((new.metadata->>'size')::bigint, 0);
     v_quota := internal.media_workspace_quota_bytes();
 
-    select coalesce(sum((o.metadata->>'size')::bigint), 0) into v_used
-    from storage.objects o
-    inner join public.channels c on c.id = split_part(o.name, '/', 2)
-    where o.bucket_id = 'media'
-      and c.workspace_id = v_workspace_id;
+    select coalesce(u.total_bytes, 0) into v_used
+    from internal.workspace_media_usage u
+    where u.workspace_id = v_workspace_id;
+    v_used := coalesce(v_used, 0);
 
     if v_used + v_incoming > v_quota then
         raise exception 'Workspace media storage quota exceeded (10 GiB limit)'

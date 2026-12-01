@@ -1,82 +1,21 @@
 -- =============================================================================
--- User Retention Analytics (Phase 8)
+-- Admin Analytics & Platform Stats (Service-Role RPCs)
 -- =============================================================================
--- Provides DAU/WAU/MAU metrics, user lifecycle segments, and retention analysis.
---
--- METRICS:
---   - DAU/WAU/MAU: Active users based on online_at timestamp
---   - Stickiness: DAU/MAU ratio (engagement quality)
---   - User Lifecycle: New/Active/Returning/At Risk/Churned segments
---   - Activity Trends: Daily active user counts over time
---
--- USAGE:
---   SELECT * FROM get_retention_metrics();
---   SELECT * FROM get_user_lifecycle_segments();
---   SELECT * FROM get_dau_trend(30);
+-- Single-pass SQL RPCs for the admin dashboard.
+-- Broken online_at period-over-period deltas and unused message/heatmap RPCs
+-- are dropped explicitly below.
 -- =============================================================================
 
--- -----------------------------------------------------------------------------
--- 1. Get Retention Metrics (DAU/WAU/MAU/Stickiness)
--- -----------------------------------------------------------------------------
--- Optimized: Single query with FILTER instead of 7 separate COUNT queries
--- -----------------------------------------------------------------------------
-create or replace function public.get_retention_metrics()
-returns jsonb
-language plpgsql
-security definer
-stable
-set search_path = public
-as $$
-declare
-    v_dau integer;
-    v_wau integer;
-    v_mau integer;
-    v_dau_prev integer;
-    v_wau_prev integer;
-    v_mau_prev integer;
-    v_total_users integer;
-begin
-    -- Single optimized query using FILTER
-    select
-        count(*) filter (where online_at >= now() - interval '24 hours'),
-        count(*) filter (where online_at >= now() - interval '7 days'),
-        count(*) filter (where online_at >= now() - interval '30 days'),
-        count(*) filter (where online_at >= now() - interval '48 hours' and online_at < now() - interval '24 hours'),
-        count(*) filter (where online_at >= now() - interval '14 days' and online_at < now() - interval '7 days'),
-        count(*) filter (where online_at >= now() - interval '60 days' and online_at < now() - interval '30 days'),
-        count(*)
-    into v_dau, v_wau, v_mau, v_dau_prev, v_wau_prev, v_mau_prev, v_total_users
-    from public.users
-    where deleted_at is null;
-
-    return jsonb_build_object(
-        'dau', v_dau,
-        'wau', v_wau,
-        'mau', v_mau,
-        'dau_prev', v_dau_prev,
-        'wau_prev', v_wau_prev,
-        'mau_prev', v_mau_prev,
-        'total_users', v_total_users,
-        'stickiness', case when v_mau > 0 then round((v_dau::numeric / v_mau) * 100, 1) else 0 end,
-        'dau_change_pct', case when v_dau_prev > 0 then round(((v_dau - v_dau_prev)::numeric / v_dau_prev) * 100, 1) else 0 end,
-        'wau_change_pct', case when v_wau_prev > 0 then round(((v_wau - v_wau_prev)::numeric / v_wau_prev) * 100, 1) else 0 end,
-        'mau_change_pct', case when v_mau_prev > 0 then round(((v_mau - v_mau_prev)::numeric / v_mau_prev) * 100, 1) else 0 end
-    );
-end;
-$$;
-
-comment on function public.get_retention_metrics() is
-'Returns DAU/WAU/MAU counts with period-over-period comparison and stickiness ratio.';
+drop function if exists public.get_retention_metrics();
+drop function if exists public.get_dau_trend(integer);
+drop function if exists public.get_activity_by_hour(integer);
+drop function if exists public.get_top_active_documents(integer, integer);
+drop function if exists public.get_message_type_distribution(integer);
+drop function if exists public.get_communication_stats(integer);
+drop function if exists public.get_notification_reach();
 
 -- -----------------------------------------------------------------------------
--- 2. Get User Lifecycle Segments
--- -----------------------------------------------------------------------------
--- Segments:
---   - New: Created in last 7 days
---   - Active: Online in last 7 days (not new)
---   - At Risk: Last online 14-30 days ago
---   - Churned: Last online > 30 days ago
--- Optimized: Single query with FILTER instead of 5 separate COUNT queries
+-- 1. User Lifecycle Segments (contiguous 0-7d, 7-30d, >30d buckets summing to 100%)
 -- -----------------------------------------------------------------------------
 create or replace function public.get_user_lifecycle_segments()
 returns jsonb
@@ -92,17 +31,22 @@ declare
     v_churned integer;
     v_total integer;
 begin
-    -- Single optimized query using FILTER
     select
         count(*) filter (where created_at >= now() - interval '7 days'),
         count(*) filter (where online_at >= now() - interval '7 days' and created_at < now() - interval '7 days'),
         count(*) filter (where
-            (online_at < now() - interval '14 days' and online_at >= now() - interval '30 days')
-            or (online_at is null and created_at < now() - interval '14 days' and created_at >= now() - interval '30 days')
+            created_at < now() - interval '7 days'
+            and (
+                (online_at < now() - interval '7 days' and online_at >= now() - interval '30 days')
+                or (online_at is null and created_at >= now() - interval '30 days')
+            )
         ),
         count(*) filter (where
-            (online_at < now() - interval '30 days')
-            or (online_at is null and created_at < now() - interval '30 days')
+            created_at < now() - interval '7 days'
+            and (
+                online_at < now() - interval '30 days'
+                or (online_at is null and created_at < now() - interval '30 days')
+            )
         ),
         count(*)
     into v_new, v_active, v_at_risk, v_churned, v_total
@@ -124,52 +68,10 @@ end;
 $$;
 
 comment on function public.get_user_lifecycle_segments() is
-'Returns user counts by lifecycle segment: New, Active, At Risk, Churned.';
+'Returns non-deleted user counts across contiguous lifecycle segments: New (<7d), Active (<7d online), At Risk (7-30d), Churned (>30d).';
 
 -- -----------------------------------------------------------------------------
--- 3. Get DAU Trend (Daily Active Users over time)
--- -----------------------------------------------------------------------------
-create or replace function public.get_dau_trend(p_days integer default 30)
-returns table (
-    activity_date date,
-    active_users integer
-)
-language plpgsql
-security definer
-stable
-set search_path = public
-as $$
-begin
-    return query
-    with date_series as (
-        select generate_series(
-            current_date - (p_days - 1),
-            current_date,
-            interval '1 day'
-        )::date as d
-    ),
-    daily_counts as (
-        select
-            online_at::date as activity_date,
-            count(distinct id) as active_users
-        from public.users
-        where online_at >= current_date - p_days
-        group by online_at::date
-    )
-    select
-        ds.d as activity_date,
-        coalesce(dc.active_users, 0)::integer as active_users
-    from date_series ds
-    left join daily_counts dc on ds.d = dc.activity_date
-    order by ds.d;
-end;
-$$;
-
-comment on function public.get_dau_trend(integer) is
-'Returns daily active user counts for the specified number of days.';
-
--- -----------------------------------------------------------------------------
--- 3b. Get Signups Per Day (new accounts over time)
+-- 2. Signups Per Day (non-deleted accounts only)
 -- -----------------------------------------------------------------------------
 create or replace function public.get_signups_per_day(p_days integer default 30)
 returns table (
@@ -181,22 +83,25 @@ security definer
 stable
 set search_path = public
 as $$
+declare
+    v_days integer := least(greatest(coalesce(p_days, 30), 1), 365);
 begin
     return query
     with date_series as (
         select generate_series(
-            current_date - (p_days - 1),
+            current_date - (v_days - 1),
             current_date,
             interval '1 day'
         )::date as d
     ),
     daily_counts as (
         select
-            created_at::date as signup_date,
+            (created_at at time zone 'utc')::date as signup_date,
             count(*) as signups
         from public.users
-        where created_at >= current_date - (p_days - 1)
-        group by created_at::date
+        where deleted_at is null
+          and created_at >= (current_date - (v_days - 1))::timestamptz
+        group by (created_at at time zone 'utc')::date
     )
     select
         ds.d as day,
@@ -208,257 +113,423 @@ end;
 $$;
 
 comment on function public.get_signups_per_day(integer) is
-'Returns new-account counts per day for the specified number of days.';
+'Returns non-deleted new-account counts per UTC day for the requested window.';
 
 -- -----------------------------------------------------------------------------
--- 4. Get Activity by Hour (for heatmap)
+-- 3. Direct Active Users Summary (event-backed counts from existing tables)
 -- -----------------------------------------------------------------------------
-create or replace function public.get_activity_by_hour(p_days integer default 7)
-returns table (
-    hour_of_day integer,
-    day_of_week integer,
-    message_count bigint
-)
-language plpgsql
-security definer
-stable
-set search_path = public
-as $$
-begin
-    return query
-    select
-        extract(hour from m.created_at)::integer as hour_of_day,
-        extract(dow from m.created_at)::integer as day_of_week,
-        count(*) as message_count
-    from public.messages m
-    join public.channels c on m.channel_id = c.id
-    where m.created_at >= now() - (p_days || ' days')::interval
-      and c.type = 'PUBLIC'
-    group by
-        extract(hour from m.created_at),
-        extract(dow from m.created_at)
-    order by day_of_week, hour_of_day;
-end;
-$$;
-
-comment on function public.get_activity_by_hour(integer) is
-'Returns message counts by hour and day of week for activity heatmap.';
-
--- -----------------------------------------------------------------------------
--- 5. Get Top Active Documents (by message count)
--- -----------------------------------------------------------------------------
-create or replace function public.get_top_active_documents(p_limit integer default 5, p_days integer default 7)
-returns table (
-    workspace_id text,
-    document_slug text,
-    message_count bigint,
-    unique_users bigint
-)
-language plpgsql
-security definer
-stable
-set search_path = public
-as $$
-begin
-    return query
-    select
-        w.id as workspace_id,
-        w.slug as document_slug,
-        count(m.id) as message_count,
-        count(distinct m.user_id) as unique_users
-    from public.workspaces w
-    join public.channels c on c.workspace_id = w.id
-    join public.messages m on m.channel_id = c.id
-    where m.created_at >= now() - (p_days || ' days')::interval
-      and c.type = 'PUBLIC'
-    group by w.id, w.slug
-    order by message_count desc
-    limit p_limit;
-end;
-$$;
-
-comment on function public.get_top_active_documents(integer, integer) is
-'Returns top documents by message activity in the specified period.';
-
--- -----------------------------------------------------------------------------
--- 6. Get Message Type Distribution
--- -----------------------------------------------------------------------------
-create or replace function public.get_message_type_distribution(p_days integer default 7)
-returns table (
-    message_type text,
-    count bigint,
-    percentage numeric
-)
-language plpgsql
-security definer
-stable
-set search_path = public
-as $$
-declare
-    v_total bigint;
-begin
-    -- Get total count first
-    select count(*) into v_total
-    from public.messages m
-    join public.channels c on m.channel_id = c.id
-    where m.created_at >= now() - (p_days || ' days')::interval
-      and c.type = 'PUBLIC';
-
-    return query
-    select
-        coalesce(m.type::text, 'text') as message_type,
-        count(*) as count,
-        case when v_total > 0 then round((count(*)::numeric / v_total) * 100, 1) else 0 end as percentage
-    from public.messages m
-    join public.channels c on m.channel_id = c.id
-    where m.created_at >= now() - (p_days || ' days')::interval
-      and c.type = 'PUBLIC'
-    group by coalesce(m.type::text, 'text')
-    order by count desc;
-end;
-$$;
-
-comment on function public.get_message_type_distribution(integer) is
-'Returns message counts by type (text, image, video, etc.) for PUBLIC channels.';
-
--- -----------------------------------------------------------------------------
--- 7. Get Communication Stats
--- -----------------------------------------------------------------------------
-create or replace function public.get_communication_stats(p_days integer default 7)
+create or replace function public.get_active_users_summary()
 returns jsonb
-language plpgsql
+language sql
 security definer
 stable
 set search_path = public
 as $$
-declare
-    v_total_messages bigint;
-    v_messages_with_reactions bigint;
-    v_unique_senders bigint;
-begin
-    -- Count from PUBLIC channels only
-    select
-        count(*),
-        count(*) filter (where m.reactions is not null and m.reactions != '[]'::jsonb),
-        count(distinct m.user_id)
-    into v_total_messages, v_messages_with_reactions, v_unique_senders
-    from public.messages m
-    join public.channels c on m.channel_id = c.id
-    where m.created_at >= now() - (p_days || ' days')::interval
-      and c.type = 'PUBLIC';
-
-    return jsonb_build_object(
-        'total_messages', v_total_messages,
-        'messages_with_reactions', v_messages_with_reactions,
-        'unique_senders', v_unique_senders,
-        'reaction_rate', case when v_total_messages > 0 then round((v_messages_with_reactions::numeric / v_total_messages) * 100, 1) else 0 end
+    with bounds as (
+        select
+            now() - interval '7 days' as cutoff_7d,
+            now() - interval '30 days' as cutoff_30d
+    ),
+    chatters as (
+        select
+            count(distinct m.user_id) filter (where m.created_at >= b.cutoff_7d)::bigint as c7,
+            count(distinct m.user_id)::bigint as c30
+        from public.messages m
+        join public.channels c on c.id = m.channel_id
+        cross join bounds b
+        where m.deleted_at is null
+          and c.deleted_at is null
+          and m.user_id is not null
+          and m.created_at >= b.cutoff_30d
+    ),
+    readers as (
+        select
+            count(distinct dv.user_id) filter (where dv.viewed_at >= b.cutoff_7d)::bigint as r7,
+            count(distinct dv.user_id)::bigint as r30
+        from public.document_views dv
+        cross join bounds b
+        where dv.user_id is not null
+          and dv.is_authenticated = true
+          and dv.is_anonymous = false
+          and dv.viewed_at >= b.cutoff_30d
+    ),
+    seen as (
+        select
+            count(*) filter (where u.online_at >= b.cutoff_7d)::bigint as s7,
+            count(*) filter (where u.online_at >= b.cutoff_30d)::bigint as s30,
+            count(*)::bigint as total_users
+        from public.users u
+        cross join bounds b
+        where u.deleted_at is null
+    )
+    select jsonb_build_object(
+        'active_chatters_7d', (select c7 from chatters),
+        'active_chatters_30d', (select c30 from chatters),
+        'active_readers_7d', (select r7 from readers),
+        'active_readers_30d', (select r30 from readers),
+        'seen_recently_7d', (select s7 from seen),
+        'seen_recently_30d', (select s30 from seen),
+        'total_users', (select total_users from seen)
     );
-end;
 $$;
 
-comment on function public.get_communication_stats(integer) is
-'Returns communication statistics for PUBLIC channels: messages and reactions.';
+comment on function public.get_active_users_summary() is
+'Returns direct 7-day and 30-day distinct active chatters, authenticated readers, and recently seen accounts.';
 
 -- -----------------------------------------------------------------------------
--- 8. Get Notification Reach
+-- 4. Single-pass Platform Stats (replaces 13 parallel count:exact HEAD calls)
 -- -----------------------------------------------------------------------------
-create or replace function public.get_notification_reach()
+create or replace function public.get_admin_platform_stats()
 returns jsonb
-language plpgsql
+language sql
 security definer
 stable
 set search_path = public
 as $$
-declare
-    v_total_users integer;
-    v_push_enabled integer;
-    v_email_enabled integer;
-    v_notification_read_rate numeric;
-begin
-    select count(*) into v_total_users from public.users where deleted_at is null;
+    with bounds as (
+        select
+            date_trunc('day', now() at time zone 'utc') at time zone 'utc' as utc_today,
+            now() - interval '7 days' as week_ago,
+            now() - interval '30 days' as month_ago
+    ),
+    user_stats as (
+        select
+            count(*) filter (where deleted_at is null)::bigint as total,
+            count(*) filter (where deleted_at is not null)::bigint as deleted,
+            count(*) filter (where deleted_at is null and status = 'ONLINE')::bigint as online,
+            count(*) filter (where deleted_at is null and created_at >= b.utc_today)::bigint as new_today,
+            count(*) filter (where deleted_at is null and created_at >= b.week_ago)::bigint as new_this_week,
+            count(*) filter (where deleted_at is null and created_at >= b.month_ago)::bigint as new_this_month
+        from public.users
+        cross join bounds b
+    ),
+    channel_stats as (
+        select
+            count(*) filter (where deleted_at is null and type = 'PUBLIC')::bigint as total_public,
+            count(*) filter (where deleted_at is null and type = 'PUBLIC' and last_activity_at >= b.week_ago)::bigint as active_this_week
+        from public.channels
+        cross join bounds b
+    ),
+    message_stats as (
+        select
+            count(*) filter (where m.deleted_at is null and c.deleted_at is null and c.type = 'PUBLIC')::bigint as total,
+            count(*) filter (where m.deleted_at is null and c.deleted_at is null and c.type = 'PUBLIC' and m.created_at >= b.utc_today)::bigint as today,
+            count(*) filter (where m.deleted_at is null and c.deleted_at is null and c.type = 'PUBLIC' and m.created_at >= b.week_ago)::bigint as this_week
+        from public.messages m
+        join public.channels c on c.id = m.channel_id
+        cross join bounds b
+    ),
+    notif_stats as (
+        select
+            count(*)::bigint as total,
+            count(*) filter (where readed_at is null)::bigint as unread
+        from public.notifications
+    )
+    select jsonb_build_object(
+        'users', jsonb_build_object(
+            'total', u.total,
+            'deleted', u.deleted,
+            'online', u.online,
+            'newToday', u.new_today,
+            'newThisWeek', u.new_this_week,
+            'newThisMonth', u.new_this_month
+        ),
+        'channels', jsonb_build_object(
+            'total', ch.total_public,
+            'activeThisWeek', ch.active_this_week
+        ),
+        'messages', jsonb_build_object(
+            'total', msg.total,
+            'today', msg.today,
+            'thisWeek', msg.this_week
+        ),
+        'notifications', jsonb_build_object(
+            'total', n.total,
+            'unread', n.unread
+        )
+    )
+    from user_stats u, channel_stats ch, message_stats msg, notif_stats n;
+$$;
 
-    -- Users with active push subscriptions
-    select count(distinct user_id) into v_push_enabled
-    from public.push_subscriptions
-    where user_id is not null
-      and is_active = true;
+comment on function public.get_admin_platform_stats() is
+'Single-pass UTC platform counts across users, PUBLIC channels, messages, and notifications.';
 
-    -- Missing means off, as in internal.is_email_enabled.
-    select count(*) into v_email_enabled
-    from public.users
-    where deleted_at is null
-      and (notification_preferences->>'email_enabled')::boolean = true;
-
-    -- Notification read rate
-    select
-        case when count(*) > 0
-            then round((count(*) filter (where readed_at is not null)::numeric / count(*)) * 100, 1)
+-- -----------------------------------------------------------------------------
+-- 5. Single-pass Notification Category Stats (all 9 notification_category values)
+-- -----------------------------------------------------------------------------
+create or replace function public.get_admin_notification_stats()
+returns jsonb
+language sql
+security definer
+stable
+set search_path = public
+as $$
+    with totals as (
+        select
+            count(*)::bigint as total,
+            count(*) filter (where readed_at is null)::bigint as unread
+        from public.notifications
+    ),
+    by_cat as (
+        select
+            e.enumlabel as category,
+            count(n.id)::bigint as cnt
+        from pg_enum e
+        join pg_type t on t.oid = e.enumtypid
+        join pg_namespace ns on ns.oid = t.typnamespace
+        left join public.notifications n on n.type::text = e.enumlabel
+        where ns.nspname = 'public'
+          and t.typname = 'notification_category'
+        group by e.enumlabel, e.enumsortorder
+        order by e.enumsortorder
+    )
+    select jsonb_build_object(
+        'total', t.total,
+        'unread', t.unread,
+        'readRate', case
+            when t.total > 0 then round(((t.total - t.unread)::numeric / t.total) * 100)::integer
             else 0
-        end
-    into v_notification_read_rate
-    from public.notifications
-    where created_at >= now() - interval '7 days';
-
-    return jsonb_build_object(
-        'total_users', v_total_users,
-        'push_enabled', v_push_enabled,
-        'email_enabled', v_email_enabled,
-        'push_reach_pct', case when v_total_users > 0 then round((v_push_enabled::numeric / v_total_users) * 100, 1) else 0 end,
-        'email_reach_pct', case when v_total_users > 0 then round((v_email_enabled::numeric / v_total_users) * 100, 1) else 0 end,
-        'notification_read_rate', v_notification_read_rate
-    );
-end;
+        end,
+        'byType', coalesce((select jsonb_object_agg(category, cnt) from by_cat), '{}'::jsonb)
+    )
+    from totals t;
 $$;
 
-comment on function public.get_notification_reach() is
-'Returns notification reach statistics: push/email enabled users and read rate.';
+comment on function public.get_admin_notification_stats() is
+'Single-pass notification totals, read rate, and counts for every notification_category enum value.';
 
 -- -----------------------------------------------------------------------------
--- Grant Permissions
+-- 6. Paginated Admin User Directory (filters role/status/delivery/search in SQL)
 -- -----------------------------------------------------------------------------
--- These functions read full-table aggregates from public.users, public.messages,
--- public.notifications, etc. Postgres grants EXECUTE to `public` by default,
--- so an explicit GRANT TO service_role is non-exclusive without a matching
--- REVOKE FROM public. Admin gating happens at the Hocuspocus controller
--- (service_role key).
+create or replace function public.list_admin_users(
+    p_search text default null,
+    p_role text default 'all',
+    p_status text default 'active',
+    p_delivery text default 'all',
+    p_sort_by text default 'created_at',
+    p_sort_dir text default 'desc',
+    p_limit integer default 20,
+    p_offset integer default 0
+)
+returns table (
+    id uuid,
+    username text,
+    email text,
+    full_name text,
+    avatar_url text,
+    avatar_updated_at timestamptz,
+    status text,
+    created_at timestamptz,
+    online_at timestamptz,
+    deleted_at timestamptz,
+    is_admin boolean,
+    web boolean,
+    ios boolean,
+    android boolean,
+    email_enabled boolean,
+    total_count bigint
+)
+language sql
+security definer
+stable
+set search_path = public
+as $$
+    with params as (
+        select
+            nullif(btrim(coalesce(p_search, '')), '') as q,
+            coalesce(nullif(p_role, ''), 'all') as role_filter,
+            coalesce(nullif(p_status, ''), 'active') as status_filter,
+            coalesce(nullif(p_delivery, ''), 'all') as delivery_filter,
+            coalesce(nullif(p_sort_by, ''), 'created_at') as sort_col,
+            case when lower(coalesce(p_sort_dir, 'desc')) = 'asc' then 'asc' else 'desc' end as sort_dir,
+            least(greatest(coalesce(p_limit, 20), 1), 100) as lim,
+            greatest(coalesce(p_offset, 0), 0) as off
+    ),
+    filtered as (
+        select u.*
+        from public.users u
+        cross join params p
+        where
+            (
+                p.status_filter = 'all'
+                or (p.status_filter = 'active' and u.deleted_at is null)
+                or (p.status_filter = 'online' and u.deleted_at is null and u.status = 'ONLINE')
+                or (p.status_filter = 'deleted' and u.deleted_at is not null)
+            )
+            and (
+                p.role_filter <> 'admin'
+                or exists (select 1 from public.admin_users au where au.user_id = u.id)
+            )
+            and (
+                p.delivery_filter = 'all'
+                or (
+                    p.delivery_filter = 'push'
+                    and exists (
+                        select 1
+                        from public.push_subscriptions ps
+                        where ps.user_id = u.id and ps.is_active = true
+                    )
+                )
+                or (
+                    p.delivery_filter = 'email'
+                    and coalesce((u.notification_preferences->>'email_enabled')::boolean, false) = true
+                )
+                or (
+                    p.delivery_filter = 'bounced'
+                    and u.email is not null
+                    and exists (
+                        select 1
+                        from public.email_bounces eb
+                        where lower(eb.email) = lower(u.email)
+                    )
+                )
+            )
+            and (
+                p.q is null
+                or u.username ilike '%' || p.q || '%'
+                or u.email ilike '%' || p.q || '%'
+                or u.full_name ilike '%' || p.q || '%'
+            )
+    ),
+    paged as (
+        select
+            f.*,
+            count(*) over()::bigint as total_count
+        from filtered f
+        cross join params p
+        order by
+            case when p.sort_dir = 'asc' and p.sort_col = 'username' then lower(f.username) end asc nulls last,
+            case when p.sort_dir = 'desc' and p.sort_col = 'username' then lower(f.username) end desc nulls last,
+            case when p.sort_dir = 'asc' and p.sort_col = 'email' then lower(f.email) end asc nulls last,
+            case when p.sort_dir = 'desc' and p.sort_col = 'email' then lower(f.email) end desc nulls last,
+            case when p.sort_dir = 'asc' and p.sort_col = 'full_name' then lower(f.full_name) end asc nulls last,
+            case when p.sort_dir = 'desc' and p.sort_col = 'full_name' then lower(f.full_name) end desc nulls last,
+            case when p.sort_dir = 'asc' and p.sort_col = 'status' then f.status::text end asc nulls last,
+            case when p.sort_dir = 'desc' and p.sort_col = 'status' then f.status::text end desc nulls last,
+            case when p.sort_dir = 'asc' and p.sort_col = 'online_at' then f.online_at end asc nulls last,
+            case when p.sort_dir = 'desc' and p.sort_col = 'online_at' then f.online_at end desc nulls last,
+            case when p.sort_dir = 'asc' and p.sort_col = 'created_at' then f.created_at end asc nulls last,
+            case when p.sort_dir = 'desc' and p.sort_col = 'created_at' then f.created_at end desc nulls last,
+            f.created_at desc,
+            f.id asc
+        limit (select lim from params)
+        offset (select off from params)
+    ),
+    push_flags as (
+        select
+            ps.user_id,
+            bool_or(ps.platform = 'web') as web,
+            bool_or(ps.platform = 'ios') as ios,
+            bool_or(ps.platform = 'android') as android
+        from public.push_subscriptions ps
+        where ps.is_active = true
+          and ps.user_id in (select p.id from paged p)
+        group by ps.user_id
+    )
+    select
+        p.id,
+        p.username::text,
+        p.email::text,
+        p.full_name::text,
+        p.avatar_url::text,
+        p.avatar_updated_at,
+        p.status::text,
+        p.created_at,
+        p.online_at,
+        p.deleted_at,
+        exists (select 1 from public.admin_users au where au.user_id = p.id) as is_admin,
+        coalesce(pf.web, false) as web,
+        coalesce(pf.ios, false) as ios,
+        coalesce(pf.android, false) as android,
+        coalesce((p.notification_preferences->>'email_enabled')::boolean, false) as email_enabled,
+        p.total_count
+    from paged p
+    left join push_flags pf on pf.user_id = p.id;
+$$;
 
-revoke execute on function public.get_retention_metrics() from public, anon, authenticated;
-grant  execute on function public.get_retention_metrics() to service_role;
+comment on function public.list_admin_users(text, text, text, text, text, text, integer, integer) is
+'Paginated admin user directory filtering role, status, delivery channel, and trigram search in SQL with page-scoped push/email/admin flags.';
 
-revoke execute on function public.get_user_lifecycle_segments() from public, anon, authenticated;
-grant  execute on function public.get_user_lifecycle_segments() to service_role;
+-- -----------------------------------------------------------------------------
+-- 7. Document Chat Deletion Impact (single SQL RPC filtering deleted_at IS NULL)
+-- -----------------------------------------------------------------------------
+create or replace function public.get_document_chat_deletion_impact(p_document_id varchar(36))
+returns jsonb
+language sql
+security definer
+stable
+set search_path = public
+as $$
+    with ws as (
+        select id, slug, name
+        from public.workspaces
+        where id = p_document_id
+    ),
+    live_channels as (
+        select id
+        from public.channels
+        where workspace_id = p_document_id
+          and deleted_at is null
+    ),
+    counts as (
+        select
+            (select count(*)::bigint from live_channels) as channel_count,
+            (
+                select count(*)::bigint
+                from public.messages m
+                where m.channel_id in (select id from live_channels)
+                  and m.deleted_at is null
+            ) as message_count,
+            (
+                select count(*)::bigint
+                from public.workspace_members wm
+                where wm.workspace_id = p_document_id
+            ) as member_count,
+            coalesce((
+                select u.total_bytes
+                from internal.workspace_media_usage u
+                where u.workspace_id = p_document_id
+            ), 0)::bigint as media_bytes,
+            coalesce((
+                select u.object_count
+                from internal.workspace_media_usage u
+                where u.workspace_id = p_document_id
+            ), 0)::bigint as media_objects
+    )
+    select jsonb_build_object(
+        'hasWorkspace', exists(select 1 from ws),
+        'channels', c.channel_count,
+        'messages', c.message_count,
+        'members', c.member_count,
+        'mediaBytes', c.media_bytes,
+        'mediaObjects', c.media_objects
+    )
+    from counts c;
+$$;
 
-revoke execute on function public.get_dau_trend(integer) from public, anon, authenticated;
-grant  execute on function public.get_dau_trend(integer) to service_role;
+comment on function public.get_document_chat_deletion_impact(varchar) is
+'Returns live channel, message, member, and chat media counts for one document workspace.';
 
-revoke execute on function public.get_signups_per_day(integer) from public, anon, authenticated;
-grant  execute on function public.get_signups_per_day(integer) to service_role;
+-- -----------------------------------------------------------------------------
+-- Grants (service_role only)
+-- -----------------------------------------------------------------------------
+revoke all on function public.get_user_lifecycle_segments() from public, anon, authenticated;
+grant execute on function public.get_user_lifecycle_segments() to service_role;
 
-revoke execute on function public.get_activity_by_hour(integer) from public, anon, authenticated;
-grant  execute on function public.get_activity_by_hour(integer) to service_role;
+revoke all on function public.get_signups_per_day(integer) from public, anon, authenticated;
+grant execute on function public.get_signups_per_day(integer) to service_role;
 
-revoke execute on function public.get_top_active_documents(integer, integer) from public, anon, authenticated;
-grant  execute on function public.get_top_active_documents(integer, integer) to service_role;
+revoke all on function public.get_active_users_summary() from public, anon, authenticated;
+grant execute on function public.get_active_users_summary() to service_role;
 
-revoke execute on function public.get_message_type_distribution(integer) from public, anon, authenticated;
-grant  execute on function public.get_message_type_distribution(integer) to service_role;
+revoke all on function public.get_admin_platform_stats() from public, anon, authenticated;
+grant execute on function public.get_admin_platform_stats() to service_role;
 
-revoke execute on function public.get_communication_stats(integer) from public, anon, authenticated;
-grant  execute on function public.get_communication_stats(integer) to service_role;
+revoke all on function public.get_admin_notification_stats() from public, anon, authenticated;
+grant execute on function public.get_admin_notification_stats() to service_role;
 
-revoke execute on function public.get_notification_reach() from public, anon, authenticated;
-grant  execute on function public.get_notification_reach() to service_role;
+revoke all on function public.list_admin_users(text, text, text, text, text, text, integer, integer) from public, anon, authenticated;
+grant execute on function public.list_admin_users(text, text, text, text, text, text, integer, integer) to service_role;
 
--- ============================================================
--- Hardening: pin search_path = public on functions defined above
--- (idempotent — safe to re-run)
--- ============================================================
-ALTER FUNCTION public.get_retention_metrics() SET search_path = public;
-ALTER FUNCTION public.get_user_lifecycle_segments() SET search_path = public;
-ALTER FUNCTION public.get_dau_trend(p_days integer) SET search_path = public;
-ALTER FUNCTION public.get_signups_per_day(p_days integer) SET search_path = public;
-ALTER FUNCTION public.get_activity_by_hour(p_days integer) SET search_path = public;
-ALTER FUNCTION public.get_top_active_documents(p_limit integer, p_days integer) SET search_path = public;
-ALTER FUNCTION public.get_message_type_distribution(p_days integer) SET search_path = public;
-ALTER FUNCTION public.get_communication_stats(p_days integer) SET search_path = public;
-ALTER FUNCTION public.get_notification_reach() SET search_path = public;
+revoke all on function public.get_document_chat_deletion_impact(varchar) from public, anon, authenticated;
+grant execute on function public.get_document_chat_deletion_impact(varchar) to service_role;

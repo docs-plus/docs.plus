@@ -1,362 +1,443 @@
 -- =============================================================================
--- Phase 17: Failed Notifications Audit — Admin Functions
+-- Failed Notifications Audit & Delivery Health — Admin Functions
 -- =============================================================================
---
--- Creates 6 functions for auditing notification delivery failures.
--- All functions live in the public schema (Supabase PostgREST convention)
--- and use SECURITY DEFINER + search_path = public for safe RLS bypass.
--- Access control is enforced at the API layer via adminAuthMiddleware.
---
--- Prerequisites:
---   - public.push_subscriptions (script 19)
---   - public.email_queue (script 20)
---   - public.email_bounces (script 20)
---   - public.users
---
--- Column reference verification:
---   push_subscriptions: failed_count, last_error, is_active, updated_at, push_credentials (jsonb)
---   email_queue: status, error_message (NOT 'error'), created_at (NO 'updated_at'), attempts
---   email_bounces: bounce_type, provider, reason, email, created_at
-
--- =============================================================================
--- 1. Push Failure Summary (error category + platform breakdown)
+-- Service-role RPCs for auditing push and email delivery failures.
+-- Unified push error and platform helpers live in internal.* so summary and
+-- detail queries never disagree.
 -- =============================================================================
 
-CREATE OR REPLACE FUNCTION public.get_push_failure_summary()
-RETURNS TABLE (
-  error_category TEXT,
-  platform TEXT,
-  failure_count BIGINT,
-  affected_users BIGINT,
-  last_failure_at TIMESTAMPTZ,
-  sample_errors TEXT[]
-)
-LANGUAGE sql
-SECURITY DEFINER
-STABLE
-SET search_path = public
-AS $$
-  SELECT
-    CASE
-      WHEN ps.last_error ILIKE '%410%' OR ps.last_error ILIKE '%expired%' THEN 'EXPIRED'
-      WHEN ps.last_error ILIKE '%404%' OR ps.last_error ILIKE '%not found%' THEN 'NOT_FOUND'
-      WHEN ps.last_error ILIKE '%401%' OR ps.last_error ILIKE '%unauthorized%' THEN 'UNAUTHORIZED'
-      WHEN ps.last_error ILIKE '%429%' OR ps.last_error ILIKE '%rate%' THEN 'RATE_LIMITED'
-      WHEN ps.last_error ILIKE '%413%' OR ps.last_error ILIKE '%payload%' THEN 'PAYLOAD_TOO_LARGE'
-      WHEN ps.last_error ILIKE '%timeout%' THEN 'TIMEOUT'
-      WHEN ps.last_error ILIKE '%network%' OR ps.last_error ILIKE '%connect%' THEN 'NETWORK_ERROR'
-      ELSE 'OTHER'
-    END AS error_category,
-
-    CASE
-      WHEN ps.push_credentials->>'endpoint' ILIKE '%fcm.googleapis.com%' THEN 'android'
-      WHEN ps.push_credentials->>'endpoint' ILIKE '%web.push.apple.com%' THEN 'ios'
-      WHEN ps.platform IS NOT NULL THEN ps.platform
-      ELSE 'web'
-    END AS platform,
-
-    COUNT(*) AS failure_count,
-    COUNT(DISTINCT ps.user_id) AS affected_users,
-    MAX(ps.updated_at) AS last_failure_at,
-    (array_agg(DISTINCT ps.last_error ORDER BY ps.last_error) FILTER (WHERE ps.last_error IS NOT NULL))[1:3] AS sample_errors
-
-  FROM public.push_subscriptions ps
-  WHERE ps.failed_count > 0
-    AND ps.last_error IS NOT NULL
-  GROUP BY 1, 2
-  ORDER BY failure_count DESC;
+-- -----------------------------------------------------------------------------
+-- 0. Shared Push Error & Platform Classification Helpers
+-- -----------------------------------------------------------------------------
+create or replace function internal.classify_push_error(p_error text)
+returns text
+language sql
+immutable
+parallel safe
+set search_path = ''
+as $$
+  select case
+    when p_error ilike '%410%' or p_error ilike '%expired%' or p_error ilike '%invalid%' then 'EXPIRED'
+    when p_error ilike '%404%' or p_error ilike '%not found%' then 'NOT_FOUND'
+    when p_error ilike '%401%' or p_error ilike '%403%' or p_error ilike '%unauthorized%' then 'UNAUTHORIZED'
+    when p_error ilike '%429%' or p_error ilike '%rate%' then 'RATE_LIMITED'
+    when p_error ilike '%413%' or p_error ilike '%payload%' then 'PAYLOAD_TOO_LARGE'
+    when p_error ilike '%timeout%' then 'TIMEOUT'
+    when p_error ilike '%network%' or p_error ilike '%connect%' then 'NETWORK_ERROR'
+    when p_error ilike '%500%' or p_error ilike '%502%' or p_error ilike '%503%' or p_error ilike '%504%' then 'PROVIDER_5XX'
+    else 'OTHER'
+  end;
 $$;
 
--- =============================================================================
+revoke all on function internal.classify_push_error(text) from public, anon, authenticated;
+
+create or replace function internal.classify_push_platform(p_platform text, p_endpoint text)
+returns text
+language sql
+immutable
+parallel safe
+set search_path = ''
+as $$
+  select case
+    when nullif(trim(coalesce(p_platform, '')), '') is not null then lower(trim(p_platform))
+    when p_endpoint ilike '%web.push.apple.com%' then 'ios'
+    when p_endpoint ilike '%fcm.googleapis.com%' then 'web'
+    else 'web'
+  end;
+$$;
+
+revoke all on function internal.classify_push_platform(text, text) from public, anon, authenticated;
+
+-- -----------------------------------------------------------------------------
+-- 1. Push Failure Summary (unified category + platform, includes 404/410 & transient)
+-- -----------------------------------------------------------------------------
+create or replace function public.get_push_failure_summary()
+returns table (
+  error_category text,
+  platform text,
+  failure_count bigint,
+  affected_users bigint,
+  last_failure_at timestamptz,
+  sample_errors text[]
+)
+language sql
+security definer
+stable
+set search_path = public
+as $$
+  select
+    internal.classify_push_error(ps.last_error) as error_category,
+    internal.classify_push_platform(ps.platform, ps.push_credentials->>'endpoint') as platform,
+    count(*) as failure_count,
+    count(distinct ps.user_id) as affected_users,
+    max(ps.updated_at) as last_failure_at,
+    (array_agg(distinct ps.last_error order by ps.last_error) filter (where ps.last_error is not null))[1:3] as sample_errors
+  from public.push_subscriptions ps
+  where ps.failed_count > 0
+     or ps.last_error is not null
+  group by 1, 2
+  order by failure_count desc;
+$$;
+
+-- -----------------------------------------------------------------------------
 -- 2. Email Failure Summary (from email_queue + email_bounces)
--- =============================================================================
-
-CREATE OR REPLACE FUNCTION public.get_email_failure_summary()
-RETURNS TABLE (
-  source TEXT,
-  error_category TEXT,
-  failure_count BIGINT,
-  affected_users BIGINT,
-  last_failure_at TIMESTAMPTZ
+-- -----------------------------------------------------------------------------
+create or replace function public.get_email_failure_summary()
+returns table (
+  source text,
+  error_category text,
+  failure_count bigint,
+  affected_users bigint,
+  last_failure_at timestamptz
 )
-LANGUAGE sql
-SECURITY DEFINER
-STABLE
-SET search_path = public
-AS $$
-  -- Failed emails from email_queue (uses error_message, NOT error)
-  SELECT
-    'queue' AS source,
-    CASE
-      WHEN eq.error_message ILIKE '%bounce%hard%' OR eq.error_message ILIKE '%invalid%email%' THEN 'HARD_BOUNCE'
-      WHEN eq.error_message ILIKE '%bounce%soft%' OR eq.error_message ILIKE '%mailbox%full%' THEN 'SOFT_BOUNCE'
-      WHEN eq.error_message ILIKE '%spam%' OR eq.error_message ILIKE '%complaint%' THEN 'SPAM_COMPLAINT'
-      WHEN eq.error_message ILIKE '%rate%' OR eq.error_message ILIKE '%limit%' THEN 'RATE_LIMITED'
-      WHEN eq.error_message ILIKE '%timeout%' THEN 'TIMEOUT'
-      WHEN eq.error_message ILIKE '%Permanent failure%' THEN 'PERMANENT_FAILURE'
-      ELSE 'OTHER'
-    END AS error_category,
-    COUNT(*) AS failure_count,
-    COUNT(DISTINCT eq.user_id) AS affected_users,
-    MAX(eq.created_at) AS last_failure_at  -- email_queue has NO updated_at column
-  FROM public.email_queue eq
-  WHERE eq.status = 'failed'
-  GROUP BY 1, 2
+language sql
+security definer
+stable
+set search_path = public
+as $$
+  select
+    'queue' as source,
+    case
+      when eq.error_message ilike '%bounce%hard%' or eq.error_message ilike '%invalid%email%' then 'HARD_BOUNCE'
+      when eq.error_message ilike '%bounce%soft%' or eq.error_message ilike '%mailbox%full%' then 'SOFT_BOUNCE'
+      when eq.error_message ilike '%spam%' or eq.error_message ilike '%complaint%' then 'SPAM_COMPLAINT'
+      when eq.error_message ilike '%rate%' or eq.error_message ilike '%limit%' then 'RATE_LIMITED'
+      when eq.error_message ilike '%timeout%' then 'TIMEOUT'
+      when eq.error_message ilike '%Permanent failure%' then 'PERMANENT_FAILURE'
+      else 'OTHER'
+    end as error_category,
+    count(*) as failure_count,
+    count(distinct eq.user_id) as affected_users,
+    max(eq.created_at) as last_failure_at
+  from public.email_queue eq
+  where eq.status = 'failed'
+  group by 1, 2
 
-  UNION ALL
+  union all
 
-  -- Bounces from email_bounces table (the authoritative bounce source)
-  SELECT
-    'bounce' AS source,
-    UPPER(eb.bounce_type) AS error_category,
-    COUNT(*) AS failure_count,
-    COUNT(DISTINCT u.id) AS affected_users,
-    MAX(eb.created_at) AS last_failure_at
-  FROM public.email_bounces eb
-  LEFT JOIN public.users u ON lower(u.email) = lower(eb.email)
-  GROUP BY 1, 2
+  select
+    'bounce' as source,
+    upper(eb.bounce_type) as error_category,
+    count(*) as failure_count,
+    count(distinct u.id) as affected_users,
+    max(eb.created_at) as last_failure_at
+  from public.email_bounces eb
+  left join public.users u on lower(u.email) = lower(eb.email)
+  group by 1, 2
 
-  ORDER BY failure_count DESC;
+  order by failure_count desc;
 $$;
 
--- =============================================================================
--- 3. Detailed Failed Push Subscriptions (with user info)
--- =============================================================================
-
-CREATE OR REPLACE FUNCTION public.get_failed_push_subscriptions(
-  p_min_failures INTEGER DEFAULT 1,
-  p_limit INTEGER DEFAULT 100
+-- -----------------------------------------------------------------------------
+-- 3. Detailed Failed Push Subscriptions (includes 404/410 & transient last_error rows)
+-- -----------------------------------------------------------------------------
+create or replace function public.get_failed_push_subscriptions(
+  p_min_failures integer default 0,
+  p_limit integer default 100
 )
-RETURNS TABLE (
-  subscription_id UUID,
-  user_id UUID,
-  username TEXT,
-  user_email TEXT,
-  platform TEXT,
-  error_category TEXT,
-  last_error TEXT,
-  failed_count INTEGER,
-  is_active BOOLEAN,
-  last_failure_at TIMESTAMPTZ,
-  created_at TIMESTAMPTZ
+returns table (
+  subscription_id uuid,
+  user_id uuid,
+  username text,
+  user_email text,
+  platform text,
+  error_category text,
+  last_error text,
+  failed_count integer,
+  is_active boolean,
+  last_failure_at timestamptz,
+  created_at timestamptz
 )
-LANGUAGE sql
-SECURITY DEFINER
-STABLE
-SET search_path = public
-AS $$
-  SELECT
-    ps.id AS subscription_id,
+language sql
+security definer
+stable
+set search_path = public
+as $$
+  select
+    ps.id as subscription_id,
     ps.user_id,
     u.username,
-    u.email AS user_email,
-    COALESCE(ps.platform,
-      CASE
-        WHEN ps.push_credentials->>'endpoint' ILIKE '%fcm.googleapis.com%' THEN 'android'
-        WHEN ps.push_credentials->>'endpoint' ILIKE '%web.push.apple.com%' THEN 'ios'
-        ELSE 'web'
-      END
-    ) AS platform,
-    CASE
-      WHEN ps.last_error ILIKE '%410%' OR ps.last_error ILIKE '%expired%' THEN 'EXPIRED'
-      WHEN ps.last_error ILIKE '%404%' OR ps.last_error ILIKE '%not found%' THEN 'NOT_FOUND'
-      WHEN ps.last_error ILIKE '%401%' OR ps.last_error ILIKE '%unauthorized%' THEN 'UNAUTHORIZED'
-      WHEN ps.last_error ILIKE '%429%' OR ps.last_error ILIKE '%rate%' THEN 'RATE_LIMITED'
-      ELSE 'OTHER'
-    END AS error_category,
+    u.email as user_email,
+    internal.classify_push_platform(ps.platform, ps.push_credentials->>'endpoint') as platform,
+    internal.classify_push_error(ps.last_error) as error_category,
     ps.last_error,
     ps.failed_count,
     ps.is_active,
-    ps.updated_at AS last_failure_at,
+    ps.updated_at as last_failure_at,
     ps.created_at
-  FROM public.push_subscriptions ps
-  LEFT JOIN public.users u ON u.id = ps.user_id
-  WHERE ps.failed_count >= p_min_failures
-  ORDER BY ps.failed_count DESC, ps.updated_at DESC
-  LIMIT p_limit;
+  from public.push_subscriptions ps
+  left join public.users u on u.id = ps.user_id
+  where (
+    (coalesce(p_min_failures, 0) <= 0 and (ps.failed_count > 0 or ps.last_error is not null))
+    or (coalesce(p_min_failures, 0) > 0 and ps.failed_count >= p_min_failures)
+  )
+  order by ps.failed_count desc, ps.updated_at desc
+  limit least(greatest(coalesce(p_limit, 100), 1), 500);
 $$;
 
--- =============================================================================
--- 4. Email Bounces List (admin-only, shows full email)
--- =============================================================================
-
-CREATE OR REPLACE FUNCTION public.get_email_bounces(
-  p_bounce_type TEXT DEFAULT NULL,
-  p_days INTEGER DEFAULT 30,
-  p_limit INTEGER DEFAULT 100
+-- -----------------------------------------------------------------------------
+-- 4. Email Bounces List (admin-only)
+-- -----------------------------------------------------------------------------
+create or replace function public.get_email_bounces(
+  p_bounce_type text default null,
+  p_days integer default 30,
+  p_limit integer default 100
 )
-RETURNS TABLE (
-  bounce_id UUID,
-  email TEXT,
-  bounce_type TEXT,
-  provider TEXT,
-  reason TEXT,
-  user_id UUID,
-  username TEXT,
-  bounced_at TIMESTAMPTZ
+returns table (
+  bounce_id uuid,
+  email text,
+  bounce_type text,
+  provider text,
+  reason text,
+  user_id uuid,
+  username text,
+  bounced_at timestamptz
 )
-LANGUAGE sql
-SECURITY DEFINER
-STABLE
-SET search_path = public
-AS $$
-  SELECT
-    eb.id AS bounce_id,
+language sql
+security definer
+stable
+set search_path = public
+as $$
+  select
+    eb.id as bounce_id,
     eb.email,
     eb.bounce_type,
     eb.provider,
     eb.reason,
-    u.id AS user_id,
+    u.id as user_id,
     u.username,
-    eb.created_at AS bounced_at
-  FROM public.email_bounces eb
-  LEFT JOIN public.users u ON lower(u.email) = lower(eb.email)
-  WHERE (p_bounce_type IS NULL OR eb.bounce_type = p_bounce_type)
-    AND eb.created_at > now() - make_interval(days => p_days)
-  ORDER BY eb.created_at DESC
-  LIMIT p_limit;
+    eb.created_at as bounced_at
+  from public.email_bounces eb
+  left join public.users u on lower(u.email) = lower(eb.email)
+  where (p_bounce_type is null or eb.bounce_type = p_bounce_type)
+    and eb.created_at > now() - make_interval(days => least(greatest(coalesce(p_days, 30), 1), 365))
+  order by eb.created_at desc
+  limit least(greatest(coalesce(p_limit, 100), 1), 500);
 $$;
 
--- =============================================================================
--- 5. Combined Notification Health Score
--- =============================================================================
-
-CREATE OR REPLACE FUNCTION public.get_notification_health()
-RETURNS JSONB
-LANGUAGE plpgsql
-SECURITY DEFINER
-STABLE
-SET search_path = public
-AS $$
-DECLARE
-  result JSONB;
-BEGIN
-  SELECT jsonb_build_object(
+-- -----------------------------------------------------------------------------
+-- 5. Combined Notification Health (3 single-pass CTEs instead of 19 table scans)
+-- -----------------------------------------------------------------------------
+create or replace function public.get_notification_health()
+returns jsonb
+language sql
+security definer
+stable
+set search_path = public
+as $$
+  with push_agg as (
+    select
+      count(*)::bigint as total_subscriptions,
+      count(*) filter (where is_active)::bigint as active_subscriptions,
+      count(*) filter (where is_active and failed_count = 0 and last_error is null)::bigint as healthy_active,
+      count(*) filter (where failed_count > 0 or last_error is not null)::bigint as failed_subscriptions,
+      count(*) filter (where not is_active)::bigint as disabled_subscriptions,
+      count(*) filter (
+        where not is_active
+          and internal.classify_push_error(last_error) in ('EXPIRED', 'NOT_FOUND')
+      )::bigint as auto_deactivated_expired,
+      count(distinct user_id) filter (where failed_count > 0 or last_error is not null)::bigint as affected_users
+    from public.push_subscriptions
+  ),
+  email_agg as (
+    select
+      count(*)::bigint as total_queued,
+      count(*) filter (where status = 'sent')::bigint as sent,
+      count(*) filter (where status = 'failed')::bigint as failed,
+      count(*) filter (where status = 'pending')::bigint as pending,
+      count(*) filter (where status = 'processing')::bigint as processing,
+      count(*) filter (where status = 'skipped')::bigint as skipped
+    from public.email_queue
+  ),
+  bounce_agg as (
+    select
+      count(*) filter (where bounce_type = 'hard')::bigint as hard_bounces,
+      count(*) filter (where bounce_type = 'soft')::bigint as soft_bounces,
+      count(*) filter (where bounce_type = 'complaint')::bigint as complaints
+    from public.email_bounces
+  )
+  select jsonb_build_object(
     'push', jsonb_build_object(
-      'total_subscriptions', (SELECT count(*) FROM push_subscriptions),
-      'active_subscriptions', (SELECT count(*) FROM push_subscriptions WHERE is_active = true),
-      'failed_subscriptions', (SELECT count(*) FROM push_subscriptions WHERE failed_count > 0),
-      'disabled_subscriptions', (SELECT count(*) FROM push_subscriptions WHERE is_active = false),
-      'expired_subscriptions', (SELECT count(*) FROM push_subscriptions
-        WHERE is_active = false AND (last_error ILIKE '%410%' OR last_error ILIKE '%expired%')),
-      'delivery_rate', CASE
-        WHEN (SELECT count(*) FROM push_subscriptions WHERE is_active = true) > 0
-        THEN round(
-          (SELECT count(*) FROM push_subscriptions WHERE is_active = true AND failed_count = 0)::numeric /
-          GREATEST((SELECT count(*) FROM push_subscriptions WHERE is_active = true)::numeric, 1) * 100, 1
-        )
-        ELSE 100
-      END
+      'total_subscriptions', p.total_subscriptions,
+      'active_subscriptions', p.active_subscriptions,
+      'failed_subscriptions', p.failed_subscriptions,
+      'disabled_subscriptions', p.disabled_subscriptions,
+      'expired_subscriptions', p.auto_deactivated_expired,
+      'auto_deactivated_expired', p.auto_deactivated_expired,
+      'affected_users', p.affected_users,
+      'delivery_rate', case
+        when p.active_subscriptions > 0
+        then round((p.healthy_active::numeric / p.active_subscriptions::numeric) * 100, 1)
+        else null
+      end
     ),
     'email', jsonb_build_object(
-      'total_queued', (SELECT count(*) FROM email_queue),
-      'sent', (SELECT count(*) FROM email_queue WHERE status = 'sent'),
-      'failed', (SELECT count(*) FROM email_queue WHERE status = 'failed'),
-      'pending', (SELECT count(*) FROM email_queue WHERE status = 'pending'),
-      'skipped', (SELECT count(*) FROM email_queue WHERE status = 'skipped'),
-      'hard_bounces', (SELECT count(*) FROM email_bounces WHERE bounce_type = 'hard'),
-      'soft_bounces', (SELECT count(*) FROM email_bounces WHERE bounce_type = 'soft'),
-      'complaints', (SELECT count(*) FROM email_bounces WHERE bounce_type = 'complaint'),
-      'delivery_rate', CASE
-        WHEN (SELECT count(*) FROM email_queue WHERE status IN ('sent', 'failed')) > 0
-        THEN round(
-          (SELECT count(*) FROM email_queue WHERE status = 'sent')::numeric /
-          GREATEST((SELECT count(*) FROM email_queue WHERE status IN ('sent', 'failed'))::numeric, 1) * 100, 1
-        )
-        ELSE 100
-      END
+      'total_queued', e.total_queued,
+      'sent', e.sent,
+      'failed', e.failed,
+      'pending', e.pending,
+      'processing', e.processing,
+      'skipped', e.skipped,
+      'hard_bounces', b.hard_bounces,
+      'soft_bounces', b.soft_bounces,
+      'complaints', b.complaints,
+      'delivery_rate', case
+        when (e.sent + e.failed) > 0
+        then round((e.sent::numeric / (e.sent + e.failed)::numeric) * 100, 1)
+        else null
+      end
     )
-  ) INTO result;
-
-  RETURN result;
-END;
+  )
+  from push_agg p, email_agg e, bounce_agg b;
 $$;
 
--- =============================================================================
--- 6. Bulk Disable Failed Push Subscriptions
--- =============================================================================
-
-CREATE OR REPLACE FUNCTION public.disable_failed_subscriptions(
-  p_min_failures INTEGER DEFAULT 5,
-  p_error_pattern TEXT DEFAULT '%',
-  p_subscription_ids UUID[] DEFAULT NULL
-)
-RETURNS TABLE (
-  disabled_count INTEGER,
-  subscription_ids UUID[]
-)
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public
-AS $$
-DECLARE
-  v_count INTEGER;
-  v_ids UUID[];
-BEGIN
-  IF p_subscription_ids IS NOT NULL AND array_length(p_subscription_ids, 1) > 0 THEN
-    -- ID-based disable: only disable the specific subscriptions provided
-    SELECT array_agg(id)
-    INTO v_ids
-    FROM public.push_subscriptions
-    WHERE id = ANY(p_subscription_ids)
-      AND is_active = true;
-  ELSE
-    -- Pattern-based disable: use min_failures + error pattern
-    SELECT array_agg(id)
-    INTO v_ids
-    FROM public.push_subscriptions
-    WHERE failed_count >= p_min_failures
-      AND is_active = true
-      AND (p_error_pattern = '%' OR last_error ILIKE p_error_pattern);
-  END IF;
-
-  UPDATE public.push_subscriptions
-  SET is_active = false, updated_at = now()
-  WHERE id = ANY(COALESCE(v_ids, ARRAY[]::uuid[]));
-
-  GET DIAGNOSTICS v_count = ROW_COUNT;
-
-  RETURN QUERY SELECT v_count, COALESCE(v_ids, ARRAY[]::uuid[]);
-END;
+-- -----------------------------------------------------------------------------
+-- 5b. Push Subscription Summary (replaces unbounded raw table download)
+-- -----------------------------------------------------------------------------
+create or replace function public.get_push_subscription_summary()
+returns jsonb
+language sql
+security definer
+stable
+set search_path = public
+as $$
+  with base as (
+    select
+      ps.user_id,
+      ps.is_active,
+      ps.failed_count,
+      ps.last_error,
+      ps.last_used_at,
+      internal.classify_push_platform(ps.platform, ps.push_credentials->>'endpoint') as platform
+    from public.push_subscriptions ps
+  ),
+  agg as (
+    select
+      count(*)::bigint as total,
+      count(*) filter (where is_active)::bigint as active,
+      count(*) filter (where not is_active)::bigint as inactive,
+      count(*) filter (where failed_count > 0 or last_error is not null)::bigint as failed,
+      count(distinct user_id) filter (where is_active)::bigint as unique_active_users,
+      count(*) filter (where is_active and last_used_at >= now() - interval '7 days')::bigint as used_7d,
+      count(*) filter (where is_active and platform = 'web')::bigint as web_active,
+      count(*) filter (where is_active and platform = 'ios')::bigint as ios_active,
+      count(*) filter (where is_active and platform = 'android')::bigint as android_active
+    from base
+  )
+  select jsonb_build_object(
+    'total', a.total,
+    'active', a.active,
+    'inactive', a.inactive,
+    'failed', a.failed,
+    'unique_active_users', a.unique_active_users,
+    'used_7d', a.used_7d,
+    'by_platform', jsonb_build_object(
+      'web', a.web_active,
+      'ios', a.ios_active,
+      'android', a.android_active
+    )
+  )
+  from agg a;
 $$;
 
--- =============================================================================
--- 7. Security: lock these audit functions to service_role only
--- =============================================================================
--- These functions read across ALL users' push/email failures and, in the case
--- of disable_failed_subscriptions, can deactivate many subscriptions in a
--- single call. Postgres grants EXECUTE to `public` by default; without an
--- explicit REVOKE, the existing GRANT TO service_role is non-exclusive and
--- any authenticated PostgREST caller can invoke them.
---
--- Admin gating happens at the Hocuspocus admin controller (service_role key);
--- mirror the grant pattern used in 28-ghost-accounts-audit.sql.
+-- -----------------------------------------------------------------------------
+-- 6. Bulk Disable Active Failed Push Subscriptions
+-- -----------------------------------------------------------------------------
+create or replace function public.disable_failed_subscriptions(
+  p_min_failures integer default 5,
+  p_error_pattern text default '%',
+  p_subscription_ids uuid[] default null
+)
+returns table (
+  disabled_count integer,
+  subscription_ids uuid[]
+)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_count integer;
+  v_ids uuid[];
+begin
+  if p_subscription_ids is not null and array_length(p_subscription_ids, 1) > 0 then
+    select array_agg(id)
+    into v_ids
+    from public.push_subscriptions
+    where id = any(p_subscription_ids)
+      and is_active = true;
+  else
+    select array_agg(id)
+    into v_ids
+    from public.push_subscriptions
+    where failed_count >= p_min_failures
+      and is_active = true
+      and (p_error_pattern = '%' or last_error ilike p_error_pattern);
+  end if;
 
-REVOKE EXECUTE ON FUNCTION public.get_push_failure_summary() FROM public, anon, authenticated;
-GRANT  EXECUTE ON FUNCTION public.get_push_failure_summary() TO service_role;
+  update public.push_subscriptions
+  set is_active = false, updated_at = now()
+  where id = any(coalesce(v_ids, array[]::uuid[]));
 
-REVOKE EXECUTE ON FUNCTION public.get_email_failure_summary() FROM public, anon, authenticated;
-GRANT  EXECUTE ON FUNCTION public.get_email_failure_summary() TO service_role;
+  get diagnostics v_count = row_count;
 
-REVOKE EXECUTE ON FUNCTION public.get_failed_push_subscriptions(integer, integer) FROM public, anon, authenticated;
-GRANT  EXECUTE ON FUNCTION public.get_failed_push_subscriptions(integer, integer) TO service_role;
+  return query select v_count, coalesce(v_ids, array[]::uuid[]);
+end;
+$$;
 
-REVOKE EXECUTE ON FUNCTION public.get_email_bounces(text, integer, integer) FROM public, anon, authenticated;
-GRANT  EXECUTE ON FUNCTION public.get_email_bounces(text, integer, integer) TO service_role;
+-- -----------------------------------------------------------------------------
+-- 6b. Delete Auto-Deactivated Inactive Push Subscriptions
+-- -----------------------------------------------------------------------------
+create or replace function public.delete_inactive_push_subscriptions(
+  p_subscription_ids uuid[] default null
+)
+returns table (
+  deleted_count integer
+)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_count integer;
+begin
+  if p_subscription_ids is not null and array_length(p_subscription_ids, 1) > 0 then
+    delete from public.push_subscriptions
+    where id = any(p_subscription_ids)
+      and is_active = false;
+  else
+    delete from public.push_subscriptions
+    where is_active = false;
+  end if;
 
-REVOKE EXECUTE ON FUNCTION public.get_notification_health() FROM public, anon, authenticated;
-GRANT  EXECUTE ON FUNCTION public.get_notification_health() TO service_role;
+  get diagnostics v_count = row_count;
+  return query select v_count;
+end;
+$$;
 
-REVOKE EXECUTE ON FUNCTION public.disable_failed_subscriptions(integer, text, uuid[]) FROM public, anon, authenticated;
-GRANT  EXECUTE ON FUNCTION public.disable_failed_subscriptions(integer, text, uuid[]) TO service_role;
+-- -----------------------------------------------------------------------------
+-- 7. Security: lock audit functions to service_role only
+-- -----------------------------------------------------------------------------
+revoke all on function public.get_push_failure_summary() from public, anon, authenticated;
+grant execute on function public.get_push_failure_summary() to service_role;
 
--- ============================================================
--- Hardening: pin search_path = public on functions defined above
--- (idempotent — safe to re-run)
--- ============================================================
-ALTER FUNCTION public.get_push_failure_summary() SET search_path = public;
-ALTER FUNCTION public.get_email_failure_summary() SET search_path = public;
-ALTER FUNCTION public.get_failed_push_subscriptions(p_min_failures integer, p_limit integer) SET search_path = public;
-ALTER FUNCTION public.get_email_bounces(p_bounce_type text, p_days integer, p_limit integer) SET search_path = public;
-ALTER FUNCTION public.get_notification_health() SET search_path = public;
-ALTER FUNCTION public.disable_failed_subscriptions(p_min_failures integer, p_error_pattern text, p_subscription_ids uuid[]) SET search_path = public;
+revoke all on function public.get_email_failure_summary() from public, anon, authenticated;
+grant execute on function public.get_email_failure_summary() to service_role;
+
+revoke all on function public.get_failed_push_subscriptions(integer, integer) from public, anon, authenticated;
+grant execute on function public.get_failed_push_subscriptions(integer, integer) to service_role;
+
+revoke all on function public.get_email_bounces(text, integer, integer) from public, anon, authenticated;
+grant execute on function public.get_email_bounces(text, integer, integer) to service_role;
+
+revoke all on function public.get_notification_health() from public, anon, authenticated;
+grant execute on function public.get_notification_health() to service_role;
+
+revoke all on function public.get_push_subscription_summary() from public, anon, authenticated;
+grant execute on function public.get_push_subscription_summary() to service_role;
+
+revoke all on function public.disable_failed_subscriptions(integer, text, uuid[]) from public, anon, authenticated;
+grant execute on function public.disable_failed_subscriptions(integer, text, uuid[]) to service_role;
+
+revoke all on function public.delete_inactive_push_subscriptions(uuid[]) from public, anon, authenticated;
+grant execute on function public.delete_inactive_push_subscriptions(uuid[]) to service_role;

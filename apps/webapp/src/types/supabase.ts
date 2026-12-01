@@ -560,11 +560,99 @@ export type Database = {
         }
         Relationships: []
       }
+      document_views_2027_02: {
+        Row: {
+          device_type: string | null
+          document_slug: string
+          duration_ms: number | null
+          id: string
+          is_anonymous: boolean
+          is_authenticated: boolean
+          is_bounce: boolean | null
+          session_id: string
+          user_id: string | null
+          view_date: string
+          viewed_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          device_type?: string | null
+          document_slug: string
+          duration_ms?: number | null
+          id: string
+          is_anonymous?: boolean
+          is_authenticated?: boolean
+          is_bounce?: boolean | null
+          session_id: string
+          user_id?: string | null
+          view_date?: string
+          viewed_at?: string
+        }
+        Update: {
+          device_type?: string | null
+          document_slug?: string
+          duration_ms?: number | null
+          id?: string
+          is_anonymous?: boolean
+          is_authenticated?: boolean
+          is_bounce?: boolean | null
+          session_id?: string
+          user_id?: string | null
+          view_date?: string
+          viewed_at?: string
+        }
+        Relationships: []
+      }
+      document_views_2027_03: {
+        Row: {
+          device_type: string | null
+          document_slug: string
+          duration_ms: number | null
+          id: string
+          is_anonymous: boolean
+          is_authenticated: boolean
+          is_bounce: boolean | null
+          session_id: string
+          user_id: string | null
+          view_date: string
+          viewed_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          device_type?: string | null
+          document_slug: string
+          duration_ms?: number | null
+          id: string
+          is_anonymous?: boolean
+          is_authenticated?: boolean
+          is_bounce?: boolean | null
+          session_id: string
+          user_id?: string | null
+          view_date?: string
+          viewed_at?: string
+        }
+        Update: {
+          device_type?: string | null
+          document_slug?: string
+          duration_ms?: number | null
+          id?: string
+          is_anonymous?: boolean
+          is_authenticated?: boolean
+          is_bounce?: boolean | null
+          session_id?: string
+          user_id?: string | null
+          view_date?: string
+          viewed_at?: string
+        }
+        Relationships: []
+      }
       document_views_daily: {
         Row: {
           avg_duration_ms: number
           bounce_count: number
           document_slug: string
+          duration_views_count: number
+          total_duration_ms: number
           unique_sessions: number
           unique_users: number
           view_date: string
@@ -575,6 +663,8 @@ export type Database = {
           avg_duration_ms?: number
           bounce_count?: number
           document_slug: string
+          duration_views_count?: number
+          total_duration_ms?: number
           unique_sessions?: number
           unique_users?: number
           view_date: string
@@ -584,6 +674,8 @@ export type Database = {
           avg_duration_ms?: number
           bounce_count?: number
           document_slug?: string
+          duration_views_count?: number
+          total_duration_ms?: number
           unique_sessions?: number
           unique_users?: number
           view_date?: string
@@ -1174,6 +1266,13 @@ export type Database = {
           username: string
         }[]
       }
+      admin_get_user_notification_subs: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          platforms: string[]
+          user_id: string
+        }[]
+      }
       admin_revoke_admin: { Args: { p_user_id: string }; Returns: boolean }
       advance_read_cursor: {
         Args: { p_channel_id: string; p_up_to_seq: number }
@@ -1202,6 +1301,12 @@ export type Database = {
         }[]
       }
       create_document_views_partitions: { Args: Record<PropertyKey, never>; Returns: undefined }
+      delete_inactive_push_subscriptions: {
+        Args: { p_subscription_ids?: string[] }
+        Returns: {
+          deleted_count: number
+        }[]
+      }
       disable_failed_subscriptions: {
         Args: { p_error_pattern?: string; p_min_failures?: number; p_subscription_ids?: string[] }
         Returns: {
@@ -1253,14 +1358,9 @@ export type Database = {
         Args: { p_channel_id: string; p_limit?: number; p_since_seq: number }
         Returns: Json
       }
-      get_activity_by_hour: {
-        Args: { p_days?: number }
-        Returns: {
-          day_of_week: number
-          hour_of_day: number
-          message_count: number
-        }[]
-      }
+      get_active_users_summary: { Args: Record<PropertyKey, never>; Returns: Json }
+      get_admin_notification_stats: { Args: Record<PropertyKey, never>; Returns: Json }
+      get_admin_platform_stats: { Args: Record<PropertyKey, never>; Returns: Json }
       get_all_workspace_media_storage_stats: {
         Args: Record<PropertyKey, never>
         Returns: {
@@ -1311,7 +1411,6 @@ export type Database = {
         Args: { _channel_id: string }
         Returns: Database['public']['Enums']['channel_notification_state']
       }
-      get_communication_stats: { Args: { p_days?: number }; Returns: Json }
       get_cron_job_health: {
         Args: Record<PropertyKey, never>
         Returns: {
@@ -1320,13 +1419,7 @@ export type Database = {
           last_success_at: string
         }[]
       }
-      get_dau_trend: {
-        Args: { p_days?: number }
-        Returns: {
-          active_users: number
-          activity_date: string
-        }[]
-      }
+      get_document_chat_deletion_impact: { Args: { p_document_id: string }; Returns: Json }
       get_document_follow_state: { Args: { p_document_id: string }; Returns: boolean }
       get_document_member_previews: {
         Args: { p_document_ids: string[] }
@@ -1351,6 +1444,16 @@ export type Database = {
         }[]
       }
       get_document_view_stats: { Args: { p_document_slug: string }; Returns: Json }
+      get_document_view_stats_batch: {
+        Args: { p_slugs: string[] }
+        Returns: {
+          document_slug: string
+          last_viewed_at: string
+          unique_users_7d: number
+          views_30d: number
+          views_7d: number
+        }[]
+      }
       get_document_views_summary: { Args: Record<PropertyKey, never>; Returns: Json }
       get_document_views_trend: {
         Args: { p_days?: number; p_document_slug?: string }
@@ -1383,7 +1486,6 @@ export type Database = {
           source: string
         }[]
       }
-      get_email_notification_stats: { Args: Record<PropertyKey, never>; Returns: Json }
       get_failed_push_subscriptions: {
         Args: { p_limit?: number; p_min_failures?: number }
         Returns: {
@@ -1400,6 +1502,7 @@ export type Database = {
           username: string
         }[]
       }
+      get_ghost_accounts_summary: { Args: { p_min_age_days?: number }; Returns: Json }
       get_ghost_summary_public: {
         Args: Record<PropertyKey, never>
         Returns: {
@@ -1409,30 +1512,8 @@ export type Database = {
           total_public_users: number
         }[]
       }
-      get_inactive_users: {
-        Args: { p_min_age_days?: number }
-        Returns: {
-          age_days: number
-          channel_count: number
-          created_at: string
-          email: string
-          message_count: number
-          online_at: string
-          user_id: string
-          username: string
-        }[]
-      }
-      get_message_type_distribution: {
-        Args: { p_days?: number }
-        Returns: {
-          count: number
-          message_type: string
-          percentage: number
-        }[]
-      }
       get_notification_health: { Args: Record<PropertyKey, never>; Returns: Json }
       get_notification_preferences: { Args: Record<PropertyKey, never>; Returns: Json }
-      get_notification_reach: { Args: Record<PropertyKey, never>; Returns: Json }
       get_pgmq_queue_metrics: {
         Args: Record<PropertyKey, never>
         Returns: {
@@ -1454,21 +1535,12 @@ export type Database = {
         }[]
       }
       get_push_queue_stats: { Args: Record<PropertyKey, never>; Returns: Json }
-      get_retention_metrics: { Args: Record<PropertyKey, never>; Returns: Json }
+      get_push_subscription_summary: { Args: Record<PropertyKey, never>; Returns: Json }
       get_signups_per_day: {
         Args: { p_days?: number }
         Returns: {
           day: string
           signups: number
-        }[]
-      }
-      get_top_active_documents: {
-        Args: { p_days?: number; p_limit?: number }
-        Returns: {
-          document_slug: string
-          message_count: number
-          unique_users: number
-          workspace_id: string
         }[]
       }
       get_top_viewed_documents: {
@@ -1543,6 +1615,86 @@ export type Database = {
       hook_block_password_tokens: { Args: { event: Json }; Returns: Json }
       is_admin: { Args: { check_user_id: string }; Returns: boolean }
       join_workspace: { Args: { _workspace_id: string }; Returns: boolean }
+      list_admin_users: {
+        Args: {
+          p_delivery?: string
+          p_limit?: number
+          p_offset?: number
+          p_role?: string
+          p_search?: string
+          p_sort_by?: string
+          p_sort_dir?: string
+          p_status?: string
+        }
+        Returns: {
+          android: boolean
+          avatar_updated_at: string
+          avatar_url: string
+          created_at: string
+          deleted_at: string
+          email: string
+          email_enabled: boolean
+          full_name: string
+          id: string
+          ios: boolean
+          is_admin: boolean
+          online_at: string
+          status: string
+          total_count: number
+          username: string
+          web: boolean
+        }[]
+      }
+      list_ghost_accounts: {
+        Args: {
+          p_ghost_type?: string
+          p_include_anonymous?: boolean
+          p_limit?: number
+          p_min_age_days?: number
+          p_offset?: number
+        }
+        Returns: {
+          age_days: number
+          created_at: string
+          email: string
+          email_confirmed_at: string
+          full_name: string
+          ghost_type: string
+          has_public_profile: boolean
+          is_anonymous: boolean
+          last_sign_in_at: string
+          provider: string
+          total_count: number
+          user_id: string
+          username: string
+        }[]
+      }
+      list_stale_anonymous_user_ids: {
+        Args: { p_limit?: number; p_min_age_days?: number }
+        Returns: {
+          total_matching: number
+          user_id: string
+        }[]
+      }
+      list_workspace_media_storage: {
+        Args: {
+          p_limit?: number
+          p_offset?: number
+          p_search?: string
+          p_sort_by?: string
+          p_sort_dir?: string
+        }
+        Returns: {
+          name: string
+          object_count: number
+          quota_bytes: number
+          slug: string
+          total_bytes: number
+          total_count: number
+          usage_percent: number
+          workspace_id: string
+        }[]
+      }
       mark_bookmark_as_read: {
         Args: { p_bookmark_id: number; p_mark_as_read?: boolean }
         Returns: boolean

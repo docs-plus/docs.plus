@@ -6,3 +6,4 @@ create schema if not exists internal;
 
 create extension if not exists pg_cron;
 create extension if not exists pgmq;
+create extension if not exists pg_trgm with schema extensions;

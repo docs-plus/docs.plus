@@ -84,6 +84,40 @@ create index if not exists idx_notifications_content_change_open
     on public.notifications (channel_id, receiver_user_id)
     where type = 'content_change' and readed_at is null;
 
+-- Admin & delivery indexes (keep public.users.online_at unindexed for HOT heartbeat updates)
+create index if not exists idx_users_created_at_desc
+    on public.users (created_at desc);
+
+create index if not exists idx_users_lower_email
+    on public.users (lower(email));
+
+create index if not exists idx_users_username_trgm
+    on public.users using gin (username extensions.gin_trgm_ops);
+
+create index if not exists idx_users_email_trgm
+    on public.users using gin (email extensions.gin_trgm_ops);
+
+create index if not exists idx_users_full_name_trgm
+    on public.users using gin (full_name extensions.gin_trgm_ops);
+
+create index if not exists idx_email_bounces_created_at_desc
+    on public.email_bounces (created_at desc);
+
+create index if not exists idx_push_subscriptions_failed
+    on public.push_subscriptions (failed_count desc, updated_at desc)
+    where failed_count > 0 or last_error is not null;
+
+create index if not exists idx_push_subscriptions_active_last_used
+    on public.push_subscriptions (last_used_at desc)
+    where is_active = true;
+
+create index if not exists idx_notifications_type
+    on public.notifications (type);
+
+create index if not exists idx_channels_public_activity
+    on public.channels (last_activity_at desc)
+    where type = 'PUBLIC' and deleted_at is null;
+
 -- This user serves as the sender for automated system notifications and messages.
 insert into auth.users (id, email)
 values ('992bb85e-78f8-4747-981a-fd63d9317ff1', 'system@system.com')
