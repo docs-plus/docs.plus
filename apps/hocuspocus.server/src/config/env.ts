@@ -109,6 +109,11 @@ export const config = {
   security: {
     // The production CORS list and the MCP Origin gate.
     originAllowlist: env.ALLOWED_ORIGINS.length > 0 ? env.ALLOWED_ORIGINS : [appUrl],
+    // Admin routes only accept the dedicated admin host in production (never docs.plus).
+    adminOriginAllowlist:
+      env.ADMIN_ALLOWED_ORIGINS.length > 0
+        ? env.ADMIN_ALLOWED_ORIGINS
+        : ['https://admin.docs.plus'],
     rateLimitMax: env.RATE_LIMIT_MAX
   },
 

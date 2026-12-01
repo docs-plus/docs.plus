@@ -45,6 +45,8 @@ export type VerifyTokenOptions = {
    * A timeout reads as unavailable.
    */
   deadlineMs?: number
+  /** Skip positive token cache (required for privileged admin routes). */
+  bypassCache?: boolean
 }
 
 /** auth-js RETURNS (not throws) AuthError for 429/5xx/network — treat those as unavailable. */
@@ -101,11 +103,14 @@ export const verifySupabaseTokenOutcome = async (
   token: string,
   opts?: VerifyTokenOptions
 ): Promise<TokenVerifyOutcome> => {
+  const bypassCache = opts?.bypassCache === true
   const now = Date.now()
-  const cached = tokenCache.get(token)
-  if (cached && cached.expiresAt > now) {
-    authTokenCacheLookupsTotal.inc({ result: 'hit' })
-    return cached.user ? { kind: 'user', user: cached.user } : { kind: 'invalid' }
+  if (!bypassCache) {
+    const cached = tokenCache.get(token)
+    if (cached && cached.expiresAt > now) {
+      authTokenCacheLookupsTotal.inc({ result: 'hit' })
+      return cached.user ? { kind: 'user', user: cached.user } : { kind: 'invalid' }
+    }
   }
   // Counted before the call, so an expired entry reads as a miss like an absent one.
   authTokenCacheLookupsTotal.inc({ result: 'miss' })
@@ -121,20 +126,29 @@ export const verifySupabaseTokenOutcome = async (
       return supabase.auth.getUser(accessToken)
     })
 
-  // A reconnect burst verifies one token many times before the first answer is
-  // cached. Later callers join the one Auth call in flight. Each caller's own deadline
-  // races outside it, so a short deadline never ends a caller without one early.
-  let shared = inFlight.get(token)
-  if (!shared) {
-    shared = fetchTokenOutcome(token, getUser).finally(() => inFlight.delete(token))
-    inFlight.set(token, shared)
-  }
+  // Privileged callers bypass both the cache and the shared in-flight map so a
+  // revoked token cannot ride a concurrent cached lookup.
+  const call = bypassCache
+    ? fetchTokenOutcome(token, getUser, { cachePositive: false })
+    : (() => {
+        // A reconnect burst verifies one token many times before the first answer is
+        // cached. Later callers join the one Auth call in flight. Each caller's own deadline
+        // races outside it, so a short deadline never ends a caller without one early.
+        let shared = inFlight.get(token)
+        if (!shared) {
+          shared = fetchTokenOutcome(token, getUser, { cachePositive: true }).finally(() =>
+            inFlight.delete(token)
+          )
+          inFlight.set(token, shared)
+        }
+        return shared
+      })()
 
   const deadlineMs = opts?.deadlineMs
-  if (deadlineMs == null) return shared
+  if (deadlineMs == null) return call
 
   // The timeout caches nothing and leaves the shared call running (#596).
-  const raced = await withinTimeout(shared, deadlineMs)
+  const raced = await withinTimeout(call, deadlineMs)
   if (raced === TIMED_OUT) {
     const error = new Error(`Token verification exceeded ${deadlineMs} ms`)
     jwtLogger.error({ err: error }, 'Error verifying token')
@@ -143,7 +157,11 @@ export const verifySupabaseTokenOutcome = async (
   return raced
 }
 
-async function fetchTokenOutcome(token: string, getUser: AuthGetUser): Promise<TokenVerifyOutcome> {
+async function fetchTokenOutcome(
+  token: string,
+  getUser: AuthGetUser,
+  { cachePositive }: { cachePositive: boolean }
+): Promise<TokenVerifyOutcome> {
   try {
     const {
       data: { user },
@@ -166,7 +184,7 @@ async function fetchTokenOutcome(token: string, getUser: AuthGetUser): Promise<T
       user_metadata: user.user_metadata as SupabaseUser['user_metadata']
     }
 
-    cacheSet(token, result, TOKEN_CACHE_TTL_MS)
+    if (cachePositive) cacheSet(token, result, TOKEN_CACHE_TTL_MS)
     jwtLogger.debug({ userId: user.id }, 'Token verified')
     return { kind: 'user', user: result }
   } catch (error) {

@@ -4,6 +4,15 @@ import type { PrismaClient } from '../generated/prisma/client'
 import type { SupabaseUser } from '../lib/auth'
 import type { RedisClient } from './redis.types'
 
+export interface AdminAuditMeta {
+  action: string
+  targetType?: string
+  targetId?: string
+  count?: number
+  diff?: Record<string, unknown>
+  reason?: string
+}
+
 declare module 'hono' {
   interface ContextVariableMap {
     prisma: PrismaClient
@@ -18,6 +27,8 @@ declare module 'hono' {
     requestId: string
     /** Set by optionalUser when a token was present but Supabase Auth was unreachable. */
     authUnavailable?: boolean
+    /** Structured audit context attached by mutating admin handlers for Loki logging. */
+    adminAudit?: AdminAuditMeta
   }
 }
 
@@ -29,5 +40,6 @@ export type AppContext = Context<{
     user?: SupabaseUser
     serviceRole?: boolean
     authUnavailable?: boolean
+    adminAudit?: AdminAuditMeta
   }
 }>

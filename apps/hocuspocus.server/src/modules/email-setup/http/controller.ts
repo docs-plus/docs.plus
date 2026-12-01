@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { Handler } from 'hono'
 import type { Logger } from 'pino'
 
+import { setAdminAuditMeta } from '../../../api/middleware/adminAuth'
 import { fail, ok } from '../../../http/envelope'
 import { inlineIdempotencyKey } from '../../../lib/email/jobIdentity'
 import {
@@ -50,11 +51,24 @@ const settled = <T>(result: PromiseSettledResult<T>, logger: Logger, what: strin
   return null
 }
 
-export const createGetSetup =
-  (deps: ControllerDeps): Handler =>
-  async (c) => {
+const CONNECTION_CACHE_TTL_MS = 60_000
+
+export const createGetSetup = (deps: ControllerDeps): Handler => {
+  let cachedConnection: { value: EmailSetupExtras['connection']; expiresAt: number } | null = null
+
+  return async (c) => {
+    const forceProbe = c.req.query('probe') === '1'
+    const now = Date.now()
+    const connectionPromise =
+      !forceProbe && cachedConnection && cachedConnection.expiresAt > now
+        ? Promise.resolve(cachedConnection.value)
+        : checkConnection(deps.getEmailProvider()).then((value) => {
+            cachedConnection = { value, expiresAt: Date.now() + CONNECTION_CACHE_TTL_MS }
+            return value
+          })
+
     const [connection, bounce, queueHealth, dlqDepth] = await Promise.allSettled([
-      checkConnection(deps.getEmailProvider()),
+      connectionPromise,
       deps.getLatestBounce(),
       deps.getEmailQueueHealth(),
       deps.getEmailDlqDepth()
@@ -74,6 +88,7 @@ export const createGetSetup =
     })
     return ok(c, view)
   }
+}
 
 const testMessage = (from: string, to: string): EmailMessage => ({
   from,
@@ -111,6 +126,11 @@ export const createTestSend =
     }
 
     const id = randomUUID()
+    setAdminAuditMeta(c, {
+      action: 'email.test_send',
+      targetType: 'email',
+      targetId: maskEmail(user.email)
+    })
     try {
       const sent = await deps.deliverEmail(testMessage(delivery.from, user.email), {
         jobId: id,

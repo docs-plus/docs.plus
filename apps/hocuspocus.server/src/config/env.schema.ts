@@ -150,6 +150,7 @@ export const envSchema = z.object({
     .transform((val) => val?.trim().replace(/\/+$/, '') || undefined),
 
   ALLOWED_ORIGINS: commaSeparatedList,
+  ADMIN_ALLOWED_ORIGINS: commaSeparatedList,
   RATE_LIMIT_MAX: numericString('100'),
 
   HOCUSPOCUS_LOGGER: booleanString,

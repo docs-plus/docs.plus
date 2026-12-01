@@ -22,3 +22,9 @@ export const decodeJwtClaims = (token: string): Record<string, unknown> | null =
  */
 export const isConnectedAppToken = (token: string): boolean =>
   decodeJwtClaims(token)?.client_id !== undefined
+
+/** True when a JWT carries a numeric `exp` claim that has already elapsed. */
+export const isJwtExpired = (token: string, nowSec = Math.floor(Date.now() / 1000)): boolean => {
+  const exp = decodeJwtClaims(token)?.exp
+  return typeof exp === 'number' && exp <= nowSec
+}

@@ -418,6 +418,12 @@ export const setupMiddleware = (app: Hono, opts: MiddlewareOptions) => {
       return next()
     }
 
+    // Admin routes run their own per-admin rate limiter after auth so dashboard
+    // traffic never exhausts or collides with the operator's public IP pad bucket.
+    if (path === '/api/admin' || path.startsWith('/api/admin/')) {
+      return next()
+    }
+
     // No method check: Hono runs a HEAD through the GET route, so HEAD spends this budget too.
     if (path === LINK_ICON_PATH) {
       return linkIconRateLimiter(c, next)
