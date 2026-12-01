@@ -1422,77 +1422,76 @@ The only route that writes. It applies the change through the `apply_unsubscribe
 
 ## Admin
 
-Base path `/api/admin` (`src/api/routers/admin.router.ts`). Every route requires a valid Supabase JWT for a user present in `admin_users`. The tables below list the routes the dashboard uses most, grouped as in the router. `GET /openapi.json` is the complete list.
+Base path `/api/admin` (`src/api/routers/admin.router.ts`). Every route requires a valid, unexpired Supabase JWT for a user present in `admin_users`, verified live (`bypassCache: true`). In production, browser requests carrying an `Origin` header outside `ADMIN_ALLOWED_ORIGINS` (default `https://admin.docs.plus`) receive `403`. Every mutating admin request logs a structured `event: 'admin.audit'` entry for Loki. The tables below list the routes the dashboard uses, grouped as in the router. `GET /openapi.json` is the complete list.
 
-Two audit routes are easy to misread. `/audit/media-storage` and `/audit/media-storage/summary` report the Supabase **chat** media bucket, not editor media.
+`/audit/media-storage` reports the Supabase **chat** media bucket (`internal.workspace_media_usage`), not editor media.
 
-**Dashboard & users**
+**Composite domain summaries & platform stats**
 
-| Method | Path                      | Purpose                  |
-| ------ | ------------------------- | ------------------------ |
-| GET    | `/stats`                  | Dashboard overview stats |
-| GET    | `/push/gateway`           | Push gateway status      |
-| GET    | `/users/document-counts`  | Document count per user  |
-| GET    | `/users/admins`           | All admin user IDs       |
-| POST   | `/users/:id/toggle-admin` | Grant or revoke admin    |
-| DELETE | `/users/:id`              | Soft-delete one account  |
+| Method | Path                    | Purpose                                                               |
+| ------ | ----------------------- | --------------------------------------------------------------------- |
+| GET    | `/overview?days=1..90`  | Overview KPIs, active users (7d/30d), trends, lifecycle, and top docs |
+| GET    | `/delivery/summary`     | Push/email health, gateway status, queue stats, and digest config     |
+| GET    | `/stats`                | Dashboard overview stats                                              |
+| GET    | `/stats/platform`       | Platform aggregate counters                                           |
+| GET    | `/stats/notifications`  | Notification delivery and read-rate summary                           |
+| GET    | `/stats/push/pipeline`  | Push pgmq queue depth and subscription platform breakdown             |
+| GET    | `/push/gateway`         | Push gateway status                                                   |
+| GET    | `/push/recent-activity` | Recent push notification activity                                     |
+
+**Users**
+
+| Method | Path               | Purpose                                             |
+| ------ | ------------------ | --------------------------------------------------- |
+| GET    | `/users`           | Paginated user directory (`list_admin_users` RPC)   |
+| GET    | `/users/admins`    | All admin user IDs                                  |
+| GET    | `/users/:id`       | User detail drawer (profile, owned docs, push subs) |
+| PUT    | `/users/:id/admin` | Set admin role (`{ isAdmin: boolean }`, idempotent) |
+| DELETE | `/users/:id`       | Soft-delete one account                             |
+
+`PUT /users/:id/admin` grants or revokes admin access idempotently and uses `public.admin_revoke_admin` to keep the last-admin lock atomic.
 
 `DELETE /users/:id` clears the profile, removes the avatar and bans the user. It turns off push and email, removes the push subscriptions and drops pending queued email. The email address is kept. It answers 409 `{ error }` for an unknown id or an admin, and 400 `VALIDATION_ERROR` for an id that is not a UUID. A 500 may leave the profile cleared. Retry: every step is safe to repeat.
 
-**Documents**
+**Documents & stale audit**
 
-| Method | Path                             | Purpose                                 |
-| ------ | -------------------------------- | --------------------------------------- |
-| GET    | `/documents`                     | List documents (paginated)              |
-| GET    | `/documents/stats`               | Document statistics                     |
-| PATCH  | `/documents/:id`                 | Update document flags                   |
-| GET    | `/documents/:id/deletion-impact` | Preview deletion cascade                |
-| DELETE | `/documents/:id`                 | Delete (requires `confirmSlug` in body) |
-| GET    | `/documents/:slug/views`         | View stats for one document             |
-| GET    | `/documents/:slug/preview`       | Content preview                         |
+| Method | Path                             | Purpose                                                |
+| ------ | -------------------------------- | ------------------------------------------------------ |
+| GET    | `/documents`                     | Paginated document catalog (uses denormalized metrics) |
+| GET    | `/documents/:slug/detail`        | Document detail drawer (metadata, views, workspace)    |
+| PATCH  | `/documents/:id`                 | Update flags (`isPrivate: true` clears `readOnly`)     |
+| GET    | `/documents/:id/deletion-impact` | Preview deletion cascade                               |
+| DELETE | `/documents/:id`                 | Delete (requires `confirmSlug` in body)                |
+| GET    | `/documents/stale/summary`       | Stale documents summary                                |
+| GET    | `/documents/stale`               | Paginated stale documents list                         |
+| POST   | `/documents/stale/bulk-delete`   | Bulk delete stale documents (7-day age floor)          |
 
-**View analytics**
+All three stale-document routes answer `500` when the view-stats read fails or Supabase is not set. The bulk delete re-verifies live view stats in chunks and purges nothing on failure ([#578](https://github.com/docs-plus/docs.plus/issues/578)).
 
-| Method | Path                        | Purpose                       |
-| ------ | --------------------------- | ----------------------------- |
-| GET    | `/stats/views`              | Overall view summary          |
-| GET    | `/stats/views/top`          | Top viewed documents          |
-| GET    | `/stats/views/trend`        | View trend series             |
-| GET    | `/stats/views/batch-trends` | Per-document sparkline trends |
+**View & user analytics**
 
-**Retention & activity**
+| Method | Path                    | Purpose                                     |
+| ------ | ----------------------- | ------------------------------------------- |
+| GET    | `/stats/views`          | Overall view summary (UTC-aligned)          |
+| GET    | `/stats/views/top`      | Top viewed documents                        |
+| GET    | `/stats/views/trend`    | Daily view trend series (UTC-aligned)       |
+| GET    | `/stats/user-lifecycle` | Lifecycle segments                          |
+| GET    | `/stats/active-users`   | Direct 7d and 30d active-user counts        |
+| GET    | `/stats/signups-trend`  | Daily signup trend series                   |
+| GET    | `/audit/media-storage`  | Paginated chat media quota list and summary |
 
-| Method | Path                          | Purpose                      |
-| ------ | ----------------------------- | ---------------------------- |
-| GET    | `/stats/retention`            | DAU/WAU/MAU                  |
-| GET    | `/stats/user-lifecycle`       | Lifecycle segments           |
-| GET    | `/stats/dau-trend`            | Daily active users trend     |
-| GET    | `/stats/activity-heatmap`     | Activity by hour             |
-| GET    | `/stats/top-active-documents` | Most active by message count |
-| GET    | `/stats/communication`        | Communication stats          |
-| GET    | `/stats/notification-reach`   | Notification delivery stats  |
+**Notification delivery & failure audit**
 
-**Stale documents audit**
-
-| Method | Path                           | Purpose              |
-| ------ | ------------------------------ | -------------------- |
-| GET    | `/documents/stale/summary`     | Stale summary        |
-| GET    | `/documents/stale`             | List stale documents |
-| POST   | `/documents/stale/bulk-delete` | Bulk delete stale    |
-
-All three answer `500` when the view-stats read fails or Supabase is not set. The bulk delete then purges nothing ([#578](https://github.com/docs-plus/docs.plus/issues/578)).
-
-**Notification audit**
-
-| Method | Path                                        | Purpose                        |
-| ------ | ------------------------------------------- | ------------------------------ |
-| GET    | `/audit/notifications/health`               | Combined health score          |
-| GET    | `/audit/notifications/push-failures`        | Push failure breakdown         |
-| GET    | `/audit/notifications/email-failures`       | Email failure/bounce breakdown |
-| GET    | `/audit/notifications/failed-subscriptions` | Failed push subscriptions      |
-| GET    | `/audit/notifications/email-bounces`        | Bounce list                    |
-| POST   | `/audit/notifications/disable-failed`       | Disable dead subscriptions     |
-| GET    | `/audit/notifications/dlq`                  | BullMQ dead-letter contents    |
+| Method | Path                                        | Purpose                            |
+| ------ | ------------------------------------------- | ---------------------------------- |
+| GET    | `/audit/notifications/health`               | Combined health score              |
+| GET    | `/audit/notifications/push-failures`        | Push failure breakdown             |
+| GET    | `/audit/notifications/email-failures`       | Email failure/bounce breakdown     |
+| GET    | `/audit/notifications/failed-subscriptions` | Failed push subscriptions          |
+| GET    | `/audit/notifications/email-bounces`        | Bounce list                        |
+| POST   | `/audit/notifications/disable-failed`       | Disable dead subscriptions         |
+| POST   | `/audit/notifications/delete-inactive`      | Delete stale inactive push devices |
+| GET    | `/audit/notifications/dlq`                  | BullMQ dead-letter contents        |
 
 The `dlq` route returns `push` and `email`, each with `jobs` and `count`. Each job is a summary: `id`, `name`, `timestamp`, `type`, `failureKind`, `failureCode`, a masked `to` list, and `failedReason`. It never returns the job data, which holds the raw address and the mail body.
 
@@ -1511,7 +1510,7 @@ Both answer `{ grouping, maxKb }`. `grouping` is `document` (one mail per docume
 | ------ | ----------------------- | ----------------------------------------------------- |
 | GET    | `/mcp/usage?days=1..35` | Tool call counts, distinct callers and connected apps |
 
-`days` defaults to 7. The data holds `available` (false when Redis is off), `days` (per UTC day, oldest first: `day`, `calls`, `callers`), `callers` (distinct across the window), `tools` (`tool`, `outcome`, `calls`), `apps` (calls grouped by app name) and `registeredApps` (each registered OAuth client: `name`, `createdAt`, `redirectOrigins`). Each `callers` value is a number, or the string `'<5'` for 1 to 4 people, so an exact small count never leaves the server. `registeredApps` is `null` when Supabase Auth cannot list the clients. Counts are grouped by app name, never by client id or caller. A deleted client counts as `Unknown app`, and so does every client when the list fails. The server asks for up to 1000 clients in one call. If Supabase Auth ever pages the list, the clients past that page also count as `Unknown app`, and the server logs a warning. Success uses the house envelope.
+`days` defaults to 7. The server caches the OAuth client lookup for 5 minutes and the usage snapshot for 60 seconds behind single-flight dedupe. The data holds `available` (false when Redis is off), `days` (per UTC day, oldest first: `day`, `calls`, `callers`), `callers` (distinct across the window), `tools` (`tool`, `outcome`, `calls`), `apps` (calls grouped by app name) and `registeredApps` (each registered OAuth client: `name`, `createdAt`, `redirectOrigins`). Each `callers` value is a number, or the string `'<5'` for 1 to 4 people, so an exact small count never leaves the server. `registeredApps` is `null` when Supabase Auth cannot list the clients. Counts are grouped by app name, never by client id or caller. A deleted client counts as `Unknown app`, and so does every client when the list fails. The server asks for up to 1000 clients in one call. If Supabase Auth ever pages the list, the clients past that page also count as `Unknown app`, and the server logs a warning. Success uses the house envelope.
 
 **Email setup**
 
@@ -1522,21 +1521,21 @@ Both answer `{ grouping, maxKb }`. `grouping` is `document` (one mail per docume
 
 The module lives in `src/modules/email-setup/`. Both routes use the house envelope. The page only reads: no route writes `.env` or any secret.
 
-`GET` returns `status` (`ready`, `off` or `invalid`), `problems` for `invalid`, `provider` and `from` (`EMAIL_FROM` in full). It also returns `namespace`, `smtp` (`host`, `port`), `publicUrl`, and `secrets`, which holds `set` or `missing` for `RESEND_API_KEY`, `SMTP_USER`, `SMTP_PASS` and `EMAIL_UNSUBSCRIBE_SECRET`. `webhook` holds the secret state (`set`, `missing` or `invalid`) and the webhook URL. `connection` is a live provider check on each read, bounded at 10 s. It is an object with a `state`: `ok`, `failed` with `kind` and `code`, `timeout`, or `skipped` when email is not `ready`. An `ok` state can carry `note: 'send_only_key'`. `latestBounce` is also an object with a `state`: `none`, `unavailable` or `found`. A `found` bounce carries `email` (masked), `bounceType`, `provider`, `reason` (at most 80 characters) and `bouncedAt`. `queue` holds `connected`, `pending` and the email `dlqDepth`. `envToAdd` lists the `.env` lines to add, blank where the value is a secret or unknown.
+`GET` returns `status` (`ready`, `off` or `invalid`), `problems` for `invalid`, `provider` and `from` (`EMAIL_FROM` in full). It also returns `namespace`, `smtp` (`host`, `port`), `publicUrl`, and `secrets`, which holds `set` or `missing` for `RESEND_API_KEY`, `SMTP_USER`, `SMTP_PASS` and `EMAIL_UNSUBSCRIBE_SECRET`. `webhook` holds the secret state (`set`, `missing` or `invalid`) and the webhook URL. `connection` caches its provider check for 60 seconds; pass `?probe=1` to force a live check bounded at 10 s. It is an object with a `state`: `ok`, `failed` with `kind` and `code`, `timeout`, or `skipped` when email is not `ready`. An `ok` state can carry `note: 'send_only_key'`. `latestBounce` is also an object with a `state`: `none`, `unavailable` or `found`. A `found` bounce carries `email` (masked), `bounceType`, `provider`, `reason` (at most 80 characters) and `bouncedAt`. `queue` holds `connected`, `pending` and the email `dlqDepth`. `envToAdd` lists the `.env` lines to add, blank where the value is a secret or unknown.
 
 `POST /email/setup/test-send` takes no body. It sends through `deliverEmail` to the signed-in admin's own address, with the key `<namespace>/inline/<uuid>`. It answers `{ "sent": true, "messageId", "to" }` with `to` masked, or `{ "sent": false, "kind", "code" }`. One send per admin per minute: past it, `429` `RATE_LIMITED`. Without Redis, `503`, because the limit fails closed. `400` `NO_EMAIL` when the account has no address.
 
 **Ghost accounts audit**
 
-| Method | Path                                        | Purpose                   |
-| ------ | ------------------------------------------- | ------------------------- |
-| GET    | `/audit/ghost-accounts`                     | List ghost accounts       |
-| GET    | `/audit/ghost-accounts/summary`             | Category summary          |
-| GET    | `/audit/ghost-accounts/:id/impact`          | FK dependency check       |
-| DELETE | `/audit/ghost-accounts/:id`                 | Smart-delete one          |
-| POST   | `/audit/ghost-accounts/bulk-delete`         | Bulk delete (max 50)      |
-| POST   | `/audit/ghost-accounts/resend-confirmation` | Resend magic link         |
-| POST   | `/audit/ghost-accounts/cleanup-anonymous`   | Clean stale anon sessions |
+| Method | Path                                            | Purpose                                      |
+| ------ | ----------------------------------------------- | -------------------------------------------- |
+| GET    | `/audit/ghost-accounts`                         | List ghost accounts                          |
+| GET    | `/audit/ghost-accounts/summary`                 | Category summary                             |
+| GET    | `/audit/ghost-accounts/:id/impact`              | FK dependency check                          |
+| DELETE | `/audit/ghost-accounts/:id`                     | Smart-delete one                             |
+| POST   | `/audit/ghost-accounts/bulk-delete`             | Bulk delete (max 50)                         |
+| POST   | `/audit/ghost-accounts/:id/resend-confirmation` | Resend magic link (fail-closed `5 / 15 min`) |
+| POST   | `/audit/ghost-accounts/cleanup-anonymous`       | Clean stale anon sessions                    |
 
 Both ghost-account delete routes check each id again before they delete. They refuse a user who signed in after the list loaded, an admin, and an unknown id. `DELETE /audit/ghost-accounts/:id` then answers `409` with `{ error }`. A non-uuid id answers `400` `VALIDATION_ERROR`. The bulk route counts a refused id under `failed` and adds a line to `errors`. A failed impact read or admin read also stops the delete. So does an Auth read error other than `404`. The single route answers `500`, and the bulk route counts the id as failed. A soft delete bans the user and clears the public profile: name, photo, bio and links. It also removes the `user_avatars` objects and sets the username to `deleted_` plus 12 hex characters of the id. It turns off push and email the same way `DELETE /users/:id` does. A failed avatar, ban, push or queued-email step answers `500` on the single route. The bulk route counts that id as failed.
 
@@ -1576,6 +1575,8 @@ The global limit is `RATE_LIMIT_MAX` requests (default `100`) per 15-minute wind
 **A verified `/api/mcp` call skips the global limiter** (#551, #811). It must be a `POST`, `GET` or `DELETE` on `/api/mcp` whose bearer token the MCP transport accepts. Supabase Auth must verify the token. It must carry a `client_id` claim and no past `exp`. It spends `mcp-req` (300 requests a minute per person) once at the transport gate, ahead of `Origin` and body-size checks. Tool calls also spend `mcp-sub` (60 calls a minute per person). A missing, fake, invalid, or browser-session token, and the `.well-known/oauth-protected-resource` routes still spend the global budget. A Supabase Auth outage (`503`) on `/api/mcp` charges a seventh short-window limiter (`mcp-auth-503`, `100` requests per `60` seconds per IP). It never charges the global 15-minute IP budget. A hosted AI app sends many people from one address, so the person is the fair unit. The server checks the token only while the address has global budget left. So a call from a spent address gets a `429` before its token is checked, even a token that would pass. That keeps a spent address from making Supabase Auth calls. A token with no `client_id` claim or a past `exp` is refused before the Auth call.
 
 `GET /api/connected-apps/clients/:clientId/redirects` also applies a per-user `mcp-client-redirects` bucket (`30` requests per `60` seconds per `userId`) after `requireUser`, and `POST /api/documents/:documentId/duplicate` applies a per-user `doc-duplicate` bucket (`10` requests per `15` minutes per `userId`) after `requireUser`.
+
+**Admin routes (`/api/admin/*`)** bypass the global IP limiter and enforce per-admin Redis buckets inside `adminAuthMiddleware`: `300` reads per 15 minutes (`rl-admin-read`) and `60` mutations per 15 minutes (`rl-admin-write`, failing closed with `503` when Redis is unavailable in production). `POST /api/admin/audit/ghost-accounts/:id/resend-confirmation` adds a fail-closed `5` requests per 15 minutes per-admin bucket (`rl-admin-resend`).
 
 A response that a limiter charges carries `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset` (ISO timestamp). A verified `/api/mcp` call carries none of them. A media read, an icon read, a link-preview read and a card read report their own limiter's numbers in those headers. On `429`, the body is the house envelope with code `RATE_LIMIT_EXCEEDED`, and a `Retry-After` header carries the seconds until the window resets.
 
