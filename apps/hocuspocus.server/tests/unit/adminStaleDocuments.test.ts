@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 
+import {
+  bulkDeleteStale,
+  VIEW_STATS_CHUNK_SIZE
+} from '../../src/api/services/adminStaleDocuments.service'
 import * as documentPurgeService from '../../src/api/services/documentPurge.service'
-import { bulkDeleteStale } from '../../src/api/services/adminStaleDocuments.service'
 import { config } from '../../src/config/env'
 import type { PrismaClient } from '../../src/generated/prisma/client'
 
@@ -9,24 +12,24 @@ const SLUG = 'old-pad'
 
 // One candidate that would score 100 with zero views, so a swallowed read
 // failure would carry it into the purge.
-const candidate = {
+const oldCandidate = {
+  id: 1,
   slug: SLUG,
-  document_id: 'DOC-1',
+  documentId: 'DOC-1',
   title: 'Old pad',
-  created_at: new Date('2025-01-01'),
-  updated_at: new Date('2025-01-01'),
-  is_private: false,
-  owner_id: null,
-  owner_email: null,
-  version_count: 1n,
-  days_inactive: 100,
-  age_days: 300
+  ownerId: null,
+  isPrivate: false,
+  readOnly: false,
+  createdAt: new Date('2025-01-01'),
+  updatedAt: new Date('2025-01-01'),
+  versionCount: 1,
+  headBytes: 1024,
+  totalVersionBytes: 1024n
 }
 
 const prisma = {
-  $queryRaw: async () => [candidate],
   documentMetadata: {
-    findMany: async () => [{ slug: SLUG, title: 'Old pad', documentId: 'DOC-1' }]
+    findMany: async () => [oldCandidate]
   }
 } as unknown as PrismaClient
 
@@ -67,33 +70,61 @@ describe('bulkDeleteStale when the view-stats read fails', () => {
   })
 })
 
-// 150 candidates need two view-stats reads. The viewed pad sits in the second
-// read, so a dropped or failed second read would score it unviewed.
+describe('bulkDeleteStale safety guards', () => {
+  test('refuses pads younger than the 7-day hard floor even with zero views', async () => {
+    const freshPad = {
+      ...oldCandidate,
+      slug: 'brand-new-pad',
+      documentId: 'DOC-FRESH',
+      createdAt: new Date(),
+      updatedAt: new Date()
+    }
+    const freshPrisma = {
+      documentMetadata: {
+        findMany: async () => [freshPad]
+      }
+    } as unknown as PrismaClient
+
+    const fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify([]), { status: 200 })
+    )
+    try {
+      const result = await bulkDeleteStale(freshPrisma, [freshPad.slug], false)
+      expect(purgeSpy).not.toHaveBeenCalled()
+      expect(result.failedDocuments).toEqual([
+        { slug: freshPad.slug, error: 'Document is not currently stale' }
+      ])
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  })
+})
+
+// Exceeds one RPC chunk so the viewed pad sits in the second chunk.
 describe('bulkDeleteStale over more ids than one read carries', () => {
-  const candidates = Array.from({ length: 150 }, (_, i) => ({
-    ...candidate,
+  const totalCount = VIEW_STATS_CHUNK_SIZE + 50
+  const candidates = Array.from({ length: totalCount }, (_, i) => ({
+    ...oldCandidate,
+    id: i + 1,
     slug: `pad-${i}`,
-    document_id: `DOC-${i}`
+    documentId: `DOC-${i}`
   }))
-  const VIEWED = candidates[120]
+  const VIEWED = candidates[VIEW_STATS_CHUNK_SIZE + 10]
   const manyPrisma = {
-    $queryRaw: async () => candidates,
     documentMetadata: {
-      findMany: async ({ where }: { where: { slug: { in: string[] } } }) =>
-        candidates
-          .filter((c) => where.slug.in.includes(c.slug))
-          .map((c) => ({ slug: c.slug, title: c.title, documentId: c.document_id }))
+      findMany: async () => candidates
     }
   } as unknown as PrismaClient
 
-  test('reads in chunks and keeps the viewed pad from the second chunk', async () => {
-    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (url: string) => {
-      const ids = decodeURIComponent(url)
-        .match(/in\.\((.*)\)&/)![1]
-        .split(',')
-      expect(ids.length).toBeLessThanOrEqual(100)
-      const rows = ids.includes(`"${VIEWED.document_id.toLowerCase()}"`)
-        ? [{ document_slug: VIEWED.document_id.toLowerCase(), views_7d: 5, views_30d: 10 }]
+  test('reads in POST RPC chunks and keeps the viewed pad from the second chunk', async () => {
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
+      _url: string,
+      init?: RequestInit
+    ) => {
+      const parsed = JSON.parse(String(init?.body ?? '{}')) as { p_slugs: string[] }
+      expect(parsed.p_slugs.length).toBeLessThanOrEqual(VIEW_STATS_CHUNK_SIZE)
+      const rows = parsed.p_slugs.includes(VIEWED.documentId.toLowerCase())
+        ? [{ document_slug: VIEWED.documentId.toLowerCase(), views_7d: 5, views_30d: 10 }]
         : []
       return new Response(JSON.stringify(rows), { status: 200 })
     }) as unknown as typeof fetch)
@@ -113,11 +144,11 @@ describe('bulkDeleteStale over more ids than one read carries', () => {
     let call = 0
     const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(
       (async () =>
-        new Response('[]', { status: ++call === 2 ? 414 : 200 })) as unknown as typeof fetch
+        new Response('[]', { status: ++call === 2 ? 502 : 200 })) as unknown as typeof fetch
     )
     try {
       await expect(bulkDeleteStale(manyPrisma, [candidates[0].slug], false)).rejects.toThrow(
-        'status 414'
+        'status 502'
       )
       expect(purgeSpy).not.toHaveBeenCalled()
     } finally {

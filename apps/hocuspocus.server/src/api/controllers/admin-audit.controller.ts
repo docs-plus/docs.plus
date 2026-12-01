@@ -1,17 +1,78 @@
-import { type Job, Queue } from 'bullmq'
+import type { Job } from 'bullmq'
 
-import { EMAIL_DLQ_NAME } from '../../lib/email/jobIdentity'
+import { EmailDeadLetterQueue } from '../../lib/email/queue'
 import { adminLogger } from '../../lib/logger'
 import { maskEmail } from '../../lib/maskEmail'
-import { createRedisConnection } from '../../lib/redis'
-import { mediaStorageQuerySchema, type UserIdParamInput } from '../../schemas/admin.schema'
+import { pushDeadLetterQueue } from '../../lib/push/queue'
+import type {
+  AuditEmailBouncesQuery,
+  AuditFailedSubsQuery,
+  BulkDeleteInput,
+  DeleteInactiveSubsInput,
+  DisableFailedSubsInput,
+  DlqQuery,
+  GhostAccountsQuery,
+  GhostBulkDeleteInput,
+  GhostCleanupAnonymousInput,
+  GhostSummaryQuery,
+  MediaStorageQuery,
+  StaleDocumentsQuery,
+  UserIdParamInput
+} from '../../schemas/admin.schema'
+import type { EmailDLQData } from '../../types/email.types'
 import type { AppContext } from '../../types/hono.types'
-import { toBullMQConnection } from '../../types/redis.types'
+import type { PushDLQData } from '../../types/push.types'
+import { setAdminAuditMeta } from '../middleware/adminAuth'
 import * as ghost from '../services/adminGhostAccounts.service'
 import * as mediaStorage from '../services/adminMediaStorage.service'
 import * as notificationFailures from '../services/adminNotificationFailures.service'
 import * as stale from '../services/adminStaleDocuments.service'
 import { getSupabaseClient } from '../utils/supabase'
+import { rpcRoute, valid } from './admin-helpers'
+
+const DLQ_PARKED_STATES = ['waiting', 'delayed', 'prioritized'] as const
+
+export const getNotificationHealth = rpcRoute({
+  rpc: 'get_notification_health',
+  logMsg: 'Failed to get notification health',
+  errMsg: 'Failed to fetch notification health'
+})
+
+export const getPushFailureSummary = rpcRoute({
+  rpc: 'get_push_failure_summary',
+  fallback: [],
+  logMsg: 'Failed to get push failure summary',
+  errMsg: 'Failed to fetch push failure summary'
+})
+
+export const getEmailFailureSummary = rpcRoute({
+  rpc: 'get_email_failure_summary',
+  fallback: [],
+  logMsg: 'Failed to get email failure summary',
+  errMsg: 'Failed to fetch email failure summary'
+})
+
+export const getFailedPushSubscriptions = rpcRoute({
+  rpc: 'get_failed_push_subscriptions',
+  args: (c) => {
+    const { minFailures, limit } = valid<AuditFailedSubsQuery>(c, 'query')
+    return { p_min_failures: minFailures, p_limit: limit }
+  },
+  fallback: [],
+  logMsg: 'Failed to get failed push subscriptions',
+  errMsg: 'Failed to fetch failed subscriptions'
+})
+
+export const getEmailBounces = rpcRoute({
+  rpc: 'get_email_bounces',
+  args: (c) => {
+    const { bounceType, days, limit } = valid<AuditEmailBouncesQuery>(c, 'query')
+    return { p_bounce_type: bounceType ?? null, p_days: days, p_limit: limit }
+  },
+  fallback: [],
+  logMsg: 'Failed to get email bounces',
+  errMsg: 'Failed to fetch email bounces'
+})
 
 export async function getStaleDocumentsSummary(c: AppContext) {
   try {
@@ -24,46 +85,26 @@ export async function getStaleDocumentsSummary(c: AppContext) {
 
 export async function listStaleDocuments(c: AppContext) {
   try {
-    const result = await stale.listStale(c.get('prisma'), {
-      page: parseInt(c.req.query('page') || '1'),
-      limit: Math.min(parseInt(c.req.query('limit') || '20'), 100),
-      minScore: parseInt(c.req.query('minScore') || '0'),
-      sortBy: c.req.query('sortBy') || 'stale_score',
-      sortDir: c.req.query('sortDir') === 'asc' ? 'asc' : 'desc'
-    })
-    return c.json(result)
+    return c.json(await stale.listStale(c.get('prisma'), valid<StaleDocumentsQuery>(c, 'query')))
   } catch (error) {
     adminLogger.error({ err: error }, 'Failed to list stale documents')
     return c.json({ error: 'Failed to fetch stale documents' }, 500)
   }
 }
 
-export async function getDocumentPreview(c: AppContext) {
-  try {
-    const slug = c.req.param('slug')
-    if (!slug) return c.json({ error: 'Document slug required' }, 400)
-
-    const preview = await stale.getDocumentPreview(c.get('prisma'), slug)
-    if (!preview) return c.json({ error: 'Document not found' }, 404)
-    return c.json(preview)
-  } catch (error) {
-    adminLogger.error({ err: error }, 'Failed to get document preview')
-    return c.json({ error: 'Failed to fetch document preview' }, 500)
-  }
-}
-
 export async function bulkDeleteStaleDocuments(c: AppContext) {
-  const prisma = c.get('prisma')
   try {
-    const body = await c.req.json()
-    const slugs: string[] = body.slugs || []
-    const dryRun: boolean = body.dryRun ?? false
-
-    if (slugs.length === 0) return c.json({ error: 'No documents specified' }, 400)
-    if (slugs.length > 100) return c.json({ error: 'Maximum 100 documents per batch' }, 400)
-
-    const result = await stale.bulkDeleteStale(prisma, slugs, dryRun)
-    if (!dryRun) stale.invalidateStaleCaches()
+    const { slugs, dryRun, reason } = valid<BulkDeleteInput>(c, 'json')
+    const result = await stale.bulkDeleteStale(c.get('prisma'), slugs, dryRun)
+    if (!dryRun && 'deleted' in result) {
+      setAdminAuditMeta(c, {
+        action: 'documents.bulk_delete_stale',
+        targetType: 'document',
+        count: result.deleted,
+        diff: { requested: slugs.length, deleted: result.deleted, failed: result.failed },
+        reason
+      })
+    }
     return c.json(result)
   } catch (error) {
     adminLogger.error({ err: error }, 'Failed to bulk delete documents')
@@ -71,160 +112,48 @@ export async function bulkDeleteStaleDocuments(c: AppContext) {
   }
 }
 
-export async function getMediaStorageSummary(c: AppContext) {
-  const supabase = getSupabaseClient()
-  if (!supabase) return c.json({ error: 'Supabase not configured' }, 500)
-
-  const result = await mediaStorage.getMediaStorageSummary(supabase)
-  if (result.status === 'error') {
-    adminLogger.error({ err: result.message }, 'Failed to get media storage summary')
-    return c.json({ error: 'Failed to fetch media storage summary' }, 500)
-  }
-
-  return c.json(result.data)
-}
-
 export async function listMediaStorage(c: AppContext) {
   const supabase = getSupabaseClient()
   if (!supabase) return c.json({ error: 'Supabase not configured' }, 500)
 
-  const query = mediaStorageQuerySchema.parse({
-    page: c.req.query('page'),
-    limit: c.req.query('limit'),
-    search: c.req.query('search'),
-    sortBy: c.req.query('sortBy'),
-    sortDir: c.req.query('sortDir'),
-    scope: c.req.query('scope')
-  })
-  const result = await mediaStorage.listMediaStorage(supabase, query)
-
+  const result = await mediaStorage.listMediaStorage(
+    supabase,
+    c.get('prisma'),
+    valid<MediaStorageQuery>(c, 'query')
+  )
   if (result.status === 'error') {
-    if (result.message.includes('Export exceeds')) return c.json({ error: result.message }, 400)
     adminLogger.error({ err: result.message }, 'Failed to list media storage')
     return c.json({ error: 'Failed to list media storage' }, 500)
   }
 
-  return c.json({
-    summary: result.summary,
-    data: result.data,
-    pagination: result.pagination
-  })
-}
-
-export async function getNotificationHealth(c: AppContext) {
-  try {
-    const supabase = getSupabaseClient()
-    if (!supabase) return c.json({ error: 'Supabase not configured' }, 500)
-
-    const { data, error } = await supabase.rpc('get_notification_health')
-    if (error) {
-      adminLogger.error({ err: error }, 'Failed to get notification health')
-      return c.json({ error: 'Failed to fetch notification health' }, 500)
-    }
-    return c.json(data)
-  } catch (error) {
-    adminLogger.error({ err: error }, 'Failed to get notification health')
-    return c.json({ error: 'Failed to fetch notification health' }, 500)
-  }
-}
-
-export async function getPushFailureSummary(c: AppContext) {
-  try {
-    const supabase = getSupabaseClient()
-    if (!supabase) return c.json({ error: 'Supabase not configured' }, 500)
-
-    const { data, error } = await supabase.rpc('get_push_failure_summary')
-    if (error) {
-      adminLogger.error({ err: error }, 'Failed to get push failure summary')
-      return c.json({ error: 'Failed to fetch push failure summary' }, 500)
-    }
-    return c.json(data || [])
-  } catch (error) {
-    adminLogger.error({ err: error }, 'Failed to get push failure summary')
-    return c.json({ error: 'Failed to fetch push failure summary' }, 500)
-  }
-}
-
-export async function getEmailFailureSummary(c: AppContext) {
-  try {
-    const supabase = getSupabaseClient()
-    if (!supabase) return c.json({ error: 'Supabase not configured' }, 500)
-
-    const { data, error } = await supabase.rpc('get_email_failure_summary')
-    if (error) {
-      adminLogger.error({ err: error }, 'Failed to get email failure summary')
-      return c.json({ error: 'Failed to fetch email failure summary' }, 500)
-    }
-    return c.json(data || [])
-  } catch (error) {
-    adminLogger.error({ err: error }, 'Failed to get email failure summary')
-    return c.json({ error: 'Failed to fetch email failure summary' }, 500)
-  }
-}
-
-export async function getFailedPushSubscriptions(c: AppContext) {
-  try {
-    const supabase = getSupabaseClient()
-    if (!supabase) return c.json({ error: 'Supabase not configured' }, 500)
-
-    const minFailures = parseInt(c.req.query('minFailures') || '1')
-    const limit = Math.min(parseInt(c.req.query('limit') || '100'), 500)
-
-    const { data, error } = await supabase.rpc('get_failed_push_subscriptions', {
-      p_min_failures: minFailures,
-      p_limit: limit
-    })
-    if (error) {
-      adminLogger.error({ err: error }, 'Failed to get failed push subscriptions')
-      return c.json({ error: 'Failed to fetch failed subscriptions' }, 500)
-    }
-    return c.json(data || [])
-  } catch (error) {
-    adminLogger.error({ err: error }, 'Failed to get failed push subscriptions')
-    return c.json({ error: 'Failed to fetch failed subscriptions' }, 500)
-  }
-}
-
-export async function getEmailBounces(c: AppContext) {
-  try {
-    const supabase = getSupabaseClient()
-    if (!supabase) return c.json({ error: 'Supabase not configured' }, 500)
-
-    const bounceType = c.req.query('bounceType') || null
-    const days = parseInt(c.req.query('days') || '30')
-    const limit = Math.min(parseInt(c.req.query('limit') || '100'), 500)
-
-    const { data, error } = await supabase.rpc('get_email_bounces', {
-      p_bounce_type: bounceType,
-      p_days: Math.min(days, 365),
-      p_limit: limit
-    })
-    if (error) {
-      adminLogger.error({ err: error }, 'Failed to get email bounces')
-      return c.json({ error: 'Failed to fetch email bounces' }, 500)
-    }
-    return c.json(data || [])
-  } catch (error) {
-    adminLogger.error({ err: error }, 'Failed to get email bounces')
-    return c.json({ error: 'Failed to fetch email bounces' }, 500)
-  }
+  return c.json({ summary: result.summary, data: result.data, pagination: result.pagination })
 }
 
 export async function disableFailedSubscriptions(c: AppContext) {
-  try {
-    const supabase = getSupabaseClient()
-    if (!supabase) return c.json({ error: 'Supabase not configured' }, 500)
+  const supabase = getSupabaseClient()
+  if (!supabase) return c.json({ error: 'Supabase not configured' }, 500)
 
-    const body = await c.req.json()
+  try {
+    const { minFailures, errorPattern, subscriptionIds, reason } = valid<DisableFailedSubsInput>(
+      c,
+      'json'
+    )
     const result = await notificationFailures.disableFailedSubscriptions(supabase, {
-      minFailures: body.minFailures ?? 5,
-      errorPattern: body.errorPattern ?? '%',
-      subscriptionIds: body.subscriptionIds ?? null
+      minFailures,
+      errorPattern,
+      subscriptionIds: subscriptionIds ?? null
     })
     if ('error' in result) {
       adminLogger.error({ err: result.error }, 'Failed to disable subscriptions')
       return c.json({ error: 'Failed to disable subscriptions' }, 500)
     }
+    setAdminAuditMeta(c, {
+      action: 'push.disable_failed_subscriptions',
+      targetType: 'push_subscription',
+      count: result.result.disabled_count,
+      diff: { minFailures, errorPattern, targeted: subscriptionIds?.length ?? null },
+      reason
+    })
     return c.json({ success: true, ...result.result })
   } catch (error) {
     adminLogger.error({ err: error }, 'Failed to disable subscriptions')
@@ -232,85 +161,134 @@ export async function disableFailedSubscriptions(c: AppContext) {
   }
 }
 
-// The job data holds the raw recipient and the mail body, so it never leaves.
-// A DLQ job never fails itself: its reason is in the data, not `failedReason`.
-const summarizeDlqJob = (j: Job) => ({
-  id: j.id,
-  name: j.name,
-  timestamp: j.timestamp,
-  type: j.data.type,
-  failureKind: j.data.failureKind,
-  failureCode: j.data.failureCode,
-  to: [j.data.payload?.to].flat().filter(Boolean).map(maskEmail),
-  failedReason: j.data.failureReason
-})
+export async function deleteInactiveSubscriptions(c: AppContext) {
+  const supabase = getSupabaseClient()
+  if (!supabase) return c.json({ error: 'Supabase not configured' }, 500)
+
+  try {
+    const { subscriptionIds, reason } = valid<DeleteInactiveSubsInput>(c, 'json')
+    const result = await notificationFailures.deleteInactiveSubscriptions(
+      supabase,
+      subscriptionIds ?? null
+    )
+    if ('error' in result) {
+      adminLogger.error({ err: result.error }, 'Failed to delete inactive subscriptions')
+      return c.json({ error: 'Failed to delete inactive subscriptions' }, 500)
+    }
+    setAdminAuditMeta(c, {
+      action: 'push.delete_inactive_subscriptions',
+      targetType: 'push_subscription',
+      count: result.result.deleted_count,
+      diff: { targeted: subscriptionIds?.length ?? null },
+      reason
+    })
+    return c.json({ success: true, ...result.result })
+  } catch (error) {
+    adminLogger.error({ err: error }, 'Failed to delete inactive subscriptions')
+    return c.json({ error: 'Failed to delete inactive subscriptions' }, 500)
+  }
+}
+
+// Job payloads hold raw recipients and message bodies, so only masked metadata leaves the server.
+function summarizeEmailDlqJob(j: Job<EmailDLQData>) {
+  const data = j.data as Partial<EmailDLQData> | undefined
+  const rawTo =
+    data?.payload && 'to' in data.payload ? (data.payload as { to?: string | string[] }).to : null
+  const maskedTo = [rawTo]
+    .flat()
+    .filter((addr): addr is string => typeof addr === 'string' && addr.length > 0)
+    .map(maskEmail)
+
+  return {
+    id: j.id,
+    name: j.name,
+    timestamp: j.timestamp,
+    failedAt: data?.failedAt ?? null,
+    type: data?.type ?? 'unknown',
+    failureKind: data?.failureKind ?? null,
+    failureCode: data?.failureCode ?? null,
+    to: maskedTo,
+    failedReason: data?.failureReason ?? j.failedReason ?? null
+  }
+}
+
+function summarizePushDlqJob(j: Job<PushDLQData>) {
+  const data = j.data as Partial<PushDLQData> | undefined
+  return {
+    id: j.id,
+    name: j.name,
+    timestamp: j.timestamp,
+    failedAt: data?.failedAt ?? null,
+    type: data?.type ?? 'notification',
+    userId: data?.payload?.user_id ?? null,
+    notificationId: data?.payload?.notification_id ?? null,
+    notificationType: data?.payload?.type ?? null,
+    failedReason: data?.failureReason ?? j.failedReason ?? null
+  }
+}
+
+const sumCounts = (counts: Record<string, number>) =>
+  Object.values(counts).reduce((sum, n) => sum + (Number.isFinite(n) ? n : 0), 0)
 
 export async function getDeadLetterQueueContents(c: AppContext) {
-  let redisConnection: ReturnType<typeof createRedisConnection> = null
-  let pushDlq: Queue | null = null
-  let emailDlq: Queue | null = null
-  try {
-    redisConnection = createRedisConnection({
-      maxRetriesPerRequest: null,
-      enableReadyCheck: true
+  if (!pushDeadLetterQueue && !EmailDeadLetterQueue) {
+    return c.json({
+      push: { jobs: [], count: 0 },
+      email: { jobs: [], count: 0 },
+      error: 'Redis not configured'
     })
-    const connection = toBullMQConnection(redisConnection)
+  }
 
-    if (!connection) {
-      return c.json({
-        push: { jobs: [], count: 0 },
-        email: { jobs: [], count: 0 },
-        error: 'Redis not configured'
-      })
-    }
+  try {
+    const { limit } = valid<DlqQuery>(c, 'query')
+    const endIdx = Math.max(limit - 1, 0)
 
-    const limit = Math.min(parseInt(c.req.query('limit') || '20'), 100)
-
-    pushDlq = new Queue('push-notifications-dlq', { connection })
-    emailDlq = new Queue(EMAIL_DLQ_NAME, { connection })
-
-    const [pushJobs, emailJobs] = await Promise.all([
-      pushDlq.getJobs(['waiting', 'delayed'], 0, limit).catch(() => []),
-      emailDlq.getJobs(['waiting', 'delayed'], 0, limit).catch(() => [])
-    ])
-
-    const [pushCount, emailCount] = await Promise.all([
-      pushDlq.getJobCounts('waiting', 'delayed').catch(() => ({ waiting: 0, delayed: 0 })),
-      emailDlq.getJobCounts('waiting', 'delayed').catch(() => ({ waiting: 0, delayed: 0 }))
+    const [pushJobs, emailJobs, pushCounts, emailCounts] = await Promise.all([
+      pushDeadLetterQueue
+        ? pushDeadLetterQueue.getJobs([...DLQ_PARKED_STATES], 0, endIdx).catch(() => [])
+        : Promise.resolve([]),
+      EmailDeadLetterQueue
+        ? EmailDeadLetterQueue.getJobs([...DLQ_PARKED_STATES], 0, endIdx).catch(() => [])
+        : Promise.resolve([]),
+      pushDeadLetterQueue
+        ? pushDeadLetterQueue.getJobCounts(...DLQ_PARKED_STATES).catch(() => ({}))
+        : Promise.resolve({}),
+      EmailDeadLetterQueue
+        ? EmailDeadLetterQueue.getJobCounts(...DLQ_PARKED_STATES).catch(() => ({}))
+        : Promise.resolve({})
     ])
 
     return c.json({
       push: {
-        jobs: pushJobs.map(summarizeDlqJob),
-        count: (pushCount.waiting ?? 0) + (pushCount.delayed ?? 0)
+        jobs: pushJobs.slice(0, limit).map(summarizePushDlqJob),
+        count: sumCounts(pushCounts)
       },
       email: {
-        jobs: emailJobs.map(summarizeDlqJob),
-        count: (emailCount.waiting ?? 0) + (emailCount.delayed ?? 0)
+        jobs: emailJobs.slice(0, limit).map(summarizeEmailDlqJob),
+        count: sumCounts(emailCounts)
       }
     })
   } catch (error) {
     adminLogger.error({ err: error }, 'Failed to get DLQ contents')
     return c.json({ error: 'Failed to fetch DLQ contents' }, 500)
-  } finally {
-    // Release the per-request BullMQ queues + connection even on the error
-    // path; allSettled so one rejection can't skip the others.
-    await Promise.allSettled([pushDlq?.close(), emailDlq?.close(), redisConnection?.quit()])
   }
 }
 
 export async function getGhostAccounts(c: AppContext) {
-  try {
-    const adminAuth = getSupabaseClient()
-    if (!adminAuth) return c.json({ error: 'Supabase not configured' }, 500)
+  const adminAuth = getSupabaseClient()
+  if (!adminAuth) return c.json({ error: 'Supabase not configured' }, 500)
 
-    const result = await ghost.listGhostAccounts(adminAuth, {
-      minAgeDays: parseInt(c.req.query('minAgeDays') || '7'),
-      ghostType: c.req.query('ghostType') || null,
-      page: parseInt(c.req.query('page') || '1'),
-      perPage: Math.min(parseInt(c.req.query('perPage') || '50'), 100)
-    })
-    return c.json(result)
+  try {
+    const query = valid<GhostAccountsQuery>(c, 'query')
+    return c.json(
+      await ghost.listGhostAccounts(adminAuth, {
+        minAgeDays: query.minAgeDays,
+        ghostType: query.ghostType ?? null,
+        includeAnonymous: query.includeAnonymous,
+        page: query.page,
+        perPage: query.perPage
+      })
+    )
   } catch (error) {
     adminLogger.error({ err: error }, 'Failed to get ghost accounts')
     return c.json({ error: 'Failed to fetch ghost accounts' }, 500)
@@ -318,11 +296,12 @@ export async function getGhostAccounts(c: AppContext) {
 }
 
 export async function getGhostAccountsSummary(c: AppContext) {
-  try {
-    const adminAuth = getSupabaseClient()
-    if (!adminAuth) return c.json({ error: 'Supabase not configured' }, 500)
+  const adminAuth = getSupabaseClient()
+  if (!adminAuth) return c.json({ error: 'Supabase not configured' }, 500)
 
-    return c.json(await ghost.getGhostSummary(adminAuth))
+  try {
+    const { minAgeDays } = valid<GhostSummaryQuery>(c, 'query')
+    return c.json(await ghost.getGhostSummary(adminAuth, minAgeDays))
   } catch (error) {
     adminLogger.error({ err: error }, 'Failed to get ghost accounts summary')
     return c.json({ error: 'Failed to fetch summary' }, 500)
@@ -330,11 +309,11 @@ export async function getGhostAccountsSummary(c: AppContext) {
 }
 
 export async function getGhostDeletionImpact(c: AppContext) {
-  try {
-    const supabase = getSupabaseClient()
-    if (!supabase) return c.json({ error: 'Supabase not configured' }, 500)
+  const supabase = getSupabaseClient()
+  if (!supabase) return c.json({ error: 'Supabase not configured' }, 500)
 
-    const userId = c.req.param('id')
+  try {
+    const { id: userId } = valid<UserIdParamInput>(c, 'param')
     const result = await ghost.getGhostDeletionImpact(supabase, userId)
     if ('error' in result) {
       adminLogger.error({ err: result.error }, 'Failed to get deletion impact')
@@ -347,24 +326,26 @@ export async function getGhostDeletionImpact(c: AppContext) {
   }
 }
 
-/**
- * Smart-delete: hard-delete (cascades) when the account has no blocking messages
- * and owns no documents; otherwise soft-delete. Answers 409 when the account is
- * gone, no longer a ghost, or an admin, because the dashboard list can be stale.
- */
+/** Smart-delete one ghost account; answers 409 when gone, no longer a ghost, or an admin. */
 export async function deleteGhostAccount(c: AppContext) {
-  try {
-    const adminAuth = getSupabaseClient()
-    if (!adminAuth) return c.json({ error: 'Supabase not configured' }, 500)
+  const adminAuth = getSupabaseClient()
+  if (!adminAuth) return c.json({ error: 'Supabase not configured' }, 500)
 
-    const { id: userId } = c.req.valid('param' as never) as UserIdParamInput
+  try {
+    const { id: userId } = valid<UserIdParamInput>(c, 'param')
     const store = ghost.supabaseAccountStore(adminAuth, c.get('prisma'))
     const [outcome] = await ghost.eraseAccounts(store, 'ghost', [userId])
     if (outcome.status === 'refused') return c.json({ error: outcome.reason }, 409)
     if (outcome.status === 'failed') throw outcome.error
-    // Every step is safe to repeat, so the log says to retry.
-    if (outcome.status === 'incomplete')
+    if (outcome.status === 'incomplete') {
       throw new Error(`Profile cleared; ${ghost.erasureFailureText(outcome)}. Retry.`)
+    }
+    setAdminAuditMeta(c, {
+      action: 'ghost.delete',
+      targetType: 'user',
+      targetId: userId,
+      diff: { strategy: outcome.status }
+    })
     if (outcome.status === 'soft_deleted') {
       return c.json({ success: true, strategy: 'soft_delete', reason: outcome.reason })
     }
@@ -377,17 +358,24 @@ export async function deleteGhostAccount(c: AppContext) {
 
 /** Soft-deletes one account on its owner's request. Answers 409 for an unknown id or an admin. */
 export async function deleteUserAccount(c: AppContext) {
-  try {
-    const adminAuth = getSupabaseClient()
-    if (!adminAuth) return c.json({ error: 'Supabase not configured' }, 500)
+  const adminAuth = getSupabaseClient()
+  if (!adminAuth) return c.json({ error: 'Supabase not configured' }, 500)
 
-    const { id: userId } = c.req.valid('param' as never) as UserIdParamInput
+  try {
+    const { id: userId } = valid<UserIdParamInput>(c, 'param')
     const store = ghost.supabaseAccountStore(adminAuth, c.get('prisma'))
     const [outcome] = await ghost.eraseAccounts(store, 'owner_request', [userId])
     if (outcome.status === 'refused') return c.json({ error: outcome.reason }, 409)
     if (outcome.status === 'failed') throw outcome.error
-    if (outcome.status === 'incomplete')
+    if (outcome.status === 'incomplete') {
       throw new Error(`Profile cleared; ${ghost.erasureFailureText(outcome)}. Retry.`)
+    }
+    setAdminAuditMeta(c, {
+      action: 'user.erase',
+      targetType: 'user',
+      targetId: userId,
+      diff: { strategy: 'soft_delete' }
+    })
     return c.json({ success: true })
   } catch (error) {
     adminLogger.error({ err: error }, 'Failed to delete user account')
@@ -396,18 +384,28 @@ export async function deleteUserAccount(c: AppContext) {
 }
 
 export async function bulkDeleteGhostAccounts(c: AppContext) {
-  try {
-    const adminAuth = getSupabaseClient()
-    if (!adminAuth) return c.json({ error: 'Supabase not configured' }, 500)
+  const adminAuth = getSupabaseClient()
+  if (!adminAuth) return c.json({ error: 'Supabase not configured' }, 500)
 
-    const { userIds } = await c.req.json()
+  try {
+    const { userIds, reason } = valid<GhostBulkDeleteInput>(c, 'json')
     const store = ghost.supabaseAccountStore(adminAuth, c.get('prisma'))
     const outcomes = await ghost.eraseAccounts(store, 'ghost', userIds, { batch: true })
     const failed = outcomes.filter(ghost.isUnfinishedErasure)
+    const hardDeleted = outcomes.filter((o) => o.status === 'hard_deleted').length
+    const softDeleted = outcomes.filter((o) => o.status === 'soft_deleted').length
+
+    setAdminAuditMeta(c, {
+      action: 'ghost.bulk_delete',
+      targetType: 'user',
+      count: hardDeleted + softDeleted,
+      diff: { requested: userIds.length, hardDeleted, softDeleted, failed: failed.length },
+      reason
+    })
     return c.json({
       success: true,
-      hard_deleted: outcomes.filter((o) => o.status === 'hard_deleted').length,
-      soft_deleted: outcomes.filter((o) => o.status === 'soft_deleted').length,
+      hard_deleted: hardDeleted,
+      soft_deleted: softDeleted,
       failed: failed.length,
       errors: failed.map((o) => `${o.id}: ${ghost.erasureFailureText(o)}`)
     })
@@ -418,13 +416,33 @@ export async function bulkDeleteGhostAccounts(c: AppContext) {
 }
 
 export async function resendGhostConfirmation(c: AppContext) {
-  try {
-    const adminAuth = getSupabaseClient()
-    if (!adminAuth) return c.json({ error: 'Supabase not configured' }, 500)
+  const adminAuth = getSupabaseClient()
+  if (!adminAuth) return c.json({ error: 'Supabase not configured' }, 500)
 
-    const { email } = await c.req.json()
-    const { error } = await adminAuth.auth.resend({ type: 'signup', email })
+  try {
+    const { id: userId } = valid<UserIdParamInput>(c, 'param')
+    const { data, error: lookupError } = await adminAuth.auth.admin.getUserById(userId)
+    if (lookupError && lookupError.status !== 404) throw lookupError
+    if (lookupError || !data.user) return c.json({ error: 'User not found' }, 404)
+
+    const authUser = data.user as ghost.AuthUser
+    const ghostType = ghost.classifyGhost(authUser, 0)
+    if (
+      !authUser.email ||
+      (ghostType !== 'unconfirmed_magic_link' && ghostType !== 'stale_unconfirmed')
+    ) {
+      return c.json({ error: 'User does not have a pending email confirmation' }, 409)
+    }
+
+    const { error } = await adminAuth.auth.resend({ type: 'signup', email: authUser.email })
     if (error) throw error
+
+    setAdminAuditMeta(c, {
+      action: 'ghost.resend_confirmation',
+      targetType: 'user',
+      targetId: userId,
+      diff: { email: maskEmail(authUser.email), ghostType }
+    })
     return c.json({ success: true })
   } catch (error) {
     adminLogger.error({ err: error }, 'Failed to resend confirmation')
@@ -433,27 +451,29 @@ export async function resendGhostConfirmation(c: AppContext) {
 }
 
 export async function cleanupAnonymousSessions(c: AppContext) {
+  const adminAuth = getSupabaseClient()
+  if (!adminAuth) return c.json({ error: 'Supabase not configured' }, 500)
+
   try {
-    const adminAuth = getSupabaseClient()
-    if (!adminAuth) return c.json({ error: 'Supabase not configured' }, 500)
+    const { minAgeDays, reason } = valid<GhostCleanupAnonymousInput>(c, 'json')
+    const { ids, totalMatching } = await ghost.fetchStaleAnonymousIds(adminAuth, minAgeDays, 50)
 
-    const { minAgeDays = 90 } = await c.req.json()
-    const staleAnon = await ghost.fetchStaleAnonymous(adminAuth, minAgeDays)
-
-    const batch = staleAnon.slice(0, 50)
     const results = { deleted: 0, failed: 0 }
-    for (const user of batch) {
-      const { error } = await adminAuth.auth.admin.deleteUser(user.id)
+    for (const userId of ids) {
+      const { error } = await adminAuth.auth.admin.deleteUser(userId)
       if (error) results.failed++
       else results.deleted++
     }
 
-    if (results.deleted > 0) ghost.invalidateGhostCaches()
-    return c.json({
-      success: true,
-      ...results,
-      remaining: Math.max(0, staleAnon.length - 50)
+    const remaining = Math.max(0, totalMatching - ids.length)
+    setAdminAuditMeta(c, {
+      action: 'ghost.cleanup_anonymous',
+      targetType: 'user',
+      count: results.deleted,
+      diff: { minAgeDays, failed: results.failed, remaining },
+      reason
     })
+    return c.json({ success: true, ...results, remaining })
   } catch (error) {
     adminLogger.error({ err: error }, 'Failed to cleanup anonymous sessions')
     return c.json({ error: 'Failed to cleanup' }, 500)

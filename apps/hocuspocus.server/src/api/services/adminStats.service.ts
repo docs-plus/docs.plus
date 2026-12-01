@@ -10,88 +10,139 @@ import { purgeDocumentFootprint } from './documentPurge.service'
 
 type AdminClient = NonNullable<ReturnType<typeof getSupabaseClient>>
 
+const LARGE_HEAD_BYTES = 4 * 1024 * 1024
+
+interface DashboardAggregateRow {
+  total: bigint
+  trashed: bigint
+  private_count: bigint
+  read_only_count: bigint
+  recently_created: bigint
+  total_versions: bigint
+  total_head_bytes: bigint
+  total_version_bytes: bigint
+  large_head_count: bigint
+}
+
 export async function getDashboardStats(prisma: PrismaClient) {
-  const [totalDocuments, privateDocuments, readOnlyDocuments, totalVersions, recentDocuments] =
-    await Promise.all([
-      prisma.documentMetadata.count(),
-      prisma.documentMetadata.count({ where: { isPrivate: true } }),
-      prisma.documentMetadata.count({ where: { readOnly: true } }),
-      prisma.documents.count(),
-      prisma.documentMetadata.count({
-        where: { createdAt: { gte: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) } }
-      })
-    ])
+  const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
+  const [row] = await prisma.$queryRaw<DashboardAggregateRow[]>`
+    SELECT
+      COUNT(*) FILTER (WHERE "deletedAt" IS NULL)::bigint AS total,
+      COUNT(*) FILTER (WHERE "deletedAt" IS NOT NULL)::bigint AS trashed,
+      COUNT(*) FILTER (WHERE "deletedAt" IS NULL AND "isPrivate" = true)::bigint AS private_count,
+      COUNT(*) FILTER (WHERE "deletedAt" IS NULL AND "readOnly" = true)::bigint AS read_only_count,
+      COUNT(*) FILTER (WHERE "deletedAt" IS NULL AND "createdAt" >= ${sevenDaysAgo})::bigint AS recently_created,
+      COALESCE(SUM("versionCount") FILTER (WHERE "deletedAt" IS NULL), 0)::bigint AS total_versions,
+      COALESCE(SUM("headBytes") FILTER (WHERE "deletedAt" IS NULL), 0)::bigint AS total_head_bytes,
+      COALESCE(SUM("totalVersionBytes") FILTER (WHERE "deletedAt" IS NULL), 0)::bigint AS total_version_bytes,
+      COUNT(*) FILTER (WHERE "deletedAt" IS NULL AND "headBytes" >= ${LARGE_HEAD_BYTES})::bigint AS large_head_count
+    FROM "DocumentMetadata"
+  `
+
+  const total = Number(row?.total ?? 0n)
+  const totalVersions = Number(row?.total_versions ?? 0n)
 
   return {
     documents: {
-      total: totalDocuments,
-      private: privateDocuments,
-      readOnly: readOnlyDocuments,
+      total,
+      trashed: Number(row?.trashed ?? 0n),
+      private: Number(row?.private_count ?? 0n),
+      readOnly: Number(row?.read_only_count ?? 0n),
       totalVersions,
-      recentlyCreated: recentDocuments,
-      avgVersionsPerDoc: totalDocuments > 0 ? Math.round(totalVersions / totalDocuments) : 0
+      recentlyCreated: Number(row?.recently_created ?? 0n),
+      avgVersionsPerDoc: total > 0 ? Math.round(totalVersions / total) : 0,
+      totalHeadBytes: Number(row?.total_head_bytes ?? 0n),
+      totalVersionBytes: Number(row?.total_version_bytes ?? 0n),
+      largeHeadCount: Number(row?.large_head_count ?? 0n)
     },
     refreshedAt: new Date().toISOString()
-  }
-}
-
-export async function getDocumentStats(prisma: PrismaClient) {
-  const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
-  const [total, privateCount, readOnlyCount, totalVersions, recentActivity] = await Promise.all([
-    prisma.documentMetadata.count(),
-    prisma.documentMetadata.count({ where: { isPrivate: true } }),
-    prisma.documentMetadata.count({ where: { readOnly: true } }),
-    prisma.documents.count(),
-    prisma.documentMetadata.count({ where: { createdAt: { gte: sevenDaysAgo } } })
-  ])
-
-  return {
-    total,
-    private: privateCount,
-    readOnly: readOnlyCount,
-    totalVersions,
-    avgVersionsPerDoc: total > 0 ? Math.round(totalVersions / total) : 0,
-    recentActivity
   }
 }
 
 export interface ListDocumentsParams {
   page: number
   limit: number
-  sortBy: string
+  sortBy: 'title' | 'updatedAt' | 'createdAt' | 'versionCount' | 'headBytes'
   sortDir: 'asc' | 'desc'
   search: string
+  status: 'live' | 'trash'
+  ownerId?: string
 }
 
-const SORT_FIELD_MAP: Record<string, string> = {
-  title: 'title',
-  updatedAt: 'updatedAt',
-  createdAt: 'createdAt',
-  versionCount: 'updatedAt'
+function sanitizeSearch(input: string): string {
+  return input
+    .trim()
+    .slice(0, 100)
+    .replace(/\\/g, '\\\\')
+    .replace(/%/g, '\\%')
+    .replace(/_/g, '\\_')
+    .replace(/[(),]/g, ' ')
+}
+
+async function resolveOwnerIdsForSearch(
+  supabase: AdminClient | null,
+  search: string
+): Promise<string[]> {
+  if (!supabase || !search.trim()) return []
+  const s = sanitizeSearch(search)
+  if (!s) return []
+  try {
+    const { data, error } = await supabase
+      .from('users')
+      .select('id')
+      .or(`username.ilike.%${s}%,email.ilike.%${s}%,full_name.ilike.%${s}%`)
+      .limit(50)
+    if (error || !Array.isArray(data)) return []
+    return data.map((row) => String(row.id))
+  } catch (err) {
+    adminLogger.warn({ err }, 'Owner search lookup failed; continuing with pad-only search')
+    return []
+  }
 }
 
 export async function listDocuments(prisma: PrismaClient, params: ListDocumentsParams) {
-  const { page, limit, sortBy, sortDir, search } = params
+  const { page, limit, sortBy, sortDir, search, status, ownerId } = params
   const skip = (page - 1) * limit
-  const orderField = SORT_FIELD_MAP[sortBy] || 'updatedAt'
+  const supabase = getSupabaseClient()
 
-  const whereClause = search
+  const matchedOwnerIds = search && !ownerId ? await resolveOwnerIdsForSearch(supabase, search) : []
+
+  const deletedFilter = status === 'trash' ? { deletedAt: { not: null } } : { deletedAt: null }
+  const ownerFilter = ownerId ? { ownerId } : {}
+  const searchFilter = search
     ? {
         OR: [
           { title: { contains: search, mode: 'insensitive' as const } },
           { slug: { contains: search, mode: 'insensitive' as const } },
           { description: { contains: search, mode: 'insensitive' as const } },
-          { email: { contains: search, mode: 'insensitive' as const } }
+          { email: { contains: search, mode: 'insensitive' as const } },
+          { documentId: { contains: search, mode: 'insensitive' as const } },
+          ...(matchedOwnerIds.length > 0 ? [{ ownerId: { in: matchedOwnerIds } }] : [])
         ]
       }
     : {}
+
+  const whereClause = {
+    ...deletedFilter,
+    ...ownerFilter,
+    ...searchFilter
+  }
+
+  const orderByField =
+    sortBy === 'title' ||
+    sortBy === 'createdAt' ||
+    sortBy === 'versionCount' ||
+    sortBy === 'headBytes'
+      ? sortBy
+      : 'updatedAt'
 
   const [documents, total] = await Promise.all([
     prisma.documentMetadata.findMany({
       where: whereClause,
       skip,
       take: limit,
-      orderBy: { [orderField]: sortDir },
+      orderBy: { [orderByField]: sortDir },
       select: {
         id: true,
         slug: true,
@@ -102,9 +153,12 @@ export async function listDocuments(prisma: PrismaClient, params: ListDocumentsP
         readOnly: true,
         createdAt: true,
         updatedAt: true,
+        deletedAt: true,
         ownerId: true,
         email: true,
-        _count: { select: { documents: true } }
+        versionCount: true,
+        headBytes: true,
+        totalVersionBytes: true
       }
     }),
     prisma.documentMetadata.count({ where: whereClause })
@@ -120,7 +174,10 @@ export async function listDocuments(prisma: PrismaClient, params: ListDocumentsP
     readOnly: doc.readOnly,
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
-    versionCount: doc._count.documents,
+    deletedAt: doc.deletedAt,
+    versionCount: doc.versionCount,
+    headBytes: doc.headBytes,
+    totalVersionBytes: Number(doc.totalVersionBytes),
     ownerId: doc.ownerId,
     ownerEmail: doc.email,
     ownerName: null as string | null,
@@ -131,21 +188,25 @@ export async function listDocuments(prisma: PrismaClient, params: ListDocumentsP
     uniqueUsers7d: 0
   }))
 
-  const ownerIds = [...new Set(documents.filter((d) => d.ownerId).map((d) => d.ownerId))]
-  // Member counts match workspaces.id with the documentId verbatim; old workspaces hold
-  // the human slug in `slug` (#574). View stats key on lower(documentId). `docId` below
-  // stays the human slug — the admin UI links to it.
+  const ownerIds = [...new Set(documents.filter((d) => d.ownerId).map((d) => d.ownerId as string))]
   const documentIds = documents.map((d) => d.documentId)
   const viewStatsKeys = documentIds.map((id) => id.toLowerCase())
 
-  try {
-    const rows = await fetchByIds(
-      'users',
-      'id',
-      ownerIds as string[],
-      'id,username,email,avatar_url,avatar_updated_at'
-    )
-    const users = parseSupabaseArray(supabaseUsersArraySchema, rows)
+  // Parallel Supabase enrichments instead of 3 serial round-trips.
+  const [ownersRes, membersRes, viewsRes] = await Promise.allSettled([
+    ownerIds.length > 0
+      ? fetchByIds('users', 'id', ownerIds, 'id,username,email,avatar_url,avatar_updated_at')
+      : Promise.resolve([]),
+    supabase && documentIds.length > 0
+      ? supabase.rpc('admin_get_document_member_counts', { p_document_ids: documentIds })
+      : Promise.resolve({ data: [], error: null }),
+    supabase && viewStatsKeys.length > 0
+      ? supabase.rpc('get_document_view_stats_batch', { p_slugs: viewStatsKeys })
+      : Promise.resolve({ data: [], error: null })
+  ])
+
+  if (ownersRes.status === 'fulfilled') {
+    const users = parseSupabaseArray(supabaseUsersArraySchema, ownersRes.value)
     if (users) {
       const userMap = new Map(users.map((u) => [u.id, u]))
       docsWithDefaults.forEach((doc) => {
@@ -158,110 +219,199 @@ export async function listDocuments(prisma: PrismaClient, params: ListDocumentsP
         }
       })
     }
-  } catch (err) {
-    adminLogger.error({ err }, 'Failed to fetch owners')
+  } else {
+    adminLogger.error({ err: ownersRes.reason }, 'Failed to fetch owners')
   }
 
-  if (documentIds.length > 0) {
-    try {
-      const supabase = getSupabaseClient()
-      if (supabase) {
-        const { data: memberData, error: memberError } = await supabase.rpc(
-          'admin_get_document_member_counts',
-          { p_document_ids: documentIds }
-        )
-        if (memberError) {
-          adminLogger.error({ err: memberError }, 'RPC admin_get_document_member_counts failed')
-        } else if (Array.isArray(memberData)) {
-          const memberMap = new Map(
-            memberData.map((row: { document_id: string; member_count: number }) => [
-              row.document_id,
-              row.member_count
-            ])
-          )
-          docsWithDefaults.forEach((doc) => {
-            const count = memberMap.get(doc.documentId)
-            if (count !== undefined) doc.memberCount = count
-          })
-        }
-      }
-    } catch (err) {
-      adminLogger.error({ err }, 'Failed to fetch member counts')
-    }
-  }
-
-  try {
-    const viewStats = await fetchByIds(
-      'document_view_stats',
-      'document_slug',
-      viewStatsKeys,
-      'document_slug,views_7d,unique_users_7d'
-    )
-    const statsMap = new Map(
-      (viewStats as { document_slug: string; views_7d: number; unique_users_7d: number }[]).map(
-        (s) => [s.document_slug, { views7d: s.views_7d, uniqueUsers7d: s.unique_users_7d }]
+  if (membersRes.status === 'fulfilled') {
+    const { data: memberData, error: memberError } = membersRes.value
+    if (memberError) {
+      adminLogger.error({ err: memberError }, 'RPC admin_get_document_member_counts failed')
+    } else if (Array.isArray(memberData)) {
+      const memberMap = new Map(
+        memberData.map((row: { document_id: string; member_count: number }) => [
+          row.document_id,
+          row.member_count
+        ])
       )
-    )
-    docsWithDefaults.forEach((doc) => {
-      const stats = statsMap.get(doc.documentId.toLowerCase())
-      if (stats) {
-        doc.views7d = stats.views7d
-        doc.uniqueUsers7d = stats.uniqueUsers7d
-      }
-    })
-  } catch (err) {
-    adminLogger.error({ err }, 'Failed to fetch view stats')
+      docsWithDefaults.forEach((doc) => {
+        const count = memberMap.get(doc.documentId)
+        if (count !== undefined) doc.memberCount = count
+      })
+    }
+  } else {
+    adminLogger.error({ err: membersRes.reason }, 'Failed to fetch member counts')
+  }
+
+  if (viewsRes.status === 'fulfilled') {
+    const { data: viewData, error: viewError } = viewsRes.value
+    if (viewError) {
+      adminLogger.error({ err: viewError }, 'RPC get_document_view_stats_batch failed')
+    } else if (Array.isArray(viewData)) {
+      const statsMap = new Map(
+        (
+          viewData as {
+            document_slug: string
+            views_7d: number
+            unique_users_7d: number
+          }[]
+        ).map((s) => [s.document_slug, { views7d: s.views_7d, uniqueUsers7d: s.unique_users_7d }])
+      )
+      docsWithDefaults.forEach((doc) => {
+        const stats = statsMap.get(doc.documentId.toLowerCase())
+        if (stats) {
+          doc.views7d = stats.views7d
+          doc.uniqueUsers7d = stats.uniqueUsers7d
+        }
+      })
+    }
+  } else {
+    adminLogger.error({ err: viewsRes.reason }, 'Failed to fetch view stats')
   }
 
   return {
-    data: docsWithDefaults.map((doc) => ({
-      id: doc.id,
-      docId: doc.docId,
-      documentId: doc.documentId,
-      title: doc.title,
-      headline: doc.headline,
-      isPrivate: doc.isPrivate,
-      readOnly: doc.readOnly,
-      createdAt: doc.createdAt,
-      updatedAt: doc.updatedAt,
-      versionCount: doc.versionCount,
-      ownerId: doc.ownerId,
-      ownerName: doc.ownerName,
-      ownerEmail: doc.ownerEmail,
-      ownerAvatarUrl: doc.ownerAvatarUrl,
-      ownerAvatarUpdatedAt: doc.ownerAvatarUpdatedAt,
-      memberCount: doc.memberCount,
-      views7d: doc.views7d,
-      uniqueUsers7d: doc.uniqueUsers7d
-    })),
+    data: docsWithDefaults,
     pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }
   }
 }
 
-export async function updateDocumentFlags(
+export async function getDocumentDetail(
   prisma: PrismaClient,
-  id: number,
-  updateData: Record<string, boolean>
+  supabase: AdminClient | null,
+  slug: string
 ) {
-  // Private on writes the mirror before Prisma, as in the PUT route. A missing row skips
-  // it, so the update below throws P2025.
-  if (updateData.isPrivate === true) {
-    const stored = await prisma.documentMetadata.findUnique({
-      where: { id },
-      select: { documentId: true, ownerId: true }
-    })
-    if (stored) {
-      await writeDocumentAccessMirror({
-        documentId: stored.documentId,
-        isPrivate: true,
-        ownerId: stored.ownerId
-      })
+  const doc = await prisma.documentMetadata.findUnique({
+    where: { slug },
+    select: {
+      id: true,
+      slug: true,
+      documentId: true,
+      title: true,
+      description: true,
+      isPrivate: true,
+      readOnly: true,
+      createdAt: true,
+      updatedAt: true,
+      deletedAt: true,
+      lastOpenedAt: true,
+      ownerId: true,
+      email: true,
+      versionCount: true,
+      headBytes: true,
+      totalVersionBytes: true
+    }
+  })
+  if (!doc) return null
+
+  const [triggerRows, ownerRes, chatRes, viewRes] = await Promise.allSettled([
+    prisma.$queryRaw<{ trigger: string; count: bigint }[]>`
+      SELECT COALESCE(trigger, 'autosave') AS trigger, COUNT(*)::bigint AS count
+      FROM "Documents"
+      WHERE "documentId" = ${doc.documentId}
+      GROUP BY 1
+      ORDER BY count DESC
+    `,
+    doc.ownerId && supabase
+      ? supabase
+          .from('users')
+          .select('id, username, email, full_name, avatar_url, avatar_updated_at')
+          .eq('id', doc.ownerId)
+          .maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
+    supabase
+      ? supabase.rpc('get_document_chat_deletion_impact', { p_document_id: doc.documentId })
+      : Promise.resolve({ data: null, error: null }),
+    supabase
+      ? supabase.rpc('get_document_view_stats', { p_document_slug: doc.documentId.toLowerCase() })
+      : Promise.resolve({ data: null, error: null })
+  ])
+
+  const triggers: Record<string, number> = {}
+  if (triggerRows.status === 'fulfilled') {
+    for (const r of triggerRows.value) {
+      triggers[r.trigger] = Number(r.count)
     }
   }
 
-  const document = await prisma.documentMetadata.update({
+  const ownerRow =
+    ownerRes.status === 'fulfilled' && !ownerRes.value.error ? ownerRes.value.data : null
+  const chatImpact =
+    chatRes.status === 'fulfilled' && !chatRes.value.error ? chatRes.value.data : null
+  const viewStats =
+    viewRes.status === 'fulfilled' && !viewRes.value.error ? viewRes.value.data : null
+
+  return {
+    id: doc.id,
+    slug: doc.slug,
+    documentId: doc.documentId,
+    title: doc.title,
+    description: doc.description,
+    isPrivate: doc.isPrivate,
+    readOnly: doc.readOnly,
+    createdAt: doc.createdAt,
+    updatedAt: doc.updatedAt,
+    deletedAt: doc.deletedAt,
+    lastOpenedAt: doc.lastOpenedAt,
+    versionCount: doc.versionCount,
+    headBytes: doc.headBytes,
+    totalVersionBytes: Number(doc.totalVersionBytes),
+    isLargeHead: doc.headBytes >= LARGE_HEAD_BYTES,
+    owner: ownerRow
+      ? {
+          id: ownerRow.id,
+          username: ownerRow.username,
+          email: ownerRow.email,
+          fullName: ownerRow.full_name,
+          avatarUrl: ownerRow.avatar_url,
+          avatarUpdatedAt: ownerRow.avatar_updated_at
+        }
+      : doc.ownerId || doc.email
+        ? {
+            id: doc.ownerId,
+            username: null,
+            email: doc.email,
+            fullName: null,
+            avatarUrl: null,
+            avatarUpdatedAt: null
+          }
+        : null,
+    saveTriggers: triggers,
+    chat: chatImpact ?? {
+      hasWorkspace: false,
+      channels: 0,
+      messages: 0,
+      members: 0,
+      mediaBytes: 0,
+      mediaObjects: 0
+    },
+    views: viewStats
+  }
+}
+
+export type UpdateDocumentFlagsResult =
+  | {
+      status: 'ok'
+      before: { isPrivate: boolean; readOnly: boolean }
+      document: {
+        id: number
+        docId: string
+        title: string | null
+        isPrivate: boolean
+        readOnly: boolean
+        updatedAt: Date
+      }
+    }
+  | { status: 'not_found' }
+  | { status: 'conflict'; message: string }
+  | { status: 'mirror_unavailable'; message: string }
+
+export async function updateDocumentFlags(
+  prisma: PrismaClient,
+  id: number,
+  updateData: { isPrivate?: boolean; readOnly?: boolean }
+): Promise<UpdateDocumentFlagsResult> {
+  const existing = await prisma.documentMetadata.findUnique({
     where: { id },
-    data: updateData,
     select: {
       id: true,
       documentId: true,
@@ -270,45 +420,90 @@ export async function updateDocumentFlags(
       isPrivate: true,
       readOnly: true,
       ownerId: true,
+      deletedAt: true,
       updatedAt: true
     }
   })
 
-  if (updateData.isPrivate === true) void forgetPadCards(document.slug)
+  if (!existing) return { status: 'not_found' }
+  if (existing.deletedAt !== null) {
+    return { status: 'conflict', message: 'Cannot change access flags on a trashed document' }
+  }
+  if (
+    existing.ownerId === null &&
+    (updateData.isPrivate === true || updateData.readOnly === true)
+  ) {
+    return {
+      status: 'conflict',
+      message: 'Cannot lock an ownerless document; assign an owner first'
+    }
+  }
 
-  // Same fire-and-forget seal the PUT route sends, so an admin toggle reaches
-  // live rooms too. Only the changed flags ride along: a readOnly flip on an
-  // already-private document must not re-broadcast private and re-kick. Guarded
-  // because an event carrying neither flag matches no arm and is a wasted publish.
-  if (updateData.isPrivate !== undefined || updateData.readOnly !== undefined) {
+  const nextPrivate = updateData.isPrivate ?? existing.isPrivate
+  // CONTEXT.md invariant: turning Invite only (Private) on clears Read-only.
+  const nextReadOnly = nextPrivate ? false : (updateData.readOnly ?? existing.readOnly)
+
+  const privateChanged = nextPrivate !== existing.isPrivate
+  const readOnlyChanged = nextReadOnly !== existing.readOnly
+
+  // Private on writes the mirror before Postgres, so a failed mirror leaves Prisma public.
+  if (privateChanged && nextPrivate === true) {
+    try {
+      await writeDocumentAccessMirror({
+        documentId: existing.documentId,
+        isPrivate: true,
+        ownerId: existing.ownerId
+      })
+    } catch (err) {
+      adminLogger.error({ err, documentId: existing.documentId }, 'Access mirror write failed')
+      return { status: 'mirror_unavailable', message: 'Failed to sync document access mirror' }
+    }
+  }
+
+  // Raw SQL so admin flag toggles never bump updatedAt (which would reset daysInactive in Stale Audit).
+  if (privateChanged || readOnlyChanged) {
+    await prisma.$executeRaw`
+      UPDATE "DocumentMetadata"
+      SET "isPrivate" = ${nextPrivate}, "readOnly" = ${nextReadOnly}
+      WHERE id = ${id}
+    `
+  }
+
+  if (privateChanged && nextPrivate === true) void forgetPadCards(existing.slug)
+
+  if (privateChanged || readOnlyChanged) {
     void publishDocumentAccessEvent({
-      documentId: document.documentId,
-      ...(updateData.isPrivate !== undefined ? { isPrivate: document.isPrivate } : {}),
-      ...(updateData.readOnly !== undefined ? { readOnly: document.readOnly } : {}),
-      ownerId: document.ownerId,
+      documentId: existing.documentId,
+      ...(privateChanged ? { isPrivate: nextPrivate } : {}),
+      ...(readOnlyChanged ? { readOnly: nextReadOnly } : {}),
+      ownerId: existing.ownerId,
       timestamp: new Date().toISOString()
     })
   }
 
-  // Private off writes after the seal, as in the PUT route. This route never changes the owner,
-  // so Private on needs no second write. A failed write throws, and the controller answers 500.
-  if (updateData.isPrivate === false) {
-    await writeDocumentAccessMirror({
-      documentId: document.documentId,
-      isPrivate: document.isPrivate,
-      ownerId: document.ownerId
-    })
+  if (privateChanged && nextPrivate === false) {
+    try {
+      await writeDocumentAccessMirror({
+        documentId: existing.documentId,
+        isPrivate: false,
+        ownerId: existing.ownerId
+      })
+    } catch (err) {
+      adminLogger.error({ err, documentId: existing.documentId }, 'Access mirror write failed')
+      return { status: 'mirror_unavailable', message: 'Failed to sync document access mirror' }
+    }
   }
 
   return {
-    success: true,
+    status: 'ok',
+    before: { isPrivate: existing.isPrivate, readOnly: existing.readOnly },
     document: {
-      id: document.id,
-      docId: document.slug,
-      title: document.title,
-      isPrivate: document.isPrivate,
-      readOnly: document.readOnly,
-      updatedAt: document.updatedAt
+      id: existing.id,
+      docId: existing.slug,
+      title: existing.title,
+      isPrivate: nextPrivate,
+      readOnly: nextReadOnly,
+      updatedAt: existing.updatedAt
     }
   }
 }
@@ -316,42 +511,66 @@ export async function updateDocumentFlags(
 export async function getDocumentDeletionImpact(prisma: PrismaClient, id: number) {
   const document = await prisma.documentMetadata.findUnique({
     where: { id },
-    include: { _count: { select: { documents: true } } }
+    select: {
+      id: true,
+      slug: true,
+      documentId: true,
+      title: true,
+      ownerId: true,
+      email: true,
+      versionCount: true,
+      headBytes: true,
+      totalVersionBytes: true,
+      createdAt: true
+    }
   })
   if (!document) return null
 
-  let workspace: { id: string; channelCount: number } | null = null
+  const supabase = getSupabaseClient()
+  let workspace: {
+    id: string
+    channelCount: number
+    messageCount: number
+    memberCount: number
+    mediaBytes: number
+    mediaObjects: number
+  } | null = null
   let owner: { username: string | null; email: string | null } | null = null
 
-  try {
-    // Keyed on id: workspaces.id holds the documentId verbatim, while the slug
-    // column holds lower(documentId) and never the human slug.
-    const workspaceRes = await supabaseRest(`workspaces?id=eq.${document.documentId}&select=id`)
-    if (workspaceRes) {
-      const workspaces = await workspaceRes.json()
-      if (Array.isArray(workspaces) && workspaces.length > 0) {
-        const workspaceId = workspaces[0].id
-        const channelsRes = await supabaseRest(`channels?workspace_id=eq.${workspaceId}&select=id`)
-        const channels = channelsRes ? await channelsRes.json() : []
-        workspace = { id: workspaceId, channelCount: Array.isArray(channels) ? channels.length : 0 }
+  const [chatRes, ownerRes] = await Promise.allSettled([
+    supabase
+      ? supabase.rpc('get_document_chat_deletion_impact', { p_document_id: document.documentId })
+      : Promise.resolve({ data: null, error: null }),
+    document.ownerId
+      ? supabaseRest(`users?id=eq.${document.ownerId}&select=username,email`).then((r) =>
+          r ? r.json() : []
+        )
+      : Promise.resolve([])
+  ])
+
+  if (chatRes.status === 'fulfilled' && !chatRes.value.error && chatRes.value.data) {
+    const c = chatRes.value.data as {
+      hasWorkspace: boolean
+      channels: number
+      messages: number
+      members: number
+      mediaBytes: number
+      mediaObjects: number
+    }
+    if (c.hasWorkspace) {
+      workspace = {
+        id: document.documentId,
+        channelCount: c.channels,
+        messageCount: c.messages,
+        memberCount: c.members,
+        mediaBytes: c.mediaBytes,
+        mediaObjects: c.mediaObjects
       }
     }
-  } catch (err) {
-    adminLogger.error({ err }, 'Failed to fetch workspace')
   }
 
-  if (document.ownerId) {
-    try {
-      const userRes = await supabaseRest(`users?id=eq.${document.ownerId}&select=username,email`)
-      if (userRes) {
-        const users = await userRes.json()
-        if (Array.isArray(users) && users.length > 0) {
-          owner = { username: users[0].username, email: users[0].email }
-        }
-      }
-    } catch (err) {
-      adminLogger.error({ err }, 'Failed to fetch owner')
-    }
+  if (ownerRes.status === 'fulfilled' && Array.isArray(ownerRes.value) && ownerRes.value.length) {
+    owner = { username: ownerRes.value[0].username, email: ownerRes.value[0].email }
   }
   if (!owner && document.email) owner = { username: null, email: document.email }
 
@@ -360,7 +579,9 @@ export async function getDocumentDeletionImpact(prisma: PrismaClient, id: number
       id: document.id,
       slug: document.slug,
       title: document.title,
-      versionCount: document._count.documents,
+      versionCount: document.versionCount,
+      headBytes: document.headBytes,
+      totalVersionBytes: Number(document.totalVersionBytes),
       createdAt: document.createdAt
     },
     owner,
@@ -376,9 +597,6 @@ export async function deleteDocument(prisma: PrismaClient, id: number, confirmSl
   if (!document) return { status: 'not_found' as const }
   if (confirmSlug !== document.slug) return { status: 'mismatch' as const }
 
-  // The documentId comes off the metadata row, never off the request. The hand-
-  // rolled delete this replaces keyed the workspace on the human slug and erased
-  // nothing. A throw here surfaces as a 500 instead of a false success.
   const { purged } = await purgeDocumentFootprint(prisma, getSupabaseClient(), {
     documentId: document.documentId,
     slug: document.slug,
@@ -389,61 +607,66 @@ export async function deleteDocument(prisma: PrismaClient, id: number, confirmSl
     status: 'deleted' as const,
     success: true,
     deleted: { id: document.id, slug: document.slug, title: document.title },
-    // Proxy, not a measurement: the RPC returns void, so whether a workspaces row
-    // existed is unknowable here. `purged` counts the driver row. A document that
-    // never had chat reports true — imprecise, but no longer the old lie of
-    // counting a 204 from a predicate that matched nothing.
     workspaceDeleted: purged > 0
   }
 }
 
-export async function getUserDocumentCounts(prisma: PrismaClient): Promise<Record<string, number>> {
+export async function getUserDocumentCountsForIds(
+  prisma: PrismaClient,
+  userIds: string[]
+): Promise<Map<string, number>> {
+  if (userIds.length === 0) return new Map()
   const counts = await prisma.documentMetadata.groupBy({
     by: ['ownerId'],
     _count: { id: true },
-    where: { ownerId: { not: null } }
+    where: { ownerId: { in: userIds }, deletedAt: null }
   })
 
-  const result: Record<string, number> = {}
+  const result = new Map<string, number>()
   counts.forEach((row) => {
-    if (row.ownerId) result[row.ownerId] = row._count.id
+    if (row.ownerId) result.set(row.ownerId, row._count.id)
   })
   return result
 }
 
-export type ToggleAdminResult =
-  | { status: 'ok'; is_admin: boolean }
-  | { status: 'last_admin' }
-  | { status: 'error'; message: string }
-
-export async function toggleAdminRole(
-  supabase: AdminClient,
-  userId: string,
-  currentAdminId: string | undefined
-): Promise<ToggleAdminResult> {
-  const { data: existing } = await supabase
-    .from('admin_users')
-    .select('user_id')
-    .eq('user_id', userId)
-    .maybeSingle()
-
-  if (existing) {
-    // One locked call: a count and a delete in two calls let two admins remove each other.
-    const { error } = await supabase.rpc('admin_revoke_admin', { p_user_id: userId })
-    if (error?.message === 'last_admin') return { status: 'last_admin' }
-    if (error) return { status: 'error', message: error.message }
-    return { status: 'ok', is_admin: false }
-  }
-
-  const { error } = await supabase
-    .from('admin_users')
-    .insert({ user_id: userId, created_by: currentAdminId || null })
-  if (error) return { status: 'error', message: error.message }
-  return { status: 'ok', is_admin: true }
+export async function getDocumentCreationTrend(prisma: PrismaClient, days: number) {
+  const clamped = Math.min(Math.max(days, 1), 90)
+  const rows = await prisma.$queryRaw<{ day: string; documents: bigint }[]>`
+    WITH series AS (
+      SELECT generate_series(
+        (now() AT TIME ZONE 'utc')::date - (${clamped} - 1),
+        (now() AT TIME ZONE 'utc')::date,
+        interval '1 day'
+      )::date AS d
+    ),
+    counts AS (
+      SELECT ("createdAt" AT TIME ZONE 'utc')::date AS created_day, COUNT(*)::bigint AS cnt
+      FROM "DocumentMetadata"
+      WHERE "deletedAt" IS NULL
+        AND "createdAt" >= ((now() AT TIME ZONE 'utc')::date - (${clamped} - 1))::timestamptz
+      GROUP BY 1
+    )
+    SELECT to_char(s.d, 'YYYY-MM-DD') AS day, COALESCE(c.cnt, 0)::bigint AS documents
+    FROM series s
+    LEFT JOIN counts c ON c.created_day = s.d
+    ORDER BY s.d ASC
+  `
+  return rows.map((r) => ({ day: r.day, documents: Number(r.documents) }))
 }
 
-export async function getAdminUserIds(supabase: AdminClient) {
-  const { data, error } = await supabase.from('admin_users').select('user_id, created_at')
-  if (error) return { status: 'error' as const, message: error.message }
-  return { status: 'ok' as const, data: data || [] }
+export async function getSentLogCounts7d(prisma: PrismaClient) {
+  const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
+  const [emailQueued7d, pushQueued7d] = await Promise.all([
+    prisma.emailSentLog.count({ where: { sentAt: { gte: sevenDaysAgo } } }),
+    prisma.pushSentLog.aggregate({
+      where: { sentAt: { gte: sevenDaysAgo } },
+      _count: { _all: true },
+      _sum: { subscriptionCount: true }
+    })
+  ])
+  return {
+    emailSent7d: emailQueued7d,
+    pushJobs7d: pushQueued7d._count._all,
+    pushDeliveries7d: pushQueued7d._sum.subscriptionCount ?? 0
+  }
 }

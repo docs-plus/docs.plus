@@ -3,20 +3,27 @@ import type { z } from 'zod'
 import {
   auditEmailBouncesQuerySchema,
   auditFailedSubsQuerySchema,
-  batchTrendsQuerySchema,
   bulkDeleteSchema,
   daysQuerySchema,
   deleteDocumentSchema,
+  deleteInactiveSubsSchema,
   digestSettingsBodySchema,
   disableFailedSubsSchema,
+  dlqQuerySchema,
   ghostAccountsQuerySchema,
   ghostBulkDeleteSchema,
   ghostCleanupAnonymousSchema,
-  ghostResendSchema,
+  ghostSummaryQuerySchema,
   listDocumentsQuerySchema,
+  listUsersQuerySchema,
   mcpUsageQuerySchema,
   mediaStorageQuerySchema,
+  numericIdParamSchema,
+  overviewQuerySchema,
   paginationQuerySchema,
+  pushActivityQuerySchema,
+  setAdminRoleSchema,
+  slugParamSchema,
   staleDocumentsQuerySchema,
   trendQuerySchema,
   updateDocumentSchema,
@@ -35,7 +42,7 @@ import {
   legacyResponse,
   rateLimitedRef
 } from '../components'
-import { pathParam, toJsonSchema, toParameters } from '../jsonSchema'
+import { toJsonSchema, toParameters } from '../jsonSchema'
 
 interface AdminRoute {
   path: string
@@ -53,9 +60,6 @@ interface AdminRoute {
   extraResponses?: Record<string, OpenApiResponse>
 }
 
-const idParam = pathParam('id', 'Target row id.')
-const slugParam = pathParam('slug', 'Document slug.')
-
 /** The Email setup router has no onError, so a throw reaches the app-wide envelope handler. */
 const setupInternalError = envelopeOrLegacyResponse(
   'Unhandled error (`ErrorEnvelope`), or the admin guard failed (`LegacyError`).'
@@ -63,57 +67,70 @@ const setupInternalError = envelopeOrLegacyResponse(
 
 const routes: AdminRoute[] = [
   {
+    path: '/overview',
+    method: 'get',
+    id: 'adminGetOverview',
+    summary: 'Composite overview snapshot for the selected window',
+    group: 'Overview',
+    description:
+      'Returns live/trash document totals, platform counts, view summary, top documents, view/signup/document trends, active user counts, lifecycle segments, and MCP summary in one call.',
+    query: overviewQuerySchema
+  },
+  {
+    path: '/delivery/summary',
+    method: 'get',
+    id: 'adminGetDeliverySummary',
+    summary: 'Composite notification delivery summary',
+    group: 'Delivery',
+    description:
+      'Returns notification health, push subscription breakdown, push queue metrics, notification category counts, 7-day queued send logs, and failure summaries in one call.'
+  },
+  {
     path: '/stats',
     method: 'get',
     id: 'adminGetDashboardStats',
-    summary: 'Dashboard overview stats',
-    group: 'Dashboard & users'
+    summary: 'Document aggregate stats',
+    group: 'Overview'
   },
   {
     path: '/stats/platform',
     method: 'get',
     id: 'adminGetPlatformStats',
-    summary: 'Platform stats and directory',
-    group: 'Dashboard & users'
+    summary: 'Platform counts for users, channels, messages, and notifications',
+    group: 'Overview'
   },
   {
     path: '/stats/notifications',
     method: 'get',
     id: 'adminGetNotificationStats',
-    summary: 'Notification stats',
-    group: 'Dashboard & users'
-  },
-  {
-    path: '/stats/email',
-    method: 'get',
-    id: 'adminGetEmailStats',
-    summary: 'Email stats',
-    group: 'Dashboard & users'
+    summary: 'Notification totals and per-category counts',
+    group: 'Delivery'
   },
   {
     path: '/email/digest-grouping',
     method: 'get',
     id: 'adminGetDigestGrouping',
-    summary: 'Digest grouping and size cap',
-    group: 'Email digest'
+    summary: 'Change digest grouping and size cap',
+    group: 'Delivery'
   },
   {
     path: '/email/digest-grouping',
     method: 'put',
     id: 'adminSetDigestGrouping',
-    summary: 'Set digest grouping or size cap',
-    group: 'Email digest',
-    description: 'Send `grouping`, `maxKb` or both. Stored in Redis, so `503` without Redis.',
+    summary: 'Update change digest grouping or size cap',
+    group: 'Delivery',
+    description:
+      'Send `grouping`, `maxKb`, or both. Stored in Redis, so returns `503` without Redis.',
     body: digestSettingsBodySchema
   },
   {
     path: '/mcp/usage',
     method: 'get',
     id: 'adminGetMcpUsage',
-    summary: 'MCP connector usage',
-    group: 'MCP connector usage',
+    summary: 'Connected app (MCP) usage and registered apps',
+    group: 'MCP',
     description:
-      'Calls and distinct callers per UTC day, plus tool and app totals for the window. House envelope.',
+      'Calls, error rate, and masked distinct callers per UTC day, plus tool and app totals for the window. House envelope.',
     query: mcpUsageQuerySchema,
     extraResponses: {
       '500': envelopeOrLegacyResponse(
@@ -122,367 +139,279 @@ const routes: AdminRoute[] = [
     }
   },
   {
-    path: '/stats/push',
-    method: 'get',
-    id: 'adminGetPushStats',
-    summary: 'Push stats',
-    group: 'Dashboard & users'
-  },
-  {
     path: '/stats/push/pipeline',
     method: 'get',
     id: 'adminGetPushPipeline',
-    summary: 'Push pipeline stats',
-    group: 'Dashboard & users'
-  },
-  {
-    path: '/push/subscriptions',
-    method: 'get',
-    id: 'adminGetPushSubscriptions',
-    summary: 'Raw push subscriptions',
-    group: 'Dashboard & users'
+    summary: 'Push queue and subscription pipeline stats',
+    group: 'Delivery'
   },
   {
     path: '/push/gateway',
     method: 'get',
     id: 'adminGetPushGateway',
     summary: 'Push gateway status',
-    group: 'Dashboard & users',
+    group: 'Delivery',
     description:
       'VAPID and queue flags with queue counts. Always 200 with the status, even when push is not configured.'
   },
   {
-    path: '/system/table-sizes',
+    path: '/push/recent-activity',
     method: 'get',
-    id: 'adminGetTableSizes',
-    summary: 'Database table sizes',
-    group: 'Dashboard & users'
+    id: 'adminGetPushRecentActivity',
+    summary: 'Recently active push subscriptions',
+    group: 'Delivery',
+    query: pushActivityQuerySchema
   },
   {
     path: '/users',
     method: 'get',
     id: 'adminListUsers',
-    summary: 'List users',
-    group: 'Dashboard & users'
-  },
-  {
-    path: '/users/notification-subs',
-    method: 'get',
-    id: 'adminGetUserNotificationSubs',
-    summary: 'Per-user notification subscriptions',
-    group: 'Dashboard & users'
-  },
-  {
-    path: '/users/document-counts',
-    method: 'get',
-    id: 'adminGetUserDocumentCounts',
-    summary: 'Document count per user',
-    group: 'Dashboard & users'
+    summary: 'List users with inline document counts, admin flags, and delivery flags',
+    group: 'Users',
+    query: listUsersQuerySchema
   },
   {
     path: '/users/admins',
     method: 'get',
     id: 'adminGetAdminUserIds',
     summary: 'All admin user ids',
-    group: 'Dashboard & users'
+    group: 'Users'
   },
   {
-    path: '/users/{id}/toggle-admin',
-    method: 'post',
-    id: 'adminToggleAdminRole',
-    summary: 'Grant or revoke admin',
-    group: 'Dashboard & users',
+    path: '/users/{id}',
+    method: 'get',
+    id: 'adminGetUserDetail',
+    summary: 'Single user profile, owned pads, push devices, and bounces',
+    group: 'Users',
+    pathSchema: userIdParamSchema
+  },
+  {
+    path: '/users/{id}/admin',
+    method: 'put',
+    id: 'adminSetAdminRole',
+    summary: 'Grant or revoke admin access idempotently',
+    group: 'Users',
     description:
-      'Refuses your own id and the last admin with `403`. A revoke is one locked `admin_revoke_admin` call, so two revokes at once cannot leave zero admins.',
-    params: [idParam]
+      'Refuses your own id and the last admin with `403`, and refuses erased, banned, or anonymous targets with `409`.',
+    pathSchema: userIdParamSchema,
+    body: setAdminRoleSchema,
+    extraResponses: {
+      '409': legacyResponse(
+        'Target cannot receive admin access (erased, banned, anonymous, or missing).'
+      )
+    }
   },
   {
     path: '/users/{id}',
     method: 'delete',
     id: 'adminDeleteUserAccount',
     summary: 'Soft-delete one account',
-    group: 'Dashboard & users',
+    group: 'Users',
     description:
-      'For an owner who asks to delete their account. Clears the profile, removes the avatar, turns off push and email, and bans the user. The email address is kept. Their documents stay. Never a hard delete. A `500` may leave the profile cleared. Retry: every step is safe to repeat. A repeat call on a deleted account answers `200`.',
+      'Clears the profile, removes the avatar, turns off push and email, and bans the user. Their documents stay. Answers `409` for an unknown id or an admin.',
     pathSchema: userIdParamSchema,
     extraResponses: {
       '409': legacyResponse(
-        '`{ error }` names the refusal: `User not found` or `User is an admin`. Revoke admin first. An unknown id is a 409, not a 404.'
+        '`{ error }` names the refusal: `User not found` or `User is an admin`. Revoke admin first.'
       )
     }
   },
   {
-    path: '/channels',
-    method: 'get',
-    id: 'adminListChannels',
-    summary: 'List chat channels',
-    group: 'Dashboard & users'
-  },
-
-  {
     path: '/documents',
     method: 'get',
     id: 'adminListDocuments',
-    summary: 'List documents',
+    summary: 'List live or trashed documents with version count and head size',
     group: 'Documents',
     query: listDocumentsQuerySchema
   },
-  {
-    path: '/documents/stats',
-    method: 'get',
-    id: 'adminGetDocumentStats',
-    summary: 'Document statistics',
-    group: 'Documents'
-  },
-  {
-    path: '/documents/{id}',
-    method: 'patch',
-    id: 'adminUpdateDocument',
-    summary: 'Update document flags',
-    group: 'Documents',
-    params: [idParam],
-    body: updateDocumentSchema
-  },
-  {
-    path: '/documents/{id}',
-    method: 'delete',
-    id: 'adminDeleteDocument',
-    summary: 'Delete a document',
-    description: 'Requires `confirmSlug` in the body.',
-    group: 'Documents',
-    params: [idParam],
-    body: deleteDocumentSchema
-  },
-  {
-    path: '/documents/{id}/deletion-impact',
-    method: 'get',
-    id: 'adminGetDocumentDeletionImpact',
-    summary: 'Preview the deletion cascade',
-    group: 'Documents',
-    params: [idParam]
-  },
-  {
-    path: '/documents/{slug}/views',
-    method: 'get',
-    id: 'adminGetDocumentViewStats',
-    summary: 'View stats for one document',
-    group: 'Documents',
-    params: [slugParam]
-  },
-  {
-    path: '/documents/{slug}/preview',
-    method: 'get',
-    id: 'adminGetDocumentPreview',
-    summary: 'Content preview',
-    group: 'Documents',
-    params: [slugParam]
-  },
-
-  {
-    path: '/stats/views',
-    method: 'get',
-    id: 'adminGetViewsSummary',
-    summary: 'Overall view summary',
-    group: 'View analytics'
-  },
-  {
-    path: '/stats/views/top',
-    method: 'get',
-    id: 'adminGetTopViewedDocuments',
-    summary: 'Top viewed documents',
-    group: 'View analytics',
-    query: paginationQuerySchema
-  },
-  {
-    path: '/stats/views/trend',
-    method: 'get',
-    id: 'adminGetViewsTrend',
-    summary: 'View trend series',
-    group: 'View analytics',
-    query: trendQuerySchema
-  },
-  {
-    path: '/stats/views/batch-trends',
-    method: 'get',
-    id: 'adminGetBatchDocumentTrends',
-    summary: 'Per-document sparkline trends',
-    group: 'View analytics',
-    query: batchTrendsQuerySchema
-  },
-
-  {
-    path: '/stats/retention',
-    method: 'get',
-    id: 'adminGetRetentionMetrics',
-    summary: 'DAU/WAU/MAU',
-    group: 'Retention & activity'
-  },
-  {
-    path: '/stats/user-lifecycle',
-    method: 'get',
-    id: 'adminGetUserLifecycleSegments',
-    summary: 'Lifecycle segments',
-    group: 'Retention & activity'
-  },
-  {
-    path: '/stats/dau-trend',
-    method: 'get',
-    id: 'adminGetDauTrend',
-    summary: 'Daily active users trend',
-    group: 'Retention & activity',
-    query: daysQuerySchema
-  },
-  {
-    path: '/stats/signups-trend',
-    method: 'get',
-    id: 'adminGetSignupsTrend',
-    summary: 'Signups trend',
-    group: 'Retention & activity',
-    query: daysQuerySchema
-  },
-  {
-    path: '/stats/activity-heatmap',
-    method: 'get',
-    id: 'adminGetActivityByHour',
-    summary: 'Activity by hour',
-    group: 'Retention & activity',
-    query: daysQuerySchema
-  },
-  {
-    path: '/stats/top-active-documents',
-    method: 'get',
-    id: 'adminGetTopActiveDocuments',
-    summary: 'Most active documents by message count',
-    group: 'Retention & activity',
-    query: paginationQuerySchema
-  },
-  {
-    path: '/stats/communication',
-    method: 'get',
-    id: 'adminGetCommunicationStats',
-    summary: 'Communication stats',
-    group: 'Retention & activity',
-    query: daysQuerySchema
-  },
-  {
-    path: '/stats/message-types',
-    method: 'get',
-    id: 'adminGetMessageTypeDistribution',
-    summary: 'Message type distribution',
-    group: 'Retention & activity',
-    query: daysQuerySchema
-  },
-  {
-    path: '/stats/notification-reach',
-    method: 'get',
-    id: 'adminGetNotificationReach',
-    summary: 'Notification delivery stats',
-    group: 'Retention & activity'
-  },
-
   {
     path: '/documents/stale/summary',
     method: 'get',
     id: 'adminGetStaleDocumentsSummary',
     summary: 'Stale documents summary',
-    group: 'Stale documents audit'
+    group: 'Documents'
   },
   {
     path: '/documents/stale',
     method: 'get',
     id: 'adminListStaleDocuments',
-    summary: 'List stale documents',
-    group: 'Stale documents audit',
+    summary: 'List stale documents (hard 7-day minimum age)',
+    group: 'Documents',
     query: staleDocumentsQuerySchema
   },
   {
     path: '/documents/stale/bulk-delete',
     method: 'post',
     id: 'adminBulkDeleteStaleDocuments',
-    summary: 'Bulk delete stale documents',
-    group: 'Stale documents audit',
+    summary: 'Dry-run or bulk purge stale documents',
+    group: 'Documents',
     body: bulkDeleteSchema
   },
-
   {
-    path: '/audit/media-storage/summary',
+    path: '/documents/{slug}/detail',
     method: 'get',
-    id: 'adminGetMediaStorageSummary',
-    summary: 'Media storage rollup',
-    group: 'Media storage audit'
+    id: 'adminGetDocumentDetail',
+    summary: 'Single document metadata, save triggers, chat footprint, and views',
+    group: 'Documents',
+    pathSchema: slugParamSchema
+  },
+  {
+    path: '/documents/{id}',
+    method: 'patch',
+    id: 'adminUpdateDocument',
+    summary: 'Update document access flags without bumping updatedAt',
+    group: 'Documents',
+    description:
+      'Turning Invite only (`isPrivate`) on clears `readOnly`. Refuses ownerless or trashed pads with `409`. Returns `503` if access mirror sync fails.',
+    pathSchema: numericIdParamSchema,
+    body: updateDocumentSchema,
+    extraResponses: {
+      '404': legacyResponse('Document not found.'),
+      '409': legacyResponse('Cannot lock an ownerless or trashed document.')
+    }
+  },
+  {
+    path: '/documents/{id}',
+    method: 'delete',
+    id: 'adminDeleteDocument',
+    summary: 'Permanently purge a document and its workspace footprint',
+    description: 'Requires `confirmSlug` matching the pad slug.',
+    group: 'Documents',
+    pathSchema: numericIdParamSchema,
+    body: deleteDocumentSchema
+  },
+  {
+    path: '/documents/{id}/deletion-impact',
+    method: 'get',
+    id: 'adminGetDocumentDeletionImpact',
+    summary: 'Preview the deletion cascade for one document',
+    group: 'Documents',
+    pathSchema: numericIdParamSchema
+  },
+  {
+    path: '/stats/views',
+    method: 'get',
+    id: 'adminGetViewsSummary',
+    summary: 'Overall document view summary (aligned UTC windows)',
+    group: 'Overview'
+  },
+  {
+    path: '/stats/views/top',
+    method: 'get',
+    id: 'adminGetTopViewedDocuments',
+    summary: 'Top viewed documents',
+    group: 'Overview',
+    query: paginationQuerySchema
+  },
+  {
+    path: '/stats/views/trend',
+    method: 'get',
+    id: 'adminGetViewsTrend',
+    summary: 'Daily view trend series',
+    group: 'Overview',
+    query: trendQuerySchema
+  },
+  {
+    path: '/stats/user-lifecycle',
+    method: 'get',
+    id: 'adminGetUserLifecycleSegments',
+    summary: 'User lifecycle segments',
+    group: 'Overview'
+  },
+  {
+    path: '/stats/active-users',
+    method: 'get',
+    id: 'adminGetActiveUsersSummary',
+    summary: 'Direct 7d and 30d active chatter, reader, and seen-recently counts',
+    group: 'Overview'
+  },
+  {
+    path: '/stats/signups-trend',
+    method: 'get',
+    id: 'adminGetSignupsTrend',
+    summary: 'Daily signups trend',
+    group: 'Overview',
+    query: daysQuerySchema
   },
   {
     path: '/audit/media-storage',
     method: 'get',
     id: 'adminListMediaStorage',
-    summary: 'Per-workspace media storage',
-    description: '`scope=all` exports the filtered fleet, capped at 10 000 rows.',
-    group: 'Media storage audit',
+    summary: 'Paginated per-workspace chat media usage enriched with pad slugs',
+    group: 'Documents',
     query: mediaStorageQuerySchema
   },
-
   {
     path: '/audit/notifications/health',
     method: 'get',
     id: 'adminGetNotificationHealth',
-    summary: 'Combined notification health score',
-    group: 'Notification audit'
+    summary: 'Combined push and email delivery health metrics',
+    group: 'Delivery'
   },
   {
     path: '/audit/notifications/push-failures',
     method: 'get',
     id: 'adminGetPushFailureSummary',
-    summary: 'Push failure breakdown',
-    group: 'Notification audit'
+    summary: 'Push failure breakdown by error category and platform',
+    group: 'Delivery'
   },
   {
     path: '/audit/notifications/email-failures',
     method: 'get',
     id: 'adminGetEmailFailureSummary',
     summary: 'Email failure and bounce breakdown',
-    group: 'Notification audit'
+    group: 'Delivery'
   },
   {
     path: '/audit/notifications/failed-subscriptions',
     method: 'get',
     id: 'adminGetFailedPushSubscriptions',
-    summary: 'Failed push subscriptions',
-    group: 'Notification audit',
+    summary: 'Failed or error-bearing push subscriptions',
+    group: 'Delivery',
     query: auditFailedSubsQuerySchema
   },
   {
     path: '/audit/notifications/email-bounces',
     method: 'get',
     id: 'adminGetEmailBounces',
-    summary: 'Bounce list',
-    group: 'Notification audit',
+    summary: 'Email bounce log',
+    group: 'Delivery',
     query: auditEmailBouncesQuerySchema
   },
   {
     path: '/audit/notifications/disable-failed',
     method: 'post',
     id: 'adminDisableFailedSubscriptions',
-    summary: 'Disable dead subscriptions',
-    group: 'Notification audit',
+    summary: 'Disable repeatedly failing active push subscriptions',
+    group: 'Delivery',
     body: disableFailedSubsSchema
+  },
+  {
+    path: '/audit/notifications/delete-inactive',
+    method: 'post',
+    id: 'adminDeleteInactiveSubscriptions',
+    summary: 'Remove inactive push subscription rows',
+    group: 'Delivery',
+    body: deleteInactiveSubsSchema
   },
   {
     path: '/audit/notifications/dlq',
     method: 'get',
     id: 'adminGetDeadLetterQueue',
-    summary: 'BullMQ dead-letter contents',
-    group: 'Notification audit',
+    summary: 'BullMQ dead-letter queue summaries for push and email',
+    group: 'Delivery',
     description:
-      'One summary per job: type, failure kind and code, masked `to` and the reason. Never the job data.'
+      'Summarizes parked jobs across waiting, delayed, and prioritized states with masked email addresses. Never returns raw job payloads.',
+    query: dlqQuerySchema
   },
   {
     path: '/email/setup',
     method: 'get',
     id: 'adminGetEmailSetup',
-    summary: 'Email setup status',
-    group: 'Email setup',
+    summary: 'Email setup status (cached live probe unless ?probe=1)',
+    group: 'Delivery',
     description:
-      'Provider, config status, set or missing per secret, a live connection check, the newest bounce (masked) and the email DLQ depth. Never returns a secret value. House envelope.',
+      'Provider, config status, set or missing per secret, a connection check (cached 60s, live with `?probe=1`), the newest bounce (masked) and the email DLQ depth. Never returns a secret value. House envelope.',
     extraResponses: { '500': setupInternalError }
   },
   {
@@ -490,56 +419,54 @@ const routes: AdminRoute[] = [
     method: 'post',
     id: 'adminSendTestEmail',
     summary: 'Send a test email to yourself',
-    group: 'Email setup',
+    group: 'Delivery',
     description:
       "No body. Sends to the signed-in admin's own address. Answers `{ sent: true, messageId, to }`, with `to` masked, or `{ sent: false, kind, code }`.",
     extraResponses: {
       '400': envelopeResponse('Code `NO_EMAIL`: the admin account has no email address.'),
-      '429': envelopeResponse(
-        'Code `RATE_LIMITED`: one test email per admin per minute. The global limiter answers `RATE_LIMIT_EXCEEDED`.'
-      ),
+      '429': envelopeResponse('Code `RATE_LIMITED`: one test email per admin per minute.'),
       '500': setupInternalError,
       '503': envelopeOrLegacyResponse(
         'Redis is not available (`ErrorEnvelope`, code `SERVICE_UNAVAILABLE`), or the admin guard cannot reach Supabase auth (`LegacyError`).'
       )
     }
   },
-
   {
     path: '/audit/ghost-accounts',
     method: 'get',
     id: 'adminGetGhostAccounts',
-    summary: 'List ghost accounts',
-    group: 'Ghost accounts audit',
+    summary: 'List ghost or anonymous accounts (SQL paginated)',
+    group: 'Users',
     query: ghostAccountsQuerySchema
   },
   {
     path: '/audit/ghost-accounts/summary',
     method: 'get',
     id: 'adminGetGhostAccountsSummary',
-    summary: 'Ghost category summary',
-    group: 'Ghost accounts audit'
+    summary: 'Ghost and anonymous account summary counts',
+    group: 'Users',
+    query: ghostSummaryQuerySchema
   },
   {
     path: '/audit/ghost-accounts/{id}/impact',
     method: 'get',
     id: 'adminGetGhostDeletionImpact',
-    summary: 'FK dependency check',
-    group: 'Ghost accounts audit',
-    params: [idParam]
+    summary: 'FK dependency check before erasing a ghost account',
+    group: 'Users',
+    pathSchema: userIdParamSchema
   },
   {
     path: '/audit/ghost-accounts/{id}',
     method: 'delete',
     id: 'adminDeleteGhostAccount',
     summary: 'Smart-delete one ghost account',
-    group: 'Ghost accounts audit',
+    group: 'Users',
     description:
-      'Reads the account again first, because the list is cached. A user with blocking messages or owned documents outside Trash is soft-deleted: banned, with the public profile cleared. Others are hard-deleted.',
+      'Re-reads the live auth account first. A user with blocking messages or owned documents outside Trash is soft-deleted; others are hard-deleted.',
     pathSchema: userIdParamSchema,
     extraResponses: {
       '409': legacyResponse(
-        '`{ error }` names the refusal: `User not found`, `User is no longer a ghost account` or `User is an admin`. An unknown id is a 409, not a 404.'
+        '`{ error }` names the refusal: `User not found`, `User is no longer a ghost account`, or `User is an admin`.'
       )
     }
   },
@@ -548,23 +475,29 @@ const routes: AdminRoute[] = [
     method: 'post',
     id: 'adminBulkDeleteGhostAccounts',
     summary: 'Bulk delete ghost accounts',
-    group: 'Ghost accounts audit',
+    group: 'Users',
     body: ghostBulkDeleteSchema
   },
   {
-    path: '/audit/ghost-accounts/resend-confirmation',
+    path: '/audit/ghost-accounts/{id}/resend-confirmation',
     method: 'post',
     id: 'adminResendGhostConfirmation',
-    summary: 'Resend magic link',
-    group: 'Ghost accounts audit',
-    body: ghostResendSchema
+    summary: 'Resend confirmation email to a verified unconfirmed ghost account',
+    group: 'Users',
+    description:
+      'Verifies the target user id is an unconfirmed ghost before calling auth.resend. Rate-limited fail-closed at 5 requests per admin per 15 minutes.',
+    pathSchema: userIdParamSchema,
+    extraResponses: {
+      '404': legacyResponse('User not found.'),
+      '409': legacyResponse('User does not have a pending email confirmation.')
+    }
   },
   {
     path: '/audit/ghost-accounts/cleanup-anonymous',
     method: 'post',
     id: 'adminCleanupAnonymousSessions',
-    summary: 'Clean stale anonymous sessions',
-    group: 'Ghost accounts audit',
+    summary: 'Delete up to 50 stale anonymous sessions',
+    group: 'Users',
     body: ghostCleanupAnonymousSchema
   }
 ]

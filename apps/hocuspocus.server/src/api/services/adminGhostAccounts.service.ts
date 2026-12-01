@@ -1,20 +1,12 @@
 /**
- * Ghost types come from auth.users alone. `no_public_profile` was removed:
- * handle_new_user always creates the profile, so a login without one is a
- * trigger bug, never an account to delete.
+ * Ghost account detection (SQL RPCs over auth.users — zero GoTrue paging loops, zero in-memory
+ * caches) and safe erasure gate (#412, #427).
  */
 
 import type { PrismaClient } from '../../generated/prisma/client'
 import { adminLogger } from '../../lib/logger'
 import { getSupabaseClient } from '../utils/supabase'
 
-const CACHE_TTL_MS = 5 * 60 * 1000
-
-// Cap on auth.users we page through per refresh. Supabase Admin listUsers maxes
-// at 1000/page; this bounds total pages so one admin load cannot stall on a
-// runaway user base. Logged (not silent) when reached.
-const MAX_AUTH_USERS = 50000
-const AUTH_PAGE_SIZE = 1000
 // Must match the bucket that packages/supabase/scripts/12-buckets.sql creates.
 const AVATAR_BUCKET = 'user_avatars'
 
@@ -24,17 +16,21 @@ export type GhostType =
   | 'stale_unconfirmed'
   | 'never_signed_in'
   | 'stale_anonymous'
-  | 'orphaned_anonymous'
+  | 'anonymous_session'
+  | 'orphaned_auth'
 
 export interface GhostAccount {
   id: string
   email: string | null
+  username: string | null
+  full_name: string | null
   provider: string
   created_at: string
   email_confirmed_at: string | null
   last_sign_in_at: string | null
   is_anonymous: boolean
   age_days: number
+  has_public_profile: boolean
   ghost_type: GhostType
 }
 
@@ -50,53 +46,36 @@ export type AuthUser = {
 
 type AdminClient = NonNullable<ReturnType<typeof getSupabaseClient>>
 
-async function fetchAllAuthUsers(client: AdminClient): Promise<AuthUser[]> {
-  const allUsers: AuthUser[] = []
-  let page = 1
-
-  while (allUsers.length < MAX_AUTH_USERS) {
-    const { data, error } = await client.auth.admin.listUsers({ page, perPage: AUTH_PAGE_SIZE })
-    if (error) throw error
-    allUsers.push(...(data.users as AuthUser[]))
-    if (data.users.length < AUTH_PAGE_SIZE) break
-    page++
-  }
-
-  if (allUsers.length >= MAX_AUTH_USERS) {
-    adminLogger.warn(
-      { cap: MAX_AUTH_USERS },
-      'Auth-user cap hit — ghost classification covers only the first MAX_AUTH_USERS users'
-    )
-  }
-  return allUsers
+export function isAnonymousAuthUser(user: AuthUser): boolean {
+  return Boolean(user.is_anonymous) || user.app_metadata?.provider === 'anonymous'
 }
 
-function classifyGhost(user: AuthUser, minAgeDays: number): GhostType | null {
-  const isAnon = user.is_anonymous || user.app_metadata?.provider === 'anonymous'
+export function classifyGhost(user: AuthUser, minAgeDays: number): GhostType | null {
+  const isAnon = isAnonymousAuthUser(user)
   const ageDays = Math.floor((Date.now() - new Date(user.created_at).getTime()) / 86400000)
 
   if (isAnon) {
-    if (ageDays > 90) return 'orphaned_anonymous'
-    if (ageDays > 30) return 'stale_anonymous'
+    if (ageDays >= 90) return 'stale_anonymous'
+    if (ageDays >= minAgeDays) return 'anonymous_session'
     return null
   }
 
   if (ageDays < minAgeDays) return null
 
   const provider = (user.app_metadata?.provider as string) || 'email'
+  // Check stale_unconfirmed (> 30d) BEFORE unconfirmed_magic_link so >30d accounts are not shadowed.
+  if (!user.email_confirmed_at && ageDays > 30) return 'stale_unconfirmed'
   if (!user.email_confirmed_at && provider === 'email') return 'unconfirmed_magic_link'
   if (!user.email_confirmed_at && provider === 'google' && !user.last_sign_in_at)
     return 'abandoned_sso'
-  if (!user.email_confirmed_at && ageDays > 30) return 'stale_unconfirmed'
+  if (!user.email_confirmed_at) return 'unconfirmed_magic_link'
   if (!user.last_sign_in_at) return 'never_signed_in'
   return null
 }
 
 /**
- * The one gate before any erasure. The ghost list is cached, so re-read the user,
- * who may have signed in since. An owner request skips only the ghost check. Refuse an
- * unknown id here: the profile update matches zero rows without an error. Refuse admins:
- * a hard delete cascades past the last-admin guard. A read fault throws.
+ * The one gate before any erasure. Re-reads the live auth user, who may have signed in since.
+ * An owner request skips only the ghost check. Refuses unknown ids and admins.
  */
 async function ghostDeleteRefusal(
   store: AccountStore,
@@ -109,51 +88,10 @@ async function ghostDeleteRefusal(
   return (await store.isAdmin(userId)) ? 'User is an admin' : null
 }
 
-// Cache the classified ghost set per minAgeDays so paging/summary within the TTL
-// doesn't re-page the entire user base on each admin view.
-interface ClassifiedGhosts {
-  ghosts: GhostAccount[]
-  totalAuthUsers: number
-}
-const MAX_GHOST_CACHE = 50 // minAgeDays is a small int set; cap guards against unbounded growth
-const ghostCache = new Map<number, { data: ClassifiedGhosts; expiresAt: number }>()
-
-async function classifyAllGhosts(
-  client: AdminClient,
-  minAgeDays: number
-): Promise<ClassifiedGhosts> {
-  const cached = ghostCache.get(minAgeDays)
-  if (cached && Date.now() < cached.expiresAt) return cached.data
-
-  const authUsers = await fetchAllAuthUsers(client)
-
-  const ghosts: GhostAccount[] = []
-  for (const user of authUsers) {
-    const ghostType = classifyGhost(user, minAgeDays)
-    if (!ghostType) continue
-    ghosts.push({
-      id: user.id,
-      email: user.email || null,
-      provider: (user.app_metadata?.provider as string) || 'unknown',
-      created_at: user.created_at,
-      email_confirmed_at: user.email_confirmed_at || null,
-      last_sign_in_at: user.last_sign_in_at || null,
-      is_anonymous: user.is_anonymous || false,
-      age_days: Math.floor((Date.now() - new Date(user.created_at).getTime()) / 86400000),
-      ghost_type: ghostType
-    })
-  }
-  ghosts.sort((a, b) => b.age_days - a.age_days)
-
-  const data: ClassifiedGhosts = { ghosts, totalAuthUsers: authUsers.length }
-  if (ghostCache.size >= MAX_GHOST_CACHE) ghostCache.clear()
-  ghostCache.set(minAgeDays, { data, expiresAt: Date.now() + CACHE_TTL_MS })
-  return data
-}
-
 export interface GhostListParams {
   minAgeDays: number
   ghostType: string | null
+  includeAnonymous: boolean
   page: number
   perPage: number
 }
@@ -166,84 +104,105 @@ export interface GhostListResult {
   totalPages: number
 }
 
+interface GhostRpcRow {
+  user_id: string
+  email: string | null
+  username: string | null
+  full_name: string | null
+  ghost_type: GhostType
+  provider: string
+  is_anonymous: boolean
+  email_confirmed_at: string | null
+  last_sign_in_at: string | null
+  created_at: string
+  age_days: number
+  has_public_profile: boolean
+  total_count: number
+}
+
 export async function listGhostAccounts(
   client: AdminClient,
   params: GhostListParams
 ): Promise<GhostListResult> {
-  const { minAgeDays, ghostType, page, perPage } = params
-  const { ghosts } = await classifyAllGhosts(client, minAgeDays)
+  const { minAgeDays, ghostType, includeAnonymous, page, perPage } = params
+  const offset = (page - 1) * perPage
 
-  const filtered = ghostType ? ghosts.filter((g) => g.ghost_type === ghostType) : ghosts
-  const start = (page - 1) * perPage
-  const paged = filtered.slice(start, start + perPage)
+  const { data, error } = await client.rpc('list_ghost_accounts', {
+    p_min_age_days: minAgeDays,
+    p_ghost_type: ghostType || null,
+    p_include_anonymous: includeAnonymous,
+    p_limit: perPage,
+    p_offset: offset
+  })
+  if (error) throw new Error(error.message)
+
+  const rows = (data ?? []) as GhostRpcRow[]
+  const total = rows.length > 0 ? Number(rows[0].total_count) : 0
 
   return {
-    ghosts: paged,
-    total: filtered.length,
+    ghosts: rows.map((r) => ({
+      id: r.user_id,
+      email: r.email,
+      username: r.username,
+      full_name: r.full_name,
+      provider: r.provider,
+      created_at: r.created_at,
+      email_confirmed_at: r.email_confirmed_at,
+      last_sign_in_at: r.last_sign_in_at,
+      is_anonymous: r.is_anonymous,
+      age_days: r.age_days,
+      has_public_profile: r.has_public_profile,
+      ghost_type: r.ghost_type
+    })),
+    total,
     page,
     perPage,
-    totalPages: Math.ceil(filtered.length / perPage)
+    totalPages: Math.ceil(total / perPage)
   }
 }
 
 export interface GhostSummaryResult {
-  total_ghosts: number
   total_auth_users: number
-  oldest_ghost_days: number
-  by_type: Record<string, number>
-  public_users: unknown
+  total_public_users: number
+  total_ghosts: number
+  unconfirmed_magic_link: number
+  stale_unconfirmed: number
+  never_signed_in: number
+  orphaned_auth: number
+  total_anonymous: number
+  stale_anonymous_90d: number
+  never_active_public: number
+  soft_deleted_public: number
 }
 
-export async function getGhostSummary(client: AdminClient): Promise<GhostSummaryResult> {
-  const [classified, publicResult] = await Promise.all([
-    classifyAllGhosts(client, 7),
-    client.rpc('get_ghost_summary_public')
-  ])
-
-  const counts: Record<string, number> = {
-    unconfirmed_magic_link: 0,
-    abandoned_sso: 0,
-    stale_unconfirmed: 0,
-    never_signed_in: 0,
-    stale_anonymous: 0,
-    orphaned_anonymous: 0
-  }
-  let oldestDays = 0
-  for (const ghost of classified.ghosts) {
-    counts[ghost.ghost_type]++
-    if (ghost.age_days > oldestDays) oldestDays = ghost.age_days
-  }
-
-  const publicSummary = Array.isArray(publicResult.data) ? publicResult.data[0] : publicResult.data
-
-  return {
-    total_ghosts: classified.ghosts.length,
-    total_auth_users: classified.totalAuthUsers,
-    oldest_ghost_days: oldestDays,
-    by_type: counts,
-    public_users: publicSummary || {
-      total_public_users: 0,
-      never_active_count: 0,
-      soft_deleted_count: 0,
-      active_count: 0
-    }
-  }
-}
-
-export async function fetchStaleAnonymous(
+export async function getGhostSummary(
   client: AdminClient,
-  minAgeDays: number
-): Promise<AuthUser[]> {
-  const users = await fetchAllAuthUsers(client)
-  return users.filter((u) => {
-    if (!u.is_anonymous) return false
-    const ageDays = Math.floor((Date.now() - new Date(u.created_at).getTime()) / 86400000)
-    return ageDays >= minAgeDays
+  minAgeDays = 7
+): Promise<GhostSummaryResult> {
+  const { data, error } = await client.rpc('get_ghost_accounts_summary', {
+    p_min_age_days: minAgeDays
   })
+  if (error) throw new Error(error.message)
+
+  return data as GhostSummaryResult
 }
 
-export function invalidateGhostCaches(): void {
-  ghostCache.clear()
+export async function fetchStaleAnonymousIds(
+  client: AdminClient,
+  minAgeDays: number,
+  limit = 50
+): Promise<{ ids: string[]; totalMatching: number }> {
+  const { data, error } = await client.rpc('list_stale_anonymous_user_ids', {
+    p_min_age_days: minAgeDays,
+    p_limit: limit
+  })
+  if (error) throw new Error(error.message)
+
+  const rows = (data ?? []) as Array<{ user_id: string; total_matching: number }>
+  return {
+    ids: rows.map((r) => r.user_id),
+    totalMatching: rows.length > 0 ? Number(rows[0].total_matching) : 0
+  }
 }
 
 export interface GhostDeletionImpact {
@@ -264,7 +223,6 @@ const EMPTY_GHOST_IMPACT: Required<GhostDeletionImpact> = {
   has_blocking_messages: false
 }
 
-// A successful read with no row means no dependents.
 export async function getGhostDeletionImpact(
   client: AdminClient,
   userId: string | undefined
@@ -291,12 +249,6 @@ export type SoftDeleteOutcome =
   | { id: string; status: 'failed'; error: string }
   | { id: string; status: 'incomplete'; steps: string[] }
 
-/**
- * The `users` read policies are `USING (true)`, so a flag alone leaves the profile public.
- * Stamp first so the #579 checks block user writes. Then clear the row before the avatar goes,
- * so no render points at a deleted avatar. Push and email go off: `push_enabled` defaults to
- * true. A failed avatar, ban, push or queued-email step is logged and returned as `incomplete`.
- */
 async function softDeleteUsers(
   client: AdminClient,
   userIds: string[]
@@ -304,7 +256,6 @@ async function softDeleteUsers(
   const now = new Date().toISOString()
   return Promise.all(
     userIds.map(async (id) => {
-      // First write wins, so a retry keeps the original deletion time.
       const stamp = await client
         .from('users')
         .update({ deleted_at: now })
@@ -371,15 +322,11 @@ export type UnfinishedErasure = Extract<
   { status: 'refused' | 'failed' | 'incomplete' }
 >
 
-/** Every read and write erasure needs. Each method throws on a fault it cannot report. */
 export interface AccountStore {
-  /** Null for an unknown id. */
   readAuthUser(id: string): Promise<AuthUser | null>
   isAdmin(id: string): Promise<boolean>
   readImpact(id: string): Promise<GhostDeletionImpact>
-  /** Live documents per owner, in one read. */
   ownedDocumentCounts(ids: string[]): Promise<Map<string, number>>
-  /** One outcome per id, in input order. */
   softDelete(ids: string[]): Promise<SoftDeleteOutcome[]>
   hardDelete(id: string): Promise<void>
 }
@@ -405,7 +352,6 @@ export function supabaseAccountStore(client: AdminClient, prisma: PrismaClient):
       if ('error' in read) throw new Error(read.error)
       return read.impact
     },
-    // Documents live in Postgres, so the Supabase impact RPC cannot see them.
     async ownedDocumentCounts(ids) {
       const rows = await prisma.documentMetadata.groupBy({
         by: ['ownerId'],
@@ -425,26 +371,18 @@ export function supabaseAccountStore(client: AdminClient, prisma: PrismaClient):
 export const isUnfinishedErasure = (o: ErasureOutcome): o is UnfinishedErasure =>
   o.status === 'refused' || o.status === 'failed' || o.status === 'incomplete'
 
-/** The one text for an erasure that did not finish. */
 export function erasureFailureText(o: UnfinishedErasure): string {
   if (o.status === 'refused') return o.reason
   if (o.status === 'incomplete') return `${o.steps.join(' and ')} failed`
   return o.error instanceof Error ? o.error.message : 'Unknown error'
 }
 
-/**
- * One outcome per id, duplicates kept: refusals and read faults, then soft, then hard, each
- * group in input order. A ghost with blocking messages or live documents is soft, so they keep
- * an owner. An owner request is always soft. A batch counts every id, even with none admitted.
- * A count or soft-delete throw rejects the call. Any outcome but `failed` refreshes the list.
- */
 export async function eraseAccounts(
   store: AccountStore,
   policy: ErasurePolicy,
   rawIds: string[],
   { batch = false }: { batch?: boolean } = {}
 ): Promise<ErasureOutcome[]> {
-  // Prisma compares ownerId as text, so an uppercase id would count no documents.
   const ids = rawIds.map((id) => id.toLowerCase())
   const outcomes: ErasureOutcome[] = []
   const admitted: { id: string; impact?: GhostDeletionImpact }[] = []
@@ -507,6 +445,5 @@ export async function eraseAccounts(
       outcomes.push({ id, status: 'failed', error })
     }
   }
-  if (outcomes.some((o) => o.status !== 'failed')) invalidateGhostCaches()
   return outcomes
 }
