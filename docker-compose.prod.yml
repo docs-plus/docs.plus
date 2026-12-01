@@ -230,6 +230,13 @@ services:
       - 'traefik.http.routers.rest-api.tls.certresolver=letsencrypt'
       - 'traefik.http.routers.rest-api.service=rest-api'
       - 'traefik.http.routers.rest-api.middlewares=security-headers@file,rate-limit-api@file,retry@file'
+      # Admin API routes: dedicated router WITHOUT retry@file so non-idempotent mutations never replay.
+      # Longer PathPrefix wins over /api by Traefik's default priority.
+      - 'traefik.http.routers.rest-api-admin.rule=Host(`prodback.docs.plus`) && PathPrefix(`/api/admin`)'
+      - 'traefik.http.routers.rest-api-admin.entrypoints=websecure'
+      - 'traefik.http.routers.rest-api-admin.tls.certresolver=letsencrypt'
+      - 'traefik.http.routers.rest-api-admin.service=rest-api'
+      - 'traefik.http.routers.rest-api-admin.middlewares=security-headers@file,rate-limit-api@file'
       # Health routes (prodback.docs.plus/health/*) - for admin dashboard monitoring
       - 'traefik.http.routers.rest-api-health.rule=Host(`prodback.docs.plus`) && PathPrefix(`/health`)'
       - 'traefik.http.routers.rest-api-health.entrypoints=websecure'
@@ -635,12 +642,12 @@ services:
       - docsplus-network
     labels:
       - 'traefik.enable=true'
-      # Admin dashboard (admin.docs.plus)
+      # Admin dashboard (admin.docs.plus) — override ADMIN_TRAEFIK_MIDDLEWARES in host env to enforce VPN/IP allowlist
       - 'traefik.http.routers.admin.rule=Host(`admin.docs.plus`)'
       - 'traefik.http.routers.admin.entrypoints=websecure'
       - 'traefik.http.routers.admin.tls.certresolver=letsencrypt'
       - 'traefik.http.routers.admin.service=admin'
-      - 'traefik.http.routers.admin.middlewares=security-headers@file,compress@file'
+      - 'traefik.http.routers.admin.middlewares=${ADMIN_TRAEFIK_MIDDLEWARES:-security-headers@file,compress@file}'
       - 'traefik.http.services.admin.loadbalancer.server.port=3100'
       # Health check
       - 'traefik.http.services.admin.loadbalancer.healthcheck.path=/api/health'
