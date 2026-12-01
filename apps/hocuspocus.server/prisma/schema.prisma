@@ -56,6 +56,10 @@ model DocumentMetadata {
   cardData Json?
   // Owner pad open. Application SQL writes this column without touching updatedAt.
   lastOpenedAt DateTime?
+  // Maintained by Postgres trigger on Documents without touching updatedAt.
+  versionCount      Int    @default(0)
+  headBytes         Int    @default(0)
+  totalVersionBytes BigInt @default(0)
 
   documents     Documents[]
   clientAuthors DocumentClientAuthor[]
