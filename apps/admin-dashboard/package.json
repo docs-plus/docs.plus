@@ -32,11 +32,11 @@
   "devDependencies": {
     "@tailwindcss/postcss": "catalog:",
     "@types/node": "^26.6.6",
-    "@types/react": "^19.3.0",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "eslint": "catalog:",
     "eslint-config-next": "^16.4.6",
-    "postcss": "^8.5.33",
+    "postcss": "^8.5.34",
     "sass": "^1.108.2",
     "typescript": "catalog:"
   }
