@@ -87,7 +87,13 @@ COPY apps/admin-dashboard ./apps/admin-dashboard
 # yet this install still ran 28.1 s. It must stay above build:ci, because
 # instrumentation-client.ts reads NEXT_PUBLIC_GIT_HASH from the inlined bundle.
 ARG NEXT_PUBLIC_GIT_HASH
-ENV NEXT_PUBLIC_GIT_HASH=${NEXT_PUBLIC_GIT_HASH}
+ARG NEXT_PUBLIC_GRAFANA_URL
+ARG NEXT_PUBLIC_LOKI_URL
+ARG NEXT_PUBLIC_GLITCHTIP_URL
+ENV NEXT_PUBLIC_GIT_HASH=${NEXT_PUBLIC_GIT_HASH} \
+    NEXT_PUBLIC_GRAFANA_URL=${NEXT_PUBLIC_GRAFANA_URL} \
+    NEXT_PUBLIC_LOKI_URL=${NEXT_PUBLIC_LOKI_URL} \
+    NEXT_PUBLIC_GLITCHTIP_URL=${NEXT_PUBLIC_GLITCHTIP_URL}
 
 WORKDIR /app/apps/admin-dashboard
 RUN bun run build:ci
