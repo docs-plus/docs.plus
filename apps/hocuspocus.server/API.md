@@ -1446,7 +1446,7 @@ Base path `/api/admin` (`src/api/routers/admin.router.ts`). Every route requires
 | GET    | `/users`           | Paginated user directory (`list_admin_users` RPC)   |
 | GET    | `/users/admins`    | All admin user IDs                                  |
 | GET    | `/users/:id`       | User detail drawer (profile, owned docs, push subs) |
-| PUT    | `/users/:id/admin` | Set admin role (`{ isAdmin: boolean }`, idempotent) |
+| PUT    | `/users/:id/admin` | Set admin role (`{ grant: boolean }`, idempotent)   |
 | DELETE | `/users/:id`       | Soft-delete one account                             |
 
 `PUT /users/:id/admin` grants or revokes admin access idempotently and uses `public.admin_revoke_admin` to keep the last-admin lock atomic.
