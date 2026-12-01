@@ -196,6 +196,8 @@ This file is the product changelog. Every app, package and extension keeps its o
 
 ### Internal
 
+- Updated `scripts/check-next-server.ts` to skip shell `-c` wrapper processes so unrelated
+  worktree shell commands containing `next dev` redirections do not fail the pre-push guard.
 - Webapp server logs in production now write single-line Pino JSON (`level` `20`/`30`/`40`/`50`,
   `time`, `msg`, and cycle-safe serialized errors/context) so Alloy extracts `level="50"` for
   Loki and Grafana alerts without changing browser or local dev logs. Detail:
