@@ -1,3 +1,5 @@
+import { logger } from '../logger'
+
 export const isLocalSupabase = (url: string | URL): boolean => {
   const urlStr = String(url)
   return (
@@ -40,7 +42,7 @@ export const createSupabaseFetch = () => {
       if (isConnectionRefusedError(error)) {
         const urlStr = url instanceof Request ? url.url : String(url)
         if (isLocalSupabase(urlStr)) {
-          console.error('❌ Supabase connection failed:', error)
+          logger.error('Supabase connection failed', error, { url: urlStr })
           throw createSupabaseError(error, urlStr)
         }
       }

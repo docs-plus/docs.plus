@@ -1,6 +1,7 @@
 import * as Sentry from '@sentry/nextjs'
 
 import { DocumentFetchError } from './fetchDocument'
+import { logger } from './logger'
 
 type CaptureContext = Parameters<typeof Sentry.captureException>[1]
 
@@ -22,9 +23,13 @@ export function captureUnknown(error: unknown, context?: CaptureContext) {
   // "[object Object]" and lose the only line that identifies the failure.
   const normalized = error instanceof Error ? error : new Error(describeUnknown(error))
   // No client means the DSN is unset (dev / capture disabled) — surface the
-  // failure in the console instead of silently dropping it.
+  // failure through the logger instead of silently dropping it.
   if (!Sentry.getClient()) {
-    console.error('[observability]', normalized, context)
+    logger.error(
+      '[observability]',
+      normalized,
+      context && typeof context === 'object' ? { context } : undefined
+    )
     return
   }
   return Sentry.captureException(normalized, context)
@@ -45,7 +50,7 @@ export function captureMessageOnce(
   if (capturedMessageKeys.has(key)) return
   capturedMessageKeys.add(key)
   if (!Sentry.getClient()) {
-    console.warn('[observability]', message, opts?.extra)
+    logger.warn(`[observability] ${message}`, opts?.extra)
     return
   }
   return Sentry.captureMessage(message, {
