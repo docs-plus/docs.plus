@@ -10,6 +10,30 @@ This app is private and ships inside docs.plus, so each heading names the docs.p
 
 ## [Unreleased]
 
+### Added
+
+- Consolidated the dashboard into five flat domains: Overview (`/`), Users (`/users`: Directory,
+  Ghost Accounts, Anonymous Sessions + `UserDrawer`), Documents (`/documents`: Catalog, Stale
+  Audit, Media Quota + `DocumentDrawer` + `DocumentActionDialogs`), Delivery (`/delivery`: Config
+  and Failures/DLQ), and MCP (`/mcp`).
+- Added shared UI primitives (`PageHeader`, `MetricTile`, `ConfirmDialog`, `Drawer`, `Tooltip`,
+  `ErrorBanner`, `CopyButton`, `LazyTrendAreaChart` wrapped in `ChartErrorBoundary`),
+  `AdminAuthContext`, and optional external telemetry links in the sidebar footer
+  (`NEXT_PUBLIC_GRAFANA_URL`, `NEXT_PUBLIC_LOKI_URL`, `NEXT_PUBLIC_GLITCHTIP_URL`).
+
+### Changed
+
+- Mounted persistent `AdminLayout` inside `AuthGuard` so navigation stays mounted across route
+  transitions, added `optimizePackageImports`, and removed `getServerSideProps` so all seven
+  routes statically prerender.
+- Aligned `globals.scss` with webapp design tokens (`--primary-ink`, `--pad-well`,
+  `--focus-ring-soft`, `--shadow-overlay`, `--shadow-tooltip`, `[data-floating-ui-portal]`),
+  added a dark-mode boot script in `_document.tsx` to eliminate theme flash, and added
+  `utils/twMerge.ts`.
+- Switched email setup probes on Delivery to cached reads (60 s) with an explicit **Test
+  connection** action (`?probe=1`), and updated admin role grants/revokes to idempotent
+  `PUT /api/admin/users/:id/admin`.
+
 ### Fixed
 
 - `ActionsDropdown` now renders through `@floating-ui/react` (`FloatingPortal`, `strategy: 'fixed'`,
@@ -17,6 +41,19 @@ This app is private and ships inside docs.plus, so each heading names the docs.p
   wrapper no longer clips the row-actions menu on the last row or single-row searches, while
   adding `Escape` dismissal and removing per-row document `mousedown` listeners
   ([#849](https://github.com/docs-plus/docs.plus/issues/849)).
+
+### Removed
+
+- Removed all direct browser Supabase data reads (`services/supabase.ts`), partial client-only
+  `Export CSV` buttons (`utils/export.ts`), toast-based confirmation hacks
+  (`utils/confirmToast.tsx`), background polling loops, realtime hooks
+  (`hooks/useRealtimeSubscription.ts`), and 34 obsolete pages and components from the old
+  12-route layout.
+
+### Documentation
+
+- Updated `README.md` and `CLAUDE.md` to document the five-domain architecture, shared primitives,
+  and optional telemetry links.
 
 ### Internal
 

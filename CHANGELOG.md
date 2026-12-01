@@ -33,6 +33,13 @@ This file is the product changelog. Every app, package and extension keeps its o
 
 ### Changed
 
+- Rebuilt the admin dashboard into five operational domains (Overview, Users, Documents, Delivery,
+  and MCP) with static prerendering, dark-mode boot parity, detail drawers, and SQL/Prisma-backed
+  metrics (`list_admin_users`, UTC-aligned view rollups, trigger-maintained `workspace_media_usage`
+  and `DocumentMetadata` size counters), removing direct browser Supabase reads, full-table JS
+  scans, Yjs stale decodes, and partial client CSV exports. Detail:
+  `apps/admin-dashboard/CHANGELOG.md`, `apps/hocuspocus.server/CHANGELOG.md`, and
+  `packages/supabase/CHANGELOG.md`.
 - `rest-api` now runs one large snapshot decode (`>= 4 MiB`) at a time across export, duplicate,
   content read, version read, version diff, and MCP cold read, and raises its memory limit from
   `512M` to `768M`. A second large read waits up to `10 s` and returns `503` (`Retry-After: 10`)
@@ -155,6 +162,12 @@ This file is the product changelog. Every app, package and extension keeps its o
 
 ### Security
 
+- Hardened the admin API with live token verification (`bypassCache: true`), immediate expired-JWT
+  rejection, a dedicated production `ADMIN_ALLOWED_ORIGINS` origin gate, per-admin Redis rate
+  limiters (fail-closed on production mutations and confirmation resends), structured
+  `event: 'admin.audit'` Loki logging, and a non-retry Traefik `rest-api-admin` router. Self-hosters
+  must set `ADMIN_ALLOWED_ORIGINS` and apply the Supabase and Prisma migrations before deploying.
+  Detail: `apps/hocuspocus.server/CHANGELOG.md` and `packages/supabase/CHANGELOG.md`.
 - Every import is now refused when it holds more than 50,000 nodes, nests deeper than 100
   levels, or when its saved state would pass 12 MiB. A larger document could not open in a browser
   ([#722](https://github.com/docs-plus/docs.plus/issues/722)).

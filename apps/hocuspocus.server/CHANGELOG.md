@@ -12,6 +12,21 @@ This file is the operator and API changelog. The pad product lives in the [root 
 
 ### Added
 
+- Denormalized document size and version counters (`versionCount`, `headBytes`,
+  `totalVersionBytes`) on `DocumentMetadata`, maintained atomically by the Postgres trigger
+  `sync_document_metadata_stats` on `"Documents"` (Prisma migration
+  `20261201120000_admin_document_size_and_indexes`), so admin document list, detail, and stale
+  audits avoid counting `"Documents"` rows or decoding Yjs blobs.
+- Added domain-aligned admin routes in `src/api/routers/admin.router.ts` and OpenAPI:
+  `GET /api/admin/overview`, `GET /api/admin/delivery/summary`, `GET /api/admin/users`,
+  `GET /api/admin/users/:id`, `PUT /api/admin/users/:id/admin`,
+  `GET /api/admin/documents/:slug/detail`, `GET /api/admin/push/recent-activity`,
+  `GET /api/admin/stats/active-users`, `GET /api/admin/stats/signups-trend`,
+  `POST /api/admin/audit/notifications/delete-inactive`, and
+  `POST /api/admin/audit/ghost-accounts/:id/resend-confirmation`.
+- Added `ADMIN_ALLOWED_ORIGINS` env validation (`src/config/env.schema.ts`, default
+  `https://admin.docs.plus`), structured `event: 'admin.audit'` Loki logging on every mutating
+  admin route, and `createFailClosedAdminLimiter` (`src/api/middleware/adminAuth.ts`).
 - `large_decode_total{route, outcome}` counts large snapshot decodes (`>= 4 MiB`) in `rest-api`
   across `export`, `import`, `duplicate`, `content-read`, `version-read`, `version-diff`, and
   `mcp-cold-read` with outcomes `run`, `waited`, and `refused`
@@ -45,6 +60,15 @@ This file is the operator and API changelog. The pad product lives in the [root 
 
 ### Changed
 
+- Rebuilt admin services and controllers (`admin-helpers.ts`, `adminUsers.service.ts`,
+  `adminMcp.service.ts`, `adminStats.service.ts`, `adminDocuments.service.ts`,
+  `adminNotifications.service.ts`, `adminStaleDocuments.service.ts`, `adminGhostAccounts.service.ts`):
+  replaced `fetchAllRows` full-table scans and PostgREST `.in()` lists with SQL RPCs
+  (`list_admin_users`, `list_workspace_media_storage`, `get_active_users_summary`, single-pass
+  stats RPCs), cached MCP OAuth client lookups (5 min) and usage snapshots (60 s) via
+  `createSingleFlight`, reused shared BullMQ DLQ queue singletons instead of opening per-request
+  Redis connections, and cached `GET /api/admin/email/setup` live provider checks for 60 s
+  (`?probe=1` forces a live probe).
 - `rest-api` now gates every snapshot decode at or above `4 MiB` through `acquireLargeDecode`
   (one slot at a time, `10 s` FIFO wait, `503 SERVICE_UNAVAILABLE` with `Retry-After: 10` on
   timeout) across `export`, `duplicate`, `content-read`, `version-read`, `version-diff` (using
@@ -140,6 +164,11 @@ This file is the operator and API changelog. The pad product lives in the [root 
 
 ### Fixed
 
+- `updateDocumentFlags` (`src/api/services/documents.service.ts`) now clears `readOnly: false`
+  atomically when turning `isPrivate: true` without bumping `updatedAt`.
+- `bulkDeleteStale` (`src/api/services/adminStaleDocuments.service.ts`) enforces a 7-day floor on
+  `minAgeDays` and re-verifies live view stats in chunks via `get_document_view_stats_batch`
+  before purging ([#578](https://github.com/docs-plus/docs.plus/issues/578)).
 - Fixed MCP read media markers (`[image]`, `[file]`), fail-closed access error accuracy, and
   protocol metadata (`icons`, `websiteUrl`, `description`, tool annotations), and fixed
   `replace_text`, `append_to_document`, `rewrite_section`, and heading-guard bugs in
@@ -163,6 +192,14 @@ This file is the operator and API changelog. The pad product lives in the [root 
 
 ### Security
 
+- Hardened `/api/admin/*` (`src/api/middleware/adminAuth.ts`, `src/lib/jwtClaims.ts`,
+  `src/lib/auth.ts`, `docker-compose.prod.yml`): reject expired JWTs immediately with
+  `isJwtExpired`, verify tokens live (`bypassCache: true`) so revoked admins lose access at once,
+  enforce `ADMIN_ALLOWED_ORIGINS` in production, isolate admin routes onto per-admin Redis rate
+  limiters (`300 / 15 min` reads, `60 / 15 min` fail-closed mutations in production, `5 / 15 min`
+  fail-closed ghost confirmation resend), log structured `event: 'admin.audit'` lines for Loki,
+  and mount a dedicated Traefik `rest-api-admin` router without `retry@file` (plus
+  `ADMIN_TRAEFIK_MIDDLEWARES` for optional IP/VPN allowlists on the dashboard).
 - The oEmbed stage reads its answer through `readApiJson`, capped at 64 KiB. It read a body of any
   size before ([#786](https://github.com/docs-plus/docs.plus/issues/786)).
 - The import route refuses a result over `MAX_CONTENT_NODES` (`TOO_MANY_NODES`), deeper than
@@ -182,6 +219,16 @@ This file is the operator and API changelog. The pad product lives in the [root 
   loopback, link-local (`169.254.169.254`), and multicast peer SSRF
   ([#816](https://github.com/docs-plus/docs.plus/issues/816)).
 
+### Removed
+
+- Removed dead admin analytics endpoints (`/stats/retention`, `/stats/dau-trend`,
+  `/stats/activity-heatmap`, `/stats/top-active-documents`, `/stats/communication`,
+  `/stats/notification-reach`, `/stats/views/batch-trends`), replaced `POST /users/:id/toggle-admin`
+  with idempotent `PUT /users/:id/admin`, replaced `POST /audit/ghost-accounts/resend-confirmation`
+  with `POST /audit/ghost-accounts/:id/resend-confirmation`, and removed `/documents/stats`,
+  `/documents/:slug/views`, `/documents/:slug/preview`, `/users/document-counts`, and
+  `/audit/media-storage/summary` in favor of the domain endpoints.
+
 ### Internal
 
 - `docker/Dockerfile.bun` copies `apps/github-relay/package.json` so `bun install --frozen-lockfile` resolves the workspace member.
@@ -197,6 +244,10 @@ This file is the operator and API changelog. The pad product lives in the [root 
 
 ### Migration
 
+- Push Supabase migration `20261201120000_admin_dashboard_integrity_and_scale.sql` and run Prisma
+  migration `20261201120000_admin_document_size_and_indexes` before deploying `@docs.plus/hocuspocus`
+  and `@docs.plus/admin-dashboard`. Self-hosters must set `ADMIN_ALLOWED_ORIGINS=https://<ADMIN_HOST>`
+  in `.env.production` (defaults to `https://admin.docs.plus`).
 - Deploy `apps/hocuspocus.server` before `apps/webapp` so `GET /api/documents/:slug/markdown` is
   available before Next.js content negotiation forwards `Accept: text/markdown` requests
   ([#822](https://github.com/docs-plus/docs.plus/issues/822)).

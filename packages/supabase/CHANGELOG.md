@@ -10,6 +10,50 @@ This package is private and ships inside docs.plus, so each heading names the do
 
 ## [Unreleased]
 
+### Added
+
+- `20261201120000_admin_dashboard_integrity_and_scale.sql` adds SQL RPCs and rollups for the admin
+  dashboard, paired with `scripts/` and regenerated `seed.sql` / `apps/webapp/src/types/supabase.ts`:
+  - `internal.workspace_media_usage` table and `internal.sync_workspace_media_usage` trigger on
+    `storage.objects` replace full-bucket scans in `internal.enforce_media_workspace_quota` and
+    `internal.media_workspace_usage_rows()`, paired with `public.list_workspace_media_storage` for
+    SQL search, sort, and pagination.
+  - `public.list_admin_users` provides single-query search, role/delivery filters, sorting, and
+    pagination over `users`, `admin_users`, `push_subscriptions`, and `email_bounces`.
+  - `public.get_active_users_summary()` computes direct 7-day and 30-day active-user counts from
+    `messages`, `document_views`, and `users`.
+  - `public.get_admin_platform_stats`, `public.get_admin_notification_stats` (including `readRate`),
+    `public.get_push_subscription_summary`, and `public.get_ghost_accounts_summary` replace
+    multi-query client/JS table scans with single-pass aggregates.
+  - Added `pg_trgm` extension and admin search/filter indexes in `00-bootstrap.sql` and
+    `11-indexes.sql`.
+
+### Changed
+
+- `ack_push_notification_jobs` (`07-4-push-notifications-pgmq.sql`) now deletes processed push
+  queue messages with `pgmq.delete` instead of archiving them indefinitely, and
+  `get_push_queue_stats` reports live queue metrics accurately.
+- `get_notification_health` (`27-failed-notifications-audit.sql`) and `get_ghost_accounts`
+  (`28-ghost-accounts-audit.sql`) now compute aggregates in SQL without full-table JS scans.
+
+### Fixed
+
+- `refresh_document_views_daily`, `get_document_views_summary`, and `get_document_views_trend`
+  (`09-document-views.sql`) now anchor day boundaries explicitly to UTC
+  (`(now() at time zone 'utc')::date`), keeping daily rollups aligned with `document_view_stats`.
+
+### Removed
+
+- Dropped seven unused admin analytics RPCs (`get_retention_metrics`, `get_dau_trend`,
+  `get_activity_heatmap`, `get_top_active_documents`, `get_communication_stats`,
+  `get_notification_reach_stats`, and `get_document_views_batch_trends`).
+
+### Migration
+
+- Push `20261201120000_admin_dashboard_integrity_and_scale.sql` (`bunx supabase db push --linked`)
+  before deploying `@docs.plus/hocuspocus` and `@docs.plus/admin-dashboard`, then run
+  `packages/supabase/scripts/check-grants.sql` read-only against production.
+
 ## [2.3.7] — 2026-11-30
 
 ### Fixed
