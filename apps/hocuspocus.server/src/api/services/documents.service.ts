@@ -243,6 +243,10 @@ export const updateDocument = async (
       isPrivate !== undefined && (!existing || isPrivate !== existing.isPrivate)
     if (privateChanged && mayMutateAccess) {
       updateData.isPrivate = isPrivate
+      // CONTEXT.md invariant: turning Invite only (Private) on clears Read-only.
+      if (isPrivate === true) {
+        updateData.readOnly = false
+      }
     } else if (privateChanged) {
       documentsServiceLogger.warn(
         { documentId, requesterId },
