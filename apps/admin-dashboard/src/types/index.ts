@@ -1,161 +1,3 @@
-export interface User {
-  id: string
-  username: string | null
-  email: string | null
-  full_name: string | null
-  avatar_url: string | null
-  avatar_updated_at: string | null
-  status: string
-  created_at: string
-  online_at: string | null
-}
-
-export interface Document {
-  id: string
-  docId: string
-  title: string | null
-  headline: string | null
-  isPrivate: boolean
-  readOnly: boolean
-  createdAt: string
-  updatedAt: string
-  versionCount: number
-  ownerId: string | null
-  ownerName: string | null
-  ownerEmail: string | null
-  ownerAvatarUrl: string | null
-  ownerAvatarUpdatedAt: string | null
-  memberCount: number
-  // View analytics (optional - may not be present if view tracking not enabled)
-  views7d?: number
-  uniqueUsers7d?: number
-  viewsTotal?: number
-  viewsTrend?: number[]
-}
-
-export interface DocumentStats {
-  total: number
-  private: number
-  readOnly: number
-  totalVersions: number
-  avgVersionsPerDoc: number
-  recentlyCreated?: number
-  recentActivity?: number
-}
-
-export interface DeletionImpact {
-  document: {
-    id: number
-    slug: string
-    title: string | null
-    versionCount: number
-    createdAt: string
-  }
-  owner: {
-    username: string | null
-    email: string | null
-  } | null
-  workspace: {
-    id: string
-    channelCount: number
-  } | null
-}
-
-export interface Channel {
-  id: string
-  workspace_id: string | null
-  name: string | null
-  type: string
-  member_count: number
-  last_activity_at: string | null
-  created_at: string
-  document_slug: string | null
-  document_name: string | null
-}
-
-export interface NotificationStats {
-  total: number
-  unread: number
-  readRate: number
-  byType: Record<string, number>
-}
-
-export interface PushStats {
-  active: number
-  failed: number
-}
-
-export interface EmailStats {
-  pending: number
-  sent: number
-  failed: number
-}
-
-export interface UserNotificationSubs {
-  web: boolean
-  ios: boolean
-  android: boolean
-  email: boolean
-}
-
-export interface ServiceStatus {
-  name: string
-  status: 'healthy' | 'degraded' | 'down'
-  latency?: number
-  lastCheck: string
-}
-
-export interface TableSize {
-  table: string
-  rows: number
-}
-
-export interface WorkspaceMediaStorageStat {
-  workspace_id: string
-  slug: string | null
-  name: string | null
-  total_bytes: number
-  object_count: number
-  quota_bytes: number
-  usage_percent: number
-}
-
-export interface WorkspaceMediaStorageSummary {
-  total_bytes: number
-  total_objects: number
-  workspace_count: number
-  over_quota_count: number
-  quota_bytes: number
-}
-
-export type MediaStorageSortBy =
-  'name' | 'slug' | 'object_count' | 'total_bytes' | 'quota_bytes' | 'usage_percent'
-
-export interface MediaStorageListResponse {
-  summary: WorkspaceMediaStorageSummary
-  data: WorkspaceMediaStorageStat[]
-  pagination: PaginatedResponse<WorkspaceMediaStorageStat>['pagination']
-}
-
-export interface PushGatewayHealth {
-  status: 'healthy' | 'degraded' | 'down'
-  latency: number
-  vapidConfigured: boolean
-  queueConnected: boolean
-  pendingJobs?: number
-  failedJobs?: number
-  error?: string
-}
-
-export interface EmailGatewayHealth {
-  status: 'healthy' | 'degraded' | 'down'
-  latency: number
-  provider: string | null
-  queueConnected: boolean
-  pendingJobs?: number
-  error?: string
-}
-
 export type SortDirection = 'asc' | 'desc'
 
 export interface PaginatedResponse<T> {
@@ -168,24 +10,208 @@ export interface PaginatedResponse<T> {
   }
 }
 
-export interface DashboardDocumentStats {
-  documents: DocumentStats
-  refreshedAt: string
+export interface UserNotificationSubs {
+  web: boolean
+  ios: boolean
+  android: boolean
+  email: boolean
 }
 
-export interface SupabaseStats {
+export interface User {
+  id: string
+  username: string | null
+  email: string | null
+  full_name: string | null
+  avatar_url: string | null
+  avatar_updated_at: string | null
+  status: string
+  created_at: string
+  online_at: string | null
+  deleted_at: string | null
+  is_admin: boolean
+  document_count: number
+  notifications: UserNotificationSubs
+}
+
+export interface UserDetail {
+  id: string
+  username: string | null
+  email: string | null
+  fullName: string | null
+  avatarUrl: string | null
+  avatarUpdatedAt: string | null
+  status: string
+  createdAt: string | null
+  onlineAt: string | null
+  deletedAt: string | null
+  isAdmin: boolean
+  auth: {
+    provider: string
+    isAnonymous: boolean
+    emailConfirmedAt: string | null
+    lastSignInAt: string | null
+    bannedUntil: string | null
+  } | null
+  delivery: {
+    emailEnabled: boolean
+    emailFrequency: string | null
+    pushDevices: Array<{
+      id: string
+      device_name: string | null
+      platform: string
+      is_active: boolean
+      failed_count: number
+      last_error: string | null
+      last_used_at: string | null
+      created_at: string
+    }>
+    bounces: Array<{
+      id: string
+      bounce_type: string
+      provider: string | null
+      reason: string | null
+      created_at: string
+    }>
+  }
+  documents: {
+    liveCount: number
+    trashedCount: number
+    items: Array<{
+      id: number
+      slug: string
+      title: string | null
+      isPrivate: boolean
+      readOnly: boolean
+      versionCount: number
+      headBytes: number
+      updatedAt: string
+      deletedAt: string | null
+    }>
+  }
+  joinedWorkspacesCount: number
+}
+
+export interface Document {
+  id: number
+  docId: string
+  documentId: string
+  title: string | null
+  headline: string | null
+  isPrivate: boolean
+  readOnly: boolean
+  createdAt: string
+  updatedAt: string
+  deletedAt: string | null
+  versionCount: number
+  headBytes: number
+  totalVersionBytes: number
+  ownerId: string | null
+  ownerName: string | null
+  ownerEmail: string | null
+  ownerAvatarUrl: string | null
+  ownerAvatarUpdatedAt: string | null
+  memberCount: number
+  views7d: number
+  uniqueUsers7d: number
+}
+
+export interface DocumentDetail {
+  id: number
+  slug: string
+  documentId: string
+  title: string | null
+  description: string | null
+  isPrivate: boolean
+  readOnly: boolean
+  createdAt: string
+  updatedAt: string
+  deletedAt: string | null
+  lastOpenedAt: string | null
+  versionCount: number
+  headBytes: number
+  totalVersionBytes: number
+  isLargeHead: boolean
+  owner: {
+    id: string | null
+    username: string | null
+    email: string | null
+    fullName: string | null
+    avatarUrl: string | null
+    avatarUpdatedAt: string | null
+  } | null
+  saveTriggers: Record<string, number>
+  chat: {
+    hasWorkspace: boolean
+    channels: number
+    messages: number
+    members: number
+    mediaBytes: number
+    mediaObjects: number
+  }
+  views: {
+    total_views?: number
+    unique_users?: number
+    views_7d?: number
+    views_30d?: number
+    avg_duration_ms?: number
+    last_viewed_at?: string | null
+  } | null
+}
+
+export interface DocumentStats {
+  total: number
+  trashed: number
+  private: number
+  readOnly: number
+  totalVersions: number
+  recentlyCreated: number
+  avgVersionsPerDoc: number
+  totalHeadBytes: number
+  totalVersionBytes: number
+  largeHeadCount: number
+}
+
+export interface DeletionImpact {
+  document: {
+    id: number
+    slug: string
+    title: string | null
+    versionCount: number
+    headBytes: number
+    totalVersionBytes: number
+    createdAt: string
+  }
+  owner: {
+    username: string | null
+    email: string | null
+  } | null
+  workspace: {
+    id: string
+    channelCount: number
+    messageCount: number
+    memberCount: number
+    mediaBytes: number
+    mediaObjects: number
+  } | null
+}
+
+export interface PlatformStats {
   users: {
     total: number
+    deleted: number
     online: number
+    newToday: number
     newThisWeek: number
+    newThisMonth: number
   }
   channels: {
     total: number
-    byType: Record<string, number>
+    activeThisWeek: number
   }
   messages: {
     total: number
     today: number
+    thisWeek: number
   }
   notifications: {
     total: number
@@ -193,12 +219,23 @@ export interface SupabaseStats {
   }
 }
 
+export interface NotificationStats {
+  total: number
+  unread: number
+  readRate: number
+  byType: Record<string, number>
+}
+
 export interface ViewsSummary {
   total_views: number
   unique_visitors: number
+  unique_visitors_7d: number
+  unique_visitors_30d: number
+  unique_visitors_90d: number
   views_today: number
   views_7d: number
   views_30d: number
+  views_90d: number
   avg_duration_ms: number
   bounce_rate: number
   user_types: {
@@ -214,37 +251,39 @@ export interface ViewsSummary {
 }
 
 export interface TopViewedDocument {
-  /** Analytics key (lower(documentId)), never a URL segment. */
   document_slug: string
-  /** The human path; null when no document metadata row exists. */
-  slug?: string | null
-  title?: string
+  slug: string | null
+  title: string
   views: number
-  unique_users?: number // Frontend naming
-  unique_visitors?: number // SQL function naming
-  avg_duration_ms?: number
-  bounce_rate?: number
+  unique_visitors: number
+  avg_duration_ms: number
+  bounce_rate: number
 }
 
-// Matches get_document_views_trend's returned columns exactly.
 export interface ViewsTrendPoint {
   view_date: string
   views: number
   unique_visitors: number
 }
 
-export interface RetentionMetrics {
-  dau: number
-  wau: number
-  mau: number
-  dau_prev: number
-  wau_prev: number
-  mau_prev: number
+export interface SignupsTrendPoint {
+  day: string
+  signups: number
+}
+
+export interface DocumentCreationPoint {
+  day: string
+  documents: number
+}
+
+export interface ActiveUsersSummary {
+  active_chatters_7d: number
+  active_chatters_30d: number
+  active_readers_7d: number
+  active_readers_30d: number
+  seen_recently_7d: number
+  seen_recently_30d: number
   total_users: number
-  stickiness: number
-  dau_change_pct: number
-  wau_change_pct: number
-  mau_change_pct: number
 }
 
 export interface UserLifecycleSegments {
@@ -259,108 +298,79 @@ export interface UserLifecycleSegments {
   churned_pct: number
 }
 
-export interface DauTrendPoint {
-  activity_date: string
-  active_users: number
+export interface OverviewMcpSummary {
+  available: boolean
+  windowDays: number
+  totalCalls: number
+  failedCalls: number
+  errorRate: number | null
+  callers: number | '<5'
+  registeredAppsCount: number | null
 }
 
-// Matches get_signups_per_day's returned columns exactly.
-export interface SignupsTrendPoint {
-  day: string
-  signups: number
+export interface OverviewResponse {
+  windowDays: number
+  refreshedAt: string
+  documents: DocumentStats | null
+  platform: PlatformStats | null
+  viewsSummary: ViewsSummary | null
+  topDocuments: TopViewedDocument[] | null
+  viewsTrend: ViewsTrendPoint[]
+  signupsTrend: SignupsTrendPoint[]
+  documentCreationTrend: DocumentCreationPoint[]
+  activeUsers: ActiveUsersSummary | null
+  lifecycleSegments: UserLifecycleSegments | null
+  mcpSummary: OverviewMcpSummary | null
+  errors: string[]
 }
 
-// Matches get_message_type_distribution's returned columns exactly.
-export interface MessageTypeDistribution {
-  message_type: string
-  count: number
-  percentage: number
+export interface PushPipelineStats {
+  queueDepth: number
+  oldestMessageAge: number
+  messagesProcessed: number
+  totalSubscriptions: number
+  activeSubscriptions: number
+  inactiveSubscriptions: number
+  failedSubscriptions: number
+  lastPushSent: string | null
+  consumerStatus: 'idle' | 'healthy' | 'backlog' | 'critical' | string
 }
 
-export interface PushSubscriptionDetail {
+export interface PushSubscriptionSummary {
+  total: number
+  active: number
+  inactive: number
+  failed: number
+  used_7d: number
+  unique_active_users: number
+  by_platform: {
+    web: number
+    ios: number
+    android: number
+  }
+}
+
+export interface PushGatewayRawHealth {
+  vapid_configured: boolean
+  vapid_subject: string | null
+  queue_connected: boolean
+  pending_jobs: number
+  failed_jobs: number
+  sent_last_hour: number
+}
+
+export interface PushRecentActivity {
   id: string
-  user_id: string
+  user_id: string | null
   username: string | null
+  email: string | null
+  full_name: string | null
   device_name: string | null
   platform: string
   is_active: boolean
   failed_count: number
-  last_error: string | null
   last_used_at: string | null
   created_at: string
-}
-
-export interface PushPipelineStats {
-  triggerConfigured: boolean
-  consumerStatus?: 'idle' | 'healthy' | 'backlog' | 'critical'
-  queueDepth: number
-  oldestMessageAge?: number // seconds
-  messagesProcessed: number
-  messagesFailed: number
-  totalSubscriptions: number
-  activeSubscriptions: number
-  failedSubscriptions: number
-  lastPushSent: string | null
-  lastPushError: string | null
-}
-
-export interface PushSubscriptionAnalytics {
-  platforms: {
-    web: number
-    ios: number
-    android: number
-    desktop: number
-    total: number
-  }
-  health: {
-    fresh: number // < 7 days
-    ok: number // 7-30 days
-    stale: number // > 30 days
-    avgAgeDays: number
-  }
-  lifecycle: {
-    newThisWeek: number
-    churnedThisWeek: number // became inactive
-    total: number
-  }
-  errors: {
-    total: number
-    byType: Record<string, number>
-  }
-}
-
-export interface DocumentStructure {
-  headings: number
-  paragraphs: number
-}
-
-export interface StaleDocument {
-  slug: string
-  title: string | null
-  created_at: string
-  updated_at: string
-  is_private: boolean
-  version_count: number
-  age_days: number
-  days_inactive: number
-  stale_score: number
-  stale_reason: string
-  owner_id: string | null
-  owner_name: string | null
-  owner_email: string | null
-  owner_avatar_url: string | null
-  structure: DocumentStructure
-  views_7d: number
-  views_30d: number
-}
-
-export interface StaleDocumentsSummary {
-  total_stale: number
-  truly_abandoned: number // No views AND no edits for 90+ days
-  ghost_document: number // Never viewed, barely edited
-  declining: number // No recent views, no recent edits
-  low_engagement: number // Minimal activity
-  recoverable_bytes: number
 }
 
 export interface NotificationHealth {
@@ -369,19 +379,20 @@ export interface NotificationHealth {
     active_subscriptions: number
     failed_subscriptions: number
     disabled_subscriptions: number
-    expired_subscriptions: number
-    delivery_rate: number
+    auto_deactivated_expired: number
+    delivery_rate: number | null
   }
   email: {
     total_queued: number
     sent: number
     failed: number
     pending: number
+    processing: number
     skipped: number
     hard_bounces: number
     soft_bounces: number
     complaints: number
-    delivery_rate: number
+    delivery_rate: number | null
   }
 }
 
@@ -390,7 +401,7 @@ export interface PushFailureSummary {
   platform: string
   failure_count: number
   affected_users: number
-  last_failure_at: string
+  last_failure_at: string | null
   sample_errors: string[]
 }
 
@@ -399,7 +410,26 @@ export interface EmailFailureSummary {
   error_category: string
   failure_count: number
   affected_users: number
-  last_failure_at: string
+  last_failure_at: string | null
+}
+
+export interface SentLogCounts7d {
+  emailSent7d: number
+  pushJobs7d: number
+  pushDeliveries7d: number
+}
+
+export interface DeliverySummaryResponse {
+  refreshedAt: string
+  health: NotificationHealth | null
+  pushSummary: PushSubscriptionSummary | null
+  pushQueue: PushPipelineStats | null
+  notifications: NotificationStats | null
+  sentLog7d: SentLogCounts7d | null
+  pushFailures: PushFailureSummary[]
+  emailFailures: EmailFailureSummary[]
+  pushGateway: PushGatewayRawHealth | null
+  errors: string[]
 }
 
 export interface AuditFailedSubscription {
@@ -412,7 +442,7 @@ export interface AuditFailedSubscription {
   last_error: string | null
   failed_count: number
   is_active: boolean
-  last_failure_at: string
+  last_failure_at: string | null
   created_at: string
 }
 
@@ -427,20 +457,34 @@ export interface EmailBounce {
   bounced_at: string
 }
 
-export interface DLQJob {
+export interface EmailDlqJob {
   id: string
   name: string
   timestamp: number
-  type?: string
-  failureKind?: string
-  failureCode?: string
+  failedAt: string | null
+  type: string
+  failureKind: string | null
+  failureCode: string | null
   to: string[]
   failedReason: string | null
 }
 
+export interface PushDlqJob {
+  id: string
+  name: string
+  timestamp: number
+  failedAt: string | null
+  type: string
+  userId: string | null
+  notificationId: string | null
+  notificationType: string | null
+  failedReason: string | null
+}
+
 export interface DLQContents {
-  push: { jobs: DLQJob[]; count: number }
-  email: { jobs: DLQJob[]; count: number }
+  push: { jobs: PushDlqJob[]; count: number }
+  email: { jobs: EmailDlqJob[]; count: number }
+  error?: string
 }
 
 export interface DisableResult {
@@ -449,23 +493,98 @@ export interface DisableResult {
   subscription_ids: string[]
 }
 
+export interface DeleteInactiveResult {
+  success: boolean
+  deleted_count: number
+  subscription_ids: string[]
+}
+
+export interface StaleDocument {
+  id: number
+  slug: string
+  documentId: string
+  title: string | null
+  ownerId: string | null
+  owner_name: string | null
+  owner_email: string | null
+  owner_avatar_url: string | null
+  owner_avatar_updated_at: string | null
+  is_private: boolean
+  read_only: boolean
+  created_at: string
+  updated_at: string
+  version_count: number
+  head_bytes: number
+  total_version_bytes: number
+  views_7d: number
+  views_30d: number
+  last_viewed_at: string | null
+  age_days: number
+  days_inactive: number
+  stale_score: number
+  stale_reason: string
+}
+
+export interface StaleDocumentsSummary {
+  total_documents: number
+  total_stale: number
+  stale_percentage: number
+  ghost_docs: number
+  abandoned_90d: number
+  low_engagement: number
+  recoverable_bytes: number
+  min_age_days: number
+}
+
+export interface WorkspaceMediaStorageStat {
+  workspace_id: string
+  slug: string | null
+  name: string | null
+  document_slug?: string | null
+  document_title?: string | null
+  total_bytes: number
+  object_count: number
+  quota_bytes: number
+  usage_percent: number
+}
+
+export interface WorkspaceMediaStorageSummary {
+  total_bytes: number
+  total_objects: number
+  workspace_count: number
+  over_quota_count: number
+  quota_bytes: number
+}
+
+export type MediaStorageSortBy = 'name' | 'object_count' | 'total_bytes'
+
+export interface MediaStorageListResponse {
+  summary: WorkspaceMediaStorageSummary
+  data: WorkspaceMediaStorageStat[]
+  pagination: PaginatedResponse<WorkspaceMediaStorageStat>['pagination']
+}
+
 export type GhostType =
   | 'unconfirmed_magic_link'
   | 'abandoned_sso'
   | 'stale_unconfirmed'
   | 'never_signed_in'
   | 'stale_anonymous'
-  | 'orphaned_anonymous'
+  | 'anonymous_session'
+  | 'orphaned_auth'
 
 export interface GhostAccount {
   id: string
   email: string | null
+  username: string | null
+  full_name: string | null
   provider: string
   created_at: string
   email_confirmed_at: string | null
   last_sign_in_at: string | null
   is_anonymous: boolean
   age_days: number
+  has_public_profile: boolean
   ghost_type: GhostType
 }
 
@@ -478,16 +597,17 @@ export interface GhostAccountsResponse {
 }
 
 export interface GhostSummary {
-  total_ghosts: number
   total_auth_users: number
-  oldest_ghost_days: number
-  by_type: Record<GhostType, number>
-  public_users: {
-    total_public_users: number
-    never_active_count: number
-    soft_deleted_count: number
-    active_count: number
-  }
+  total_public_users: number
+  total_ghosts: number
+  unconfirmed_magic_link: number
+  stale_unconfirmed: number
+  never_signed_in: number
+  orphaned_auth: number
+  total_anonymous: number
+  stale_anonymous_90d: number
+  never_active_public: number
+  soft_deleted_public: number
 }
 
 export interface GhostDeletionImpact {
@@ -520,38 +640,25 @@ export interface GhostCleanupResult {
   remaining: number
 }
 
-export interface StaleDocumentPreview {
-  slug: string
-  title: string | null
-  content_preview: string
-  version_count: number
-  created_at: string
-  updated_at: string
-  owner: {
-    username: string | null
-    email: string | null
-  } | null
-  deletion_impact: {
-    workspace_id: string | null
-    channel_count: number
-    message_count: number
-  }
-}
-
-/** `GET /api/admin/mcp/usage`. Counts only: no user ids, emails or client ids. */
 export interface McpUsage {
-  /** False when the server has no Redis, so no counts exist. */
   available: boolean
-  /** `'<5'` stands for 1 to 4 people; the server never sends that count exactly. */
+  totalCalls: number
+  failedCalls: number
+  errorRate: number | null
   days: { day: string; calls: number; callers: number | '<5' }[]
   callers: number | '<5'
   tools: { tool: string; outcome: string; calls: number }[]
   apps: { name: string; calls: number }[]
-  /** Null when Supabase Auth could not list the OAuth clients. */
   registeredApps: { name: string; createdAt: string; redirectOrigins: string[] }[] | null
 }
 
-/** `GET /api/admin/email/setup`. Secrets arrive only as `set` or `missing`. */
+export type DigestGrouping = 'document' | 'aggregate'
+
+export interface DigestMailSettings {
+  grouping: DigestGrouping
+  maxKb: number
+}
+
 export interface EmailSetup {
   status: 'ready' | 'off' | 'invalid'
   problems: string[]

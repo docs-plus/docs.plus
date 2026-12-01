@@ -1,7 +1,7 @@
-import { useCallback, useMemo, useState } from 'react'
-import { twMerge } from 'tailwind-merge'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { userLabel } from '@/utils/format'
+import { twMerge } from '@/utils/twMerge'
 
 export type AvatarSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl'
 
@@ -13,8 +13,6 @@ const SIZE_CLASSES: Record<AvatarSize, string> = {
   xl: 'w-12 h-12 text-lg'
 }
 
-// Every pair clears 4.5:1 in both themes. Keep the length and order, so the hash keeps
-// each user on the same color.
 const AVATAR_COLORS = [
   'bg-primary text-primary-content',
   'bg-secondary text-secondary-content',
@@ -43,7 +41,7 @@ function buildStorageUrl(userId: string, avatarUpdatedAt: string | number): stri
 
   const timestamp =
     typeof avatarUpdatedAt === 'string' ? new Date(avatarUpdatedAt).getTime() : avatarUpdatedAt
-  return `${supabaseUrl}/storage/v1/object/user_avatars/public/${userId}.png?${timestamp}`
+  return `${supabaseUrl}/storage/v1/object/public/user_avatars/${encodeURIComponent(userId)}/avatar.png?${timestamp}`
 }
 
 export interface AvatarProps {
@@ -57,11 +55,6 @@ export interface AvatarProps {
   className?: string
 }
 
-/**
- * Resolves an avatar through a storage → src → initial-letter fallback chain. A custom
- * upload (userId + avatarUpdatedAt) builds the storage bucket URL. Otherwise it uses
- * `src` (the OAuth avatar_url), and falls back to a colored initial. Mirrors the webapp.
- */
 export function Avatar({
   userId,
   avatarUpdatedAt,
@@ -81,16 +74,18 @@ export function Avatar({
 
   const imageSources = useMemo(() => {
     const sources: string[] = []
-
     if (userId && avatarUpdatedAt) {
       const storageUrl = buildStorageUrl(userId, avatarUpdatedAt)
       if (storageUrl) sources.push(storageUrl)
     }
-
     if (src) sources.push(src)
-
     return sources
   }, [userId, avatarUpdatedAt, src])
+
+  const sourcesKey = imageSources.join('|')
+  useEffect(() => {
+    setFailedSources(0)
+  }, [sourcesKey])
 
   const currentSrc = imageSources[failedSources] || null
 

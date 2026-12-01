@@ -1,17 +1,17 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
+
+const defaultGetKey = <T>(item: T): string => (item as { id: string }).id
 
 /**
- * Bulk-selection state for data tables. The exposed selection is always pruned to the
- * current `items`. Pruning stops a filter change or refetch from leaving phantom ids
- * that a bulk action would act on. `getKey` extracts the key (defaults to id).
+ * Bulk-selection state for data tables. Selection is pruned to the current `items`
+ * so a filter change or refetch never leaves phantom ids in a bulk action.
  */
-export function useBulkSelection<T>(
-  items: T[],
-  getKey: (item: T) => string = (item) => (item as { id: string }).id
-) {
-  const [rawSelectedIds, setRawSelectedIds] = useState<Set<string>>(new Set())
+export function useBulkSelection<T>(items: T[], getKey: (item: T) => string = defaultGetKey) {
+  const [rawSelectedIds, setRawSelectedIds] = useState<Set<string>>(() => new Set())
+  const getKeyRef = useRef(getKey)
+  getKeyRef.current = getKey
 
-  const validIds = useMemo(() => new Set(items.map(getKey)), [items, getKey])
+  const validIds = useMemo(() => new Set(items.map((item) => getKeyRef.current(item))), [items])
 
   const selectedIds = useMemo(
     () => new Set([...rawSelectedIds].filter((id) => validIds.has(id))),
@@ -36,9 +36,9 @@ export function useBulkSelection<T>(
       if (visible.size === items.length && items.length > 0) {
         return new Set()
       }
-      return new Set(items.map(getKey))
+      return new Set(items.map((item) => getKeyRef.current(item)))
     })
-  }, [items, getKey, validIds])
+  }, [items, validIds])
 
   const clearSelection = useCallback(() => {
     setRawSelectedIds(new Set())
@@ -49,8 +49,8 @@ export function useBulkSelection<T>(
   }, [])
 
   const selectedItems = useMemo(
-    () => items.filter((i) => selectedIds.has(getKey(i))),
-    [items, selectedIds, getKey]
+    () => items.filter((i) => selectedIds.has(getKeyRef.current(i))),
+    [items, selectedIds]
   )
 
   const isSelected = useCallback((id: string) => selectedIds.has(id), [selectedIds])

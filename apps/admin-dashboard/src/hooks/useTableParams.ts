@@ -1,4 +1,4 @@
-import { useRouter } from 'next/router'
+import Router, { useRouter } from 'next/router'
 import { useCallback, useMemo } from 'react'
 
 import type { SortDirection } from '@/types'
@@ -15,13 +15,12 @@ interface UseTableParamsOptions {
   defaultSortDirection?: SortDirection
 }
 
-/** Table page/search/sort lives in the URL so bookmark, share, and back/forward work. */
+/** Table page, search, sort, and custom query flags synced to the URL via shallow replace. */
 export function useTableParams(options: UseTableParamsOptions = {}) {
   const router = useRouter()
   const { defaultSortKey = null, defaultSortDirection = 'desc' } = options
 
   const params: TableParams = useMemo(() => {
-    // Return defaults when router is not ready (SSG/SSR)
     if (!router.isReady) {
       return {
         page: 1,
@@ -32,71 +31,59 @@ export function useTableParams(options: UseTableParamsOptions = {}) {
     }
 
     const query = router.query
+    const parsedPage = Number.parseInt(String(query.page ?? ''), 10)
     return {
-      page: parseInt(query.page as string) || 1,
-      search: (query.search as string) || '',
-      sortKey: (query.sortKey as string) || defaultSortKey,
-      sortDirection: ((query.sortDir as string) || defaultSortDirection) as SortDirection
+      page: Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1,
+      search: typeof query.search === 'string' ? query.search : '',
+      sortKey: typeof query.sortKey === 'string' ? query.sortKey : defaultSortKey,
+      sortDirection:
+        query.sortDir === 'asc' || query.sortDir === 'desc' ? query.sortDir : defaultSortDirection
     }
   }, [router.isReady, router.query, defaultSortKey, defaultSortDirection])
 
+  const patchQuery = useCallback(
+    (patch: Record<string, string | null | undefined>, mode: 'replace' | 'push' = 'replace') => {
+      const nextQuery = { ...Router.query }
+      for (const [key, value] of Object.entries(patch)) {
+        if (value === null || value === undefined || value === '') {
+          delete nextQuery[key]
+        } else {
+          nextQuery[key] = value
+        }
+      }
+      const nav = mode === 'push' ? Router.push : Router.replace
+      void nav({ pathname: Router.pathname, query: nextQuery }, undefined, { shallow: true })
+    },
+    []
+  )
+
   const updateParams = useCallback(
     (updates: Partial<TableParams>) => {
-      const newQuery = { ...router.query }
+      const patch: Record<string, string | null> = {}
 
       if (updates.page !== undefined) {
-        if (updates.page === 1) {
-          delete newQuery.page // Don't show page=1 in URL
-        } else {
-          newQuery.page = String(updates.page)
-        }
+        patch.page = updates.page <= 1 ? null : String(updates.page)
       }
-
       if (updates.search !== undefined) {
-        if (updates.search === '') {
-          delete newQuery.search
-        } else {
-          newQuery.search = updates.search
-        }
+        patch.search = updates.search === '' ? null : updates.search
       }
-
       if (updates.sortKey !== undefined) {
-        if (updates.sortKey === defaultSortKey) {
-          delete newQuery.sortKey
-        } else if (updates.sortKey) {
-          newQuery.sortKey = updates.sortKey
-        } else {
-          delete newQuery.sortKey
-        }
+        patch.sortKey =
+          !updates.sortKey || updates.sortKey === defaultSortKey ? null : updates.sortKey
       }
-
       if (updates.sortDirection !== undefined) {
-        if (updates.sortDirection === defaultSortDirection) {
-          delete newQuery.sortDir
-        } else {
-          newQuery.sortDir = updates.sortDirection
-        }
+        patch.sortDir =
+          updates.sortDirection === defaultSortDirection ? null : updates.sortDirection
       }
 
-      // Use shallow routing to avoid data refetch from getServerSideProps
-      router.push({ pathname: router.pathname, query: newQuery }, undefined, {
-        shallow: true
-      })
+      patchQuery(patch, 'replace')
     },
-    [router, defaultSortKey, defaultSortDirection]
+    [defaultSortKey, defaultSortDirection, patchQuery]
   )
 
-  const setPage = useCallback(
-    (page: number) => {
-      updateParams({ page })
-    },
-    [updateParams]
-  )
-
+  const setPage = useCallback((page: number) => updateParams({ page }), [updateParams])
   const setSearch = useCallback(
-    (search: string) => {
-      updateParams({ search, page: 1 })
-    },
+    (search: string) => updateParams({ search, page: 1 }),
     [updateParams]
   )
 
@@ -123,8 +110,20 @@ export function useTableParams(options: UseTableParamsOptions = {}) {
     })
   }, [updateParams, defaultSortKey, defaultSortDirection])
 
+  const getParam = useCallback(
+    (key: string): string | null => {
+      if (!router.isReady) return null
+      const val = router.query[key]
+      return typeof val === 'string' && val.length > 0 ? val : null
+    },
+    [router.isReady, router.query]
+  )
+
   return {
     ...params,
+    isReady: router.isReady,
+    getParam,
+    patchQuery,
     setPage,
     setSearch,
     handleSort,

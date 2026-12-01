@@ -1,16 +1,16 @@
-import { clsx } from 'clsx'
-import { ReactNode } from 'react'
+import type { ReactNode } from 'react'
+
+import { twMerge } from '@/utils/twMerge'
 
 interface SectionCardProps {
   children: ReactNode
   className?: string
 }
 
-/** The L0 in-page card frame; `StatCard` keeps its own frame for the metric layout. */
 export function SectionCard({ children, className }: SectionCardProps) {
   return (
-    <div className={clsx('bg-base-100 rounded-box border-base-300 border', className)}>
+    <section className={twMerge('bg-base-100 border-base-300 rounded-box border', className)}>
       {children}
-    </div>
+    </section>
   )
 }

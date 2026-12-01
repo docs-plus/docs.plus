@@ -1,15 +1,21 @@
 import type { CSSProperties } from 'react'
-import { twMerge } from 'tailwind-merge'
 
-/** The block loader. The auth chunk loader and AuthGuard share it, so their handoff moves no pixel. */
-export function Loading({ className, style }: { className?: string; style?: CSSProperties }) {
+import { twMerge } from '@/utils/twMerge'
+
+interface LoadingProps {
+  className?: string
+  style?: CSSProperties
+  label?: string
+}
+
+export function Loading({ className, style, label = 'Loading' }: LoadingProps) {
   return (
     <div
       role="status"
-      className={twMerge('flex items-center justify-center', className)}
-      style={style}>
-      <span className="loading loading-spinner loading-lg" aria-hidden />
-      <span className="sr-only">Loading</span>
+      aria-label={label}
+      style={style}
+      className={twMerge('flex items-center justify-center p-8', className)}>
+      <span className="loading loading-spinner loading-md text-primary" />
     </div>
   )
 }

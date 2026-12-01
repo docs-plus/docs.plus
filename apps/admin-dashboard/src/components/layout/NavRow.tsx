@@ -2,9 +2,10 @@ import { clsx } from 'clsx'
 import Link from 'next/link'
 import { useRouter } from 'next/router'
 import type { IconType } from 'react-icons'
-import { LuLayoutDashboard, LuLogOut } from 'react-icons/lu'
+import { LuExternalLink, LuLayoutDashboard, LuLogOut } from 'react-icons/lu'
 
-import { auditItems, type NavItem, navItems } from '@/constants/navigation'
+import { EXTERNAL_OPS_LINKS } from '@/constants/config'
+import { type NavItem, navItems } from '@/constants/navigation'
 import { supabase } from '@/lib/supabase'
 
 import { ThemeToggle } from './ThemeToggle'
@@ -17,15 +18,21 @@ interface NavRowProps {
   onClick?: () => void
 }
 
-/** The one row of the Sidebar and the MobileMenu: a nav link, or a button such as Sign out. */
+function isRouteActive(pathname: string, href: string): boolean {
+  if (href === '/') return pathname === '/'
+  return pathname === href || pathname.startsWith(`${href}/`)
+}
+
 export function NavRow({ icon: Icon, label, href, active = false, onClick }: NavRowProps) {
   const className = clsx(
-    'rounded-field flex w-full items-center gap-3 px-3 py-2 text-left transition-colors',
-    active ? 'bg-primary text-primary-content' : 'text-base-content hover:bg-base-300'
+    'rounded-field flex min-h-10 w-full items-center gap-2.5 px-3 py-2 text-left text-sm font-medium transition-colors',
+    active
+      ? 'bg-primary text-primary-content'
+      : 'text-base-content/85 hover:bg-base-300/70 hover:text-base-content'
   )
   const content = (
     <>
-      <Icon className="h-5 w-5" aria-hidden />
+      <Icon className="h-4 w-4 shrink-0" aria-hidden />
       <span>{label}</span>
     </>
   )
@@ -49,25 +56,21 @@ export function NavRow({ icon: Icon, label, href, active = false, onClick }: Nav
   )
 }
 
-/** The page links of the Sidebar and the MobileMenu, so a phone reaches every page a desktop does. */
 export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   const { pathname } = useRouter()
-  const row = (item: NavItem) => (
-    <NavRow
-      key={item.href}
-      href={item.href}
-      icon={item.icon}
-      label={item.label}
-      active={pathname === item.href}
-      onClick={onNavigate}
-    />
-  )
 
   return (
-    <nav className="flex-1 space-y-1 overflow-y-auto p-4">
-      {navItems.map(row)}
-      <div className="text-base-content/70 text-meta !mt-4 mb-1 px-3 font-semibold">Audit</div>
-      {auditItems.map(row)}
+    <nav aria-label="Admin sections" className="flex-1 space-y-1 overflow-y-auto p-3">
+      {navItems.map((item: NavItem) => (
+        <NavRow
+          key={item.href}
+          href={item.href}
+          icon={item.icon}
+          label={item.label}
+          active={isRouteActive(pathname, item.href)}
+          onClick={onNavigate}
+        />
+      ))}
     </nav>
   )
 }
@@ -75,27 +78,48 @@ export function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
 export function NavBrand({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <Link href="/" className="flex items-center gap-2" onClick={onNavigate}>
-      <LuLayoutDashboard className="text-base-content/70 h-6 w-6" aria-hidden />
-      <span className="text-lg font-bold">docs.plus</span>
-      <span className="badge badge-sm badge-primary">Admin</span>
+      <LuLayoutDashboard className="text-base-content/75 h-5 w-5" aria-hidden />
+      <span className="text-base font-bold tracking-tight">docs.plus</span>
+      <span className="badge badge-xs badge-primary font-medium">Admin</span>
     </Link>
   )
 }
 
-export function NavFooter() {
+export function NavFooter({ hideThemeToggle = false }: { hideThemeToggle?: boolean }) {
   const router = useRouter()
 
   const handleSignOut = async () => {
     await supabase.auth.signOut()
-    router.push('/login')
+    void router.push('/login')
   }
 
   return (
-    <div className="border-base-300 space-y-2 border-t p-4">
-      <div className="flex items-center justify-between px-3 py-2">
-        <span className="text-base-content/70 text-sm">Theme</span>
-        <ThemeToggle />
-      </div>
+    <div className="border-base-300 space-y-2 border-t p-3">
+      {EXTERNAL_OPS_LINKS.length > 0 && (
+        <div className="space-y-0.5 pb-1">
+          <div className="text-base-content/55 text-meta px-3 pb-1 text-xs font-medium">
+            Telemetry
+          </div>
+          {EXTERNAL_OPS_LINKS.map((link) => (
+            <a
+              key={link.label}
+              href={link.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-field text-base-content/75 hover:bg-base-300/70 hover:text-base-content flex items-center justify-between px-3 py-1.5 text-xs font-medium transition-colors">
+              <span>{link.label}</span>
+              <LuExternalLink className="h-3.5 w-3.5 opacity-60" aria-hidden />
+            </a>
+          ))}
+        </div>
+      )}
+
+      {!hideThemeToggle && (
+        <div className="flex items-center justify-between px-3 py-1">
+          <span className="text-base-content/70 text-meta">Theme</span>
+          <ThemeToggle />
+        </div>
+      )}
 
       <NavRow icon={LuLogOut} label="Sign out" onClick={handleSignOut} />
     </div>

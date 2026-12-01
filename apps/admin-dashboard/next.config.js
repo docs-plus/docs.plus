@@ -6,8 +6,9 @@ const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
 
-  // Pages stay SSR via per-page getServerSideProps (+ _error getInitialProps),
-  // which is what avoids the "NextRouter was not mounted" prerender error.
+  experimental: {
+    optimizePackageImports: ['react-icons', 'recharts', 'date-fns']
+  },
 
   // Sass deprecation warnings
   sassOptions: {
@@ -33,18 +34,9 @@ const nextConfig = {
   async headers() {
     const isDev = process.env.NODE_ENV === 'development'
 
-    // Content Security Policy
-    // - 'self' for same-origin resources
-    // - 'unsafe-inline' for Next.js inline scripts/styles
-    // - 'unsafe-eval' only in development (for React Fast Refresh)
-    // - Supabase domains for API and WebSocket connections
-    // - Google domains for OAuth
-    // - localhost/127.0.0.1 for local Supabase in development
     const localDevHosts = isDev
       ? ' http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*'
       : ''
-    // A self-hosted install serves the API, Supabase and GlitchTip from its own hosts,
-    // which the fixed docs.plus and supabase.co entries would block.
     const originOf = (url) => {
       try {
         return new URL(url).origin
@@ -81,13 +73,9 @@ const nextConfig = {
       {
         source: '/:path*',
         headers: [
-          // Prevent clickjacking
           { key: 'X-Frame-Options', value: 'DENY' },
-          // Prevent MIME type sniffing
           { key: 'X-Content-Type-Options', value: 'nosniff' },
-          // Control referrer information
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
-          // Force HTTPS (only in production - 1 year max-age)
           ...(isDev
             ? []
             : [
@@ -96,14 +84,11 @@ const nextConfig = {
                   value: 'max-age=31536000; includeSubDomains; preload'
                 }
               ]),
-          // Content Security Policy
           { key: 'Content-Security-Policy', value: cspDirectives.join('; ') },
-          // Restrict browser features
           {
             key: 'Permissions-Policy',
             value: 'camera=(), microphone=(), geolocation=(), interest-cohort=()'
           },
-          // Prevent XSS attacks (legacy browsers)
           { key: 'X-XSS-Protection', value: '1; mode=block' }
         ]
       }

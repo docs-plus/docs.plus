@@ -36,7 +36,7 @@ const toastOptions: DefaultToastOptions = {
   }
 }
 
-// Auth needs the client-side router, so the guard never renders on the server.
+// Auth and shell need the client-side router, so the guard never renders on the server.
 const AuthGuard = dynamic(() => import('@/components/auth/AuthGuard'), {
   ssr: false,
   loading: () => <Loading className="bg-base-200 min-h-screen" />

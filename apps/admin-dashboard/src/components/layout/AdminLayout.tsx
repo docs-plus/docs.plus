@@ -1,7 +1,5 @@
-import { ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { LuMenu } from 'react-icons/lu'
-
-import { useUIStore } from '@/stores/uiStore'
 
 import { MobileMenu } from './MobileMenu'
 import { Sidebar } from './Sidebar'
@@ -12,15 +10,10 @@ interface AdminLayoutProps {
 }
 
 export function AdminLayout({ children }: AdminLayoutProps) {
-  const theme = useUIStore((state) => state.theme)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
 
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme)
-  }, [theme])
-
   return (
-    <div className="bg-base-100 flex min-h-screen">
+    <div className="flex min-h-screen bg-[var(--pad-well)]">
       <div className="hidden lg:block">
         <Sidebar />
       </div>
@@ -28,18 +21,19 @@ export function AdminLayout({ children }: AdminLayoutProps) {
       <MobileMenu isOpen={mobileMenuOpen} onClose={() => setMobileMenuOpen(false)} />
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="border-base-300 bg-base-100 flex items-center justify-between border-b p-4 lg:hidden">
+        <div className="border-base-300 bg-base-100 flex items-center justify-between border-b px-3 py-2 lg:hidden">
           <button
+            type="button"
             onClick={() => setMobileMenuOpen(true)}
-            className="btn btn-ghost btn-sm btn-square"
-            aria-label="Open menu">
-            <LuMenu className="h-5 w-5" />
+            className="btn btn-ghost btn-square min-h-11 min-w-11"
+            aria-label="Open navigation menu">
+            <LuMenu className="h-5 w-5" aria-hidden />
           </button>
-          <span className="font-bold">docs.plus Admin</span>
+          <span className="text-sm font-bold">docs.plus Admin</span>
           <ThemeToggle />
         </div>
 
-        <main className="flex-1 overflow-auto">{children}</main>
+        <main className="flex-1 overflow-x-clip">{children}</main>
       </div>
     </div>
   )

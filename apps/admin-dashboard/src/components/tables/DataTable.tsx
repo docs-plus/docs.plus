@@ -1,4 +1,4 @@
-import { ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import {
   LuArrowDown,
   LuArrowUp,
@@ -8,24 +8,28 @@ import {
 } from 'react-icons/lu'
 
 import type { SortDirection } from '@/types'
+import { twMerge } from '@/utils/twMerge'
 
-interface Column<T> {
+export interface Column<T> {
   key: keyof T | string
   header: ReactNode
   render?: (item: T) => ReactNode
   className?: string
+  headerClassName?: string
   sortable?: boolean
+  align?: 'left' | 'right'
 }
 
 interface DataTableProps<T> {
   columns: Column<T>[]
   data: T[]
   loading?: boolean
+  fetching?: boolean
   pagination?: {
     page: number
     totalPages: number
     total: number
-    pageSize?: number // Items per page (default: 20)
+    pageSize?: number
     onPageChange: (page: number) => void
   }
   sorting?: {
@@ -33,9 +37,8 @@ interface DataTableProps<T> {
     sortDirection: SortDirection
     onSort: (key: string) => void
   }
-  // Required stable row identity — index keys let realtime reorders attach
-  // row state (e.g. Avatar fallbacks) to the wrong record.
   rowKey: (item: T) => string
+  onRowClick?: (item: T) => void
   emptyMessage?: string
 }
 
@@ -43,15 +46,17 @@ export function DataTable<T extends object>({
   columns,
   data,
   loading,
+  fetching = false,
   pagination,
   sorting,
   rowKey,
-  emptyMessage = 'No data available'
+  onRowClick,
+  emptyMessage = 'No records found.'
 }: DataTableProps<T>) {
   const renderSortIcon = (colKey: string) => {
     if (!sorting) return null
     if (sorting.sortKey !== colKey) {
-      return <LuArrowUpDown className="text-base-content/50 h-3.5 w-3.5" aria-hidden />
+      return <LuArrowUpDown className="text-base-content/45 h-3.5 w-3.5" aria-hidden />
     }
     return sorting.sortDirection === 'asc' ? (
       <LuArrowUp className="text-primary h-3.5 w-3.5" aria-hidden />
@@ -66,7 +71,7 @@ export function DataTable<T extends object>({
   }
 
   if (!loading && data.length === 0) {
-    return <div className="text-base-content/60 py-12 text-center">{emptyMessage}</div>
+    return <div className="text-base-content/60 py-10 text-center text-sm">{emptyMessage}</div>
   }
 
   const pageSize = pagination?.pageSize || 20
@@ -74,26 +79,35 @@ export function DataTable<T extends object>({
   const end = pagination ? Math.min(pagination.page * pageSize, pagination.total) : 0
 
   return (
-    <div>
+    <div className={fetching && !loading ? 'opacity-70 transition-opacity' : undefined}>
       <div className="overflow-x-auto">
-        <table className="table">
+        <table className="table-sm table">
           <thead>
-            <tr>
+            <tr className="border-base-300 text-base-content/65">
               {columns.map((col) => {
                 const key = String(col.key)
+                const alignClass = col.align === 'right' ? 'text-right' : 'text-left'
                 if (loading || !col.sortable || !sorting) {
                   return (
-                    <th key={key} className={col.className}>
+                    <th
+                      key={key}
+                      className={twMerge(alignClass, col.headerClassName, col.className)}>
                       {col.header}
                     </th>
                   )
                 }
                 return (
-                  <th key={key} className={col.className} aria-sort={ariaSort(key)}>
+                  <th
+                    key={key}
+                    className={twMerge(alignClass, col.headerClassName, col.className)}
+                    aria-sort={ariaSort(key)}>
                     <button
                       type="button"
                       onClick={() => sorting.onSort(key)}
-                      className="rounded-field hover:bg-base-200 focus-visible:ring-primary -mx-1.5 -my-1 flex cursor-pointer items-center gap-1.5 px-1.5 py-1 transition-colors outline-none select-none focus-visible:ring-2">
+                      className={twMerge(
+                        'rounded-field hover:bg-base-200 focus-visible:ring-primary -mx-1.5 -my-1 inline-flex cursor-pointer items-center gap-1 px-1.5 py-1 transition-colors outline-none select-none focus-visible:ring-2',
+                        col.align === 'right' && 'flex-row-reverse'
+                      )}>
                       <span>{col.header}</span>
                       {renderSortIcon(key)}
                     </button>
@@ -104,8 +118,8 @@ export function DataTable<T extends object>({
           </thead>
           <tbody>
             {loading
-              ? [...Array(5)].map((_, i) => (
-                  <tr key={i}>
+              ? [...Array(6)].map((_, i) => (
+                  <tr key={i} className="border-base-300/60">
                     {columns.map((col) => (
                       <td key={String(col.key)}>
                         <div className="skeleton h-4 w-full" />
@@ -114,9 +128,20 @@ export function DataTable<T extends object>({
                   </tr>
                 ))
               : data.map((item) => (
-                  <tr key={rowKey(item)} className="row-hover">
+                  <tr
+                    key={rowKey(item)}
+                    onClick={onRowClick ? () => onRowClick(item) : undefined}
+                    className={twMerge(
+                      'border-base-300/60 hover:bg-base-200/70 transition-colors',
+                      onRowClick && 'cursor-pointer'
+                    )}>
                     {columns.map((col) => (
-                      <td key={String(col.key)} className={col.className}>
+                      <td
+                        key={String(col.key)}
+                        className={twMerge(
+                          col.align === 'right' && 'text-right tabular-nums',
+                          col.className
+                        )}>
                         {col.render ? col.render(item) : String(item[col.key as keyof T] ?? '-')}
                       </td>
                     ))}
@@ -127,25 +152,26 @@ export function DataTable<T extends object>({
       </div>
 
       {!loading && pagination && pagination.totalPages > 1 && (
-        <div className="mt-4 flex items-center justify-between px-2">
-          <p className="text-base-content/60 text-sm">
-            {`Showing ${start} to ${end} of ${pagination.total}`}
+        <div className="border-base-300 mt-3 flex items-center justify-between border-t px-2 pt-3">
+          <p className="text-base-content/60 text-meta tabular-nums">
+            Showing {start.toLocaleString()}–{end.toLocaleString()} of{' '}
+            {pagination.total.toLocaleString()}
           </p>
           <div className="flex items-center gap-2">
             <button
               type="button"
-              className="btn btn-sm btn-square"
+              className="btn btn-sm btn-ghost border-base-300 btn-square border"
               aria-label="Previous page"
               disabled={pagination.page <= 1}
               onClick={() => pagination.onPageChange(pagination.page - 1)}>
               <LuChevronLeft className="h-4 w-4" aria-hidden />
             </button>
-            <span className="text-sm tabular-nums">
+            <span className="text-meta tabular-nums">
               {pagination.page} / {pagination.totalPages}
             </span>
             <button
               type="button"
-              className="btn btn-sm btn-square"
+              className="btn btn-sm btn-ghost border-base-300 btn-square border"
               aria-label="Next page"
               disabled={pagination.page >= pagination.totalPages}
               onClick={() => pagination.onPageChange(pagination.page + 1)}>
