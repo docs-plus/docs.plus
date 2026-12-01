@@ -4,7 +4,7 @@ import { WebhookRouter } from './projection/router.ts'
 import type { ChannelQueue } from './queue/channelQueue.ts'
 import { verifyGitHubSignature } from './security.ts'
 import type { SqliteStore } from './store/sqliteStore.ts'
-import type { RelayConfig } from './types.ts'
+import type { ChannelHealthSnapshot, RelayConfig } from './types.ts'
 
 export const MAX_BODY_BYTES = 5 * 1024 * 1024
 
@@ -20,8 +20,9 @@ export function createRelayHandler(deps: {
   store: SqliteStore
   queue: ChannelQueue
   startedAtMs?: number
+  getChannelHealth?: () => ChannelHealthSnapshot | null
 }): (req: Request) => Promise<Response> {
-  const { config, store, queue } = deps
+  const { config, store, queue, getChannelHealth } = deps
   const startedAtMs = deps.startedAtMs ?? Date.now()
   const router = new WebhookRouter(config, store, queue)
 
@@ -29,10 +30,12 @@ export function createRelayHandler(deps: {
     const url = new URL(req.url)
 
     if (req.method === 'GET' && url.pathname === '/health') {
+      const channels = getChannelHealth ? getChannelHealth() : null
       return Response.json({
         ok: true,
         pendingJobs: store.countPendingJobs(),
-        uptimeSec: Math.floor((Date.now() - startedAtMs) / 1000)
+        uptimeSec: Math.floor((Date.now() - startedAtMs) / 1000),
+        ...(channels ? { channels } : {})
       })
     }
 
@@ -72,7 +75,7 @@ export function createRelayHandler(deps: {
         if (deliveryId && !store.recordDeliveryIfNew(deliveryId, eventName)) {
           return true
         }
-        router.route(eventName, payload)
+        router.route(eventName, payload, undefined, deliveryId || undefined)
         return false
       })
       if (duplicate) {

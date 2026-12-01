@@ -1,4 +1,3 @@
-import type { GitHubApiClient } from '../github/client.ts'
 import { hasCriticalLabel } from '../projection/helpers.ts'
 import { buildIssueCard, buildTriageBatchCard, isSpecialIssue } from '../projection/issue.ts'
 import { buildPushCard } from '../projection/push.ts'
@@ -7,6 +6,7 @@ import { cleanText } from '../security.ts'
 import type { SqliteStore } from '../store/sqliteStore.ts'
 import type {
   ChannelKey,
+  GitHubApiClient,
   GitHubIssue,
   IssueBatchItem,
   IssueEntityState,

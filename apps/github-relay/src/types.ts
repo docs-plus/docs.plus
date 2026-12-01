@@ -168,10 +168,18 @@ export interface EntityRecord {
   updatedAt: number
 }
 
+export interface ReleaseCompareTarget {
+  repo: string
+  tagName: string
+  prerelease: boolean
+  publishedAt: string
+}
+
 export type QueueJobPayload =
   | {
       op: 'post'
       card: CardModel
+      deliveryId?: string
     }
   | {
       op: 'upsert_entity'
@@ -179,11 +187,14 @@ export type QueueJobPayload =
       entityType: EntityType
       card: CardModel
       forceNew?: boolean
+      deliveryId?: string
+      releaseCompare?: ReleaseCompareTarget
     }
   | {
       op: 'reply_to_entity'
       entityKey: string
       card: CardModel
+      deliveryId?: string
     }
 
 export interface QueueJobRecord {
@@ -523,6 +534,68 @@ export interface RelayConfig {
   monthlyReportHourUtc: number
   appUrl: string
   selfHostDocsUrl: string
+}
+
+export interface GitHubReleaseSummary {
+  tag_name: string
+  draft?: boolean
+  prerelease?: boolean
+  published_at?: string | null
+  created_at?: string | null
+}
+
+export interface GitHubApiClient {
+  compareCommits(
+    repo: string,
+    before: string,
+    after: string
+  ): Promise<Array<{ id: string; message: string; author: string }> | null>
+  fetchPreviousReleaseTag(
+    repo: string,
+    currentTag: string,
+    prerelease: boolean,
+    currentPublishedAt?: string
+  ): Promise<string | null>
+  fetchDigestSnapshot(repo: string): Promise<DigestSnapshot>
+  fetchPeriodReport(
+    repo: string,
+    kind: 'biweekly' | 'monthly',
+    sinceMs: number,
+    untilMs: number,
+    periodLabel: string
+  ): Promise<PeriodReportSnapshot>
+}
+
+export interface DiscordPermissionOverwrite {
+  id: string
+  type: number
+  allow: string
+  deny: string
+}
+
+export interface DiscordRolePermissions {
+  id: string
+  permissions: string
+}
+
+export type ChannelPermissionStatus = 'ok' | 'denied' | 'error'
+
+export interface ChannelPermissionCheckResult {
+  channelKey: ChannelKey
+  channelId: string
+  channelName: string | null
+  status: ChannelPermissionStatus
+  ok: boolean
+  missing: string[]
+  error?: string
+}
+
+export interface ChannelHealthSnapshot {
+  checkedAt: string | null
+  ok: boolean
+  hasDenied: boolean
+  hasTransientError: boolean
+  results: ChannelPermissionCheckResult[]
 }
 
 export interface DiscordTransport {

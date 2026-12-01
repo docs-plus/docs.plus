@@ -22,6 +22,7 @@ import type {
   PrEntityState,
   PushBatchItem,
   RelayConfig,
+  ReleaseCompareTarget,
   StarBatchItem
 } from '../types.ts'
 import { projectDiscussionCommentEvent, projectDiscussionEvent } from './discussion.ts'
@@ -39,6 +40,7 @@ export class WebhookRouter {
   private readonly config: RelayConfig
   private readonly store: SqliteStore
   private readonly queue: ChannelQueue
+  private activeDeliveryId: string | undefined
 
   constructor(config: RelayConfig, store: SqliteStore, queue: ChannelQueue) {
     this.config = config
@@ -46,40 +48,45 @@ export class WebhookRouter {
     this.queue = queue
   }
 
-  route(eventName: string, payload: unknown, nowMs = Date.now()): void {
-    switch (eventName) {
-      case 'push':
-        this.handlePush(payload as GitHubPushEvent, nowMs)
-        break
-      case 'pull_request':
-        this.handlePullRequest(payload as GitHubPullRequestEvent, nowMs)
-        break
-      case 'pull_request_review':
-        this.handlePullRequestReview(payload as GitHubPullRequestReviewEvent, nowMs)
-        break
-      case 'issues':
-        this.handleIssues(payload as GitHubIssuesEvent, nowMs)
-        break
-      case 'issue_comment':
-        this.handleIssueComment(payload as GitHubIssueCommentEvent, nowMs)
-        break
-      case 'discussion':
-        this.handleDiscussion(payload as GitHubDiscussionEvent, nowMs)
-        break
-      case 'discussion_comment':
-        this.handleDiscussionComment(payload as GitHubDiscussionCommentEvent, nowMs)
-        break
-      case 'release':
-        this.handleRelease(payload as GitHubReleaseEvent, nowMs)
-        break
-      case 'star':
-        this.handleStar(payload as GitHubStarEvent, nowMs)
-        break
-      case 'workflow_run':
-        this.handleWorkflowRun(payload as GitHubWorkflowRunEvent, nowMs)
-        break
-      default:
-        break
+  route(eventName: string, payload: unknown, nowMs = Date.now(), deliveryId?: string): void {
+    this.activeDeliveryId = deliveryId || undefined
+    try {
+      switch (eventName) {
+        case 'push':
+          this.handlePush(payload as GitHubPushEvent, nowMs)
+          break
+        case 'pull_request':
+          this.handlePullRequest(payload as GitHubPullRequestEvent, nowMs)
+          break
+        case 'pull_request_review':
+          this.handlePullRequestReview(payload as GitHubPullRequestReviewEvent, nowMs)
+          break
+        case 'issues':
+          this.handleIssues(payload as GitHubIssuesEvent, nowMs)
+          break
+        case 'issue_comment':
+          this.handleIssueComment(payload as GitHubIssueCommentEvent, nowMs)
+          break
+        case 'discussion':
+          this.handleDiscussion(payload as GitHubDiscussionEvent, nowMs)
+          break
+        case 'discussion_comment':
+          this.handleDiscussionComment(payload as GitHubDiscussionCommentEvent, nowMs)
+          break
+        case 'release':
+          this.handleRelease(payload as GitHubReleaseEvent, nowMs)
+          break
+        case 'star':
+          this.handleStar(payload as GitHubStarEvent, nowMs)
+          break
+        case 'workflow_run':
+          this.handleWorkflowRun(payload as GitHubWorkflowRunEvent, nowMs)
+          break
+        default:
+          break
+      }
+    } finally {
+      this.activeDeliveryId = undefined
     }
   }
 
@@ -105,7 +112,8 @@ export class WebhookRouter {
     entityType: EntityType,
     card: CardModel,
     state: EntityState,
-    nowMs: number
+    nowMs: number,
+    releaseCompare?: ReleaseCompareTarget
   ): void {
     this.store.enqueueEntityUpsert({
       channelKey,
@@ -115,6 +123,8 @@ export class WebhookRouter {
       entityType,
       card,
       state,
+      ...(this.activeDeliveryId ? { deliveryId: this.activeDeliveryId } : {}),
+      ...(releaseCompare ? { releaseCompare } : {}),
       nowMs
     })
   }
@@ -129,7 +139,12 @@ export class WebhookRouter {
     this.store.enqueueJob(
       channelKey,
       kind,
-      { op: 'reply_to_entity', entityKey, card },
+      {
+        op: 'reply_to_entity',
+        entityKey,
+        card,
+        ...(this.activeDeliveryId ? { deliveryId: this.activeDeliveryId } : {})
+      },
       { entityKey, nowMs }
     )
   }
@@ -507,7 +522,8 @@ export class WebhookRouter {
       'release',
       projection.card,
       projection.state,
-      nowMs
+      nowMs,
+      projection.compareTarget ?? undefined
     )
   }
 

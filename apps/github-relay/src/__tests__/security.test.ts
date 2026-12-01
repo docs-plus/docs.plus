@@ -3,6 +3,7 @@ import { createHmac } from 'crypto'
 
 import {
   cleanText,
+  convertMarkdownTablesToLists,
   extractCommentExcerpt,
   isSafeHttpsUrl,
   sanitizeChip,
@@ -108,5 +109,79 @@ describe('HTML stripping and markdown-safe truncation', () => {
     expect(text).toContain('<img src="https://evil.example/code-banner.png">')
     expect(text).not.toContain('\u0007')
     expect(text).not.toContain('\u202e')
+  })
+
+  it('converts GFM pipe tables to Discord bullets while keeping fenced code, inline pipes, escapes, and block boundaries intact', () => {
+    const md = [
+      '## 2.3.7 in numbers',
+      '',
+      '| | |',
+      '| --- | --- |',
+      '| ✅ **54 issues closed** | every item in [2.3.7](https://example.com) |',
+      '| 🔒 **Security** | escaped \\| pipe, `a | b`, ``c | d``, and `e \\| f` |',
+      '| path\\\\| trailing | end\\\\|',
+      '| use \\` tick | second |',
+      '| unclosed ` tick | second |',
+      '## Left | Right',
+      '',
+      '| | Before | Now | Change |',
+      '| --- | --- | --- | --- |',
+      '| 🧭 **Safari rows** | 13 rows | **1 row** | **92 % fewer** |',
+      '',
+      '    | indented | code |',
+      '    | --- | --- |',
+      '    | keep | raw |',
+      '',
+      '```markdown',
+      '| keep | fenced |',
+      '| --- | --- |',
+      '| a | b |',
+      '```',
+      '',
+      '~~~markdown',
+      '| keep | tilde |',
+      '| --- | --- |',
+      '| x | y |',
+      '~~~'
+    ].join('\n')
+
+    const out = convertMarkdownTablesToLists(md)
+    expect(out).toContain('- ✅ **54 issues closed** — every item in [2.3.7](https://example.com)')
+    expect(out).toContain('- 🔒 **Security** — escaped | pipe, `a | b`, ``c | d``, and `e | f`')
+    expect(out).toContain('- path\\\\ — trailing')
+    expect(out).toContain('- use \\` tick — second')
+    expect(out).toContain('- unclosed ` tick — second')
+    expect(out).toContain('## Left | Right')
+    expect(out).toContain(
+      '- 🧭 **Safari rows** — Before: 13 rows · Now: **1 row** · Change: **92 % fewer**'
+    )
+    expect(out).toContain('    | indented | code |')
+    expect(out).toContain('| keep | fenced |\n| --- | --- |\n| a | b |')
+    expect(out).toContain('| keep | tilde |\n| --- | --- |\n| x | y |')
+  })
+
+  it('preserves inline code tags, handles > inside img alt, preserves <br> in tables, and strips orphan headings on truncation', () => {
+    const htmlMd = [
+      '<img alt="Flowchart with List<T> label" src="https://docs.plus/banner.png">',
+      '',
+      '| Feature | Notes |',
+      '| --- | --- |',
+      '| Mermaid | Labels support `<sub>` and `List<T>`<br>Second line |'
+    ].join('\n')
+
+    const { text, bannerUrl } = stripHtmlAndExtractBanner(htmlMd)
+    expect(bannerUrl).toBe('https://docs.plus/banner.png')
+    expect(text).toContain('`<sub>`')
+    expect(text).toContain('`List<T>`')
+    const converted = convertMarkdownTablesToLists(text)
+    expect(converted).toContain('- Mermaid — Labels support `<sub>` and `List<T>` · Second line')
+
+    const withHeading =
+      'Intro paragraph with enough text to stay above half.\n\n## Next section\n\n' +
+      '- Row one is long enough to push past the cut boundary easily.'
+    const cut = truncateMarkdownSafe(withHeading, 75)
+    expect(cut.truncated).toBe(true)
+    expect(cut.text).not.toContain('## Next section')
+    expect(cut.text).not.toContain('.…')
   })
 })

@@ -1,11 +1,11 @@
 import { DiscordApiError } from '../discord/client.ts'
 import { renderCard } from '../discord/renderer.ts'
-import type { GitHubApiClient } from '../github/client.ts'
 import {
   buildDailyTriageDigest,
   buildPeriodReportCard,
   computeReportWindow
 } from '../projection/digest.ts'
+import { appendCompareDiffButton, buildCompareUrl } from '../projection/release.ts'
 import type { SqliteStore } from '../store/sqliteStore.ts'
 import type {
   CardModel,
@@ -13,11 +13,13 @@ import type {
   DigestKind,
   DiscordTransport,
   EntityState,
+  GitHubApiClient,
   GitHubIssue,
   IssueBatchItem,
   PushBatchItem,
   QueueJobRecord,
   RelayConfig,
+  ReleaseCompareTarget,
   StarBatchItem
 } from '../types.ts'
 import { EventBatcher } from './batcher.ts'
@@ -129,7 +131,8 @@ export class ChannelQueue {
         await this.discord.sendMessage(channelId, renderCard(payload.card))
       } else if (payload.op === 'upsert_entity') {
         const existing = this.store.getEntity(payload.entityKey)
-        const discordPayload = renderCard(payload.card)
+        const card = await this.enrichReleaseCard(payload.card, payload.releaseCompare)
+        const discordPayload = renderCard(card)
 
         let messageId: string
         if (
@@ -192,7 +195,7 @@ export class ChannelQueue {
           `[queue:${job.channelKey}] Dropping non-retryable job ${job.id} (${job.kind}) after HTTP ${err.status}:`,
           err.message
         )
-        this.store.completeJob(job.id)
+        this.dropJob(job)
         return
       }
 
@@ -202,7 +205,7 @@ export class ChannelQueue {
           `[queue:${job.channelKey}] Dropping job ${job.id} (${job.kind}) after ${nextAttempts} attempts:`,
           err
         )
-        this.store.completeJob(job.id)
+        this.dropJob(job)
         return
       }
       const backoffMs = Math.min(60_000, 1000 * Math.pow(2, nextAttempts))
@@ -211,6 +214,45 @@ export class ChannelQueue {
       )
       this.store.rescheduleJob(job.id, Math.max(Date.now(), nowMs) + backoffMs, nextAttempts)
     }
+  }
+
+  private dropJob(job: QueueJobRecord): void {
+    // Release the stored delivery ID so manual GitHub redelivery works after fixing the cause.
+    this.store.runTransaction(() => {
+      if (job.payload.deliveryId) {
+        this.store.deleteDelivery(job.payload.deliveryId)
+      }
+      this.store.completeJob(job.id)
+    })
+  }
+
+  private async enrichReleaseCard(
+    card: CardModel,
+    releaseCompare?: ReleaseCompareTarget
+  ): Promise<CardModel> {
+    if (!releaseCompare) return card
+
+    let previousTag: string | null = null
+    try {
+      previousTag = await this.github.fetchPreviousReleaseTag(
+        releaseCompare.repo,
+        releaseCompare.tagName,
+        releaseCompare.prerelease,
+        releaseCompare.publishedAt
+      )
+    } catch (err) {
+      console.warn(
+        `[queue:releases] Failed to resolve previous release tag for ${releaseCompare.tagName}:`,
+        err
+      )
+      return card
+    }
+    if (!previousTag) return card
+
+    return appendCompareDiffButton(
+      card,
+      buildCompareUrl(releaseCompare.repo, previousTag, releaseCompare.tagName)
+    )
   }
 
   async runDigest(kind: DigestKind, opts?: { force?: boolean; now?: Date }): Promise<boolean> {

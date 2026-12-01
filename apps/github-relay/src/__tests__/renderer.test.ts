@@ -19,7 +19,8 @@ describe('Components V2 renderer', () => {
       sections: ['Waiting on <@900000000000000001>'],
       buttons: [
         { label: 'View Diff ↗', url: 'https://github.com/docs-plus/docs.plus/pull/742/files' },
-        { label: 'Bad JS URL', url: 'javascript:alert(1)' }
+        { label: 'Bad JS URL', url: 'javascript:alert(1)' },
+        { label: 'Too Long URL', url: `https://github.com/docs-plus/docs.plus/${'a'.repeat(500)}` }
       ],
       footer: 'docs-plus/docs.plus',
       silent: false,

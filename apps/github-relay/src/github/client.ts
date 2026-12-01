@@ -1,5 +1,11 @@
 import { hasClaimLabel, isBotUser, isOutsider } from '../projection/helpers.ts'
-import type { DigestSnapshot, PeriodReportSnapshot } from '../types.ts'
+import { parseReleaseTag } from '../projection/release.ts'
+import type {
+  DigestSnapshot,
+  GitHubApiClient,
+  GitHubReleaseSummary,
+  PeriodReportSnapshot
+} from '../types.ts'
 
 const FETCH_TIMEOUT_MS = 15_000
 const FAILED_CHECK_CONCLUSIONS = new Set([
@@ -10,20 +16,41 @@ const FAILED_CHECK_CONCLUSIONS = new Set([
   'startup_failure'
 ])
 
-export interface GitHubApiClient {
-  compareCommits(
-    repo: string,
-    before: string,
-    after: string
-  ): Promise<Array<{ id: string; message: string; author: string }> | null>
-  fetchDigestSnapshot(repo: string): Promise<DigestSnapshot>
-  fetchPeriodReport(
-    repo: string,
-    kind: 'biweekly' | 'monthly',
-    sinceMs: number,
-    untilMs: number,
-    periodLabel: string
-  ): Promise<PeriodReportSnapshot>
+function releaseTrackKey(tagName: string): string {
+  const parsed = parseReleaseTag(tagName, '')
+  if (parsed.kind === 'extension') return `ext:${parsed.pkg}`
+  return parsed.kind
+}
+
+export function selectPreviousReleaseTag(
+  releases: ReadonlyArray<GitHubReleaseSummary>,
+  currentTag: string,
+  prerelease: boolean,
+  currentPublishedAt?: string
+): string | null {
+  const currentTrack = releaseTrackKey(currentTag)
+  const currentIdx = releases.findIndex((r) => r.tag_name === currentTag)
+  const requireOlderThanMs = currentIdx === -1 ? Date.parse(currentPublishedAt ?? '') : Number.NaN
+
+  if (currentIdx === -1 && !Number.isFinite(requireOlderThanMs)) {
+    return null
+  }
+
+  const startIdx = currentIdx >= 0 ? currentIdx + 1 : 0
+
+  for (let i = startIdx; i < releases.length; i += 1) {
+    const candidate = releases[i]
+    if (candidate.draft || candidate.tag_name === currentTag) continue
+    if (releaseTrackKey(candidate.tag_name) !== currentTrack) continue
+    if (!prerelease && candidate.prerelease) continue
+    if (currentIdx === -1) {
+      const candidateMs = Date.parse(candidate.published_at || candidate.created_at || '')
+      if (!Number.isFinite(candidateMs) || candidateMs >= requireOlderThanMs) continue
+    }
+    return candidate.tag_name
+  }
+
+  return null
 }
 
 export class GitHubHttpClient implements GitHubApiClient {
@@ -141,6 +168,18 @@ export class GitHubHttpClient implements GitHubApiClient {
       message: c.commit.message,
       author: c.author?.login || c.commit.author?.name || 'unknown'
     }))
+  }
+
+  async fetchPreviousReleaseTag(
+    repo: string,
+    currentTag: string,
+    prerelease: boolean,
+    currentPublishedAt?: string
+  ): Promise<string | null> {
+    const releases = await this.fetchJson<GitHubReleaseSummary[]>(
+      `https://api.github.com/repos/${repo}/releases?per_page=100`
+    )
+    return selectPreviousReleaseTag(releases, currentTag, prerelease, currentPublishedAt)
   }
 
   async fetchDigestSnapshot(repo: string): Promise<DigestSnapshot> {

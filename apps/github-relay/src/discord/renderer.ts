@@ -25,16 +25,19 @@ export const SUPPRESS_NOTIFICATIONS_FLAG = 1 << 12 // 4096
 
 const MAX_TEXT_TOTAL = 3900
 const MAX_COMPONENTS_TOTAL = 40
+export const MAX_DISCORD_BUTTON_URL_LEN = 512
 
 function toLinkButton(btn: CardButton): DiscordLinkButtonComponent | null {
   if (!isSafeHttpsUrl(btn.url)) return null
+  const url = btn.url.trim()
+  if (url.length > MAX_DISCORD_BUTTON_URL_LEN) return null
   const label = cleanText(btn.label).slice(0, 80)
   if (!label) return null
   return {
     type: 2,
     style: 5,
     label,
-    url: btn.url.trim()
+    url
   }
 }
 

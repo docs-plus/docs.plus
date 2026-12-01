@@ -6,12 +6,18 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 
 import { DiscordApiError } from '../discord/client.ts'
-import { type GitHubApiClient, GitHubHttpClient } from '../github/client.ts'
+import { GitHubHttpClient } from '../github/client.ts'
 import { WebhookRouter } from '../projection/router.ts'
 import { ChannelQueue } from '../queue/channelQueue.ts'
 import { createRelayHandler } from '../server.ts'
 import { SqliteStore } from '../store/sqliteStore.ts'
-import type { DigestSnapshot, DiscordTransport, DiscordV2Payload, RelayConfig } from '../types.ts'
+import type {
+  DigestSnapshot,
+  DiscordTransport,
+  DiscordV2Payload,
+  GitHubApiClient,
+  RelayConfig
+} from '../types.ts'
 
 class FakeDiscord implements DiscordTransport {
   calls: Array<{
@@ -49,6 +55,9 @@ class FakeDiscord implements DiscordTransport {
 
 const FAKE_GITHUB: GitHubApiClient = {
   async compareCommits() {
+    return null
+  },
+  async fetchPreviousReleaseTag() {
     return null
   },
   async fetchDigestSnapshot(repo): Promise<DigestSnapshot> {
@@ -1053,6 +1062,143 @@ describe('ChannelQueue ordering, correlation, and living cards', () => {
       })
     )
     expect(badDigest.status).toBe(400)
+    store.close()
+  })
+
+  it('enriches release cards, skips lookup on body compare URL, and clears delivery ID on 403 drop for GitHub redelivery', async () => {
+    const config = makeConfig()
+    const store = new SqliteStore(':memory:')
+    let blockReleases403 = true
+    const sent: Array<{ channelId: string; payload: DiscordV2Payload }> = []
+    const transport: DiscordTransport = {
+      async sendMessage(channelId, payload) {
+        if (channelId === config.channels.releases && blockReleases403) {
+          throw new DiscordApiError('POST', 403, '{"message":"Missing Permissions","code":50013}')
+        }
+        sent.push({ channelId, payload })
+        return { id: String(100000000000000000 + sent.length) }
+      },
+      async editMessage(_channelId, messageId) {
+        return { id: messageId }
+      }
+    }
+
+    let lookupCalls = 0
+    let failLookup = false
+    const github: GitHubApiClient = {
+      ...FAKE_GITHUB,
+      async fetchPreviousReleaseTag() {
+        lookupCalls += 1
+        if (failLookup) throw new Error('GitHub 503')
+        return 'v2.3.6'
+      }
+    }
+    const queue = new ChannelQueue(config, store, transport, github)
+    const handler = createRelayHandler({
+      config,
+      store,
+      queue,
+      getChannelHealth: () => ({
+        checkedAt: '2026-12-01T00:00:00Z',
+        ok: true,
+        hasDenied: false,
+        hasTransientError: false,
+        results: []
+      })
+    })
+
+    // /health exposes channel health snapshot.
+    const healthRes = await handler(new Request('http://localhost/health'))
+    expect(healthRes.status).toBe(200)
+    const healthJson = (await healthRes.json()) as { ok: boolean; channels?: { ok: boolean } }
+    expect(healthJson.channels?.ok).toBe(true)
+
+    const releasePayload = JSON.stringify({
+      action: 'published',
+      repository: { full_name: 'docs-plus/docs.plus' },
+      release: {
+        id: 463313618,
+        tag_name: 'v2.3.7',
+        name: 'docs.plus 2.3.7',
+        html_url: 'https://github.com/docs-plus/docs.plus/releases/tag/v2.3.7',
+        published_at: '2026-11-30T12:02:49Z',
+        body: 'Hardening release.',
+        author: { login: 'HMarzban' }
+      }
+    })
+    const sig = `sha256=${createHmac('sha256', config.githubWebhookSecret).update(releasePayload).digest('hex')}`
+    const reqInit = {
+      method: 'POST',
+      headers: {
+        'x-hub-signature-256': sig,
+        'x-github-event': 'release',
+        'x-github-delivery': 'same-delivery-guid-237'
+      },
+      body: releasePayload
+    }
+
+    // First delivery drops on HTTP 403 and clears stored delivery ID.
+    expect((await handler(new Request('http://localhost/webhook/github', reqInit))).status).toBe(
+      202
+    )
+    await queue.drainAll(Date.now() + 1000)
+    expect(sent.length).toBe(0)
+
+    // After permissions are fixed, GitHub redelivery with the SAME GUID succeeds.
+    blockReleases403 = false
+    const redeliveryRes = await handler(new Request('http://localhost/webhook/github', reqInit))
+    expect(await redeliveryRes.json()).toEqual({ ok: true, queued: true })
+    await queue.drainAll(Date.now() + 2000)
+    expect(sent.length).toBe(1)
+    expect(extractText(sent[0].payload)).toContain(
+      'https://github.com/docs-plus/docs.plus/compare/v2.3.6...v2.3.7'
+    )
+
+    // Body compare URL skips fetchPreviousReleaseTag and avoids duplicate buttons.
+    const callsBeforeBodyCompare = lookupCalls
+    const router = new WebhookRouter(config, store, queue)
+    router.route(
+      'release',
+      {
+        action: 'published',
+        repository: { full_name: 'docs-plus/docs.plus' },
+        release: {
+          id: 463313620,
+          tag_name: 'v2.3.9',
+          name: 'docs.plus 2.3.9',
+          html_url: 'https://github.com/docs-plus/docs.plus/releases/tag/v2.3.9',
+          body: 'Full Changelog: https://github.com/docs-plus/docs.plus/compare/v2.3.8...v2.3.9',
+          author: { login: 'HMarzban' }
+        }
+      },
+      1_700_000_001_000
+    )
+    await queue.drainAll(1_700_000_002_000)
+    expect(lookupCalls).toBe(callsBeforeBodyCompare)
+    const bodyCompareText = extractText(sent[1].payload)
+    expect(bodyCompareText.match(/Compare Diff/g)?.length).toBe(1)
+
+    // Lookup failure still posts cleanly without Compare Diff.
+    failLookup = true
+    router.route(
+      'release',
+      {
+        action: 'published',
+        repository: { full_name: 'docs-plus/docs.plus' },
+        release: {
+          id: 463313619,
+          tag_name: 'v2.3.8',
+          name: 'docs.plus 2.3.8',
+          html_url: 'https://github.com/docs-plus/docs.plus/releases/tag/v2.3.8',
+          body: 'Next release.',
+          author: { login: 'HMarzban' }
+        }
+      },
+      1_700_000_003_000
+    )
+    await queue.drainAll(1_700_000_004_000)
+    expect(sent.length).toBe(3)
+    expect(extractText(sent[2].payload)).not.toContain('Compare Diff')
     store.close()
   })
 })

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test'
 
 import { clampRetryMs } from '../discord/client.ts'
 import { DISCORD_COLORS } from '../discord/renderer.ts'
+import { selectPreviousReleaseTag } from '../github/client.ts'
 import {
   buildPeriodReportCard,
   computeReportWindow,
@@ -21,7 +22,11 @@ import {
   projectPullRequestReviewEvent
 } from '../projection/pullRequest.ts'
 import { buildPushCard } from '../projection/push.ts'
-import { buildReleaseProjection } from '../projection/release.ts'
+import {
+  buildCompareUrl,
+  buildReleaseProjection,
+  extractCompareUrlFromBody
+} from '../projection/release.ts'
 import { buildStarCard } from '../projection/star.ts'
 import type { IssueBatchItem, PeriodReportSnapshot, RelayConfig } from '../types.ts'
 
@@ -169,6 +174,8 @@ describe('release projection', () => {
     expect(res?.card.bannerImageUrl).toBe('https://docs.plus/demo-assets/release-2.3.6-banner.png')
     expect(res?.card.sections.join('\n')).not.toContain('npm install')
     expect(res?.card.buttons?.some((b) => b.label.includes('Try docs.plus'))).toBe(true)
+    expect(res?.card.buttons?.some((b) => b.label.includes('CHANGELOG'))).toBe(true)
+    expect(res?.card.buttons?.some((b) => b.label.includes('Compare Diff'))).toBe(false)
 
     const edited = buildReleaseProjection(
       {
@@ -231,6 +238,124 @@ describe('release projection', () => {
     )
     const installBlock = res?.card.sections.find((s) => s.includes('npm install')) ?? ''
     expect(installBlock).toBe('```bash\nnpm install @docs.plus/extension-hyperlink@4.4.0 evil\n```')
+  })
+
+  it('validates body compare URLs, builds scoped compare URLs, and formats release tables into bullets', () => {
+    const fromBody = buildReleaseProjection(
+      {
+        action: 'published',
+        repository: { full_name: 'docs-plus/docs.plus' },
+        release: {
+          id: 904,
+          tag_name: 'v2.3.7',
+          name: 'docs.plus 2.3.7',
+          html_url: 'https://github.com/docs-plus/docs.plus/releases/tag/v2.3.7',
+          body: [
+            '| | |',
+            '| --- | --- |',
+            '| ✅ **54 issues closed** | milestone 13 |',
+            '',
+            '```',
+            'https://github.com/docs-plus/docs.plus/compare/v0.0.1...v0.0.2',
+            '```',
+            'Ignore https://github.com/other/repo/compare/v1...v2',
+            'Ignore https://github.com/docs-plus/docs.plus/compare/../../../evil/repo',
+            'Full Changelog: **https://github.com/docs-plus/docs.plus/compare/v2.3.6...v2.3.7**.'
+          ].join('\n'),
+          author: { login: 'HMarzban' }
+        }
+      },
+      TEST_CONFIG
+    )
+    expect(fromBody?.card.sections[0]).toContain('- ✅ **54 issues closed** — milestone 13')
+    expect(fromBody?.card.sections[0]).not.toContain('| --- |')
+    expect(fromBody?.compareTarget).toBeNull()
+    const compareBtn = fromBody?.card.buttons?.find((b) => b.label.includes('Compare Diff'))
+    expect(compareBtn?.url).toBe('https://github.com/docs-plus/docs.plus/compare/v2.3.6...v2.3.7')
+
+    expect(
+      extractCompareUrlFromBody(
+        'https://github.com/docs-plus/docs.plus/compare/../../../evil/repo',
+        'docs-plus/docs.plus'
+      )
+    ).toBeNull()
+    expect(
+      extractCompareUrlFromBody(
+        `https://github.com/docs-plus/docs.plus/compare/v1...${'a'.repeat(500)}`,
+        'docs-plus/docs.plus'
+      )
+    ).toBeNull()
+    expect(
+      extractCompareUrlFromBody(
+        'https://github.com/docs-plus/docs.plus/compare/...',
+        'docs-plus/docs.plus'
+      )
+    ).toBeNull()
+    expect(
+      buildCompareUrl(
+        'docs-plus/docs.plus',
+        '@docs.plus/extension-hyperlink@4.3.0',
+        '@docs.plus/extension-hyperlink@4.4.0'
+      )
+    ).toBe(
+      'https://github.com/docs-plus/docs.plus/compare/%40docs.plus%2Fextension-hyperlink%404.3.0...%40docs.plus%2Fextension-hyperlink%404.4.0'
+    )
+  })
+
+  it('selects previous release tag on the matching track and prevents backwards diffs when currentTag is absent', () => {
+    const releases = [
+      {
+        tag_name: 'v2.3.7',
+        draft: false,
+        prerelease: false,
+        published_at: '2026-11-30T12:00:00Z'
+      },
+      {
+        tag_name: '@docs.plus/extension-hyperlink@4.4.0',
+        draft: false,
+        prerelease: false,
+        published_at: '2026-11-20T12:00:00Z'
+      },
+      {
+        tag_name: 'v2.3.7-rc.1',
+        draft: false,
+        prerelease: true,
+        published_at: '2026-11-18T12:00:00Z'
+      },
+      {
+        tag_name: 'v2.3.6-draft',
+        draft: true,
+        prerelease: false,
+        published_at: '2026-11-16T12:00:00Z'
+      },
+      {
+        tag_name: 'v2.3.6',
+        draft: false,
+        prerelease: false,
+        published_at: '2026-11-15T12:00:00Z'
+      },
+      {
+        tag_name: '@docs.plus/extension-hyperlink@4.3.0',
+        draft: false,
+        prerelease: false,
+        published_at: '2026-11-10T12:00:00Z'
+      }
+    ]
+
+    expect(selectPreviousReleaseTag(releases, 'v2.3.7', false)).toBe('v2.3.6')
+    expect(selectPreviousReleaseTag(releases, 'v2.3.7-rc.1', true)).toBe('v2.3.6')
+    expect(selectPreviousReleaseTag(releases, '@docs.plus/extension-hyperlink@4.4.0', false)).toBe(
+      '@docs.plus/extension-hyperlink@4.3.0'
+    )
+    expect(
+      selectPreviousReleaseTag(releases, '@docs.plus/extension-indent@1.0.0', false)
+    ).toBeNull()
+    // Older edited release absent from page must not pick newer v2.3.7.
+    expect(selectPreviousReleaseTag(releases, 'v2.1.0', false, '2026-10-01T00:00:00Z')).toBeNull()
+    // Newly published release not yet in API cache picks older v2.3.7.
+    expect(selectPreviousReleaseTag(releases, 'v2.3.8', false, '2026-12-10T00:00:00Z')).toBe(
+      'v2.3.7'
+    )
   })
 })
 

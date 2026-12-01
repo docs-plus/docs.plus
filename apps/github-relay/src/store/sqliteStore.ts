@@ -12,6 +12,7 @@ import type {
   PendingBatchRecord,
   QueueJobPayload,
   QueueJobRecord,
+  ReleaseCompareTarget,
   TypedPendingBatch
 } from '../types.ts'
 
@@ -165,6 +166,11 @@ export class SqliteStore {
     return res.changes > 0
   }
 
+  deleteDelivery(deliveryId: string): void {
+    if (!deliveryId) return
+    this.db.query('DELETE FROM deliveries WHERE delivery_id = ?1').run(deliveryId)
+  }
+
   getEntity(entityKey: string): EntityRecord | null {
     const row = this.db
       .query(
@@ -280,6 +286,8 @@ export class SqliteStore {
     card: CardModel
     state: EntityState
     forceNew?: boolean
+    deliveryId?: string
+    releaseCompare?: ReleaseCompareTarget
     nowMs?: number
   }): number {
     const nowMs = params.nowMs ?? Date.now()
@@ -300,7 +308,9 @@ export class SqliteStore {
           entityKey: params.entityKey,
           entityType: params.entityType,
           card: params.card,
-          ...(params.forceNew ? { forceNew: true } : {})
+          ...(params.forceNew ? { forceNew: true } : {}),
+          ...(params.deliveryId ? { deliveryId: params.deliveryId } : {}),
+          ...(params.releaseCompare ? { releaseCompare: params.releaseCompare } : {})
         },
         { entityKey: params.entityKey, nowMs }
       )
