@@ -21,8 +21,8 @@ This file is intentionally not named `README.md` so the repository root `README.
   - Every run, the weekly cron included, ends with `📊 Run Report`. It writes job times, deploy steps and the benchmark metrics (M1, M2g, M2i, M3, M4, M5, W, M6) to the run summary. It reads the API only and never fails the run
 - `workflows/github-relay.docs.plus.yml`
   - Server-only deploy for `apps/github-relay` (`docker-compose.github-relay.yml`), decoupled from app deploys
-  - Triggers: `workflow_dispatch` (`setup|update|restart|down`) on `prod.docs.plus` from `main`; alerts Telegram on deploy failure
-  - Receives GitHub repository webhooks and posts Discord Components V2 cards to `#github`, `#triage`, and `#releases`
+  - Triggers: `workflow_dispatch` (`setup|update|restart|down`) on `prod.docs.plus` from `main`; verifies `/health` and Discord channel permissions (fails on definitive denials, warns on transient Discord errors, skips on `restart`), and alerts Telegram on deploy failure
+  - Receives GitHub repository webhooks and posts Discord Components V2 cards to `#github`, `#triage`, and `#releases`; runtime job drops, permission denials, and digest failures alert Telegram via Loki rule `incident-github-relay-delivery` in `scripts/observability/grafana/provisioning/alerting/rules-app-logs.yml`
 - `workflows/observability.docs.plus.yml`
   - Server-only observability stack (Grafana + Loki + Alloy + Prometheus + GlitchTip)
   - Triggers: `workflow_call` (invoked by the prod orchestrator for deploy commits) and `workflow_dispatch` (`setup|update|restart|down` for manual ops)

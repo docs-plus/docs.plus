@@ -209,6 +209,7 @@ This file is the product changelog. Every app, package and extension keeps its o
 
 ### Internal
 
+- Hardened `apps/github-relay` after a `#releases` permission denial (`HTTP 403`) dropped the `v2.3.7` Discord post. Added startup and 10-minute Discord channel permission checks on internal `GET /health`, and gated `CI/CD GitHub Relay` deploys on denials. Added the `incident-github-relay-delivery` Loki alert (`scripts/observability/grafana/provisioning/alerting/rules-app-logs.yml`), and cleared stored `X-GitHub-Delivery` IDs on dropped jobs so GitHub redelivery succeeds. Converted release Markdown pipe tables into Discord bullet lists, linked product releases to `CHANGELOG.md` and real `Compare Diff` URLs, and capped button URLs at 512 characters. Detail: [`apps/github-relay/CHANGELOG.md`](apps/github-relay/CHANGELOG.md) and [`.github/WORKFLOWS.md`](.github/WORKFLOWS.md).
 - Updated `scripts/check-next-server.ts` to skip shell `-c` wrapper processes so unrelated
   worktree shell commands containing `next dev` redirections do not fail the pre-push guard.
 - Webapp server logs in production now write single-line Pino JSON (`level` `20`/`30`/`40`/`50`,
