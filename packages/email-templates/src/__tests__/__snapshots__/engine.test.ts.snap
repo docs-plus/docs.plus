@@ -7,7 +7,45 @@ exports[`renderNotificationEmail snapshot 1`] = `
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="X-UA-Compatible" content="IE=edge">
-  <title>docs.plus</title>
+  <meta name="color-scheme" content="light dark">
+  <meta name="supported-color-schemes" content="light dark">
+  <title>John Doe mentioned you in API Documentation</title>
+  <style type="text/css">
+    :root {
+      color-scheme: light dark;
+      supported-color-schemes: light dark;
+    }
+    @media (prefers-color-scheme: dark) {
+      body, .dp-well { background-color: #070d18 !important; }
+      .dp-sheet { background-color: #0b1220 !important; border-color: #2d3f57 !important; }
+      .dp-subcard { background-color: #0f172a !important; border-color: #2d3f57 !important; }
+      .dp-divider { border-color: #2d3f57 !important; }
+      .dp-text { color: #e5e7eb !important; }
+      .dp-muted, .dp-meta { color: #94a3b8 !important; }
+      .dp-link { color: #6ea8ff !important; }
+      .dp-btn { background-color: #6ea8ff !important; color: #0b1220 !important; }
+      .dp-code { background-color: #1e293b !important; color: #cbd5e1 !important; }
+      .dp-tag { background-color: #1e293b !important; color: #94a3b8 !important; border-color: #2d3f57 !important; }
+      .dp-added { background-color: #14532d !important; color: #dcfce7 !important; border-bottom-color: #22c55e !important; }
+      .dp-removed { background-color: #450a0a !important; color: #fecaca !important; }
+    }
+    @media only screen and (max-width: 600px) {
+      .dp-outer-pad { padding: 16px 8px !important; }
+      .dp-sheet-pad { padding: 20px 16px 16px !important; }
+      .dp-status-table, .dp-status-table tbody, .dp-status-table tr, .dp-status-table td {
+        display: block !important;
+        width: 100% !important;
+        text-align: left !important;
+      }
+      .dp-status-right { padding-top: 8px !important; }
+      .dp-reader-avatar table, .dp-reader-avatar td, .dp-reader-avatar img {
+        width: 32px !important;
+        height: 32px !important;
+        line-height: 32px !important;
+        font-size: 13px !important;
+      }
+    }
+  </style>
   <!--[if mso]>
   <style type="text/css">
     table { border-collapse: collapse; }
@@ -15,108 +53,114 @@ exports[`renderNotificationEmail snapshot 1`] = `
   </style>
   <![endif]-->
 </head>
-<body style="margin: 0; padding: 0; font-family: Helvetica, Arial, sans-serif; background-color: #f5f5f5; -webkit-font-smoothing: antialiased;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: #f5f5f5;">
+<body bgcolor="#eef1f6" class="dp-well" style="margin: 0; padding: 0; font-family: Helvetica, Arial, sans-serif; background-color: #eef1f6; color: #0f172a; -webkit-font-smoothing: antialiased;">
+  <div style="display: none; max-height: 0; overflow: hidden; font-size: 1px; line-height: 1px; color: #eef1f6; opacity: 0; mso-hide: all;">#general: &quot;Hey @Jane, can you review the API docs?&quot;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#eef1f6" class="dp-well" style="background-color: #eef1f6;">
     <tr>
-      <td align="center" style="padding: 40px 20px;">
-        <table role="presentation" class="content" width="600" cellpadding="0" cellspacing="0" style="background-color: #ffffff; border: 1px solid #dce3ed; border-radius: 10px; overflow: hidden;">
-
+      <td align="center" class="dp-outer-pad" style="padding: 28px 16px;">
+        <!--[if mso]>
+        <table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td>
+        <![endif]-->
+        <table role="presentation" class="content dp-sheet" width="100%" cellpadding="0" cellspacing="0" bgcolor="#ffffff" style="width: 100%; max-width: 600px; background-color: #ffffff; border: 1px solid #dce3ed; border-radius: 10px;">
           <tr>
-            <td style="background: #1a73e8; padding: 24px 32px; text-align: center;">
-              <h1 style="margin: 0; color: #ffffff; font-size: 22px; font-weight: 600; letter-spacing: -0.3px;">docs.plus</h1>
-            </td>
-          </tr>
-
-          <tr>
-            <td style="padding: 32px;">
-              <p style="margin: 0 0 24px; color: #1f2937; font-size: 16px; line-height: 1.5;">
+            <td class="dp-sheet-pad" style="padding: 24px 28px 20px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                <tr>
+                  <td class="dp-divider" style="padding-bottom: 14px; border-bottom: 1px solid #dce3ed;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                      <tr>
+                        <td width="30" valign="middle">
+                          <a href="https://docs.plus" style="text-decoration: none;">
+                            <img src="https://docs.plus/email/mark.png" width="24" height="24" alt="docs.plus" style="display: block; width: 24px; height: 24px; border: 0;">
+                          </a>
+                        </td>
+                        <td valign="middle" style="padding-left: 8px;">
+                          <a href="https://docs.plus" class="dp-text" style="color: #0f172a; font-size: 16px; font-weight: 700; letter-spacing: -0.02em; text-decoration: none;">docs.plus</a>
+                        </td>
+                        <td align="right" valign="middle">
+                          <span class="dp-meta" style="color: #636a76; font-size: 12px;">Instant alert</span>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding-top: 18px;">
+                    <p dir="auto" class="dp-text" style="margin: 0 0 14px; color: #0f172a; font-size: 15px; line-height: 1.5;">
   Hi Jane Smith,
 </p>
-
-
-<p style="margin: 0 0 16px; color: #69707e; font-size: 13px;">
-  
-    <span style="color: #1f2937; font-weight: 500;">API Documentation</span>
-  
-   › 
-  
-    <span>#general</span>
-  
+<p class="dp-muted" style="margin: 0 0 14px; color: #475569; font-size: 13px; line-height: 20px;">
+  <span class="dp-text" style="color: #0f172a; font-weight: 600;"><bdi>API Documentation</bdi></span><span class="dp-meta" style="color: #636a76; margin: 0 6px;">&rsaquo;</span><span class="dp-muted" style="color: #475569;"><bdi>#general</bdi></span>
 </p>
-
-
-<!-- Notification Card -->
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: #f9fafb; border-radius: 10px; border: 1px solid #e5e7eb;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#f8fafc" class="dp-subcard" style="background-color: #f8fafc; border-radius: 10px; border: 1px solid #dce3ed;">
   <tr>
-    <td style="padding: 24px;">
+    <td style="padding: 18px 20px;">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
         <tr>
-          <td width="56" valign="top">
-            <table role="presentation" cellpadding="0" cellspacing="0" style="width: 44px; height: 44px; border-radius: 50%; background: #1a73e8;">
+          <td width="44" valign="top">
+            <table role="presentation" cellpadding="0" cellspacing="0" width="36" height="36" bgcolor="#1a73e8" style="width: 36px; height: 36px; border-radius: 50%; background-color: #1a73e8;">
     <tr>
-      <td align="center" valign="middle" style="color: #ffffff; font-weight: 600; font-size: 17px; font-family: Helvetica, Arial, sans-serif;">
-        J
-      </td>
+      <td width="36" height="36" align="center" valign="middle" bgcolor="#1a73e8" style="color: #ffffff; font-weight: 600; font-size: 14px; line-height: 36px; font-family: Helvetica, Arial, sans-serif; border-radius: 50%;">J</td>
     </tr>
   </table>
           </td>
           <td style="padding-left: 12px;" valign="top">
-            <p style="margin: 0 0 4px; color: #1a73e8; font-size: 14px; font-weight: 600;">
-              John Doe mentioned you
+            <p class="dp-text" style="margin: 0 0 4px; color: #0f172a; font-size: 14px; font-weight: 600; line-height: 20px;">
+              <bdi>John Doe mentioned you</bdi>
             </p>
-            
-            <p style="margin: 0; color: #69707e; font-size: 15px; line-height: 1.5;">
+            <p dir="auto" class="dp-muted" style="margin: 0; color: #475569; font-size: 14.5px; line-height: 22px;">
               "Hey @Jane, can you review the API docs?"
             </p>
-            
           </td>
         </tr>
       </table>
     </td>
   </tr>
 </table>
-
-<!-- CTA Button -->
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
   <tr>
-    <td align="center" style="padding-top: 24px;">
-      <a href="https://docs.plus/api-docs?chatroom=general" style="display: inline-block; background: #1a73e8; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 8px; font-size: 14px; font-weight: 500; ">View Message</a>
+    <td align="left" style="padding-top: 18px;">
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse: separate;"><tr><td align="center" valign="middle" bgcolor="#1a73e8" class="dp-btn" style="background-color: #1a73e8; border-radius: 8px; padding: 10px 20px; "><a href="https://docs.plus/api-docs?chatroom=general" class="dp-btn" style="display: inline-block; color: #ffffff; text-decoration: none; font-family: Helvetica, Arial, sans-serif; font-size: 14px; font-weight: 600; line-height: 20px;">View message</a></td></tr></table>
     </td>
   </tr>
 </table>
-
-
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding-top: 22px;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                      <tr>
+                        <td class="dp-divider" style="padding-top: 12px; border-top: 1px solid #dce3ed; font-size: 12px; line-height: 18px; color: #636a76;">
+                          <a href="https://docs.plus/#settings?tab=notifications" class="dp-link" style="color: #155cc0; font-weight: 600; text-decoration: none;">Manage preferences</a><span class="dp-meta" style="color: #dce3ed; margin: 0 6px;">&middot;</span><a href="https://docs.plus/unsubscribe" class="dp-link" style="color: #155cc0; font-weight: 600; text-decoration: none;">Unsubscribe</a>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+              </table>
             </td>
           </tr>
-
-          <tr>
-            <td style="padding: 24px 32px; border-top: 1px solid #e5e7eb; background-color: #f9fafb;">
-              <p style="margin: 0 0 8px; color: #636a76; font-size: 12px; text-align: center; line-height: 1.5;">
-                You're receiving this because you have email notifications enabled.
-              </p>
-              <p style="margin: 0; color: #636a76; font-size: 12px; text-align: center;">
-                
-    <a href="https://docs.plus/#settings?tab=notifications" style="color: #1a73e8; text-decoration: none;">Manage preferences</a>
-    <span style="color: #e5e7eb; margin: 0 8px;">|</span>
-    <a href="https://docs.plus/unsubscribe" style="color: #1a73e8; text-decoration: none;">Unsubscribe</a>
-  
-              </p>
-            </td>
-          </tr>
-
         </table>
-
-        <!-- Copyright -->
-        <p style="margin: 24px 0 0; color: #636a76; font-size: 11px; text-align: center;">
-          &copy; 2026 docs.plus. All rights reserved.
-        </p>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width: 100%; max-width: 600px;">
+          <tr>
+            <td align="center" style="padding-top: 20px;">
+              <p class="dp-meta" style="margin: 0 0 4px; color: #636a76; font-size: 11px; line-height: 1.5; text-align: center;">
+                You participated in this document
+              </p>
+              <p class="dp-meta" style="margin: 0; color: #636a76; font-size: 11px; line-height: 1.5; text-align: center;">
+                &copy; 2026 docs.plus &middot; Newspeak House, 133-135 Bethnal Green Road, London E2 7DG, UK &middot; <a href="https://docs.plus/privacy" class="dp-link" style="color: #155cc0; text-decoration: none;">Privacy</a>
+              </p>
+            </td>
+          </tr>
+        </table>
+        <!--[if mso]>
+        </td></tr></table>
+        <![endif]-->
       </td>
     </tr>
   </table>
 </body>
-</html>
-
-"
+</html>"
 `;
 
 exports[`buildDigestEmail snapshot 1`] = `
@@ -126,7 +170,45 @@ exports[`buildDigestEmail snapshot 1`] = `
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="X-UA-Compatible" content="IE=edge">
-  <title>docs.plus</title>
+  <meta name="color-scheme" content="light dark">
+  <meta name="supported-color-schemes" content="light dark">
+  <title>API Documentation — 2 messages</title>
+  <style type="text/css">
+    :root {
+      color-scheme: light dark;
+      supported-color-schemes: light dark;
+    }
+    @media (prefers-color-scheme: dark) {
+      body, .dp-well { background-color: #070d18 !important; }
+      .dp-sheet { background-color: #0b1220 !important; border-color: #2d3f57 !important; }
+      .dp-subcard { background-color: #0f172a !important; border-color: #2d3f57 !important; }
+      .dp-divider { border-color: #2d3f57 !important; }
+      .dp-text { color: #e5e7eb !important; }
+      .dp-muted, .dp-meta { color: #94a3b8 !important; }
+      .dp-link { color: #6ea8ff !important; }
+      .dp-btn { background-color: #6ea8ff !important; color: #0b1220 !important; }
+      .dp-code { background-color: #1e293b !important; color: #cbd5e1 !important; }
+      .dp-tag { background-color: #1e293b !important; color: #94a3b8 !important; border-color: #2d3f57 !important; }
+      .dp-added { background-color: #14532d !important; color: #dcfce7 !important; border-bottom-color: #22c55e !important; }
+      .dp-removed { background-color: #450a0a !important; color: #fecaca !important; }
+    }
+    @media only screen and (max-width: 600px) {
+      .dp-outer-pad { padding: 16px 8px !important; }
+      .dp-sheet-pad { padding: 20px 16px 16px !important; }
+      .dp-status-table, .dp-status-table tbody, .dp-status-table tr, .dp-status-table td {
+        display: block !important;
+        width: 100% !important;
+        text-align: left !important;
+      }
+      .dp-status-right { padding-top: 8px !important; }
+      .dp-reader-avatar table, .dp-reader-avatar td, .dp-reader-avatar img {
+        width: 32px !important;
+        height: 32px !important;
+        line-height: 32px !important;
+        font-size: 13px !important;
+      }
+    }
+  </style>
   <!--[if mso]>
   <style type="text/css">
     table { border-collapse: collapse; }
@@ -134,19 +216,21 @@ exports[`buildDigestEmail snapshot 1`] = `
   </style>
   <![endif]-->
 </head>
-<body style="margin: 0; padding: 0; font-family: Helvetica, Arial, sans-serif; background-color: #eef1f6; -webkit-font-smoothing: antialiased;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: #eef1f6;">
+<body bgcolor="#eef1f6" class="dp-well" style="margin: 0; padding: 0; font-family: Helvetica, Arial, sans-serif; background-color: #eef1f6; color: #0f172a; -webkit-font-smoothing: antialiased;">
+  <div style="display: none; max-height: 0; overflow: hidden; font-size: 1px; line-height: 1px; color: #eef1f6; opacity: 0; mso-hide: all;">John Doe: Hey @Jane, review the auth section?&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#eef1f6" class="dp-well" style="background-color: #eef1f6;">
     <tr>
-      <td align="center" style="padding: 32px 16px;">
-        <table role="presentation" class="content" width="100%" cellpadding="0" cellspacing="0" style="max-width: 960px; background-color: #ffffff; border: 1px solid #dce3ed; border-radius: 10px;">
-
+      <td align="center" class="dp-outer-pad" style="padding: 32px 16px;">
+        <!--[if mso]>
+        <table role="presentation" width="960" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td>
+        <![endif]-->
+        <table role="presentation" class="content dp-sheet" width="100%" cellpadding="0" cellspacing="0" bgcolor="#ffffff" style="width: 100%; max-width: 960px; background-color: #ffffff; border: 1px solid #dce3ed; border-radius: 10px;">
           <tr>
-            <td style="padding: 28px 32px 20px;">
+            <td class="dp-sheet-pad" style="padding: 28px 32px 20px;">
               
-
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-bottom: 8px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
   <tr>
-    <td style="padding-bottom: 18px; border-bottom: 1px solid #dce3ed;">
+    <td class="dp-divider" style="padding-bottom: 18px; border-bottom: 1px solid #dce3ed;">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
         <tr>
           <td width="36" valign="middle">
@@ -155,22 +239,26 @@ exports[`buildDigestEmail snapshot 1`] = `
             </a>
           </td>
           <td valign="middle" style="padding-left: 10px;">
-            <a href="https://docs.plus/api-docs" style="color: #0f172a; font-size: 20px; font-weight: 600; line-height: 1.2; text-decoration: none;">API Documentation</a>
+            <a href="https://docs.plus/api-docs" class="dp-text" style="color: #0f172a; font-size: 20px; font-weight: 600; line-height: 1.2; text-decoration: none;"><bdi>API Documentation</bdi></a>
           </td>
-          <td width="120" align="right" valign="middle">
+          <td width="116" align="right" valign="middle">
             <table role="presentation" cellpadding="0" cellspacing="0" align="right">
               <tr>
                 <td valign="bottom" style="padding-top: 6px;">
                   <a href="https://docs.plus/api-docs#notifications" style="text-decoration: none;"><img src="https://docs.plus/email/bell.png" width="20" height="20" alt="Notifications" style="display: block; width: 20px; height: 20px; border: 0;"></a>
                 </td>
-                <td valign="top" style="padding-right: 14px;">
-                  <a href="https://docs.plus/api-docs#notifications" style="display: block; height: 14px; min-width: 14px; padding: 0 4px; border-radius: 7px; background-color: #dc2626; color: #ffffff; font-size: 9px; font-weight: 700; line-height: 14px; text-align: center; text-decoration: none; font-family: Arial, sans-serif;">2</a>
+                <td valign="top" style="padding-right: 12px;">
+                  <table role="presentation" cellpadding="0" cellspacing="0">
+                    <tr>
+                      <td align="center" valign="middle" bgcolor="#dc2626" style="height: 14px; min-width: 14px; padding: 0 4px; border-radius: 7px; background-color: #dc2626;">
+                        <a href="https://docs.plus/api-docs#notifications" style="display: block; color: #ffffff; font-size: 9px; font-weight: 700; line-height: 14px; text-align: center; text-decoration: none; font-family: Helvetica, Arial, sans-serif;">2</a>
+                      </td>
+                    </tr>
+                  </table>
                 </td>
-                <td valign="middle"><table role="presentation" cellpadding="0" cellspacing="0" style="width: 48px; height: 48px; border-radius: 50%; background: #1a73e8;">
+                <td valign="middle" class="dp-reader-avatar"><table role="presentation" cellpadding="0" cellspacing="0" width="48" height="48" bgcolor="#1a73e8" style="width: 48px; height: 48px; border-radius: 50%; background-color: #1a73e8;">
     <tr>
-      <td align="center" valign="middle" style="color: #ffffff; font-weight: 600; font-size: 19px; font-family: Helvetica, Arial, sans-serif;">
-        J
-      </td>
+      <td width="48" height="48" align="center" valign="middle" bgcolor="#1a73e8" style="color: #ffffff; font-weight: 600; font-size: 19px; line-height: 48px; font-family: Helvetica, Arial, sans-serif; border-radius: 50%;">J</td>
     </tr>
   </table></td>
               </tr>
@@ -181,90 +269,95 @@ exports[`buildDigestEmail snapshot 1`] = `
     </td>
   </tr>
 </table>
-
-
-
 <p style="margin: 22px 0 0;">
-  <a href="https://docs.plus/api-docs?chatroom=ch-001" style="color: #0f172a; font-size: 18px; font-weight: 700; line-height: 1.25; text-decoration: none;"># general</a>
+  <a href="https://docs.plus/api-docs?chatroom=ch-001" class="dp-text" style="color: #0f172a; font-size: 18px; font-weight: 700; line-height: 1.25; text-decoration: none;"><bdi># general</bdi></a>
 </p>
-
-
-
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top: 12px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
   <tr>
-    <td width="40" valign="top"><table role="presentation" cellpadding="0" cellspacing="0" style="width: 32px; height: 32px; border-radius: 50%; background: #1a73e8;">
+    <td style="padding-top: 12px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+        <tr>
+          <td width="36" valign="top"><table role="presentation" cellpadding="0" cellspacing="0" width="32" height="32" bgcolor="#1a73e8" style="width: 32px; height: 32px; border-radius: 50%; background-color: #1a73e8;">
     <tr>
-      <td align="center" valign="middle" style="color: #ffffff; font-weight: 600; font-size: 12px; font-family: Helvetica, Arial, sans-serif;">
-        J
-      </td>
+      <td width="32" height="32" align="center" valign="middle" bgcolor="#1a73e8" style="color: #ffffff; font-weight: 600; font-size: 12px; line-height: 32px; font-family: Helvetica, Arial, sans-serif; border-radius: 50%;">J</td>
     </tr>
   </table></td>
-    <td style="padding-left: 10px;" valign="top">
-      <p style="margin: 0; color: #1f2937; font-size: 14px; font-weight: 600; line-height: 1.3;">
-        <span style="color: #1a73e8;">@</span> John Doe
-      </p>
-      <p style="margin: 2px 0 0; color: #69707e; font-size: 13px; line-height: 1.4;">Hey @Jane, review the auth section?</p>
-    </td>
-    <td width="48" align="right" valign="middle">
-      <a href="https://docs.plus/api-docs?chatroom=ch-001" style="color: #1a73e8; font-size: 13px; font-weight: 600; text-decoration: none;">View</a>
+          <td style="padding-left: 10px;" valign="top">
+            <p class="dp-text" style="margin: 0; color: #0f172a; font-size: 14px; font-weight: 600; line-height: 1.3;">
+              <span class="dp-link" style="color: #155cc0;">@</span> <bdi>John Doe</bdi>
+            </p>
+            <p dir="auto" class="dp-muted" style="margin: 2px 0 0; color: #475569; font-size: 13px; line-height: 1.4;">Hey @Jane, review the auth section?</p>
+          </td>
+          <td width="44" align="right" valign="middle">
+            <a href="https://docs.plus/api-docs?chatroom=ch-001" class="dp-link" style="color: #155cc0; font-size: 13px; font-weight: 600; text-decoration: none;">View</a>
+          </td>
+        </tr>
+      </table>
     </td>
   </tr>
 </table>
-
-
-
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top: 12px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
   <tr>
-    <td width="40" valign="top"><table role="presentation" cellpadding="0" cellspacing="0" style="width: 32px; height: 32px; border-radius: 50%; background: #1a73e8;">
+    <td style="padding-top: 12px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+        <tr>
+          <td width="36" valign="top"><table role="presentation" cellpadding="0" cellspacing="0" width="32" height="32" bgcolor="#1a73e8" style="width: 32px; height: 32px; border-radius: 50%; background-color: #1a73e8;">
     <tr>
-      <td align="center" valign="middle" style="color: #ffffff; font-weight: 600; font-size: 12px; font-family: Helvetica, Arial, sans-serif;">
-        A
-      </td>
+      <td width="32" height="32" align="center" valign="middle" bgcolor="#1a73e8" style="color: #ffffff; font-weight: 600; font-size: 12px; line-height: 32px; font-family: Helvetica, Arial, sans-serif; border-radius: 50%;">A</td>
     </tr>
   </table></td>
-    <td style="padding-left: 10px;" valign="top">
-      <p style="margin: 0; color: #1f2937; font-size: 14px; font-weight: 600; line-height: 1.3;">
-        <span style="color: #1a73e8;">↩</span> Alice Chen
-      </p>
-      <p style="margin: 2px 0 0; color: #69707e; font-size: 13px; line-height: 1.4;">Added rate limiting docs.</p>
-    </td>
-    <td width="48" align="right" valign="middle">
-      <a href="https://docs.plus/api-docs?chatroom=ch-001" style="color: #1a73e8; font-size: 13px; font-weight: 600; text-decoration: none;">View</a>
+          <td style="padding-left: 10px;" valign="top">
+            <p class="dp-text" style="margin: 0; color: #0f172a; font-size: 14px; font-weight: 600; line-height: 1.3;">
+              <span class="dp-link" style="color: #155cc0;">↩</span> <bdi>Alice Chen</bdi>
+            </p>
+            <p dir="auto" class="dp-muted" style="margin: 2px 0 0; color: #475569; font-size: 13px; line-height: 1.4;">Added rate limiting docs.</p>
+          </td>
+          <td width="44" align="right" valign="middle">
+            <a href="https://docs.plus/api-docs?chatroom=ch-001" class="dp-link" style="color: #155cc0; font-size: 13px; font-weight: 600; text-decoration: none;">View</a>
+          </td>
+        </tr>
+      </table>
     </td>
   </tr>
 </table>
-
-
-
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 22px 0 28px; border-top: 1px solid #dce3ed;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
   <tr>
-    <td valign="middle" style="padding-top: 10px; color: #69707e; font-size: 12px; line-height: 1.4;"></td>
-    <td align="right" valign="middle" style="padding-top: 10px; font-size: 12px; white-space: nowrap;">
-    <a href="https://docs.plus/#settings?tab=notifications" style="color: #1a73e8; text-decoration: none;">Manage preferences</a>
-    <span style="color: #e5e7eb; margin: 0 8px;">|</span>
-    <a href="https://docs.plus/unsubscribe" style="color: #1a73e8; text-decoration: none;">Unsubscribe</a>
-  </td>
+    <td style="padding: 22px 0 8px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="dp-status-table">
+        <tr>
+          <td valign="middle" class="dp-divider dp-meta" style="padding-top: 10px; border-top: 1px solid #dce3ed; color: #636a76; font-size: 12px; line-height: 1.45;">
+          </td>
+          <td align="right" valign="middle" class="dp-divider dp-status-right" style="padding-top: 10px; border-top: 1px solid #dce3ed; font-size: 12px; line-height: 1.45;">
+            <a href="https://docs.plus/#settings?tab=notifications" class="dp-link" style="color: #155cc0; font-weight: 600; text-decoration: none;">Manage preferences</a><span class="dp-meta" style="color: #dce3ed; margin: 0 6px;">&middot;</span><a href="https://docs.plus/unsubscribe" class="dp-link" style="color: #155cc0; font-weight: 600; text-decoration: none;">Unsubscribe</a>
+          </td>
+        </tr>
+      </table>
+    </td>
   </tr>
 </table>
-
-
-
             </td>
           </tr>
-
         </table>
-
-        <!-- Copyright -->
-        <p style="margin: 24px 0 0; color: #636a76; font-size: 11px; text-align: center;">
-          &copy; 2026 docs.plus. All rights reserved.
-        </p>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width: 100%; max-width: 960px;">
+          <tr>
+            <td align="center" style="padding-top: 20px;">
+              <p class="dp-meta" style="margin: 0 0 4px; color: #636a76; font-size: 11px; line-height: 1.5; text-align: center;">
+                You participated in this document
+              </p>
+              <p class="dp-meta" style="margin: 0; color: #636a76; font-size: 11px; line-height: 1.5; text-align: center;">
+                &copy; 2026 docs.plus &middot; Newspeak House, 133-135 Bethnal Green Road, London E2 7DG, UK &middot; <a href="https://docs.plus/privacy" class="dp-link" style="color: #155cc0; text-decoration: none;">Privacy</a>
+              </p>
+            </td>
+          </tr>
+        </table>
+        <!--[if mso]>
+        </td></tr></table>
+        <![endif]-->
       </td>
     </tr>
   </table>
 </body>
-</html>
-
-"
+</html>"
 `;
 
 exports[`buildDigestEmail snapshot — content changes 1`] = `
@@ -274,7 +367,45 @@ exports[`buildDigestEmail snapshot — content changes 1`] = `
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="X-UA-Compatible" content="IE=edge">
-  <title>docs.plus</title>
+  <meta name="color-scheme" content="light dark">
+  <meta name="supported-color-schemes" content="light dark">
+  <title>API Documentation — 3 sections changed, 2 messages</title>
+  <style type="text/css">
+    :root {
+      color-scheme: light dark;
+      supported-color-schemes: light dark;
+    }
+    @media (prefers-color-scheme: dark) {
+      body, .dp-well { background-color: #070d18 !important; }
+      .dp-sheet { background-color: #0b1220 !important; border-color: #2d3f57 !important; }
+      .dp-subcard { background-color: #0f172a !important; border-color: #2d3f57 !important; }
+      .dp-divider { border-color: #2d3f57 !important; }
+      .dp-text { color: #e5e7eb !important; }
+      .dp-muted, .dp-meta { color: #94a3b8 !important; }
+      .dp-link { color: #6ea8ff !important; }
+      .dp-btn { background-color: #6ea8ff !important; color: #0b1220 !important; }
+      .dp-code { background-color: #1e293b !important; color: #cbd5e1 !important; }
+      .dp-tag { background-color: #1e293b !important; color: #94a3b8 !important; border-color: #2d3f57 !important; }
+      .dp-added { background-color: #14532d !important; color: #dcfce7 !important; border-bottom-color: #22c55e !important; }
+      .dp-removed { background-color: #450a0a !important; color: #fecaca !important; }
+    }
+    @media only screen and (max-width: 600px) {
+      .dp-outer-pad { padding: 16px 8px !important; }
+      .dp-sheet-pad { padding: 20px 16px 16px !important; }
+      .dp-status-table, .dp-status-table tbody, .dp-status-table tr, .dp-status-table td {
+        display: block !important;
+        width: 100% !important;
+        text-align: left !important;
+      }
+      .dp-status-right { padding-top: 8px !important; }
+      .dp-reader-avatar table, .dp-reader-avatar td, .dp-reader-avatar img {
+        width: 32px !important;
+        height: 32px !important;
+        line-height: 32px !important;
+        font-size: 13px !important;
+      }
+    }
+  </style>
   <!--[if mso]>
   <style type="text/css">
     table { border-collapse: collapse; }
@@ -282,19 +413,21 @@ exports[`buildDigestEmail snapshot — content changes 1`] = `
   </style>
   <![endif]-->
 </head>
-<body style="margin: 0; padding: 0; font-family: Helvetica, Arial, sans-serif; background-color: #eef1f6; -webkit-font-smoothing: antialiased;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: #eef1f6;">
+<body bgcolor="#eef1f6" class="dp-well" style="margin: 0; padding: 0; font-family: Helvetica, Arial, sans-serif; background-color: #eef1f6; color: #0f172a; -webkit-font-smoothing: antialiased;">
+  <div style="display: none; max-height: 0; overflow: hidden; font-size: 1px; line-height: 1px; color: #eef1f6; opacity: 0; mso-hide: all;">Rate limiting · Retries · John Doe: Hey @Jane, review the auth section?&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#eef1f6" class="dp-well" style="background-color: #eef1f6;">
     <tr>
-      <td align="center" style="padding: 32px 16px;">
-        <table role="presentation" class="content" width="100%" cellpadding="0" cellspacing="0" style="max-width: 960px; background-color: #ffffff; border: 1px solid #dce3ed; border-radius: 10px;">
-
+      <td align="center" class="dp-outer-pad" style="padding: 32px 16px;">
+        <!--[if mso]>
+        <table role="presentation" width="960" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td>
+        <![endif]-->
+        <table role="presentation" class="content dp-sheet" width="100%" cellpadding="0" cellspacing="0" bgcolor="#ffffff" style="width: 100%; max-width: 960px; background-color: #ffffff; border: 1px solid #dce3ed; border-radius: 10px;">
           <tr>
-            <td style="padding: 28px 32px 20px;">
+            <td class="dp-sheet-pad" style="padding: 28px 32px 20px;">
               
-
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-bottom: 8px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
   <tr>
-    <td style="padding-bottom: 18px; border-bottom: 1px solid #dce3ed;">
+    <td class="dp-divider" style="padding-bottom: 18px; border-bottom: 1px solid #dce3ed;">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
         <tr>
           <td width="36" valign="middle">
@@ -303,22 +436,26 @@ exports[`buildDigestEmail snapshot — content changes 1`] = `
             </a>
           </td>
           <td valign="middle" style="padding-left: 10px;">
-            <a href="https://docs.plus/api-docs" style="color: #0f172a; font-size: 20px; font-weight: 600; line-height: 1.2; text-decoration: none;">API Documentation</a>
+            <a href="https://docs.plus/api-docs" class="dp-text" style="color: #0f172a; font-size: 20px; font-weight: 600; line-height: 1.2; text-decoration: none;"><bdi>API Documentation</bdi></a>
           </td>
-          <td width="120" align="right" valign="middle">
+          <td width="116" align="right" valign="middle">
             <table role="presentation" cellpadding="0" cellspacing="0" align="right">
               <tr>
                 <td valign="bottom" style="padding-top: 6px;">
                   <a href="https://docs.plus/api-docs#notifications" style="text-decoration: none;"><img src="https://docs.plus/email/bell.png" width="20" height="20" alt="Notifications" style="display: block; width: 20px; height: 20px; border: 0;"></a>
                 </td>
-                <td valign="top" style="padding-right: 14px;">
-                  <a href="https://docs.plus/api-docs#notifications" style="display: block; height: 14px; min-width: 14px; padding: 0 4px; border-radius: 7px; background-color: #dc2626; color: #ffffff; font-size: 9px; font-weight: 700; line-height: 14px; text-align: center; text-decoration: none; font-family: Arial, sans-serif;">3</a>
+                <td valign="top" style="padding-right: 12px;">
+                  <table role="presentation" cellpadding="0" cellspacing="0">
+                    <tr>
+                      <td align="center" valign="middle" bgcolor="#dc2626" style="height: 14px; min-width: 14px; padding: 0 4px; border-radius: 7px; background-color: #dc2626;">
+                        <a href="https://docs.plus/api-docs#notifications" style="display: block; color: #ffffff; font-size: 9px; font-weight: 700; line-height: 14px; text-align: center; text-decoration: none; font-family: Helvetica, Arial, sans-serif;">3</a>
+                      </td>
+                    </tr>
+                  </table>
                 </td>
-                <td valign="middle"><table role="presentation" cellpadding="0" cellspacing="0" style="width: 48px; height: 48px; border-radius: 50%; background: #1a73e8;">
+                <td valign="middle" class="dp-reader-avatar"><table role="presentation" cellpadding="0" cellspacing="0" width="48" height="48" bgcolor="#1a73e8" style="width: 48px; height: 48px; border-radius: 50%; background-color: #1a73e8;">
     <tr>
-      <td align="center" valign="middle" style="color: #ffffff; font-weight: 600; font-size: 19px; font-family: Helvetica, Arial, sans-serif;">
-        J
-      </td>
+      <td width="48" height="48" align="center" valign="middle" bgcolor="#1a73e8" style="color: #ffffff; font-weight: 600; font-size: 19px; line-height: 48px; font-family: Helvetica, Arial, sans-serif; border-radius: 50%;">J</td>
     </tr>
   </table></td>
               </tr>
@@ -329,120 +466,107 @@ exports[`buildDigestEmail snapshot — content changes 1`] = `
     </td>
   </tr>
 </table>
-
-
-
 <p style="margin: 22px 0 0;">
-  <a href="https://docs.plus/api-docs?id=rate-limiting" style="color: #0f172a; font-size: 18px; font-weight: 700; line-height: 1.25; text-decoration: none;">Rate limiting</a><span style="margin-left: 6px; color: #69707e; font-size: 12px; font-weight: 400;">Edited</span>
+  <a href="https://docs.plus/api-docs?id=rate-limiting" class="dp-text" style="color: #0f172a; font-size: 18px; font-weight: 700; line-height: 1.25; text-decoration: none;"><bdi>Rate limiting</bdi></a><span class="dp-meta" style="margin-left: 6px; color: #636a76; font-size: 12px; font-weight: 400;">Edited</span>
 </p>
-
-
-
 <p style="margin: 22px 0 0;">
-  <a href="https://docs.plus/api-docs?id=retries" style="color: #0f172a; font-size: 18px; font-weight: 700; line-height: 1.25; text-decoration: none;">Retries</a>
+  <a href="https://docs.plus/api-docs?id=retries" class="dp-text" style="color: #0f172a; font-size: 18px; font-weight: 700; line-height: 1.25; text-decoration: none;"><bdi>Retries</bdi></a>
 </p>
-
-
-
-<p style="margin: 12px 0 0; color: #1f2937; font-size: 15px; line-height: 1.45;">
-<span style="">Retries use </span><span style="background-color:#fee2e2;color:#4b5563;text-decoration:line-through;border-radius:2px;">a new</span><span style="background-color:#d1fae5;border-radius:2px;">the same</span><span style=""> key.</span>
-</p>
-
-
-
+<p dir="auto" class="dp-text" style="margin: 12px 0 0; color: #0f172a; font-size: 15px; line-height: 1.5;">Retries use <del class="dp-removed" style="background-color:#fee2e2;color:#4b5563;text-decoration:line-through;border-radius:2px;padding:0 2px;">a new</del> <ins class="dp-added" style="background-color:#d1fae5;color:#0f172a;text-decoration:none;border-bottom:2px solid #16a34a;border-radius:2px;padding:0 2px;">the same</ins> key.</p>
 <p style="margin: 22px 0 0;">
-  <a href="https://docs.plus/api-docs" style="color: #0f172a; font-size: 18px; font-weight: 700; line-height: 1.25; text-decoration: none;"><span style="background-color:#fee2e2;color:#4b5563;text-decoration:line-through;border-radius:2px;">Old limits</span></a>
+  <a href="https://docs.plus/api-docs" class="dp-text" style="color: #0f172a; font-size: 18px; font-weight: 700; line-height: 1.25; text-decoration: none;"><del class="dp-removed" style="background-color:#fee2e2;color:#4b5563;text-decoration:line-through;border-radius:2px;padding:0 2px;"><bdi>Old limits</bdi></del></a>
 </p>
-
-
-
-<p style="margin: 12px 0 0; color: #1f2937; font-size: 15px; line-height: 1.45;">
-<span style="background-color:#fee2e2;color:#4b5563;text-decoration:line-through;border-radius:2px;">Each key allows ten calls a minute.</span>
-</p>
-
-
-
+<p dir="auto" class="dp-text" style="margin: 12px 0 0; color: #0f172a; font-size: 15px; line-height: 1.5;"><del class="dp-removed" style="background-color:#fee2e2;color:#4b5563;text-decoration:line-through;border-radius:2px;padding:0 2px;">Each key allows ten calls a minute.</del></p>
 <p style="margin: 22px 0 0;">
-  <a href="https://docs.plus/api-docs?chatroom=ch-001" style="color: #0f172a; font-size: 18px; font-weight: 700; line-height: 1.25; text-decoration: none;"># general</a>
+  <a href="https://docs.plus/api-docs?chatroom=ch-001" class="dp-text" style="color: #0f172a; font-size: 18px; font-weight: 700; line-height: 1.25; text-decoration: none;"><bdi># general</bdi></a>
 </p>
-
-
-
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top: 12px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
   <tr>
-    <td width="40" valign="top"><table role="presentation" cellpadding="0" cellspacing="0" style="width: 32px; height: 32px; border-radius: 50%; background: #1a73e8;">
+    <td style="padding-top: 12px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+        <tr>
+          <td width="36" valign="top"><table role="presentation" cellpadding="0" cellspacing="0" width="32" height="32" bgcolor="#1a73e8" style="width: 32px; height: 32px; border-radius: 50%; background-color: #1a73e8;">
     <tr>
-      <td align="center" valign="middle" style="color: #ffffff; font-weight: 600; font-size: 12px; font-family: Helvetica, Arial, sans-serif;">
-        J
-      </td>
+      <td width="32" height="32" align="center" valign="middle" bgcolor="#1a73e8" style="color: #ffffff; font-weight: 600; font-size: 12px; line-height: 32px; font-family: Helvetica, Arial, sans-serif; border-radius: 50%;">J</td>
     </tr>
   </table></td>
-    <td style="padding-left: 10px;" valign="top">
-      <p style="margin: 0; color: #1f2937; font-size: 14px; font-weight: 600; line-height: 1.3;">
-        <span style="color: #1a73e8;">@</span> John Doe
-      </p>
-      <p style="margin: 2px 0 0; color: #69707e; font-size: 13px; line-height: 1.4;">Hey @Jane, review the auth section?</p>
-    </td>
-    <td width="48" align="right" valign="middle">
-      <a href="https://docs.plus/api-docs?chatroom=ch-001" style="color: #1a73e8; font-size: 13px; font-weight: 600; text-decoration: none;">View</a>
+          <td style="padding-left: 10px;" valign="top">
+            <p class="dp-text" style="margin: 0; color: #0f172a; font-size: 14px; font-weight: 600; line-height: 1.3;">
+              <span class="dp-link" style="color: #155cc0;">@</span> <bdi>John Doe</bdi>
+            </p>
+            <p dir="auto" class="dp-muted" style="margin: 2px 0 0; color: #475569; font-size: 13px; line-height: 1.4;">Hey @Jane, review the auth section?</p>
+          </td>
+          <td width="44" align="right" valign="middle">
+            <a href="https://docs.plus/api-docs?chatroom=ch-001" class="dp-link" style="color: #155cc0; font-size: 13px; font-weight: 600; text-decoration: none;">View</a>
+          </td>
+        </tr>
+      </table>
     </td>
   </tr>
 </table>
-
-
-
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top: 12px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
   <tr>
-    <td width="40" valign="top"><table role="presentation" cellpadding="0" cellspacing="0" style="width: 32px; height: 32px; border-radius: 50%; background: #1a73e8;">
+    <td style="padding-top: 12px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+        <tr>
+          <td width="36" valign="top"><table role="presentation" cellpadding="0" cellspacing="0" width="32" height="32" bgcolor="#1a73e8" style="width: 32px; height: 32px; border-radius: 50%; background-color: #1a73e8;">
     <tr>
-      <td align="center" valign="middle" style="color: #ffffff; font-weight: 600; font-size: 12px; font-family: Helvetica, Arial, sans-serif;">
-        A
-      </td>
+      <td width="32" height="32" align="center" valign="middle" bgcolor="#1a73e8" style="color: #ffffff; font-weight: 600; font-size: 12px; line-height: 32px; font-family: Helvetica, Arial, sans-serif; border-radius: 50%;">A</td>
     </tr>
   </table></td>
-    <td style="padding-left: 10px;" valign="top">
-      <p style="margin: 0; color: #1f2937; font-size: 14px; font-weight: 600; line-height: 1.3;">
-        <span style="color: #1a73e8;">↩</span> Alice Chen
-      </p>
-      <p style="margin: 2px 0 0; color: #69707e; font-size: 13px; line-height: 1.4;">Added rate limiting docs.</p>
-    </td>
-    <td width="48" align="right" valign="middle">
-      <a href="https://docs.plus/api-docs?chatroom=ch-001" style="color: #1a73e8; font-size: 13px; font-weight: 600; text-decoration: none;">View</a>
+          <td style="padding-left: 10px;" valign="top">
+            <p class="dp-text" style="margin: 0; color: #0f172a; font-size: 14px; font-weight: 600; line-height: 1.3;">
+              <span class="dp-link" style="color: #155cc0;">↩</span> <bdi>Alice Chen</bdi>
+            </p>
+            <p dir="auto" class="dp-muted" style="margin: 2px 0 0; color: #475569; font-size: 13px; line-height: 1.4;">Added rate limiting docs.</p>
+          </td>
+          <td width="44" align="right" valign="middle">
+            <a href="https://docs.plus/api-docs?chatroom=ch-001" class="dp-link" style="color: #155cc0; font-size: 13px; font-weight: 600; text-decoration: none;">View</a>
+          </td>
+        </tr>
+      </table>
     </td>
   </tr>
 </table>
-
-
-
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 22px 0 28px; border-top: 1px solid #dce3ed;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
   <tr>
-    <td valign="middle" style="padding-top: 10px; color: #69707e; font-size: 12px; line-height: 1.4;">✏️ Changed since you left, 1 day ago.</td>
-    <td align="right" valign="middle" style="padding-top: 10px; font-size: 12px; white-space: nowrap;">
-    <a href="https://docs.plus/#settings?tab=notifications" style="color: #1a73e8; text-decoration: none;">Manage preferences</a>
-    <span style="color: #e5e7eb; margin: 0 8px;">|</span>
-    <a href="https://docs.plus/unsubscribe" style="color: #1a73e8; text-decoration: none;">Unsubscribe</a>
-  </td>
+    <td style="padding: 22px 0 8px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="dp-status-table">
+        <tr>
+          <td valign="middle" class="dp-divider dp-meta" style="padding-top: 10px; border-top: 1px solid #dce3ed; color: #636a76; font-size: 12px; line-height: 1.45;">
+            ✏️ Changed since you left, 1 day ago. <a href="https://docs.plus/api-docs#history?compare=since" class="dp-link" style="color: #155cc0; font-weight: 600; text-decoration: none;">Review changes</a>
+          </td>
+          <td align="right" valign="middle" class="dp-divider dp-status-right" style="padding-top: 10px; border-top: 1px solid #dce3ed; font-size: 12px; line-height: 1.45;">
+            <a href="https://docs.plus/#settings?tab=notifications" class="dp-link" style="color: #155cc0; font-weight: 600; text-decoration: none;">Manage preferences</a><span class="dp-meta" style="color: #dce3ed; margin: 0 6px;">&middot;</span><a href="https://docs.plus/unsubscribe" class="dp-link" style="color: #155cc0; font-weight: 600; text-decoration: none;">Unsubscribe</a>
+          </td>
+        </tr>
+      </table>
+    </td>
   </tr>
 </table>
-
-
-
             </td>
           </tr>
-
         </table>
-
-        <!-- Copyright -->
-        <p style="margin: 24px 0 0; color: #636a76; font-size: 11px; text-align: center;">
-          &copy; 2026 docs.plus. All rights reserved.
-        </p>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width: 100%; max-width: 960px;">
+          <tr>
+            <td align="center" style="padding-top: 20px;">
+              <p class="dp-meta" style="margin: 0 0 4px; color: #636a76; font-size: 11px; line-height: 1.5; text-align: center;">
+                You participated in this document
+              </p>
+              <p class="dp-meta" style="margin: 0; color: #636a76; font-size: 11px; line-height: 1.5; text-align: center;">
+                &copy; 2026 docs.plus &middot; Newspeak House, 133-135 Bethnal Green Road, London E2 7DG, UK &middot; <a href="https://docs.plus/privacy" class="dp-link" style="color: #155cc0; text-decoration: none;">Privacy</a>
+              </p>
+            </td>
+          </tr>
+        </table>
+        <!--[if mso]>
+        </td></tr></table>
+        <![endif]-->
       </td>
     </tr>
   </table>
 </body>
-</html>
-
-"
+</html>"
 `;
 
 exports[`renderNewDocumentEmail snapshot 1`] = `
@@ -452,7 +576,45 @@ exports[`renderNewDocumentEmail snapshot 1`] = `
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="X-UA-Compatible" content="IE=edge">
-  <title>docs.plus</title>
+  <meta name="color-scheme" content="light dark">
+  <meta name="supported-color-schemes" content="light dark">
+  <title>New document: Product Roadmap Q1</title>
+  <style type="text/css">
+    :root {
+      color-scheme: light dark;
+      supported-color-schemes: light dark;
+    }
+    @media (prefers-color-scheme: dark) {
+      body, .dp-well { background-color: #070d18 !important; }
+      .dp-sheet { background-color: #0b1220 !important; border-color: #2d3f57 !important; }
+      .dp-subcard { background-color: #0f172a !important; border-color: #2d3f57 !important; }
+      .dp-divider { border-color: #2d3f57 !important; }
+      .dp-text { color: #e5e7eb !important; }
+      .dp-muted, .dp-meta { color: #94a3b8 !important; }
+      .dp-link { color: #6ea8ff !important; }
+      .dp-btn { background-color: #6ea8ff !important; color: #0b1220 !important; }
+      .dp-code { background-color: #1e293b !important; color: #cbd5e1 !important; }
+      .dp-tag { background-color: #1e293b !important; color: #94a3b8 !important; border-color: #2d3f57 !important; }
+      .dp-added { background-color: #14532d !important; color: #dcfce7 !important; border-bottom-color: #22c55e !important; }
+      .dp-removed { background-color: #450a0a !important; color: #fecaca !important; }
+    }
+    @media only screen and (max-width: 600px) {
+      .dp-outer-pad { padding: 16px 8px !important; }
+      .dp-sheet-pad { padding: 20px 16px 16px !important; }
+      .dp-status-table, .dp-status-table tbody, .dp-status-table tr, .dp-status-table td {
+        display: block !important;
+        width: 100% !important;
+        text-align: left !important;
+      }
+      .dp-status-right { padding-top: 8px !important; }
+      .dp-reader-avatar table, .dp-reader-avatar td, .dp-reader-avatar img {
+        width: 32px !important;
+        height: 32px !important;
+        line-height: 32px !important;
+        font-size: 13px !important;
+      }
+    }
+  </style>
   <!--[if mso]>
   <style type="text/css">
     table { border-collapse: collapse; }
@@ -460,128 +622,139 @@ exports[`renderNewDocumentEmail snapshot 1`] = `
   </style>
   <![endif]-->
 </head>
-<body style="margin: 0; padding: 0; font-family: Helvetica, Arial, sans-serif; background-color: #f5f5f5; -webkit-font-smoothing: antialiased;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: #f5f5f5;">
+<body bgcolor="#eef1f6" class="dp-well" style="margin: 0; padding: 0; font-family: Helvetica, Arial, sans-serif; background-color: #eef1f6; color: #0f172a; -webkit-font-smoothing: antialiased;">
+  <div style="display: none; max-height: 0; overflow: hidden; font-size: 1px; line-height: 1px; color: #eef1f6; opacity: 0; mso-hide: all;">Created by Alice Chen (alice@example.com)&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#eef1f6" class="dp-well" style="background-color: #eef1f6;">
     <tr>
-      <td align="center" style="padding: 40px 20px;">
-        <table role="presentation" class="content" width="600" cellpadding="0" cellspacing="0" style="background-color: #ffffff; border: 1px solid #dce3ed; border-radius: 10px; overflow: hidden;">
-
+      <td align="center" class="dp-outer-pad" style="padding: 28px 16px;">
+        <!--[if mso]>
+        <table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td>
+        <![endif]-->
+        <table role="presentation" class="content dp-sheet" width="100%" cellpadding="0" cellspacing="0" bgcolor="#ffffff" style="width: 100%; max-width: 600px; background-color: #ffffff; border: 1px solid #dce3ed; border-radius: 10px;">
           <tr>
-            <td style="background: #1a73e8; padding: 24px 32px; text-align: center;">
-              <h1 style="margin: 0; color: #ffffff; font-size: 22px; font-weight: 600; letter-spacing: -0.3px;">docs.plus</h1>
-            </td>
-          </tr>
-
-          <tr>
-            <td style="padding: 32px;">
-              <p style="margin: 0 0 24px; color: #1f2937; font-size: 16px; font-weight: 600;">
-  New Document Created
-</p>
-
-<!-- Creator Card -->
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: #f9fafb; border-radius: 10px; border: 1px solid #e5e7eb; margin-bottom: 24px;">
+            <td class="dp-sheet-pad" style="padding: 24px 28px 20px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                <tr>
+                  <td class="dp-divider" style="padding-bottom: 14px; border-bottom: 1px solid #dce3ed;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                      <tr>
+                        <td width="30" valign="middle">
+                          <a href="https://docs.plus" style="text-decoration: none;">
+                            <img src="https://docs.plus/email/mark.png" width="24" height="24" alt="docs.plus" style="display: block; width: 24px; height: 24px; border: 0;">
+                          </a>
+                        </td>
+                        <td valign="middle" style="padding-left: 8px;">
+                          <a href="https://docs.plus" class="dp-text" style="color: #0f172a; font-size: 16px; font-weight: 700; letter-spacing: -0.02em; text-decoration: none;">docs.plus</a>
+                        </td>
+                        <td align="right" valign="middle">
+                          <span class="dp-tag" style="display: inline-block; background-color: #eef1f6; border: 1px solid #dce3ed; color: #475569; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px;">Admin alert</span>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding-top: 18px;">
+                    <h1 class="dp-text" style="margin: 0 0 14px; color: #0f172a; font-size: 20px; line-height: 28px; font-weight: 600;">
+  New document created
+</h1>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
   <tr>
-    <td style="padding: 24px;">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+    <td style="padding-bottom: 18px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#f8fafc" class="dp-subcard" style="background-color: #f8fafc; border-radius: 10px; border: 1px solid #dce3ed;">
         <tr>
-          <td width="60" valign="top">
-            <table role="presentation" cellpadding="0" cellspacing="0" style="width: 48px; height: 48px; border-radius: 50%; background: #1a73e8;">
+          <td style="padding: 14px 16px;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+              <tr>
+                <td width="44" valign="middle">
+                  <table role="presentation" cellpadding="0" cellspacing="0" width="36" height="36" bgcolor="#1a73e8" style="width: 36px; height: 36px; border-radius: 50%; background-color: #1a73e8;">
     <tr>
-      <td align="center" valign="middle" style="color: #ffffff; font-weight: 600; font-size: 19px; font-family: Helvetica, Arial, sans-serif;">
-        A
-      </td>
+      <td width="36" height="36" align="center" valign="middle" bgcolor="#1a73e8" style="color: #ffffff; font-weight: 600; font-size: 14px; line-height: 36px; font-family: Helvetica, Arial, sans-serif; border-radius: 50%;">A</td>
     </tr>
   </table>
-          </td>
-          <td style="padding-left: 12px;" valign="top">
-            <p style="margin: 0 0 4px; color: #1f2937; font-size: 15px; font-weight: 600;">
-              Alice Chen
-            </p>
-            
-            <p style="margin: 0; color: #69707e; font-size: 13px;">alice@example.com</p>
-            
+                </td>
+                <td style="padding-left: 10px;" valign="middle">
+                  <p class="dp-text" style="margin: 0; color: #0f172a; font-size: 14px; font-weight: 600; line-height: 20px;">
+                    <bdi>Alice Chen</bdi>
+                  </p>
+                  <p class="dp-meta" style="margin: 1px 0 0; color: #636a76; font-size: 12.5px; line-height: 18px;">alice@example.com</p>
+                </td>
+              </tr>
+            </table>
           </td>
         </tr>
       </table>
     </td>
   </tr>
-</table>
-
-<!-- Document Details -->
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-bottom: 24px;">
   <tr>
-    <td style="padding: 8px 0; border-bottom: 1px solid #e5e7eb;">
-      <strong style="color: #1f2937; font-size: 13px;">Name</strong>
-    </td>
-    <td style="padding: 8px 0; border-bottom: 1px solid #e5e7eb; color: #69707e; font-size: 13px;">
-      Product Roadmap Q1
+    <td style="padding-bottom: 20px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+        <tr>
+          <td width="108" class="dp-divider dp-meta" style="padding: 8px 0; border-bottom: 1px solid #dce3ed; color: #636a76; font-size: 13px; font-weight: 600;">Pad title</td>
+          <td class="dp-divider dp-text" style="padding: 8px 0; border-bottom: 1px solid #dce3ed; color: #0f172a; font-size: 13px; font-weight: 600;"><bdi>Product Roadmap Q1</bdi></td>
+        </tr>
+        <tr>
+          <td class="dp-divider dp-meta" style="padding: 8px 0; border-bottom: 1px solid #dce3ed; color: #636a76; font-size: 13px; font-weight: 600;">Slug</td>
+          <td class="dp-divider" style="padding: 8px 0; border-bottom: 1px solid #dce3ed;">
+            <code class="dp-code" style="background-color: #eef1f6; padding: 2px 6px; border-radius: 4px; font-size: 12px; color: #334155;">product-roadmap-q1</code>
+          </td>
+        </tr>
+        <tr>
+          <td class="dp-divider dp-meta" style="padding: 8px 0; border-bottom: 1px solid #dce3ed; color: #636a76; font-size: 13px; font-weight: 600;">Document ID</td>
+          <td class="dp-divider" style="padding: 8px 0; border-bottom: 1px solid #dce3ed;">
+            <code class="dp-code" style="background-color: #eef1f6; padding: 2px 6px; border-radius: 4px; font-size: 12px; color: #334155;">doc-abc-123</code>
+          </td>
+        </tr>
+        <tr>
+          <td class="dp-meta" style="padding: 8px 0; color: #636a76; font-size: 13px; font-weight: 600;">Created</td>
+          <td class="dp-muted" style="padding: 8px 0; color: #475569; font-size: 13px;">2026-02-17T12:00:00Z</td>
+        </tr>
+      </table>
     </td>
   </tr>
   <tr>
-    <td style="padding: 8px 0; border-bottom: 1px solid #e5e7eb;">
-      <strong style="color: #1f2937; font-size: 13px;">Slug</strong>
-    </td>
-    <td style="padding: 8px 0; border-bottom: 1px solid #e5e7eb;">
-      <code style="background: #f3f4f6; padding: 2px 6px; border-radius: 4px; font-size: 12px; color: #69707e;">product-roadmap-q1</code>
-    </td>
-  </tr>
-  <tr>
-    <td style="padding: 8px 0; border-bottom: 1px solid #e5e7eb;">
-      <strong style="color: #1f2937; font-size: 13px;">ID</strong>
-    </td>
-    <td style="padding: 8px 0; border-bottom: 1px solid #e5e7eb;">
-      <code style="background: #f3f4f6; padding: 2px 6px; border-radius: 4px; font-size: 11px; color: #636a76;">doc-abc-123</code>
-    </td>
-  </tr>
-  <tr>
-    <td style="padding: 8px 0;">
-      <strong style="color: #1f2937; font-size: 13px;">Created</strong>
-    </td>
-    <td style="padding: 8px 0; color: #69707e; font-size: 13px;">
-      2026-02-17T12:00:00Z
+    <td align="left">
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse: separate;"><tr><td align="center" valign="middle" bgcolor="#1a73e8" class="dp-btn" style="background-color: #1a73e8; border-radius: 8px; padding: 10px 20px; "><a href="https://docs.plus/product-roadmap-q1" class="dp-btn" style="display: inline-block; color: #ffffff; text-decoration: none; font-family: Helvetica, Arial, sans-serif; font-size: 14px; font-weight: 600; line-height: 20px;">Open document</a></td></tr></table>
     </td>
   </tr>
 </table>
-
-<!-- CTA Button -->
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-  <tr>
-    <td align="center">
-      <a href="https://docs.plus/product-roadmap-q1" style="display: inline-block; background: #1a73e8; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 8px; font-size: 14px; font-weight: 500; ">View Document</a>
-    </td>
-  </tr>
-</table>
-
-
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding-top: 22px;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                      <tr>
+                        <td class="dp-divider" style="padding-top: 12px; border-top: 1px solid #dce3ed; font-size: 12px; line-height: 18px; color: #636a76;">
+                          <a href="https://docs.plus" class="dp-link" style="color: #155cc0; font-weight: 600; text-decoration: none;">Go to docs.plus</a>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+              </table>
             </td>
           </tr>
-
-          <tr>
-            <td style="padding: 24px 32px; border-top: 1px solid #e5e7eb; background-color: #f9fafb;">
-              <p style="margin: 0 0 8px; color: #636a76; font-size: 12px; text-align: center; line-height: 1.5;">
-                You're receiving this because you have email notifications enabled.
-              </p>
-              <p style="margin: 0; color: #636a76; font-size: 12px; text-align: center;">
-                
-    <a href="https://docs.plus" style="color: #1a73e8; text-decoration: none;">Go to docs.plus</a>
-  
-              </p>
-            </td>
-          </tr>
-
         </table>
-
-        <!-- Copyright -->
-        <p style="margin: 24px 0 0; color: #636a76; font-size: 11px; text-align: center;">
-          &copy; 2026 docs.plus. All rights reserved.
-        </p>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width: 100%; max-width: 600px;">
+          <tr>
+            <td align="center" style="padding-top: 20px;">
+              <p class="dp-meta" style="margin: 0 0 4px; color: #636a76; font-size: 11px; line-height: 1.5; text-align: center;">
+                Operational admin alert · Recipient list comes from EMAIL_NOTIFICATION_RECIPIENTS.
+              </p>
+              <p class="dp-meta" style="margin: 0; color: #636a76; font-size: 11px; line-height: 1.5; text-align: center;">
+                &copy; 2026 docs.plus &middot; Newspeak House, 133-135 Bethnal Green Road, London E2 7DG, UK &middot; <a href="https://docs.plus/privacy" class="dp-link" style="color: #155cc0; text-decoration: none;">Privacy</a>
+              </p>
+            </td>
+          </tr>
+        </table>
+        <!--[if mso]>
+        </td></tr></table>
+        <![endif]-->
       </td>
     </tr>
   </table>
 </body>
-</html>
-
-"
+</html>"
 `;
 
 exports[`renderUnsubscribePage snapshot — success 1`] = `
@@ -590,6 +763,7 @@ exports[`renderUnsubscribePage snapshot — success 1`] = `
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
   <title>Unsubscribed - docs.plus</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -597,7 +771,7 @@ exports[`renderUnsubscribePage snapshot — success 1`] = `
     body {
       font-family: Helvetica, Arial, sans-serif;
       background: #eef1f6;
-      color: #1f2937;
+      color: #0f172a;
       -webkit-font-smoothing: antialiased;
     }
     main {
@@ -625,7 +799,7 @@ exports[`renderUnsubscribePage snapshot — success 1`] = `
       gap: 8px;
       min-height: 40px;
       border-radius: 8px;
-      color: #1f2937;
+      color: #0f172a;
       text-decoration: none;
       font-size: 18px;
       line-height: 28px;
@@ -657,9 +831,18 @@ exports[`renderUnsubscribePage snapshot — success 1`] = `
       text-wrap: balance;
     }
     .message {
-      color: #69707e;
+      color: #475569;
       font-size: 14px;
       line-height: 20px;
+    }
+    .warning {
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: #f8fafc;
+      border: 1px solid #dce3ed;
+      color: #475569;
+      font-size: 13px;
+      line-height: 19px;
     }
     .primary {
       display: flex;
@@ -705,17 +888,18 @@ exports[`renderUnsubscribePage snapshot — success 1`] = `
       align-items: center;
       min-height: 40px;
       margin: -10px 0;
-      color: #1a73e8;
+      color: #155cc0;
       text-decoration: none;
       font-weight: 600;
     }
-    /* A web page, not mail: copy the webapp default dark theme (globals.scss). */
+    /* A web page, not mail: match the webapp default dark theme (globals.scss --pad-well). */
     @media (prefers-color-scheme: dark) {
-      body { background: #0f172a; }
+      body { background: #070d18; }
       body, .brand { color: #e5e7eb; }
       .card { background: #0b1220; border-color: #2d3f57; }
+      .warning { background: #0f172a; border-color: #2d3f57; color: #94a3b8; }
       .strip { border-top-color: #2d3f57; }
-      .message, .strip { color: #a4a7ae; }
+      .message, .strip { color: #94a3b8; }
       .primary { --btn-bg: #6ea8ff; color: #0b1220; }
       .quiet { color: #6ea8ff; }
       a:focus-visible, button:focus-visible { outline-color: #6ea8ff; }
@@ -735,6 +919,7 @@ exports[`renderUnsubscribePage snapshot — success 1`] = `
             <h1 id="unsubscribe-title">Unsubscribed</h1>
             <p class="message">You have been unsubscribed.</p>
           </div>
+          
           
           <a class="primary" href="https://docs.plus/#settings?tab=notifications">Manage preferences</a>
           
@@ -768,6 +953,7 @@ exports[`renderUnsubscribePage snapshot — error 1`] = `
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
   <title>Invalid Link - docs.plus</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -775,7 +961,7 @@ exports[`renderUnsubscribePage snapshot — error 1`] = `
     body {
       font-family: Helvetica, Arial, sans-serif;
       background: #eef1f6;
-      color: #1f2937;
+      color: #0f172a;
       -webkit-font-smoothing: antialiased;
     }
     main {
@@ -803,7 +989,7 @@ exports[`renderUnsubscribePage snapshot — error 1`] = `
       gap: 8px;
       min-height: 40px;
       border-radius: 8px;
-      color: #1f2937;
+      color: #0f172a;
       text-decoration: none;
       font-size: 18px;
       line-height: 28px;
@@ -835,9 +1021,18 @@ exports[`renderUnsubscribePage snapshot — error 1`] = `
       text-wrap: balance;
     }
     .message {
-      color: #69707e;
+      color: #475569;
       font-size: 14px;
       line-height: 20px;
+    }
+    .warning {
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: #f8fafc;
+      border: 1px solid #dce3ed;
+      color: #475569;
+      font-size: 13px;
+      line-height: 19px;
     }
     .primary {
       display: flex;
@@ -883,17 +1078,18 @@ exports[`renderUnsubscribePage snapshot — error 1`] = `
       align-items: center;
       min-height: 40px;
       margin: -10px 0;
-      color: #1a73e8;
+      color: #155cc0;
       text-decoration: none;
       font-weight: 600;
     }
-    /* A web page, not mail: copy the webapp default dark theme (globals.scss). */
+    /* A web page, not mail: match the webapp default dark theme (globals.scss --pad-well). */
     @media (prefers-color-scheme: dark) {
-      body { background: #0f172a; }
+      body { background: #070d18; }
       body, .brand { color: #e5e7eb; }
       .card { background: #0b1220; border-color: #2d3f57; }
+      .warning { background: #0f172a; border-color: #2d3f57; color: #94a3b8; }
       .strip { border-top-color: #2d3f57; }
-      .message, .strip { color: #a4a7ae; }
+      .message, .strip { color: #94a3b8; }
       .primary { --btn-bg: #6ea8ff; color: #0b1220; }
       .quiet { color: #6ea8ff; }
       a:focus-visible, button:focus-visible { outline-color: #6ea8ff; }
@@ -913,6 +1109,7 @@ exports[`renderUnsubscribePage snapshot — error 1`] = `
             <h1 id="unsubscribe-title">Invalid Link</h1>
             <p class="message">The link is expired.</p>
           </div>
+          
           
           <a class="primary" href="https://docs.plus/#settings?tab=notifications">Manage preferences</a>
           

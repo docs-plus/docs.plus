@@ -4,7 +4,45 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="X-UA-Compatible" content="IE=edge">
-  <title><%= it.h.APP_NAME %></title>
+  <meta name="color-scheme" content="light dark">
+  <meta name="supported-color-schemes" content="light dark">
+  <title><%= it.title || it.h.APP_NAME %></title>
+  <style type="text/css">
+    :root {
+      color-scheme: light dark;
+      supported-color-schemes: light dark;
+    }
+    @media (prefers-color-scheme: dark) {
+      body, .dp-well { background-color: <%= it.h.DARK_COLORS.well %> !important; }
+      .dp-sheet { background-color: <%= it.h.DARK_COLORS.sheet %> !important; border-color: <%= it.h.DARK_COLORS.border %> !important; }
+      .dp-subcard { background-color: <%= it.h.DARK_COLORS.subcard %> !important; border-color: <%= it.h.DARK_COLORS.border %> !important; }
+      .dp-divider { border-color: <%= it.h.DARK_COLORS.border %> !important; }
+      .dp-text { color: <%= it.h.DARK_COLORS.text %> !important; }
+      .dp-muted, .dp-meta { color: <%= it.h.DARK_COLORS.muted %> !important; }
+      .dp-link { color: <%= it.h.DARK_COLORS.primary %> !important; }
+      .dp-btn { background-color: <%= it.h.DARK_COLORS.primary %> !important; color: <%= it.h.DARK_COLORS.primaryContent %> !important; }
+      .dp-code { background-color: <%= it.h.DARK_COLORS.codeBg %> !important; color: <%= it.h.DARK_COLORS.codeInk %> !important; }
+      .dp-tag { background-color: <%= it.h.DARK_COLORS.codeBg %> !important; color: <%= it.h.DARK_COLORS.muted %> !important; border-color: <%= it.h.DARK_COLORS.border %> !important; }
+      .dp-added { background-color: <%= it.h.DARK_COLORS.addedBg %> !important; color: <%= it.h.DARK_COLORS.addedInk %> !important; border-bottom-color: <%= it.h.DARK_COLORS.addedBorder %> !important; }
+      .dp-removed { background-color: <%= it.h.DARK_COLORS.removedBg %> !important; color: <%= it.h.DARK_COLORS.removedInk %> !important; }
+    }
+    @media only screen and (max-width: 600px) {
+      .dp-outer-pad { padding: 16px 8px !important; }
+      .dp-sheet-pad { padding: 20px 16px 16px !important; }
+      .dp-status-table, .dp-status-table tbody, .dp-status-table tr, .dp-status-table td {
+        display: block !important;
+        width: 100% !important;
+        text-align: left !important;
+      }
+      .dp-status-right { padding-top: 8px !important; }
+      .dp-reader-avatar table, .dp-reader-avatar td, .dp-reader-avatar img {
+        width: 32px !important;
+        height: 32px !important;
+        line-height: 32px !important;
+        font-size: 13px !important;
+      }
+    }
+  </style>
   <!--[if mso]>
   <style type="text/css">
     table { border-collapse: collapse; }
@@ -12,44 +50,90 @@
   </style>
   <![endif]-->
 </head>
-<body style="margin: 0; padding: 0; font-family: <%~ it.h.FONT_STACK %>; background-color: <%= it.frame === 'sheet' ? it.h.COLORS.padWell : it.h.COLORS.outerBg %>; -webkit-font-smoothing: antialiased;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: <%= it.frame === 'sheet' ? it.h.COLORS.padWell : it.h.COLORS.outerBg %>;">
+<body bgcolor="<%= it.h.COLORS.padWell %>" class="dp-well" style="margin: 0; padding: 0; font-family: <%~ it.h.FONT_STACK %>; background-color: <%= it.h.COLORS.padWell %>; color: <%= it.h.COLORS.text %>; -webkit-font-smoothing: antialiased;">
+<% if (it.preheader) { %>
+  <div style="display: none; max-height: 0; overflow: hidden; font-size: 1px; line-height: 1px; color: <%= it.h.COLORS.padWell %>; opacity: 0; mso-hide: all;"><%= it.preheader %><%~ '&nbsp;&zwnj;'.repeat(45) %></div>
+<% } %>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="<%= it.h.COLORS.padWell %>" class="dp-well" style="background-color: <%= it.h.COLORS.padWell %>;">
     <tr>
-      <td align="center" style="padding: <%= it.frame === 'sheet' ? '32px 16px' : '40px 20px' %>;">
-        <table role="presentation" class="content" width="<%= it.frame === 'sheet' ? '100%' : '600' %>" cellpadding="0" cellspacing="0" style="<%= it.frame === 'sheet' ? 'max-width: 960px; background-color: ' + it.h.COLORS.white + '; border: 1px solid ' + it.h.COLORS.sheetBorder + '; border-radius: ' + it.h.RADIUS.lg + ';' : 'background-color: ' + it.h.COLORS.white + '; border: 1px solid ' + it.h.COLORS.sheetBorder + '; border-radius: ' + it.h.RADIUS.lg + '; overflow: hidden;' %>">
+      <td align="center" class="dp-outer-pad" style="padding: <%= it.frame === 'sheet' ? '32px 16px' : '28px 16px' %>;">
+        <!--[if mso]>
+        <table role="presentation" width="<%= it.frame === 'sheet' ? '960' : '600' %>" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td>
+        <![endif]-->
+        <table role="presentation" class="content dp-sheet" width="100%" cellpadding="0" cellspacing="0" bgcolor="<%= it.h.COLORS.white %>" style="width: 100%; max-width: <%= it.frame === 'sheet' ? '960px' : '600px' %>; background-color: <%= it.h.COLORS.white %>; border: 1px solid <%= it.h.COLORS.sheetBorder %>; border-radius: <%= it.h.RADIUS.lg %>;">
+          <tr>
+            <td class="dp-sheet-pad" style="padding: <%= it.frame === 'sheet' ? '28px 32px 20px' : '24px 28px 20px' %>;">
 <% if (it.frame !== 'sheet') { %>
-          <tr>
-            <td style="background: <%= it.h.COLORS.primary %>; padding: <%= it.h.SPACING.xl %> <%= it.h.SPACING.xxl %>; text-align: center;">
-              <h1 style="margin: 0; color: <%= it.h.COLORS.white %>; font-size: 22px; font-weight: 600; letter-spacing: -0.3px;"><%= it.h.APP_NAME %></h1>
-            </td>
-          </tr>
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                <tr>
+                  <td class="dp-divider" style="padding-bottom: 14px; border-bottom: 1px solid <%= it.h.COLORS.sheetBorder %>;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                      <tr>
+                        <td width="30" valign="middle">
+                          <a href="<%= it.h.APP_URL %>" style="text-decoration: none;">
+                            <img src="<%= it.h.APP_URL %>/email/mark.png" width="24" height="24" alt="<%= it.h.APP_NAME %>" style="display: block; width: 24px; height: 24px; border: 0;">
+                          </a>
+                        </td>
+                        <td valign="middle" style="padding-left: 8px;">
+                          <a href="<%= it.h.APP_URL %>" class="dp-text" style="color: <%= it.h.COLORS.text %>; font-size: 16px; font-weight: 700; letter-spacing: -0.02em; text-decoration: none;"><%= it.h.APP_NAME %></a>
+                        </td>
+<% if (it.headerTag) { %>
+                        <td align="right" valign="middle">
+                          <span class="dp-tag" style="display: inline-block; background-color: <%= it.h.COLORS.padWell %>; border: 1px solid <%= it.h.COLORS.sheetBorder %>; color: <%= it.h.COLORS.textMuted %>; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px;"><%= it.headerTag %></span>
+                        </td>
+<% } else if (it.headerMeta) { %>
+                        <td align="right" valign="middle">
+                          <span class="dp-meta" style="color: <%= it.h.COLORS.textMeta %>; font-size: 12px;"><%= it.headerMeta %></span>
+                        </td>
 <% } %>
-          <tr>
-            <td style="padding: <%= it.frame === 'sheet' ? '28px 32px 20px' : it.h.SPACING.xxl %>;">
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding-top: 18px;">
+                    <%~ it.body %>
+                  </td>
+                </tr>
+<% if (it.footerHtml) { %>
+                <tr>
+                  <td style="padding-top: 22px;">
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                      <tr>
+                        <td class="dp-divider" style="padding-top: 12px; border-top: 1px solid <%= it.h.COLORS.sheetBorder %>; font-size: 12px; line-height: 18px; color: <%= it.h.COLORS.textMeta %>;">
+                          <%~ it.footerHtml %>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+<% } %>
+              </table>
+<% } else { %>
               <%~ it.body %>
-            </td>
-          </tr>
-<% if (it.frame !== 'sheet') { %>
-          <tr>
-            <td style="padding: <%= it.h.SPACING.xl %> <%= it.h.SPACING.xxl %>; border-top: 1px solid <%= it.h.COLORS.border %>; background-color: <%= it.h.COLORS.background %>;">
-              <p style="margin: 0 0 <%= it.h.SPACING.sm %>; color: <%= it.h.COLORS.textMeta %>; font-size: 12px; text-align: center; line-height: 1.5;">
-                You're receiving this because you have email notifications enabled.
-              </p>
-              <p style="margin: 0; color: <%= it.h.COLORS.textMeta %>; font-size: 12px; text-align: center;">
-                <%~ it.footerHtml %>
-              </p>
-            </td>
-          </tr>
 <% } %>
+            </td>
+          </tr>
         </table>
-
-        <!-- Copyright -->
-        <p style="margin: <%= it.h.SPACING.xl %> 0 0; color: <%= it.h.COLORS.textMeta %>; font-size: 11px; text-align: center;">
-          &copy; <%= it.year %> <%= it.h.APP_NAME %>. All rights reserved.
-        </p>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width: 100%; max-width: <%= it.frame === 'sheet' ? '960px' : '600px' %>;">
+          <tr>
+            <td align="center" style="padding-top: 20px;">
+<% if (it.footerReason) { %>
+              <p class="dp-meta" style="margin: 0 0 4px; color: <%= it.h.COLORS.textMeta %>; font-size: 11px; line-height: 1.5; text-align: center;">
+                <%= it.footerReason %>
+              </p>
+<% } %>
+              <p class="dp-meta" style="margin: 0; color: <%= it.h.COLORS.textMeta %>; font-size: 11px; line-height: 1.5; text-align: center;">
+                &copy; <%= it.year %> <%= it.h.APP_NAME %> &middot; <%= it.h.LEGAL_OPERATOR %>, <%= it.h.LEGAL_POSTAL_ADDRESS %> &middot; <a href="<%= it.h.APP_URL %>/privacy" class="dp-link" style="color: <%= it.h.COLORS.primaryInk %>; text-decoration: none;">Privacy</a>
+              </p>
+            </td>
+          </tr>
+        </table>
+        <!--[if mso]>
+        </td></tr></table>
+        <![endif]-->
       </td>
     </tr>
   </table>
 </body>
 </html>
-

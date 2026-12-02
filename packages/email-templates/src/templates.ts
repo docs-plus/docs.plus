@@ -5,8 +5,17 @@
  */
 
 import { type DigestBlock, walkDigest } from './digestWalk'
-import { countDigestItems, getEmailSubject, renderDigestEmail } from './engine'
-import { digestNotificationsUrl, type EmailFooter, footerLinksText, runText } from './helpers'
+import { getEmailSubject, renderDigestEmail } from './engine'
+import {
+  DIGEST_PREVIEW_CHARS,
+  type EmailFooter,
+  footerLinksText,
+  needsRunSpace,
+  runText,
+  safeHttpUrl,
+  truncate
+} from './helpers'
+import { LEGAL_OPERATOR, LEGAL_POSTAL_ADDRESS, LEGAL_REASON, resolveAppUrl } from './tokens'
 import type { DigestChangeRun, DigestDocument, DigestFrequency, NotificationType } from './types'
 
 // Plain text has no colour, so markers keep removed and added words apart.
@@ -15,12 +24,14 @@ function markRun(kind: 'added' | 'removed', text: string): string {
 }
 
 function paintRuns(runs: readonly DigestChangeRun[]): string {
-  const text = runs
-    .map((run) =>
+  let text = ''
+  for (let i = 0; i < runs.length; i++) {
+    const run = runs[i]!
+    if (needsRunSpace(runs[i - 1], run)) text += ' '
+    text +=
       run.kind === 'removed' || run.kind === 'added' ? markRun(run.kind, run.text) : runText(run)
-    )
-    .join('')
-  return text ? `\n      ${text}` : ''
+  }
+  return text
 }
 
 export function buildNotificationEmailText(params: {
@@ -32,6 +43,7 @@ export function buildNotificationEmailText(params: {
   documentName?: string
   channelName?: string
   footer?: EmailFooter
+  appUrl?: string
 }): string {
   const {
     recipientName,
@@ -44,6 +56,10 @@ export function buildNotificationEmailText(params: {
   } = params
   const subject = getEmailSubject(notificationType, senderName)
   const context = [documentName, channelName ? `#${channelName}` : ''].filter(Boolean).join(' > ')
+  const cleanPreview = (messagePreview || '').trim()
+  const previewLine = cleanPreview ? `"${truncate(cleanPreview, 150)}"` : 'media'
+  const baseUrl = resolveAppUrl(params.appUrl)
+  const safeActionUrl = safeHttpUrl(actionUrl) ?? baseUrl
 
   return `
 Hi ${recipientName || 'there'},
@@ -51,13 +67,16 @@ Hi ${recipientName || 'there'},
 ${context ? `In: ${context}\n` : ''}
 ${subject}
 
-${messagePreview ? `"${messagePreview}"` : ''}
+${previewLine}
 
-View the message: ${actionUrl}
+View message: ${safeActionUrl}
 
 ---
-You're receiving this because you have email notifications enabled.
-${footerLinksText(params.footer)}
+${footerLinksText(params.footer, params.appUrl)}
+
+${LEGAL_REASON}
+${LEGAL_OPERATOR}, ${LEGAL_POSTAL_ADDRESS}
+Privacy: ${baseUrl}/privacy
 `.trim()
 }
 
@@ -72,21 +91,22 @@ export function buildNewDocumentEmailText(params: {
 }): string {
   const { documentName, documentUrl, creatorName, creatorEmail, slug, documentId, createdAt } =
     params
+  const safeDocUrl = safeHttpUrl(documentUrl) ?? resolveAppUrl()
 
   return `
-New Document Created
+New document created
 
-Created By: ${creatorName}${creatorEmail ? ` (${creatorEmail})` : ''}
+Created by: ${creatorName}${creatorEmail ? ` (${creatorEmail})` : ''}
 
-Name: ${documentName}
+Pad title: ${documentName}
 Slug: ${slug}
 Document ID: ${documentId}
-Created At: ${createdAt}
+Created: ${createdAt}
 
-View Document: ${documentUrl}
+Open document: ${safeDocUrl}
 
 ---
-This is an automated notification from docs.plus
+Operational admin alert from docs.plus
 `.trim()
 }
 
@@ -102,13 +122,19 @@ function paintDigestBlock(block: DigestBlock): string {
     case 'note':
       return `      ${block.text}`
     case 'notice':
-      return `      ${block.notice.sender_name}: ${block.notice.message_preview}\n      ${block.notice.action_url}`
-    case 'runs':
-      return `      ${paintRuns(block.runs)}`
+      return `      ${block.notice.sender_name}: ${truncate(block.notice.message_preview, DIGEST_PREVIEW_CHARS)}\n      ${block.notice.action_url}`
+    case 'runs': {
+      const text = paintRuns(block.runs)
+      return text ? `      ${text}` : ''
+    }
     case 'more':
       return `      +${block.count} more in this channel`
-    case 'status':
-      return block.line ? `  ${block.line}` : ''
+    case 'status': {
+      const parts: string[] = []
+      if (block.line) parts.push(`  ${block.line}`)
+      if (block.reviewChangesUrl) parts.push(`  Review changes: ${block.reviewChangesUrl}`)
+      return parts.join('\n')
+    }
     case 'home':
       return block.url
     default: {
@@ -118,9 +144,101 @@ function paintDigestBlock(block: DigestBlock): string {
   }
 }
 
-function buildDigestEmailText(blocks: readonly DigestBlock[], footer?: EmailFooter): string {
+function buildDigestEmailText(
+  blocks: readonly DigestBlock[],
+  footer?: EmailFooter,
+  appUrl?: string
+): string {
   const body = blocks.map(paintDigestBlock).filter(Boolean).join('\n')
-  return `${body}\n---\n${footerLinksText(footer)}`.trim()
+  const baseUrl = resolveAppUrl(appUrl)
+  return `${body}\n---\n${footerLinksText(footer, appUrl)}\n\n${LEGAL_REASON}\n${LEGAL_OPERATOR}, ${LEGAL_POSTAL_ADDRESS}\nPrivacy: ${baseUrl}/privacy`.trim()
+}
+
+/** Counts edited sections separately from chat notices for subjects. */
+export function buildDigestSubject(
+  documents: ReadonlyArray<DigestDocument>,
+  frequency: DigestFrequency
+): string {
+  if (documents.length === 0) {
+    return `Your ${frequency} digest`
+  }
+
+  let editedSections = 0
+  let unresolvedChanges = 0
+  let chatNotices = 0
+
+  for (const doc of documents) {
+    for (const ch of doc.channels) {
+      chatNotices += ch.notifications.length
+    }
+    if (doc.content_changes) {
+      const sections = doc.content_changes.sections ?? []
+      let docEdited = 0
+      for (const s of sections) {
+        chatNotices += s.chats?.length ?? 0
+        if (s.status !== 'unchanged') docEdited++
+      }
+      if (docEdited > 0) editedSections += docEdited
+      else if (sections.length === 0) unresolvedChanges++
+    }
+  }
+
+  const parts: string[] = []
+  if (editedSections > 0) {
+    parts.push(`${editedSections} ${editedSections === 1 ? 'section' : 'sections'} changed`)
+  } else if (unresolvedChanges > 0) {
+    parts.push(documents.length === 1 ? 'document updated' : 'documents updated')
+  }
+  if (chatNotices > 0) {
+    parts.push(`${chatNotices} ${chatNotices === 1 ? 'message' : 'messages'}`)
+  }
+  const detail = parts.join(', ')
+
+  if (documents.length === 1) {
+    const title = documents[0]!.name
+    return detail ? `${title} — ${detail}` : `${title} — ${frequency} digest`
+  }
+
+  return detail
+    ? `Your ${frequency} digest — ${documents.length} documents (${detail})`
+    : `Your ${frequency} digest — ${documents.length} documents`
+}
+
+export function buildDigestPreheader(documents: ReadonlyArray<DigestDocument>): string {
+  if (documents.length === 0) return ''
+  if (documents.length > 1) {
+    const names = documents.slice(0, 3).map((d) => d.name)
+    const rest = documents.length - names.length
+    return rest > 0 ? `${names.join(', ')}, and ${rest} more` : names.join(', ')
+  }
+  const doc = documents[0]!
+  const highlights: string[] = []
+  for (const section of doc.content_changes?.sections ?? []) {
+    if (section.status !== 'unchanged' && section.text) {
+      highlights.push(section.text)
+      if (highlights.length >= 2) break
+    }
+  }
+  const firstNotice =
+    doc.content_changes?.sections?.flatMap((s) => s.chats ?? [])[0] ??
+    doc.channels.flatMap((c) => c.notifications)[0]
+  if (firstNotice) {
+    const preview = firstNotice.message_preview.trim() || 'media'
+    highlights.push(`${firstNotice.sender_name}: ${truncate(preview, 60)}`)
+  }
+  if (highlights.length === 0) return `Updates in ${doc.name}`
+  return truncate(highlights.join(' · '), 120)
+}
+
+export interface DigestFitParams {
+  recipientName: string
+  frequency: DigestFrequency
+  documents: DigestDocument[]
+  /** The window's end, so the "ago" phrase matches on both surfaces. */
+  periodEnd: string
+  footer?: EmailFooter
+  appUrl?: string
+  year?: number
 }
 
 export interface DigestEmail {
@@ -129,33 +247,42 @@ export interface DigestEmail {
   text: string
 }
 
-/**
- * The one entry point for a digest. The item count and its plural rule resolve
- * here, so the subject and the two bodies cannot disagree about how much the
- * mail carries, and no caller copies the payload field by field.
- */
-export function buildDigestEmail(params: {
-  recipientName: string
-  frequency: DigestFrequency
-  documents: DigestDocument[]
-  /** The window's end, so the "ago" phrase matches on both surfaces. */
-  periodEnd: string
-  footer?: EmailFooter
-}): DigestEmail {
-  const totalNotifications = countDigestItems(params.documents)
-  const items = `${totalNotifications} notification${totalNotifications === 1 ? '' : 's'}`
+/** Package-internal HTML-only pipeline shared by `buildDigestEmail` and `digestFit`. */
+export function prepareDigest(params: DigestFitParams): {
+  subject: string
+  blocks: DigestBlock[]
+  html: string
+} {
+  const subject = buildDigestSubject(params.documents, params.frequency)
+  const preheader = buildDigestPreheader(params.documents)
   const blocks = walkDigest({
     documents: params.documents,
     frequency: params.frequency,
     periodEnd: params.periodEnd,
     recipientName: params.recipientName,
-    totalNotifications,
-    notificationsUrl: digestNotificationsUrl(params.documents)
+    appUrl: params.appUrl
   })
+  const html = renderDigestEmail({
+    blocks,
+    footer: params.footer,
+    appUrl: params.appUrl,
+    year: params.year,
+    title: subject,
+    preheader
+  })
+  return { subject, blocks, html }
+}
 
+/**
+ * The one entry point for a digest. The item count and its plural rule resolve
+ * here, so the subject and the two bodies cannot disagree about how much the
+ * mail carries, and no caller copies the payload field by field.
+ */
+export function buildDigestEmail(params: DigestFitParams): DigestEmail {
+  const { subject, blocks, html } = prepareDigest(params)
   return {
-    subject: `Your ${params.frequency} digest - ${items}`,
-    html: renderDigestEmail({ blocks, footer: params.footer }),
-    text: buildDigestEmailText(blocks, params.footer)
+    subject,
+    html,
+    text: buildDigestEmailText(blocks, params.footer, params.appUrl)
   }
 }

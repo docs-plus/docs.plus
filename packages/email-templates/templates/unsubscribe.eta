@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
   <title><%= it.title %> - <%= it.h.APP_NAME %></title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -74,6 +75,15 @@
       font-size: 14px;
       line-height: 20px;
     }
+    .warning {
+      padding: 10px 12px;
+      border-radius: <%= it.h.RADIUS.md %>;
+      background: <%= it.h.COLORS.background %>;
+      border: 1px solid <%= it.h.COLORS.sheetBorder %>;
+      color: <%= it.h.COLORS.textMuted %>;
+      font-size: 13px;
+      line-height: 19px;
+    }
     .primary {
       display: flex;
       align-items: center;
@@ -118,20 +128,21 @@
       align-items: center;
       min-height: 40px;
       margin: -10px 0;
-      color: <%= it.h.COLORS.primary %>;
+      color: <%= it.h.COLORS.primaryInk %>;
       text-decoration: none;
       font-weight: 600;
     }
-    /* A web page, not mail: copy the webapp default dark theme (globals.scss). */
+    /* A web page, not mail: match the webapp default dark theme (globals.scss --pad-well). */
     @media (prefers-color-scheme: dark) {
-      body { background: #0f172a; }
-      body, .brand { color: #e5e7eb; }
-      .card { background: #0b1220; border-color: #2d3f57; }
-      .strip { border-top-color: #2d3f57; }
-      .message, .strip { color: #a4a7ae; }
-      .primary { --btn-bg: #6ea8ff; color: #0b1220; }
-      .quiet { color: #6ea8ff; }
-      a:focus-visible, button:focus-visible { outline-color: #6ea8ff; }
+      body { background: <%= it.h.DARK_COLORS.well %>; }
+      body, .brand { color: <%= it.h.DARK_COLORS.text %>; }
+      .card { background: <%= it.h.DARK_COLORS.sheet %>; border-color: <%= it.h.DARK_COLORS.border %>; }
+      .warning { background: <%= it.h.DARK_COLORS.subcard %>; border-color: <%= it.h.DARK_COLORS.border %>; color: <%= it.h.DARK_COLORS.muted %>; }
+      .strip { border-top-color: <%= it.h.DARK_COLORS.border %>; }
+      .message, .strip { color: <%= it.h.DARK_COLORS.muted %>; }
+      .primary { --btn-bg: <%= it.h.DARK_COLORS.primary %>; color: <%= it.h.DARK_COLORS.primaryContent %>; }
+      .quiet { color: <%= it.h.DARK_COLORS.primary %>; }
+      a:focus-visible, button:focus-visible { outline-color: <%= it.h.DARK_COLORS.primary %>; }
     }
   </style>
 </head>
@@ -148,23 +159,31 @@
             <h1 id="unsubscribe-title"><%= it.title %></h1>
             <p class="message"><%= it.message %></p>
           </div>
+          <% if (it.warning) { %>
+          <p class="warning"><%= it.warning %></p>
+          <% } %>
           <% if (it.confirm) { %>
           <form method="post">
             <input type="hidden" name="confirm" value="yes">
-            <button class="primary" type="submit">Unsubscribe</button>
+            <button class="primary" type="submit"><%= it.confirmLabel %></button>
+          </form>
+          <% } else if (it.undoToken) { %>
+          <form method="post" action="<%= it.undoActionUrl %>">
+            <input type="hidden" name="confirm" value="yes">
+            <button class="primary" type="submit">Undo</button>
           </form>
           <% } else { %>
           <a class="primary" href="<%= it.manageUrl %>">Manage preferences</a>
           <% } %>
         </div>
-        <% if (it.email || it.homeUrl || it.confirm) { %>
+        <% if (it.email || it.homeUrl || it.confirm || it.undoToken) { %>
         <div class="strip">
           <% if (it.email) { %>
           <p class="email"><%= it.email %></p>
           <% } %>
-          <% if (it.homeUrl || it.confirm) { %>
+          <% if (it.homeUrl || it.confirm || it.undoToken) { %>
           <nav aria-label="Other pages">
-            <% if (it.confirm) { %>
+            <% if (it.confirm || it.undoToken) { %>
             <a class="quiet" href="<%= it.manageUrl %>">Manage preferences</a>
             <% } %>
             <% if (it.homeUrl) { %>

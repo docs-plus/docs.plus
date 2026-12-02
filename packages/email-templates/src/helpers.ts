@@ -1,40 +1,47 @@
 /**
  * Two contracts, and getting one wrong ships escaped markup or unescaped user
- * input in DKIM-signed mail. `avatar`, `button` and `footerLinks` return HTML,
- * so a template injects them raw with `<%~ %>`. Every other member returns
- * plain text and goes through `<%= %>`, which escapes it.
+ * input in DKIM-signed mail. `avatar`, `button`, `footerLinks`, and
+ * `renderRunsHtml` return HTML, so a template injects them raw with `<%~ %>`.
+ * Every other member returns plain text and goes through `<%= %>`, which escapes it.
  */
 
-import { APP_NAME, APP_URL, COLORS, FONT_STACK, RADIUS, SPACING } from './tokens'
+import {
+  APP_NAME,
+  APP_URL,
+  COLORS,
+  DARK_COLORS,
+  FONT_STACK,
+  LEGAL_OPERATOR,
+  LEGAL_POSTAL_ADDRESS,
+  RADIUS,
+  resolveAppUrl
+} from './tokens'
 import type { DigestChangeRun } from './types'
 
-// Every avatar source is user-writable: `users.avatar_url` allows any
-// non-whitespace string, and `raw_user_meta_data.avatar_url` is unconstrained.
-// An unescaped quote would close `src=` and append attacker markup to a DKIM-signed
-// mail. Anything that is not an http(s) URL falls back to initials.
-const safeAvatarSrc = (value: string | undefined): string | undefined => {
+// User-writable URLs (`avatar_url`, action links, footer URLs) must be http(s)
+// only so `javascript:` or malformed values can never land inside DKIM-signed mail.
+export function safeHttpUrl(value: string | undefined): string | undefined {
   if (!value) return undefined
   try {
     const { protocol } = new URL(value)
-    return protocol === 'http:' || protocol === 'https:' ? escapeAttr(value) : undefined
+    return protocol === 'http:' || protocol === 'https:' ? value : undefined
   } catch {
     return undefined
   }
 }
 
 export function avatar(name: string, avatarUrl?: string, size: number = 40): string {
-  const src = safeAvatarSrc(avatarUrl)
+  const src = safeHttpUrl(avatarUrl)
   if (src) {
-    return `<img src="${src}" alt="${escapeAttr(name)}" style="width: ${size}px; height: ${size}px; border-radius: 50%; object-fit: cover; border: 2px solid ${COLORS.white};">`
+    return `<img src="${escapeHtml(src)}" width="${size}" height="${size}" alt="${escapeHtml(name)}" style="display: block; width: ${size}px; height: ${size}px; border-radius: 50%; object-fit: cover; border: 0;">`
   }
 
   const fontSize = Math.floor(size * 0.4)
-  const initial = (name || 'U').charAt(0).toUpperCase()
-  return `<table role="presentation" cellpadding="0" cellspacing="0" style="width: ${size}px; height: ${size}px; border-radius: 50%; background: ${COLORS.primary};">
+  const firstCodePoint = [...(name || '').trim()][0] || 'U'
+  const initial = escapeHtml(firstCodePoint.toUpperCase())
+  return `<table role="presentation" cellpadding="0" cellspacing="0" width="${size}" height="${size}" bgcolor="${COLORS.primary}" style="width: ${size}px; height: ${size}px; border-radius: 50%; background-color: ${COLORS.primary};">
     <tr>
-      <td align="center" valign="middle" style="color: ${COLORS.white}; font-weight: 600; font-size: ${fontSize}px; font-family: ${FONT_STACK};">
-        ${initial}
-      </td>
+      <td width="${size}" height="${size}" align="center" valign="middle" bgcolor="${COLORS.primary}" style="color: ${COLORS.white}; font-weight: 600; font-size: ${fontSize}px; line-height: ${size}px; font-family: ${FONT_STACK}; border-radius: 50%;">${initial}</td>
     </tr>
   </table>`
 }
@@ -45,10 +52,16 @@ export function button(
   variant: 'primary' | 'secondary' = 'primary'
 ): string {
   const bgColor = variant === 'primary' ? COLORS.primary : COLORS.white
-  const textColor = variant === 'primary' ? COLORS.white : COLORS.primary
+  const textColor = variant === 'primary' ? COLORS.white : COLORS.primaryInk
   const border = variant === 'secondary' ? `border: 1px solid ${COLORS.primary};` : ''
+  const cls = variant === 'primary' ? 'dp-btn' : 'dp-btn-secondary'
+  const safeUrl = safeHttpUrl(url)
+  const label = escapeHtml(text)
+  const content = safeUrl
+    ? `<a href="${escapeHtml(safeUrl)}" class="${cls}" style="display: inline-block; color: ${textColor}; text-decoration: none; font-family: ${FONT_STACK}; font-size: 14px; font-weight: 600; line-height: 20px;">${label}</a>`
+    : `<span class="${cls}" style="display: inline-block; color: ${textColor}; font-family: ${FONT_STACK}; font-size: 14px; font-weight: 600; line-height: 20px;">${label}</span>`
 
-  return `<a href="${escapeAttr(url)}" style="display: inline-block; background: ${bgColor}; color: ${textColor}; text-decoration: none; padding: 12px 24px; border-radius: ${RADIUS.md}; font-size: 14px; font-weight: 500; ${border}">${escapeHtml(text)}</a>`
+  return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse: separate;"><tr><td align="center" valign="middle" bgcolor="${bgColor}" class="${cls}" style="background-color: ${bgColor}; border-radius: ${RADIUS.md}; padding: 10px 20px; ${border}">${content}</td></tr></table>`
 }
 
 export function notificationIcon(type: string): string {
@@ -58,7 +71,8 @@ export function notificationIcon(type: string): string {
     case 'reply':
       return '↩'
     case 'reaction':
-      return '❤'
+      // Reaction previews already lead with the actual reaction emoji; omit a hardcoded heart.
+      return ''
     case 'thread_message':
       return '💬'
     case 'message':
@@ -79,27 +93,56 @@ export interface EmailFooter {
   unsubscribeUrl: string
   unsubscribeText: string
   preferencesUrl: string
+  unfollowDocUrl?: string
+  weeklyUrl?: string
 }
 
 // Used when the signing secret is unset. The link carries no token and the
 // route rejects it, which the reader can report. A silent omission cannot be.
-const UNSIGNED_FOOTER: EmailFooter = {
-  unsubscribeUrl: `${APP_URL}/unsubscribe`,
-  unsubscribeText: 'Unsubscribe',
-  preferencesUrl: `${APP_URL}/#settings?tab=notifications`
+function unsignedFooter(appUrl?: string): EmailFooter {
+  const baseUrl = resolveAppUrl(appUrl)
+  return {
+    unsubscribeUrl: `${baseUrl}/unsubscribe`,
+    unsubscribeText: 'Unsubscribe',
+    preferencesUrl: `${baseUrl}/#settings?tab=notifications`
+  }
 }
 
-export function footerLinks(footer: EmailFooter = UNSIGNED_FOOTER): string {
-  return `
-    <a href="${escapeAttr(footer.preferencesUrl)}" style="color: ${COLORS.primary}; text-decoration: none;">Manage preferences</a>
-    <span style="color: ${COLORS.border}; margin: 0 ${SPACING.sm};">|</span>
-    <a href="${escapeAttr(footer.unsubscribeUrl)}" style="color: ${COLORS.primary}; text-decoration: none;">${footer.unsubscribeText}</a>
-  `
+function resolveFooterItems(
+  footer?: EmailFooter,
+  appUrl?: string
+): Array<{ label: string; url: string }> {
+  const fallback = resolveAppUrl(appUrl)
+  const resolved = footer ?? unsignedFooter(appUrl)
+  const safe = (url: string) => safeHttpUrl(url) ?? fallback
+  const items: Array<{ label: string; url: string }> = [
+    { label: 'Manage preferences', url: safe(resolved.preferencesUrl) }
+  ]
+  if (resolved.unfollowDocUrl) {
+    items.push({ label: 'Unfollow doc', url: safe(resolved.unfollowDocUrl) })
+  }
+  if (resolved.weeklyUrl) {
+    items.push({ label: 'Switch to weekly', url: safe(resolved.weeklyUrl) })
+  }
+  items.push({ label: resolved.unsubscribeText, url: safe(resolved.unsubscribeUrl) })
+  return items
 }
 
-/** The plain-text twin. Both parts of one mail must offer the same link. */
-export function footerLinksText(footer: EmailFooter = UNSIGNED_FOOTER): string {
-  return `Manage preferences: ${footer.preferencesUrl}\n${footer.unsubscribeText}: ${footer.unsubscribeUrl}`
+export function footerLinks(footer?: EmailFooter, appUrl?: string): string {
+  const sep = `<span class="dp-meta" style="color: ${COLORS.sheetBorder}; margin: 0 6px;">&middot;</span>`
+  return resolveFooterItems(footer, appUrl)
+    .map(
+      (item) =>
+        `<a href="${escapeHtml(item.url)}" class="dp-link" style="color: ${COLORS.primaryInk}; font-weight: 600; text-decoration: none;">${escapeHtml(item.label)}</a>`
+    )
+    .join(sep)
+}
+
+/** The plain-text twin. Both parts of one mail must offer the same sanitized links. */
+export function footerLinksText(footer?: EmailFooter, appUrl?: string): string {
+  return resolveFooterItems(footer, appUrl)
+    .map((item) => `${item.label}: ${item.url}`)
+    .join('\n')
 }
 
 const MINUTE_MS = 60_000
@@ -128,8 +171,7 @@ function formatAgo(startedAt: number, now: number): string {
 
 /**
  * The window starts at Last left, so it is often minutes and a bare date read as
- * broken. One home for both surfaces: `digest.eta` reaches it through `it.h`,
- * and `templates.ts` calls it directly, so the two lines cannot drift.
+ * broken. Resolved once in `walkDigest` so HTML and plain text cannot drift.
  */
 export function changeWindowLine(
   since: string,
@@ -162,8 +204,7 @@ export function changeWindowLine(
 
 /**
  * A floor, never a census: `Documents.contributors` is per replica and editor
- * only. One home for both surfaces, the way `changeWindowLine` already works,
- * so the HTML line and the plaintext line cannot drift.
+ * only. Resolved once in `walkDigest` so HTML and plain text cannot drift.
  */
 export function contributorLine(count?: number): string {
   if (!count || count < 1) return ''
@@ -171,22 +212,29 @@ export function contributorLine(count?: number): string {
 }
 
 /**
- * The notification panel is user scoped, so the first document shows all of it.
  * A pad url can carry `?chatroom=…` or a fragment of its own, so drop any
- * fragment and append this one. `${APP_URL}/notifications` was never a route.
- * One home for both surfaces, so the HTML button and the plaintext line agree.
+ * fragment and append `#notifications`. `${APP_URL}/notifications` was never a route.
  */
-export function digestNotificationsUrl(documents: ReadonlyArray<{ url: string }>): string {
-  const first = documents[0]?.url
-  if (!first) return APP_URL
-  return `${first.split('#')[0]}#notifications`
+export function digestNotificationsUrl(
+  documents: ReadonlyArray<{ url: string; notificationsUrl?: string }>,
+  appUrl?: string
+): string {
+  const fallback = resolveAppUrl(appUrl)
+  const first = documents[0]
+  if (!first) return fallback
+  const explicit = safeHttpUrl(first.notificationsUrl)
+  if (explicit) return explicit
+  const docUrl = safeHttpUrl(first.url)
+  return docUrl ? `${docUrl.split('#')[0]}#notifications` : fallback
 }
 
 /** Mail cannot mix colours, so the wash is a fixed hex close to the History ground. */
 export function changeRunStyle(kind: DigestChangeRun['kind']): string {
-  if (kind === 'added') return `background-color:${COLORS.addedWash};border-radius:2px;`
+  if (kind === 'added') {
+    return `background-color:${COLORS.addedWash};color:${COLORS.text};text-decoration:none;border-bottom:2px solid ${COLORS.success};border-radius:2px;padding:0 2px;`
+  }
   if (kind === 'removed') {
-    return `background-color:${COLORS.removedWash};color:${COLORS.removedInk};text-decoration:line-through;border-radius:2px;`
+    return `background-color:${COLORS.removedWash};color:${COLORS.removedInk};text-decoration:line-through;border-radius:2px;padding:0 2px;`
   }
   return ''
 }
@@ -195,9 +243,39 @@ export function runText(run: DigestChangeRun): string {
   return run.kind === 'gap' ? ' … ' : run.text
 }
 
+/** Inserts one space between adjacent removed/added tokens when neither boundary has whitespace. */
+export function needsRunSpace(prev: DigestChangeRun | undefined, curr: DigestChangeRun): boolean {
+  if (!prev) return false
+  const oppositeEdit =
+    (prev.kind === 'removed' && curr.kind === 'added') ||
+    (prev.kind === 'added' && curr.kind === 'removed')
+  if (!oppositeEdit) return false
+  return !/\s$/.test(prev.text) && !/^\s/.test(curr.text)
+}
+
+export function renderRunsHtml(runs: readonly DigestChangeRun[]): string {
+  let out = ''
+  for (let i = 0; i < runs.length; i++) {
+    const run = runs[i]!
+    if (needsRunSpace(runs[i - 1], run)) out += ' '
+    if (run.kind === 'added') {
+      out += `<ins class="dp-added" style="${changeRunStyle('added')}">${escapeHtml(run.text)}</ins>`
+    } else if (run.kind === 'removed') {
+      out += `<del class="dp-removed" style="${changeRunStyle('removed')}">${escapeHtml(run.text)}</del>`
+    } else if (run.kind === 'gap') {
+      out += `<span class="dp-meta" style="color:${COLORS.textMeta};"> … </span>`
+    } else {
+      out += escapeHtml(run.text)
+    }
+  }
+  return out
+}
+
+/** Code-point-safe truncation so emojis and non-BMP characters never split a surrogate pair. */
 export function truncate(text: string, maxLength: number): string {
   if (!text) return ''
-  return text.length > maxLength ? text.substring(0, maxLength) + '...' : text
+  const chars = [...text]
+  return chars.length > maxLength ? `${chars.slice(0, maxLength).join('')}...` : text
 }
 
 export function escapeHtml(str: string): string {
@@ -206,35 +284,29 @@ export function escapeHtml(str: string): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
-}
-
-function escapeAttr(str: string): string {
-  return str.replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+    .replace(/'/g, '&#39;')
 }
 
 export const DIGEST_CHANNEL_LINES = 5
 export const DIGEST_PREVIEW_CHARS = 80
 
-/** Only what a `.eta` reaches through `it.h`. Package-internal callers import directly. */
+/** Only what `.eta` templates reference through `it.h`. Package-internal callers import directly. */
 export const templateHelpers = {
   avatar,
   button,
   notificationIcon,
-  footerLinks,
-  footerLinksText,
-  changeWindowLine,
-  contributorLine,
   changeRunStyle,
-  runText,
+  renderRunsHtml,
   truncate,
-  DIGEST_CHANNEL_LINES,
   DIGEST_PREVIEW_CHARS,
   COLORS,
+  DARK_COLORS,
   FONT_STACK,
-  SPACING,
   RADIUS,
   APP_NAME,
-  APP_URL
+  APP_URL,
+  LEGAL_OPERATOR,
+  LEGAL_POSTAL_ADDRESS
 }
 
 export type TemplateHelpers = typeof templateHelpers

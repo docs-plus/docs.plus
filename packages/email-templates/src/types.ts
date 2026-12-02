@@ -88,4 +88,10 @@ export interface DigestDocument {
   channels: DigestChannel[]
   /** Absent on every legacy payload; only a content_change carrier seeds it. */
   content_changes?: DigestContentChanges
+  /** Deep link to History Compare (`#history?compare=since`) for the left status bar. */
+  reviewChangesUrl?: string
+  /** Per-document unread badge count for aggregate mode. */
+  docUnreadCount?: number
+  /** Per-document `#notifications` URL for aggregate mode. */
+  notificationsUrl?: string
 }

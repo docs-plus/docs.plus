@@ -1,8 +1,8 @@
 <% it.blocks.forEach(function(block) { %>
 <% if (block.kind === 'sheet') { %>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-bottom: 8px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
   <tr>
-    <td style="padding-bottom: 18px; border-bottom: 1px solid <%= it.h.COLORS.sheetBorder %>;">
+    <td class="dp-divider" style="<%= block.isFirst ? '' : 'padding-top: 24px; ' %>padding-bottom: 18px; border-bottom: 1px solid <%= it.h.COLORS.sheetBorder %>;">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
         <tr>
           <td width="36" valign="middle">
@@ -11,18 +11,24 @@
             </a>
           </td>
           <td valign="middle" style="padding-left: 10px;">
-            <a href="<%= block.url %>" style="color: #0f172a; font-size: 20px; font-weight: 600; line-height: 1.2; text-decoration: none;"><%= block.name %></a>
+            <a href="<%= block.url %>" class="dp-text" style="color: <%= it.h.COLORS.text %>; font-size: 20px; font-weight: 600; line-height: 1.2; text-decoration: none;"><bdi><%= block.name %></bdi></a>
           </td>
-          <td width="120" align="right" valign="middle">
+          <td width="116" align="right" valign="middle">
             <table role="presentation" cellpadding="0" cellspacing="0" align="right">
               <tr>
                 <td valign="bottom" style="padding-top: 6px;">
                   <a href="<%= block.notificationsUrl %>" style="text-decoration: none;"><img src="<%= it.h.APP_URL %>/email/bell.png" width="20" height="20" alt="Notifications" style="display: block; width: 20px; height: 20px; border: 0;"></a>
                 </td>
-                <td valign="top" style="padding-right: 14px;">
-                  <a href="<%= block.notificationsUrl %>" style="display: block; height: 14px; min-width: 14px; padding: 0 4px; border-radius: 7px; background-color: #dc2626; color: #ffffff; font-size: 9px; font-weight: 700; line-height: 14px; text-align: center; text-decoration: none; font-family: Arial, sans-serif;"><%= block.badge %></a>
+                <td valign="top" style="padding-right: 12px;">
+                  <table role="presentation" cellpadding="0" cellspacing="0">
+                    <tr>
+                      <td align="center" valign="middle" bgcolor="<%= it.h.COLORS.error %>" style="height: 14px; min-width: 14px; padding: 0 4px; border-radius: 7px; background-color: <%= it.h.COLORS.error %>;">
+                        <a href="<%= block.notificationsUrl %>" style="display: block; color: <%= it.h.COLORS.white %>; font-size: 9px; font-weight: 700; line-height: 14px; text-align: center; text-decoration: none; font-family: <%~ it.h.FONT_STACK %>;"><%= block.badge %></a>
+                      </td>
+                    </tr>
+                  </table>
                 </td>
-                <td valign="middle"><%~ it.h.avatar(block.recipientName || 'You', undefined, 48) %></td>
+                <td valign="middle" class="dp-reader-avatar"><%~ it.h.avatar(block.recipientName || 'You', undefined, 48) %></td>
               </tr>
             </table>
           </td>
@@ -33,40 +39,59 @@
 </table>
 <% } else if (block.kind === 'heading') { %>
 <p style="margin: 22px 0 0;">
-  <a href="<%= block.url %>" style="color: #0f172a; font-size: 18px; font-weight: 700; line-height: 1.25; text-decoration: none;"><% if (block.mark) { %><span style="<%= it.h.changeRunStyle(block.mark) %>"><%= block.text %></span><% } else { %><%= block.text %><% } %></a><% if (block.label) { %><span style="margin-left: 6px; color: <%= it.h.COLORS.textMuted %>; font-size: 12px; font-weight: 400;"><%= block.label %></span><% } %>
+  <a href="<%= block.url %>" class="dp-text" style="color: <%= it.h.COLORS.text %>; font-size: 18px; font-weight: 700; line-height: 1.25; text-decoration: none;"><% if (block.mark === 'added') { %><ins class="dp-added" style="<%= it.h.changeRunStyle('added') %>"><bdi><%= block.text %></bdi></ins><% } else if (block.mark === 'removed') { %><del class="dp-removed" style="<%= it.h.changeRunStyle('removed') %>"><bdi><%= block.text %></bdi></del><% } else { %><bdi><%= block.text %></bdi><% } %></a><% if (block.label) { %><span class="dp-meta" style="margin-left: 6px; color: <%= it.h.COLORS.textMeta %>; font-size: 12px; font-weight: 400;"><%= block.label %></span><% } %>
 </p>
 <% } else if (block.kind === 'note') { %>
-<p style="margin: 12px 0 0; color: <%= it.h.COLORS.textMuted %>; font-size: 15px; line-height: 1.45;"><%= block.text %></p>
+<p class="dp-muted" style="margin: 12px 0 0; color: <%= it.h.COLORS.textMuted %>; font-size: 15px; line-height: 1.45;"><%= block.text %></p>
 <% } else if (block.kind === 'notice') { %>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top: 12px;">
+<% const icon = it.h.notificationIcon(block.notice.type); %>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
   <tr>
-    <td width="40" valign="top"><%~ it.h.avatar(block.notice.sender_name, block.notice.sender_avatar_url, 32) %></td>
-    <td style="padding-left: 10px;" valign="top">
-      <p style="margin: 0; color: <%= it.h.COLORS.text %>; font-size: 14px; font-weight: 600; line-height: 1.3;">
-        <span style="color: <%= it.h.COLORS.primary %>;"><%= it.h.notificationIcon(block.notice.type) %></span> <%= block.notice.sender_name %>
-      </p>
-      <p style="margin: 2px 0 0; color: <%= it.h.COLORS.textMuted %>; font-size: 13px; line-height: 1.4;"><%= it.h.truncate(block.notice.message_preview, it.h.DIGEST_PREVIEW_CHARS) %></p>
-    </td>
-    <td width="48" align="right" valign="middle">
-      <a href="<%= block.notice.action_url %>" style="color: <%= it.h.COLORS.primary %>; font-size: 13px; font-weight: 600; text-decoration: none;">View</a>
+    <td style="padding-top: 12px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+        <tr>
+          <td width="36" valign="top"><%~ it.h.avatar(block.notice.sender_name, block.notice.sender_avatar_url, 32) %></td>
+          <td style="padding-left: 10px;" valign="top">
+            <p class="dp-text" style="margin: 0; color: <%= it.h.COLORS.text %>; font-size: 14px; font-weight: 600; line-height: 1.3;">
+              <% if (icon) { %><span class="dp-link" style="color: <%= it.h.COLORS.primaryInk %>;"><%= icon %></span> <% } %><bdi><%= block.notice.sender_name %></bdi>
+            </p>
+            <p dir="auto" class="dp-muted" style="margin: 2px 0 0; color: <%= it.h.COLORS.textMuted %>; font-size: 13px; line-height: 1.4;"><%= it.h.truncate(block.notice.message_preview, it.h.DIGEST_PREVIEW_CHARS) %></p>
+          </td>
+          <td width="44" align="right" valign="middle">
+            <a href="<%= block.notice.action_url %>" class="dp-link" style="color: <%= it.h.COLORS.primaryInk %>; font-size: 13px; font-weight: 600; text-decoration: none;">View</a>
+          </td>
+        </tr>
+      </table>
     </td>
   </tr>
 </table>
 <% } else if (block.kind === 'runs') { %>
-<p style="margin: 12px 0 0; color: <%= it.h.COLORS.text %>; font-size: 15px; line-height: 1.45;">
-<% block.runs.forEach(function(run) { %><span style="<%= it.h.changeRunStyle(run.kind) %>"><%= it.h.runText(run) %></span><% }) %>
-</p>
+<p dir="auto" class="dp-text" style="margin: 12px 0 0; color: <%= it.h.COLORS.text %>; font-size: 15px; line-height: 1.5;"><%~ it.h.renderRunsHtml(block.runs) %></p>
 <% } else if (block.kind === 'more') { %>
-<p style="margin: 8px 0 0; color: <%= it.h.COLORS.textMeta %>; font-size: 12px; text-align: center;">+<%= block.count %> more in this channel</p>
+<p class="dp-meta" style="margin: 8px 0 0; color: <%= it.h.COLORS.textMeta %>; font-size: 12px; text-align: center;">+<%= block.count %> more in this channel</p>
 <% } else if (block.kind === 'status') { %>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 22px 0 28px; border-top: 1px solid <%= it.h.COLORS.sheetBorder %>;">
+<% if (block.line || block.reviewChangesUrl || block.showFooter) { %>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
   <tr>
-    <td valign="middle" style="padding-top: 10px; color: <%= it.h.COLORS.textMuted %>; font-size: 12px; line-height: 1.4;"><%= block.line %></td>
-    <td align="right" valign="middle" style="padding-top: 10px; font-size: 12px; white-space: nowrap;"><%~ it.footerHtml %></td>
+    <td style="padding: 22px 0 <%= block.showFooter ? '8px' : '16px' %>;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="dp-status-table">
+        <tr>
+          <td valign="middle" class="dp-divider dp-meta" style="padding-top: 10px; border-top: 1px solid <%= it.h.COLORS.sheetBorder %>; color: <%= it.h.COLORS.textMeta %>; font-size: 12px; line-height: 1.45;">
+            <%= block.line %><% if (block.reviewChangesUrl) { %><%= block.line ? ' ' : '' %><a href="<%= block.reviewChangesUrl %>" class="dp-link" style="color: <%= it.h.COLORS.primaryInk %>; font-weight: 600; text-decoration: none;">Review changes</a><% } %>
+          </td>
+<% if (block.showFooter) { %>
+          <td align="right" valign="middle" class="dp-divider dp-status-right" style="padding-top: 10px; border-top: 1px solid <%= it.h.COLORS.sheetBorder %>; font-size: 12px; line-height: 1.45;">
+            <%~ it.footerHtml %>
+          </td>
+<% } %>
+        </tr>
+      </table>
+    </td>
   </tr>
 </table>
+<% } %>
 <% } else if (block.kind === 'home') { %>
-<p style="margin: 0 0 16px; font-size: 14px;"><a href="<%= block.url %>" style="color: <%= it.h.COLORS.primary %>; text-decoration: none;"><%= it.h.APP_NAME %></a></p>
+<p style="margin: 0 0 16px; font-size: 14px;"><a href="<%= block.url %>" class="dp-link" style="color: <%= it.h.COLORS.primaryInk %>; font-weight: 600; text-decoration: none;"><%= it.h.APP_NAME %></a></p>
 <p style="margin: 0; font-size: 12px;"><%~ it.footerHtml %></p>
 <% } %>
 <% }) %>

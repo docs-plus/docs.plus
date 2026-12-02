@@ -3,23 +3,41 @@
  * in packages/supabase/templates/ — this engine does not manage them.
  */
 
-export { fitDigestDocuments } from './src/digestFit'
+export {
+  DIGEST_FIT_MAX_RENDERS,
+  DIGEST_QP_HEADROOM_RATIO,
+  type DigestFitParams,
+  fitDigestDocuments
+} from './src/digestFit'
 export {
   buildListUnsubscribeHeaders,
   countDigestItems,
   getEmailSubject,
   renderNewDocumentEmail,
   renderNotificationEmail,
+  renderTestEmail,
   renderUnsubscribePage
 } from './src/engine'
 export type { EmailFooter } from './src/helpers'
 export type { DigestEmail } from './src/templates'
 export {
   buildDigestEmail,
+  buildDigestSubject,
   buildNewDocumentEmailText,
   buildNotificationEmailText
 } from './src/templates'
-export { APP_NAME, APP_URL, COLORS, FONT_STACK, RADIUS, SPACING } from './src/tokens'
+export {
+  APP_NAME,
+  APP_URL,
+  COLORS,
+  DARK_COLORS,
+  FONT_STACK,
+  LEGAL_OPERATOR,
+  LEGAL_POSTAL_ADDRESS,
+  LEGAL_REASON,
+  RADIUS,
+  SPACING
+} from './src/tokens'
 export type {
   DigestChangedSection,
   DigestChangeRun,

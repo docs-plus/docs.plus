@@ -1,50 +1,43 @@
-<p style="margin: 0 0 <%= it.h.SPACING.xl %>; color: <%= it.h.COLORS.text %>; font-size: 16px; line-height: 1.5;">
+<p dir="auto" class="dp-text" style="margin: 0 0 14px; color: <%= it.h.COLORS.text %>; font-size: 15px; line-height: 1.5;">
   Hi <%= it.recipientName || 'there' %>,
 </p>
-
 <% if (it.documentName || it.channelName) { %>
-<p style="margin: 0 0 <%= it.h.SPACING.lg %>; color: <%= it.h.COLORS.textMuted %>; font-size: 13px;">
-  <% if (it.documentName) { %>
-    <span style="color: <%= it.h.COLORS.text %>; font-weight: 500;"><%= it.documentName %></span>
-  <% } %>
-  <% if (it.documentName && it.channelName) { %> › <% } %>
-  <% if (it.channelName) { %>
-    <span>#<%= it.channelName %></span>
-  <% } %>
+<p class="dp-muted" style="margin: 0 0 14px; color: <%= it.h.COLORS.textMuted %>; font-size: 13px; line-height: 20px;">
+  <% if (it.documentName) { %><span class="dp-text" style="color: <%= it.h.COLORS.text %>; font-weight: 600;"><bdi><%= it.documentName %></bdi></span><% } %><% if (it.documentName && it.channelName) { %><span class="dp-meta" style="color: <%= it.h.COLORS.textMeta %>; margin: 0 6px;">&rsaquo;</span><% } %><% if (it.channelName) { %><span class="dp-muted" style="color: <%= it.h.COLORS.textMuted %>;"><bdi>#<%= it.channelName %></bdi></span><% } %>
 </p>
 <% } %>
-
-<!-- Notification Card -->
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: <%= it.h.COLORS.background %>; border-radius: <%= it.h.RADIUS.lg %>; border: 1px solid <%= it.h.COLORS.border %>;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="<%= it.h.COLORS.background %>" class="dp-subcard" style="background-color: <%= it.h.COLORS.background %>; border-radius: <%= it.h.RADIUS.lg %>; border: 1px solid <%= it.h.COLORS.sheetBorder %>;">
   <tr>
-    <td style="padding: <%= it.h.SPACING.xl %>;">
+    <td style="padding: 18px 20px;">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
         <tr>
-          <td width="56" valign="top">
-            <%~ it.h.avatar(it.senderName, it.senderAvatarUrl, 44) %>
+          <td width="44" valign="top">
+            <%~ it.h.avatar(it.senderName, it.senderAvatarUrl, 36) %>
           </td>
-          <td style="padding-left: <%= it.h.SPACING.md %>;" valign="top">
-            <p style="margin: 0 0 <%= it.h.SPACING.xs %>; color: <%= it.h.COLORS.primary %>; font-size: 14px; font-weight: 600;">
-              <%= it.subject %>
+          <td style="padding-left: 12px;" valign="top">
+            <p class="dp-text" style="margin: 0 0 4px; color: <%= it.h.COLORS.text %>; font-size: 14px; font-weight: 600; line-height: 20px;">
+              <bdi><%= it.subject %></bdi>
             </p>
-            <% if (it.messagePreview) { %>
-            <p style="margin: 0; color: <%= it.h.COLORS.textMuted %>; font-size: 15px; line-height: 1.5;">
-              "<%= it.h.truncate(it.messagePreview, 150) %>"
+<% const previewText = (it.messagePreview || '').trim(); %>
+<% if (previewText) { %>
+            <p dir="auto" class="dp-muted" style="margin: 0; color: <%= it.h.COLORS.textMuted %>; font-size: 14.5px; line-height: 22px;">
+              "<%= it.h.truncate(previewText, 150) %>"
             </p>
-            <% } %>
+<% } else { %>
+            <p class="dp-muted" style="margin: 0; color: <%= it.h.COLORS.textMuted %>; font-size: 14.5px; line-height: 22px; font-style: italic;">
+              media
+            </p>
+<% } %>
           </td>
         </tr>
       </table>
     </td>
   </tr>
 </table>
-
-<!-- CTA Button -->
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
   <tr>
-    <td align="center" style="padding-top: <%= it.h.SPACING.xl %>;">
-      <%~ it.h.button('View Message', it.actionUrl) %>
+    <td align="left" style="padding-top: 18px;">
+      <%~ it.h.button('View message', it.actionUrl) %>
     </td>
   </tr>
 </table>
-

@@ -3,16 +3,21 @@ import { describe, expect, it } from 'bun:test'
 import type { DigestChangedSection, DigestDocument } from '../types'
 import {
   buildDigestEmail,
-  fitDigestDocuments,
   buildListUnsubscribeHeaders,
   buildNotificationEmailText,
+  DIGEST_FIT_MAX_RENDERS,
+  DIGEST_QP_HEADROOM_RATIO,
+  fitDigestDocuments,
   getEmailSubject,
   renderNewDocumentEmail,
   renderNotificationEmail,
+  renderTestEmail,
   renderUnsubscribePage
 } from '../../index'
-// Both are internal to the package now, and this test lives inside it.
-import { changeWindowLine, contributorLine } from '../helpers'
+import { fitDigestDocumentsCore } from '../digestFit'
+// Internal helpers tested directly inside the package.
+import { avatar, button, changeWindowLine, contributorLine, escapeHtml, truncate } from '../helpers'
+import { prepareDigest } from '../templates'
 
 const NOTIFICATION_PARAMS = {
   recipientName: 'Jane Smith',
@@ -156,7 +161,7 @@ describe('renderNotificationEmail', () => {
   })
 
   it('snapshot', () => {
-    const html = renderNotificationEmail(NOTIFICATION_PARAMS)
+    const html = renderNotificationEmail({ ...NOTIFICATION_PARAMS, year: 2026 })
     expect(html).toMatchSnapshot()
   })
 })
@@ -168,14 +173,14 @@ describe('buildDigestEmail', () => {
     expect(html).toContain('</html>')
   })
 
-  it('includes frequency label', () => {
+  it('includes Pad title and message count in single-document subject', () => {
     const { subject } = buildDigestEmail(DIGEST_PARAMS)
-    expect(subject).toContain('daily digest')
+    expect(subject).toBe('API Documentation — 2 messages')
   })
 
-  it('includes notification count', () => {
-    const { subject } = buildDigestEmail(DIGEST_PARAMS)
-    expect(subject).toContain('2 notifications')
+  it('counts edited sections separately from chat notices in subject', () => {
+    const { subject } = buildDigestEmail(DIGEST_CHANGES_PARAMS)
+    expect(subject).toBe('API Documentation — 3 sections changed, 2 messages')
   })
 
   it('includes document name', () => {
@@ -195,7 +200,7 @@ describe('buildDigestEmail', () => {
   })
 
   it('snapshot', () => {
-    const { html } = buildDigestEmail(DIGEST_PARAMS)
+    const { html } = buildDigestEmail({ ...DIGEST_PARAMS, year: 2026 })
     expect(html).toMatchSnapshot()
   })
 
@@ -483,7 +488,7 @@ describe('buildDigestEmail', () => {
   })
 
   it('snapshot — content changes', () => {
-    const { html } = buildDigestEmail(DIGEST_CHANGES_PARAMS)
+    const { html } = buildDigestEmail({ ...DIGEST_CHANGES_PARAMS, year: 2026 })
     expect(html).toMatchSnapshot()
   })
 
@@ -501,16 +506,16 @@ describe('buildDigestEmail', () => {
       ...over
     })
 
-    it('washes a removed heading red and an added heading green', () => {
+    it('washes a removed heading red and an added heading green with semantic del/ins', () => {
       const removed = withSections([row({ status: 'removed', text: 'Old part' })])
       expect(removed.html).toContain(
-        '<span style="background-color:#fee2e2;color:#4b5563;text-decoration:line-through;border-radius:2px;">Old part</span></a>'
+        '<del class="dp-removed" style="background-color:#fee2e2;color:#4b5563;text-decoration:line-through;border-radius:2px;padding:0 2px;"><bdi>Old part</bdi></del></a>'
       )
       expect(removed.text).toContain('    [-Old part-]\n')
 
       const added = withSections([row({ status: 'added', text: 'New part' })])
       expect(added.html).toContain(
-        '<span style="background-color:#d1fae5;border-radius:2px;">New part</span></a>'
+        '<ins class="dp-added" style="background-color:#d1fae5;color:#0f172a;text-decoration:none;border-bottom:2px solid #16a34a;border-radius:2px;padding:0 2px;"><bdi>New part</bdi></ins></a>'
       )
       expect(added.text).toContain('    {+New part+}\n')
     })
@@ -524,7 +529,7 @@ describe('buildDigestEmail', () => {
       ]
       for (const [over, label] of cases) {
         const { html, text } = withSections([row(over)])
-        expect(html).toContain(`Intro</a><span style="margin-left: 6px;`)
+        expect(html).toContain(`<bdi>Intro</bdi></a><span class="dp-meta" style="margin-left: 6px;`)
         expect(html).toContain(`>${label}</span>`)
         expect(text).toContain(`    Intro (${label})\n`)
       }
@@ -532,7 +537,7 @@ describe('buildDigestEmail', () => {
 
     it('names a heading with no text "Untitled heading"', () => {
       const { html, text } = withSections([row({ text: '', status: 'added' })])
-      expect(html).toContain('>Untitled heading</span></a>')
+      expect(html).toContain('<bdi>Untitled heading</bdi></ins></a>')
       expect(text).toContain('{+Untitled heading+}')
     })
 
@@ -668,11 +673,11 @@ describe('renderNewDocumentEmail', () => {
   it('includes CTA button with document URL', () => {
     const html = renderNewDocumentEmail(NEW_DOC_PARAMS)
     expect(html).toContain('https://docs.plus/product-roadmap-q1')
-    expect(html).toContain('View Document')
+    expect(html).toContain('Open document')
   })
 
   it('snapshot', () => {
-    const html = renderNewDocumentEmail(NEW_DOC_PARAMS)
+    const html = renderNewDocumentEmail({ ...NEW_DOC_PARAMS, year: 2026 })
     expect(html).toMatchSnapshot()
   })
 })
@@ -947,5 +952,496 @@ describe('both parts of one mail carry the same footer', () => {
     expect(text).toContain('/unsubscribe')
     expect(text).not.toContain('token=')
     expect(text).not.toContain('Unsubscribe from')
+  })
+})
+
+describe('runtime appUrl override', () => {
+  const RAW_CUSTOM_URL = '  https://self.example.com///  '
+  const CUSTOM_URL = 'https://self.example.com'
+
+  it('rewrites unsigned footer links in notification HTML and text', () => {
+    const html = renderNotificationEmail({ ...NOTIFICATION_PARAMS, appUrl: RAW_CUSTOM_URL })
+    const text = buildNotificationEmailText({ ...NOTIFICATION_PARAMS, appUrl: RAW_CUSTOM_URL })
+
+    for (const body of [html, text]) {
+      expect(body).toContain(`${CUSTOM_URL}/#settings?tab=notifications`)
+      expect(body).toContain(`${CUSTOM_URL}/unsubscribe`)
+      expect(body).not.toContain('https://docs.plus/unsubscribe')
+      expect(body).not.toContain('https://docs.plus/#settings')
+    }
+  })
+
+  it('rewrites digest header assets, unsigned footer, and empty-document home link', () => {
+    const digest = buildDigestEmail({ ...DIGEST_PARAMS, appUrl: RAW_CUSTOM_URL })
+    expect(digest.html).toContain(`${CUSTOM_URL}/email/mark.png`)
+    expect(digest.html).toContain(`${CUSTOM_URL}/email/bell.png`)
+    expect(digest.html).toContain(`${CUSTOM_URL}/unsubscribe`)
+    expect(digest.text).toContain(`${CUSTOM_URL}/#settings?tab=notifications`)
+    expect(digest.html).not.toContain('https://docs.plus/email/')
+
+    const empty = buildDigestEmail({ ...DIGEST_PARAMS, documents: [], appUrl: RAW_CUSTOM_URL })
+    expect(empty.html).toContain(`href="${CUSTOM_URL}"`)
+    expect(empty.text).toContain(CUSTOM_URL)
+    expect(empty.html).not.toContain('https://docs.plus')
+  })
+
+  it('rewrites new-document footer and unsubscribe page links/assets', () => {
+    const newDocHtml = renderNewDocumentEmail({ ...NEW_DOC_PARAMS, appUrl: RAW_CUSTOM_URL })
+    expect(newDocHtml).toContain(`href="${CUSTOM_URL}"`)
+    expect(newDocHtml).not.toContain('href="https://docs.plus"')
+
+    const unsubHtml = renderUnsubscribePage({
+      title: 'Unsubscribed',
+      message: 'Done.',
+      showHomeLink: true,
+      appUrl: RAW_CUSTOM_URL
+    })
+    expect(unsubHtml).toContain(`href="${CUSTOM_URL}"`)
+    expect(unsubHtml).toContain(`src="${CUSTOM_URL}/icons/logo.svg"`)
+    expect(unsubHtml).toContain(`href="${CUSTOM_URL}/#settings?tab=notifications"`)
+    expect(unsubHtml).not.toContain('https://docs.plus')
+  })
+
+  it('forwards appUrl when fitting digest HTML against a byte limit', () => {
+    const longOrigin = `https://${'self-hosted-subdomain.'.repeat(6)}example.com`
+    const documents: DigestDocument[] = [
+      {
+        ...DIGEST_CHANGES_PARAMS.documents[0],
+        content_changes: {
+          ...DIGEST_CHANGES_PARAMS.documents[0].content_changes,
+          sections: [
+            {
+              text: 'Rate limiting',
+              url: 'https://docs.plus/api-docs?id=rate-limiting',
+              status: 'modified',
+              chats: [
+                {
+                  type: 'message',
+                  sender_name: 'Alice',
+                  message_preview: 'This chat line gets trimmed only when appUrl grows the HTML.',
+                  action_url: 'https://docs.plus/api-docs?chatroom=rate-limiting',
+                  created_at: '2026-02-16T10:00:00Z'
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+    const baseParams = {
+      recipientName: 'Jane Smith',
+      frequency: 'daily' as const,
+      documents,
+      periodEnd: '2026-02-17T00:00:00Z'
+    }
+    const baseSize = Buffer.byteLength(buildDigestEmail(baseParams).html, 'utf8')
+    const customParams = { ...baseParams, appUrl: longOrigin }
+    const customSize = Buffer.byteLength(buildDigestEmail(customParams).html, 'utf8')
+    expect(customSize).toBeGreaterThan(baseSize)
+
+    const fitted = fitDigestDocuments(customParams, baseSize)
+    const { html } = buildDigestEmail({ ...customParams, documents: fitted })
+    expect(html).toContain(`${longOrigin}/email/mark.png`)
+    expect(html).not.toContain('This chat line gets trimmed only when appUrl grows the HTML.')
+    expect(Buffer.byteLength(html, 'utf8')).toBeLessThanOrEqual(baseSize)
+  })
+
+  it('falls back to default APP_URL when appUrl is omitted or blank', () => {
+    const omitted = renderUnsubscribePage({
+      title: 'OK',
+      message: 'OK',
+      showHomeLink: true
+    })
+    const blank = renderUnsubscribePage({
+      title: 'OK',
+      message: 'OK',
+      showHomeLink: true,
+      appUrl: '   '
+    })
+    expect(blank).toBe(omitted)
+    expect(blank).toContain('https://docs.plus/icons/logo.svg')
+    expect(blank).toContain('https://docs.plus/#settings?tab=notifications')
+  })
+})
+
+describe('safety, formatting, aggregate walk, and O(log N) digest fit', () => {
+  it('keeps all email templates Gmail-safe (no <svg, no position:, no negative margins)', () => {
+    const htmlBodies = [
+      renderNotificationEmail(NOTIFICATION_PARAMS),
+      buildDigestEmail(DIGEST_CHANGES_PARAMS).html,
+      renderNewDocumentEmail(NEW_DOC_PARAMS),
+      renderTestEmail()
+    ]
+    for (const html of htmlBodies) {
+      expect(html).not.toContain('<svg')
+      expect(html).not.toContain('position:')
+      expect(html).not.toMatch(/margin[a-z-]*:\s*-/)
+      expect(html).toContain('color-scheme')
+      expect(html).toContain('Newspeak House')
+      expect(html).toContain('/privacy')
+    }
+    expect(buildDigestEmail(DIGEST_CHANGES_PARAMS).html).toContain(
+      'You participated in this document'
+    )
+    expect(renderNotificationEmail(NOTIFICATION_PARAMS)).toContain(
+      'You participated in this document'
+    )
+  })
+
+  it('escapes HTML entities, blocks non-http(s) button URLs, and handles emoji/HTML avatar initials', () => {
+    expect(escapeHtml(`&<>"'`)).toBe('&amp;&lt;&gt;&quot;&#39;')
+    const badBtn = button('Click', 'javascript:alert(1)')
+    expect(badBtn).not.toContain('javascript:')
+    expect(badBtn).toContain('Click')
+
+    const emojiAvatar = avatar('🚀 Launch', undefined, 32)
+    expect(emojiAvatar).toContain('>🚀</td>')
+    expect(emojiAvatar).toContain('bgcolor="#1a73e8"')
+
+    const xssAvatar = avatar('<script>', undefined, 32)
+    expect(xssAvatar).toContain('>&lt;</td>')
+    expect(xssAvatar).not.toContain('<script>')
+
+    expect(truncate('😀😁😂😃😄', 3)).toBe('😀😁😂...')
+
+    const html = renderNotificationEmail({
+      ...NOTIFICATION_PARAMS,
+      footer: {
+        preferencesUrl: 'https://docs.plus/#settings?tab=notifications',
+        unfollowDocUrl: 'https://docs.plus/unsubscribe?token=UNFOLLOW',
+        weeklyUrl: 'https://docs.plus/unsubscribe?token=WEEKLY',
+        unsubscribeUrl: 'https://docs.plus/unsubscribe?token=ALL',
+        unsubscribeText: '<img src=x onerror=alert(1)>'
+      }
+    })
+    expect(html).toContain('Unfollow doc')
+    expect(html).toContain('Switch to weekly')
+    expect(html).not.toContain('<img src=x')
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;')
+  })
+
+  it('blocks javascript: and malformed URLs in digest HTML and plain text', () => {
+    const evilUrl = 'javascript:alert(1)'
+    const malformedUrl = 'not a url'
+    const digest = buildDigestEmail({
+      recipientName: 'Jane',
+      frequency: 'daily',
+      periodEnd: '2026-02-17T00:00:00Z',
+      appUrl: 'https://docs.plus',
+      footer: {
+        preferencesUrl: evilUrl,
+        unfollowDocUrl: evilUrl,
+        weeklyUrl: malformedUrl,
+        unsubscribeUrl: evilUrl,
+        unsubscribeText: 'Unsubscribe'
+      },
+      documents: [
+        {
+          name: 'Evil Pad',
+          slug: 'evil-pad',
+          workspace_id: 'evil-1',
+          url: evilUrl,
+          notificationsUrl: evilUrl,
+          reviewChangesUrl: evilUrl,
+          channels: [
+            {
+              name: 'general',
+              id: 'ch-1',
+              url: evilUrl,
+              notifications: [
+                {
+                  type: 'mention',
+                  sender_name: 'Mallory',
+                  sender_avatar_url: evilUrl,
+                  message_preview: 'Click this',
+                  action_url: evilUrl,
+                  created_at: '2026-02-17T09:00:00Z'
+                }
+              ]
+            }
+          ],
+          content_changes: {
+            document_id: 'evil-1',
+            since: '2026-02-16T00:00:00Z',
+            fromLastLeft: true,
+            sections: [
+              {
+                text: 'Intro',
+                url: malformedUrl,
+                status: 'modified',
+                chats: [
+                  {
+                    type: 'reply',
+                    sender_name: 'Mallory',
+                    message_preview: 'Section ping',
+                    action_url: evilUrl,
+                    created_at: '2026-02-17T08:00:00Z'
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    })
+
+    for (const body of [digest.html, digest.text]) {
+      expect(body).not.toContain('javascript:')
+      expect(body).not.toContain(malformedUrl)
+      expect(body).toContain('https://docs.plus')
+    }
+    expect(digest.html).not.toContain('Review changes')
+    expect(digest.text).not.toContain('Review changes:')
+
+    const notifText = buildNotificationEmailText({
+      ...NOTIFICATION_PARAMS,
+      actionUrl: evilUrl,
+      footer: {
+        preferencesUrl: evilUrl,
+        unsubscribeUrl: evilUrl,
+        unsubscribeText: 'Unsubscribe'
+      }
+    })
+    expect(notifText).not.toContain('javascript:')
+    expect(notifText).toContain('View message: https://docs.plus')
+  })
+
+  it('drops duplicate heart on reaction digest notices, shows "media" on empty notification preview, and fixes plain-text runs/truncation', () => {
+    const emptyNotifHtml = renderNotificationEmail({
+      ...NOTIFICATION_PARAMS,
+      messagePreview: '   '
+    })
+    const emptyNotifText = buildNotificationEmailText({
+      ...NOTIFICATION_PARAMS,
+      messagePreview: '   '
+    })
+    expect(emptyNotifHtml).toContain('media')
+    expect(emptyNotifText).toContain('\nmedia\n')
+
+    const longPreview = 'x'.repeat(120)
+    const digest = buildDigestEmail({
+      ...DIGEST_CHANGES_PARAMS,
+      documents: [
+        {
+          ...DIGEST_CHANGES_PARAMS.documents[0]!,
+          channels: [
+            {
+              name: 'general',
+              id: 'ch-1',
+              url: 'https://docs.plus/api-docs?chatroom=ch-1',
+              notifications: [
+                {
+                  type: 'reaction',
+                  sender_name: 'Samira',
+                  message_preview: `👍 ${longPreview}`,
+                  action_url: 'https://docs.plus/api-docs?chatroom=ch-1',
+                  created_at: '2026-02-17T09:00:00Z'
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    })
+    expect(digest.html).not.toContain('❤')
+    expect(digest.html).toContain('👍')
+    // Adjacent removed/added runs ("a new" + "the same") get a space separator.
+    expect(digest.html).toContain('</del> <ins ')
+    expect(digest.text).toContain('[-a new-] {+the same+}')
+    // Plain-text notice preview truncates to 80 code points and runs have no double-indent blank line.
+    expect(digest.text).toContain(`Samira: 👍 ${'x'.repeat(78)}...`)
+    expect(digest.text).not.toContain('      \n      Retries use')
+    expect(digest.text).toContain('      Retries use [-a new-] {+the same+} key.')
+  })
+
+  it('renders per-document unread counts/bell URLs, Review changes, and a single final footer in aggregate mode', () => {
+    const docs: DigestDocument[] = [
+      {
+        name: 'Doc Alpha',
+        slug: 'alpha',
+        workspace_id: 'doc-a',
+        url: 'https://docs.plus/alpha',
+        docUnreadCount: 4,
+        notificationsUrl: 'https://docs.plus/alpha#notifications',
+        reviewChangesUrl: 'https://docs.plus/alpha#history?compare=since',
+        channels: [],
+        content_changes: {
+          document_id: 'doc-a',
+          since: '2026-02-16T00:00:00Z',
+          fromLastLeft: true,
+          sections: [{ text: 'Intro', url: 'https://docs.plus/alpha?id=intro', status: 'modified' }]
+        }
+      },
+      {
+        name: 'Doc Beta',
+        slug: 'beta',
+        workspace_id: 'doc-b',
+        url: 'https://docs.plus/beta',
+        docUnreadCount: 7,
+        notificationsUrl: 'https://docs.plus/beta#notifications',
+        channels: [
+          {
+            name: 'general',
+            id: 'ch-b',
+            url: 'https://docs.plus/beta?chatroom=ch-b',
+            notifications: [
+              {
+                type: 'mention',
+                sender_name: 'Sam',
+                message_preview: 'Ping on beta',
+                action_url: 'https://docs.plus/beta?chatroom=ch-b',
+                created_at: '2026-02-17T08:00:00Z'
+              }
+            ]
+          }
+        ]
+      }
+    ]
+
+    const digest = buildDigestEmail({
+      recipientName: 'Alex',
+      frequency: 'daily',
+      documents: docs,
+      periodEnd: '2026-02-17T00:00:00Z'
+    })
+
+    expect(digest.subject).toBe('Your daily digest — 2 documents (1 section changed, 1 message)')
+    expect(digest.html).toContain('https://docs.plus/alpha#notifications')
+    expect(digest.html).toContain('https://docs.plus/beta#notifications')
+    expect(digest.html).toContain('>4</a>')
+    expect(digest.html).toContain('>7</a>')
+    expect(digest.html).toContain('https://docs.plus/alpha#history?compare=since')
+    expect(digest.html).toContain('Review changes')
+    expect(digest.html.match(/Manage preferences/g)?.length).toBe(1)
+    expect(digest.text).toContain('Review changes: https://docs.plus/alpha#history?compare=since')
+  })
+
+  it('fits both section-heavy and channel-only digests under 90 KB in <= 9 HTML-only renders while keeping changed headings', () => {
+    const capBytes = 90 * 1024
+    const effectiveCap = Math.floor(capBytes * DIGEST_QP_HEADROOM_RATIO)
+
+    // 1. Section-heavy digest (~140 KB raw): 20 changed sections with 8 chats each + long context runs
+    const sectionHeavyDocs: DigestDocument[] = [
+      {
+        name: 'Large Spec',
+        slug: 'large-spec',
+        workspace_id: 'large-1',
+        url: 'https://docs.plus/large-spec',
+        channels: [],
+        content_changes: {
+          document_id: 'large-1',
+          since: '2026-02-16T00:00:00Z',
+          fromLastLeft: true,
+          sections: Array.from({ length: 20 }, (_, sIdx) => ({
+            text: `Changed Section ${sIdx + 1}`,
+            url: `https://docs.plus/large-spec?id=s${sIdx + 1}`,
+            status: 'modified' as const,
+            tocId: `s${sIdx + 1}`,
+            runs: [
+              { kind: 'added' as const, text: `Edit ${sIdx + 1}` },
+              {
+                kind: 'same' as const,
+                text: ` stays. ${'extra trailing context words '.repeat(80)}`
+              }
+            ],
+            chats: Array.from({ length: 8 }, (_, cIdx) => ({
+              type: 'message' as const,
+              sender_name: `User ${cIdx}`,
+              message_preview: `Discussion message ${sIdx}-${cIdx} about rollout details and checks.`,
+              action_url: `https://docs.plus/large-spec?chatroom=s${sIdx + 1}`,
+              created_at: new Date(Date.UTC(2026, 1, 16, sIdx, cIdx, 0)).toISOString()
+            }))
+          }))
+        }
+      }
+    ]
+
+    let sectionRenders = 0
+    const sectionParams = {
+      recipientName: 'Alex',
+      frequency: 'daily' as const,
+      documents: sectionHeavyDocs,
+      periodEnd: '2026-02-17T00:00:00Z'
+    }
+    const fittedSections = fitDigestDocumentsCore(sectionParams, capBytes, (docs) => {
+      sectionRenders++
+      return prepareDigest({ ...sectionParams, documents: docs }).html
+    })
+    const sectionOut = buildDigestEmail({ ...sectionParams, documents: fittedSections })
+    expect(sectionRenders).toBeLessThanOrEqual(DIGEST_FIT_MAX_RENDERS)
+    expect(Buffer.byteLength(sectionOut.html, 'utf8')).toBeLessThanOrEqual(effectiveCap)
+    // Every changed heading survives
+    for (let i = 1; i <= 20; i++) {
+      expect(sectionOut.html).toContain(`Changed Section ${i}`)
+    }
+
+    // 2. Channel-only digest (~140 KB raw): 50 channels x 6 notices each, zero content_changes
+    const channelOnlyDocs: DigestDocument[] = [
+      {
+        name: 'Busy Chat Pad',
+        slug: 'busy-chat',
+        workspace_id: 'busy-1',
+        url: 'https://docs.plus/busy-chat',
+        channels: Array.from({ length: 50 }, (_, chIdx) => ({
+          name: `channel-${chIdx + 1}`,
+          id: `ch-${chIdx + 1}`,
+          url: `https://docs.plus/busy-chat?chatroom=ch-${chIdx + 1}`,
+          notifications: Array.from({ length: 6 }, (_, nIdx) => ({
+            type: 'mention' as const,
+            sender_name: `Member ${nIdx + 1}`,
+            message_preview: `Notice ${chIdx}-${nIdx}: reviewing deployment checklist item carefully.`,
+            action_url: `https://docs.plus/busy-chat?chatroom=ch-${chIdx + 1}`,
+            created_at: new Date(
+              Date.UTC(2026, 1, 16, Math.floor(chIdx / 3), nIdx, 0)
+            ).toISOString()
+          }))
+        }))
+      }
+    ]
+
+    let channelRenders = 0
+    const channelParams = {
+      recipientName: 'Alex',
+      frequency: 'daily' as const,
+      documents: channelOnlyDocs,
+      periodEnd: '2026-02-17T00:00:00Z'
+    }
+    const fittedChannels = fitDigestDocumentsCore(channelParams, capBytes, (docs) => {
+      channelRenders++
+      return prepareDigest({ ...channelParams, documents: docs }).html
+    })
+    const channelOut = buildDigestEmail({ ...channelParams, documents: fittedChannels })
+    expect(channelRenders).toBeLessThanOrEqual(DIGEST_FIT_MAX_RENDERS)
+    expect(Buffer.byteLength(channelOut.html, 'utf8')).toBeLessThanOrEqual(effectiveCap)
+  })
+
+  it('supports Pad title in getEmailSubject, explicit year override, and unsubscribe.eta noindex/dark well/undo form', () => {
+    expect(getEmailSubject('mention', 'Maya', 'Roadmap')).toBe('Maya mentioned you in Roadmap')
+    expect(getEmailSubject('content_change', '', 'Roadmap')).toBe('Roadmap changed')
+
+    const pinnedYear = renderNotificationEmail({ ...NOTIFICATION_PARAMS, year: 2024 })
+    expect(pinnedYear).toContain('&copy; 2024 docs.plus')
+
+    const unsubDone = renderUnsubscribePage({
+      title: 'Unfollowed document',
+      message: 'Digests stopped for this document.',
+      email: 'a***@example.com',
+      undoToken: 'abc.def',
+      showHomeLink: true
+    })
+    expect(unsubDone).toContain('<meta name="robots" content="noindex, nofollow">')
+    expect(unsubDone).toContain('background: #070d18;')
+    expect(unsubDone).toContain('action="?token=abc.def"')
+    expect(unsubDone).toContain('>Undo</button>')
+
+    const unsubConfirm = renderUnsubscribePage({
+      title: 'Switch to weekly digests?',
+      message: 'Change your email digest schedule to weekly.',
+      confirm: true,
+      confirmLabel: 'Switch to weekly',
+      warning: 'Weekly mode also batches chat notification emails into your weekly digest.'
+    })
+    expect(unsubConfirm).toContain('>Switch to weekly</button>')
+    expect(unsubConfirm).toContain('Weekly mode also batches chat notification emails')
   })
 })
