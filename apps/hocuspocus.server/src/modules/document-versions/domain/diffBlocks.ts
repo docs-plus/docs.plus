@@ -1,12 +1,16 @@
+import {
+  type BlockKey,
+  canonicalHash,
+  collectBlockClientIds,
+  matchBlocks
+} from '@docs.plus/doc-diff'
+import { TiptapTransformer } from '@hocuspocus/transformer'
 import type { Node as PMNode } from '@tiptap/pm/model'
 
 import { getMigrationSchema } from '../../../lib/migration-extensions'
-import { ydocToPmJson } from '../../../lib/nested-flat-migration'
+import { withYdoc } from '../../../lib/ydoc'
 import type { BlockChange, BlockDiff, VersionSnapshot } from '../types'
 import { DIFF_PREVIEW_CHARS, MAX_DIFF_CHANGES } from '../types'
-import { collectBlockClientIds } from './blockAuthors'
-import { canonicalizeBlock } from './canonicalizeBlock'
-import { type BlockKey, matchBlocks } from './matchBlocks'
 
 /** Positions, not characters: a block boundary costs two positions per
  *  newline. The doubled window always covers the preview and never
@@ -21,28 +25,35 @@ interface DecodedSide {
   keys: BlockKey[]
   /** Doc-relative start position of each top-level child. */
   starts: number[]
+  blockClientIds: number[][] | null
 }
 
-const decodeSide = (snapshot: VersionSnapshot): DecodedSide => {
-  const decoded = ydocToPmJson(snapshot.data)
-  if (!decoded.ok) throw decoded.error
+/**
+ * Decodes one snapshot into a ProseMirror doc, canonical block keys, and (for the
+ * newer side) Yjs block clientIDs in a single `Y.Doc` pass, destroying `ydoc` in `finally`.
+ */
+const decodeSide = (snapshot: VersionSnapshot, withAuthors: boolean): DecodedSide =>
+  withYdoc(snapshot.data, (ydoc) => {
+    const json = TiptapTransformer.fromYdoc(ydoc, 'default') as Record<string, unknown> | null
+    if (json == null) throw new Error('TiptapTransformer.fromYdoc returned null')
 
-  const doc = getMigrationSchema().nodeFromJSON(decoded.json)
-  const keys: BlockKey[] = []
-  const starts: number[] = []
-  let offset = 0
+    const doc = getMigrationSchema().nodeFromJSON(json)
+    const keys: BlockKey[] = []
+    const starts: number[] = []
+    let offset = 0
 
-  doc.forEach((child) => {
-    keys.push({
-      hash: JSON.stringify(canonicalizeBlock(child.toJSON())),
-      nodeType: child.type.name
+    doc.forEach((child) => {
+      keys.push({
+        hash: canonicalHash(child.toJSON()),
+        nodeType: child.type.name
+      })
+      starts.push(offset)
+      offset += child.nodeSize
     })
-    starts.push(offset)
-    offset += child.nodeSize
-  })
 
-  return { doc, keys, starts }
-}
+    const blockClientIds = withAuthors ? collectBlockClientIds(ydoc, doc.childCount) : null
+    return { doc, keys, starts, blockClientIds }
+  })
 
 /**
  * Block-level edit script between two stored snapshots. Pure and synchronous:
@@ -55,16 +66,13 @@ export const diffBlocks = (
 ): { ok: true; diff: BlockDiff } | { ok: false; error: unknown } => {
   let afterSide: DecodedSide
   let beforeSide: DecodedSide | null
-  let blockClientIds: ReturnType<typeof collectBlockClientIds>
   try {
-    afterSide = decodeSide(after)
-    beforeSide = before === null ? null : decodeSide(before)
-    // Inside the guard: the author walk decodes the same hostile bytes, and a
-    // throw here has to read back as `{ ok: false }` like every other failure.
-    blockClientIds = collectBlockClientIds(after.data, afterSide.doc)
+    afterSide = decodeSide(after, true)
+    beforeSide = before === null ? null : decodeSide(before, false)
   } catch (error) {
     return { ok: false, error }
   }
+  const blockClientIds = afterSide.blockClientIds
   const beforeKeys = beforeSide?.keys ?? []
   const { matches, coarse } = matchBlocks(beforeKeys, afterSide.keys)
 

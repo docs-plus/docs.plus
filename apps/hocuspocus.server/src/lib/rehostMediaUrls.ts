@@ -1,6 +1,7 @@
 import * as Y from 'yjs'
 
 import { isRecord } from './isRecord'
+import { withYdoc } from './ydoc'
 
 const MEDIA_ROUTE_SEGMENT = '/api/plugins/hypermultimedia/'
 
@@ -120,13 +121,12 @@ export const rehostMediaUrls = (data: Uint8Array, targetDocumentId: string): Reh
   const raw = Buffer.from(data.buffer, data.byteOffset, data.byteLength)
   if (raw.indexOf(MEDIA_ROUTE_SEGMENT) < 0) return { data: null, references: [] }
 
-  const ydoc = new Y.Doc()
-  Y.applyUpdate(ydoc, data instanceof Buffer ? new Uint8Array(data) : data)
+  return withYdoc(data, (ydoc) => {
+    // Keyed by prefix + name so a URL repeated across nodes is copied once.
+    const found = new Map<string, MediaReference>()
+    ydoc.transact(() => rehostNode(ydoc.getXmlFragment('default'), targetDocumentId, found))
+    if (found.size === 0) return { data: null, references: [] }
 
-  // Keyed by prefix + name so a URL repeated across nodes is copied once.
-  const found = new Map<string, MediaReference>()
-  ydoc.transact(() => rehostNode(ydoc.getXmlFragment('default'), targetDocumentId, found))
-  if (found.size === 0) return { data: null, references: [] }
-
-  return { data: Buffer.from(Y.encodeStateAsUpdate(ydoc)), references: [...found.values()] }
+    return { data: Buffer.from(Y.encodeStateAsUpdate(ydoc)), references: [...found.values()] }
+  })
 }

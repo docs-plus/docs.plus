@@ -69,15 +69,26 @@ const harness = (options: { rows?: Row[]; missing?: boolean; profilesThrow?: boo
         .filter((r) => (args.where.id.in as number[]).includes(r.id))
         .map((r) => ({ id: r.id, data: r.data }))
     }
+    return []
+  }
+
+  prisma.$queryRaw = async (_strings: TemplateStringsArray, ...values: unknown[]) => {
     queries.push('window')
-    const { gt, lte } = args.where.version
-    return rows
-      .filter((r) => r.version > gt && r.version <= lte)
-      .map((r) => ({
-        trigger: r.trigger ?? null,
-        triggeredBy: r.triggeredBy ?? null,
-        contributors: r.contributors ?? []
-      }))
+    const afterVersion = Number(values[1])
+    const toVersion = Number(values[2])
+    const inWindow = rows.filter((r) => r.version > afterVersion && r.version <= toVersion)
+    const triggers = [
+      ...new Set(inWindow.map((r) => r.trigger).filter((t): t is string => t != null))
+    ]
+    const userIds = [
+      ...new Set(
+        inWindow.flatMap((r) => [
+          ...(r.triggeredBy ? [r.triggeredBy] : []),
+          ...(r.contributors ?? []).filter(Boolean)
+        ])
+      )
+    ]
+    return [{ versions: inWindow.length, triggers, userIds }]
   }
 
   const app = new Hono()

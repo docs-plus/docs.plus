@@ -1,7 +1,6 @@
-import { type BlockKey, matchBlocks } from '../../document-versions/domain/matchBlocks'
-import { MAX_DIFF_LCS_CELLS } from '../../document-versions/types'
+import { type BlockKey, canonicalSection, matchBlocks } from '@docs.plus/doc-diff'
+
 import type { Section, SectionPair } from '../types'
-import { canonicalSection } from './canonicalSection'
 
 /**
  * LCS only says added or removed, so a rename would surface as two events. Zipping
@@ -13,8 +12,8 @@ const zippable = (before: Section, after: Section): boolean =>
   (before.tocId === null || after.tocId === null) && before.level === after.level
 
 /** All one type, so an adjacent removed/added run reaches `zippable` at all. */
-const sectionKey = (section: Section): BlockKey => ({
-  hash: canonicalSection(section),
+const sectionKey = (section: Section, getCanonical: (section: Section) => string): BlockKey => ({
+  hash: getCanonical(section),
   nodeType: 'section'
 })
 
@@ -24,7 +23,11 @@ const sectionKey = (section: Section): BlockKey => ({
  * There is no title exemption: overruling a stable toc-id reports one deleted
  * heading as two contradictory rows.
  */
-export const pairSections = (baseline: Section[], head: Section[]): SectionPair[] => {
+export const pairSections = (
+  baseline: Section[],
+  head: Section[],
+  getCanonical: (section: Section) => string = canonicalSection
+): SectionPair[] => {
   const headOf = new Array<number>(baseline.length).fill(-1)
   const baseOf = new Array<number>(head.length).fill(-1)
 
@@ -62,8 +65,8 @@ export const pairSections = (baseline: Section[], head: Section[]): SectionPair[
     // `coarse` is unreachable here: it needs 1000 unpaired headings a side, and
     // it degrades to add-all plus remove-all, which over-reports and never lies.
     const { matches } = matchBlocks(
-      leftBase.map((b) => sectionKey(baseline[b])),
-      leftHead.map((h) => sectionKey(head[h]))
+      leftBase.map((b) => sectionKey(baseline[b], getCanonical)),
+      leftHead.map((h) => sectionKey(head[h], getCanonical))
     )
     for (const match of matches) {
       if (match.kind === 'unchanged') pair(leftBase[match.a], leftHead[match.b])
@@ -107,78 +110,38 @@ export const pairSections = (baseline: Section[], head: Section[]): SectionPair[
  * Index equality would call every later section moved after one insertion.
  * The ids outside one common subsequence are the ones that moved.
  */
-export function movedTocIds(baseline: Section[], pairs: SectionPair[]): ReadonlySet<string> {
+export function movedTocIds(
+  baseline: Section[],
+  pairs: SectionPair[],
+  getCanonical: (section: Section) => string = canonicalSection
+): ReadonlySet<string> {
   const same = pairs.filter(
-    (pair): pair is { baseline: Section; head: Section } =>
+    (pair): pair is { baseline: Section & { tocId: string }; head: Section & { tocId: string } } =>
       pair.baseline !== null &&
       pair.head !== null &&
       pair.baseline.tocId !== null &&
       pair.baseline.tocId === pair.head.tocId &&
-      canonicalSection(pair.baseline) === canonicalSection(pair.head)
+      getCanonical(pair.baseline) === getCanonical(pair.head)
   )
   const pos = new Map(baseline.map((section, index) => [section, index]))
   const beforeIds = [...same]
     .sort((a, b) => (pos.get(a.baseline) ?? 0) - (pos.get(b.baseline) ?? 0))
-    .map((pair) => pair.baseline.tocId as string)
-  const afterIds = same.map((pair) => pair.head.tocId as string)
+    .map((pair) => pair.baseline.tocId)
+  const afterIds = same.map((pair) => pair.head.tocId)
   return idsOutsideLcs(beforeIds, afterIds)
 }
 
-function idsOutsideLcs(allBefore: string[], allAfter: string[]): Set<string> {
-  let start = 0
-  while (
-    start < allBefore.length &&
-    start < allAfter.length &&
-    allBefore[start] === allAfter[start]
-  ) {
-    start += 1
-  }
-  let endBefore = allBefore.length
-  let endAfter = allAfter.length
-  while (
-    endBefore > start &&
-    endAfter > start &&
-    allBefore[endBefore - 1] === allAfter[endAfter - 1]
-  ) {
-    endBefore -= 1
-    endAfter -= 1
-  }
-  const before = allBefore.slice(start, endBefore)
-  const after = allAfter.slice(start, endAfter)
-  const moved = new Set<string>()
+function idsOutsideLcs(beforeIds: string[], afterIds: string[]): Set<string> {
+  const toKey = (id: string): BlockKey => ({ hash: id, nodeType: 'section' })
+  const { matches, coarse } = matchBlocks(beforeIds.map(toKey), afterIds.map(toKey))
   // Above the cell cap, skip move detection; sections still pair by id.
-  if (before.length * after.length > MAX_DIFF_LCS_CELLS) return moved
-
-  const n = before.length
-  const m = after.length
-  const width = m + 1
-  const dp = new Int32Array((n + 1) * width)
-
-  for (let i = n - 1; i >= 0; i -= 1) {
-    for (let j = m - 1; j >= 0; j -= 1) {
-      dp[i * width + j] =
-        before[i] === after[j]
-          ? dp[(i + 1) * width + j + 1] + 1
-          : Math.max(dp[(i + 1) * width + j], dp[i * width + j + 1])
-    }
-  }
-
+  if (coarse) return new Set()
   const kept = new Set<string>()
-  let i = 0
-  let j = 0
-  while (i < n && j < m) {
-    if (before[i] === after[j]) {
-      kept.add(before[i])
-      i += 1
-      j += 1
-    } else if (dp[(i + 1) * width + j] >= dp[i * width + j + 1]) {
-      i += 1
-    } else {
-      j += 1
-    }
+  for (const match of matches) {
+    if (match.kind === 'unchanged') kept.add(beforeIds[match.a])
   }
-
-  for (const id of before) if (!kept.has(id)) moved.add(id)
-  for (const id of after) if (!kept.has(id)) moved.add(id)
+  const moved = new Set<string>()
+  for (const id of beforeIds) if (!kept.has(id)) moved.add(id)
+  for (const id of afterIds) if (!kept.has(id)) moved.add(id)
   return moved
 }

@@ -1,4 +1,5 @@
-import { distinctUserIds } from '../../../lib/profiles'
+import { acquireLargeDecode, LARGE_DECODE_WAIT_MS } from '../../../lib/largeDecodeGate'
+import { largeDecodeTotal } from '../../../lib/metrics'
 import { readContent } from '../../document-content/domain/readContent'
 import type { TiptapDocJson } from '../../document-content/types'
 import { createChangesStore } from '../infra/changesStore'
@@ -10,8 +11,7 @@ import type {
   ComputeOutcome,
   ComputeRequest,
   ProfileLite,
-  SectionChange,
-  WindowRow
+  SectionChange
 } from '../types'
 import { buildSectionTree } from './buildSectionTree'
 import { compareDocs, noSectionChanges } from './compareDocs'
@@ -46,8 +46,7 @@ export const createComputeDocumentChanges = (deps: ComputeDeps): ComputeDocument
   const store = createChangesStore(deps.prisma)
 
   /** Attribution is decoration: a profile outage drops the names, never the request. */
-  const resolveProfiles = async (rows: WindowRow[]): Promise<ProfileLite[]> => {
-    const ids = distinctUserIds(rows)
+  const resolveProfiles = async (ids: string[]): Promise<ProfileLite[]> => {
     if (ids.length === 0) return []
     try {
       return await deps.getOwnerProfiles(ids)
@@ -62,12 +61,12 @@ export const createComputeDocumentChanges = (deps: ComputeDeps): ComputeDocument
     afterVersion: number,
     toVersion: number
   ): Promise<ChangeSummary> => {
-    const rows = await store.fetchWindow(documentId, afterVersion, toVersion)
+    const win = await store.fetchWindow(documentId, afterVersion, toVersion)
     return {
       ...emptySummary(),
-      versions: rows.length,
-      triggers: [...new Set(rows.map((row) => row.trigger).filter((t): t is string => t !== null))],
-      contributors: await resolveProfiles(rows)
+      versions: win.versions,
+      triggers: [...win.triggers],
+      contributors: await resolveProfiles(win.userIds)
     }
   }
 
@@ -142,22 +141,37 @@ export const createComputeDocumentChanges = (deps: ComputeDeps): ComputeDocument
       return respond('identical-bytes', anchors, summary, [])
     }
 
-    const headJson = readContent(headBytes.data, 'json')
-    if (!headJson.ok) return { ok: false, reason: 'undecodable', error: headJson.error }
-    let baselineJson: TiptapDocJson | null = null
-    if (baselineBytes) {
-      const read = readContent(baselineBytes.data, 'json')
-      if (!read.ok) return { ok: false, reason: 'undecodable', error: read.error }
-      baselineJson = read.content as TiptapDocJson
+    // REST callers opt in to the single-slot large-decode gate (#754). The digest
+    // worker acquires the same non-reentrant gate outside this call, so it omits the flag.
+    let releaseLargeDecode: (() => void) | null = null
+    if (request.gateLargeDecode) {
+      const largestBytes = Math.max(baselineBytes?.data.byteLength ?? 0, headBytes.data.byteLength)
+      releaseLargeDecode = await acquireLargeDecode(largestBytes, LARGE_DECODE_WAIT_MS, (outcome) =>
+        largeDecodeTotal.inc({ route: 'document-changes', outcome })
+      )
+      if (!releaseLargeDecode) return { ok: false, reason: 'busy' }
     }
 
-    const { sections, counts } = compareDocs(
-      baselineJson,
-      headJson.content as TiptapDocJson,
-      (error, tocId) =>
-        deps.logger.warn({ err: error, documentId, tocId }, 'Section magnitude failed')
-    )
-    // The window carries zero counts, so the compared counts replace them.
-    return respond('computed', anchors, { ...summary, ...counts }, sections)
+    try {
+      const headJson = readContent(headBytes.data, 'json')
+      if (!headJson.ok) return { ok: false, reason: 'undecodable', error: headJson.error }
+      let baselineJson: TiptapDocJson | null = null
+      if (baselineBytes) {
+        const read = readContent(baselineBytes.data, 'json')
+        if (!read.ok) return { ok: false, reason: 'undecodable', error: read.error }
+        baselineJson = read.content as TiptapDocJson
+      }
+
+      const { sections, counts } = compareDocs(
+        baselineJson,
+        headJson.content as TiptapDocJson,
+        (error, tocId) =>
+          deps.logger.warn({ err: error, documentId, tocId }, 'Section magnitude failed')
+      )
+      // The window carries zero counts, so the compared counts replace them.
+      return respond('computed', anchors, { ...summary, ...counts }, sections)
+    } finally {
+      releaseLargeDecode?.()
+    }
   }
 }

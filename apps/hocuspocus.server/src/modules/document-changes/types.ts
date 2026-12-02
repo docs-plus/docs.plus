@@ -48,6 +48,42 @@ export interface SectionChangeRun {
   text: string
 }
 
+export interface ExtractReadableTextOptions {
+  blockSeparator: string
+  cellSeparator: string
+  useLeafWords?: boolean
+  includeLeafDetail?: boolean
+}
+
+export interface DisplayAndCountText {
+  display: string
+  countText: string
+}
+
+export interface QuantifiedSection {
+  magnitude: SectionMagnitude | null
+  excerpt: string
+  removedExcerpt: string
+  runs: SectionChangeRun[]
+}
+
+export type ClassifiedChange =
+  | {
+      kind: 'text'
+      fromB: number
+      cursorEndB: number
+      removedDisplay: string
+      addedDisplay: string
+      removedCountText: string
+      addedCountText: string
+    }
+  | {
+      kind: 'synthetic'
+      fromB: number
+      cursorEndB: number
+      label: string
+    }
+
 export interface SectionChange {
   tocId: string | null
   text: string
@@ -98,21 +134,21 @@ export interface DocumentChangesResult {
   sections?: SectionNode[]
 }
 
-export type ComputeFailureReason = 'not-found' | 'anchor-missing' | 'undecodable'
+export type ComputeFailureReason = 'not-found' | 'anchor-missing' | 'undecodable' | 'busy'
 
 export type ComputeOutcome =
   | { ok: true; result: DocumentChangesResult }
-  | { ok: false; reason: 'not-found' | 'anchor-missing' }
+  | { ok: false; reason: 'not-found' | 'anchor-missing' | 'busy' }
   | { ok: false; reason: 'undecodable'; error: unknown }
 
 export interface AnchorRow extends AnchorRef {
   id: number
 }
 
-export interface WindowRow {
-  trigger: string | null
-  triggeredBy: string | null
-  contributors: string[]
+export interface WindowSummary {
+  versions: number
+  triggers: string[]
+  userIds: string[]
 }
 
 export interface SnapshotBytes {
@@ -124,7 +160,11 @@ export interface SnapshotBytes {
 export interface ChangesStore {
   findMeta: (documentId: string) => Promise<{ deletedAt: Date | null } | null>
   resolveAnchor: (documentId: string, at: Date) => Promise<AnchorRow | null>
-  fetchWindow: (documentId: string, afterVersion: number, toVersion: number) => Promise<WindowRow[]>
+  fetchWindow: (
+    documentId: string,
+    afterVersion: number,
+    toVersion: number
+  ) => Promise<WindowSummary>
   fetchPairBytes: (ids: number[]) => Promise<SnapshotBytes[]>
 }
 
@@ -139,6 +179,8 @@ export interface ComputeRequest {
   since: Date
   until: Date
   scope: ChangesScope
+  /** Set by the REST route to guard multi-MB decodes with `acquireLargeDecode`. */
+  gateLargeDecode?: boolean
 }
 
 export type ComputeDocumentChanges = (request: ComputeRequest) => Promise<ComputeOutcome>

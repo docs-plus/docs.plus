@@ -15,6 +15,7 @@ import {
   renameMediaNodes,
   transformNestedToFlat
 } from './schema-migration'
+import { withYdoc } from './ydoc'
 
 /** Interactive transaction budget for documents with many history rows. */
 export const MIGRATION_TRANSACTION_TIMEOUT_MS = 120_000
@@ -32,25 +33,26 @@ export function ydocToPmJson(
   data: Buffer | Uint8Array
 ): { ok: true; json: Record<string, unknown> } | { ok: false; error: unknown } {
   // The doc never leaves this function, so it is freed here for every caller.
-  const ydoc = new Y.Doc()
   try {
-    const buffer = data instanceof Buffer ? new Uint8Array(data) : data
-    Y.applyUpdate(ydoc, buffer)
-    const json = TiptapTransformer.fromYdoc(ydoc, 'default') as Record<string, unknown> | null
-    if (json == null) {
-      return { ok: false, error: new Error('TiptapTransformer.fromYdoc returned null') }
-    }
-    return { ok: true, json }
+    return withYdoc(data, (ydoc) => {
+      const json = TiptapTransformer.fromYdoc(ydoc, 'default') as Record<string, unknown> | null
+      if (json == null) {
+        return { ok: false, error: new Error('TiptapTransformer.fromYdoc returned null') }
+      }
+      return { ok: true, json }
+    })
   } catch (error) {
     return { ok: false, error }
-  } finally {
-    ydoc.destroy()
   }
 }
 
 export function pmJsonToYdocBytes(json: Record<string, unknown>): Uint8Array {
   const ydoc = TiptapTransformer.toYdoc(json, 'default', migrationExtensions)
-  return Y.encodeStateAsUpdate(ydoc)
+  try {
+    return Y.encodeStateAsUpdate(ydoc)
+  } finally {
+    ydoc.destroy()
+  }
 }
 
 function verifyRoundTripAndNotNested(
@@ -58,9 +60,10 @@ function verifyRoundTripAndNotNested(
 ): { ok: true } | { ok: false; phase: MigrationPhase; error: unknown } {
   let json: Record<string, unknown>
   try {
-    const ydoc = new Y.Doc()
-    Y.applyUpdate(ydoc, bytes)
-    const decoded = TiptapTransformer.fromYdoc(ydoc, 'default') as Record<string, unknown> | null
+    const decoded = withYdoc(
+      bytes,
+      (ydoc) => TiptapTransformer.fromYdoc(ydoc, 'default') as Record<string, unknown> | null
+    )
     if (decoded == null) {
       return {
         ok: false,
@@ -176,12 +179,10 @@ export function planMediaRenameRow(data: Uint8Array): PlanRowResult {
   }
 
   try {
-    const ydoc = new Y.Doc()
-    Y.applyUpdate(ydoc, newBytes)
-    const decodedAfter = TiptapTransformer.fromYdoc(ydoc, 'default') as Record<
-      string,
-      unknown
-    > | null
+    const decodedAfter = withYdoc(
+      newBytes,
+      (ydoc) => TiptapTransformer.fromYdoc(ydoc, 'default') as Record<string, unknown> | null
+    )
     if (decodedAfter == null) {
       return {
         ok: false,

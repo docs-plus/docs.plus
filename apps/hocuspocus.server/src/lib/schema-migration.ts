@@ -2,6 +2,7 @@
  * Old: doc > heading > contentHeading (inline*) + contentWrapper (block*).
  * New: doc > heading (inline*) block*. Idempotent — flat docs pass through.
  */
+import { LEGACY_MEDIA_NODE_RENAMES } from '@docs.plus/doc-diff'
 
 export interface PMNode {
   type: string
@@ -221,20 +222,10 @@ export function transformNestedToFlat(doc: PMNode): PMNode {
   return out
 }
 
-/** Media node types: PascalCase → camelCase for hypermultimedia 2.0 stored docs. */
-const MEDIA_RENAME: Record<string, string> = {
-  Image: 'image',
-  Video: 'video',
-  Audio: 'audio',
-  Youtube: 'youtube',
-  Vimeo: 'vimeo',
-  SoundCloud: 'soundcloud',
-  Twitter: 'x'
-}
-
 /** True if any node still uses a legacy PascalCase media type. */
 export function hasLegacyMediaNodes(doc: PMNode): boolean {
-  const walk = (n: PMNode): boolean => n.type in MEDIA_RENAME || (n.content?.some(walk) ?? false)
+  const walk = (n: PMNode): boolean =>
+    n.type in LEGACY_MEDIA_NODE_RENAMES || (n.content?.some(walk) ?? false)
   return doc.content?.some(walk) ?? false
 }
 
@@ -242,7 +233,7 @@ export function hasLegacyMediaNodes(doc: PMNode): boolean {
 export function renameMediaNodes(doc: PMNode): PMNode {
   const map = (n: PMNode): PMNode => ({
     ...n,
-    type: MEDIA_RENAME[n.type] ?? n.type,
+    type: LEGACY_MEDIA_NODE_RENAMES[n.type] ?? n.type,
     content: n.content?.map(map)
   })
   return map(doc)

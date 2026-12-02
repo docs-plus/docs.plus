@@ -27,7 +27,8 @@ export const createChangesHandler =
       documentId,
       since: new Date(since),
       until: until === undefined ? new Date() : new Date(until),
-      scope
+      scope,
+      gateLargeDecode: true
     })
 
     if (outcome.ok) return ok(c, outcome.result)
@@ -42,6 +43,14 @@ export const createChangesHandler =
           404,
           'NOT_FOUND',
           'A version this window anchors on was removed while the request ran'
+        )
+      case 'busy':
+        c.header('Retry-After', '10')
+        return fail(
+          c,
+          503,
+          'SERVICE_UNAVAILABLE',
+          'A large document is being read. Try again shortly.'
         )
       case 'undecodable':
         deps.logger.error({ err: outcome.error, documentId }, 'Document changes decode failed')

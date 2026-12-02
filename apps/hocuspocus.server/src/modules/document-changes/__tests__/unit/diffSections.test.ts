@@ -1,6 +1,13 @@
+import { buildDigestEmail } from '@docs.plus/email-templates'
+import { TiptapTransformer } from '@hocuspocus/transformer'
 import { describe, expect, test } from 'bun:test'
+import * as Y from 'yjs'
 
+import { migrationExtensions } from '../../../../lib/migration-extensions'
+import { readContent } from '../../../document-content/domain/readContent'
 import type { TiptapDocJson } from '../../../document-content/types'
+import { buildSectionTree } from '../../domain/buildSectionTree'
+import { compareDocs } from '../../domain/compareDocs'
 import { diffSections } from '../../domain/diffSections'
 import { movedTocIds, pairSections } from '../../domain/pairSections'
 import { segmentSections } from '../../domain/segmentSections'
@@ -317,7 +324,7 @@ describe('diffSections — media reads as a word', () => {
     expect(withBreak.runs).toBeUndefined()
   })
 
-  test('an added section that holds only an image reads "image" and keeps its count', () => {
+  test('an added section that holds only an image reads "image" and counts media via leafWord', () => {
     const added = changesOf(
       doc(heading(1, 'Title', 't1')),
       doc(heading(1, 'Title', 't1'), heading(2, 'Pic', 'p1'), para(IMAGE))
@@ -325,7 +332,7 @@ describe('diffSections — media reads as a word', () => {
     expect(added?.runs).toEqual([{ kind: 'added', text: 'image' }])
     expect(added?.excerpt).toBe('image')
     expect(added?.magnitude).toEqual({
-      wordsAdded: 1,
+      wordsAdded: 2,
       wordsRemoved: 0,
       blocksBefore: 0,
       blocksAfter: 2
@@ -359,5 +366,663 @@ describe('diffSections — previousLevel', () => {
       doc(heading(1, 'Title', 't1'), para(text('Hello beta')))
     )
     expect(edited.previousLevel).toBeUndefined()
+  })
+})
+
+describe('diffSections — Stage 4 alignment (heading split, audio, tables, diagrams, Preamble)', () => {
+  test('heading rename does not duplicate into body runs while counting heading words', () => {
+    const [section] = modifiedOf(
+      doc(heading(2, 'Old Title', 's1'), para(text('Unchanged body.'))),
+      doc(heading(2, 'New Title', 's1'), para(text('Unchanged body.')))
+    )
+    expect(section.status).toBe('modified')
+    expect(section.magnitude).toEqual({
+      wordsAdded: 1,
+      wordsRemoved: 1,
+      blocksBefore: 2,
+      blocksAfter: 2
+    })
+    expect(section.runs).toBeUndefined()
+  })
+
+  test('maps audio nodes to "audio" in quantify and wholeSection', () => {
+    const audio = { type: 'audio', attrs: { src: 'https://x.test/clip.mp3' } }
+    const [modified] = modifiedOf(
+      doc(heading(1, 'Title', 't1'), para(text('Listen'))),
+      doc(heading(1, 'Title', 't1'), para(text('Listen')), audio)
+    )
+    expect(modified.runs?.filter(isChange).map((r) => r.text.trim())).toEqual(['audio'])
+    expect(modified.magnitude?.wordsAdded).toBe(1)
+
+    const added = changesOf(
+      doc(heading(1, 'Title', 't1')),
+      doc(heading(1, 'Title', 't1'), heading(2, 'Clip', 'c1'), audio)
+    ).find((s) => s.status === 'added')
+    expect(added?.runs).toEqual([{ kind: 'added', text: 'audio' }])
+    expect(added?.magnitude?.wordsAdded).toBe(2)
+  })
+
+  test('preserves table cell separators in excerpts without inflating word counts', () => {
+    const tableRow = (c1: string, c2: string) => ({
+      type: 'tableRow',
+      content: [
+        { type: 'tableCell', content: [para(text(c1))] },
+        { type: 'tableCell', content: [para(text(c2))] }
+      ]
+    })
+    const [modified] = modifiedOf(
+      doc(heading(1, 'Metrics', 'm1'), { type: 'table', content: [tableRow('Alpha', 'Beta')] }),
+      doc(heading(1, 'Metrics', 'm1'), {
+        type: 'table',
+        content: [tableRow('Alpha', 'Beta'), tableRow('Gamma', 'Delta')]
+      })
+    )
+    expect(modified.excerpt).toBe('Gamma | Delta')
+    expect(modified.magnitude?.wordsAdded).toBe(2)
+
+    const added = changesOf(
+      doc(heading(1, 'Title', 't1')),
+      doc(heading(1, 'Title', 't1'), heading(2, 'Pricing', 'p1'), {
+        type: 'table',
+        content: [tableRow('Free', 'Pro')]
+      })
+    ).find((s) => s.status === 'added')
+    expect(added?.excerpt).toBe('Free | Pro')
+    expect(added?.magnitude?.wordsAdded).toBe(3)
+  })
+
+  test('summarizes Mermaid diagrams instead of leaking raw syntax', () => {
+    const diagram = (src: string) => ({
+      type: 'codeBlock',
+      attrs: { language: 'mermaid' },
+      content: [text(src)]
+    })
+
+    const [added] = modifiedOf(
+      doc(heading(1, 'Arch', 'a1'), para(text('Overview'))),
+      doc(heading(1, 'Arch', 'a1'), para(text('Overview')), diagram('flowchart TD\nA-->B'))
+    )
+    expect(added.excerpt).toBe('diagram')
+    expect(added.runs?.filter(isChange).map((r) => r.text.trim())).toEqual(['diagram'])
+    expect(JSON.stringify(added)).not.toContain('flowchart')
+
+    const [edited] = modifiedOf(
+      doc(heading(1, 'Arch', 'a1'), diagram('flowchart TD\nA-->B')),
+      doc(heading(1, 'Arch', 'a1'), diagram('flowchart TD\nA-->C'))
+    )
+    expect(edited.excerpt).toBe('diagram updated')
+    expect(edited.runs).toEqual([{ kind: 'added', text: 'diagram updated' }])
+    expect(JSON.stringify(edited)).not.toContain('flowchart')
+  })
+
+  test('labels pre-heading Preamble as "Introduction"', () => {
+    const [preamble] = changesOf(
+      doc(para(text('Old intro')), heading(1, 'Title', 't1')),
+      doc(para(text('New intro')), heading(1, 'Title', 't1'))
+    )
+    expect(preamble.level).toBe(0)
+    expect(preamble.text).toBe('Introduction')
+    expect(preamble.status).toBe('modified')
+  })
+})
+
+describe('diffSections — media, embeds, diagrams, checklists, and extension nodes never empty', () => {
+  test('reports replaced media and embeds across every HyperMultimedia node type', () => {
+    const mediaCases: [string, Record<string, unknown>, Record<string, unknown>, string][] = [
+      [
+        'image',
+        para({ type: 'image', attrs: { src: 'https://cdn.test/a.png' } }),
+        para({ type: 'image', attrs: { src: 'https://cdn.test/b.png' } }),
+        'image replaced'
+      ],
+      [
+        'video',
+        { type: 'video', attrs: { src: 'https://cdn.test/a.mp4', caption: 'Product tour' } },
+        { type: 'video', attrs: { src: 'https://cdn.test/b.mp4', caption: 'Product tour' } },
+        'video replaced: Product tour'
+      ],
+      [
+        'audio',
+        { type: 'audio', attrs: { src: 'https://cdn.test/a.mp3' } },
+        { type: 'audio', attrs: { src: 'https://cdn.test/b.mp3' } },
+        'audio replaced'
+      ],
+      [
+        'youtube',
+        { type: 'youtube', attrs: { src: 'https://youtu.be/aaa' } },
+        { type: 'youtube', attrs: { src: 'https://youtu.be/bbb' } },
+        'YouTube video replaced'
+      ],
+      [
+        'vimeo',
+        { type: 'vimeo', attrs: { src: 'https://vimeo.com/111' } },
+        { type: 'vimeo', attrs: { src: 'https://vimeo.com/222' } },
+        'Vimeo video replaced'
+      ],
+      [
+        'x',
+        { type: 'x', attrs: { src: 'https://x.com/user/status/1' } },
+        { type: 'x', attrs: { src: 'https://x.com/user/status/2' } },
+        'X post replaced'
+      ],
+      [
+        'spotify',
+        { type: 'spotify', attrs: { src: 'https://open.spotify.com/track/1' } },
+        { type: 'spotify', attrs: { src: 'https://open.spotify.com/track/2' } },
+        'Spotify embed replaced'
+      ],
+      [
+        'soundcloud',
+        { type: 'soundcloud', attrs: { src: 'https://soundcloud.com/a/1' } },
+        { type: 'soundcloud', attrs: { src: 'https://soundcloud.com/a/2' } },
+        'SoundCloud embed replaced'
+      ],
+      [
+        'loom',
+        { type: 'loom', attrs: { src: 'https://www.loom.com/share/1' } },
+        { type: 'loom', attrs: { src: 'https://www.loom.com/share/2' } },
+        'Loom video replaced'
+      ]
+    ]
+
+    for (const [, beforeNode, afterNode, expected] of mediaCases) {
+      const [section] = modifiedOf(
+        doc(heading(2, 'Media', 'm1'), beforeNode),
+        doc(heading(2, 'Media', 'm1'), afterNode)
+      )
+      expect(section.runs).toEqual([{ kind: 'added', text: expected }])
+      expect(section.excerpt).toBe(expected)
+    }
+  })
+
+  test('surfaces caption edits, media resizes, embed swaps, and in-table image replacements', () => {
+    const [captionEdited] = modifiedOf(
+      doc(
+        heading(2, 'Media', 'm1'),
+        para({ type: 'image', attrs: { src: 'https://cdn.test/a.png', caption: 'Old cap' } })
+      ),
+      doc(
+        heading(2, 'Media', 'm1'),
+        para({ type: 'image', attrs: { src: 'https://cdn.test/a.png', caption: 'New cap' } })
+      )
+    )
+    expect(captionEdited.runs).toEqual([
+      { kind: 'removed', text: 'image: Old cap' },
+      { kind: 'added', text: 'image: New cap' }
+    ])
+
+    const [resized] = modifiedOf(
+      doc(
+        heading(2, 'Media', 'm1'),
+        para({ type: 'image', attrs: { src: 'https://cdn.test/a.png', width: 300 } })
+      ),
+      doc(
+        heading(2, 'Media', 'm1'),
+        para({ type: 'image', attrs: { src: 'https://cdn.test/a.png', width: 640 } })
+      )
+    )
+    expect(resized.runs).toEqual([{ kind: 'added', text: 'image updated' }])
+
+    const [swapped] = modifiedOf(
+      doc(heading(2, 'Media', 'm1'), { type: 'youtube', attrs: { src: 'https://youtu.be/aaa' } }),
+      doc(heading(2, 'Media', 'm1'), { type: 'vimeo', attrs: { src: 'https://vimeo.com/123' } })
+    )
+    expect(swapped.runs).toEqual([
+      { kind: 'removed', text: 'YouTube video' },
+      { kind: 'added', text: 'Vimeo video' }
+    ])
+
+    const [inTable] = modifiedOf(
+      doc(heading(2, 'Grid', 'g1'), {
+        type: 'table',
+        content: [
+          {
+            type: 'tableRow',
+            content: [
+              {
+                type: 'tableCell',
+                content: [para({ type: 'image', attrs: { src: 'https://cdn.test/1.png' } })]
+              }
+            ]
+          }
+        ]
+      }),
+      doc(heading(2, 'Grid', 'g1'), {
+        type: 'table',
+        content: [
+          {
+            type: 'tableRow',
+            content: [
+              {
+                type: 'tableCell',
+                content: [para({ type: 'image', attrs: { src: 'https://cdn.test/2.png' } })]
+              }
+            ]
+          }
+        ]
+      })
+    )
+    expect(inTable.runs).toEqual([{ kind: 'added', text: 'image replaced' }])
+  })
+
+  test('reports dividers, checklist toggles, and code language changes', () => {
+    const [addedDivider] = modifiedOf(
+      doc(heading(2, 'Break', 'b1'), para(text('Top'))),
+      doc(heading(2, 'Break', 'b1'), para(text('Top')), { type: 'horizontalRule' })
+    )
+    expect(addedDivider.runs).toEqual([{ kind: 'added', text: 'divider' }])
+
+    const [removedDivider] = modifiedOf(
+      doc(heading(2, 'Break', 'b1'), para(text('Top')), { type: 'horizontalRule' }),
+      doc(heading(2, 'Break', 'b1'), para(text('Top')))
+    )
+    expect(removedDivider.runs).toEqual([{ kind: 'removed', text: 'divider' }])
+
+    const [checked] = modifiedOf(
+      doc(heading(2, 'Tasks', 't1'), {
+        type: 'taskList',
+        content: [{ type: 'taskItem', attrs: { checked: false }, content: [para(text('Ship it'))] }]
+      }),
+      doc(heading(2, 'Tasks', 't1'), {
+        type: 'taskList',
+        content: [{ type: 'taskItem', attrs: { checked: true }, content: [para(text('Ship it'))] }]
+      })
+    )
+    expect(checked.runs).toEqual([{ kind: 'added', text: 'checked: Ship it' }])
+
+    const [codeLang] = modifiedOf(
+      doc(heading(2, 'Code', 'c1'), {
+        type: 'codeBlock',
+        attrs: { language: 'js' },
+        content: [text('x = 1')]
+      }),
+      doc(heading(2, 'Code', 'c1'), {
+        type: 'codeBlock',
+        attrs: { language: 'python' },
+        content: [text('x = 1')]
+      })
+    )
+    expect(codeLang.runs).toEqual([{ kind: 'added', text: 'code block (python)' }])
+  })
+
+  test('handles case-insensitive Mermaid diagrams and keeps adjacent block edits separated by a gap', () => {
+    const [upperMermaid] = modifiedOf(
+      doc(heading(2, 'Chart', 'c1'), {
+        type: 'codeBlock',
+        attrs: { language: 'Mermaid' },
+        content: [text('flowchart TD\nA-->B')]
+      }),
+      doc(heading(2, 'Chart', 'c1'), {
+        type: 'codeBlock',
+        attrs: { language: 'Mermaid' },
+        content: [text('pie\n"A": 10')]
+      })
+    )
+    expect(upperMermaid.runs).toEqual([{ kind: 'added', text: 'diagram updated' }])
+    expect(JSON.stringify(upperMermaid)).not.toContain('flowchart')
+
+    const [proseAndDiagram] = modifiedOf(
+      doc(heading(2, 'Arch', 'a1'), para(text('See below')), {
+        type: 'codeBlock',
+        attrs: { language: 'mermaid' },
+        content: [text('graph TD\nA-->B')]
+      }),
+      doc(heading(2, 'Arch', 'a1'), para(text('See updated')), {
+        type: 'codeBlock',
+        attrs: { language: 'mermaid' },
+        content: [text('graph TD\nA-->C')]
+      })
+    )
+    expect(proseAndDiagram.runs).toEqual([
+      { kind: 'same', text: 'See ' },
+      { kind: 'removed', text: 'below' },
+      { kind: 'added', text: 'updated' },
+      { kind: 'gap', text: '' },
+      { kind: 'added', text: 'diagram updated' }
+    ])
+  })
+
+  test('handles legacy PascalCase media and unknown future extension nodes without throwing or wiping text edits', () => {
+    const errors: unknown[] = []
+    const legacy = compareDocs(
+      doc(
+        heading(2, 'Legacy', 'l1'),
+        para({ type: 'Image', attrs: { src: 'https://cdn.test/old.png' } }),
+        para(text('Hello world'))
+      ),
+      doc(
+        heading(2, 'Legacy', 'l1'),
+        para({ type: 'Image', attrs: { src: 'https://cdn.test/old.png' } }),
+        para(text('Hello docs.plus'))
+      ),
+      (err) => errors.push(err)
+    )
+    expect(errors).toEqual([])
+    expect(legacy.sections[0]?.runs).toEqual([
+      { kind: 'same', text: 'Hello ' },
+      { kind: 'removed', text: 'world' },
+      { kind: 'added', text: 'docs.plus' }
+    ])
+
+    const chartAdded = compareDocs(
+      doc(heading(2, 'KPIs', 'k1'), para(text('Summary'))),
+      doc(heading(2, 'KPIs', 'k1'), para(text('Summary')), {
+        type: 'chart',
+        attrs: { title: 'Q4 Revenue', values: [1, 2] }
+      }),
+      (err) => errors.push(err)
+    )
+    expect(errors).toEqual([])
+    expect(chartAdded.sections[0]?.runs).toEqual([{ kind: 'added', text: 'chart: Q4 Revenue' }])
+
+    const chartUpdated = compareDocs(
+      doc(heading(2, 'KPIs', 'k1'), {
+        type: 'chart',
+        attrs: { title: 'Q4 Revenue', values: [1, 2] }
+      }),
+      doc(heading(2, 'KPIs', 'k1'), {
+        type: 'chart',
+        attrs: { title: 'Q4 Revenue', values: [1, 9] }
+      }),
+      (err) => errors.push(err)
+    )
+    expect(errors).toEqual([])
+    expect(chartUpdated.sections[0]?.runs).toEqual([
+      { kind: 'added', text: 'chart updated: Q4 Revenue' }
+    ])
+
+    const calloutAttrUpdated = compareDocs(
+      doc(heading(2, 'Notes', 'n1'), {
+        type: 'callout',
+        attrs: { tone: 'info' },
+        content: [para(text('Heads up'))]
+      }),
+      doc(heading(2, 'Notes', 'n1'), {
+        type: 'callout',
+        attrs: { tone: 'warning' },
+        content: [para(text('Heads up'))]
+      }),
+      (err) => errors.push(err)
+    )
+    expect(errors).toEqual([])
+    expect(calloutAttrUpdated.sections[0]?.runs).toEqual([
+      { kind: 'added', text: 'callout updated' }
+    ])
+
+    const inlineAtomAdded = compareDocs(
+      doc(heading(2, 'Math', 'm1'), para(text('Formula: '))),
+      doc(
+        heading(2, 'Math', 'm1'),
+        para(text('Formula: '), { type: 'mathInline', attrs: { label: 'E=mc^2' } })
+      ),
+      (err) => errors.push(err)
+    )
+    expect(errors).toEqual([])
+    expect(inlineAtomAdded.sections[0]?.runs).toEqual([
+      { kind: 'same', text: 'Formula: ' },
+      { kind: 'added', text: 'math inline: E=mc^2' }
+    ])
+  })
+
+  test('renders non-empty HTML and plain-text digest diffs for media-only and extension-only edits', () => {
+    const before = doc(
+      heading(1, 'Hero', 'h1'),
+      para({ type: 'image', attrs: { src: 'https://cdn.test/v1.png' } }),
+      heading(2, 'Talks', 'h2'),
+      { type: 'youtube', attrs: { src: 'https://youtu.be/aaa' } },
+      heading(2, 'Metrics', 'h3'),
+      { type: 'chart', attrs: { title: 'Q4 Revenue', values: [1, 2] } }
+    )
+    const after = doc(
+      heading(1, 'Hero', 'h1'),
+      para({ type: 'image', attrs: { src: 'https://cdn.test/v2.png' } }),
+      heading(2, 'Talks', 'h2'),
+      { type: 'vimeo', attrs: { src: 'https://vimeo.com/123' } },
+      heading(2, 'Metrics', 'h3'),
+      { type: 'chart', attrs: { title: 'Q4 Revenue', values: [1, 9] } }
+    )
+    const { sections } = compareDocs(before, after, (err) => {
+      throw err
+    })
+    const tree = buildSectionTree(sections)
+    const flatSections = [...tree, ...tree.flatMap((root) => root.children)]
+    const mail = buildDigestEmail({
+      recipientName: 'Alex',
+      frequency: 'daily',
+      periodEnd: '2026-12-02T00:00:00Z',
+      appUrl: 'https://docs.plus',
+      documents: [
+        {
+          name: 'Launch plan',
+          slug: 'launch-plan',
+          url: 'https://docs.plus/launch-plan',
+          workspace_id: 'doc-1',
+          channels: [],
+          content_changes: {
+            document_id: 'doc-1',
+            since: '2026-12-01T10:00:00Z',
+            fromLastLeft: true,
+            sections: flatSections.map((node) => ({
+              text: node.text,
+              url: `https://docs.plus/launch-plan?id=${node.tocId}`,
+              status: node.status,
+              runs: node.runs
+            }))
+          }
+        }
+      ]
+    })
+
+    expect(mail.html).toContain('image replaced')
+    expect(mail.html).toContain('YouTube video')
+    expect(mail.html).toContain('Vimeo video')
+    expect(mail.html).toContain('chart updated: Q4 Revenue')
+    expect(mail.text).toContain('{+image replaced+}')
+    expect(mail.text).toContain('[-YouTube video-] {+Vimeo video+}')
+    expect(mail.text).toContain('{+chart updated: Q4 Revenue+}')
+  })
+
+  test('reports pure insert, pure delete, and multi-spot edits inside Mermaid as one diagram update', () => {
+    const mermaid = (src: string) => ({
+      type: 'codeBlock',
+      attrs: { language: 'mermaid' },
+      content: [text(src)]
+    })
+
+    const [pureInsert] = modifiedOf(
+      doc(heading(2, 'Flow', 'f1'), mermaid('flowchart TD\nA-->B')),
+      doc(heading(2, 'Flow', 'f1'), mermaid('flowchart TD\nA-->B\nB-->C'))
+    )
+    expect(pureInsert.runs).toEqual([{ kind: 'added', text: 'diagram updated' }])
+
+    const [pureDelete] = modifiedOf(
+      doc(heading(2, 'Flow', 'f1'), mermaid('flowchart TD\nA-->B\nB-->C')),
+      doc(heading(2, 'Flow', 'f1'), mermaid('flowchart TD\nA-->B'))
+    )
+    expect(pureDelete.runs).toEqual([{ kind: 'added', text: 'diagram updated' }])
+
+    const [multiSpot] = modifiedOf(
+      doc(heading(2, 'Flow', 'f1'), mermaid('flowchart TD\nA-->B\nC-->D')),
+      doc(heading(2, 'Flow', 'f1'), mermaid('flowchart TD\nA-->B1\nC-->D1'))
+    )
+    expect(multiSpot.runs).toEqual([{ kind: 'added', text: 'diagram updated' }])
+  })
+
+  test('preserves mid-sentence spacing, separates cross-paragraph edits, and keeps silent leaves null-magnitude', () => {
+    const [inlinePair] = modifiedOf(
+      doc(
+        heading(2, 'Hero', 'h1'),
+        para(
+          text('Look at '),
+          { type: 'image', attrs: { src: 'https://cdn.test/1.png' } },
+          text(' and old copy.')
+        )
+      ),
+      doc(
+        heading(2, 'Hero', 'h1'),
+        para(
+          text('Look at '),
+          { type: 'image', attrs: { src: 'https://cdn.test/2.png' } },
+          text(' and new copy.')
+        )
+      )
+    )
+    const rendered = buildDigestEmail({
+      recipientName: 'Alex',
+      frequency: 'daily',
+      periodEnd: '2026-12-02T00:00:00Z',
+      appUrl: 'https://docs.plus',
+      documents: [
+        {
+          name: 'Spec',
+          slug: 'spec',
+          url: 'https://docs.plus/spec',
+          workspace_id: 'doc-1',
+          channels: [],
+          content_changes: {
+            document_id: 'doc-1',
+            since: '2026-12-01T10:00:00Z',
+            fromLastLeft: true,
+            sections: [
+              {
+                text: inlinePair.text,
+                url: 'https://docs.plus/spec?id=h1',
+                status: inlinePair.status,
+                runs: inlinePair.runs
+              }
+            ]
+          }
+        }
+      ]
+    })
+    expect(rendered.text).toContain('Look at {+image replaced+} and [-old-] {+new+}')
+
+    const [twoParas] = modifiedOf(
+      doc(heading(2, 'Notes', 'n1'), para(text('One old')), para(text('Two old'))),
+      doc(heading(2, 'Notes', 'n1'), para(text('One new')), para(text('Two new')))
+    )
+    expect(twoParas.runs?.some((r) => r.kind === 'gap')).toBe(true)
+
+    const [placeholderOnly] = modifiedOf(
+      doc(heading(2, 'Upload', 'u1'), para(text('Body'))),
+      doc(heading(2, 'Upload', 'u1'), para(text('Body')), {
+        type: 'mediaUploadPlaceholder',
+        attrs: { fileName: 'pic.png', fileType: 'image', uploadId: 'up-1' }
+      })
+    )
+    expect(placeholderOnly.magnitude).toBeNull()
+    expect(placeholderOnly.runs).toBeUndefined()
+
+    const [headingImg] = modifiedOf(
+      doc(
+        {
+          type: 'heading',
+          attrs: { level: 2, 'toc-id': 'hi1' },
+          content: [{ type: 'image', attrs: { src: 'https://cdn.test/a.png' } }]
+        },
+        para(text('Unchanged'))
+      ),
+      doc(
+        {
+          type: 'heading',
+          attrs: { level: 2, 'toc-id': 'hi1' },
+          content: [{ type: 'image', attrs: { src: 'https://cdn.test/b.png' } }]
+        },
+        para(text('Unchanged'))
+      )
+    )
+    expect(headingImg.runs).toEqual([{ kind: 'added', text: 'image replaced' }])
+  })
+
+  test('survives real Yjs binary round-trip with media, Mermaid pure delete, and custom extension Y.XmlElement', () => {
+    const encodeWithCustomChart = (baseDoc: TiptapDocJson, chartValues: string): Uint8Array => {
+      const ydoc = TiptapTransformer.toYdoc(baseDoc, 'default', migrationExtensions)
+      try {
+        const fragment = ydoc.getXmlFragment('default')
+        const chart = new Y.XmlElement('chart')
+        chart.setAttribute('title', 'MRR')
+        chart.setAttribute('series', chartValues)
+        fragment.insert(fragment.length, [chart])
+        return Y.encodeStateAsUpdate(ydoc)
+      } finally {
+        ydoc.destroy()
+      }
+    }
+
+    const bytesA = encodeWithCustomChart(
+      doc(
+        heading(1, 'Metrics', 'm1'),
+        para({ type: 'image', attrs: { src: 'https://cdn.test/hero-v1.png' } }),
+        {
+          type: 'codeBlock',
+          attrs: { language: 'mermaid' },
+          content: [text('flowchart TD\nA-->B\nB-->C')]
+        }
+      ),
+      '10,20'
+    )
+    const bytesB = encodeWithCustomChart(
+      doc(
+        heading(1, 'Metrics', 'm1'),
+        para({ type: 'image', attrs: { src: 'https://cdn.test/hero-v2.png' } }),
+        {
+          type: 'codeBlock',
+          attrs: { language: 'mermaid' },
+          content: [text('flowchart TD\nA-->B')]
+        }
+      ),
+      '10,45'
+    )
+
+    const decodedA = readContent(bytesA, 'json')
+    const decodedB = readContent(bytesB, 'json')
+    expect(decodedA.ok && decodedB.ok).toBe(true)
+    if (!decodedA.ok || !decodedB.ok) return
+
+    const { sections } = compareDocs(
+      decodedA.content as TiptapDocJson,
+      decodedB.content as TiptapDocJson,
+      (err) => {
+        throw err
+      }
+    )
+    const [section] = sections
+    expect(section?.status).toBe('modified')
+    expect(section?.runs?.length).toBeGreaterThan(0)
+
+    const mail = buildDigestEmail({
+      recipientName: 'Alex',
+      frequency: 'daily',
+      periodEnd: '2026-12-02T00:00:00Z',
+      appUrl: 'https://docs.plus',
+      documents: [
+        {
+          name: 'Metrics',
+          slug: 'metrics',
+          url: 'https://docs.plus/metrics',
+          workspace_id: 'doc-yjs',
+          channels: [],
+          content_changes: {
+            document_id: 'doc-yjs',
+            since: '2026-12-01T10:00:00Z',
+            fromLastLeft: true,
+            sections: [
+              {
+                text: section!.text,
+                url: 'https://docs.plus/metrics?id=m1',
+                status: section!.status,
+                runs: section!.runs
+              }
+            ]
+          }
+        }
+      ]
+    })
+
+    expect(mail.html).toContain('image replaced')
+    expect(mail.html).toContain('diagram updated')
+    expect(mail.html).toContain('chart updated: MRR')
+    expect(mail.text).toContain('{+image replaced+}')
+    expect(mail.text).toContain('{+diagram updated, chart updated: MRR+}')
   })
 })

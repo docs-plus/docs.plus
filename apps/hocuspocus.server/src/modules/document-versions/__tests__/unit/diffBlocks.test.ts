@@ -1,14 +1,13 @@
 import { describe, expect, test } from 'bun:test'
+import { canonicalizeNode, collectBlockClientIds, matchBlocks } from '@docs.plus/doc-diff'
 import { TiptapTransformer } from '@hocuspocus/transformer'
 import { getSchema } from '@tiptap/core'
 import * as Y from 'yjs'
 
 import { migrationExtensions } from '../../../../lib/migration-extensions'
 import { ydocToPmJson } from '../../../../lib/nested-flat-migration'
-import { collectBlockClientIds } from '../../domain/blockAuthors'
-import { canonicalizeBlock } from '../../domain/canonicalizeBlock'
+import { withYdoc } from '../../../../lib/ydoc'
 import { diffBlocks } from '../../domain/diffBlocks'
-import { matchBlocks } from '../../domain/matchBlocks'
 import { DIFF_PREVIEW_CHARS, MAX_DIFF_CHANGES, type VersionSnapshot } from '../../types'
 
 const schema = getSchema(migrationExtensions)
@@ -69,25 +68,25 @@ const pmDocOf = (bytes: Uint8Array) => {
   return schema.nodeFromJSON(decoded.json)
 }
 
-describe('canonicalizeBlock', () => {
+describe('canonicalizeNode', () => {
   test('strips toc-id and null attrs at every depth', () => {
-    expect(canonicalizeBlock(heading('Title', 'abc'))).toEqual(
-      canonicalizeBlock(heading('Title', 'xyz'))
+    expect(canonicalizeNode(heading('Title', 'abc'))).toEqual(
+      canonicalizeNode(heading('Title', 'xyz'))
     )
-    expect(canonicalizeBlock(linkedParagraph('one'))).toEqual(
-      canonicalizeBlock(linkedParagraph('two'))
+    expect(canonicalizeNode(linkedParagraph('one'))).toEqual(
+      canonicalizeNode(linkedParagraph('two'))
     )
-    expect(canonicalizeBlock({ type: 'paragraph', attrs: { paragraphStyle: null } })).toEqual({
+    expect(canonicalizeNode({ type: 'paragraph', attrs: { paragraphStyle: null } })).toEqual({
       type: 'paragraph'
     })
   })
 
   test('keeps attrs that are not volatile and is order-insensitive', () => {
-    expect(canonicalizeBlock({ attrs: { level: 1, start: 3 } })).toEqual(
-      canonicalizeBlock({ attrs: { start: 3, level: 1 } })
+    expect(canonicalizeNode({ attrs: { level: 1, start: 3 } })).toEqual(
+      canonicalizeNode({ attrs: { start: 3, level: 1 } })
     )
-    expect(canonicalizeBlock(heading('Title', null))).not.toEqual(
-      canonicalizeBlock({ ...heading('Title', null), attrs: { level: 2, 'toc-id': null } })
+    expect(canonicalizeNode(heading('Title', null))).not.toEqual(
+      canonicalizeNode({ ...heading('Title', null), attrs: { level: 2, 'toc-id': null } })
     )
   })
 })
@@ -266,7 +265,9 @@ describe('collectBlockClientIds', () => {
     const base = asClient(1001, withTaskItem('false'))
     const toggled = asClient(2002, setNestedAttribute('checked', 'true'), base)
 
-    const clientIds = collectBlockClientIds(toggled, pmDocOf(toggled))
+    const clientIds = withYdoc(toggled, (ydoc) =>
+      collectBlockClientIds(ydoc, pmDocOf(toggled).childCount)
+    )
     expect(clientIds).toEqual([[1001, 2002]])
   })
 
@@ -274,7 +275,9 @@ describe('collectBlockClientIds', () => {
     const base = asClient(1001, withTaskItem('false'))
     const restamped = asClient(2002, setNestedAttribute('toc-id', 'regenerated'), base)
 
-    const clientIds = collectBlockClientIds(restamped, pmDocOf(restamped))
+    const clientIds = withYdoc(restamped, (ydoc) =>
+      collectBlockClientIds(ydoc, pmDocOf(restamped).childCount)
+    )
     expect(clientIds).toEqual([[1001]])
   })
 
@@ -285,6 +288,6 @@ describe('collectBlockClientIds', () => {
       content: [paragraph('one'), paragraph('two')]
     })
 
-    expect(collectBlockClientIds(bytes, mismatched)).toBeNull()
+    expect(withYdoc(bytes, (ydoc) => collectBlockClientIds(ydoc, mismatched.childCount))).toBeNull()
   })
 })

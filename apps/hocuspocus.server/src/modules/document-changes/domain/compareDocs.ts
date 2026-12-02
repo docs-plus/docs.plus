@@ -1,8 +1,25 @@
+import { canonicalSection } from '@docs.plus/doc-diff'
+
+import {
+  hasLegacyMediaNodes,
+  isOldSchema,
+  type PMNode as LegacyPMNode,
+  renameMediaNodes,
+  transformNestedToFlat
+} from '../../../lib/schema-migration'
 import type { TiptapDocJson } from '../../document-content/types'
 import type { Section, SectionChange, SectionChangeCounts } from '../types'
 import { diffSections } from './diffSections'
 import { movedTocIds, pairSections } from './pairSections'
 import { segmentSections } from './segmentSections'
+
+/** Normalizes pre-flat or pre-HyperMultimedia-2.0 snapshots without allocating on modern docs. */
+const normalizeStoredDoc = (raw: TiptapDocJson): TiptapDocJson => {
+  let doc = raw as unknown as LegacyPMNode
+  if (isOldSchema(doc)) doc = transformNestedToFlat(doc)
+  if (hasLegacyMediaNodes(doc)) doc = renameMediaNodes(doc)
+  return doc as unknown as TiptapDocJson
+}
 
 /** A factory, so no caller can mutate a shared zero. */
 export const noSectionChanges = (): SectionChangeCounts => ({
@@ -24,9 +41,28 @@ export const compareDocs = (
   head: TiptapDocJson,
   onSectionError: (error: unknown, tocId: string | null) => void
 ): { sections: SectionChange[]; counts: SectionChangeCounts } => {
-  const baselineSections: Section[] = baseline ? segmentSections(baseline) : []
-  const pairs = pairSections(baselineSections, segmentSections(head))
-  const sections = diffSections(pairs, onSectionError, movedTocIds(baselineSections, pairs))
+  const canonicalCache = new WeakMap<Section, string>()
+  const getCanonical = (section: Section): string => {
+    let cached = canonicalCache.get(section)
+    if (cached === undefined) {
+      cached = canonicalSection(section)
+      canonicalCache.set(section, cached)
+    }
+    return cached
+  }
+
+  const baselineSections: Section[] = baseline ? segmentSections(normalizeStoredDoc(baseline)) : []
+  const pairs = pairSections(
+    baselineSections,
+    segmentSections(normalizeStoredDoc(head)),
+    getCanonical
+  )
+  const sections = diffSections(
+    pairs,
+    onSectionError,
+    movedTocIds(baselineSections, pairs, getCanonical),
+    getCanonical
+  )
   const counts = noSectionChanges()
   for (const section of sections) {
     if (section.status === 'added') counts.sectionsAdded += 1

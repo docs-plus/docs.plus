@@ -40,44 +40,63 @@ export const createApplyContent = (
     // A text edit, a move and a block delete bring no nodes, so there is nothing to encode.
     const content =
       'content' in request && request.content.content.length > 0 ? request.content : null
-    let scratch!: Y.Doc
+    let scratch: Y.Doc | null = null
+    const releaseScratch = () => {
+      scratch?.destroy()
+      scratch = null
+    }
 
-    const written = await liveWrite.write(documentId, {
-      stamp: request.version,
-      actor: request.actor,
-      prepare: (): InvalidContent | undefined => {
-        if (!content) {
-          scratch = new Y.Doc()
-          return undefined
-        }
-        const encoded = encodeContent(content, {
-          requireTitleHeading: mode === 'replace',
-          documentId
-        })
-        if (!encoded.ok) return { status: 'invalid-content', detail: encoded.detail }
-        scratch = encoded.scratch
-        return undefined
-      },
-      // Appending into an empty fragment IS the document's first node, so the
-      // title-first contract applies there too; non-empty appends cannot add a second title.
-      check: (room): InvalidContent | undefined => {
-        if (mode !== 'append') return undefined
-        const nodes = content?.content ?? []
-        if (room.getXmlFragment('default').length === 0) {
-          if (!startsWithTitleHeading(nodes)) {
-            return { status: 'invalid-content', detail: TITLE_HEADING_DETAIL }
+    let written: Awaited<
+      ReturnType<typeof liveWrite.write<InvalidContent, ReturnType<typeof applyContentToDoc>>>
+    >
+    try {
+      written = await liveWrite.write(documentId, {
+        stamp: request.version,
+        actor: request.actor,
+        prepare: (): InvalidContent | undefined => {
+          if (!content) {
+            scratch = new Y.Doc()
+            return undefined
           }
-          if (containsTitleHeading(nodes.slice(1))) {
-            return { status: 'invalid-content', detail: EXTRA_TITLE_DETAIL }
-          }
+          const encoded = encodeContent(content, {
+            requireTitleHeading: mode === 'replace',
+            documentId
+          })
+          if (!encoded.ok) return { status: 'invalid-content', detail: encoded.detail }
+          scratch = encoded.scratch
           return undefined
+        },
+        // Appending into an empty fragment IS the document's first node, so the
+        // title-first contract applies there too; non-empty appends cannot add a second title.
+        check: (room): InvalidContent | undefined => {
+          if (mode !== 'append') return undefined
+          const nodes = content?.content ?? []
+          if (room.getXmlFragment('default').length === 0) {
+            if (!startsWithTitleHeading(nodes)) {
+              return { status: 'invalid-content', detail: TITLE_HEADING_DETAIL }
+            }
+            if (containsTitleHeading(nodes.slice(1))) {
+              return { status: 'invalid-content', detail: EXTRA_TITLE_DETAIL }
+            }
+            return undefined
+          }
+          return containsTitleHeading(nodes)
+            ? { status: 'invalid-content', detail: EXTRA_TITLE_DETAIL }
+            : undefined
+        },
+        // Release scratch immediately after mutate so it never sits alive across
+        // disconnect() or up to 20 s of waitForCommit().
+        mutate: (doc) => {
+          try {
+            return applyContentToDoc(doc, scratch!, request)
+          } finally {
+            releaseScratch()
+          }
         }
-        return containsTitleHeading(nodes)
-          ? { status: 'invalid-content', detail: EXTRA_TITLE_DETAIL }
-          : undefined
-      },
-      mutate: (doc) => applyContentToDoc(doc, scratch, request)
-    })
+      })
+    } finally {
+      releaseScratch()
+    }
 
     if (written.status !== 'done') return written
     const { result } = written

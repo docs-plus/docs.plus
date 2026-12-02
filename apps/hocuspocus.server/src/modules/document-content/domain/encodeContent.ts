@@ -128,10 +128,16 @@ export const encodeContent = (
     // hard-freezes on enableContentCheck. `.check()` is the only gate for that.
     getMigrationSchema().nodeFromJSON(payload).check()
     const scratch = TiptapTransformer.toYdoc(payload, 'default', migrationExtensions)
-    if (TiptapTransformer.fromYdoc(scratch, 'default') == null) {
-      return invalid('content did not survive a Yjs round-trip')
+    try {
+      if (TiptapTransformer.fromYdoc(scratch, 'default') == null) {
+        scratch.destroy()
+        return invalid('content did not survive a Yjs round-trip')
+      }
+      return { ok: true, scratch }
+    } catch (roundTripError) {
+      scratch.destroy()
+      throw roundTripError
     }
-    return { ok: true, scratch }
   } catch (error) {
     return invalid(boundedDetail(error))
   }

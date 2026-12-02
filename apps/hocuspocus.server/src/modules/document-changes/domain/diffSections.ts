@@ -1,217 +1,127 @@
-import { ChangeSet, simplifyChanges } from '@tiptap/pm/changeset'
-import type { Node as PMNode } from '@tiptap/pm/model'
-import { StepMap } from '@tiptap/pm/transform'
+import { canonicalSection, diffDocRanges, sectionNodes } from '@docs.plus/doc-diff'
 
 import { blockText } from '../../../lib/blockText'
-import { getMigrationSchema } from '../../../lib/migration-extensions'
-import { EMBED_NODE_TYPES } from '../../document-conversion/domain/portableJson'
 import type {
+  QuantifiedSection,
   Section,
   SectionChange,
-  SectionChangeRun,
-  SectionMagnitude,
   SectionPair,
   SectionStatus
 } from '../types'
 import { EXCERPT_MAX_CHARS } from '../types'
-import { canonicalSection, sectionNodes } from './canonicalSection'
-import { countWords, sanitizeText } from './sanitizeText'
+import { capRuns, runsAround } from './buildChangeRuns'
+import { classifyChanges } from './classifyChanges'
+import { nodesDoc } from './diffSchema'
+import { extractDisplayAndCountText } from './extractReadableText'
+import { countWords, hasVisibleText, sanitizeText } from './sanitizeText'
 
-interface Quantified {
-  magnitude: SectionMagnitude | null
-  excerpt: string
-  removedExcerpt: string
-  runs: SectionChangeRun[]
-}
+const NOTHING: QuantifiedSection = { magnitude: null, excerpt: '', removedExcerpt: '', runs: [] }
 
-const NOTHING: Quantified = { magnitude: null, excerpt: '', removedExcerpt: '', runs: [] }
-
-const MAX_CONTEXT_CHARS = 800
-
-// JS `\s` covers U+00A0. The zero-width space, non-joiner and joiner, the word
-// joiner, the bidi marks (LRM, RLM, ALM) and the emoji variation selector draw
-// nothing alone. An edit made only of them is not a change. An alternation,
-// because ESLint rejects a class that holds U+200D or U+FE0F.
-const INVISIBLE = /\s|\u200b|\u200c|\u200d|\u2060|\u200e|\u200f|\u061c|\ufe0f/gu
-const hasVisibleText = (text: string): boolean => text.replace(INVISIBLE, '').length > 0
-
-/** Media has no text, so an added or removed one would otherwise read as a space. */
-function leafWord(node: PMNode): string {
-  const name = node.type.name
-  if (name === 'image') return ' image '
-  // `video` is also in EMBED_NODE_TYPES, so it must be tested first.
-  if (name === 'video') return ' video '
-  return EMBED_NODE_TYPES.has(name) ? ' embed ' : ' '
-}
-
-function cleanRun(text: string): string {
-  if (!hasVisibleText(text)) return ''
-  const flat = text.replace(/\s+/g, ' ')
-  const lead = flat.startsWith(' ') ? ' ' : ''
-  const trail = flat.endsWith(' ') ? ' ' : ''
-  const core = flat.trim()
-  return `${lead}${core}${trail}`
-}
-
-function pushGap(runs: SectionChangeRun[]): void {
-  if (runs.length > 0 && runs[runs.length - 1]?.kind !== 'gap') runs.push({ kind: 'gap', text: '' })
-}
-
-function pushRun(runs: SectionChangeRun[], kind: SectionChangeRun['kind'], text: string): void {
-  const clean = cleanRun(text)
-  if (!clean) return
-  const last = runs[runs.length - 1]
-  if (last && last.kind === kind) {
-    const gap = last.text.endsWith(' ') || clean.startsWith(' ') ? '' : ' '
-    last.text = `${last.text}${gap}${clean}`
-    return
-  }
-  runs.push({ kind, text: clean })
-}
-
-/** The words just before a change, from the start of that sentence. */
-function contextBefore(text: string): string {
-  const tail = text.slice(-100)
-  const breakAt = Math.max(
-    tail.lastIndexOf('. '),
-    tail.lastIndexOf('! '),
-    tail.lastIndexOf('? '),
-    tail.lastIndexOf('\n')
-  )
-  const slice = breakAt >= 0 ? tail.slice(breakAt + 1) : tail
-  return slice.replace(/^\s+/, '')
-}
-
-/**
- * Context shares the budget; every edit keeps at least an excerpt, so a long
- * early edit cannot hide a later one. One section can therefore outgrow the
- * budget, and the mail fit is what bounds the whole message.
- */
-function capRuns(runs: SectionChangeRun[]): SectionChangeRun[] {
-  let left = MAX_CONTEXT_CHARS
-  const out: SectionChangeRun[] = []
-  for (const run of runs) {
-    if (run.kind === 'gap') {
-      pushGap(out)
-      continue
-    }
-    const room = run.kind === 'same' ? left : Math.max(left, EXCERPT_MAX_CHARS)
-    if (room <= 0) {
-      pushGap(out)
-      continue
-    }
-    const lead = run.text.startsWith(' ') ? ' ' : ''
-    const trail = run.text.endsWith(' ') ? ' ' : ''
-    const core = sanitizeText(run.text, room)
-    const text = core ? `${lead}${core}${trail}`.slice(0, room) : ''
-    if (!text) continue
-    out.push({ kind: run.kind, text })
-    left = Math.max(0, left - text.length)
-  }
-  if (out.at(-1)?.kind === 'gap') out.pop()
-  return out
-}
-
-function runsAround(
-  docA: PMNode,
-  docB: PMNode,
-  changes: { fromA: number; toA: number; fromB: number; toB: number }[]
-): SectionChangeRun[] {
-  const runs: SectionChangeRun[] = []
-  let cursor = 0
-  for (const change of changes) {
-    const removed = docA.textBetween(change.fromA, change.toA, '\n', leafWord)
-    const added = docB.textBetween(change.fromB, change.toB, '\n', leafWord)
-    // An invisible edit gets no context either, or the passage paints grey only.
-    // It also leaves the cursor, so the next gap spans the skipped edit.
-    if (!hasVisibleText(removed) && !hasVisibleText(added)) continue
-    const gap = docB.textBetween(cursor, change.fromB, '\n', ' ')
-    const before = contextBefore(gap)
-    // Without a marker, two edits far apart paint as one sentence.
-    if (gap.trim().length > before.trim().length) pushGap(runs)
-    if (before) pushRun(runs, 'same', before)
-    pushRun(runs, 'removed', removed)
-    pushRun(runs, 'added', added)
-    cursor = change.toB
-  }
-  return capRuns(runs)
-}
-
-const sectionDoc = (section: Section): PMNode =>
-  getMigrationSchema().nodeFromJSON({ type: 'doc', content: sectionNodes(section) })
-
-/**
- * The body as a reader sees it, with media as a word. The schema throws on a
- * node it does not know. The summary counts read the magnitude, so a throw falls
- * back to plain text here and never reaches the caller's guard.
- */
-const bodyText = (section: Section): string => {
-  try {
-    const body = getMigrationSchema().nodeFromJSON({ type: 'doc', content: section.nodes })
-    return body.textBetween(0, body.content.size, ' ', leafWord)
-  } catch {
-    return blockText(section.nodes, ' ')
-  }
-}
+/** Synthetic label for pre-heading Preamble content (`level === 0`). */
+export const PREAMBLE_SECTION_LABEL = 'Introduction'
 
 /** A whole section arrived or went, so every word counts and no diff is needed. */
-const wholeSection = (section: Section, status: 'added' | 'removed'): Quantified => {
+const wholeSection = (section: Section, status: 'added' | 'removed'): QuantifiedSection => {
   const nodes = sectionNodes(section)
-  const words = countWords(blockText(nodes, ' '))
-  const body = bodyText(section)
+  const headingWords = section.heading ? countWords(section.headingText) : 0
+  let display = ''
+  let countText = ''
+  if (section.nodes.length > 0) {
+    try {
+      const body = nodesDoc(section.nodes)
+      ;({ display, countText } = extractDisplayAndCountText(body, 0, body.content.size))
+    } catch {
+      display = blockText(section.nodes, ' ')
+      countText = display
+    }
+  }
+  const words = headingWords + countWords(countText)
   return {
     magnitude:
       status === 'added'
         ? { wordsAdded: words, wordsRemoved: 0, blocksBefore: 0, blocksAfter: nodes.length }
         : { wordsAdded: 0, wordsRemoved: words, blocksBefore: nodes.length, blocksAfter: 0 },
-    excerpt: status === 'added' ? body : '',
-    removedExcerpt: status === 'removed' ? body : '',
-    runs: capRuns([{ kind: status, text: body.trim() }])
+    excerpt: status === 'added' ? display : '',
+    removedExcerpt: status === 'removed' ? display : '',
+    runs: capRuns([{ kind: status, text: display.trim() }])
   }
 }
 
 /**
- * Word and block deltas for a section already called modified. The default token
- * encoder reads neither marks nor attributes, so bold, a changed href and a
- * heading level report zero changes. That is a null magnitude, never a
- * reclassification: the edit happened, and only its size is unknown.
+ * Word and block deltas for a section already called modified.
+ * Heading text is diffed apart from body `section.nodes` so heading renames do
+ * not duplicate into body `runs`. Uses `@docs.plus/doc-diff`'s block-sharded
+ * `diffDocRanges` with its built-in token encoder so fast block fingerprints run;
+ * formatting-only mark/attr edits stay `status: 'modified'` with `magnitude: null`,
+ * while media, embed, diagram, divider, checklist, and custom extension edits
+ * always surface readable runs.
  */
-const quantify = (baseline: Section, head: Section): Quantified => {
-  const docA = sectionDoc(baseline)
-  const docB = sectionDoc(head)
-  const changes = simplifyChanges(
-    ChangeSet.create(docA).addSteps(
-      docB,
-      [new StepMap([0, docA.content.size, docB.content.size])],
-      [0]
-    ).changes,
-    docB
-  )
-  if (changes.length === 0) return NOTHING
-
+const quantify = (baseline: Section, head: Section): QuantifiedSection => {
   let wordsAdded = 0
   let wordsRemoved = 0
+  let hasVisibleChange = false
+
+  const headingSyntheticLabels: string[] = []
+  if (baseline.heading !== null || head.heading !== null) {
+    const headingDocA = nodesDoc(baseline.heading ? [baseline.heading] : [])
+    const headingDocB = nodesDoc(head.heading ? [head.heading] : [])
+    const headingDiff = diffDocRanges(headingDocA, headingDocB)
+    for (const entry of classifyChanges(headingDocA, headingDocB, headingDiff.changes)) {
+      hasVisibleChange = true
+      if (entry.kind === 'synthetic') {
+        if (!headingSyntheticLabels.includes(entry.label)) {
+          headingSyntheticLabels.push(entry.label)
+        }
+      } else {
+        wordsAdded += countWords(entry.addedCountText)
+        wordsRemoved += countWords(entry.removedCountText)
+      }
+    }
+  }
+
+  const bodyDocA = nodesDoc(baseline.nodes)
+  const bodyDocB = nodesDoc(head.nodes)
+  const bodyDiff = diffDocRanges(bodyDocA, bodyDocB)
+  const bodyClassified = classifyChanges(bodyDocA, bodyDocB, bodyDiff.changes)
+
   let widest = ''
   let widestRemoved = ''
-  for (const change of changes) {
-    const inserted = docB.textBetween(change.fromB, change.toB, ' ', ' ')
-    const removed = docA.textBetween(change.fromA, change.toA, ' ', ' ')
-    wordsAdded += countWords(inserted)
-    wordsRemoved += countWords(removed)
-    if (inserted.length > widest.length) widest = inserted
-    if (removed.length > widestRemoved.length) widestRemoved = removed
+
+  for (const entry of bodyClassified) {
+    hasVisibleChange = true
+    if (entry.kind === 'synthetic') {
+      if (entry.label.length > widest.length) widest = entry.label
+    } else {
+      wordsAdded += countWords(entry.addedCountText)
+      wordsRemoved += countWords(entry.removedCountText)
+      if (entry.addedDisplay.length > widest.length) widest = entry.addedDisplay
+      if (entry.removedDisplay.length > widestRemoved.length) widestRemoved = entry.removedDisplay
+    }
+  }
+
+  if (!hasVisibleChange) return NOTHING
+
+  const runs =
+    bodyClassified.length > 0
+      ? runsAround(bodyDocB, bodyClassified)
+      : headingSyntheticLabels.length > 0
+        ? capRuns([{ kind: 'added', text: headingSyntheticLabels.join(', ') }])
+        : []
+
+  if (!widest && headingSyntheticLabels.length > 0) {
+    widest = headingSyntheticLabels.join(', ')
   }
 
   return {
     magnitude: {
       wordsAdded,
       wordsRemoved,
-      blocksBefore: docA.childCount,
-      blocksAfter: docB.childCount
+      blocksBefore: (baseline.heading ? 1 : 0) + bodyDocA.childCount,
+      blocksAfter: (head.heading ? 1 : 0) + bodyDocB.childCount
     },
     excerpt: widest,
     removedExcerpt: widestRemoved,
-    runs: runsAround(docA, docB, changes)
+    runs
   }
 }
 
@@ -224,7 +134,8 @@ const quantify = (baseline: Section, head: Section): Quantified => {
 export const diffSections = (
   pairs: SectionPair[],
   onError?: (error: unknown, tocId: string | null) => void,
-  moved: ReadonlySet<string> = new Set()
+  moved: ReadonlySet<string> = new Set(),
+  getCanonical: (section: Section) => string = canonicalSection
 ): SectionChange[] =>
   pairs.map((pair) => {
     // Branch on the pair, never on a status computed elsewhere: the narrowing is
@@ -236,7 +147,7 @@ export const diffSections = (
         ? 'added'
         : pair.head === null
           ? 'removed'
-          : canonicalSection(pair.baseline) === canonicalSection(pair.head)
+          : getCanonical(pair.baseline) === getCanonical(pair.head)
             ? pair.baseline.tocId !== null && moved.has(pair.baseline.tocId)
               ? 'moved'
               : 'unchanged'
@@ -268,9 +179,13 @@ export const diffSections = (
       pair.baseline !== null && pair.head !== null && pair.baseline.level !== pair.head.level
         ? pair.baseline.level
         : null
+    const text =
+      section.level === 0 && section.headingText.length === 0
+        ? PREAMBLE_SECTION_LABEL
+        : section.headingText
     return {
       tocId: section.tocId,
-      text: section.headingText,
+      text,
       level: section.level,
       status,
       magnitude: quantified.magnitude,

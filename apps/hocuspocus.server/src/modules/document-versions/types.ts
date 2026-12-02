@@ -181,16 +181,10 @@ export interface InitWsOpsDeps {
   verifyServiceRole: VerifyServiceRole
 }
 
-/** Editor-regenerated identity attrs. Whatever this strips, the author walk must
- *  also ignore, or a toc-id rewriter gets credited for an unchanged block. `keyId`
- *  is a DOM handle, and a Settings replace writes a new one on every picture. */
-export const VOLATILE_BLOCK_ATTRS: ReadonlySet<string> = new Set(['toc-id', 'keyId'])
+export { MAX_DIFF_LCS_CELLS, VOLATILE_BLOCK_ATTRS } from '@docs.plus/doc-diff'
 
 export const DIFF_PREVIEW_CHARS = 200
 export const MAX_DIFF_CHANGES = 500
-/** 1M cells is a 4 MB Int32Array per in-flight diff, and still matches a
- *  1000x1000 block pair exactly. 4M cells was 16 MB on an unthrottled route. */
-export const MAX_DIFF_LCS_CELLS = 1_000_000
 
 export type BlockChangeKind = 'added' | 'removed' | 'changed'
 

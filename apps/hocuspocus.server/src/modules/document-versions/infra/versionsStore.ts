@@ -2,6 +2,7 @@ import * as Y from 'yjs'
 
 import { Prisma, type PrismaClient } from '../../../generated/prisma/client'
 import { lockDocumentStore } from '../../../lib/lockDocumentStore'
+import { toUint8ArrayView, withYdoc } from '../../../lib/ydoc'
 import type { MachineVersionTrigger, VersionSnapshot } from '../types'
 
 export interface VersionRow {
@@ -176,9 +177,8 @@ export const appendBackupRow = async (
       // retention never ages it out. Decoding into a gc:true doc drops it.
       let data = params.snapshot
       if (head) {
-        const merged = new Y.Doc()
-        Y.applyUpdate(merged, Y.mergeUpdates([new Uint8Array(head.data), new Uint8Array(data)]))
-        data = Buffer.from(Y.encodeStateAsUpdate(merged))
+        const mergedBytes = Y.mergeUpdates([toUint8ArrayView(head.data), toUint8ArrayView(data)])
+        data = withYdoc(mergedBytes, (merged) => Buffer.from(Y.encodeStateAsUpdate(merged)))
       }
 
       const row = await tx.documents.create({
