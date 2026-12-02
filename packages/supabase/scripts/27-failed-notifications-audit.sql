@@ -41,7 +41,6 @@ as $$
   select case
     when nullif(trim(coalesce(p_platform, '')), '') is not null then lower(trim(p_platform))
     when p_endpoint ilike '%web.push.apple.com%' then 'ios'
-    when p_endpoint ilike '%fcm.googleapis.com%' then 'web'
     else 'web'
   end;
 $$;
@@ -102,8 +101,10 @@ as $$
       when eq.error_message ilike '%bounce%soft%' or eq.error_message ilike '%mailbox%full%' then 'SOFT_BOUNCE'
       when eq.error_message ilike '%spam%' or eq.error_message ilike '%complaint%' then 'SPAM_COMPLAINT'
       when eq.error_message ilike '%rate%' or eq.error_message ilike '%limit%' then 'RATE_LIMITED'
-      when eq.error_message ilike '%timeout%' then 'TIMEOUT'
-      when eq.error_message ilike '%Permanent failure%' then 'PERMANENT_FAILURE'
+      when eq.error_message ilike '%timeout%' or eq.error_message ilike '%timed out%' then 'TIMEOUT'
+      when eq.error_message ilike '%operator failure%' or eq.error_message ilike '%eauth%' or eq.error_message ilike '%not configured%' then 'OPERATOR'
+      when eq.error_message ilike '%permanent failure%' then 'PERMANENT_FAILURE'
+      when eq.error_message ilike '%transient failure%' or eq.error_message ilike '%stalled%' then 'TRANSIENT'
       else 'OTHER'
     end as error_category,
     count(*) as failure_count,
@@ -352,37 +353,27 @@ returns table (
   disabled_count integer,
   subscription_ids uuid[]
 )
-language plpgsql
+language sql
 security definer
 set search_path = public
 as $$
-declare
-  v_count integer;
-  v_ids uuid[];
-begin
-  if p_subscription_ids is not null and array_length(p_subscription_ids, 1) > 0 then
-    select array_agg(id)
-    into v_ids
-    from public.push_subscriptions
-    where id = any(p_subscription_ids)
-      and is_active = true;
-  else
-    select array_agg(id)
-    into v_ids
-    from public.push_subscriptions
-    where failed_count >= p_min_failures
-      and is_active = true
-      and (p_error_pattern = '%' or last_error ilike p_error_pattern);
-  end if;
-
-  update public.push_subscriptions
-  set is_active = false, updated_at = now()
-  where id = any(coalesce(v_ids, array[]::uuid[]));
-
-  get diagnostics v_count = row_count;
-
-  return query select v_count, coalesce(v_ids, array[]::uuid[]);
-end;
+  with updated as (
+    update public.push_subscriptions
+    set is_active = false, updated_at = now()
+    where is_active = true
+      and case
+        when p_subscription_ids is not null and array_length(p_subscription_ids, 1) > 0 then
+          id = any(p_subscription_ids)
+        else
+          failed_count >= p_min_failures
+          and (p_error_pattern = '%' or last_error ilike p_error_pattern)
+      end
+    returning id
+  )
+  select
+    count(*)::integer as disabled_count,
+    coalesce(array_agg(id), array[]::uuid[]) as subscription_ids
+  from updated;
 $$;
 
 -- -----------------------------------------------------------------------------

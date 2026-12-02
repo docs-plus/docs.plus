@@ -44,7 +44,11 @@ RETURNS TABLE(
     has_more_older BOOLEAN,
     has_more_newer BOOLEAN,
     peer_max_read_seq BIGINT
-) AS $$
+)
+LANGUAGE plpgsql
+STABLE
+SET search_path = public
+AS $$
 DECLARE
     channel_result JSONB;
     messages_result JSONB;
@@ -138,6 +142,7 @@ BEGIN
             'joined_at', cm.joined_at,
             'left_at', cm.left_at,
             'mute_in_app_notifications', cm.mute_in_app_notifications,
+            'notif_state', cm.notif_state,
             'channel_member_role', cm.channel_member_role,
             'unread_message_count', cm.unread_message_count
         )
@@ -415,7 +420,7 @@ BEGIN
         has_more_newer_result,
         peer_max_read_seq_result;
 END;
-$$ LANGUAGE plpgsql STABLE;
+$$;
 -------------------------------
 -------------------------------
 -- Dropped (#319): no caller, and its access check let any user add any user to a DM.
@@ -423,186 +428,329 @@ drop function if exists public.create_direct_message_channel(varchar, uuid);
 
 
 ---------------------
-CREATE OR REPLACE FUNCTION public.notifications_summary(
-    _workspace_id VARCHAR(36) DEFAULT NULL
+create or replace function public.notifications_summary(
+    _workspace_id varchar(36) default null
 )
-RETURNS JSONB
-LANGUAGE plpgsql
-AS $$
-DECLARE
-    v_unread_count          BIGINT;
-    v_unread_mention_count  BIGINT;
-    v_last_unread           JSONB;
-    v_last_unread_mention   JSONB;
-BEGIN
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+    v_uid                   uuid   := auth.uid();
+    v_unread_count          bigint := 0;
+    v_unread_mention_count  bigint := 0;
+    v_last_unread           jsonb  := '[]'::jsonb;
+    v_last_unread_mention   jsonb  := '[]'::jsonb;
+begin
+    if v_uid is null then
+        return jsonb_build_object(
+            'unread_count',         0,
+            'unread_mention_count', 0,
+            'last_unread',          '[]'::jsonb,
+            'last_unread_mention',  '[]'::jsonb
+        );
+    end if;
+
     /*
        If _workspace_id is not NULL, filter notifications by channels in that workspace.
        Otherwise, no workspace filter. A row with no channel (a system alert) is
        account-wide, so it passes in every workspace.
     */
 
-    -- 1) Count all unread notifications
-    SELECT COUNT(*)
-    INTO v_unread_count
-    FROM public.notifications AS n
-    LEFT JOIN public.channels AS c ON c.id = n.channel_id
-    WHERE n.receiver_user_id = auth.uid()
-      AND n.readed_at IS NULL
-      AND (
-          _workspace_id IS NULL
-          OR n.channel_id IS NULL
-          OR c.workspace_id = _workspace_id
-      );
-
-    -- 2) Count all unread "mention" notifications
-    SELECT COUNT(*)
-    INTO v_unread_mention_count
-    FROM public.notifications AS n
-    LEFT JOIN public.channels AS c ON c.id = n.channel_id
-    WHERE n.receiver_user_id = auth.uid()
-      AND n.type = 'mention'
-      AND n.readed_at IS NULL
-      AND (
-          _workspace_id IS NULL
-          OR n.channel_id IS NULL
-          OR c.workspace_id = _workspace_id
-      );
-
-    -- 3) Last 6 unread notifications (with embedded sender data)
-    SELECT JSONB_AGG(to_jsonb(sub.*))
-    INTO v_last_unread
-    FROM (
-        SELECT
-            n.id,
-            n.type,
-            n.message_id,
+    -- 1) Single COUNT(*) FILTER pass over the partial unread index, grouped by channel_id
+    --    before joining channels and document_access so access checks run once per channel.
+    with grouped as (
+        select
             n.channel_id,
-            n.action_url,
-            n.message_preview,
-            n.created_at,
-            n.readed_at,
-            JSON_BUILD_OBJECT(
-                'id',               u.id,
-                'username',         u.username,
-                'full_name',        u.full_name,
-                'avatar_url',       u.avatar_url,
-                'display_name',     u.display_name,
-                'avatar_updated_at',u.avatar_updated_at
-            ) AS sender
-        FROM public.notifications AS n
-        LEFT JOIN public.channels AS c ON c.id = n.channel_id
-        LEFT JOIN public.users    AS u ON u.id = n.sender_user_id
-        WHERE n.receiver_user_id = auth.uid()
-          AND n.readed_at IS NULL
-          AND (
-              _workspace_id IS NULL
-              OR n.channel_id IS NULL
-              OR c.workspace_id = _workspace_id
+            count(*) as unread_count,
+            count(*) filter (
+                where n.type = 'mention'::public.notification_category
+            ) as unread_mention_count
+        from public.notifications as n
+        where n.receiver_user_id = v_uid
+          and n.readed_at is null
+        group by n.channel_id
+    )
+    select
+        coalesce(sum(g.unread_count), 0)::bigint,
+        coalesce(sum(g.unread_mention_count), 0)::bigint
+    into v_unread_count, v_unread_mention_count
+    from grouped as g
+    left join public.channels as c on c.id = g.channel_id
+    left join public.document_access as da on da.document_id = c.workspace_id
+    where (
+            _workspace_id is null
+            or g.channel_id is null
+            or c.workspace_id = _workspace_id
           )
-        ORDER BY n.created_at DESC
-        LIMIT 6
-    ) AS sub;
+      and (
+            g.channel_id is null
+            or (
+                c.id is not null
+                and (
+                    da.document_id is null
+                    or (
+                        not da.is_deleted
+                        and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+                    )
+                )
+                and (
+                    c.type = 'PUBLIC'
+                    or exists (
+                        select 1
+                        from public.channel_members as cm
+                        where cm.channel_id = c.id
+                          and cm.member_id = v_uid
+                          and cm.left_at is null
+                    )
+                )
+            )
+          );
 
-    -- 4) Last 6 unread "mention" notifications (with embedded sender data)
-    SELECT JSONB_AGG(to_jsonb(sub.*))
-    INTO v_last_unread_mention
-    FROM (
-        SELECT
-            n.id,
-            n.type,
-            n.message_id,
-            n.channel_id,
-            n.action_url,
-            n.message_preview,
-            n.created_at,
-            n.readed_at,
-            JSON_BUILD_OBJECT(
-                'id',               u.id,
-                'username',         u.username,
-                'full_name',        u.full_name,
-                'avatar_url',       u.avatar_url,
-                'display_name',     u.display_name,
-                'avatar_updated_at',u.avatar_updated_at
-            ) AS sender
-        FROM public.notifications AS n
-        LEFT JOIN public.channels AS c ON c.id = n.channel_id
-        LEFT JOIN public.users    AS u ON u.id = n.sender_user_id
-        WHERE n.receiver_user_id = auth.uid()
-          AND n.type = 'mention'
-          AND n.readed_at IS NULL
-          AND (
-              _workspace_id IS NULL
-              OR n.channel_id IS NULL
-              OR c.workspace_id = _workspace_id
-          )
-        ORDER BY n.created_at DESC
-        LIMIT 6
-    ) AS sub;
-
-    RETURN JSONB_BUILD_OBJECT(
-        'unread_count',         v_unread_count,
-        'unread_mention_count', v_unread_mention_count,
-        'last_unread',         COALESCE(v_last_unread, '[]'::JSONB),
-        'last_unread_mention', COALESCE(v_last_unread_mention, '[]'::JSONB)
-    );
-END;
-$$;
------------------------------------
-
-CREATE OR REPLACE FUNCTION public.get_unread_notifications_paginated(
-    _workspace_id VARCHAR(36) DEFAULT NULL,
-    _type         TEXT        DEFAULT NULL,
-    _page         INT         DEFAULT 1,
-    _page_size    INT         DEFAULT 6
-)
-RETURNS SETOF JSONB
-LANGUAGE plpgsql
-AS $$
-DECLARE
-    v_offset INT := (_page - 1) * _page_size;
-BEGIN
-    RETURN QUERY
-        SELECT to_jsonb(sub.*)
-        FROM (
-            SELECT
+    -- 2) Last 10 unread notifications (with workspace/heading context and embedded sender data)
+    if v_unread_count > 0 then
+        select coalesce(
+            jsonb_agg(to_jsonb(sub.*) order by sub.created_at desc, sub.id desc),
+            '[]'::jsonb
+        )
+        into v_last_unread
+        from (
+            select
                 n.id,
                 n.type,
                 n.message_id,
                 n.channel_id,
+                c.workspace_id,
+                c.heading_id,
+                n.action_url,
+                n.message_preview,
+                n.created_at,
+                n.readed_at,
+                n.baseline_at,
+                json_build_object(
+                    'id',                u.id,
+                    'username',          u.username,
+                    'full_name',         u.full_name,
+                    'avatar_url',        u.avatar_url,
+                    'display_name',      u.display_name,
+                    'avatar_updated_at', u.avatar_updated_at
+                ) as sender
+            from public.notifications as n
+            left join public.channels as c on c.id = n.channel_id
+            left join public.document_access as da on da.document_id = c.workspace_id
+            left join public.users as u on u.id = n.sender_user_id
+            where n.receiver_user_id = v_uid
+              and n.readed_at is null
+              and (
+                  _workspace_id is null
+                  or n.channel_id is null
+                  or c.workspace_id = _workspace_id
+              )
+              and (
+                  n.channel_id is null
+                  or (
+                      c.id is not null
+                      and (
+                          da.document_id is null
+                          or (
+                              not da.is_deleted
+                              and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+                          )
+                      )
+                      and (
+                          c.type = 'PUBLIC'
+                          or exists (
+                              select 1
+                              from public.channel_members as cm
+                              where cm.channel_id = c.id
+                                and cm.member_id = v_uid
+                                and cm.left_at is null
+                          )
+                      )
+                  )
+              )
+            order by n.created_at desc
+            limit 10
+        ) as sub;
+    end if;
+
+    -- 3) Last 10 unread "mention" notifications (with workspace/heading context and embedded sender data)
+    if v_unread_mention_count > 0 then
+        select coalesce(
+            jsonb_agg(to_jsonb(sub.*) order by sub.created_at desc, sub.id desc),
+            '[]'::jsonb
+        )
+        into v_last_unread_mention
+        from (
+            select
+                n.id,
+                n.type,
+                n.message_id,
+                n.channel_id,
+                c.workspace_id,
+                c.heading_id,
+                n.action_url,
+                n.message_preview,
+                n.created_at,
+                n.readed_at,
+                n.baseline_at,
+                json_build_object(
+                    'id',                u.id,
+                    'username',          u.username,
+                    'full_name',         u.full_name,
+                    'avatar_url',        u.avatar_url,
+                    'display_name',      u.display_name,
+                    'avatar_updated_at', u.avatar_updated_at
+                ) as sender
+            from public.notifications as n
+            left join public.channels as c on c.id = n.channel_id
+            left join public.document_access as da on da.document_id = c.workspace_id
+            left join public.users as u on u.id = n.sender_user_id
+            where n.receiver_user_id = v_uid
+              and n.type = 'mention'::public.notification_category
+              and n.readed_at is null
+              and (
+                  _workspace_id is null
+                  or n.channel_id is null
+                  or c.workspace_id = _workspace_id
+              )
+              and (
+                  n.channel_id is null
+                  or (
+                      c.id is not null
+                      and (
+                          da.document_id is null
+                          or (
+                              not da.is_deleted
+                              and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+                          )
+                      )
+                      and (
+                          c.type = 'PUBLIC'
+                          or exists (
+                              select 1
+                              from public.channel_members as cm
+                              where cm.channel_id = c.id
+                                and cm.member_id = v_uid
+                                and cm.left_at is null
+                          )
+                      )
+                  )
+              )
+            order by n.created_at desc
+            limit 10
+        ) as sub;
+    end if;
+
+    return jsonb_build_object(
+        'unread_count',         v_unread_count,
+        'unread_mention_count', v_unread_mention_count,
+        'last_unread',          v_last_unread,
+        'last_unread_mention',  v_last_unread_mention
+    );
+end;
+$$;
+
+comment on function public.notifications_summary(varchar) is
+'Returns unread counts (via a single channel-grouped COUNT(*) FILTER pass) and the latest 10 unread / mention notifications with workspace/heading context for auth.uid(), enforcing inline document_access and channel visibility.';
+-----------------------------------
+
+create or replace function public.get_unread_notifications_paginated(
+    _workspace_id varchar(36) default null,
+    _type         text        default null,
+    _page         int         default 1,
+    _page_size    int         default 10
+)
+returns setof jsonb
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+    v_uid    uuid := auth.uid();
+    v_limit  int  := greatest(coalesce(_page_size, 10), 0);
+    v_offset int  := greatest(coalesce(_page, 1) - 1, 0) * v_limit;
+begin
+    if v_uid is null or v_limit = 0 then
+        return;
+    end if;
+
+    return query
+        select to_jsonb(sub.*)
+        from (
+            select
+                n.id,
+                n.type,
+                n.message_id,
+                n.channel_id,
+                c.workspace_id,
+                c.heading_id,
                 n.message_preview,
                 n.action_url,
                 n.created_at,
-                JSON_BUILD_OBJECT(
-                    'id',               u.id,
-                    'username',         u.username,
-                    'full_name',        u.full_name,
-                    'avatar_url',       u.avatar_url,
-                    'display_name',     u.display_name,
-                    'avatar_updated_at',u.avatar_updated_at
-                ) AS sender
-            FROM public.notifications AS n
-            LEFT JOIN public.channels AS c ON c.id = n.channel_id
-            LEFT JOIN public.users    AS u ON u.id = n.sender_user_id
-            WHERE n.receiver_user_id = auth.uid()
-              AND n.readed_at IS NULL
+                n.readed_at,
+                n.baseline_at,
+                json_build_object(
+                    'id',                u.id,
+                    'username',          u.username,
+                    'full_name',         u.full_name,
+                    'avatar_url',        u.avatar_url,
+                    'display_name',      u.display_name,
+                    'avatar_updated_at', u.avatar_updated_at
+                ) as sender
+            from public.notifications as n
+            left join public.channels as c on c.id = n.channel_id
+            left join public.document_access as da on da.document_id = c.workspace_id
+            left join public.users as u on u.id = n.sender_user_id
+            where n.receiver_user_id = v_uid
+              and n.readed_at is null
               -- If _type is NULL, allow any type. Otherwise, match it.
-              AND (
-                _type IS NULL
-                OR n.type::text = _type
+              and (
+                  _type is null
+                  or n.type::text = _type
               )
               -- If _workspace_id is NULL, no workspace filter; otherwise match.
               -- System notifications (no channel) are always included.
-              AND (
-                _workspace_id IS NULL
-                OR n.channel_id IS NULL
-                OR c.workspace_id = _workspace_id
+              and (
+                  _workspace_id is null
+                  or n.channel_id is null
+                  or c.workspace_id = _workspace_id
               )
-            ORDER BY n.created_at DESC
-            LIMIT _page_size
-            OFFSET v_offset
-        ) AS sub;
-END;
+              and (
+                  n.channel_id is null
+                  or (
+                      c.id is not null
+                      and (
+                          da.document_id is null
+                          or (
+                              not da.is_deleted
+                              and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+                          )
+                      )
+                      and (
+                          c.type = 'PUBLIC'
+                          or exists (
+                              select 1
+                              from public.channel_members as cm
+                              where cm.channel_id = c.id
+                                and cm.member_id = v_uid
+                                and cm.left_at is null
+                          )
+                      )
+                  )
+              )
+            order by n.created_at desc
+            limit v_limit
+            offset v_offset
+        ) as sub;
+end;
 $$;
+
+comment on function public.get_unread_notifications_paginated(varchar, text, int, int) is
+'Returns paginated unread notifications with workspace/heading context for auth.uid(), enforcing inline document_access and channel visibility.';
 
 -------------------------
 
@@ -620,23 +768,28 @@ RETURNS TABLE (
   created_at TIMESTAMPTZ
 )
 LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
 AS $$
 BEGIN
-  -- Authorization: workspace mention lists must not enumerate users
-  -- across workspaces. Caller must be an active workspace member.
-  IF NOT EXISTS (
-    SELECT 1 FROM public.workspace_members wm
-    WHERE wm.workspace_id = _workspace_id
-      AND wm.member_id    = auth.uid()
-      AND wm.left_at IS NULL
-  ) THEN
+  -- Authorization: workspace mention lists must not enumerate users across workspaces.
+  -- Caller must be an active workspace member on an openable document (#858).
+  IF auth.uid() IS NULL
+     OR NOT internal.can_open_document(_workspace_id, auth.uid())
+     OR NOT EXISTS (
+       SELECT 1 FROM public.workspace_members wm
+       WHERE wm.workspace_id = _workspace_id
+         AND wm.member_id    = auth.uid()
+         AND wm.left_at IS NULL
+     )
+  THEN
     RAISE EXCEPTION 'Access denied: caller is not a member of workspace %.', _workspace_id;
   END IF;
 
   IF _username IS NULL OR _username = '' THEN
-    -- If no username is provided, return the 6 most recent users
+    -- If no username is provided, return the 6 most recent active workspace members
     RETURN QUERY
-      SELECT DISTINCT
+      SELECT
              u.id,
              u.username,
              u.full_name,
@@ -644,19 +797,19 @@ BEGIN
              u.avatar_url,
              u.avatar_updated_at,
              u.created_at
-        FROM public.users u
-        JOIN public.channel_members cm ON cm.member_id = u.id
-        JOIN public.channels c        ON c.id = cm.channel_id
-       WHERE c.workspace_id = _workspace_id
+        FROM public.workspace_members wm
+        JOIN public.users u ON u.id = wm.member_id
+       WHERE wm.workspace_id = _workspace_id
+         AND wm.left_at IS NULL
          AND u.deleted_at IS NULL
-         AND u.username != 'system'
+         AND u.username <> 'system'
        ORDER BY u.created_at DESC
        LIMIT 6;
 
   ELSE
-    -- If a username is provided, perform a partial match
+    -- If a username is provided, perform a partial match across active workspace members
     RETURN QUERY
-      SELECT DISTINCT
+      SELECT
              u.id,
              u.username,
              u.full_name,
@@ -664,12 +817,12 @@ BEGIN
              u.avatar_url,
              u.avatar_updated_at,
              u.created_at
-        FROM public.users u
-        JOIN public.channel_members cm ON cm.member_id = u.id
-        JOIN public.channels c        ON c.id = cm.channel_id
-       WHERE c.workspace_id = _workspace_id
+        FROM public.workspace_members wm
+        JOIN public.users u ON u.id = wm.member_id
+       WHERE wm.workspace_id = _workspace_id
+         AND wm.left_at IS NULL
          AND u.deleted_at IS NULL
-         AND u.username != 'system'
+         AND u.username <> 'system'
          AND u.username ILIKE '%' || _username || '%'
        ORDER BY u.username
        LIMIT 10;
@@ -708,6 +861,176 @@ $$;
 -- SET parallel_safe = true;
 
 -----------------------------------
+-- Calm interrupt-vs-passive unread bell counts (#862, R10 Part B).
+-- Keeps scalar public.get_unread_notif_count intact above for rolling deploys.
+create or replace function public.get_unread_notif_counts(
+    p_workspace_id varchar default null
+)
+returns table (
+    direct_unread_count bigint,
+    passive_unread_count bigint
+)
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+    v_uid uuid := auth.uid();
+begin
+    if v_uid is null then
+        return query select 0::bigint, 0::bigint;
+        return;
+    end if;
+
+    return query
+    with grouped as (
+        select
+            n.channel_id,
+            count(*) filter (
+                where n.type in (
+                    'mention'::public.notification_category,
+                    'reply'::public.notification_category,
+                    'channel_event'::public.notification_category,
+                    'system_alert'::public.notification_category
+                )
+            ) as direct_count,
+            count(*) filter (
+                where n.type in (
+                    'content_change'::public.notification_category,
+                    'reaction'::public.notification_category,
+                    'message'::public.notification_category
+                )
+            ) as passive_count
+        from public.notifications as n
+        where n.receiver_user_id = v_uid
+          and n.readed_at is null
+        group by n.channel_id
+    )
+    select
+        coalesce(sum(g.direct_count), 0)::bigint as direct_unread_count,
+        coalesce(sum(g.passive_count), 0)::bigint as passive_unread_count
+    from grouped as g
+    left join public.channels as c on c.id = g.channel_id
+    left join public.document_access as da on da.document_id = c.workspace_id
+    where (
+            p_workspace_id is null
+            or g.channel_id is null
+            or c.workspace_id = p_workspace_id
+          )
+      and (
+            g.channel_id is null
+            or (
+                c.id is not null
+                and (
+                    da.document_id is null
+                    or (
+                        not da.is_deleted
+                        and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+                    )
+                )
+                and (
+                    c.type = 'PUBLIC'
+                    or exists (
+                        select 1
+                        from public.channel_members as cm
+                        where cm.channel_id = c.id
+                          and cm.member_id = v_uid
+                          and cm.left_at is null
+                    )
+                )
+            )
+          );
+end;
+$$;
+
+comment on function public.get_unread_notif_counts(varchar) is
+'Returns direct (mention, reply, channel_event, system_alert) and passive (content_change, reaction, message) unread notification counts for auth.uid(), grouped by channel_id before inline document_access filtering. Includes channel_id IS NULL account-wide rows in every workspace.';
+
+-----------------------------------
+-- Per-workspace direct/passive unread counts for Home & Settings document rows (#862).
+create or replace function public.get_unread_counts_by_workspace(
+    p_workspace_ids text[]
+)
+returns table (
+    workspace_id varchar,
+    direct_unread_count bigint,
+    passive_unread_count bigint
+)
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+    v_uid uuid := auth.uid();
+begin
+    if v_uid is null
+       or p_workspace_ids is null
+       or coalesce(array_length(p_workspace_ids, 1), 0) = 0
+    then
+        return;
+    end if;
+
+    return query
+    with grouped as (
+        select
+            n.channel_id,
+            count(*) filter (
+                where n.type in (
+                    'mention'::public.notification_category,
+                    'reply'::public.notification_category,
+                    'channel_event'::public.notification_category,
+                    'system_alert'::public.notification_category
+                )
+            ) as direct_count,
+            count(*) filter (
+                where n.type in (
+                    'content_change'::public.notification_category,
+                    'reaction'::public.notification_category,
+                    'message'::public.notification_category
+                )
+            ) as passive_count
+        from public.notifications as n
+        where n.receiver_user_id = v_uid
+          and n.readed_at is null
+          and n.channel_id is not null
+        group by n.channel_id
+    )
+    select
+        c.workspace_id,
+        coalesce(sum(g.direct_count), 0)::bigint as direct_unread_count,
+        coalesce(sum(g.passive_count), 0)::bigint as passive_unread_count
+    from grouped as g
+    join public.channels as c on c.id = g.channel_id
+    left join public.document_access as da on da.document_id = c.workspace_id
+    where c.workspace_id = any(p_workspace_ids)
+      and (
+          da.document_id is null
+          or (
+              not da.is_deleted
+              and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+          )
+      )
+      and (
+          c.type = 'PUBLIC'
+          or exists (
+              select 1
+              from public.channel_members as cm
+              where cm.channel_id = c.id
+                and cm.member_id = v_uid
+                and cm.left_at is null
+          )
+      )
+    group by c.workspace_id
+    having coalesce(sum(g.direct_count), 0) + coalesce(sum(g.passive_count), 0) > 0;
+end;
+$$;
+
+comment on function public.get_unread_counts_by_workspace(text[]) is
+'Returns per-workspace direct and passive unread notification counts for auth.uid() across the requested workspace IDs, grouped by channel_id before inline document_access and channel visibility checks.';
+
+-----------------------------------
 CREATE OR REPLACE FUNCTION public.get_channel_notif_state(
   _channel_id VARCHAR(36)
 )
@@ -734,7 +1057,7 @@ $$;
 -- Product invariant: docs.plus workspaces are document slugs. Opening any doc
 -- auto-bootstraps the workspace and joins the caller. Membership is self-service
 -- on a public document. A Private document refuses everyone but its owner (#396).
-CREATE OR REPLACE FUNCTION join_workspace(
+CREATE OR REPLACE FUNCTION public.join_workspace(
     _workspace_id VARCHAR(36)
 )
 RETURNS BOOLEAN
@@ -774,16 +1097,21 @@ BEGIN
         WHERE workspace_id = _workspace_id AND member_id = user_id
     ) THEN
         -- Refresh "last visit" so the member roster shows a real last-seen time.
+        -- A passive re-join after leaving (left_at IS NOT NULL) restores active
+        -- membership in passive 'none' state without inheriting stale follow/mute flags (#863).
         UPDATE public.workspace_members
-        SET updated_at = timezone('utc', now())
+        SET updated_at = timezone('utc', now()),
+            left_at = NULL,
+            follow_state = CASE WHEN left_at IS NOT NULL THEN 'none' ELSE follow_state END,
+            content_email_muted_at = CASE WHEN left_at IS NOT NULL THEN NULL ELSE content_email_muted_at END
         WHERE workspace_id = _workspace_id AND member_id = user_id;
         -- Return true if the user is already a member
         RETURN TRUE;
     END IF;
 
-    -- Insert new workspace member record
-    INSERT INTO public.workspace_members (workspace_id, member_id)
-    VALUES (_workspace_id, user_id);
+    -- Insert new workspace member record in passive 'none' follow state (#863)
+    INSERT INTO public.workspace_members (workspace_id, member_id, follow_state)
+    VALUES (_workspace_id, user_id, 'none');
 
         -- For new workspace members, create channel_members entries for all channels in this workspace
     -- Use a single INSERT with CTEs for optimal performance
@@ -803,6 +1131,7 @@ BEGIN
         JOIN public.channels c ON c.id = cmc.channel_id
         WHERE cmc.workspace_id = _workspace_id
           AND c.deleted_at IS NULL
+          AND c.type = 'PUBLIC'
     ),
     first_messages AS (
         SELECT DISTINCT ON (m.channel_id)
@@ -827,7 +1156,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION join_workspace(VARCHAR(36)) IS
+COMMENT ON FUNCTION public.join_workspace(VARCHAR(36)) IS
 'Adds the currently authenticated user to the specified workspace.
 Returns TRUE if successful or if user is already a member.
 Raises 42501 for a Private document the caller does not own.';
@@ -922,14 +1251,20 @@ ALTER FUNCTION public.get_channel_members_by_last_read_update(_channel_id charac
 -- Invoker RPCs the browser calls, guests included. Name the grants, so access
 -- does not rest on default privileges (#316).
 grant execute on function public.get_channel_aggregate_data(character varying, integer, uuid) to anon, authenticated, service_role;
-grant execute on function public.notifications_summary(character varying) to anon, authenticated, service_role;
 grant execute on function public.get_channel_members_by_last_read_update(character varying, timestamp with time zone) to anon, authenticated, service_role;
 grant execute on function public.get_unread_notif_count(character varying) to anon, authenticated, service_role;
-grant execute on function public.fetch_mentioned_users(character varying, text) to anon, authenticated, service_role;
+revoke execute on function public.fetch_mentioned_users(character varying, text) from public, anon;
+grant execute on function public.fetch_mentioned_users(character varying, text) to authenticated, service_role;
 
--- Signed-in only (#755): close public and anon.
+-- Signed-in only (#755, #861, #862): close public and anon.
+revoke all on function public.notifications_summary(character varying) from public, anon;
+grant execute on function public.notifications_summary(character varying) to authenticated;
 revoke execute on function public.get_unread_notifications_paginated(character varying, text, integer, integer) from public, anon;
 grant execute on function public.get_unread_notifications_paginated(character varying, text, integer, integer) to authenticated;
+revoke all on function public.get_unread_notif_counts(character varying) from public, anon;
+grant execute on function public.get_unread_notif_counts(character varying) to authenticated;
+revoke all on function public.get_unread_counts_by_workspace(text[]) from public, anon;
+grant execute on function public.get_unread_counts_by_workspace(text[]) to authenticated;
 revoke execute on function public.get_channel_notif_state(character varying) from public, anon;
 grant execute on function public.get_channel_notif_state(character varying) to authenticated;
 
@@ -1177,8 +1512,9 @@ grant execute on function public.fetch_messages_since(varchar, bigint, int)
   to authenticated, anon;
 
 -- advance_read_cursor: single-row UPDATE on channel_members.last_read_seq,
--- recomputes unread_message_count, stamps last_read_update_at. One row
--- broadcasts via realtime — useful for cross-tab sync without flooding.
+-- recomputes unread_message_count (excluding notice rows), stamps last_read_update_at,
+-- marks read message-linked non-reaction notifications up to v_new_seq (sparing
+-- content_change and reaction), and emits one coalesced BULK_READ broadcast (#858).
 create or replace function public.advance_read_cursor(
   p_channel_id varchar(36),
   p_up_to_seq  bigint
@@ -1186,12 +1522,15 @@ create or replace function public.advance_read_cursor(
 language plpgsql
 volatile
 security definer
-set search_path = ''
+set search_path = public
 as $$
 declare
   v_uid uuid := (select auth.uid());
   v_new_seq bigint;
   v_unread int;
+  v_prev_suppress text;
+  v_marked integer := 0;
+  v_workspace_id varchar(36);
 begin
   if v_uid is null then
     raise exception 'not authenticated' using errcode = '42501';
@@ -1213,21 +1552,63 @@ begin
     return;
   end if;
 
-  -- Exclude the reader's own messages: the increment trigger never counts a
-  -- sender's own message as unread, so the recompute must not either (a stale
-  -- debounced advance could otherwise transiently show your own send as unread).
+  -- Exclude the reader's own messages and notice rows: the insert trigger
+  -- never counts either as unread.
   select coalesce(count(*), 0) into v_unread
   from public.messages
   where channel_id = p_channel_id
     and deleted_at is null
+    and type is distinct from 'notification'::public.message_type
     and seq > v_new_seq
     and user_id <> v_uid;
 
   update public.channel_members
   set last_read_seq = v_new_seq,
       unread_message_count = v_unread,
-      last_read_update_at = (now() at time zone 'utc')
+      last_read_update_at = now()
   where channel_id = p_channel_id and member_id = v_uid;
+
+  -- Mark message-linked non-reaction bell notifications read in bulk with per-row
+  -- broadcasts suppressed, sparing content_change (message_id IS NULL) and reaction.
+  v_prev_suppress := current_setting('app.suppress_notification_broadcast', true);
+  perform set_config('app.suppress_notification_broadcast', 'on', true);
+
+  update public.notifications n
+     set readed_at = now()
+    from public.messages m
+   where n.receiver_user_id = v_uid
+     and n.channel_id = p_channel_id
+     and n.readed_at is null
+     and n.message_id is not null
+     and n.type <> 'reaction'::public.notification_category
+     and m.id = n.message_id
+     and m.seq <= v_new_seq;
+
+  get diagnostics v_marked = row_count;
+
+  perform set_config('app.suppress_notification_broadcast', coalesce(v_prev_suppress, ''), true);
+
+  if v_marked > 0 then
+    select c.workspace_id into v_workspace_id
+      from public.channels c
+     where c.id = p_channel_id;
+
+    begin
+      perform realtime.send(
+        jsonb_build_object(
+          'event', 'BULK_READ',
+          'workspace_id', v_workspace_id,
+          'channel_id', p_channel_id,
+          'count', v_marked
+        ),
+        'BULK_READ',
+        'notifications:' || v_uid::text,
+        true
+      );
+    exception when others then
+      raise warning 'notifications BULK_READ broadcast failed: %', sqlerrm;
+    end;
+  end if;
 
   -- Private topic `chatroom-read:{id}` gated by chatroom_read_topic_access
   -- on realtime.messages (members-only). The cursor write is the durable
@@ -1248,6 +1629,82 @@ $$;
 
 grant execute on function public.advance_read_cursor(varchar, bigint) to authenticated;
 revoke execute on function public.advance_read_cursor(varchar, bigint) from anon, public;
+
+-- mark_workspace_notifications_as_read: bulk-marks unread notifications for a
+-- workspace (or all workspaces when p_workspace_id IS NULL), including account-wide
+-- rows (channel_id IS NULL), suppressing per-row broadcasts and emitting one BULK_READ (#858).
+create or replace function public.mark_workspace_notifications_as_read(
+  p_workspace_id varchar default null
+) returns integer
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := (select auth.uid());
+  v_prev_suppress text;
+  v_marked integer := 0;
+begin
+  if v_uid is null then
+    raise exception 'not authenticated' using errcode = '42501';
+  end if;
+
+  if not exists (
+    select 1
+      from public.users u
+     where u.id = v_uid
+       and u.deleted_at is null
+  ) then
+    return 0;
+  end if;
+
+  v_prev_suppress := current_setting('app.suppress_notification_broadcast', true);
+  perform set_config('app.suppress_notification_broadcast', 'on', true);
+
+  update public.notifications n
+     set readed_at = now()
+   where n.receiver_user_id = v_uid
+     and n.readed_at is null
+     and (
+       p_workspace_id is null
+       or n.channel_id is null
+       or exists (
+         select 1
+           from public.channels c
+          where c.id = n.channel_id
+            and c.workspace_id = p_workspace_id
+       )
+     );
+
+  get diagnostics v_marked = row_count;
+
+  perform set_config('app.suppress_notification_broadcast', coalesce(v_prev_suppress, ''), true);
+
+  if v_marked > 0 then
+    begin
+      perform realtime.send(
+        jsonb_build_object(
+          'event', 'BULK_READ',
+          'workspace_id', p_workspace_id,
+          'channel_id', null,
+          'count', v_marked
+        ),
+        'BULK_READ',
+        'notifications:' || v_uid::text,
+        true
+      );
+    exception when others then
+      raise warning 'notifications BULK_READ broadcast failed: %', sqlerrm;
+    end;
+  end if;
+
+  return v_marked;
+end;
+$$;
+
+revoke all on function public.mark_workspace_notifications_as_read(varchar) from public, anon;
+grant execute on function public.mark_workspace_notifications_as_read(varchar) to authenticated;
 
 -- ---------------------------------------------------------------------------
 -- Authorization for `chatroom-read:{channel_id}` private topic.

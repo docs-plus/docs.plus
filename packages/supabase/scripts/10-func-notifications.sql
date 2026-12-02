@@ -1,10 +1,10 @@
 -- Fan-out triggers for message-driven notifications (mentions, @everyone,
 -- replies, reactions, regular sends) and unread-count maintenance.
 
--- One receiver gate for every notification row (#396). It drops a row for an erased
--- (soft-deleted) receiver, or one who cannot open the channel's document. So the bell,
--- push and email (all AFTER INSERT) never fire. A row with no channel skips the document
--- check only. Both lookups hit a primary key.
+-- One receiver gate for every notification row (#396, #856). It drops a row for an erased
+-- (soft-deleted) receiver, one who cannot open the channel's document, or one without an
+-- active channel_members row on a non-PUBLIC channel. So the bell, push and email (all
+-- AFTER INSERT) never fire. A row with no channel skips the channel/document check only.
 create or replace function internal.skip_unopenable_notification()
 returns trigger
 language plpgsql
@@ -24,7 +24,19 @@ begin
         select 1
           from public.channels c
          where c.id = new.channel_id
-           and not internal.can_open_document(c.workspace_id, new.receiver_user_id)
+           and (
+               not internal.can_open_document(c.workspace_id, new.receiver_user_id)
+               or (
+                   c.type is distinct from 'PUBLIC'
+                   and not exists (
+                       select 1
+                         from public.channel_members cm
+                        where cm.channel_id = c.id
+                          and cm.member_id = new.receiver_user_id
+                          and cm.left_at is null
+                   )
+               )
+           )
     ) then
         return null;
     end if;
@@ -43,7 +55,7 @@ create trigger skip_unopenable_notification
 -- A picked mention node names its user by data-id, so a rename keeps it (#415). A typed token
 -- is @ plus the longest run of [A-Za-z0-9_-], at the start or after a character outside that set.
 -- It names the exact username holder, unless it equals a node's data-label in the same message.
--- A junk or 'everyone' id drops out. The @everyone WHEN clauses keep their own copy of the regex.
+-- A junk or 'everyone' id drops out. Capped at 20 distinct users (#856).
 create or replace function internal.mentioned_user_ids(p_content text, p_html text)
 returns setof uuid
 language sql
@@ -56,231 +68,228 @@ as $$
           from regexp_matches(coalesce(p_html, ''), '<span\s[^>]*>', 'g') as tag
          where tag[1] ~ '\sdata-type="mention"'
     )
-    select n.id::uuid
-      from nodes n
-     where n.id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-    union
-    select u.id
-      from regexp_matches(coalesce(p_content, ''), '(?:^|[^A-Za-z0-9_-])@([A-Za-z0-9_-]+)', 'g') as token
-      join public.users u on u.username = token[1]
-     where token[1] <> 'everyone'
-       and not exists (select 1 from nodes n where n.label = token[1]);
+    select id
+      from (
+          select n.id::uuid as id
+            from nodes n
+           where n.id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+          union
+          select u.id
+            from regexp_matches(coalesce(p_content, ''), '(?:^|[^A-Za-z0-9_-])@([A-Za-z0-9_-]+)', 'g') as token
+            join public.users u on u.username = token[1]
+           where token[1] <> 'everyone'
+             and not exists (select 1 from nodes n where n.label = token[1])
+      ) mentioned
+     limit 20;
 $$;
 
 revoke all on function internal.mentioned_user_ids(text, text) from public, anon, authenticated;
 
--- Fans out one notification per mentioned channel member.
-CREATE OR REPLACE FUNCTION create_mention_notifications()
+-- Single ordered AFTER INSERT trigger on public.messages (#858).
+-- Replaces create_mention_notifications, create_reply_notification,
+-- create_everyone_notifications, create_regular_message_notifications,
+-- increment_unread_count_on_new_message, update_channel_preview_on_new_message,
+-- update_original_message_metadata, and on_message_insert_queue.
+-- Strict lock order: channels (FOR NO KEY UPDATE) -> channel_members (ORDER BY member_id ASC FOR UPDATE).
+CREATE OR REPLACE FUNCTION public.handle_message_insert_side_effects()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
-    is_channel_muted BOOLEAN;
-    truncated_content TEXT;
+    v_workspace_id    VARCHAR(36);
+    v_channel_type    public.channel_type;
+    v_channel_muted   BOOLEAN;
+    v_last_everyone_at TIMESTAMPTZ;
+    v_preview         TEXT;
+    v_has_everyone    BOOLEAN := FALSE;
+    v_allow_everyone  BOOLEAN := FALSE;
+    v_mentioned_ids   UUID[] := '{}'::uuid[];
+    v_reply_author_id UUID;
 BEGIN
-    -- 1) Check if the channel exists and notifications are not globally muted on the channel
-    SELECT mute_in_app_notifications
-      INTO is_channel_muted
-      FROM public.channels
-     WHERE id = NEW.channel_id;
-
-    IF NOT FOUND THEN
-        -- Channel does not exist
-        RETURN NEW;
-    END IF;
-
-    IF is_channel_muted THEN
-        -- Channel-level mute is enabled, no notifications
-        RETURN NEW;
-    END IF;
-
-    -- 2) Verify that the sender exists (and is not deleted)
-    IF NOT EXISTS (
-        SELECT 1
-          FROM public.users
-         WHERE id = NEW.user_id
-    ) THEN
-        -- Sender does not exist
-        RETURN NEW;
-    END IF;
-
-    -- 3) Truncate message content for preview
-    truncated_content := message_content_preview(NEW.content, NEW.medias, NEW.type);
-
-    -- 4) One row per mentioned member who has not muted.
-    INSERT INTO public.notifications (
-        receiver_user_id,
-        sender_user_id,
-        type,
-        message_id,
-        channel_id,
-        message_preview,
-        created_at
-    )
-    SELECT
-        m.id,
-        NEW.user_id,
-        'mention',
-        NEW.id,
-        NEW.channel_id,
-        truncated_content,
-        timezone('utc', now())
-    FROM internal.mentioned_user_ids(NEW.content, NEW.html) AS m(id)
-    JOIN public.channel_members cm ON cm.member_id = m.id AND cm.channel_id = NEW.channel_id
-    WHERE m.id <> NEW.user_id
-      AND cm.mute_in_app_notifications = false
-      AND cm.notif_state <> 'MUTED';
-
-    RETURN NEW;
-END;
-$$;
-
-COMMENT ON FUNCTION create_mention_notifications() IS 'Creates notifications for users who are mentioned with @username in a message.';
-
--- Trigger: create_mention_notifications
-DROP TRIGGER IF EXISTS create_mention_notifications ON public.messages;
-CREATE TRIGGER create_mention_notifications
-AFTER INSERT ON public.messages
-FOR EACH ROW
-WHEN (NEW.content LIKE '%@%' AND NEW.type IS DISTINCT FROM 'notification')
-EXECUTE FUNCTION create_mention_notifications();
-
-COMMENT ON TRIGGER create_mention_notifications ON public.messages IS 'Creates notifications for users mentioned with @username in a message.';
-
--- Replies are high-signal: always notify the original author unless the
--- channel is muted, regardless of notif_state.
-CREATE OR REPLACE FUNCTION create_reply_notification()
-RETURNS TRIGGER
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public
-AS $$
-DECLARE
-    original_message RECORD;
-    truncated_content TEXT;
-BEGIN
-    -- Only process if this is a reply
-    IF NEW.reply_to_message_id IS NULL THEN
-        RETURN NEW;
-    END IF;
-
-    -- Get the original message and channel info
-    SELECT m.user_id, m.channel_id, c.mute_in_app_notifications
-    INTO original_message
-    FROM public.messages m
-    JOIN public.channels c ON c.id = m.channel_id
-    WHERE m.id = NEW.reply_to_message_id;
+    -- 1. Lock channel row first and update preview / activity timestamp.
+    SELECT c.workspace_id, c.type, COALESCE(c.mute_in_app_notifications, FALSE), c.last_everyone_at
+      INTO v_workspace_id, v_channel_type, v_channel_muted, v_last_everyone_at
+      FROM public.channels c
+     WHERE c.id = NEW.channel_id
+       FOR NO KEY UPDATE;
 
     IF NOT FOUND THEN
         RETURN NEW;
     END IF;
 
-    -- Skip if channel is globally muted
-    IF original_message.mute_in_app_notifications THEN
-        RETURN NEW;
-    END IF;
+    v_preview := public.message_content_preview(NEW.content, NEW.medias, NEW.type);
 
-    -- Skip if replying to own message
-    IF original_message.user_id = NEW.user_id THEN
-        RETURN NEW;
-    END IF;
-
-    -- Skip if user has muted this channel
-    IF EXISTS (
-        SELECT 1 FROM public.channel_members
-        WHERE channel_id = NEW.channel_id
-          AND member_id = original_message.user_id
-          AND mute_in_app_notifications = TRUE
-    ) THEN
-        RETURN NEW;
-    END IF;
-
-    -- Truncate content for preview
-    truncated_content := message_content_preview(NEW.content, NEW.medias, NEW.type);
-
-    -- Create the reply notification
-    INSERT INTO public.notifications (
-        receiver_user_id,
-        sender_user_id,
-        type,
-        message_id,
-        channel_id,
-        message_preview,
-        created_at
-    ) VALUES (
-        original_message.user_id,
-        NEW.user_id,
-        'reply'::notification_category,
-        NEW.id,
-        NEW.channel_id,
-        truncated_content,
-        timezone('utc', now())
-    );
-
-    RETURN NEW;
-END;
-$$;
-
-COMMENT ON FUNCTION create_reply_notification() IS
-'Creates notification for original message author when someone replies. Always notifies regardless of notif_state.';
-
--- Trigger: create_reply_notification
-DROP TRIGGER IF EXISTS create_reply_notification ON public.messages;
-CREATE TRIGGER create_reply_notification
-AFTER INSERT ON public.messages
-FOR EACH ROW
-WHEN (NEW.reply_to_message_id IS NOT NULL)
-EXECUTE FUNCTION create_reply_notification();
-
-COMMENT ON TRIGGER create_reply_notification ON public.messages IS
-'Notifies the original message author when someone replies to their message.';
-
--- Fans out @everyone to every non-sender channel member that hasn't muted.
-CREATE OR REPLACE FUNCTION create_everyone_notifications()
-RETURNS TRIGGER
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public
-AS $$
-DECLARE
-    channel_member_id UUID;
-    is_channel_muted  BOOLEAN;
-    truncated_content TEXT;
-BEGIN
-    -- 1) Check if the channel exists and if it's globally muted
-    SELECT mute_in_app_notifications
-      INTO is_channel_muted
-      FROM public.channels
+    UPDATE public.channels
+       SET last_message_preview = v_preview,
+           last_activity_at = now()
      WHERE id = NEW.channel_id;
 
-    IF NOT FOUND OR is_channel_muted THEN
-        RETURN NEW; -- Channel either doesn't exist or is muted globally
+    -- 2. Notice rows (type = 'notification') update channel preview only.
+    IF NEW.type = 'notification' THEN
+        RETURN NEW;
     END IF;
 
-    -- 2) Verify the sender exists
-    IF NOT EXISTS (
-        SELECT 1
-          FROM public.users
-         WHERE id = NEW.user_id
-    ) THEN
-        RETURN NEW; -- Sender doesn't exist or is deleted
+    -- 2b. Promote acting chatter from passive 'none' to 'following' (#863).
+    --     AND follow_state = 'none' avoids row locks on already-following members
+    --     and preserves sticky 'muted'. Never touches updated_at (roster "Last seen").
+    IF v_workspace_id IS NOT NULL AND NEW.user_id IS NOT NULL THEN
+        UPDATE public.workspace_members
+           SET follow_state = 'following',
+               content_email_muted_at = NULL
+         WHERE workspace_id = v_workspace_id
+           AND member_id = NEW.user_id
+           AND left_at IS NULL
+           AND follow_state = 'none';
     END IF;
 
-    -- 3) Truncate message content for preview
-    truncated_content := message_content_preview(NEW.content, NEW.medias, NEW.type);
+    -- 3. @everyone eligibility (document owner OR <= 50 active members) and 15-min cooldown.
+    v_has_everyone := COALESCE(NEW.content, '') ~ '(^|[^A-Za-z0-9_-])@everyone($|[^A-Za-z0-9_-])';
+    IF v_has_everyone
+       AND (v_last_everyone_at IS NULL OR v_last_everyone_at <= now() - interval '15 minutes')
+       AND (
+           EXISTS (
+               SELECT 1
+                 FROM public.document_access da
+                WHERE da.document_id = v_workspace_id
+                  AND da.owner_id = NEW.user_id
+           )
+           OR (
+               SELECT count(*)
+                 FROM (
+                     SELECT 1
+                       FROM public.channel_members cm
+                      WHERE cm.channel_id = NEW.channel_id
+                        AND cm.left_at IS NULL
+                      LIMIT 51
+                 ) active_cap
+           ) <= 50
+       )
+    THEN
+        v_allow_everyone := TRUE;
+        UPDATE public.channels
+           SET last_everyone_at = now()
+         WHERE id = NEW.channel_id;
+    END IF;
 
-    -- 4) Loop over channel members (excluding sender) who have not muted notifications
-    FOR channel_member_id IN
-        SELECT cm.member_id
-          FROM public.channel_members cm
-         WHERE cm.channel_id = NEW.channel_id
-           AND cm.member_id != NEW.user_id
-           AND cm.mute_in_app_notifications = false
-           AND cm.notif_state != 'MUTED'
-    LOOP
-        -- Insert the notification for each eligible member
+    -- 4. Compute mentioned users. On PUBLIC channels only, enrol sender and eligible
+    --    @mentioned active workspace members (no bulk passive enrolment, #330).
+    IF COALESCE(NEW.content, '') LIKE '%@%'
+       OR COALESCE(NEW.html, '') LIKE '%data-type="mention"%'
+    THEN
+        SELECT COALESCE(array_agg(m.id), '{}'::uuid[])
+          INTO v_mentioned_ids
+          FROM internal.mentioned_user_ids(NEW.content, NEW.html) AS m(id);
+    END IF;
+
+    IF v_channel_type = 'PUBLIC' AND v_workspace_id IS NOT NULL THEN
+        INSERT INTO public.channel_members (
+            channel_id,
+            member_id,
+            unread_message_count,
+            last_read_seq,
+            last_read_update_at
+        )
+        SELECT
+            NEW.channel_id,
+            candidates.member_id,
+            0,
+            CASE WHEN candidates.member_id = NEW.user_id THEN NEW.seq ELSE 0 END,
+            CASE WHEN candidates.member_id = NEW.user_id THEN now() ELSE now() - interval '1 second' END
+          FROM (
+              SELECT u.id AS member_id
+                FROM public.users u
+               WHERE u.id = NEW.user_id
+                 AND u.deleted_at IS NULL
+                 AND internal.can_open_document(v_workspace_id, u.id)
+              UNION
+              SELECT wm.member_id
+                FROM public.workspace_members wm
+                JOIN public.users u ON u.id = wm.member_id
+               WHERE wm.workspace_id = v_workspace_id
+                 AND wm.left_at IS NULL
+                 AND u.deleted_at IS NULL
+                 AND wm.member_id = ANY(v_mentioned_ids)
+                 AND internal.can_open_document(v_workspace_id, wm.member_id)
+          ) candidates
+         ORDER BY candidates.member_id ASC
+        ON CONFLICT (channel_id, member_id) DO NOTHING;
+    END IF;
+
+    -- 5. Lock channel_members in strict member_id ASC order and increment unread counts.
+    IF v_workspace_id IS NOT NULL THEN
+        WITH locked AS (
+            SELECT cm.id
+              FROM public.channel_members cm
+              JOIN public.workspace_members wm
+                ON wm.workspace_id = v_workspace_id
+               AND wm.member_id = cm.member_id
+               AND wm.left_at IS NULL
+             WHERE cm.channel_id = NEW.channel_id
+               AND cm.member_id <> NEW.user_id
+               AND cm.left_at IS NULL
+               AND cm.last_read_seq < NEW.seq
+               AND internal.can_open_document(v_workspace_id, cm.member_id)
+             ORDER BY cm.member_id ASC
+               FOR UPDATE OF cm
+        )
+        UPDATE public.channel_members cm
+           SET unread_message_count = COALESCE(cm.unread_message_count, 0) + 1
+          FROM locked
+         WHERE cm.id = locked.id;
+    END IF;
+
+    -- 6. Atomically append reply id into parent messages.metadata->'replied'.
+    IF NEW.reply_to_message_id IS NOT NULL THEN
+        UPDATE public.messages
+           SET metadata = CASE
+                   WHEN metadata IS NULL THEN jsonb_build_object('replied', jsonb_build_array(NEW.id::text))
+                   WHEN jsonb_typeof(metadata) = 'object' THEN jsonb_set(
+                       metadata,
+                       '{replied}',
+                       (CASE
+                           WHEN jsonb_typeof(metadata->'replied') = 'array' THEN metadata->'replied'
+                           ELSE '[]'::jsonb
+                        END) || to_jsonb(NEW.id::text),
+                       TRUE
+                   )
+                   ELSE metadata
+               END
+         WHERE id = NEW.reply_to_message_id
+           AND deleted_at IS NULL
+        RETURNING user_id INTO v_reply_author_id;
+    END IF;
+
+    -- 7. Single-CTE notification fan-out: at most one row per (message_id, receiver_user_id)
+    --    with strict priority mention > reply > channel_event > message.
+    IF NOT v_channel_muted
+       AND EXISTS (SELECT 1 FROM public.users u WHERE u.id = NEW.user_id AND u.deleted_at IS NULL)
+    THEN
+        WITH ranked AS (
+            SELECT
+                cm.member_id AS receiver_user_id,
+                CASE
+                    WHEN cm.member_id = ANY(v_mentioned_ids) THEN 'mention'::public.notification_category
+                    WHEN v_reply_author_id IS NOT NULL AND cm.member_id = v_reply_author_id THEN 'reply'::public.notification_category
+                    WHEN v_allow_everyone THEN 'channel_event'::public.notification_category
+                    WHEN cm.notif_state = 'ALL'::public.channel_notification_state
+                         AND (
+                             u.status IS DISTINCT FROM 'ONLINE'::public.user_status
+                             OR u.online_at IS NULL
+                             OR u.online_at <= now() - interval '2 minutes'
+                         ) THEN 'message'::public.notification_category
+                    ELSE NULL
+                END AS notif_type
+              FROM public.channel_members cm
+              JOIN public.users u ON u.id = cm.member_id
+             WHERE cm.channel_id = NEW.channel_id
+               AND cm.member_id <> NEW.user_id
+               AND cm.left_at IS NULL
+               AND u.deleted_at IS NULL
+               AND cm.notif_state IS DISTINCT FROM 'MUTED'::public.channel_notification_state
+               AND COALESCE(cm.mute_in_app_notifications, FALSE) = FALSE
+        )
         INSERT INTO public.notifications (
             receiver_user_id,
             sender_user_id,
@@ -290,193 +299,155 @@ BEGIN
             message_preview,
             created_at
         )
-        VALUES (
-            channel_member_id,
+        SELECT
+            r.receiver_user_id,
             NEW.user_id,
-            'channel_event',
+            r.notif_type,
             NEW.id,
             NEW.channel_id,
-            truncated_content,
-            timezone('utc', now())
-        );
-    END LOOP;
+            v_preview,
+            now()
+          FROM ranked r
+         WHERE r.notif_type IS NOT NULL;
+    END IF;
+
+    -- 8. Enqueue message_counter increment.
+    PERFORM pgmq.send(
+        'message_counter',
+        jsonb_build_object(
+            'channel_id',   NEW.channel_id,
+            'workspace_id', v_workspace_id,
+            'op',           'increment'
+        )
+    );
 
     RETURN NEW;
 END;
 $$;
 
-COMMENT ON FUNCTION create_everyone_notifications() IS 'Creates notifications for all channel members when @everyone is used in a message.';
+COMMENT ON FUNCTION public.handle_message_insert_side_effects() IS
+'Consolidated ordered AFTER INSERT trigger on public.messages: locks channels then channel_members (member_id ASC), updates preview, enforces @everyone cooldown/eligibility, enrols sender and @mentioned members on PUBLIC channels only, increments unread counts, updates reply metadata, fans out at most one notification per receiver (mention > reply > channel_event > message), and enqueues message_counter increment.';
 
--- Trigger: create_everyone_notifications
--- Tokenised match: `@everyoneElse` and `x@everyone` do not fire this trigger.
-DROP TRIGGER IF EXISTS create_everyone_notifications ON public.messages;
-CREATE TRIGGER create_everyone_notifications
+REVOKE ALL ON FUNCTION public.handle_message_insert_side_effects() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS handle_message_insert_side_effects ON public.messages;
+CREATE TRIGGER handle_message_insert_side_effects
 AFTER INSERT ON public.messages
 FOR EACH ROW
-WHEN (NEW.content ~ '(^|[^A-Za-z0-9_-])@everyone($|[^A-Za-z0-9_-])' AND NEW.type IS DISTINCT FROM 'notification')
-EXECUTE FUNCTION create_everyone_notifications();
+EXECUTE FUNCTION public.handle_message_insert_side_effects();
 
-COMMENT ON TRIGGER create_everyone_notifications ON public.messages IS 'Creates notifications for all channel members when @everyone is used.';
+COMMENT ON TRIGGER handle_message_insert_side_effects ON public.messages IS
+'Consolidated ordered side-effect trigger for message inserts (#858).';
 
--- Notifies offline, ALL-state, non-muted channel members for messages with no
--- @everyone and no mention of another channel member.
-CREATE OR REPLACE FUNCTION create_regular_message_notifications()
+-- Reactions are high-signal: promote acting reactor from passive 'none' to
+-- 'following' (#863) and notify active, non-muted message owners per new
+-- reaction entry, deduped over 5 minutes to curb toggle spam (#858).
+CREATE OR REPLACE FUNCTION public.create_reaction_notifications()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
-    is_channel_muted  BOOLEAN;
-    truncated_content TEXT;
-BEGIN
-    -- 1) Check if the channel exists and if it's globally muted
-    SELECT mute_in_app_notifications
-      INTO is_channel_muted
-      FROM public.channels
-     WHERE id = NEW.channel_id;
-
-    IF NOT FOUND OR is_channel_muted THEN
-        RETURN NEW; -- Channel doesn't exist or is globally muted
-    END IF;
-
-    -- 2) Verify the sender still exists
-    IF NOT EXISTS (
-        SELECT 1
-          FROM public.users
-         WHERE id = NEW.user_id
-    ) THEN
-        RETURN NEW; -- Sender doesn't exist or is deleted
-    END IF;
-
-    -- 3) A mention of another member makes this a mention message.
-    --    Membership alone decides it: a muted member still counts.
-    IF EXISTS (
-        SELECT 1
-          FROM internal.mentioned_user_ids(NEW.content, NEW.html) AS m(id)
-          JOIN public.channel_members cm ON cm.member_id = m.id AND cm.channel_id = NEW.channel_id
-         WHERE m.id <> NEW.user_id
-    ) THEN
-        RETURN NEW;
-    END IF;
-
-    -- 4) Truncate message content for preview
-    truncated_content := message_content_preview(NEW.content, NEW.medias, NEW.type);
-
-    -- 5) Notify ALL-state members who are not the sender and not online.
-    --    Online is the lease in internal.is_user_online, the rule push uses too.
-    INSERT INTO public.notifications (
-        receiver_user_id,
-        sender_user_id,
-        type,
-        message_id,
-        channel_id,
-        message_preview,
-        created_at
-    )
-    -- Reply notifications for the original-message author are emitted by
-    -- create_reply_notification; do not duplicate the row here.
-    SELECT
-        cm.member_id,
-        NEW.user_id,
-        'message'::notification_category,
-        NEW.id,
-        NEW.channel_id,
-        truncated_content,
-        timezone('utc', now())
-    FROM public.channel_members cm
-    WHERE cm.channel_id = NEW.channel_id
-      AND cm.member_id  != NEW.user_id
-      AND NOT internal.is_user_online(cm.member_id)
-      AND cm.mute_in_app_notifications = FALSE
-      AND cm.notif_state = 'ALL';
-
-    RETURN NEW;
-END;
-$$;
-
-COMMENT ON FUNCTION create_regular_message_notifications() IS 'Creates notifications for regular messages based on user notification preferences.';
-
--- Trigger: create_regular_message_notifications
--- A WHEN clause cannot hold a subquery, so it skips only @everyone here.
--- The function body skips a message that mentions another channel member.
-DROP TRIGGER IF EXISTS create_regular_message_notifications ON public.messages;
-CREATE TRIGGER create_regular_message_notifications
-AFTER INSERT ON public.messages
-FOR EACH ROW
-WHEN (NEW.content !~ '(^|[^A-Za-z0-9_-])@everyone($|[^A-Za-z0-9_-])' AND NEW.type IS DISTINCT FROM 'notification')
-EXECUTE FUNCTION create_regular_message_notifications();
-
-COMMENT ON TRIGGER create_regular_message_notifications ON public.messages IS 'Creates notifications for messages with no @everyone and no @token that names another channel member.';
-
--- Reactions are high-signal: always notify the message owner per new
--- reaction entry, regardless of notif_state. Channel mute still applies.
-CREATE OR REPLACE FUNCTION create_reaction_notifications()
-RETURNS TRIGGER AS $$
-DECLARE
     old_reactions     JSONB;
     new_reactions     JSONB;
     reaction_key      TEXT;
     new_reaction      JSONB;
-    sender_user_id    UUID;
+    v_sender_user_id  UUID;
+    v_workspace_id    VARCHAR(36);
     is_channel_muted  BOOLEAN;
-    is_user_muted     BOOLEAN;
+    v_is_muted        BOOLEAN;
+    v_can_notify      BOOLEAN := FALSE;
 BEGIN
-    -- 1) Check if the channel is globally muted
-    SELECT mute_in_app_notifications
-      INTO is_channel_muted
-      FROM public.channels
-     WHERE id = NEW.channel_id;
+    -- 1) Fetch channel workspace and global mute state
+    SELECT c.workspace_id, COALESCE(c.mute_in_app_notifications, FALSE)
+      INTO v_workspace_id, is_channel_muted
+      FROM public.channels c
+     WHERE c.id = NEW.channel_id;
 
-    IF NOT FOUND OR is_channel_muted THEN
+    IF NOT FOUND THEN
         RETURN NEW;
     END IF;
 
-    -- 2) Verify the message owner exists
-    IF NOT EXISTS (
-        SELECT 1 FROM public.users WHERE id = OLD.user_id
-    ) THEN
-        RETURN NEW;
+    -- 2) Determine whether the message owner is eligible for a reaction notification
+    IF NOT is_channel_muted
+       AND EXISTS (
+           SELECT 1
+             FROM public.users u
+            WHERE u.id = OLD.user_id
+              AND u.deleted_at IS NULL
+       )
+    THEN
+        SELECT (
+            cm.notif_state = 'MUTED'::public.channel_notification_state
+            OR COALESCE(cm.mute_in_app_notifications, FALSE)
+        )
+          INTO v_is_muted
+          FROM public.channel_members cm
+         WHERE cm.channel_id = NEW.channel_id
+           AND cm.member_id = OLD.user_id
+           AND cm.left_at IS NULL;
+
+        IF FOUND AND NOT COALESCE(v_is_muted, FALSE) THEN
+            v_can_notify := TRUE;
+        END IF;
     END IF;
 
-    -- 3) Check if user has muted this channel (ignore notif_state for reactions)
-    SELECT cm.mute_in_app_notifications
-      INTO is_user_muted
-      FROM public.channel_members cm
-     WHERE cm.channel_id = NEW.channel_id
-       AND cm.member_id = OLD.user_id;
-
-    IF is_user_muted THEN
-        RETURN NEW;
-    END IF;
-
-    -- 4) Compare old and new reactions
+    -- 3) Compare old and new reactions
     old_reactions := COALESCE(OLD.reactions, '{}'::jsonb);
-    new_reactions := NEW.reactions;
+    new_reactions := COALESCE(NEW.reactions, '{}'::jsonb);
 
-    -- 5) Loop through each reaction type
+    -- 4) Loop through each reaction type
     FOR reaction_key IN
         SELECT jsonb_object_keys(new_reactions)
     LOOP
         FOR new_reaction IN
             SELECT jsonb_array_elements(new_reactions -> reaction_key)
         LOOP
-            sender_user_id := (new_reaction ->> 'user_id')::UUID;
-
-            -- Skip if reacting to own message
-            IF sender_user_id = OLD.user_id THEN
-                CONTINUE;
-            END IF;
-
-            -- Skip if reaction already existed
+            -- Skip if reaction already existed (covers remove_reaction and unchanged keys)
             IF (old_reactions ? reaction_key)
                AND (old_reactions -> reaction_key) @> jsonb_build_array(new_reaction)
             THEN
                 CONTINUE;
             END IF;
 
-            -- Verify sender exists and create notification
-            IF EXISTS (SELECT 1 FROM public.users WHERE id = sender_user_id) THEN
+            v_sender_user_id := (new_reaction ->> 'user_id')::UUID;
+
+            -- Promote acting reactor from passive 'none' to 'following' (#863).
+            -- AND follow_state = 'none' avoids row locks on already-following members
+            -- and preserves sticky 'muted'. Never touches updated_at (roster "Last seen").
+            IF v_workspace_id IS NOT NULL AND v_sender_user_id IS NOT NULL THEN
+                UPDATE public.workspace_members
+                   SET follow_state = 'following',
+                       content_email_muted_at = NULL
+                 WHERE workspace_id = v_workspace_id
+                   AND member_id = v_sender_user_id
+                   AND left_at IS NULL
+                   AND follow_state = 'none';
+            END IF;
+
+            -- Skip notification when owner cannot be notified or reactor reacted to own message
+            IF NOT v_can_notify OR v_sender_user_id = OLD.user_id THEN
+                CONTINUE;
+            END IF;
+
+            -- Verify live sender and dedupe toggle spam over 5 minutes
+            IF EXISTS (
+                   SELECT 1
+                     FROM public.users u
+                    WHERE u.id = v_sender_user_id
+                      AND u.deleted_at IS NULL
+               )
+               AND NOT EXISTS (
+                   SELECT 1
+                     FROM public.notifications n
+                    WHERE n.message_id = NEW.id
+                      AND n.sender_user_id = v_sender_user_id
+                      AND n.type = 'reaction'::public.notification_category
+                      AND (n.message_preview = reaction_key OR n.message_preview LIKE reaction_key || ' %')
+                      AND n.created_at > now() - interval '5 minutes'
+               )
+            THEN
                 INSERT INTO public.notifications (
                     receiver_user_id,
                     sender_user_id,
@@ -487,12 +458,12 @@ BEGIN
                     created_at
                 ) VALUES (
                     OLD.user_id,
-                    sender_user_id,
-                    'reaction'::notification_category,
+                    v_sender_user_id,
+                    'reaction'::public.notification_category,
                     NEW.id,
                     NEW.channel_id,
-                    reaction_key,  -- Store the emoji
-                    timezone('utc', now())
+                    reaction_key || ' ' || left(coalesce(nullif(trim(NEW.content), ''), 'media'), 80),
+                    now()
                 );
             END IF;
         END LOOP;
@@ -500,152 +471,41 @@ BEGIN
 
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$$;
 
-COMMENT ON FUNCTION create_reaction_notifications() IS
-'Creates notification when someone reacts to your message. Always notifies regardless of notif_state.';
+COMMENT ON FUNCTION public.create_reaction_notifications() IS
+'Promotes acting reactors from passive follow_state ''none'' to ''following'' and creates reaction notifications for active non-muted message owners with 5-minute deduplication.';
+
+REVOKE ALL ON FUNCTION public.create_reaction_notifications() FROM PUBLIC, anon, authenticated;
 
 -- Trigger: create_reaction_notifications
+DROP TRIGGER IF EXISTS create_reaction_notifications ON public.messages;
 CREATE TRIGGER create_reaction_notifications
 AFTER UPDATE OF reactions ON public.messages
 FOR EACH ROW
 WHEN (OLD.reactions IS DISTINCT FROM NEW.reactions)
-EXECUTE FUNCTION create_reaction_notifications();
+EXECUTE FUNCTION public.create_reaction_notifications();
 
 COMMENT ON TRIGGER create_reaction_notifications ON public.messages IS 'Creates notifications when a message receives new reactions.';
 
--- Bumps unread_message_count for every workspace member except the sender, so
--- unread badges include people who never explicitly joined. On PUBLIC channels it
--- also creates the missing channel_members row; on every other type it must not,
--- because that row is what grants read access. Both skip a Private non-owner.
-CREATE OR REPLACE FUNCTION increment_unread_count_on_new_message() RETURNS TRIGGER AS $$
-DECLARE
-    workspace_id_var VARCHAR(36);
-    channel_type_var public.channel_type;
-BEGIN
-    -- Skip if message type is notification
-    IF NEW.type = 'notification' THEN
-        RETURN NEW;
-    END IF;
-
-    -- Get the workspace ID and type for the channel where the message was posted
-    SELECT workspace_id, type INTO workspace_id_var, channel_type_var
-    FROM public.channels
-    WHERE id = NEW.channel_id;
-
-    -- If channel doesn't exist or has no workspace, exit early
-    IF workspace_id_var IS NULL THEN
-        RETURN NEW;
-    END IF;
-
-    -- Auto-enrolment is PUBLIC-only, because internal.can_read_channel grants read
-    -- on an active channel_members row: enrolling the workspace into a DIRECT or
-    -- GROUP channel would publish it to everyone. PUBLIC already reads via its type,
-    -- so the row it creates grants nothing and only carries the unread badge.
-    IF channel_type_var = 'PUBLIC' THEN
-        -- Seed unread at 0, not 1: the increment UPDATE below always re-matches
-        -- this fresh row (its last_read_update_at is < NEW.created_at) and brings
-        -- it to 1 in the same transaction, so seeding 1 double-counts to 2.
-        INSERT INTO public.channel_members (channel_id, member_id, unread_message_count, last_read_update_at)
-        SELECT
-            NEW.channel_id,
-            wm.member_id,
-            0,
-            COALESCE((SELECT created_at FROM public.messages
-                     WHERE channel_id = NEW.channel_id
-                     ORDER BY created_at DESC
-                     LIMIT 1 OFFSET 1),
-                     timezone('utc', now()) - interval '1 second')
-        FROM public.workspace_members wm
-        WHERE wm.workspace_id = workspace_id_var
-          AND wm.left_at IS NULL
-          AND wm.member_id != NEW.user_id
-          AND internal.can_open_document(workspace_id_var, wm.member_id)
-          AND NOT EXISTS (
-              SELECT 1
-              FROM public.channel_members cm
-              WHERE cm.channel_id = NEW.channel_id
-                AND cm.member_id = wm.member_id
-          )
-        ON CONFLICT (channel_id, member_id) DO NOTHING;
-    END IF;
-
-    -- Then, increment unread message count for all existing channel members
-    -- who are also active workspace members (excluding the sender)
-    UPDATE public.channel_members cm
-    SET unread_message_count = unread_message_count + 1
-    FROM public.workspace_members wm
-    WHERE cm.channel_id = NEW.channel_id
-      AND cm.member_id != NEW.user_id
-      AND wm.workspace_id = workspace_id_var
-      AND wm.member_id = cm.member_id
-      AND wm.left_at IS NULL
-      AND cm.last_read_update_at < NEW.created_at
-      AND internal.can_open_document(workspace_id_var, cm.member_id);
-
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-COMMENT ON FUNCTION increment_unread_count_on_new_message() IS 'Increments unread message count for workspace members on a new message. Auto-enrols non-members on PUBLIC channels only — a channel_members row grants read access, so enrolling on any other type would expose the channel.';
-
--- Trigger: increment_unread_count
-CREATE TRIGGER increment_unread_count
-AFTER INSERT ON public.messages
-FOR EACH ROW
-EXECUTE FUNCTION increment_unread_count_on_new_message();
-
-COMMENT ON TRIGGER increment_unread_count ON public.messages IS 'Increments the unread message count for workspace members when a new message is posted; auto-enrols only on PUBLIC channels.';
-
-/**
- * DEPRECATED: update_unread_count_on_message_delete
- *
- * This function and its triggers have been removed.
- * Unread count decrements are now handled in handle_message_soft_delete()
- * in 10-3-func-message.sql, which decrements counts BEFORE deleting
- * notifications to ensure we know exactly which users to update.
- *
- * See: handle_message_soft_delete() in 10-3-func-message.sql
- */
-
--- Drop the old triggers (if they exist)
+-- Drop deprecated functions/triggers if present on older databases.
 DROP TRIGGER IF EXISTS update_unread_count_on_soft_delete ON public.messages;
 DROP TRIGGER IF EXISTS update_unread_count_on_hard_delete ON public.messages;
-
--- Drop the old function (if it exists)
 DROP FUNCTION IF EXISTS update_unread_count_on_message_delete();
-
--- ============================================================
--- Hardening: pin search_path = public on functions defined above
--- (idempotent — safe to re-run)
--- ============================================================
-ALTER FUNCTION public.create_mention_notifications() SET search_path = public;
-ALTER FUNCTION public.create_reply_notification() SET search_path = public;
-ALTER FUNCTION public.create_everyone_notifications() SET search_path = public;
-ALTER FUNCTION public.create_regular_message_notifications() SET search_path = public;
-ALTER FUNCTION public.create_reaction_notifications() SET search_path = public;
-ALTER FUNCTION public.increment_unread_count_on_new_message() SET search_path = public;
-
--- Trigger functions run as postgres (DEFINER) so internal side effects
--- (counters, previews, notifications) bypass RLS on side-effect tables.
--- search_path is already pinned above; flipping security mode is safe.
-ALTER FUNCTION public.create_mention_notifications() SECURITY DEFINER;
-ALTER FUNCTION public.create_reply_notification() SECURITY DEFINER;
-ALTER FUNCTION public.create_everyone_notifications() SECURITY DEFINER;
-ALTER FUNCTION public.create_regular_message_notifications() SECURITY DEFINER;
-ALTER FUNCTION public.create_reaction_notifications() SECURITY DEFINER;
-ALTER FUNCTION public.increment_unread_count_on_new_message() SECURITY DEFINER;
 
 
 -- Service-role fan-out for document content changes. It writes one
 -- content_change carrier per follower into public.notifications. The digest
 -- computes the real diff at send time, so extra carriers add no information.
+drop function if exists public.notify_document_content_change(varchar, uuid[], uuid, uuid, text);
+
 create or replace function public.notify_document_content_change(
     p_document_id varchar(36),
     p_editor_ids uuid[] default '{}',
     p_only_user uuid default null,
     p_actor_id uuid default null,
-    p_action_url text default null
+    p_action_url text default null,
+    p_occupant_ids uuid[] default '{}'
 )
 returns integer
 language plpgsql
@@ -656,6 +516,8 @@ declare
     -- A null inside the array makes `= any(...)` yield null, which rejects every
     -- candidate and fans out to nobody. Every REST write path sends [null].
     v_editor_ids uuid[] := array_remove(coalesce(p_editor_ids, '{}'::uuid[]), null::uuid);
+    v_occupant_ids uuid[] := array_remove(coalesce(p_occupant_ids, '{}'::uuid[]), null::uuid);
+    v_suppressed_ids uuid[] := v_editor_ids || v_occupant_ids;
     v_sender_user_id uuid;
     v_count integer := 0;
 begin
@@ -678,31 +540,66 @@ begin
         return 0;
     end if;
 
+    -- Promote confirmed editors from passive 'none' to 'following' (#863).
+    -- Never promote p_occupant_ids (passive open-tab readers), never override
+    -- sticky 'muted', and never touch updated_at (roster "Last seen").
+    if cardinality(v_editor_ids) > 0 then
+        update public.workspace_members
+           set follow_state = 'following',
+               content_email_muted_at = null
+         where workspace_id = p_document_id
+           and member_id = any (v_editor_ids)
+           and left_at is null
+           and follow_state = 'none';
+    end if;
+
     -- Insert a null sender, do not skip the row and do not abort the call.
     -- A REST write has no acting person, and the FK would fail the insert.
     v_sender_user_id := (select u.id from public.users u where u.id = p_actor_id);
 
     with recipients as (
-        select wm.member_id as receiver_user_id
+        select
+            wm.member_id as receiver_user_id,
+            wm.last_connection_closed_at as baseline_at
           from public.workspace_members wm
          where p_only_user is null
            and wm.workspace_id = p_document_id
            and wm.left_at is null
-           and wm.content_email_muted_at is null
+           and wm.follow_state = 'following'
+           and exists (
+               select 1
+                 from public.users u
+                where u.id = wm.member_id
+                  and u.deleted_at is null
+           )
         union all
         -- Membership is not required on this branch. An owner who opened the
-        -- document but never joined the workspace must still be reached. A
-        -- member who muted it, or who left it, is not: both arms read the mute
-        -- column the same way, and it only means anything while left_at is null.
-        select p_only_user
+        -- document but never joined the workspace (or sits in passive 'none')
+        -- must still be reached. A member who explicitly muted it, or who left
+        -- it, is not.
+        select
+            p_only_user as receiver_user_id,
+            (
+                select wm.last_connection_closed_at
+                  from public.workspace_members wm
+                 where wm.workspace_id = p_document_id
+                   and wm.member_id = p_only_user
+                   and wm.left_at is null
+                 limit 1
+            ) as baseline_at
          where p_only_user is not null
-           and exists (select 1 from public.users where id = p_only_user)
+           and exists (
+               select 1
+                 from public.users u
+                where u.id = p_only_user
+                  and u.deleted_at is null
+           )
            and not exists (
                select 1
                  from public.workspace_members wm
                 where wm.workspace_id = p_document_id
                   and wm.member_id = p_only_user
-                  and (wm.content_email_muted_at is not null or wm.left_at is not null)
+                  and (wm.follow_state = 'muted' or wm.content_email_muted_at is not null or wm.left_at is not null)
            )
     )
     insert into public.notifications (
@@ -713,6 +610,7 @@ begin
         channel_id,
         message_preview,
         action_url,
+        baseline_at,
         created_at
     )
     -- The window keys on an unread carrier, so reading one re-arms it and the
@@ -725,10 +623,11 @@ begin
         p_document_id,
         'Document content updated',
         p_action_url,
+        r.baseline_at,
         timezone('utc', now())
       from recipients r
-     -- One home for the self-suppression rule, rather than one copy per arm.
-     where not (r.receiver_user_id = any (v_editor_ids))
+     -- One home for self-suppression: skips both editors and live passive occupants.
+     where not (r.receiver_user_id = any (v_suppressed_ids))
        and not exists (
          select 1
            from public.notifications n
@@ -744,16 +643,16 @@ begin
 end;
 $$;
 
-comment on function public.notify_document_content_change(varchar, uuid[], uuid, uuid, text) is
-'Service-role only fan-out of document content changes. Inserts one content_change notification per eligible follower and returns the row count. Editors, members who muted the document, and anyone already holding an unread carrier from the last 24 hours are skipped. Writes nothing but notifications: it returns 0 when the document has no workspaces row or no channels row.';
+comment on function public.notify_document_content_change(varchar, uuid[], uuid, uuid, text, uuid[]) is
+'Service-role only fan-out of document content changes. Promotes confirmed p_editor_ids from follow_state ''none'' to ''following'' (never p_occupant_ids, never sticky ''muted''), inserts one content_change notification per eligible follower (preserving Last left as baseline_at) and returns the row count. Suppresses self-alerts for both p_editor_ids and p_occupant_ids, and skips anyone already holding an unread carrier from the last 24 hours. Returns 0 when the document has no workspaces row or no channels row.';
 
 -- Server-side only: the hocuspocus worker fans out with the service_role key.
 -- The webapp must never call it, so the browser roles stay revoked here too.
 -- §5 of 29-lint-hardening revokes from public, anon and authenticated only,
 -- so the service_role grant below survives that sweep.
-revoke execute on function public.notify_document_content_change(varchar, uuid[], uuid, uuid, text)
+revoke execute on function public.notify_document_content_change(varchar, uuid[], uuid, uuid, text, uuid[])
     from public, anon, authenticated;
-grant execute on function public.notify_document_content_change(varchar, uuid[], uuid, uuid, text)
+grant execute on function public.notify_document_content_change(varchar, uuid[], uuid, uuid, text, uuid[])
     to service_role;
 
 

@@ -16,7 +16,8 @@ create table public.notifications (
     message_preview     text, -- Preview of the content related to the notification (if applicable).
     created_at          timestamp with time zone default timezone('utc', now()) not null, -- Timestamp when the notification was created.
     readed_at           timestamp with time zone, -- Timestamp when the notification was marked as read by the user.
-    action_url          text -- URL or deep link to direct the user to a specific page or action in the application.
+    action_url          text, -- URL or deep link to direct the user to a specific page or action in the application.
+    baseline_at         timestamp with time zone -- Immutable comparison baseline (member's last_connection_closed_at at fan-out time) for content_change notifications.
 );
 
 comment on table public.notifications is 'Table to store and manage notifications for various user interactions and activities within the application.';
@@ -32,6 +33,7 @@ comment on column public.notifications.message_preview is 'Short preview of the 
 comment on column public.notifications.created_at is 'Timestamp when this notification was created';
 comment on column public.notifications.readed_at is 'Timestamp when the user viewed/read this notification, null if unread';
 comment on column public.notifications.action_url is 'Link to navigate to the relevant content when the notification is clicked';
+comment on column public.notifications.baseline_at is 'Immutable comparison baseline frozen from workspace_members.last_connection_closed_at when a content_change notification is inserted; null for other notification types or when the recipient had no prior Last left timestamp';
 
 -- update_notification_preferences — partial JSONB merge into
 -- public.users.notification_preferences. Collapses per-toggle PATCHes into
@@ -46,6 +48,7 @@ set search_path = public
 as $$
 declare
     v_user_id uuid := auth.uid();
+    v_clean_patch jsonb := p_patch;
     v_next jsonb;
     v_key text;
     v_value jsonb;
@@ -54,11 +57,33 @@ begin
     if v_user_id is null then
         raise exception 'unauthenticated' using errcode = '42501';
     end if;
-    if jsonb_typeof(p_patch) <> 'object' then
+    if p_patch is null or jsonb_typeof(p_patch) <> 'object' then
         raise exception 'patch_must_be_object' using errcode = '22023';
     end if;
+    if octet_length(p_patch::text) > 4096 then
+        raise exception 'patch_too_large' using errcode = '22023';
+    end if;
     for v_key, v_value in select key, value from jsonb_each(p_patch) loop
-        -- Null clears a key; the readers coalesce it.
+        -- Legacy rolling-deploy shim: older webapp sends {"email_bounce_info": null}
+        -- on Re-enable before #857's reenable_email_notifications() ships. Strip it
+        -- silently instead of mutating email_bounce_info; reject any non-null value.
+        if v_key = 'email_bounce_info' then
+            if jsonb_typeof(v_value) = 'null' then
+                v_clean_patch := v_clean_patch - 'email_bounce_info';
+                continue;
+            end if;
+            raise exception 'invalid_preference_value' using errcode = '22023', detail = v_key;
+        end if;
+        if v_key not in (
+            'push_enabled', 'push_mentions', 'push_replies', 'push_reactions', 'push_content_changes',
+            'quiet_hours_enabled',
+            'email_enabled', 'email_mentions', 'email_replies', 'email_reactions', 'email_content_changes',
+            'email_frequency',
+            'quiet_hours_start', 'quiet_hours_end', 'timezone'
+        ) then
+            raise exception 'invalid_preference_value' using errcode = '22023', detail = v_key;
+        end if;
+        -- Null clears an allowed key; the readers coalesce it.
         continue when jsonb_typeof(v_value) = 'null';
         v_ok := case
             when v_key in (
@@ -66,9 +91,11 @@ begin
                 'quiet_hours_enabled',
                 'email_enabled', 'email_mentions', 'email_replies', 'email_reactions', 'email_content_changes'
             ) then jsonb_typeof(v_value) = 'boolean'
-            when v_key = 'email_frequency' then v_value #>> '{}' in ('immediate', 'daily', 'weekly', 'never')
+            when v_key = 'email_frequency' then
+                jsonb_typeof(v_value) = 'string'
+                and v_value #>> '{}' in ('immediate', 'daily', 'weekly', 'never')
             when v_key in ('quiet_hours_start', 'quiet_hours_end', 'timezone') then jsonb_typeof(v_value) = 'string'
-            else true
+            else false
         end;
         -- Run the same cast the readers run, so we accept exactly what will not crash them.
         if v_ok and v_key in ('quiet_hours_start', 'quiet_hours_end', 'timezone') then
@@ -87,7 +114,7 @@ begin
         end if;
     end loop;
     update public.users
-       set notification_preferences = notification_preferences || p_patch
+       set notification_preferences = notification_preferences || v_clean_patch
      where id = v_user_id
        and deleted_at is null  -- definer skips RLS; an erased account writes nothing (#579)
      returning notification_preferences into v_next;

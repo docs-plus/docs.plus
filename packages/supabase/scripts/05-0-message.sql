@@ -10,7 +10,7 @@ create table public.messages (
     id                     uuid default uuid_generate_v4() not null primary key,
     seq                    bigint not null default nextval('public.messages_seq_seq'), -- Global monotonic ordering cursor for v2 paging and realtime gap detection.
     client_id              text, -- Idempotency token from utils/clientMessageId.ts for optimistic-send dedupe.
-    created_at             timestamp with time zone default timezone('utc', now()) not null, -- Creation timestamp of the message.
+    created_at             timestamp with time zone default now() not null, -- Creation timestamp of the message.
     updated_at             timestamp with time zone default timezone('utc', now()) not null, -- Last update timestamp of the message.
     deleted_at             timestamp with time zone, -- Timestamp for when the message was marked as deleted.
     edited_at              timestamp with time zone, -- Timestamp for when the message was edited.
@@ -32,6 +32,48 @@ alter table public.messages add constraint messages_seq_key unique (seq);
 create unique index if not exists idx_messages_client_id
   on public.messages (client_id)
   where client_id is not null;
+
+-- Cap authenticated message inserts at 20 per minute across all channels (#856).
+-- WHEN checks current_user in caller context so service_role, postgres, and definer
+-- inserts skip the trigger without entering SECURITY DEFINER.
+create or replace function public.check_message_rate_limit()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+    if new.type = 'notification'
+       or coalesce(nullif(current_setting('role', true), 'none'), session_user) <> 'authenticated'
+    then
+        return new;
+    end if;
+
+    if exists (
+        select 1
+          from public.messages
+         where user_id = new.user_id
+           and type is distinct from 'notification'
+           and created_at > now() - interval '1 minute'
+         order by created_at desc
+         offset 19
+         limit 1
+    ) then
+        raise exception 'rate_limit_exceeded' using errcode = '22023';
+    end if;
+
+    return new;
+end;
+$$;
+
+revoke all on function public.check_message_rate_limit() from public, anon, authenticated;
+
+drop trigger if exists check_message_rate_limit on public.messages;
+create trigger check_message_rate_limit
+    before insert on public.messages
+    for each row
+    when (new.type is distinct from 'notification' and current_user = 'authenticated')
+    execute function public.check_message_rate_limit();
 
 comment on table public.messages is 'Contains individual messages sent by users, including their content, type, and associated metadata.';
 

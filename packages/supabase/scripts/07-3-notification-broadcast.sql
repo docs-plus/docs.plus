@@ -31,6 +31,15 @@ DECLARE
   workspace_id_val VARCHAR(36);
   payload JSONB;
 BEGIN
+  -- Coalesced bulk mark-as-read (advance_read_cursor / mark_workspace_notifications_as_read)
+  -- emits one BULK_READ event; skip per-row broadcasts and channel lookups (#858).
+  -- Deleting an already-read notification does not change unread counts either.
+  IF current_setting('app.suppress_notification_broadcast', true) = 'on'
+     OR (TG_OP = 'DELETE' AND OLD.readed_at IS NOT NULL)
+  THEN
+    RETURN NULL;
+  END IF;
+
   -- Determine the user ID based on the operation
   IF TG_OP = 'DELETE' THEN
     user_id := OLD.receiver_user_id;
@@ -75,6 +84,8 @@ BEGIN
   RETURN NULL;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.broadcast_notification_changes() FROM PUBLIC, anon, authenticated;
 
 COMMENT ON FUNCTION public.broadcast_notification_changes() IS
 'Broadcasts notification changes to private user-specific topics with workspace context.

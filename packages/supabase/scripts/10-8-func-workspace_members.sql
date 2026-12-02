@@ -240,13 +240,12 @@ comment on function public.get_document_members(text) is
 revoke execute on function public.get_document_members(text) from public, anon;
 grant execute on function public.get_document_members(text) to authenticated, service_role;
 
--- The content-change subscription is workspace membership itself. There is no
--- new table: content_email_muted_at holds the whole state, null means following.
+-- Content-change follow lives on workspace_members.follow_state ('none' | 'following' | 'muted').
+-- content_email_muted_at stays synced during rollout ('muted' sets a timestamp, others clear null).
 
--- Mutes or unmutes content-change mail for the caller on one document.
+-- Explicitly follows or mutes content-change notifications for the caller on one document.
 -- UPDATE-only: an upsert fires notify_on_workspace_join, which posts a
--- "joined" chat message. updated_at is join_workspace's last-visit stamp and
--- the roster renders it, so this never names that column.
+-- "joined" chat message. Never writes left_at (R4) or updated_at (roster "Last seen").
 create or replace function public.set_document_follow(
     p_document_id varchar(36),
     p_follow boolean
@@ -269,7 +268,8 @@ begin
     end if;
 
     update public.workspace_members
-       set content_email_muted_at = case when p_follow then null else timezone('utc', now()) end
+       set follow_state = case when p_follow then 'following' else 'muted' end,
+           content_email_muted_at = case when p_follow then null else timezone('utc', now()) end
      where workspace_id = p_document_id
        and member_id = v_user_id
        and left_at is null;
@@ -279,10 +279,10 @@ end;
 $$;
 
 comment on function public.set_document_follow(varchar, boolean) is
-'Sets the caller''s content-change follow state for one document. p_document_id is the documentId verbatim, the value held in workspace_members.workspace_id and workspaces.id, never workspaces.slug. UPDATE-only, and never writes updated_at. Returns true when a membership row matched, false when the caller has no active membership.';
+'Sets the caller''s content-change follow state for one document (''following'' when true, sticky ''muted'' when false) and keeps content_email_muted_at synced. p_document_id is the documentId verbatim, the value held in workspace_members.workspace_id and workspaces.id, never workspaces.slug. UPDATE-only; never writes left_at or updated_at. Returns true when an active membership row matched, false otherwise.';
 
--- Reads the same state back. Null means the caller has no active membership
--- row, which is a different answer from "muted".
+-- Reads the same state back. Passive 'none' and sticky 'muted' both read false;
+-- null means the caller has no active membership row.
 create or replace function public.get_document_follow_state(p_document_id varchar(36))
 returns boolean
 language sql
@@ -290,7 +290,7 @@ stable
 security definer
 set search_path = public
 as $$
-    select wm.content_email_muted_at is null
+    select wm.follow_state = 'following'
     from public.workspace_members wm
     where wm.workspace_id = p_document_id
       and wm.member_id = auth.uid()
@@ -298,7 +298,7 @@ as $$
 $$;
 
 comment on function public.get_document_follow_state(varchar) is
-'Returns the caller''s content-change follow state for one document: true when following, false when muted, null when the caller has no active membership. p_document_id is the documentId verbatim, the value held in workspace_members.workspace_id, never workspaces.slug.';
+'Returns the caller''s content-change follow state for one document: true when follow_state = ''following'', false when ''none'' (passive) or ''muted'', null when the caller has no active membership. p_document_id is the documentId verbatim, the value held in workspace_members.workspace_id, never workspaces.slug.';
 
 -- Stated here like every other browser-facing function in this file. §5 of
 -- 29-lint-hardening sweeps it away on a local seed and §6 restores it, but the

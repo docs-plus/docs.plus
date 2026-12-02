@@ -176,6 +176,7 @@ export type Database = {
           id: string
           is_avatar_set: boolean | null
           last_activity_at: string
+          last_everyone_at: string | null
           last_message_preview: string | null
           member_count: number
           member_limit: number | null
@@ -198,6 +199,7 @@ export type Database = {
           id?: string
           is_avatar_set?: boolean | null
           last_activity_at?: string
+          last_everyone_at?: string | null
           last_message_preview?: string | null
           member_count?: number
           member_limit?: number | null
@@ -219,6 +221,7 @@ export type Database = {
           id?: string
           is_avatar_set?: boolean | null
           last_activity_at?: string
+          last_everyone_at?: string | null
           last_message_preview?: string | null
           member_count?: number
           member_limit?: number | null
@@ -250,6 +253,7 @@ export type Database = {
       document_access: {
         Row: {
           document_id: string
+          is_deleted: boolean
           is_private: boolean
           owner_id: string | null
           updated_at: string
@@ -257,12 +261,14 @@ export type Database = {
         ComputedFields: never
         Insert: {
           document_id: string
+          is_deleted?: boolean
           is_private: boolean
           owner_id?: string | null
           updated_at?: string
         }
         Update: {
           document_id?: string
+          is_deleted?: boolean
           is_private?: boolean
           owner_id?: string | null
           updated_at?: string
@@ -723,6 +729,7 @@ export type Database = {
           sent_at: string | null
           status: string
           user_id: string
+          workspace_id: string | null
         }
         ComputedFields: never
         Insert: {
@@ -736,6 +743,7 @@ export type Database = {
           sent_at?: string | null
           status?: string
           user_id: string
+          workspace_id?: string | null
         }
         Update: {
           attempts?: number
@@ -748,6 +756,7 @@ export type Database = {
           sent_at?: string | null
           status?: string
           user_id?: string
+          workspace_id?: string | null
         }
         Relationships: [
           {
@@ -904,6 +913,7 @@ export type Database = {
       notifications: {
         Row: {
           action_url: string | null
+          baseline_at: string | null
           channel_id: string | null
           created_at: string
           id: string
@@ -917,6 +927,7 @@ export type Database = {
         ComputedFields: never
         Insert: {
           action_url?: string | null
+          baseline_at?: string | null
           channel_id?: string | null
           created_at?: string
           id?: string
@@ -929,6 +940,7 @@ export type Database = {
         }
         Update: {
           action_url?: string | null
+          baseline_at?: string | null
           channel_id?: string | null
           created_at?: string
           id?: string
@@ -1082,6 +1094,7 @@ export type Database = {
           deleted_at: string | null
           display_name: string | null
           email: string
+          email_reenabled_at: string | null
           full_name: string | null
           id: string
           notification_preferences: NonNullable<Json>
@@ -1100,6 +1113,7 @@ export type Database = {
           deleted_at?: string | null
           display_name?: never
           email: string
+          email_reenabled_at?: string | null
           full_name?: string | null
           id: string
           notification_preferences?: NonNullable<Json>
@@ -1116,6 +1130,7 @@ export type Database = {
           deleted_at?: string | null
           display_name?: never
           email?: string
+          email_reenabled_at?: string | null
           full_name?: string | null
           id?: string
           notification_preferences?: NonNullable<Json>
@@ -1131,6 +1146,7 @@ export type Database = {
         Row: {
           content_email_muted_at: string | null
           created_at: string
+          follow_state: string
           id: string
           last_connection_closed_at: string | null
           left_at: string | null
@@ -1142,6 +1158,7 @@ export type Database = {
         Insert: {
           content_email_muted_at?: string | null
           created_at?: string
+          follow_state?: string
           id?: string
           last_connection_closed_at?: string | null
           left_at?: string | null
@@ -1152,6 +1169,7 @@ export type Database = {
         Update: {
           content_email_muted_at?: string | null
           created_at?: string
+          follow_state?: string
           id?: string
           last_connection_closed_at?: string | null
           left_at?: string | null
@@ -1279,7 +1297,10 @@ export type Database = {
         Returns: undefined
       }
       aggregate_document_view_stats: { Args: Record<PropertyKey, never>; Returns: Json }
-      apply_unsubscribe: { Args: { p_action: string; p_user_id: string }; Returns: Json }
+      apply_unsubscribe: {
+        Args: { p_action: string; p_document_id?: string; p_prev?: Json; p_user_id: string }
+        Returns: Json
+      }
       archive_bookmark: { Args: { p_archive?: boolean; p_bookmark_id: number }; Returns: boolean }
       cleanup_email_queue: { Args: Record<PropertyKey, never>; Returns: undefined }
       cleanup_old_document_views: { Args: Record<PropertyKey, never>; Returns: Json }
@@ -1290,6 +1311,7 @@ export type Database = {
           enqueued_at: string
           msg_id: number
           payload: Json
+          read_ct: number
         }[]
       }
       consume_push_queue: {
@@ -1298,6 +1320,7 @@ export type Database = {
           enqueued_at: string
           msg_id: number
           payload: Json
+          read_ct: number
         }[]
       }
       create_document_views_partitions: { Args: Record<PropertyKey, never>; Returns: undefined }
@@ -1553,7 +1576,22 @@ export type Database = {
           views: number
         }[]
       }
+      get_unread_counts_by_workspace: {
+        Args: { p_workspace_ids: string[] }
+        Returns: {
+          direct_unread_count: number
+          passive_unread_count: number
+          workspace_id: string
+        }[]
+      }
       get_unread_notif_count: { Args: { _workspace_id?: string }; Returns: number }
+      get_unread_notif_counts: {
+        Args: { p_workspace_id?: string }
+        Returns: {
+          direct_unread_count: number
+          passive_unread_count: number
+        }[]
+      }
       get_unread_notifications_paginated: {
         Args: { _page?: number; _page_size?: number; _type?: string; _workspace_id?: string }
         Returns: Json[]
@@ -1607,8 +1645,8 @@ export type Database = {
           p_is_read?: boolean
           p_limit?: number
           p_offset?: number
-          p_user_id: string
-          p_workspace_id: string
+          p_user_id?: string
+          p_workspace_id?: string
         }
         Returns: Json[]
       }
@@ -1703,6 +1741,7 @@ export type Database = {
         Args: { p_closed_at: string; p_document_id: string; p_user_id: string }
         Returns: boolean
       }
+      mark_workspace_notifications_as_read: { Args: { p_workspace_id?: string }; Returns: number }
       message_content_preview: {
         Args: {
           p_content: string
@@ -1719,6 +1758,7 @@ export type Database = {
           p_actor_id?: string
           p_document_id: string
           p_editor_ids?: string[]
+          p_occupant_ids?: string[]
           p_only_user?: string
         }
         Returns: number
@@ -1742,6 +1782,15 @@ export type Database = {
         Args: { p_bounce_type: string; p_email: string; p_provider?: string; p_reason?: string }
         Returns: string
       }
+      record_push_subscription_failure: {
+        Args: { p_error: string; p_subscription_id: string }
+        Returns: {
+          deactivated: boolean
+          failed_count: number
+          is_active: boolean
+        }[]
+      }
+      reenable_email_notifications: { Args: Record<PropertyKey, never>; Returns: Json }
       refuse_connected_app_request: { Args: Record<PropertyKey, never>; Returns: undefined }
       register_push_subscription: {
         Args: {

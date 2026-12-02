@@ -38,11 +38,14 @@ comment on function truncate_content(text, int) is
 /**
  * Preview label for a message row — prefers text, then attachment metadata.
  */
-create or replace function message_content_preview(
+create or replace function public.message_content_preview(
     p_content text,
     p_medias jsonb,
     p_type public.message_type default 'text'
-) returns text as $$
+) returns text
+language plpgsql
+set search_path = public
+as $$
 declare
     media_count int;
     first_name text;
@@ -72,15 +75,16 @@ begin
         return truncate_content(first_name);
     end if;
 
-    return truncate_content(case first_type
-        when 'image' then 'Photo'
-        when 'video' then 'Video'
-        when 'audio' then 'Audio'
-        when 'file' then 'File'
+    return truncate_content(case
+        when first_type = 'image' then 'Photo'
+        when first_type = 'video' then 'Video'
+        when first_type = 'audio' and coalesce(first_name, '') like 'voice-%' then 'Voice message'
+        when first_type = 'audio' then 'Audio'
+        when first_type = 'file' then 'File'
         else 'Attachment'
     end);
 end;
-$$ language plpgsql;
+$$;
 
 comment on function message_content_preview(text, jsonb, public.message_type) is
 'Generates sidebar/reply/notification preview text from message content or attachment metadata.';
@@ -102,8 +106,9 @@ ALTER FUNCTION public.message_content_preview(text, jsonb, public.message_type) 
 
 CREATE SCHEMA IF NOT EXISTS internal;
 
--- A Private document opens only for its owner (#396). No row means public.
--- An ownerless Private row opens for nobody, and a null user never owns one.
+-- A Private document opens only for its owner (#396); a trashed (is_deleted) document opens
+-- for nobody (#856). No row means public and live. An ownerless Private row opens for nobody,
+-- and a null user never owns one.
 CREATE OR REPLACE FUNCTION internal.can_open_document(p_document_id varchar, p_user_id uuid)
 RETURNS boolean
 LANGUAGE sql STABLE
@@ -113,13 +118,18 @@ AS $$
   SELECT NOT EXISTS (
     SELECT 1 FROM public.document_access da
     WHERE da.document_id = p_document_id
-      AND da.is_private
-      AND coalesce(da.owner_id = p_user_id, false) = false
+      AND (
+        da.is_deleted
+        OR (
+          da.is_private
+          AND coalesce(da.owner_id = p_user_id, false) = false
+        )
+      )
   );
 $$;
 
 COMMENT ON FUNCTION internal.can_open_document(varchar, uuid) IS
-'False when the document is Private and the user is not its owner. Reads public.document_access.';
+'False when the document is soft-deleted or is Private and the user is not its owner. Reads public.document_access.';
 
 CREATE OR REPLACE FUNCTION internal.is_workspace_member(p_workspace_id varchar)
 RETURNS boolean
@@ -136,13 +146,18 @@ AS $$
   AND NOT EXISTS (
     SELECT 1 FROM public.document_access da
     WHERE da.document_id = p_workspace_id
-      AND da.is_private
-      AND coalesce(da.owner_id = auth.uid(), false) = false
+      AND (
+        da.is_deleted
+        OR (
+          da.is_private
+          AND coalesce(da.owner_id = auth.uid(), false) = false
+        )
+      )
   );
 $$;
 
 COMMENT ON FUNCTION internal.is_workspace_member(varchar) IS
-'Active workspace membership predicate for RLS policies. False on a Private document the caller does not own.';
+'Active workspace membership predicate for RLS policies. False on a trashed document or a Private document the caller does not own.';
 
 CREATE OR REPLACE FUNCTION internal.is_channel_member(p_channel_id varchar)
 RETURNS boolean
@@ -159,14 +174,19 @@ AS $$
       AND NOT EXISTS (
         SELECT 1 FROM public.document_access da
         WHERE da.document_id = c.workspace_id
-          AND da.is_private
-          AND coalesce(da.owner_id = auth.uid(), false) = false
+          AND (
+            da.is_deleted
+            OR (
+              da.is_private
+              AND coalesce(da.owner_id = auth.uid(), false) = false
+            )
+          )
       )
   );
 $$;
 
 COMMENT ON FUNCTION internal.is_channel_member(varchar) IS
-'Active channel membership predicate for RLS policies. False on a Private document the caller does not own.';
+'Active channel membership predicate for RLS policies. False on a trashed document or a Private document the caller does not own.';
 
 CREATE OR REPLACE FUNCTION internal.can_read_channel(p_channel_id varchar)
 RETURNS boolean
@@ -180,8 +200,13 @@ AS $$
       AND NOT EXISTS (
         SELECT 1 FROM public.document_access da
         WHERE da.document_id = c.workspace_id
-          AND da.is_private
-          AND coalesce(da.owner_id = auth.uid(), false) = false
+          AND (
+            da.is_deleted
+            OR (
+              da.is_private
+              AND coalesce(da.owner_id = auth.uid(), false) = false
+            )
+          )
       )
       AND (
         c.type = 'PUBLIC'
@@ -196,4 +221,4 @@ AS $$
 $$;
 
 COMMENT ON FUNCTION internal.can_read_channel(varchar) IS
-'PUBLIC bypass + active channel membership; read-eligibility predicate. False on a Private document the caller does not own.';
+'PUBLIC bypass + active channel membership; read-eligibility predicate. False on a trashed document or a Private document the caller does not own.';

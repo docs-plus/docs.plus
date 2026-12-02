@@ -77,9 +77,8 @@ insert into public.users (id, username, email, full_name) values
   ('44444444-4444-4444-4444-444444444444', 'dave',  'dave.seed@test.local',  'Dave Okafor')
 on conflict (id) do nothing;
 
--- 3. channel membership — use NOT EXISTS instead of ON CONFLICT because a
--- BEFORE-INSERT trigger (prevent_duplicate_channel_member) raises before
--- conflict resolution can run.
+-- 3. channel membership — idx_channel_members_channel_id_member_id enforces
+-- uniqueness natively (check_duplicate_member retired in #858).
 insert into public.channel_members (channel_id, member_id, channel_member_role)
 select v.channel_id, v.member_id::uuid, 'MEMBER'::channel_member_role
 from (values

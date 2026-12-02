@@ -356,43 +356,9 @@ execute function decrement_channel_member_count();
 comment on trigger decrement_member_count on public.channel_members is
 'Automatically decrements the member count when a member is removed from a channel.';
 
-/**
- * Function: prevent_duplicate_channel_member
- * Description: Prevents adding the same user to a channel multiple times
- * Trigger: Executes before INSERT on public.channel_members
- * Action: Checks if the user is already a member of the channel and raises exception if true
- * Returns: The NEW record (trigger standard) if the user is not already a member
- */
-create or replace function prevent_duplicate_channel_member()
-returns trigger as $$
-begin
-    -- Check if a record already exists with the same channel_id and member_id
-    if exists (
-        select 1
-        from public.channel_members
-        where channel_id = new.channel_id
-        and member_id = new.member_id
-    ) then
-        -- If exists, raise an exception
-        raise exception 'This user is already a member of the channel.';
-    end if;
-
-    -- If not, allow the insertion
-    return new;
-end;
-$$ language plpgsql;
-
-comment on function prevent_duplicate_channel_member() is
-'Prevents adding the same user to a channel multiple times.';
-
--- Trigger: check_duplicate_member
-create trigger check_duplicate_member
-before insert on public.channel_members
-for each row
-execute function prevent_duplicate_channel_member();
-
-comment on trigger check_duplicate_member on public.channel_members is
-'Ensures a user cannot be added to the same channel multiple times.';
+-- check_duplicate_member / prevent_duplicate_channel_member retired (#858);
+-- idx_channel_members_channel_id_member_id enforces uniqueness natively so
+-- ON CONFLICT (channel_id, member_id) DO NOTHING works without raising.
 
 -- ============================================================
 -- Hardening: pin search_path = public on functions defined above
@@ -401,7 +367,6 @@ comment on trigger check_duplicate_member on public.channel_members is
 ALTER FUNCTION public.add_channel_creator_as_admin() SET search_path = public;
 ALTER FUNCTION public.increment_channel_member_count() SET search_path = public;
 ALTER FUNCTION public.decrement_channel_member_count() SET search_path = public;
-ALTER FUNCTION public.prevent_duplicate_channel_member() SET search_path = public;
 
 -- Trigger functions run as postgres (DEFINER) so internal side effects
 -- (counters, previews, notifications) bypass RLS on side-effect tables.
@@ -409,4 +374,3 @@ ALTER FUNCTION public.prevent_duplicate_channel_member() SET search_path = publi
 ALTER FUNCTION public.add_channel_creator_as_admin() SECURITY DEFINER;
 ALTER FUNCTION public.increment_channel_member_count() SECURITY DEFINER;
 ALTER FUNCTION public.decrement_channel_member_count() SECURITY DEFINER;
-ALTER FUNCTION public.prevent_duplicate_channel_member() SECURITY DEFINER;

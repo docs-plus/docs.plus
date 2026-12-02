@@ -12,7 +12,7 @@ GRANT USAGE ON SCHEMA internal TO authenticated, service_role;
  * Description: Creates a new user record in public.users when a new auth user is registered.
  * Trigger: Executes after INSERT on auth.users, and after the UPDATE that turns an
  *          anonymous user into a permanent one (see on_auth_user_converted below)
- * Action: Generates a username based on name or email, sanitizes it, ensures uniqueness,
+ * Action: Generates a username based on name or email, sanitizes and deduplicates it,
  *         and creates the public user profile with data from auth metadata.
  * Returns: The NEW record (trigger standard)
  */
@@ -22,7 +22,7 @@ CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = ''
+SET search_path = public
 AS $$
 DECLARE
   raw_username TEXT;
@@ -68,7 +68,7 @@ BEGIN
   -- Sanitize username: replace invalid chars with underscores
   sanitized_username := pg_catalog.regexp_replace(raw_username, '[^a-z0-9_-]', '_', 'g');
 
-  -- Ensure username starts with a letter
+  -- Prefix usernames that do not start with a letter
   IF sanitized_username !~ '^[a-z]' THEN
     sanitized_username := 'user_' || sanitized_username;
   END IF;
@@ -76,27 +76,36 @@ BEGIN
   -- Apply length constraints (max 30 chars)
   sanitized_username := pg_catalog.left(sanitized_username, 30);
 
-  -- Ensure minimum length requirement (3 chars)
+  -- Pad usernames shorter than 3 chars
   IF pg_catalog.char_length(sanitized_username) < 3 THEN
     sanitized_username := sanitized_username || '_usr';
   END IF;
 
-  -- Ensure username uniqueness
+  -- Deduplicate username against existing rows
   final_username := sanitized_username;
   WHILE EXISTS (SELECT 1 FROM public.users WHERE public.users.username = final_username) LOOP
     name_suffix := name_suffix + 1;
     final_username := pg_catalog.left(sanitized_username || '_' || name_suffix::TEXT, 30);
   END LOOP;
 
-  -- Ensure email is not NULL (required by public.users constraint)
+  -- Require non-NULL email (enforced by public.users constraint)
   IF new.email IS NULL THEN
     RAISE EXCEPTION 'Email is required for user creation';
   END IF;
 
   -- The conversion trigger re-enters this function for an id that may already
   -- have a profile; a raise here would abort GoTrue's transaction and break sign-up.
-  INSERT INTO public.users (id, full_name, avatar_url, email, username)
-  VALUES (new.id, user_full_name, user_avatar_url, new.email, final_username)
+  -- Brand-new accounts receive R1 + R9 defaults (#863); legacy '{}' accounts remain
+  -- opted out because internal.is_email_enabled() keeps its false fallback.
+  INSERT INTO public.users (id, full_name, avatar_url, email, username, notification_preferences)
+  VALUES (
+    new.id,
+    user_full_name,
+    user_avatar_url,
+    new.email,
+    final_username,
+    '{"email_enabled":true,"email_frequency":"immediate","email_mentions":true,"email_replies":true,"email_content_changes":true,"push_reactions":false}'::jsonb
+  )
   ON CONFLICT (id) DO NOTHING;
 
   RETURN new;
@@ -186,7 +195,6 @@ GRANT EXECUTE ON FUNCTION internal.is_user_online(uuid) TO service_role;
 -- Hardening: pin search_path = public on functions defined above
 -- (idempotent — safe to re-run)
 -- ============================================================
-ALTER FUNCTION public.handle_new_user() SET search_path = public;
 ALTER FUNCTION public.update_user_online_at() SET search_path = public;
 ALTER FUNCTION internal.is_user_online(p_user_id uuid) SET search_path = public;
 
@@ -295,3 +303,98 @@ USING (
 -- A line comment, not comment on policy: postgres does not own realtime.messages.
 -- profile_topic_access: a user subscribes only to profile:<auth.uid()>, the
 -- private topic broadcast_profile_change() sends to.
+
+----------------------------------------------------
+----------------------------------------------------
+
+-- Re-enable email notifications after a hard bounce/complaint (#857).
+-- Strips email_bounce_info, sets email_enabled = true, and stamps email_reenabled_at
+-- so internal.is_email_suppressed ignores bounces older than this re-enable.
+create or replace function public.reenable_email_notifications()
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+    v_user_id uuid := auth.uid();
+    v_next jsonb;
+begin
+    if v_user_id is null then
+        raise exception 'unauthenticated' using errcode = '42501';
+    end if;
+
+    update public.users
+       set notification_preferences = (notification_preferences - 'email_bounce_info')
+                                      || jsonb_build_object('email_enabled', true),
+           email_reenabled_at = now()
+     where id = v_user_id
+       and deleted_at is null
+     returning notification_preferences into v_next;
+
+    return v_next;
+end;
+$$;
+
+comment on function public.reenable_email_notifications() is
+'Re-enables email notifications for the authenticated user, clears email_bounce_info, and stamps email_reenabled_at to lift older bounce suppression.';
+
+revoke all on function public.reenable_email_notifications() from public, anon;
+grant execute on function public.reenable_email_notifications() to authenticated;
+
+-- Sync auth.users email changes into public.users (#857).
+create or replace function public.sync_auth_user_email()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+    update public.users
+       set email = new.email
+     where id = new.id
+       and email is distinct from new.email;
+    return new;
+end;
+$$;
+
+revoke all on function public.sync_auth_user_email() from public, anon, authenticated;
+
+drop trigger if exists on_auth_user_email_updated on auth.users;
+create trigger on_auth_user_email_updated
+    after update of email on auth.users
+    for each row
+    when (
+        old.email is not null
+        and new.email is not null
+        and old.email is distinct from new.email
+    )
+    execute function public.sync_auth_user_email();
+
+-- Changing a live user's email address lifts prior bounce suppression and clears email_bounce_info (#857).
+create or replace function public.handle_user_email_changed()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+    new.email_reenabled_at := now();
+    if new.notification_preferences ? 'email_bounce_info' then
+        new.notification_preferences := new.notification_preferences - 'email_bounce_info';
+    end if;
+    return new;
+end;
+$$;
+
+revoke all on function public.handle_user_email_changed() from public, anon, authenticated;
+
+drop trigger if exists on_user_email_changed on public.users;
+create trigger on_user_email_changed
+    before update of email on public.users
+    for each row
+    when (
+        old.email is distinct from new.email
+        and new.deleted_at is null
+    )
+    execute function public.handle_user_email_changed();

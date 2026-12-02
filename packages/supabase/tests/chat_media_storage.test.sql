@@ -24,7 +24,7 @@ begin
 end
 $$;
 
-select plan(14);
+select plan(16);
 
 -- a1 is the channel member, b1 the non-member. handle_new_user creates public.users rows.
 insert into auth.users (id, email) values
@@ -224,5 +224,31 @@ select is(
     'anon cannot delete an object'
 );
 
+-- #856: document_access.is_deleted blocks chat media reads for both member/owner and anon.
+insert into public.document_access (document_id, is_private, owner_id, is_deleted)
+values ('58310000-0000-4000-8000-0000000000c1', false, '58310000-0000-4000-8000-0000000000a1', true)
+on conflict (document_id) do update set is_deleted = true;
+
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"58310000-0000-4000-8000-0000000000a1","role":"authenticated"}';
+select is(
+    (select count(*)::int from storage.objects
+      where bucket_id = 'media'
+        and name = '58310000-0000-4000-8000-0000000000a1/58310000-0000-4000-8000-0000000000d1/named.png'),
+    0,
+    'trashed document_access.is_deleted blocks member/owner from reading chat media'
+);
+
+set local role anon;
+set local request.jwt.claims to '{"role":"anon"}';
+select is(
+    (select count(*)::int from storage.objects
+      where bucket_id = 'media'
+        and name = '58310000-0000-4000-8000-0000000000a1/58310000-0000-4000-8000-0000000000d1/named.png'),
+    0,
+    'trashed document_access.is_deleted blocks anon from reading chat media'
+);
+
+reset role;
 select * from finish();
 rollback;

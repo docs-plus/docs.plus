@@ -7,10 +7,8 @@
 
 -- Indexes on public.messages Table
 -- idx_messages_channel_id is covered by the composite (channel_id, created_at desc) below.
-create index idx_messages_user_id on public.messages (user_id);
--- idx_messages_type serves m.type = 'notification' filters in get_channel_aggregate_data
--- and pin RPCs (10-functions.sql); keep despite low cardinality.
-create index idx_messages_type on public.messages (type);
+-- Composite (user_id, created_at desc) serves check_message_rate_limit and user-id lookups (#856).
+create index if not exists idx_messages_user_created_at on public.messages (user_id, created_at desc);
 -- Plain created_at index for message analytics RPCs that filter on created_at only.
 create index if not exists idx_messages_created_at on public.messages (created_at);
 
@@ -31,10 +29,15 @@ create unique index idx_channel_members_channel_id_member_id on public.channel_m
 -- Indexes on public.notifications Table
 -- Optimizes query performance for receiver_user_id and created_at.
 create index idx_notifications_channel on public.notifications (channel_id);
-create index idx_notifications_receiver_user_id on public.notifications (receiver_user_id);
-create index idx_notifications_created_at on public.notifications (created_at);
 create index idx_notifications_receiver_user_id_created_at on public.notifications (receiver_user_id, created_at desc);
-create index idx_notifications_receiver_readed on public.notifications (receiver_user_id, readed_at) where readed_at is null;
+-- Covering partial index for unread bell counts and paginated unread lists (#859).
+create index if not exists idx_notifications_receiver_unread_cover
+  on public.notifications (receiver_user_id, created_at desc)
+  include (type, channel_id)
+  where readed_at is null;
+-- Compact BRIN index for time-range retention prunes on notifications.created_at (#859).
+create index if not exists idx_notifications_created_at_brin
+  on public.notifications using brin (created_at);
 
 -- Indexes on public.workspaces Table
 -- Optimizes query performance for created_by.
@@ -49,6 +52,11 @@ create index idx_messages_channel_id_created_at_active
 -- workspace_members lookups by member alone (RLS hot path: is_workspace_member()).
 -- The unique constraint covers (workspace_id, member_id); reverse direction needs its own index.
 create index idx_workspace_members_member_id on public.workspace_members (member_id);
+
+-- Active content-change followers per document (#863).
+create index if not exists idx_workspace_members_following
+  on public.workspace_members (workspace_id)
+  where left_at is null and follow_state = 'following';
 
 -- FK indexes on message-edit / soft-delete / reply hot triggers. Without
 -- these every edit or soft-delete does a seq scan on messages /
@@ -66,13 +74,10 @@ create index if not exists idx_notifications_message_id
 create index if not exists idx_channel_members_member_id
   on public.channel_members (member_id);
 
--- v2 chatroom hot paths: seq-ordered scans and per-member read cursor.
+-- v2 chatroom hot paths: seq-ordered scans (channel_members.last_read_seq stays unindexed for HOT updates, #859).
 create index if not exists idx_messages_channel_id_seq_desc
   on public.messages (channel_id, seq desc)
   where deleted_at is null;
-
-create index if not exists idx_channel_members_channel_member_lastread
-  on public.channel_members (channel_id, member_id, last_read_seq);
 
 -- Create system user for system messages and notifications
 -- Serves the 24-hour dedupe in notify_document_content_change. Without it the
@@ -110,9 +115,6 @@ create index if not exists idx_push_subscriptions_failed
 create index if not exists idx_push_subscriptions_active_last_used
     on public.push_subscriptions (last_used_at desc)
     where is_active = true;
-
-create index if not exists idx_notifications_type
-    on public.notifications (type);
 
 create index if not exists idx_channels_public_activity
     on public.channels (last_activity_at desc)

@@ -58,7 +58,8 @@ create table if not exists public.push_subscriptions (
     created_at timestamptz default now() not null,
     updated_at timestamptz default now() not null,
 
-    constraint unique_user_device unique (user_id, device_id)
+    constraint unique_user_device unique (user_id, device_id),
+    constraint push_subscriptions_endpoint_https check (coalesce(push_credentials->>'endpoint', '') ~ '^https://')
 );
 
 create index if not exists idx_push_subscriptions_user_active
@@ -134,38 +135,90 @@ as $$
     where id = p_user_id;
 $$;
 
--- Check if current time is within user's quiet hours
+-- Shared half-open [start, end) quiet-hours evaluator (empty when start = end).
+-- Returns the timestamptz when the active quiet window ends, or null outside quiet hours.
+create or replace function internal.quiet_hours_end_at(
+    p_prefs jsonb,
+    p_at timestamptz default now()
+)
+returns timestamptz
+language plpgsql
+stable
+set search_path = public
+as $$
+declare
+    v_quiet_enabled boolean := false;
+    v_tz text;
+    v_local timestamp;
+    v_time time;
+    v_start time;
+    v_end time;
+begin
+    if p_prefs is null then
+        return null;
+    end if;
+
+    begin
+        v_quiet_enabled := coalesce((p_prefs->>'quiet_hours_enabled')::boolean, false);
+    exception when data_exception then
+        return null;
+    end;
+
+    if not v_quiet_enabled then
+        return null;
+    end if;
+
+    v_tz := coalesce(nullif(p_prefs->>'timezone', ''), 'UTC');
+    begin
+        v_local := p_at at time zone v_tz;
+    exception when data_exception then
+        v_tz := 'UTC';
+        v_local := p_at at time zone 'UTC';
+    end;
+
+    begin
+        v_start := coalesce(nullif(p_prefs->>'quiet_hours_start', ''), '22:00')::time;
+    exception when data_exception then
+        v_start := '22:00'::time;
+    end;
+
+    begin
+        v_end := coalesce(nullif(p_prefs->>'quiet_hours_end', ''), '08:00')::time;
+    exception when data_exception then
+        v_end := '08:00'::time;
+    end;
+
+    v_time := v_local::time;
+    if (v_start < v_end and v_time >= v_start and v_time < v_end)
+       or (v_start > v_end and (v_time >= v_start or v_time < v_end))
+    then
+        return (
+            date_trunc('day', v_local) + v_end
+            + case
+                  when date_trunc('day', v_local) + v_end <= v_local
+                  then interval '1 day'
+                  else interval '0'
+              end
+        ) at time zone v_tz;
+    end if;
+
+    return null;
+end;
+$$;
+
+-- Check if current time is within user's quiet hours (delegates to shared half-open helper).
 create or replace function internal.is_quiet_hours(p_user_id uuid)
 returns boolean
 language sql
 stable
 set search_path = public
 as $$
-    with user_prefs as (
-        select
-            coalesce((notification_preferences->>'quiet_hours_enabled')::boolean, false) as enabled,
-            coalesce(notification_preferences->>'quiet_hours_start', '22:00') as start_time,
-            coalesce(notification_preferences->>'quiet_hours_end', '08:00') as end_time,
-            coalesce(notification_preferences->>'timezone', 'UTC') as tz
-        from public.users
-        where id = p_user_id
-    )
-    select
-        case
-            when not enabled then false
-            else (
-                (now() at time zone tz)::time
-                between start_time::time and end_time::time
-                or (
-                    start_time::time > end_time::time
-                    and (
-                        (now() at time zone tz)::time >= start_time::time
-                        or (now() at time zone tz)::time <= end_time::time
-                    )
-                )
-            )
-        end
-    from user_prefs;
+    select coalesce(
+        (select internal.quiet_hours_end_at(u.notification_preferences, now()) is not null
+           from public.users u
+          where u.id = p_user_id),
+        false
+    );
 $$;
 
 -- Same rule as internal.is_user_online in 10-1-func-users.sql. Seed runs 10-1 later, so its body wins. Edit both.
@@ -187,6 +240,7 @@ $$;
 -- Only definer code and the service role call these helpers (#469).
 revoke all on function internal.is_push_enabled(uuid) from public, anon, authenticated;
 revoke all on function internal.get_push_preferences(uuid) from public, anon, authenticated;
+revoke all on function internal.quiet_hours_end_at(jsonb, timestamptz) from public, anon, authenticated;
 revoke all on function internal.is_quiet_hours(uuid) from public, anon, authenticated;
 revoke all on function internal.is_user_online(uuid) from public, anon, authenticated;
 
@@ -207,11 +261,13 @@ declare
     v_sender_name text;
     v_sender_avatar text;
     v_prefs jsonb;
+    v_status public.user_status;
+    v_online_at timestamptz;
+    v_deleted_at timestamptz;
     v_notify_type text;
     v_has_subscriptions boolean;
     v_action_url text;
 begin
-    -- Get receiver ID
     v_receiver_id := new.receiver_user_id;
 
     -- Don't notify self
@@ -219,42 +275,56 @@ begin
         return new;
     end if;
 
-    -- Check if user has push enabled
-    if not internal.is_push_enabled(v_receiver_id) then
+    -- Single receiver lookup: erasure, push_enabled, online lease, quiet hours, per-type prefs.
+    select u.notification_preferences, u.status, u.online_at, u.deleted_at
+      into v_prefs, v_status, v_online_at, v_deleted_at
+      from public.users u
+     where u.id = v_receiver_id;
+
+    if not found or v_deleted_at is not null then
         return new;
     end if;
 
-    -- Check if user is online (skip push if online)
-    if internal.is_user_online(v_receiver_id) then
+    -- Check if user has push enabled (default true)
+    if not coalesce((v_prefs->>'push_enabled')::boolean, true) then
         return new;
     end if;
 
-    -- Check quiet hours
-    if internal.is_quiet_hours(v_receiver_id) then
+    -- Same online lease as internal.is_user_online: ONLINE and heartbeat < 2 minutes old.
+    if v_status = 'ONLINE' and v_online_at is not null and v_online_at > now() - interval '2 minutes' then
         return new;
     end if;
 
-    -- Get user preferences
-    v_prefs := internal.get_push_preferences(v_receiver_id);
-    v_notify_type := new.type;
+    -- Half-open [start, end) quiet hours shared with email rollover.
+    if internal.quiet_hours_end_at(v_prefs, now()) is not null then
+        return new;
+    end if;
 
-    -- Check if this notification type is enabled
-    if v_notify_type = 'mention' and not coalesce((v_prefs->>'push_mentions')::boolean, true) then
-        return new;
-    end if;
-    if v_notify_type = 'reply' and not coalesce((v_prefs->>'push_replies')::boolean, true) then
-        return new;
-    end if;
-    if v_notify_type = 'reaction' and not coalesce((v_prefs->>'push_reactions')::boolean, true) then
-        return new;
-    end if;
-    -- content_change is the only type here that defaults off. There is no
-    -- push UI toggle for it, so it must be opt-in. The three gates above
-    -- have no else, so without this gate it reaches the queue with no
-    -- per-type preference check.
-    if v_notify_type = 'content_change' and not coalesce((v_prefs->>'push_content_changes')::boolean, false) then
-        return new;
-    end if;
+    v_notify_type := new.type::text;
+
+    -- Explicit allowlist: ungated notification categories do not push by accident.
+    case v_notify_type
+        when 'mention', 'channel_event' then
+            if not coalesce((v_prefs->>'push_mentions')::boolean, true) then
+                return new;
+            end if;
+        when 'reply' then
+            if not coalesce((v_prefs->>'push_replies')::boolean, true) then
+                return new;
+            end if;
+        when 'reaction' then
+            if not coalesce((v_prefs->>'push_reactions')::boolean, false) then
+                return new;
+            end if;
+        when 'content_change' then
+            if not coalesce((v_prefs->>'push_content_changes')::boolean, false) then
+                return new;
+            end if;
+        when 'message', 'system_alert' then
+            null;
+        else
+            return new;
+    end case;
 
     -- Check if user has any active push subscriptions
     select exists(
@@ -266,13 +336,17 @@ begin
         return new;
     end if;
 
-    -- Get sender info
-    select
-        coalesce(full_name, username, 'Someone'),
-        avatar_url
-    into v_sender_name, v_sender_avatar
-    from public.users
-    where id = new.sender_user_id;
+    -- Get sender info (system / REST notifications have null sender_user_id)
+    if new.sender_user_id is not null then
+        select
+            coalesce(full_name, username, 'Someone'),
+            avatar_url
+        into v_sender_name, v_sender_avatar
+        from public.users
+        where id = new.sender_user_id;
+    end if;
+
+    v_sender_name := coalesce(v_sender_name, 'docs.plus');
 
     -- Build action URL
     v_action_url := coalesce(new.action_url, '');
@@ -286,6 +360,7 @@ begin
         queue_name := 'push_notifications',
         msg := jsonb_build_object(
             'notification_id', new.id,
+            'message_id', new.message_id,
             'user_id', v_receiver_id,
             'type', v_notify_type,
             'sender_name', v_sender_name,
@@ -300,6 +375,8 @@ begin
     return new;
 end;
 $$;
+
+revoke all on function public.enqueue_push_notification() from public, anon, authenticated;
 
 comment on function public.enqueue_push_notification() is
 'Enqueues push notification to pgmq queue for backend consumption.
@@ -318,12 +395,15 @@ create trigger trigger_enqueue_push_notification
 -- =============================================================================
 -- Backend calls this RPC to read and process queue messages
 
+drop function if exists public.consume_push_queue(int, int);
+
 create or replace function public.consume_push_queue(
     p_batch_size int default 50,
     p_visibility_timeout int default 30
 )
 returns table (
     msg_id bigint,
+    read_ct integer,
     payload jsonb,
     enqueued_at timestamptz
 )
@@ -332,20 +412,20 @@ security definer
 set search_path = public
 as $$
     select
-        msg_id,
-        message as payload,
-        enqueued_at
+        m.msg_id,
+        m.read_ct,
+        m.message as payload,
+        m.enqueued_at
     from pgmq.read(
         queue_name := 'push_notifications',
         vt := p_visibility_timeout,
         qty := p_batch_size
-    );
+    ) m;
 $$;
 
 comment on function public.consume_push_queue(int, int) is
-'Reads push notification messages from pgmq queue.
-Called by backend consumer service every 2 seconds.
-Returns batch of messages with visibility timeout.';
+'Reads push notification messages from pgmq queue including read_ct for poison-message caps.
+Called by backend consumer service. Returns batch of messages with visibility timeout.';
 
 -- Service role only (the backend uses the service key).
 revoke all on function public.consume_push_queue(int, int) from public, anon, authenticated;
@@ -369,6 +449,57 @@ revoke all on function public.ack_push_message(bigint) from public, anon, authen
 grant execute on function public.ack_push_message(bigint) to service_role;
 
 
+-- Atomic strike counter for push delivery failures (#859).
+-- Increments failed_count, saves truncated last_error, and flips is_active = false at >= 5
+-- in one locked UPDATE so concurrent sends cannot race lost increments or double-count metrics.
+create or replace function public.record_push_subscription_failure(
+    p_subscription_id uuid,
+    p_error text
+)
+returns table (
+    failed_count int,
+    is_active boolean,
+    deactivated boolean
+)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+    v_was_active boolean;
+    v_failed_count int;
+    v_is_active boolean;
+begin
+    select ps.is_active
+      into v_was_active
+      from public.push_subscriptions ps
+     where ps.id = p_subscription_id
+       for update;
+
+    if not found then
+        return;
+    end if;
+
+    update public.push_subscriptions ps
+       set failed_count = ps.failed_count + 1,
+           last_error = left(coalesce(p_error, ''), 500),
+           is_active = case when ps.failed_count + 1 >= 5 then false else ps.is_active end,
+           updated_at = now()
+     where ps.id = p_subscription_id
+    returning ps.failed_count, ps.is_active
+         into v_failed_count, v_is_active;
+
+    return query select v_failed_count, v_is_active, (v_was_active and not v_is_active);
+end;
+$$;
+
+comment on function public.record_push_subscription_failure(uuid, text) is
+'Atomically increments failed_count, stores truncated last_error, and deactivates a push subscription at >= 5 failures. Service role only.';
+
+revoke all on function public.record_push_subscription_failure(uuid, text) from public, anon, authenticated;
+grant execute on function public.record_push_subscription_failure(uuid, text) to service_role;
+
+
 -- =============================================================================
 -- 6. Subscription Management Functions
 -- =============================================================================
@@ -385,21 +516,31 @@ security definer
 set search_path = public
 as $$
 declare
+    v_user_id uuid := auth.uid();
     v_subscription_id uuid;
 begin
-    -- Definer skips the policy, so refuse an erased account here too (#579).
+    if v_user_id is null then
+        raise exception 'unauthenticated' using errcode = '42501';
+    end if;
+
+    -- Definer skips the policy, so refuse an erased account first (#579).
     if exists (
         select 1
           from public.users u
-         where u.id = auth.uid()
+         where u.id = v_user_id
            and u.deleted_at is not null
     ) then
         return null;
     end if;
+
+    if coalesce(p_push_credentials->>'endpoint', '') !~ '^https://' then
+        raise exception 'invalid_push_endpoint' using errcode = '22023';
+    end if;
+
     insert into public.push_subscriptions (
         user_id, device_id, device_name, platform, push_credentials, is_active
     ) values (
-        auth.uid(), p_device_id, p_device_name, p_platform, p_push_credentials, true
+        v_user_id, p_device_id, p_device_name, p_platform, p_push_credentials, true
     )
     on conflict (user_id, device_id) do update set
         device_name = excluded.device_name,
@@ -410,6 +551,20 @@ begin
         last_error = null,
         updated_at = now()
     returning id into v_subscription_id;
+
+    -- Cap active push devices at 20 per user; deactivate oldest beyond 20 (#856).
+    update public.push_subscriptions
+       set is_active = false,
+           updated_at = now()
+     where id in (
+         select id
+           from public.push_subscriptions
+          where user_id = v_user_id
+            and is_active = true
+            and id <> v_subscription_id
+          order by coalesce(last_used_at, updated_at, created_at) desc, created_at desc, id desc
+          offset 19
+     );
 
     return v_subscription_id;
 end;
@@ -670,7 +825,7 @@ end;
 $$;
 
 comment on function internal.cleanup_push_subscriptions() is
-'Cleans up stale push subscriptions. Run via pg_cron every 5 minutes.';
+'Cleans up stale push subscriptions. Run via pg_cron daily.';
 
 revoke all on function internal.cleanup_push_subscriptions() from public, anon, authenticated;
 grant execute on function internal.cleanup_push_subscriptions() to service_role;

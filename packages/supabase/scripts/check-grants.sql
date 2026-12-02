@@ -15,9 +15,11 @@ authenticated_definer_ok(schema_name, fn) as (
     'toggle_message_bookmark', 'archive_bookmark', 'mark_bookmark_as_read',
     'get_bookmark_stats', 'get_user_bookmarks',
     'notifications_summary', 'get_unread_notif_count',
+    'get_unread_notif_counts', 'get_unread_counts_by_workspace',
     'get_unread_notifications_paginated', 'get_channel_notif_state',
-    'get_workspace_notifications', 'update_notification_preferences',
-    'get_notification_preferences',
+    'get_workspace_notifications', 'mark_workspace_notifications_as_read',
+    'update_notification_preferences',
+    'get_notification_preferences', 'reenable_email_notifications',
     'fetch_mentioned_users',
     'join_workspace',
     'get_document_member_previews', 'get_document_members',
@@ -43,12 +45,12 @@ where has_any_column_privilege('anon', oid, 'SELECT')
   and relname not in (select t from anon_read_ok)
 union all
 select 'anon_hidden_column', 'users.' || c
-from unnest(array['email', 'status', 'online_at', 'notification_preferences']) as c
+from unnest(array['email', 'status', 'online_at', 'notification_preferences', 'email_reenabled_at']) as c
 where has_column_privilege('anon', 'public.users', c, 'SELECT')
 union all
 -- SELECT only. Migration asserts cover status and online_at, and the heartbeat needs UPDATE on status.
 select 'authenticated_hidden_column', 'users.' || c
-from unnest(array['email', 'notification_preferences']) as c
+from unnest(array['email', 'notification_preferences', 'email_reenabled_at']) as c
 where has_column_privilege('authenticated', 'public.users', c, 'SELECT')
 union all
 select 'definer_exec', p.oid::regprocedure::text

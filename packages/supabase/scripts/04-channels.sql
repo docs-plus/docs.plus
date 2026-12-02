@@ -21,6 +21,7 @@ create table public.channels (
     type                            channel_type default 'PUBLIC'::public.channel_type,
     metadata                        jsonb default '{}'::jsonb,
     member_count                    int default 0 not null, -- The number of members in the channel.
+    last_everyone_at                timestamp with time zone, -- Last @everyone ping timestamp (15-min cooldown, #858).
     deleted_at                      timestamp with time zone -- Tracks when the channel was soft deleted
 );
 
@@ -53,5 +54,6 @@ comment on column public.channels.mute_in_app_notifications is 'Whether in-app n
 comment on column public.channels.type is 'The type of channel determining visibility and access rules';
 comment on column public.channels.metadata is 'Additional configurable properties for the channel';
 comment on column public.channels.member_count is 'The current number of members in this channel';
+comment on column public.channels.last_everyone_at is 'Timestamp of the last @everyone ping in this channel; enforces a 15-minute cooldown.';
 comment on column public.channels.deleted_at is 'Timestamp when this channel was soft-deleted, null if active';
 

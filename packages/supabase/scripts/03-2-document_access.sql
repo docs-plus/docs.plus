@@ -5,11 +5,12 @@ create table if not exists public.document_access (
     document_id varchar(36) primary key, -- The documentId verbatim, the same value as channels.workspace_id.
     is_private  boolean not null,
     owner_id    uuid, -- No foreign key: Prisma owns the owner fact.
+    is_deleted  boolean not null default false, -- True while the document is soft-deleted in Trash (#856).
     updated_at  timestamp with time zone not null default now()
 );
 
 comment on table public.document_access is
-'Private flag and owner of a document, copied from Prisma by Hocuspocus with the service role. A missing row means public. Clients have no access.';
+'Private/deleted access mirror copied from Prisma by Hocuspocus with the service role. A missing row means public and live. Clients have no access.';
 
 -- RLS with no policy, and no client grant. Hosted Supabase grants a new public
 -- table to anon and authenticated, so the revoke is load-bearing.

@@ -24,7 +24,7 @@ begin
 end
 $$;
 
-select plan(9);
+select plan(17);
 
 -- handle_new_user creates the public.users rows.
 insert into auth.users (id, email) values
@@ -123,6 +123,109 @@ select throws_ok(
       values ('58300000-0000-4000-8000-0000000000d1', '58300000-0000-4000-8000-0000000000a1', 'anon insert')$$,
     '42501', null,
     'anon cannot insert a message'
+);
+
+reset role;
+
+-- #856: join_workspace enrols PUBLIC channels only, and workspace_members_select is self-only.
+insert into public.channels (id, workspace_id, heading_id, slug, name, created_by, type)
+values (
+    '58300000-0000-4000-8000-0000000000d2', '58300000-0000-4000-8000-0000000000c1',
+    '58300000-0000-4000-8000-0000000000d2', 'test-583-direct', 'Test 583 direct',
+    '58300000-0000-4000-8000-0000000000a1', 'DIRECT'
+);
+insert into public.channel_message_counts (channel_id, workspace_id, message_count) values
+    ('58300000-0000-4000-8000-0000000000d1', '58300000-0000-4000-8000-0000000000c1', 1),
+    ('58300000-0000-4000-8000-0000000000d2', '58300000-0000-4000-8000-0000000000c1', 1)
+on conflict (channel_id) do nothing;
+insert into public.workspace_members (workspace_id, member_id)
+values ('58300000-0000-4000-8000-0000000000c1', '58300000-0000-4000-8000-0000000000a1');
+
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"58300000-0000-4000-8000-0000000000b1","role":"authenticated"}';
+select is(
+    public.join_workspace('58300000-0000-4000-8000-0000000000c1'),
+    true,
+    'join_workspace succeeds for an open document'
+);
+select is(
+    (select count(*)::int from public.workspace_members
+      where workspace_id = '58300000-0000-4000-8000-0000000000c1'),
+    1,
+    'workspace_members_select exposes only the caller row'
+);
+
+reset role;
+select is(
+    (select count(*)::int from public.channel_members
+      where channel_id = '58300000-0000-4000-8000-0000000000d2'
+        and member_id = '58300000-0000-4000-8000-0000000000b1'),
+    0,
+    'join_workspace does not enrol caller into non-PUBLIC channels'
+);
+
+-- #856: skip_unopenable_notification drops notifications for non-members of non-PUBLIC channels.
+insert into public.notifications (receiver_user_id, sender_user_id, type, channel_id, message_preview)
+values ('58300000-0000-4000-8000-0000000000b1', '58300000-0000-4000-8000-0000000000a1', 'mention',
+        '58300000-0000-4000-8000-0000000000d2', 'secret');
+select is(
+    (select count(*)::int from public.notifications
+      where receiver_user_id = '58300000-0000-4000-8000-0000000000b1'
+        and channel_id = '58300000-0000-4000-8000-0000000000d2'),
+    0,
+    'skip_unopenable_notification drops non-member notification on DIRECT channel'
+);
+
+-- #856: mentioned_user_ids caps at 20 distinct users.
+select is(
+    (select count(*)::int from internal.mentioned_user_ids(
+        '',
+        (select string_agg(
+            format('<span data-type="mention" data-id="58300000-0000-4000-8000-%s"></span>', lpad(g::text, 12, '0')),
+            ' '
+        ) from generate_series(1, 25) g)
+    )),
+    20,
+    'mentioned_user_ids caps distinct mentions at 20'
+);
+
+-- #856: check_message_rate_limit allows 20 authenticated messages/min and rejects the 21st.
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"58300000-0000-4000-8000-0000000000b1","role":"authenticated"}';
+do $$
+declare
+    i int;
+begin
+    for i in 1..20 loop
+        insert into public.messages (channel_id, user_id, content)
+        values ('58300000-0000-4000-8000-0000000000d1', '58300000-0000-4000-8000-0000000000b1', 'burst ' || i);
+    end loop;
+end
+$$;
+select throws_ok(
+    $$insert into public.messages (channel_id, user_id, content)
+      values ('58300000-0000-4000-8000-0000000000d1', '58300000-0000-4000-8000-0000000000b1', 'burst 21')$$,
+    '22023', 'rate_limit_exceeded',
+    'check_message_rate_limit rejects the 21st authenticated message within 1 minute'
+);
+
+-- #856: document_access.is_deleted blocks even the owner from reading or joining.
+reset role;
+insert into public.document_access (document_id, is_private, owner_id, is_deleted)
+values ('58300000-0000-4000-8000-0000000000c1', false, '58300000-0000-4000-8000-0000000000a1', true)
+on conflict (document_id) do update set is_deleted = true;
+
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"58300000-0000-4000-8000-0000000000a1","role":"authenticated"}';
+select is(
+    (select count(*)::int from public.messages where channel_id = '58300000-0000-4000-8000-0000000000d1'),
+    0,
+    'trashed document_access.is_deleted hides messages even from the owner'
+);
+select throws_ok(
+    $$select public.join_workspace('58300000-0000-4000-8000-0000000000c1')$$,
+    '42501', 'Access denied',
+    'trashed document_access.is_deleted refuses join_workspace even for the owner'
 );
 
 reset role;

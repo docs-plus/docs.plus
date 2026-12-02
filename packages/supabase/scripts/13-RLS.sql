@@ -50,7 +50,9 @@ GRANT INSERT (id, channel_id, user_id, content, html, medias, type, metadata, re
 GRANT UPDATE (content, html, medias, type, deleted_at) ON public.messages TO authenticated;
 GRANT SELECT ON public.pinned_messages TO authenticated;
 GRANT SELECT ON public.channel_message_counts TO authenticated;
-GRANT SELECT, UPDATE ON public.notifications TO authenticated;
+GRANT SELECT ON public.notifications TO authenticated;
+REVOKE UPDATE ON public.notifications FROM authenticated;
+GRANT UPDATE (readed_at) ON public.notifications TO authenticated;
 GRANT SELECT ON public.message_bookmarks TO authenticated;
 -- SECURITY DEFINER RPCs are the only writers (join_workspace, the bookmark RPCs).
 REVOKE INSERT, UPDATE ON public.workspaces FROM authenticated;
@@ -112,14 +114,15 @@ CREATE POLICY workspaces_member_select ON public.workspaces
   USING (internal.is_workspace_member(id));
 
 
--- 2c. workspace_members — same-workspace members see each other.
+-- 2c. workspace_members — own row only so co-members cannot read another user's
+--     content_email_muted_at or last_connection_closed_at (#856).
 
 ALTER TABLE public.workspace_members ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS workspace_members_select ON public.workspace_members;
 
 CREATE POLICY workspace_members_select ON public.workspace_members
   FOR SELECT TO authenticated
-  USING (internal.is_workspace_member(workspace_id));
+  USING (member_id = (select auth.uid()));
 
 
 -- 2d. channels — PUBLIC bypass + member visibility.
@@ -269,8 +272,24 @@ CREATE POLICY notifications_self_select ON public.notifications
 
 CREATE POLICY notifications_self_update ON public.notifications
   FOR UPDATE TO authenticated
-  USING      (receiver_user_id = (select auth.uid()))
-  WITH CHECK (receiver_user_id = (select auth.uid()));
+  USING (
+    receiver_user_id = (select auth.uid())
+    AND EXISTS (
+      SELECT 1
+        FROM public.users u
+       WHERE u.id = (select auth.uid())
+         AND u.deleted_at IS NULL
+    )
+  )
+  WITH CHECK (
+    receiver_user_id = (select auth.uid())
+    AND EXISTS (
+      SELECT 1
+        FROM public.users u
+       WHERE u.id = (select auth.uid())
+         AND u.deleted_at IS NULL
+    )
+  );
 
 
 -- 2j. document_views (parent + month-partitions) — analytics only.

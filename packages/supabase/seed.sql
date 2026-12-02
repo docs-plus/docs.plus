@@ -144,6 +144,7 @@ create table public.users (
     avatar_updated_at timestamp with time zone,                 -- New field for avatar updates
     profile_data    jsonb default '{}'::jsonb not null,         -- Public profile data
     notification_preferences jsonb default '{}'::jsonb not null, -- Private; no client SELECT grant
+    email_reenabled_at timestamp with time zone,                -- Private; lifts older bounces/complaints (#857)
 
     -- Status Management
     status          user_status not null
@@ -178,7 +179,7 @@ create table public.users (
 comment on table public.users is 'Core user profiles table linking authentication with application user data';
 
 -- Column Comments
-comment on column public.users.id is 'Primary key linked to auth.users, ensuring authentication system integration';
+comment on column public.users.id is 'Primary key linked to auth.users for authentication system integration';
 comment on column public.users.username is 'Unique username (3-30 chars, lowercase alphanumeric with underscore/hyphen, must start with letter)';
 comment on column public.users.email is 'User''s verified email address';
 comment on column public.users.full_name is 'User''s full display name';
@@ -196,6 +197,7 @@ comment on column public.users.profile_data is E'Public profile data, readable b
   "linkTree": [{ "url": string, "type": string, "metadata": object? }]
 }';
 comment on column public.users.notification_preferences is 'Private notification settings. No anon or authenticated SELECT grant: the owner reads it through get_notification_preferences() and writes it through update_notification_preferences().';
+comment on column public.users.email_reenabled_at is 'Timestamp when the user re-enabled email notifications or changed email. No anon or authenticated SELECT/UPDATE grant; lifts prior bounce suppression (#857).';
 
 -- The cron sweep reads this index. online_at stays out of the key,
 -- so a heartbeat is a HOT update.
@@ -369,7 +371,10 @@ create table public.workspace_members (
     workspace_id      varchar(36) not null references public.workspaces(id) on delete cascade, -- The ID of the workspace. If the workspace is deleted, associated member records are also deleted.
     member_id         uuid not null references public.users(id) on delete cascade, -- The ID of the workspace member (user). If the user is deleted, their membership records are also deleted.
     left_at           timestamp with time zone, -- Timestamp when the user left the workspace.
-    content_email_muted_at timestamp with time zone, -- Timestamp when the member muted content-change notifications for this document. Null means following, but only while left_at is also null.
+    follow_state      text not null default 'none'
+                      constraint workspace_members_follow_state_check
+                      check (follow_state in ('none', 'following', 'muted')), -- Participation-based follow state ('none' | 'following' | 'muted').
+    content_email_muted_at timestamp with time zone, -- Rollout mirror of follow_state = 'muted' (non-null when muted, null otherwise).
     last_connection_closed_at timestamp with time zone, -- Timestamp when this member's last live session on this document closed. Ends one session, not the membership.
     created_at        timestamp with time zone default timezone('utc', now()) not null, -- Timestamp when the membership record was created.
     updated_at        timestamp with time zone default timezone('utc', now()) -- Timestamp when the membership record was last updated.
@@ -382,7 +387,8 @@ comment on column public.workspace_members.id is 'Unique identifier for this wor
 comment on column public.workspace_members.workspace_id is 'Reference to the workspace this membership belongs to';
 comment on column public.workspace_members.member_id is 'Reference to the user who is a member of the workspace';
 comment on column public.workspace_members.left_at is 'Timestamp when the user left this workspace, null if still active';
-comment on column public.workspace_members.content_email_muted_at is 'Timestamp when this member muted content-change notifications for this document. Null means this member follows the document, but only while left_at is also null. Never trust this column for privacy: it is a delivery preference, not an access control, and it grants and removes no read rights.';
+comment on column public.workspace_members.follow_state is 'Participation-based content-change follow state for this document: ''none'' (passive visit, not following), ''following'' (active participant or explicit Follow), or ''muted'' (sticky opt-out; automatic activity never re-enables). Orthogonal to access and left_at — never trust for privacy or write left_at when muting Follow.';
+comment on column public.workspace_members.content_email_muted_at is 'Rollout mirror of follow_state = ''muted'': non-null when the member explicitly muted content-change notifications for this document, null for ''following'' and ''none''. Never trust this column for privacy: it is a delivery preference, not an access control, and it grants and removes no read rights.';
 comment on column public.workspace_members.last_connection_closed_at is 'Timestamp when this member''s last live session on this document closed. It ends one session while the membership continues, so it is not left_at, which ends the membership. It is not updated_at either: join_workspace writes updated_at when the member arrives, and the roster renders that as "Last seen". Written only by public.mark_document_connection_closed.';
 comment on column public.workspace_members.created_at is 'Timestamp when this membership record was created';
 comment on column public.workspace_members.updated_at is 'Timestamp when this membership record was last updated';
@@ -402,11 +408,12 @@ create table if not exists public.document_access (
     document_id varchar(36) primary key, -- The documentId verbatim, the same value as channels.workspace_id.
     is_private  boolean not null,
     owner_id    uuid, -- No foreign key: Prisma owns the owner fact.
+    is_deleted  boolean not null default false, -- True while the document is soft-deleted in Trash (#856).
     updated_at  timestamp with time zone not null default now()
 );
 
 comment on table public.document_access is
-'Private flag and owner of a document, copied from Prisma by Hocuspocus with the service role. A missing row means public. Clients have no access.';
+'Private/deleted access mirror copied from Prisma by Hocuspocus with the service role. A missing row means public and live. Clients have no access.';
 
 -- RLS with no policy, and no client grant. Hosted Supabase grants a new public
 -- table to anon and authenticated, so the revoke is load-bearing.
@@ -442,6 +449,7 @@ create table public.channels (
     type                            channel_type default 'PUBLIC'::public.channel_type,
     metadata                        jsonb default '{}'::jsonb,
     member_count                    int default 0 not null, -- The number of members in the channel.
+    last_everyone_at                timestamp with time zone, -- Last @everyone ping timestamp (15-min cooldown, #858).
     deleted_at                      timestamp with time zone -- Tracks when the channel was soft deleted
 );
 
@@ -474,6 +482,7 @@ comment on column public.channels.mute_in_app_notifications is 'Whether in-app n
 comment on column public.channels.type is 'The type of channel determining visibility and access rules';
 comment on column public.channels.metadata is 'Additional configurable properties for the channel';
 comment on column public.channels.member_count is 'The current number of members in this channel';
+comment on column public.channels.last_everyone_at is 'Timestamp of the last @everyone ping in this channel; enforces a 15-minute cooldown.';
 comment on column public.channels.deleted_at is 'Timestamp when this channel was soft-deleted, null if active';
 
 
@@ -493,7 +502,7 @@ create table public.messages (
     id                     uuid default uuid_generate_v4() not null primary key,
     seq                    bigint not null default nextval('public.messages_seq_seq'), -- Global monotonic ordering cursor for v2 paging and realtime gap detection.
     client_id              text, -- Idempotency token from utils/clientMessageId.ts for optimistic-send dedupe.
-    created_at             timestamp with time zone default timezone('utc', now()) not null, -- Creation timestamp of the message.
+    created_at             timestamp with time zone default now() not null, -- Creation timestamp of the message.
     updated_at             timestamp with time zone default timezone('utc', now()) not null, -- Last update timestamp of the message.
     deleted_at             timestamp with time zone, -- Timestamp for when the message was marked as deleted.
     edited_at              timestamp with time zone, -- Timestamp for when the message was edited.
@@ -515,6 +524,48 @@ alter table public.messages add constraint messages_seq_key unique (seq);
 create unique index if not exists idx_messages_client_id
   on public.messages (client_id)
   where client_id is not null;
+
+-- Cap authenticated message inserts at 20 per minute across all channels (#856).
+-- WHEN checks current_user in caller context so service_role, postgres, and definer
+-- inserts skip the trigger without entering SECURITY DEFINER.
+create or replace function public.check_message_rate_limit()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+    if new.type = 'notification'
+       or coalesce(nullif(current_setting('role', true), 'none'), session_user) <> 'authenticated'
+    then
+        return new;
+    end if;
+
+    if exists (
+        select 1
+          from public.messages
+         where user_id = new.user_id
+           and type is distinct from 'notification'
+           and created_at > now() - interval '1 minute'
+         order by created_at desc
+         offset 19
+         limit 1
+    ) then
+        raise exception 'rate_limit_exceeded' using errcode = '22023';
+    end if;
+
+    return new;
+end;
+$$;
+
+revoke all on function public.check_message_rate_limit() from public, anon, authenticated;
+
+drop trigger if exists check_message_rate_limit on public.messages;
+create trigger check_message_rate_limit
+    before insert on public.messages
+    for each row
+    when (new.type is distinct from 'notification' and current_user = 'authenticated')
+    execute function public.check_message_rate_limit();
 
 comment on table public.messages is 'Contains individual messages sent by users, including their content, type, and associated metadata.';
 
@@ -718,7 +769,8 @@ create table public.notifications (
     message_preview     text, -- Preview of the content related to the notification (if applicable).
     created_at          timestamp with time zone default timezone('utc', now()) not null, -- Timestamp when the notification was created.
     readed_at           timestamp with time zone, -- Timestamp when the notification was marked as read by the user.
-    action_url          text -- URL or deep link to direct the user to a specific page or action in the application.
+    action_url          text, -- URL or deep link to direct the user to a specific page or action in the application.
+    baseline_at         timestamp with time zone -- Immutable comparison baseline (member's last_connection_closed_at at fan-out time) for content_change notifications.
 );
 
 comment on table public.notifications is 'Table to store and manage notifications for various user interactions and activities within the application.';
@@ -734,6 +786,7 @@ comment on column public.notifications.message_preview is 'Short preview of the 
 comment on column public.notifications.created_at is 'Timestamp when this notification was created';
 comment on column public.notifications.readed_at is 'Timestamp when the user viewed/read this notification, null if unread';
 comment on column public.notifications.action_url is 'Link to navigate to the relevant content when the notification is clicked';
+comment on column public.notifications.baseline_at is 'Immutable comparison baseline frozen from workspace_members.last_connection_closed_at when a content_change notification is inserted; null for other notification types or when the recipient had no prior Last left timestamp';
 
 -- update_notification_preferences — partial JSONB merge into
 -- public.users.notification_preferences. Collapses per-toggle PATCHes into
@@ -748,6 +801,7 @@ set search_path = public
 as $$
 declare
     v_user_id uuid := auth.uid();
+    v_clean_patch jsonb := p_patch;
     v_next jsonb;
     v_key text;
     v_value jsonb;
@@ -756,11 +810,33 @@ begin
     if v_user_id is null then
         raise exception 'unauthenticated' using errcode = '42501';
     end if;
-    if jsonb_typeof(p_patch) <> 'object' then
+    if p_patch is null or jsonb_typeof(p_patch) <> 'object' then
         raise exception 'patch_must_be_object' using errcode = '22023';
     end if;
+    if octet_length(p_patch::text) > 4096 then
+        raise exception 'patch_too_large' using errcode = '22023';
+    end if;
     for v_key, v_value in select key, value from jsonb_each(p_patch) loop
-        -- Null clears a key; the readers coalesce it.
+        -- Legacy rolling-deploy shim: older webapp sends {"email_bounce_info": null}
+        -- on Re-enable before #857's reenable_email_notifications() ships. Strip it
+        -- silently instead of mutating email_bounce_info; reject any non-null value.
+        if v_key = 'email_bounce_info' then
+            if jsonb_typeof(v_value) = 'null' then
+                v_clean_patch := v_clean_patch - 'email_bounce_info';
+                continue;
+            end if;
+            raise exception 'invalid_preference_value' using errcode = '22023', detail = v_key;
+        end if;
+        if v_key not in (
+            'push_enabled', 'push_mentions', 'push_replies', 'push_reactions', 'push_content_changes',
+            'quiet_hours_enabled',
+            'email_enabled', 'email_mentions', 'email_replies', 'email_reactions', 'email_content_changes',
+            'email_frequency',
+            'quiet_hours_start', 'quiet_hours_end', 'timezone'
+        ) then
+            raise exception 'invalid_preference_value' using errcode = '22023', detail = v_key;
+        end if;
+        -- Null clears an allowed key; the readers coalesce it.
         continue when jsonb_typeof(v_value) = 'null';
         v_ok := case
             when v_key in (
@@ -768,9 +844,11 @@ begin
                 'quiet_hours_enabled',
                 'email_enabled', 'email_mentions', 'email_replies', 'email_reactions', 'email_content_changes'
             ) then jsonb_typeof(v_value) = 'boolean'
-            when v_key = 'email_frequency' then v_value #>> '{}' in ('immediate', 'daily', 'weekly', 'never')
+            when v_key = 'email_frequency' then
+                jsonb_typeof(v_value) = 'string'
+                and v_value #>> '{}' in ('immediate', 'daily', 'weekly', 'never')
             when v_key in ('quiet_hours_start', 'quiet_hours_end', 'timezone') then jsonb_typeof(v_value) = 'string'
-            else true
+            else false
         end;
         -- Run the same cast the readers run, so we accept exactly what will not crash them.
         if v_ok and v_key in ('quiet_hours_start', 'quiet_hours_end', 'timezone') then
@@ -789,7 +867,7 @@ begin
         end if;
     end loop;
     update public.users
-       set notification_preferences = notification_preferences || p_patch
+       set notification_preferences = notification_preferences || v_clean_patch
      where id = v_user_id
        and deleted_at is null  -- definer skips RLS; an erased account writes nothing (#579)
      returning notification_preferences into v_next;
@@ -838,35 +916,47 @@ grant execute on function public.get_notification_preferences() to authenticated
 
 /**
  * Function: get_workspace_notifications
- * Description: Retrieves notifications for a specific user filtered by workspace
+ * Description: Retrieves notifications for the authenticated caller, optionally filtered by workspace.
  * Parameters:
- *   - p_user_id: UUID of the user to get notifications for
- *   - p_workspace_id: ID of the workspace to filter notifications by
+ *   - p_user_id: Optional legacy caller id (ignored when null; returns 0 rows if non-null and != auth.uid())
+ *   - p_workspace_id: Optional workspace/document ID filter (NULL returns across all accessible workspaces)
  *   - p_limit: Maximum number of notifications to return (default: 10)
  *   - p_offset: Number of notifications to skip for pagination (default: 0)
  *   - p_is_read: Whether to return read (true) or unread (false) notifications (default: true)
- * Returns: A set of JSON objects containing notification data with sender information
+ * Returns: A set of JSON objects containing notification data with workspace/heading context and sender info
  */
-create or replace function get_workspace_notifications(
-  p_user_id uuid,
-  p_workspace_id varchar,
+drop function if exists public.get_workspace_notifications(uuid, varchar, int, int, boolean);
+
+create or replace function public.get_workspace_notifications(
+  p_user_id uuid default null,
+  p_workspace_id varchar default null,
   p_limit int default 10,
   p_offset int default 0,
   p_is_read boolean default true
 )
-returns setof json as $$
+returns setof json
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_limit int := least(greatest(coalesce(p_limit, 50), 1), 100);
+  v_offset int := greatest(coalesce(p_offset, 0), 0);
 begin
-  -- Return filtered notifications based on workspace and read status
+  if v_uid is null then
+    return;
+  end if;
+
+  -- Preserve prior RLS contract: passing another user's id returns 0 rows.
+  if p_user_id is not null and p_user_id <> v_uid then
+    return;
+  end if;
+
+  -- Return filtered notifications based on workspace, read status, and inline access
   if p_is_read then
     return query
-    with workspace_channels as (
-      select id from channels where workspace_id = p_workspace_id
-    ),
-    workspace_messages as (
-      select m.id
-      from messages m
-      join workspace_channels wc on m.channel_id = wc.id
-    )
     select json_build_object(
       'id', n.id,
       'type', n.type,
@@ -874,10 +964,13 @@ begin
       'receiver_user_id', n.receiver_user_id,
       'message_id', n.message_id,
       'channel_id', n.channel_id,
+      'workspace_id', c.workspace_id,
+      'heading_id', c.heading_id,
       'message_preview', n.message_preview,
       'created_at', n.created_at,
       'readed_at', n.readed_at,
       'action_url', n.action_url,
+      'baseline_at', n.baseline_at,
       'sender', json_build_object(
         'id', u.id,
         'avatar_updated_at', u.avatar_updated_at,
@@ -887,30 +980,44 @@ begin
         'username', u.username
       )
     )
-    from notifications n
-    left join users u on n.sender_user_id = u.id
-    where n.receiver_user_id = p_user_id
-    and n.readed_at is not null
-    and (
-      -- Include system notifications (no channel or message)
-      (n.channel_id is null and n.message_id is null)
-      -- Include notifications for channels in this workspace
-      or n.channel_id in (select id from workspace_channels)
-      -- Include notifications for messages in channels in this workspace
-      or n.message_id in (select id from workspace_messages)
-    )
+    from public.notifications as n
+    left join public.channels as c on c.id = n.channel_id
+    left join public.document_access as da on da.document_id = c.workspace_id
+    left join public.users as u on n.sender_user_id = u.id
+    where n.receiver_user_id = v_uid
+      and n.readed_at is not null
+      and (
+        p_workspace_id is null
+        or n.channel_id is null
+        or c.workspace_id = p_workspace_id
+      )
+      and (
+        n.channel_id is null
+        or (
+          c.id is not null
+          and (
+            da.document_id is null
+            or (
+              not da.is_deleted
+              and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+            )
+          )
+          and (
+            c.type = 'PUBLIC'
+            or exists (
+              select 1
+              from public.channel_members as cm
+              where cm.channel_id = c.id
+                and cm.member_id = v_uid
+                and cm.left_at is null
+            )
+          )
+        )
+      )
     order by n.created_at desc
-    limit p_limit offset p_offset;
+    limit v_limit offset v_offset;
   else
     return query
-    with workspace_channels as (
-      select id from channels where workspace_id = p_workspace_id
-    ),
-    workspace_messages as (
-      select m.id
-      from messages m
-      join workspace_channels wc on m.channel_id = wc.id
-    )
     select json_build_object(
       'id', n.id,
       'type', n.type,
@@ -918,10 +1025,13 @@ begin
       'receiver_user_id', n.receiver_user_id,
       'message_id', n.message_id,
       'channel_id', n.channel_id,
+      'workspace_id', c.workspace_id,
+      'heading_id', c.heading_id,
       'message_preview', n.message_preview,
       'created_at', n.created_at,
       'readed_at', n.readed_at,
       'action_url', n.action_url,
+      'baseline_at', n.baseline_at,
       'sender', json_build_object(
         'id', u.id,
         'avatar_updated_at', u.avatar_updated_at,
@@ -931,26 +1041,48 @@ begin
         'username', u.username
       )
     )
-    from notifications n
-    left join users u on n.sender_user_id = u.id
-    where n.receiver_user_id = p_user_id
-    and n.readed_at is null
-    and (
-      -- Include system notifications (no channel or message)
-      (n.channel_id is null and n.message_id is null)
-      -- Include notifications for channels in this workspace
-      or n.channel_id in (select id from workspace_channels)
-      -- Include notifications for messages in channels in this workspace
-      or n.message_id in (select id from workspace_messages)
-    )
+    from public.notifications as n
+    left join public.channels as c on c.id = n.channel_id
+    left join public.document_access as da on da.document_id = c.workspace_id
+    left join public.users as u on n.sender_user_id = u.id
+    where n.receiver_user_id = v_uid
+      and n.readed_at is null
+      and (
+        p_workspace_id is null
+        or n.channel_id is null
+        or c.workspace_id = p_workspace_id
+      )
+      and (
+        n.channel_id is null
+        or (
+          c.id is not null
+          and (
+            da.document_id is null
+            or (
+              not da.is_deleted
+              and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+            )
+          )
+          and (
+            c.type = 'PUBLIC'
+            or exists (
+              select 1
+              from public.channel_members as cm
+              where cm.channel_id = c.id
+                and cm.member_id = v_uid
+                and cm.left_at is null
+            )
+          )
+        )
+      )
     order by n.created_at desc
-    limit p_limit offset p_offset;
+    limit v_limit offset v_offset;
   end if;
 end;
-$$ language plpgsql;
+$$;
 
-comment on function get_workspace_notifications(uuid, varchar, int, int, boolean) is
-'Returns notifications for a specific user filtered by workspace, with pagination and read/unread filtering options.';
+comment on function public.get_workspace_notifications(uuid, varchar, int, int, boolean) is
+'Returns notifications for the authenticated caller, optionally filtered by workspace, with workspace/heading context, pagination, read/unread filtering, and inline channel/document access checks.';
 
 -- ============================================================
 -- Hardening: pin search_path = public on functions defined above
@@ -1000,6 +1132,15 @@ DECLARE
   workspace_id_val VARCHAR(36);
   payload JSONB;
 BEGIN
+  -- Coalesced bulk mark-as-read (advance_read_cursor / mark_workspace_notifications_as_read)
+  -- emits one BULK_READ event; skip per-row broadcasts and channel lookups (#858).
+  -- Deleting an already-read notification does not change unread counts either.
+  IF current_setting('app.suppress_notification_broadcast', true) = 'on'
+     OR (TG_OP = 'DELETE' AND OLD.readed_at IS NOT NULL)
+  THEN
+    RETURN NULL;
+  END IF;
+
   -- Determine the user ID based on the operation
   IF TG_OP = 'DELETE' THEN
     user_id := OLD.receiver_user_id;
@@ -1044,6 +1185,8 @@ BEGIN
   RETURN NULL;
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.broadcast_notification_changes() FROM PUBLIC, anon, authenticated;
 
 COMMENT ON FUNCTION public.broadcast_notification_changes() IS
 'Broadcasts notification changes to private user-specific topics with workspace context.
@@ -1174,7 +1317,8 @@ create table if not exists public.push_subscriptions (
     created_at timestamptz default now() not null,
     updated_at timestamptz default now() not null,
 
-    constraint unique_user_device unique (user_id, device_id)
+    constraint unique_user_device unique (user_id, device_id),
+    constraint push_subscriptions_endpoint_https check (coalesce(push_credentials->>'endpoint', '') ~ '^https://')
 );
 
 create index if not exists idx_push_subscriptions_user_active
@@ -1250,38 +1394,90 @@ as $$
     where id = p_user_id;
 $$;
 
--- Check if current time is within user's quiet hours
+-- Shared half-open [start, end) quiet-hours evaluator (empty when start = end).
+-- Returns the timestamptz when the active quiet window ends, or null outside quiet hours.
+create or replace function internal.quiet_hours_end_at(
+    p_prefs jsonb,
+    p_at timestamptz default now()
+)
+returns timestamptz
+language plpgsql
+stable
+set search_path = public
+as $$
+declare
+    v_quiet_enabled boolean := false;
+    v_tz text;
+    v_local timestamp;
+    v_time time;
+    v_start time;
+    v_end time;
+begin
+    if p_prefs is null then
+        return null;
+    end if;
+
+    begin
+        v_quiet_enabled := coalesce((p_prefs->>'quiet_hours_enabled')::boolean, false);
+    exception when data_exception then
+        return null;
+    end;
+
+    if not v_quiet_enabled then
+        return null;
+    end if;
+
+    v_tz := coalesce(nullif(p_prefs->>'timezone', ''), 'UTC');
+    begin
+        v_local := p_at at time zone v_tz;
+    exception when data_exception then
+        v_tz := 'UTC';
+        v_local := p_at at time zone 'UTC';
+    end;
+
+    begin
+        v_start := coalesce(nullif(p_prefs->>'quiet_hours_start', ''), '22:00')::time;
+    exception when data_exception then
+        v_start := '22:00'::time;
+    end;
+
+    begin
+        v_end := coalesce(nullif(p_prefs->>'quiet_hours_end', ''), '08:00')::time;
+    exception when data_exception then
+        v_end := '08:00'::time;
+    end;
+
+    v_time := v_local::time;
+    if (v_start < v_end and v_time >= v_start and v_time < v_end)
+       or (v_start > v_end and (v_time >= v_start or v_time < v_end))
+    then
+        return (
+            date_trunc('day', v_local) + v_end
+            + case
+                  when date_trunc('day', v_local) + v_end <= v_local
+                  then interval '1 day'
+                  else interval '0'
+              end
+        ) at time zone v_tz;
+    end if;
+
+    return null;
+end;
+$$;
+
+-- Check if current time is within user's quiet hours (delegates to shared half-open helper).
 create or replace function internal.is_quiet_hours(p_user_id uuid)
 returns boolean
 language sql
 stable
 set search_path = public
 as $$
-    with user_prefs as (
-        select
-            coalesce((notification_preferences->>'quiet_hours_enabled')::boolean, false) as enabled,
-            coalesce(notification_preferences->>'quiet_hours_start', '22:00') as start_time,
-            coalesce(notification_preferences->>'quiet_hours_end', '08:00') as end_time,
-            coalesce(notification_preferences->>'timezone', 'UTC') as tz
-        from public.users
-        where id = p_user_id
-    )
-    select
-        case
-            when not enabled then false
-            else (
-                (now() at time zone tz)::time
-                between start_time::time and end_time::time
-                or (
-                    start_time::time > end_time::time
-                    and (
-                        (now() at time zone tz)::time >= start_time::time
-                        or (now() at time zone tz)::time <= end_time::time
-                    )
-                )
-            )
-        end
-    from user_prefs;
+    select coalesce(
+        (select internal.quiet_hours_end_at(u.notification_preferences, now()) is not null
+           from public.users u
+          where u.id = p_user_id),
+        false
+    );
 $$;
 
 -- Same rule as internal.is_user_online in 10-1-func-users.sql. Seed runs 10-1 later, so its body wins. Edit both.
@@ -1303,6 +1499,7 @@ $$;
 -- Only definer code and the service role call these helpers (#469).
 revoke all on function internal.is_push_enabled(uuid) from public, anon, authenticated;
 revoke all on function internal.get_push_preferences(uuid) from public, anon, authenticated;
+revoke all on function internal.quiet_hours_end_at(jsonb, timestamptz) from public, anon, authenticated;
 revoke all on function internal.is_quiet_hours(uuid) from public, anon, authenticated;
 revoke all on function internal.is_user_online(uuid) from public, anon, authenticated;
 
@@ -1323,11 +1520,13 @@ declare
     v_sender_name text;
     v_sender_avatar text;
     v_prefs jsonb;
+    v_status public.user_status;
+    v_online_at timestamptz;
+    v_deleted_at timestamptz;
     v_notify_type text;
     v_has_subscriptions boolean;
     v_action_url text;
 begin
-    -- Get receiver ID
     v_receiver_id := new.receiver_user_id;
 
     -- Don't notify self
@@ -1335,42 +1534,56 @@ begin
         return new;
     end if;
 
-    -- Check if user has push enabled
-    if not internal.is_push_enabled(v_receiver_id) then
+    -- Single receiver lookup: erasure, push_enabled, online lease, quiet hours, per-type prefs.
+    select u.notification_preferences, u.status, u.online_at, u.deleted_at
+      into v_prefs, v_status, v_online_at, v_deleted_at
+      from public.users u
+     where u.id = v_receiver_id;
+
+    if not found or v_deleted_at is not null then
         return new;
     end if;
 
-    -- Check if user is online (skip push if online)
-    if internal.is_user_online(v_receiver_id) then
+    -- Check if user has push enabled (default true)
+    if not coalesce((v_prefs->>'push_enabled')::boolean, true) then
         return new;
     end if;
 
-    -- Check quiet hours
-    if internal.is_quiet_hours(v_receiver_id) then
+    -- Same online lease as internal.is_user_online: ONLINE and heartbeat < 2 minutes old.
+    if v_status = 'ONLINE' and v_online_at is not null and v_online_at > now() - interval '2 minutes' then
         return new;
     end if;
 
-    -- Get user preferences
-    v_prefs := internal.get_push_preferences(v_receiver_id);
-    v_notify_type := new.type;
+    -- Half-open [start, end) quiet hours shared with email rollover.
+    if internal.quiet_hours_end_at(v_prefs, now()) is not null then
+        return new;
+    end if;
 
-    -- Check if this notification type is enabled
-    if v_notify_type = 'mention' and not coalesce((v_prefs->>'push_mentions')::boolean, true) then
-        return new;
-    end if;
-    if v_notify_type = 'reply' and not coalesce((v_prefs->>'push_replies')::boolean, true) then
-        return new;
-    end if;
-    if v_notify_type = 'reaction' and not coalesce((v_prefs->>'push_reactions')::boolean, true) then
-        return new;
-    end if;
-    -- content_change is the only type here that defaults off. There is no
-    -- push UI toggle for it, so it must be opt-in. The three gates above
-    -- have no else, so without this gate it reaches the queue with no
-    -- per-type preference check.
-    if v_notify_type = 'content_change' and not coalesce((v_prefs->>'push_content_changes')::boolean, false) then
-        return new;
-    end if;
+    v_notify_type := new.type::text;
+
+    -- Explicit allowlist: ungated notification categories do not push by accident.
+    case v_notify_type
+        when 'mention', 'channel_event' then
+            if not coalesce((v_prefs->>'push_mentions')::boolean, true) then
+                return new;
+            end if;
+        when 'reply' then
+            if not coalesce((v_prefs->>'push_replies')::boolean, true) then
+                return new;
+            end if;
+        when 'reaction' then
+            if not coalesce((v_prefs->>'push_reactions')::boolean, false) then
+                return new;
+            end if;
+        when 'content_change' then
+            if not coalesce((v_prefs->>'push_content_changes')::boolean, false) then
+                return new;
+            end if;
+        when 'message', 'system_alert' then
+            null;
+        else
+            return new;
+    end case;
 
     -- Check if user has any active push subscriptions
     select exists(
@@ -1382,13 +1595,17 @@ begin
         return new;
     end if;
 
-    -- Get sender info
-    select
-        coalesce(full_name, username, 'Someone'),
-        avatar_url
-    into v_sender_name, v_sender_avatar
-    from public.users
-    where id = new.sender_user_id;
+    -- Get sender info (system / REST notifications have null sender_user_id)
+    if new.sender_user_id is not null then
+        select
+            coalesce(full_name, username, 'Someone'),
+            avatar_url
+        into v_sender_name, v_sender_avatar
+        from public.users
+        where id = new.sender_user_id;
+    end if;
+
+    v_sender_name := coalesce(v_sender_name, 'docs.plus');
 
     -- Build action URL
     v_action_url := coalesce(new.action_url, '');
@@ -1402,6 +1619,7 @@ begin
         queue_name := 'push_notifications',
         msg := jsonb_build_object(
             'notification_id', new.id,
+            'message_id', new.message_id,
             'user_id', v_receiver_id,
             'type', v_notify_type,
             'sender_name', v_sender_name,
@@ -1416,6 +1634,8 @@ begin
     return new;
 end;
 $$;
+
+revoke all on function public.enqueue_push_notification() from public, anon, authenticated;
 
 comment on function public.enqueue_push_notification() is
 'Enqueues push notification to pgmq queue for backend consumption.
@@ -1434,12 +1654,15 @@ create trigger trigger_enqueue_push_notification
 -- =============================================================================
 -- Backend calls this RPC to read and process queue messages
 
+drop function if exists public.consume_push_queue(int, int);
+
 create or replace function public.consume_push_queue(
     p_batch_size int default 50,
     p_visibility_timeout int default 30
 )
 returns table (
     msg_id bigint,
+    read_ct integer,
     payload jsonb,
     enqueued_at timestamptz
 )
@@ -1448,20 +1671,20 @@ security definer
 set search_path = public
 as $$
     select
-        msg_id,
-        message as payload,
-        enqueued_at
+        m.msg_id,
+        m.read_ct,
+        m.message as payload,
+        m.enqueued_at
     from pgmq.read(
         queue_name := 'push_notifications',
         vt := p_visibility_timeout,
         qty := p_batch_size
-    );
+    ) m;
 $$;
 
 comment on function public.consume_push_queue(int, int) is
-'Reads push notification messages from pgmq queue.
-Called by backend consumer service every 2 seconds.
-Returns batch of messages with visibility timeout.';
+'Reads push notification messages from pgmq queue including read_ct for poison-message caps.
+Called by backend consumer service. Returns batch of messages with visibility timeout.';
 
 -- Service role only (the backend uses the service key).
 revoke all on function public.consume_push_queue(int, int) from public, anon, authenticated;
@@ -1485,6 +1708,57 @@ revoke all on function public.ack_push_message(bigint) from public, anon, authen
 grant execute on function public.ack_push_message(bigint) to service_role;
 
 
+-- Atomic strike counter for push delivery failures (#859).
+-- Increments failed_count, saves truncated last_error, and flips is_active = false at >= 5
+-- in one locked UPDATE so concurrent sends cannot race lost increments or double-count metrics.
+create or replace function public.record_push_subscription_failure(
+    p_subscription_id uuid,
+    p_error text
+)
+returns table (
+    failed_count int,
+    is_active boolean,
+    deactivated boolean
+)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+    v_was_active boolean;
+    v_failed_count int;
+    v_is_active boolean;
+begin
+    select ps.is_active
+      into v_was_active
+      from public.push_subscriptions ps
+     where ps.id = p_subscription_id
+       for update;
+
+    if not found then
+        return;
+    end if;
+
+    update public.push_subscriptions ps
+       set failed_count = ps.failed_count + 1,
+           last_error = left(coalesce(p_error, ''), 500),
+           is_active = case when ps.failed_count + 1 >= 5 then false else ps.is_active end,
+           updated_at = now()
+     where ps.id = p_subscription_id
+    returning ps.failed_count, ps.is_active
+         into v_failed_count, v_is_active;
+
+    return query select v_failed_count, v_is_active, (v_was_active and not v_is_active);
+end;
+$$;
+
+comment on function public.record_push_subscription_failure(uuid, text) is
+'Atomically increments failed_count, stores truncated last_error, and deactivates a push subscription at >= 5 failures. Service role only.';
+
+revoke all on function public.record_push_subscription_failure(uuid, text) from public, anon, authenticated;
+grant execute on function public.record_push_subscription_failure(uuid, text) to service_role;
+
+
 -- =============================================================================
 -- 6. Subscription Management Functions
 -- =============================================================================
@@ -1501,21 +1775,31 @@ security definer
 set search_path = public
 as $$
 declare
+    v_user_id uuid := auth.uid();
     v_subscription_id uuid;
 begin
-    -- Definer skips the policy, so refuse an erased account here too (#579).
+    if v_user_id is null then
+        raise exception 'unauthenticated' using errcode = '42501';
+    end if;
+
+    -- Definer skips the policy, so refuse an erased account first (#579).
     if exists (
         select 1
           from public.users u
-         where u.id = auth.uid()
+         where u.id = v_user_id
            and u.deleted_at is not null
     ) then
         return null;
     end if;
+
+    if coalesce(p_push_credentials->>'endpoint', '') !~ '^https://' then
+        raise exception 'invalid_push_endpoint' using errcode = '22023';
+    end if;
+
     insert into public.push_subscriptions (
         user_id, device_id, device_name, platform, push_credentials, is_active
     ) values (
-        auth.uid(), p_device_id, p_device_name, p_platform, p_push_credentials, true
+        v_user_id, p_device_id, p_device_name, p_platform, p_push_credentials, true
     )
     on conflict (user_id, device_id) do update set
         device_name = excluded.device_name,
@@ -1526,6 +1810,20 @@ begin
         last_error = null,
         updated_at = now()
     returning id into v_subscription_id;
+
+    -- Cap active push devices at 20 per user; deactivate oldest beyond 20 (#856).
+    update public.push_subscriptions
+       set is_active = false,
+           updated_at = now()
+     where id in (
+         select id
+           from public.push_subscriptions
+          where user_id = v_user_id
+            and is_active = true
+            and id <> v_subscription_id
+          order by coalesce(last_used_at, updated_at, created_at) desc, created_at desc, id desc
+          offset 19
+     );
 
     return v_subscription_id;
 end;
@@ -1786,7 +2084,7 @@ end;
 $$;
 
 comment on function internal.cleanup_push_subscriptions() is
-'Cleans up stale push subscriptions. Run via pg_cron every 5 minutes.';
+'Cleans up stale push subscriptions. Run via pg_cron daily.';
 
 revoke all on function internal.cleanup_push_subscriptions() from public, anon, authenticated;
 grant execute on function internal.cleanup_push_subscriptions() to service_role;
@@ -1903,6 +2201,7 @@ create table if not exists public.email_queue (
     id uuid default gen_random_uuid() primary key,
     notification_id uuid references public.notifications(id) on delete cascade,
     user_id uuid not null references public.users(id) on delete cascade,
+    workspace_id varchar(36),
     email_type text not null check (email_type in ('immediate', 'digest', 'fallback')),
     status text not null default 'pending' check (status in ('pending', 'processing', 'sent', 'failed', 'skipped')),
     scheduled_for timestamptz not null default now(),
@@ -1912,12 +2211,26 @@ create table if not exists public.email_queue (
     created_at timestamptz default now() not null
 );
 
-create index if not exists idx_email_queue_pending
-    on public.email_queue(scheduled_for)
+create index if not exists idx_email_queue_notification_id
+    on public.email_queue(notification_id);
+
+create index if not exists idx_email_queue_pending_type_sched
+    on public.email_queue(email_type, scheduled_for)
     where status = 'pending';
+
+create index if not exists idx_email_queue_status_created
+    on public.email_queue(status, created_at);
 
 create index if not exists idx_email_queue_user
     on public.email_queue(user_id, status);
+
+create index if not exists idx_email_queue_user_sent_immediate
+    on public.email_queue(user_id, sent_at desc)
+    where status = 'sent' and email_type = 'immediate';
+
+create index if not exists idx_email_queue_workspace_sent_immediate
+    on public.email_queue(workspace_id, sent_at desc)
+    where status = 'sent' and email_type = 'immediate';
 
 alter table public.email_queue enable row level security;
 
@@ -1944,8 +2257,8 @@ create table if not exists public.email_bounces (
 );
 
 create index if not exists idx_email_bounces_email
-    on public.email_bounces(email, bounce_type)
-    where bounce_type = 'hard';
+    on public.email_bounces(email, created_at desc)
+    where bounce_type in ('hard', 'complaint');
 
 alter table public.email_bounces enable row level security;
 
@@ -1992,7 +2305,8 @@ as $$
 $$;
 
 
--- Check if an email address is suppressed due to hard bounces (last 90 days)
+-- Check if an email address is suppressed due to hard bounces or complaints
+-- (last 90 days, ignoring bounces older than the user's latest email_reenabled_at).
 create or replace function internal.is_email_suppressed(p_email text)
 returns boolean
 language sql
@@ -2003,16 +2317,26 @@ as $$
     select exists(
         select 1 from public.email_bounces
         where email = lower(p_email)
-          and bounce_type = 'hard'
-          and created_at > now() - interval '90 days'
+          and bounce_type in ('hard', 'complaint')
+          and created_at > greatest(
+              now() - interval '90 days',
+              coalesce(
+                  (select max(u.email_reenabled_at)
+                     from public.users u
+                    where lower(u.email) = lower(p_email)),
+                  '-infinity'::timestamptz
+              )
+          )
     );
 $$;
 
 
--- Per-user daily email rate limit check
+-- Per-user and per-document daily email rate limit check
 create or replace function internal.check_email_rate_limit(
     p_user_id uuid,
-    p_max_per_day int default 50
+    p_max_per_day int default 50,
+    p_workspace_id varchar default null,
+    p_max_per_doc_per_day int default 200
 )
 returns boolean
 language sql
@@ -2022,8 +2346,7 @@ set search_path = public
 as $$
     -- Counts immediate rows only. One digest marks one row per notification
     -- 'sent', so counting every row made a 60-notification digest read as 60
-    -- emails. Since content_change is pinned to the digest branch, that would
-    -- burn an immediate-frequency user's allowance and drop their mentions.
+    -- emails. Enforces both per-user (50/day) and per-document (200/day) caps.
     select coalesce(
         (select count(*) < p_max_per_day
          from public.email_queue
@@ -2032,6 +2355,18 @@ as $$
            and email_type = 'immediate'
            and sent_at > now() - interval '24 hours'),
         true
+    )
+    and (
+        p_workspace_id is null
+        or coalesce(
+            (select count(*) < p_max_per_doc_per_day
+             from public.email_queue
+             where workspace_id = p_workspace_id
+               and status = 'sent'
+               and email_type = 'immediate'
+               and sent_at > now() - interval '24 hours'),
+            true
+        )
     );
 $$;
 
@@ -2077,10 +2412,10 @@ revoke all on function internal.is_email_enabled(uuid) from public, anon, authen
 revoke all on function internal.get_email_preferences(uuid) from public, anon, authenticated;
 revoke all on function internal.mask_email(text) from public, anon, authenticated;
 revoke all on function internal.is_email_suppressed(text) from public, anon, authenticated;
-revoke all on function internal.check_email_rate_limit(uuid, int) from public, anon, authenticated;
+revoke all on function internal.check_email_rate_limit(uuid, int, varchar, int) from public, anon, authenticated;
 revoke all on function internal.clear_email_bounce_info(uuid) from public, anon, authenticated;
 grant execute on function internal.is_email_suppressed(text) to service_role;
-grant execute on function internal.check_email_rate_limit(uuid, int) to service_role;
+grant execute on function internal.check_email_rate_limit(uuid, int, varchar, int) to service_role;
 grant execute on function internal.clear_email_bounce_info(uuid) to service_role;
 
 
@@ -2177,6 +2512,10 @@ declare
     queue_type text;
     schedule_time timestamptz;
     user_tz text;
+    v_now_local timestamp;
+    v_sched_local timestamp;
+    v_quiet_end_at timestamptz;
+    v_workspace_id varchar(36);
 begin
     if tg_op != 'INSERT' then
         return new;
@@ -2188,20 +2527,20 @@ begin
         return new;
     end if;
 
+    -- Explicit allowlist: excludes system_alert and future v2.4.0 sharing types (#857).
     case new.type::text
-        when 'mention' then
+        when 'mention', 'channel_event' then
             should_queue := coalesce((prefs->>'email_mentions')::boolean, true);
         when 'reply' then
             should_queue := coalesce((prefs->>'email_replies')::boolean, true);
         when 'reaction' then
             should_queue := coalesce((prefs->>'email_reactions')::boolean, false);
-        -- Named on purpose. Its push twin defaults off, so leaving this type on
-        -- the unnamed `else` would give one new value two accidental defaults.
-        -- Email is the channel this feature exists for, so it defaults on.
         when 'content_change' then
             should_queue := coalesce((prefs->>'email_content_changes')::boolean, true);
+        when 'message' then
+            should_queue := false;
         else
-            should_queue := true;
+            return new;
     end case;
 
     if not should_queue then
@@ -2209,75 +2548,67 @@ begin
     end if;
 
     email_frequency := coalesce(prefs->>'email_frequency', 'daily');
-    user_tz := coalesce(prefs->>'timezone', 'UTC');
+    user_tz := coalesce(nullif(prefs->>'timezone', ''), 'UTC');
 
-    case email_frequency
-        when 'immediate' then
-            queue_type := 'immediate';
-            schedule_time := now() + interval '15 minutes';
-        when 'daily' then
-            queue_type := 'digest';
-            begin
-                schedule_time := (
-                    date_trunc('day', now() at time zone user_tz) + interval '1 day' + interval '9 hours'
-                ) at time zone user_tz;
-            exception when others then
-                schedule_time := date_trunc('day', now()) + interval '1 day' + interval '9 hours';
-            end;
-        when 'weekly' then
-            queue_type := 'digest';
-            begin
-                schedule_time := (
-                    date_trunc('week', now() at time zone user_tz) + interval '1 week' + interval '9 hours'
-                ) at time zone user_tz;
-            exception when others then
-                schedule_time := date_trunc('week', now()) + interval '1 week' + interval '9 hours';
-            end;
-        else
-            return new;
-    end case;
+    -- Compute local wall-clock timestamp before AT TIME ZONE so DST shifts never move 9:00 AM.
+    begin
+        v_now_local := now() at time zone user_tz;
+    exception when data_exception then
+        user_tz := 'UTC';
+        v_now_local := now() at time zone 'UTC';
+    end;
 
-    -- A privacy pin, not a rendering choice. The immediate consumer path has no
-    -- send-time privacy re-check. Quiet hours also returns without inserting a
-    -- row, and the 24-hour dedupe would then silence a whole day. Pinned between
-    -- the two on purpose: the case above returns for email_frequency = 'never'.
-    if new.type::text = 'content_change' then
+    if email_frequency = 'weekly' then
         queue_type := 'digest';
+        v_sched_local := date_trunc('week', v_now_local) + interval '9 hours';
+        if v_sched_local <= v_now_local then
+            v_sched_local := v_sched_local + interval '7 days';
+        end if;
+        schedule_time := v_sched_local at time zone user_tz;
+    elsif email_frequency = 'daily'
+       or (email_frequency = 'immediate' and new.type::text = 'content_change')
+    then
+        -- content_change is pinned to digest (preserving weekly above when chosen).
+        queue_type := 'digest';
+        v_sched_local := date_trunc('day', v_now_local) + interval '9 hours';
+        if v_sched_local <= v_now_local then
+            v_sched_local := v_sched_local + interval '1 day';
+        end if;
+        schedule_time := v_sched_local at time zone user_tz;
+    elsif email_frequency = 'immediate' then
+        queue_type := 'immediate';
+        schedule_time := now() + interval '15 minutes';
+    else
+        return new;
     end if;
 
-    -- Check quiet hours for immediate emails
-    if queue_type = 'immediate' and coalesce((prefs->>'quiet_hours_enabled')::boolean, false) then
-        declare
-            now_time time;
-            quiet_start time;
-            quiet_end time;
-        begin
-            now_time := (now() at time zone user_tz)::time;
-            quiet_start := (prefs->>'quiet_hours_start')::time;
-            quiet_end := (prefs->>'quiet_hours_end')::time;
+    -- Quiet Hours for immediate emails: evaluate against scheduled local time and roll
+    -- hits into a digest scheduled at the next local quiet_end instead of dropping (#857).
+    if queue_type = 'immediate' then
+        v_quiet_end_at := internal.quiet_hours_end_at(prefs, schedule_time);
+        if v_quiet_end_at is not null then
+            queue_type := 'digest';
+            schedule_time := v_quiet_end_at;
+        end if;
+    end if;
 
-            if quiet_start > quiet_end then
-                if now_time >= quiet_start or now_time <= quiet_end then
-                    return new;
-                end if;
-            else
-                if now_time >= quiet_start and now_time <= quiet_end then
-                    return new;
-                end if;
-            end if;
-        exception when others then
-            null;
-        end;
+    if new.channel_id is not null then
+        select c.workspace_id
+          into v_workspace_id
+          from public.channels c
+         where c.id = new.channel_id;
     end if;
 
     insert into public.email_queue (
         notification_id,
         user_id,
+        workspace_id,
         email_type,
         scheduled_for
     ) values (
         new.id,
         new.receiver_user_id,
+        v_workspace_id,
         queue_type,
         schedule_time
     );
@@ -2285,6 +2616,8 @@ begin
     return new;
 end;
 $$;
+
+revoke all on function public.queue_email_notification() from public, anon, authenticated;
 
 drop trigger if exists trigger_queue_email_notification on public.notifications;
 create trigger trigger_queue_email_notification
@@ -2314,6 +2647,7 @@ begin
             eq.id as queue_id,
             eq.notification_id,
             eq.user_id,
+            eq.workspace_id as eq_workspace_id,
             eq.email_type,
             n.type as notification_type,
             n.message_preview,
@@ -2321,24 +2655,75 @@ begin
             n.message_id,
             n.sender_user_id,
             n.readed_at,
+            c.workspace_id as channel_workspace_id,
+            m.deleted_at as message_deleted_at,
             u.email as recipient_email,
             u.id as recipient_id,
             u.display_name as recipient_name,
+            u.deleted_at as recipient_deleted_at,
+            u.notification_preferences as recipient_prefs,
             s.display_name as sender_name,
             s.id as sender_id,
             s.avatar_url as sender_avatar_url
         from public.email_queue eq
         join public.notifications n on n.id = eq.notification_id
         join public.users u on u.id = eq.user_id
+        left join public.channels c on c.id = n.channel_id
+        left join public.messages m on m.id = n.message_id
         left join public.users s on s.id = n.sender_user_id
         where eq.status = 'pending'
           and eq.email_type = 'immediate'
           and eq.scheduled_for <= now()
-          and eq.attempts < 3
         order by eq.scheduled_for
         limit 100
         for update of eq skip locked
     loop
+        -- Skip erased recipients inside the loop so rows never stay stuck pending.
+        if pending_email.recipient_deleted_at is not null then
+            update public.email_queue
+            set status = 'skipped',
+                error_message = 'Recipient account deleted'
+            where id = pending_email.queue_id;
+            skipped := skipped + 1;
+            continue;
+        end if;
+
+        -- Skip if user disabled email after queuing.
+        if not coalesce((pending_email.recipient_prefs->>'email_enabled')::boolean, false) then
+            update public.email_queue
+            set status = 'skipped',
+                error_message = 'Email disabled by user'
+            where id = pending_email.queue_id;
+            skipped := skipped + 1;
+            continue;
+        end if;
+
+        -- Skip if user disabled this notification category after queuing.
+        if (case
+            when pending_email.notification_type::text in ('mention', 'channel_event') then not coalesce((pending_email.recipient_prefs->>'email_mentions')::boolean, true)
+            when pending_email.notification_type::text = 'reply' then not coalesce((pending_email.recipient_prefs->>'email_replies')::boolean, true)
+            when pending_email.notification_type::text = 'reaction' then not coalesce((pending_email.recipient_prefs->>'email_reactions')::boolean, false)
+            when pending_email.notification_type::text = 'content_change' then not coalesce((pending_email.recipient_prefs->>'email_content_changes')::boolean, true)
+            else true
+        end) then
+            update public.email_queue
+            set status = 'skipped',
+                error_message = 'Notification type disabled by user'
+            where id = pending_email.queue_id;
+            skipped := skipped + 1;
+            continue;
+        end if;
+
+        -- Skip if the underlying message was soft-deleted.
+        if pending_email.message_id is not null and pending_email.message_deleted_at is not null then
+            update public.email_queue
+            set status = 'skipped',
+                error_message = 'Message deleted'
+            where id = pending_email.queue_id;
+            skipped := skipped + 1;
+            continue;
+        end if;
+
         -- Skip if already read: in the bell, or in the channel (the read cursor passed the message)
         -- A reaction row points at the receiver's own message, so the cursor test would always hit.
         if pending_email.readed_at is not null
@@ -2358,7 +2743,7 @@ begin
             continue;
         end if;
 
-        -- Skip if email address is suppressed (hard bounced)
+        -- Skip if email address is suppressed (hard bounce or complaint)
         if internal.is_email_suppressed(pending_email.recipient_email) then
             update public.email_queue
             set status = 'skipped',
@@ -2368,27 +2753,17 @@ begin
             continue;
         end if;
 
-        -- Skip if user exceeded daily rate limit
-        if not internal.check_email_rate_limit(pending_email.user_id) then
+        -- Resolve documentId (channels.workspace_id, exact case) BEFORE rate-limit check.
+        doc_workspace_id := coalesce(pending_email.eq_workspace_id, pending_email.channel_workspace_id);
+
+        -- Skip if user (50/day) or document (200/day) exceeded daily immediate rate limit.
+        if not internal.check_email_rate_limit(pending_email.user_id, 50, doc_workspace_id, 200) then
             update public.email_queue
             set status = 'skipped',
                 error_message = 'Daily email rate limit exceeded'
             where id = pending_email.queue_id;
             skipped := skipped + 1;
             continue;
-        end if;
-
-        -- Get the documentId (channels.workspace_id, exact case)
-        doc_workspace_id := null;
-        if pending_email.channel_id is not null then
-            begin
-                select workspace_id into doc_workspace_id
-                from public.channels
-                where id = pending_email.channel_id
-                limit 1;
-            exception when others then
-                null;
-            end;
         end if;
 
         -- Mark as processing
@@ -2448,52 +2823,105 @@ declare
     v_user record;
     v_compiled int := 0;
     v_skipped int := 0;
-    v_app_url text;
+    v_prepass_batch int := 0;
+    v_prepass_loops int := 0;
     v_notifications jsonb;
     v_queue_ids uuid[];
+    v_compiled_queue_ids uuid[];
 begin
-    v_app_url := coalesce(current_setting('app.base_url', true), 'https://docs.plus');
+    -- Batched pre-pass: mark due digest items whose notification is already read
+    -- or whose message was soft-deleted as skipped without taking one giant write lock.
+    loop
+        with to_skip as (
+            select
+                eq.id,
+                case
+                    when n.message_id is not null and exists (
+                        select 1 from public.messages m
+                         where m.id = n.message_id and m.deleted_at is not null
+                    ) then 'Message deleted'
+                    else 'Notification already read'
+                end as skip_reason
+            from public.email_queue eq
+            join public.notifications n on n.id = eq.notification_id
+            where eq.status = 'pending'
+              and eq.email_type = 'digest'
+              and eq.scheduled_for <= now()
+              and (
+                  n.readed_at is not null
+                  or (n.message_id is not null and exists (
+                      select 1 from public.messages m
+                       where m.id = n.message_id and m.deleted_at is not null
+                  ))
+                  or (n.type <> 'reaction' and exists (
+                      select 1
+                        from public.channel_members cm
+                        join public.messages m on m.id = n.message_id
+                       where cm.channel_id = n.channel_id
+                         and cm.member_id = eq.user_id
+                         and cm.last_read_seq >= m.seq
+                  ))
+              )
+            order by eq.scheduled_for
+            limit 1000
+            for update of eq skip locked
+        )
+        update public.email_queue eq
+           set status = 'skipped',
+               error_message = ts.skip_reason
+          from to_skip ts
+         where eq.id = ts.id;
 
-    -- Pre-pass: mark digest items with already-read notifications as skipped
-    update public.email_queue eq
-    set status = 'skipped',
-        error_message = 'Notification already read'
-    from public.notifications n
-    where eq.notification_id = n.id
-      and eq.status = 'pending'
-      and eq.email_type = 'digest'
-      and eq.scheduled_for <= now()
-      and (
-          n.readed_at is not null
-          or (n.type <> 'reaction' and exists (
-              select 1
-                from public.channel_members cm
-                join public.messages m on m.id = n.message_id
-               where cm.channel_id = n.channel_id
-                 and cm.member_id = eq.user_id
-                 and cm.last_read_seq >= m.seq
-          ))
-      );
+        get diagnostics v_prepass_batch = row_count;
+        v_prepass_loops := v_prepass_loops + 1;
+        exit when v_prepass_batch < 1000 or v_prepass_loops >= 5;
+    end loop;
 
-    -- Process each user with pending digest entries
+    -- Process up to 500 users per run (earliest due first) so 9:00 AM spikes stay bounded.
     for v_user in
-        select distinct
-            eq.user_id,
+        with due_users as (
+            select
+                eq.user_id,
+                min(eq.scheduled_for) as earliest_scheduled_for
+            from public.email_queue eq
+            where eq.status = 'pending'
+              and eq.email_type = 'digest'
+              and eq.scheduled_for <= now()
+            group by eq.user_id
+            order by earliest_scheduled_for asc
+            limit 500
+        )
+        select
+            du.user_id,
             u.email as recipient_email,
             u.display_name as recipient_name,
+            u.deleted_at as recipient_deleted_at,
+            u.notification_preferences as recipient_prefs,
             coalesce(
                 u.notification_preferences->>'email_frequency',
                 'daily'
             ) as frequency
-        from public.email_queue eq
-        join public.users u on u.id = eq.user_id
-        where eq.status = 'pending'
-          and eq.email_type = 'digest'
-          and eq.scheduled_for <= now()
-          and eq.attempts < 3
+        from due_users du
+        join public.users u on u.id = du.user_id
+        order by du.earliest_scheduled_for asc
     loop
-        -- Skip if user disabled email
-        if not internal.is_email_enabled(v_user.user_id) then
+        -- Skip erased recipients inside the loop so rows never stay stuck pending.
+        if v_user.recipient_deleted_at is not null then
+            update public.email_queue
+            set status = 'skipped',
+                error_message = 'Recipient account deleted'
+            where user_id = v_user.user_id
+              and status = 'pending'
+              and email_type = 'digest'
+              and scheduled_for <= now();
+            v_skipped := v_skipped + 1;
+            continue;
+        end if;
+
+        -- Skip if user disabled email or still has legacy email_frequency = 'never'.
+        if not coalesce((v_user.recipient_prefs->>'email_enabled')::boolean, false)
+           or v_user.frequency = 'never'
+        then
             update public.email_queue
             set status = 'skipped',
                 error_message = 'Email disabled by user'
@@ -2505,7 +2933,7 @@ begin
             continue;
         end if;
 
-        -- Skip if email suppressed (hard bounced)
+        -- Skip if email suppressed (hard bounce or complaint)
         if internal.is_email_suppressed(v_user.recipient_email) then
             update public.email_queue
             set status = 'skipped',
@@ -2528,7 +2956,6 @@ begin
               and eq.status = 'pending'
               and eq.email_type = 'digest'
               and eq.scheduled_for <= now()
-              and eq.attempts < 3
             for update of eq skip locked
         ) locked_items;
 
@@ -2536,33 +2963,103 @@ begin
             continue;
         end if;
 
-        -- Collect notification data for locked items (only unread)
-        select jsonb_agg(
-            jsonb_build_object(
-                -- The server settles each mail's own rows by this, not the whole list.
-                'queue_id', eq.id,
-                'notification_type', n.type,
-                'sender_name', coalesce(s.display_name, 'Someone'),
-                'sender_avatar_url', s.avatar_url,
-                'message_preview', coalesce(n.message_preview, ''),
-                'channel_id', n.channel_id,
-                -- The digest places a heading chat by this, not by channel_id (#402).
-                'heading_id', c.heading_id,
-                'channel_name', coalesce(c.name, 'General'),
-                'workspace_id', c.workspace_id,
-                'workspace_name', coalesce(w.name, c.slug),
-                'workspace_slug', coalesce(w.slug, c.slug),
-                'created_at', n.created_at
+        -- Collect notification data for locked items (unread, live messages, unmuted docs, enabled categories)
+        select
+            array_agg(eq.id order by n.created_at),
+            jsonb_agg(
+                jsonb_build_object(
+                    -- The server settles each mail's own rows by this, not the whole list.
+                    'queue_id', eq.id,
+                    'notification_type', n.type,
+                    'sender_name', coalesce(s.display_name, 'Someone'),
+                    'sender_avatar_url', s.avatar_url,
+                    'message_preview', coalesce(n.message_preview, ''),
+                    'channel_id', n.channel_id,
+                    -- The digest places a heading chat by this, not by channel_id (#402).
+                    'heading_id', c.heading_id,
+                    'channel_name', coalesce(c.name, 'General'),
+                    'workspace_id', c.workspace_id,
+                    'workspace_name', coalesce(w.name, c.slug),
+                    'workspace_slug', coalesce(w.slug, c.slug),
+                    'created_at', n.created_at
+                )
+                order by n.created_at
             )
-            order by n.created_at
-        )
-        into v_notifications
+        into v_compiled_queue_ids, v_notifications
         from public.email_queue eq
         join public.notifications n on n.id = eq.notification_id
+        left join public.messages m on m.id = n.message_id
         left join public.users s on s.id = n.sender_user_id
         left join public.channels c on c.id = n.channel_id
         left join public.workspaces w on w.id = c.workspace_id
-        where eq.id = any(v_queue_ids);
+        where eq.id = any(v_queue_ids)
+          and n.readed_at is null
+          and (n.message_id is null or m.deleted_at is null)
+          and not (
+              n.type <> 'reaction'
+              and n.message_id is not null
+              and exists (
+                  select 1
+                    from public.channel_members cm
+                   where cm.channel_id = n.channel_id
+                     and cm.member_id = eq.user_id
+                     and cm.last_read_seq >= m.seq
+              )
+          )
+          and not exists (
+              select 1
+                from public.workspace_members wm
+               where wm.workspace_id = coalesce(eq.workspace_id, c.workspace_id)
+                 and wm.member_id = eq.user_id
+                 and wm.left_at is null
+                 and (wm.follow_state = 'muted' or wm.content_email_muted_at is not null)
+          )
+          and (case
+              when n.type::text in ('mention', 'channel_event') then coalesce((v_user.recipient_prefs->>'email_mentions')::boolean, true)
+              when n.type::text = 'reply' then coalesce((v_user.recipient_prefs->>'email_replies')::boolean, true)
+              when n.type::text = 'reaction' then coalesce((v_user.recipient_prefs->>'email_reactions')::boolean, false)
+              when n.type::text = 'content_change' then coalesce((v_user.recipient_prefs->>'email_content_changes')::boolean, true)
+              else false
+          end);
+
+        -- Mark any locked rows filtered out (deleted, muted doc, disabled category, or already read) as skipped.
+        update public.email_queue eq
+        set status = 'skipped',
+            error_message = case
+                when exists (
+                    select 1
+                      from public.notifications n
+                      join public.messages m on m.id = n.message_id
+                     where n.id = eq.notification_id
+                       and m.deleted_at is not null
+                ) then 'Message deleted'
+                when exists (
+                    select 1
+                      from public.notifications n
+                      left join public.channels c on c.id = n.channel_id
+                      join public.workspace_members wm
+                        on wm.workspace_id = coalesce(eq.workspace_id, c.workspace_id)
+                       and wm.member_id = eq.user_id
+                       and wm.left_at is null
+                     where n.id = eq.notification_id
+                       and (wm.follow_state = 'muted' or wm.content_email_muted_at is not null)
+                ) then 'Document unfollowed'
+                when exists (
+                    select 1
+                      from public.notifications n
+                     where n.id = eq.notification_id
+                       and not (case
+                           when n.type::text in ('mention', 'channel_event') then coalesce((v_user.recipient_prefs->>'email_mentions')::boolean, true)
+                           when n.type::text = 'reply' then coalesce((v_user.recipient_prefs->>'email_replies')::boolean, true)
+                           when n.type::text = 'reaction' then coalesce((v_user.recipient_prefs->>'email_reactions')::boolean, false)
+                           when n.type::text = 'content_change' then coalesce((v_user.recipient_prefs->>'email_content_changes')::boolean, true)
+                           else false
+                       end)
+                ) then 'Notification type disabled by user'
+                else 'Notification already read'
+            end
+        where eq.id = any(v_queue_ids)
+          and not (eq.id = any(coalesce(v_compiled_queue_ids, '{}'::uuid[])));
 
         -- Skip if nothing to compile
         if v_notifications is null or jsonb_array_length(v_notifications) = 0 then
@@ -2570,11 +3067,11 @@ begin
             continue;
         end if;
 
-        -- Mark all items as processing
+        -- Mark compiled items as processing
         update public.email_queue
         set status = 'processing',
             attempts = attempts + 1
-        where id = any(v_queue_ids);
+        where id = any(v_compiled_queue_ids);
 
         -- Send compiled digest to pgmq as a single message
         perform pgmq.send(
@@ -2585,7 +3082,7 @@ begin
                 'recipient_name', coalesce(v_user.recipient_name, ''),
                 'recipient_id', v_user.user_id::text,
                 'frequency', v_user.frequency,
-                'queue_ids', to_jsonb(v_queue_ids),
+                'queue_ids', to_jsonb(v_compiled_queue_ids),
                 'notifications', v_notifications,
                 'enqueued_at', now()::text
             )
@@ -2603,12 +3100,14 @@ end;
 $$;
 
 comment on function public.compile_digest_emails() is
-'Compiles pending digest notifications per user into a single pgmq message. Run via pg_cron.';
+'Compiles pending digest notifications per user (up to 500 users per 5-min run, with batched already-read pre-pass and muted-doc/category opt-out filtering) into a single pgmq message. Run via pg_cron.';
 
 
 -- =============================================================================
 -- 6. Consumer Helper: Read Email Queue
 -- =============================================================================
+
+drop function if exists public.consume_email_queue(int, int);
 
 create or replace function public.consume_email_queue(
     p_batch_size int default 50,
@@ -2616,6 +3115,7 @@ create or replace function public.consume_email_queue(
 )
 returns table (
     msg_id bigint,
+    read_ct integer,
     payload jsonb,
     enqueued_at timestamptz
 )
@@ -2627,6 +3127,7 @@ begin
     return query
     select
         m.msg_id,
+        m.read_ct,
         m.message as payload,
         m.enqueued_at
     from pgmq.read('email_notifications_queue', p_visibility_timeout, p_batch_size) m;
@@ -2634,7 +3135,7 @@ end;
 $$;
 
 comment on function public.consume_email_queue(int, int) is
-'Reads email messages from pgmq queue. Called by backend consumer.';
+'Reads email messages from pgmq queue including read_ct for poison-message caps. Called by backend consumer.';
 
 
 -- =============================================================================
@@ -2705,12 +3206,12 @@ exception when others then
 end;
 $$;
 
--- Schedule digest compilation (every 15 minutes)
+-- Schedule digest compilation (every 5 minutes; 500-user batches drain timezone 9am spikes)
 do $$
 begin
     perform cron.schedule(
         'compile_digest_emails',
-        '*/15 * * * *',  -- Every 15 minutes (catches different timezone 9am slots)
+        '*/5 * * * *',
         'select public.compile_digest_emails();'
     );
 exception when others then
@@ -2729,16 +3230,36 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+declare
+    v_batch integer;
+    v_loops integer := 0;
 begin
-    delete from public.email_queue
-    where created_at < now() - interval '30 days'
-      and status in ('sent', 'skipped');
-
+    -- Expire rows stuck in processing > 24h past both creation and scheduled time
+    -- (guarding scheduled_for avoids expiring freshly-compiled weekly digests).
     update public.email_queue
     set status = 'failed',
-        error_message = coalesce(error_message, '') || ' (max attempts reached)'
-    where attempts >= 3
-      and status = 'processing';
+        error_message = coalesce(nullif(error_message, ''), 'Processing timed out after 24 hours')
+    where status = 'processing'
+      and created_at < now() - interval '24 hours'
+      and scheduled_for < now() - interval '24 hours';
+
+    -- Prune terminal rows (sent, skipped, failed) older than 30 days in bounded batches.
+    loop
+        with doomed as (
+            select id
+              from public.email_queue
+             where status in ('sent', 'skipped', 'failed')
+               and created_at < now() - interval '30 days'
+             limit 5000
+        )
+        delete from public.email_queue eq
+         using doomed d
+         where eq.id = d.id;
+
+        get diagnostics v_batch = row_count;
+        v_loops := v_loops + 1;
+        exit when v_batch < 5000 or v_loops >= 20;
+    end loop;
 end;
 $$;
 
@@ -2775,9 +3296,13 @@ drop function if exists public.get_email_notification_stats();
 --
 -- What remains here is the write. The caller has already proved identity.
 
+drop function if exists public.apply_unsubscribe(uuid, text);
+
 create or replace function public.apply_unsubscribe(
     p_user_id uuid,
-    p_action text
+    p_action text,
+    p_document_id varchar default null,
+    p_prev jsonb default null
 )
 returns jsonb
 language plpgsql
@@ -2788,9 +3313,18 @@ declare
     v_user_email text;
     prefs jsonb;
     new_prefs jsonb;
+    v_frequency text;
+    v_prev jsonb := null;
+    v_prev_follow_state text;
+    v_prev_muted_at timestamptz;
+    v_restore_follow_state text;
+    v_restore_muted_at timestamptz;
+    v_key text;
+    v_val jsonb;
     action_description text;
+    v_message text;
 begin
-    select email, notification_preferences
+    select email, coalesce(notification_preferences, '{}'::jsonb)
     into v_user_email, prefs
     from public.users
     where id = p_user_id;
@@ -2803,22 +3337,262 @@ begin
         );
     end if;
 
+    if p_action = 'unfollow_doc' then
+        if p_document_id is null or trim(p_document_id) = '' then
+            return jsonb_build_object(
+                'success', false,
+                'error', 'missing_document_id',
+                'message', 'Missing document identifier.'
+            );
+        end if;
+
+        select wm.follow_state, wm.content_email_muted_at
+          into v_prev_follow_state, v_prev_muted_at
+          from public.workspace_members wm
+         where wm.workspace_id = p_document_id
+           and wm.member_id = p_user_id
+           and wm.left_at is null;
+
+        v_prev := jsonb_build_object(
+            'follow_state', to_jsonb(coalesce(v_prev_follow_state, 'none')),
+            'content_email_muted_at', to_jsonb(v_prev_muted_at)
+        );
+
+        -- UPDATE-only, never writes left_at (R4), and never touches updated_at (roster "Last seen").
+        update public.workspace_members
+           set follow_state = 'muted',
+               content_email_muted_at = now()
+         where workspace_id = p_document_id
+           and member_id = p_user_id
+           and left_at is null;
+
+        -- Cancel already-queued pending digest rows for this document immediately.
+        update public.email_queue eq
+           set status = 'skipped',
+               error_message = 'Unfollowed document'
+         where eq.user_id = p_user_id
+           and eq.status = 'pending'
+           and eq.email_type = 'digest'
+           and (
+               eq.workspace_id = p_document_id
+               or (
+                   eq.workspace_id is null
+                   and exists (
+                       select 1
+                         from public.notifications n
+                         join public.channels c on c.id = n.channel_id
+                        where n.id = eq.notification_id
+                          and c.workspace_id = p_document_id
+                   )
+               )
+           );
+
+        action_description := 'updates for this document';
+        v_message := 'You have unfollowed updates for this document.';
+
+        return jsonb_build_object(
+            'success', true,
+            'action', p_action,
+            'action_description', action_description,
+            'email', internal.mask_email(v_user_email),
+            'message', v_message,
+            'user_id', p_user_id,
+            'prev', v_prev
+        );
+    end if;
+
+    if p_action = 'undo' then
+        if p_prev is null or jsonb_typeof(p_prev) <> 'object' or p_prev = '{}'::jsonb then
+            return jsonb_build_object(
+                'success', false,
+                'error', 'invalid_prev',
+                'message', 'Nothing to undo.'
+            );
+        end if;
+
+        if p_prev ? 'content_email_muted_at' or p_prev ? 'follow_state' then
+            if p_document_id is null or trim(p_document_id) = '' then
+                return jsonb_build_object(
+                    'success', false,
+                    'error', 'missing_document_id',
+                    'message', 'Missing document identifier.'
+                );
+            end if;
+
+            if exists (
+                select 1
+                  from jsonb_object_keys(p_prev) as k
+                 where k not in ('follow_state', 'content_email_muted_at')
+            ) then
+                return jsonb_build_object(
+                    'success', false,
+                    'error', 'invalid_prev',
+                    'message', 'Invalid undo payload.'
+                );
+            end if;
+
+            if p_prev ? 'content_email_muted_at' then
+                if jsonb_typeof(p_prev->'content_email_muted_at') = 'null' then
+                    v_restore_muted_at := null;
+                elsif jsonb_typeof(p_prev->'content_email_muted_at') = 'string' then
+                    begin
+                        v_restore_muted_at := (p_prev->>'content_email_muted_at')::timestamptz;
+                    exception when data_exception then
+                        return jsonb_build_object(
+                            'success', false,
+                            'error', 'invalid_prev',
+                            'message', 'Invalid undo payload.'
+                        );
+                    end;
+                else
+                    return jsonb_build_object(
+                        'success', false,
+                        'error', 'invalid_prev',
+                        'message', 'Invalid undo payload.'
+                    );
+                end if;
+            else
+                v_restore_muted_at := null;
+            end if;
+
+            if p_prev ? 'follow_state' then
+                if jsonb_typeof(p_prev->'follow_state') <> 'string'
+                   or (p_prev->>'follow_state') not in ('none', 'following', 'muted')
+                then
+                    return jsonb_build_object(
+                        'success', false,
+                        'error', 'invalid_prev',
+                        'message', 'Invalid undo payload.'
+                    );
+                end if;
+                v_restore_follow_state := p_prev->>'follow_state';
+            else
+                -- Backwards compatibility for 15-minute undo tokens minted before follow_state existed:
+                -- null muted_at meant following; non-null muted_at meant muted.
+                v_restore_follow_state := case when v_restore_muted_at is null then 'following' else 'muted' end;
+            end if;
+
+            -- Keep rollout mirror consistent with restored follow_state.
+            if v_restore_follow_state = 'muted' and v_restore_muted_at is null then
+                v_restore_muted_at := now();
+            elsif v_restore_follow_state <> 'muted' then
+                v_restore_muted_at := null;
+            end if;
+
+            update public.workspace_members
+               set follow_state = v_restore_follow_state,
+                   content_email_muted_at = v_restore_muted_at
+             where workspace_id = p_document_id
+               and member_id = p_user_id
+               and left_at is null;
+
+            return jsonb_build_object(
+                'success', true,
+                'action', p_action,
+                'action_description', 'document update preferences',
+                'email', internal.mask_email(v_user_email),
+                'message', 'Your document update settings have been restored.',
+                'user_id', p_user_id,
+                'prev', null
+            );
+        end if;
+
+        new_prefs := prefs;
+        for v_key, v_val in select key, value from jsonb_each(p_prev) loop
+            if v_key not in (
+                'email_enabled',
+                'email_mentions',
+                'email_replies',
+                'email_reactions',
+                'email_content_changes',
+                'email_frequency'
+            ) then
+                return jsonb_build_object(
+                    'success', false,
+                    'error', 'invalid_prev',
+                    'message', 'Invalid undo payload.'
+                );
+            end if;
+
+            if jsonb_typeof(v_val) = 'null' then
+                new_prefs := new_prefs - v_key;
+            elsif v_key = 'email_frequency' then
+                if jsonb_typeof(v_val) <> 'string'
+                   or (v_val #>> '{}') not in ('immediate', 'daily', 'weekly')
+                then
+                    return jsonb_build_object(
+                        'success', false,
+                        'error', 'invalid_prev',
+                        'message', 'Invalid undo payload.'
+                    );
+                end if;
+                new_prefs := jsonb_set(new_prefs, array[v_key], v_val, true);
+            else
+                if jsonb_typeof(v_val) <> 'boolean' then
+                    return jsonb_build_object(
+                        'success', false,
+                        'error', 'invalid_prev',
+                        'message', 'Invalid undo payload.'
+                    );
+                end if;
+                new_prefs := jsonb_set(new_prefs, array[v_key], v_val, true);
+            end if;
+        end loop;
+
+        update public.users
+           set notification_preferences = new_prefs
+         where id = p_user_id;
+
+        return jsonb_build_object(
+            'success', true,
+            'action', p_action,
+            'action_description', 'email notification preferences',
+            'email', internal.mask_email(v_user_email),
+            'message', 'Your email notification preferences have been restored.',
+            'user_id', p_user_id,
+            'prev', null
+        );
+    end if;
+
     case p_action
         when 'mentions' then
-            new_prefs := jsonb_set(prefs, '{email_mentions}', 'false'::jsonb);
+            v_prev := jsonb_build_object('email_mentions', prefs->'email_mentions');
+            new_prefs := jsonb_set(prefs, '{email_mentions}', 'false'::jsonb, true);
             action_description := 'mention emails';
+            v_message := 'You have been unsubscribed from mention emails.';
         when 'replies' then
-            new_prefs := jsonb_set(prefs, '{email_replies}', 'false'::jsonb);
+            v_prev := jsonb_build_object('email_replies', prefs->'email_replies');
+            new_prefs := jsonb_set(prefs, '{email_replies}', 'false'::jsonb, true);
             action_description := 'reply emails';
+            v_message := 'You have been unsubscribed from reply emails.';
         when 'reactions' then
-            new_prefs := jsonb_set(prefs, '{email_reactions}', 'false'::jsonb);
+            v_prev := jsonb_build_object('email_reactions', prefs->'email_reactions');
+            new_prefs := jsonb_set(prefs, '{email_reactions}', 'false'::jsonb, true);
             action_description := 'reaction emails';
+            v_message := 'You have been unsubscribed from reaction emails.';
         when 'digest' then
-            new_prefs := jsonb_set(prefs, '{email_frequency}', '"never"'::jsonb);
+            v_frequency := coalesce(prefs->>'email_frequency', 'daily');
+            if v_frequency = 'immediate' then
+                -- Keep immediate chat emails enabled; turn off document change digests only.
+                v_prev := jsonb_build_object('email_content_changes', prefs->'email_content_changes');
+                new_prefs := jsonb_set(prefs, '{email_content_changes}', 'false'::jsonb, true);
+            else
+                -- Daily/weekly users turn off email_enabled (never write legacy 'never').
+                v_prev := jsonb_build_object('email_enabled', prefs->'email_enabled');
+                new_prefs := jsonb_set(prefs, '{email_enabled}', 'false'::jsonb, true);
+            end if;
             action_description := 'digest emails';
+            v_message := 'You have been unsubscribed from digest emails.';
+        when 'weekly' then
+            v_prev := jsonb_build_object('email_frequency', prefs->'email_frequency');
+            new_prefs := jsonb_set(prefs, '{email_frequency}', '"weekly"'::jsonb, true);
+            action_description := 'weekly digest emails';
+            v_message := 'You have been switched to weekly digest emails.';
         when 'all' then
-            new_prefs := jsonb_set(prefs, '{email_enabled}', 'false'::jsonb);
+            v_prev := jsonb_build_object('email_enabled', prefs->'email_enabled');
+            new_prefs := jsonb_set(prefs, '{email_enabled}', 'false'::jsonb, true);
             action_description := 'all email notifications';
+            v_message := 'You have been unsubscribed from all email notifications.';
         else
             return jsonb_build_object(
                 'success', false,
@@ -2831,13 +3605,29 @@ begin
     set notification_preferences = new_prefs
     where id = p_user_id;
 
+    if p_action = 'digest' then
+        update public.email_queue
+           set status = 'skipped',
+               error_message = 'Unsubscribed from digest emails'
+         where user_id = p_user_id
+           and status = 'pending'
+           and email_type = 'digest';
+    elsif p_action = 'all' then
+        update public.email_queue
+           set status = 'skipped',
+               error_message = 'Unsubscribed from all emails'
+         where user_id = p_user_id
+           and status = 'pending';
+    end if;
+
     return jsonb_build_object(
         'success', true,
         'action', p_action,
         'action_description', action_description,
-        'email', v_user_email,
-        'message', 'You have been unsubscribed from ' || action_description || '.',
-        'user_id', p_user_id
+        'email', internal.mask_email(v_user_email),
+        'message', v_message,
+        'user_id', p_user_id,
+        'prev', v_prev
     );
 end;
 $$;
@@ -2904,10 +3694,11 @@ grant  execute on function public.cleanup_email_queue() to service_role;
 
 -- Unsubscribe write. Called from the /unsubscribe route with service_role,
 -- after Node has verified the token.
-revoke execute on function public.apply_unsubscribe(uuid, text) from public, anon, authenticated;
-grant  execute on function public.apply_unsubscribe(uuid, text) to service_role;
-comment on function public.apply_unsubscribe(uuid, text) is
-    'Turns off one email preference for the named user. Performs NO identity check: '
+revoke execute on function public.apply_unsubscribe(uuid, text, varchar, jsonb) from public, anon, authenticated;
+grant  execute on function public.apply_unsubscribe(uuid, text, varchar, jsonb) to service_role;
+comment on function public.apply_unsubscribe(uuid, text, varchar, jsonb) is
+    'Applies an unsubscribe, weekly downgrade, unfollow_doc, or undo action for the named user '
+    'and returns prev for lossless short-lived undo tokens. Performs NO identity check: '
     'the caller must verify the signed token first (see unsubscribeToken.ts). '
     'Granted to service_role only.';
 
@@ -2926,7 +3717,7 @@ ALTER FUNCTION internal.get_email_preferences(p_user_id uuid) SET search_path = 
 ALTER FUNCTION public.queue_email_notification() SET search_path = public;
 ALTER FUNCTION public.process_email_queue() SET search_path = public;
 ALTER FUNCTION public.cleanup_email_queue() SET search_path = public;
-ALTER FUNCTION public.apply_unsubscribe(p_user_id uuid, p_action text) SET search_path = public;
+ALTER FUNCTION public.apply_unsubscribe(p_user_id uuid, p_action text, p_document_id varchar, p_prev jsonb) SET search_path = public;
 
 
 -- ============================================================================
@@ -4583,42 +5374,23 @@ CREATE INDEX IF NOT EXISTS idx_channel_msg_counts_workspace_id
 -- 3. Create the queue
 SELECT FROM pgmq.create('message_counter');
 
--- 4. Trigger function to enqueue an increment event on message insert.
--- The payload workspace_id is informational. The worker reads the live
--- channel row, because a channel deleted after enqueue must drop the event.
--- Lookup is a PK probe on channels and adds < 1ms to the INSERT path.
-CREATE OR REPLACE FUNCTION public.on_message_insert_queue()
-RETURNS TRIGGER AS $$
-DECLARE
-    v_workspace_id text;
-BEGIN
-    SELECT workspace_id INTO v_workspace_id
-    FROM public.channels WHERE id = NEW.channel_id;
-
-    PERFORM pgmq.send(
-      'message_counter',
-      jsonb_build_object(
-        'channel_id',   NEW.channel_id,
-        'workspace_id', v_workspace_id,
-        'op',           'increment'
-      )
-    );
-  RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
--- 5. Apply the insert trigger to the messages table
-CREATE TRIGGER trigger_on_message_insert
-AFTER INSERT ON public.messages
-FOR EACH ROW
-EXECUTE FUNCTION public.on_message_insert_queue();
+-- 4-5. Insert increment moved into public.handle_message_insert_side_effects()
+--      in 10-func-notifications.sql (#858).
 
 -- 6. Trigger function to enqueue a decrement event on message delete.
 CREATE OR REPLACE FUNCTION public.on_message_delete_queue()
-RETURNS TRIGGER AS $$
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
 DECLARE
     v_workspace_id text;
 BEGIN
+    IF OLD.type = 'notification' THEN
+        RETURN OLD;
+    END IF;
+
     SELECT workspace_id INTO v_workspace_id
     FROM public.channels WHERE id = OLD.channel_id;
 
@@ -4632,12 +5404,16 @@ BEGIN
     );
   RETURN OLD;
 END;
-$$ LANGUAGE plpgsql;
+$$;
+
+REVOKE ALL ON FUNCTION public.on_message_delete_queue() FROM PUBLIC, anon, authenticated;
 
 -- 7. Apply the delete trigger to the messages table
+DROP TRIGGER IF EXISTS trigger_on_message_delete ON public.messages;
 CREATE TRIGGER trigger_on_message_delete
 AFTER DELETE ON public.messages
 FOR EACH ROW
+WHEN (OLD.type IS DISTINCT FROM 'notification')
 EXECUTE FUNCTION public.on_message_delete_queue();
 
 -- 7a. Soft-delete decrement.
@@ -4645,10 +5421,18 @@ EXECUTE FUNCTION public.on_message_delete_queue();
 -- channel_message_counts.message_count drifts upward forever. Fires only on
 -- the NULL -> NOT NULL transition so repeated UPDATEs don't double-count.
 CREATE OR REPLACE FUNCTION public.on_message_soft_delete_queue()
-RETURNS TRIGGER AS $$
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
 DECLARE
     v_workspace_id text;
 BEGIN
+    IF OLD.type = 'notification' THEN
+        RETURN NEW;
+    END IF;
+
     SELECT workspace_id INTO v_workspace_id
     FROM public.channels WHERE id = OLD.channel_id;
 
@@ -4662,12 +5446,15 @@ BEGIN
     );
   RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$$;
 
+REVOKE ALL ON FUNCTION public.on_message_soft_delete_queue() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS trigger_on_message_soft_delete ON public.messages;
 CREATE TRIGGER trigger_on_message_soft_delete
 AFTER UPDATE OF deleted_at ON public.messages
 FOR EACH ROW
-WHEN (OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL)
+WHEN (OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL AND OLD.type IS DISTINCT FROM 'notification')
 EXECUTE FUNCTION public.on_message_soft_delete_queue();
 
 -- 8. Batch worker function to process queued events
@@ -4778,17 +5565,7 @@ SELECT cron.schedule(
 -- Hardening: pin search_path = public on functions defined above
 -- (idempotent — safe to re-run)
 -- ============================================================
-ALTER FUNCTION public.on_message_insert_queue() SET search_path = public;
-ALTER FUNCTION public.on_message_delete_queue() SET search_path = public;
-ALTER FUNCTION public.on_message_soft_delete_queue() SET search_path = public;
 ALTER FUNCTION public.message_counter_batch_worker() SET search_path = public;
-
--- Trigger functions run as postgres (DEFINER) so internal side effects
--- (counters, previews, notifications) bypass RLS on side-effect tables.
--- search_path is already pinned above; flipping security mode is safe.
-ALTER FUNCTION public.on_message_insert_queue() SECURITY DEFINER;
-ALTER FUNCTION public.on_message_delete_queue() SECURITY DEFINER;
-ALTER FUNCTION public.on_message_soft_delete_queue() SECURITY DEFINER;
 
 
 -- ============================================================================
@@ -4835,11 +5612,14 @@ comment on function truncate_content(text, int) is
 /**
  * Preview label for a message row — prefers text, then attachment metadata.
  */
-create or replace function message_content_preview(
+create or replace function public.message_content_preview(
     p_content text,
     p_medias jsonb,
     p_type public.message_type default 'text'
-) returns text as $$
+) returns text
+language plpgsql
+set search_path = public
+as $$
 declare
     media_count int;
     first_name text;
@@ -4869,15 +5649,16 @@ begin
         return truncate_content(first_name);
     end if;
 
-    return truncate_content(case first_type
-        when 'image' then 'Photo'
-        when 'video' then 'Video'
-        when 'audio' then 'Audio'
-        when 'file' then 'File'
+    return truncate_content(case
+        when first_type = 'image' then 'Photo'
+        when first_type = 'video' then 'Video'
+        when first_type = 'audio' and coalesce(first_name, '') like 'voice-%' then 'Voice message'
+        when first_type = 'audio' then 'Audio'
+        when first_type = 'file' then 'File'
         else 'Attachment'
     end);
 end;
-$$ language plpgsql;
+$$;
 
 comment on function message_content_preview(text, jsonb, public.message_type) is
 'Generates sidebar/reply/notification preview text from message content or attachment metadata.';
@@ -4899,8 +5680,9 @@ ALTER FUNCTION public.message_content_preview(text, jsonb, public.message_type) 
 
 CREATE SCHEMA IF NOT EXISTS internal;
 
--- A Private document opens only for its owner (#396). No row means public.
--- An ownerless Private row opens for nobody, and a null user never owns one.
+-- A Private document opens only for its owner (#396); a trashed (is_deleted) document opens
+-- for nobody (#856). No row means public and live. An ownerless Private row opens for nobody,
+-- and a null user never owns one.
 CREATE OR REPLACE FUNCTION internal.can_open_document(p_document_id varchar, p_user_id uuid)
 RETURNS boolean
 LANGUAGE sql STABLE
@@ -4910,13 +5692,18 @@ AS $$
   SELECT NOT EXISTS (
     SELECT 1 FROM public.document_access da
     WHERE da.document_id = p_document_id
-      AND da.is_private
-      AND coalesce(da.owner_id = p_user_id, false) = false
+      AND (
+        da.is_deleted
+        OR (
+          da.is_private
+          AND coalesce(da.owner_id = p_user_id, false) = false
+        )
+      )
   );
 $$;
 
 COMMENT ON FUNCTION internal.can_open_document(varchar, uuid) IS
-'False when the document is Private and the user is not its owner. Reads public.document_access.';
+'False when the document is soft-deleted or is Private and the user is not its owner. Reads public.document_access.';
 
 CREATE OR REPLACE FUNCTION internal.is_workspace_member(p_workspace_id varchar)
 RETURNS boolean
@@ -4933,13 +5720,18 @@ AS $$
   AND NOT EXISTS (
     SELECT 1 FROM public.document_access da
     WHERE da.document_id = p_workspace_id
-      AND da.is_private
-      AND coalesce(da.owner_id = auth.uid(), false) = false
+      AND (
+        da.is_deleted
+        OR (
+          da.is_private
+          AND coalesce(da.owner_id = auth.uid(), false) = false
+        )
+      )
   );
 $$;
 
 COMMENT ON FUNCTION internal.is_workspace_member(varchar) IS
-'Active workspace membership predicate for RLS policies. False on a Private document the caller does not own.';
+'Active workspace membership predicate for RLS policies. False on a trashed document or a Private document the caller does not own.';
 
 CREATE OR REPLACE FUNCTION internal.is_channel_member(p_channel_id varchar)
 RETURNS boolean
@@ -4956,14 +5748,19 @@ AS $$
       AND NOT EXISTS (
         SELECT 1 FROM public.document_access da
         WHERE da.document_id = c.workspace_id
-          AND da.is_private
-          AND coalesce(da.owner_id = auth.uid(), false) = false
+          AND (
+            da.is_deleted
+            OR (
+              da.is_private
+              AND coalesce(da.owner_id = auth.uid(), false) = false
+            )
+          )
       )
   );
 $$;
 
 COMMENT ON FUNCTION internal.is_channel_member(varchar) IS
-'Active channel membership predicate for RLS policies. False on a Private document the caller does not own.';
+'Active channel membership predicate for RLS policies. False on a trashed document or a Private document the caller does not own.';
 
 CREATE OR REPLACE FUNCTION internal.can_read_channel(p_channel_id varchar)
 RETURNS boolean
@@ -4977,8 +5774,13 @@ AS $$
       AND NOT EXISTS (
         SELECT 1 FROM public.document_access da
         WHERE da.document_id = c.workspace_id
-          AND da.is_private
-          AND coalesce(da.owner_id = auth.uid(), false) = false
+          AND (
+            da.is_deleted
+            OR (
+              da.is_private
+              AND coalesce(da.owner_id = auth.uid(), false) = false
+            )
+          )
       )
       AND (
         c.type = 'PUBLIC'
@@ -4993,7 +5795,7 @@ AS $$
 $$;
 
 COMMENT ON FUNCTION internal.can_read_channel(varchar) IS
-'PUBLIC bypass + active channel membership; read-eligibility predicate. False on a Private document the caller does not own.';
+'PUBLIC bypass + active channel membership; read-eligibility predicate. False on a trashed document or a Private document the caller does not own.';
 
 
 -- ============================================================================
@@ -5014,7 +5816,7 @@ GRANT USAGE ON SCHEMA internal TO authenticated, service_role;
  * Description: Creates a new user record in public.users when a new auth user is registered.
  * Trigger: Executes after INSERT on auth.users, and after the UPDATE that turns an
  *          anonymous user into a permanent one (see on_auth_user_converted below)
- * Action: Generates a username based on name or email, sanitizes it, ensures uniqueness,
+ * Action: Generates a username based on name or email, sanitizes and deduplicates it,
  *         and creates the public user profile with data from auth metadata.
  * Returns: The NEW record (trigger standard)
  */
@@ -5024,7 +5826,7 @@ CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = ''
+SET search_path = public
 AS $$
 DECLARE
   raw_username TEXT;
@@ -5070,7 +5872,7 @@ BEGIN
   -- Sanitize username: replace invalid chars with underscores
   sanitized_username := pg_catalog.regexp_replace(raw_username, '[^a-z0-9_-]', '_', 'g');
 
-  -- Ensure username starts with a letter
+  -- Prefix usernames that do not start with a letter
   IF sanitized_username !~ '^[a-z]' THEN
     sanitized_username := 'user_' || sanitized_username;
   END IF;
@@ -5078,27 +5880,36 @@ BEGIN
   -- Apply length constraints (max 30 chars)
   sanitized_username := pg_catalog.left(sanitized_username, 30);
 
-  -- Ensure minimum length requirement (3 chars)
+  -- Pad usernames shorter than 3 chars
   IF pg_catalog.char_length(sanitized_username) < 3 THEN
     sanitized_username := sanitized_username || '_usr';
   END IF;
 
-  -- Ensure username uniqueness
+  -- Deduplicate username against existing rows
   final_username := sanitized_username;
   WHILE EXISTS (SELECT 1 FROM public.users WHERE public.users.username = final_username) LOOP
     name_suffix := name_suffix + 1;
     final_username := pg_catalog.left(sanitized_username || '_' || name_suffix::TEXT, 30);
   END LOOP;
 
-  -- Ensure email is not NULL (required by public.users constraint)
+  -- Require non-NULL email (enforced by public.users constraint)
   IF new.email IS NULL THEN
     RAISE EXCEPTION 'Email is required for user creation';
   END IF;
 
   -- The conversion trigger re-enters this function for an id that may already
   -- have a profile; a raise here would abort GoTrue's transaction and break sign-up.
-  INSERT INTO public.users (id, full_name, avatar_url, email, username)
-  VALUES (new.id, user_full_name, user_avatar_url, new.email, final_username)
+  -- Brand-new accounts receive R1 + R9 defaults (#863); legacy '{}' accounts remain
+  -- opted out because internal.is_email_enabled() keeps its false fallback.
+  INSERT INTO public.users (id, full_name, avatar_url, email, username, notification_preferences)
+  VALUES (
+    new.id,
+    user_full_name,
+    user_avatar_url,
+    new.email,
+    final_username,
+    '{"email_enabled":true,"email_frequency":"immediate","email_mentions":true,"email_replies":true,"email_content_changes":true,"push_reactions":false}'::jsonb
+  )
   ON CONFLICT (id) DO NOTHING;
 
   RETURN new;
@@ -5188,7 +5999,6 @@ GRANT EXECUTE ON FUNCTION internal.is_user_online(uuid) TO service_role;
 -- Hardening: pin search_path = public on functions defined above
 -- (idempotent — safe to re-run)
 -- ============================================================
-ALTER FUNCTION public.handle_new_user() SET search_path = public;
 ALTER FUNCTION public.update_user_online_at() SET search_path = public;
 ALTER FUNCTION internal.is_user_online(p_user_id uuid) SET search_path = public;
 
@@ -5297,6 +6107,101 @@ USING (
 -- A line comment, not comment on policy: postgres does not own realtime.messages.
 -- profile_topic_access: a user subscribes only to profile:<auth.uid()>, the
 -- private topic broadcast_profile_change() sends to.
+
+----------------------------------------------------
+----------------------------------------------------
+
+-- Re-enable email notifications after a hard bounce/complaint (#857).
+-- Strips email_bounce_info, sets email_enabled = true, and stamps email_reenabled_at
+-- so internal.is_email_suppressed ignores bounces older than this re-enable.
+create or replace function public.reenable_email_notifications()
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+    v_user_id uuid := auth.uid();
+    v_next jsonb;
+begin
+    if v_user_id is null then
+        raise exception 'unauthenticated' using errcode = '42501';
+    end if;
+
+    update public.users
+       set notification_preferences = (notification_preferences - 'email_bounce_info')
+                                      || jsonb_build_object('email_enabled', true),
+           email_reenabled_at = now()
+     where id = v_user_id
+       and deleted_at is null
+     returning notification_preferences into v_next;
+
+    return v_next;
+end;
+$$;
+
+comment on function public.reenable_email_notifications() is
+'Re-enables email notifications for the authenticated user, clears email_bounce_info, and stamps email_reenabled_at to lift older bounce suppression.';
+
+revoke all on function public.reenable_email_notifications() from public, anon;
+grant execute on function public.reenable_email_notifications() to authenticated;
+
+-- Sync auth.users email changes into public.users (#857).
+create or replace function public.sync_auth_user_email()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+    update public.users
+       set email = new.email
+     where id = new.id
+       and email is distinct from new.email;
+    return new;
+end;
+$$;
+
+revoke all on function public.sync_auth_user_email() from public, anon, authenticated;
+
+drop trigger if exists on_auth_user_email_updated on auth.users;
+create trigger on_auth_user_email_updated
+    after update of email on auth.users
+    for each row
+    when (
+        old.email is not null
+        and new.email is not null
+        and old.email is distinct from new.email
+    )
+    execute function public.sync_auth_user_email();
+
+-- Changing a live user's email address lifts prior bounce suppression and clears email_bounce_info (#857).
+create or replace function public.handle_user_email_changed()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+    new.email_reenabled_at := now();
+    if new.notification_preferences ? 'email_bounce_info' then
+        new.notification_preferences := new.notification_preferences - 'email_bounce_info';
+    end if;
+    return new;
+end;
+$$;
+
+revoke all on function public.handle_user_email_changed() from public, anon, authenticated;
+
+drop trigger if exists on_user_email_changed on public.users;
+create trigger on_user_email_changed
+    before update of email on public.users
+    for each row
+    when (
+        old.email is distinct from new.email
+        and new.deleted_at is null
+    )
+    execute function public.handle_user_email_changed();
 
 
 -- ============================================================================
@@ -5661,43 +6566,9 @@ execute function decrement_channel_member_count();
 comment on trigger decrement_member_count on public.channel_members is
 'Automatically decrements the member count when a member is removed from a channel.';
 
-/**
- * Function: prevent_duplicate_channel_member
- * Description: Prevents adding the same user to a channel multiple times
- * Trigger: Executes before INSERT on public.channel_members
- * Action: Checks if the user is already a member of the channel and raises exception if true
- * Returns: The NEW record (trigger standard) if the user is not already a member
- */
-create or replace function prevent_duplicate_channel_member()
-returns trigger as $$
-begin
-    -- Check if a record already exists with the same channel_id and member_id
-    if exists (
-        select 1
-        from public.channel_members
-        where channel_id = new.channel_id
-        and member_id = new.member_id
-    ) then
-        -- If exists, raise an exception
-        raise exception 'This user is already a member of the channel.';
-    end if;
-
-    -- If not, allow the insertion
-    return new;
-end;
-$$ language plpgsql;
-
-comment on function prevent_duplicate_channel_member() is
-'Prevents adding the same user to a channel multiple times.';
-
--- Trigger: check_duplicate_member
-create trigger check_duplicate_member
-before insert on public.channel_members
-for each row
-execute function prevent_duplicate_channel_member();
-
-comment on trigger check_duplicate_member on public.channel_members is
-'Ensures a user cannot be added to the same channel multiple times.';
+-- check_duplicate_member / prevent_duplicate_channel_member retired (#858);
+-- idx_channel_members_channel_id_member_id enforces uniqueness natively so
+-- ON CONFLICT (channel_id, member_id) DO NOTHING works without raising.
 
 -- ============================================================
 -- Hardening: pin search_path = public on functions defined above
@@ -5706,7 +6577,6 @@ comment on trigger check_duplicate_member on public.channel_members is
 ALTER FUNCTION public.add_channel_creator_as_admin() SET search_path = public;
 ALTER FUNCTION public.increment_channel_member_count() SET search_path = public;
 ALTER FUNCTION public.decrement_channel_member_count() SET search_path = public;
-ALTER FUNCTION public.prevent_duplicate_channel_member() SET search_path = public;
 
 -- Trigger functions run as postgres (DEFINER) so internal side effects
 -- (counters, previews, notifications) bypass RLS on side-effect tables.
@@ -5714,7 +6584,6 @@ ALTER FUNCTION public.prevent_duplicate_channel_member() SET search_path = publi
 ALTER FUNCTION public.add_channel_creator_as_admin() SECURITY DEFINER;
 ALTER FUNCTION public.increment_channel_member_count() SECURITY DEFINER;
 ALTER FUNCTION public.decrement_channel_member_count() SECURITY DEFINER;
-ALTER FUNCTION public.prevent_duplicate_channel_member() SECURITY DEFINER;
 
 
 -- ============================================================================
@@ -5741,69 +6610,85 @@ ALTER FUNCTION public.prevent_duplicate_channel_member() SECURITY DEFINER;
  *   - Updates channel last_message_preview if needed
  * Returns: The NEW record (trigger standard)
  */
-CREATE OR REPLACE FUNCTION handle_message_soft_delete() RETURNS TRIGGER AS $$
+CREATE OR REPLACE FUNCTION public.handle_message_soft_delete()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
 DECLARE
-    current_metadata JSONB;
+    v_channel_id VARCHAR(36);
 BEGIN
-    -- Set deleted_at timestamp for soft delete
-    NEW.deleted_at := NOW();
-
     IF TG_OP = 'UPDATE' THEN
+        -- Strict lock order matching handle_message_insert_side_effects():
+        -- lock channels(id) first, then channel_members ordered by member_id ASC (#858).
+        IF OLD.channel_id IS NOT NULL THEN
+            SELECT id
+              INTO v_channel_id
+              FROM public.channels
+             WHERE id = OLD.channel_id
+               FOR NO KEY UPDATE;
+        END IF;
+
         -- Delete pinned message
         DELETE FROM public.pinned_messages WHERE message_id = OLD.id;
 
-        -- Decrement unread count for users with unread notifications for this message
-        -- Must happen BEFORE deleting notifications so we know who to decrement
-        UPDATE public.channel_members cm
-        SET unread_message_count = GREATEST(0, unread_message_count - 1)
-        FROM (
-            SELECT receiver_user_id, channel_id
-            FROM public.notifications
-            WHERE message_id = OLD.id AND readed_at IS NULL
-        ) n
-        WHERE cm.channel_id = n.channel_id AND cm.member_id = n.receiver_user_id;
+        -- Decrement unread_message_count for active members whose cursor is behind OLD.seq.
+        -- Symmetric inverse of handle_message_insert_side_effects() (skip notice rows).
+        IF v_channel_id IS NOT NULL AND OLD.type IS DISTINCT FROM 'notification'::public.message_type THEN
+            WITH locked AS (
+                SELECT cm.id
+                  FROM public.channel_members cm
+                 WHERE cm.channel_id = OLD.channel_id
+                   AND cm.member_id <> OLD.user_id
+                   AND cm.left_at IS NULL
+                   AND cm.last_read_seq < OLD.seq
+                   AND COALESCE(cm.unread_message_count, 0) > 0
+                 ORDER BY cm.member_id ASC
+                   FOR UPDATE
+            )
+            UPDATE public.channel_members cm
+               SET unread_message_count = GREATEST(0, COALESCE(cm.unread_message_count, 0) - 1)
+              FROM locked
+             WHERE cm.id = locked.id;
+        END IF;
 
         -- Delete associated notifications
         DELETE FROM public.notifications WHERE message_id = OLD.id;
 
         -- Update reply previews
         UPDATE public.messages
-        SET replied_message_preview = 'The message has been deleted'
-        WHERE reply_to_message_id = OLD.id;
+           SET replied_message_preview = 'The message has been deleted'
+         WHERE reply_to_message_id = OLD.id;
 
         -- Refresh the channel preview to the next-newest non-deleted message.
-        -- If OLD wasn't the latest, this resolves to the same row already in
-        -- last_message_preview (no-op effect). If OLD was the latest, this
-        -- pulls in the previous message. NULL when the channel is now empty.
-        IF OLD.channel_id IS NOT NULL AND EXISTS (SELECT 1 FROM public.channels WHERE id = OLD.channel_id) THEN
+        IF v_channel_id IS NOT NULL THEN
             UPDATE public.channels
-            SET last_message_preview = (
-                    SELECT message_content_preview(m.content, m.medias, m.type)
-                    FROM public.messages m
-                    WHERE m.channel_id = OLD.channel_id
-                      AND m.deleted_at IS NULL
-                      AND m.id <> OLD.id
-                    ORDER BY m.created_at DESC, m.id DESC
-                    LIMIT 1
-                ),
-                last_activity_at = NOW()
-            WHERE id = OLD.channel_id;
+               SET last_message_preview = (
+                       SELECT public.message_content_preview(m.content, m.medias, m.type)
+                         FROM public.messages m
+                        WHERE m.channel_id = OLD.channel_id
+                          AND m.deleted_at IS NULL
+                          AND m.id <> OLD.id
+                        ORDER BY m.created_at DESC, m.id DESC
+                        LIMIT 1
+                   ),
+                   last_activity_at = now()
+             WHERE id = v_channel_id;
         END IF;
 
-        -- Remove the reply from the metadata of the original message
+        -- Atomically remove the deleted reply ID from the parent's metadata.replied array.
         IF NEW.reply_to_message_id IS NOT NULL THEN
-            SELECT metadata INTO current_metadata FROM public.messages
-            WHERE id = NEW.reply_to_message_id;
-
-            IF current_metadata IS NOT NULL THEN
-                -- Remove the deleted message ID from the 'replied' array
-                current_metadata := jsonb_set(current_metadata, '{replied}', (current_metadata->'replied') - NEW.id::text);
-
-                -- Update the original message's metadata
-                UPDATE public.messages
-                SET metadata = current_metadata
-                WHERE id = NEW.reply_to_message_id;
-            END IF;
+            UPDATE public.messages
+               SET metadata = jsonb_set(
+                       metadata,
+                       '{replied}',
+                       (metadata->'replied') - NEW.id::text,
+                       FALSE
+                   )
+             WHERE id = NEW.reply_to_message_id
+               AND jsonb_typeof(metadata) = 'object'
+               AND jsonb_typeof(metadata->'replied') = 'array';
         END IF;
 
         -- Anon viewers can't observe soft-deletes via postgres_changes — the
@@ -5825,9 +6710,11 @@ BEGIN
         RETURN NEW;
     END IF;
 
-    RETURN NULL; -- Should not reach here for an UPDATE trigger
+    RETURN NULL;
 END;
-$$ LANGUAGE plpgsql;
+$$;
+
+REVOKE ALL ON FUNCTION public.handle_message_soft_delete() FROM PUBLIC, anon, authenticated;
 
 COMMENT ON FUNCTION handle_message_soft_delete() IS 'Performs cleanup operations when a message is soft-deleted including updating previews and removing references.';
 
@@ -5878,33 +6765,50 @@ EXECUTE FUNCTION public.clear_deleted_message_text();
  * Action: Updates previews in notifications, replies, and channel
  * Returns: The NEW record (trigger standard)
  */
-CREATE OR REPLACE FUNCTION update_message_preview_on_edit()
-RETURNS TRIGGER AS $$
+CREATE OR REPLACE FUNCTION public.update_message_preview_on_edit()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
 DECLARE
     truncated_content TEXT;
 BEGIN
-    truncated_content := message_content_preview(NEW.content, NEW.medias, NEW.type);
+    IF NEW.deleted_at IS NOT NULL THEN
+        RETURN NEW;
+    END IF;
+
+    truncated_content := public.message_content_preview(NEW.content, NEW.medias, NEW.type);
 
     -- Update unread notification preview
     UPDATE public.notifications
-    SET message_preview = truncated_content
-    WHERE message_id = NEW.id AND readed_at IS NULL;
+       SET message_preview = truncated_content
+     WHERE message_id = NEW.id AND readed_at IS NULL;
 
     -- Update previews for messages that are replies to the edited message
     UPDATE public.messages
-    SET replied_message_preview = truncated_content
-    WHERE reply_to_message_id = NEW.id;
+       SET replied_message_preview = truncated_content
+     WHERE reply_to_message_id = NEW.id;
 
-    -- Update last message preview in the channel of the edited message
-    IF NEW.channel_id IS NOT NULL AND EXISTS (SELECT 1 FROM public.channels WHERE id = NEW.channel_id) THEN
+    -- Update channel last_message_preview only if this live message is the latest in the channel (#858).
+    IF NEW.channel_id IS NOT NULL THEN
         UPDATE public.channels
-        SET last_message_preview = truncated_content
-        WHERE id = NEW.channel_id;
+           SET last_message_preview = truncated_content
+         WHERE id = NEW.channel_id
+           AND NOT EXISTS (
+               SELECT 1
+                 FROM public.messages m
+                WHERE m.channel_id = NEW.channel_id
+                  AND m.deleted_at IS NULL
+                  AND m.seq > NEW.seq
+           );
     END IF;
 
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$$;
+
+REVOKE ALL ON FUNCTION public.update_message_preview_on_edit() FROM PUBLIC, anon, authenticated;
 
 COMMENT ON FUNCTION update_message_preview_on_edit() IS 'Updates message previews in various tables when a message is edited.';
 
@@ -6038,7 +6942,7 @@ create or replace function public.remove_reaction(
 language plpgsql
 volatile
 security definer
-set search_path = ''
+set search_path = public
 as $$
 declare
   v_uid uuid := (select auth.uid());
@@ -6077,6 +6981,13 @@ begin
   end if;
 
   update public.messages set reactions = v_reactions where id = p_message_id;
+
+  delete from public.notifications
+   where message_id = p_message_id
+     and sender_user_id = v_uid
+     and type = 'reaction'::public.notification_category
+     and readed_at is null
+     and (message_preview = p_emoji or message_preview like p_emoji || ' %');
 
   return v_reactions;
 end;
@@ -6761,13 +7672,18 @@ execute function internal.enforce_media_workspace_quota();
 -- File: 10-5-func-replied_msg.sql
 -- ============================================================================
 
--- Reply-aware row hooks: snapshot the parent preview, mirror the new id
--- onto the parent's replied[] metadata, and refresh the channel preview.
+-- Reply-aware row hook: snapshot the parent preview before insert.
+-- Reply metadata tracking and channel preview updates moved into
+-- handle_message_insert_side_effects() in 10-func-notifications.sql (#858).
 
 -- Stamps the parent's truncated content onto the reply row before insert
 -- so the UI can render the quoted preview without an extra join.
-CREATE OR REPLACE FUNCTION set_replied_message_preview()
-RETURNS TRIGGER AS $$
+CREATE OR REPLACE FUNCTION public.set_replied_message_preview()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
 DECLARE
     parent_channel_id public.messages.channel_id%TYPE;
     original_message_content TEXT;
@@ -6777,8 +7693,7 @@ DECLARE
 BEGIN
     -- Only proceed if this message is a reply
     IF NEW.reply_to_message_id IS NOT NULL THEN
-        -- A reply must stay in its parent's channel. No deleted_at filter:
-        -- create_reply_notification reads a soft-deleted parent too.
+        -- A reply must stay in its parent's channel.
         SELECT channel_id
           INTO parent_channel_id
           FROM public.messages
@@ -6811,123 +7726,21 @@ BEGIN
     -- Proceed with the insert operation
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$$;
 
-COMMENT ON FUNCTION set_replied_message_preview() IS 'Sets the preview content for replied messages by truncating the original message content.';
+COMMENT ON FUNCTION public.set_replied_message_preview() IS 'Sets the preview content for replied messages by truncating the original message content.';
+
+REVOKE ALL ON FUNCTION public.set_replied_message_preview() FROM PUBLIC, anon, authenticated;
 
 -- Trigger: set_reply_message_preview
 DROP TRIGGER IF EXISTS set_reply_message_preview ON public.messages;
 CREATE TRIGGER set_reply_message_preview
 BEFORE INSERT ON public.messages
 FOR EACH ROW
-EXECUTE FUNCTION set_replied_message_preview();
+WHEN (NEW.reply_to_message_id IS NOT NULL)
+EXECUTE FUNCTION public.set_replied_message_preview();
 
 COMMENT ON TRIGGER set_reply_message_preview ON public.messages IS 'Sets the replied_message_preview field when a new reply message is created.';
-
--- Appends the new reply id into the parent's metadata.replied[] so the
--- parent row carries an inline list of replies for the UI.
-CREATE OR REPLACE FUNCTION update_original_message_metadata()
-RETURNS TRIGGER AS $$
-DECLARE
-    current_metadata JSONB;
-BEGIN
-    -- Only proceed if this message is a reply
-    IF NEW.reply_to_message_id IS NOT NULL THEN
-        -- Generate a new ID if not provided
-        IF NEW.id IS NULL THEN
-            NEW.id := uuid_generate_v4();
-        END IF;
-
-        -- Retrieve the current metadata of the original message, only if not deleted
-        SELECT metadata INTO current_metadata FROM public.messages
-        WHERE id = NEW.reply_to_message_id AND deleted_at IS NULL;
-
-        IF FOUND THEN
-            -- Initialize metadata if null
-            IF current_metadata IS NULL THEN
-                current_metadata := '{}'::jsonb;
-            END IF;
-
-            -- Check if the 'replied' key exists, if not initialize it as an empty array
-            IF NOT (current_metadata ? 'replied') THEN
-                current_metadata := current_metadata || jsonb_build_object('replied', '[]'::jsonb);
-            END IF;
-
-            -- Append the new message ID to the 'replied' array
-            current_metadata := jsonb_set(
-                current_metadata,
-                '{replied}',
-                (current_metadata->'replied') || to_jsonb(NEW.id::text)
-            );
-
-            -- Update the original message's metadata
-            UPDATE public.messages
-            SET metadata = current_metadata
-            WHERE id = NEW.reply_to_message_id;
-        END IF;
-    END IF;
-
-    -- Proceed with the insert operation
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-COMMENT ON FUNCTION update_original_message_metadata() IS 'Updates the metadata of the original message to track reply message IDs.';
-
--- Trigger: track_message_replies
-DROP TRIGGER IF EXISTS track_message_replies ON public.messages;
-CREATE TRIGGER track_message_replies
-BEFORE INSERT ON public.messages
-FOR EACH ROW
-EXECUTE FUNCTION update_original_message_metadata();
-
-COMMENT ON TRIGGER track_message_replies ON public.messages IS 'Updates the original message metadata to track reply message IDs.';
-
--- Bumps last_message_preview / last_activity_at on the channel so the
--- sidebar can sort and preview without scanning messages.
-CREATE OR REPLACE FUNCTION update_channel_preview_on_new_message() RETURNS TRIGGER AS $$
-DECLARE
-    truncated_content TEXT;
-BEGIN
-    truncated_content := message_content_preview(NEW.content, NEW.medias, NEW.type);
-
-    IF EXISTS (SELECT 1 FROM public.channels WHERE id = NEW.channel_id) THEN
-        UPDATE public.channels
-        SET last_message_preview = truncated_content,
-            last_activity_at = timezone('utc', now())
-        WHERE id = NEW.channel_id;
-    END IF;
-
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-COMMENT ON FUNCTION update_channel_preview_on_new_message() IS 'Updates the last message preview in a channel when a new message is inserted.';
-
--- Trigger: update_channel_preview
-DROP TRIGGER IF EXISTS update_channel_preview ON public.messages;
-CREATE TRIGGER update_channel_preview
-AFTER INSERT ON public.messages
-FOR EACH ROW
-EXECUTE FUNCTION update_channel_preview_on_new_message();
-
-COMMENT ON TRIGGER update_channel_preview ON public.messages IS 'Updates the channel preview when a new message is posted.';
-
-
--- ============================================================
--- Hardening: pin search_path = public on functions defined above
--- (idempotent — safe to re-run)
--- ============================================================
-ALTER FUNCTION public.set_replied_message_preview() SET search_path = public;
-ALTER FUNCTION public.update_original_message_metadata() SET search_path = public;
-ALTER FUNCTION public.update_channel_preview_on_new_message() SET search_path = public;
-
--- Trigger functions run as postgres (DEFINER) so internal side effects
--- (counters, previews, notifications) bypass RLS on side-effect tables.
--- search_path is already pinned above; flipping security mode is safe.
-ALTER FUNCTION public.set_replied_message_preview() SECURITY DEFINER;
-ALTER FUNCTION public.update_original_message_metadata() SECURITY DEFINER;
-ALTER FUNCTION public.update_channel_preview_on_new_message() SECURITY DEFINER;
 
 
 -- ============================================================================
@@ -7344,13 +8157,12 @@ comment on function public.get_document_members(text) is
 revoke execute on function public.get_document_members(text) from public, anon;
 grant execute on function public.get_document_members(text) to authenticated, service_role;
 
--- The content-change subscription is workspace membership itself. There is no
--- new table: content_email_muted_at holds the whole state, null means following.
+-- Content-change follow lives on workspace_members.follow_state ('none' | 'following' | 'muted').
+-- content_email_muted_at stays synced during rollout ('muted' sets a timestamp, others clear null).
 
--- Mutes or unmutes content-change mail for the caller on one document.
+-- Explicitly follows or mutes content-change notifications for the caller on one document.
 -- UPDATE-only: an upsert fires notify_on_workspace_join, which posts a
--- "joined" chat message. updated_at is join_workspace's last-visit stamp and
--- the roster renders it, so this never names that column.
+-- "joined" chat message. Never writes left_at (R4) or updated_at (roster "Last seen").
 create or replace function public.set_document_follow(
     p_document_id varchar(36),
     p_follow boolean
@@ -7373,7 +8185,8 @@ begin
     end if;
 
     update public.workspace_members
-       set content_email_muted_at = case when p_follow then null else timezone('utc', now()) end
+       set follow_state = case when p_follow then 'following' else 'muted' end,
+           content_email_muted_at = case when p_follow then null else timezone('utc', now()) end
      where workspace_id = p_document_id
        and member_id = v_user_id
        and left_at is null;
@@ -7383,10 +8196,10 @@ end;
 $$;
 
 comment on function public.set_document_follow(varchar, boolean) is
-'Sets the caller''s content-change follow state for one document. p_document_id is the documentId verbatim, the value held in workspace_members.workspace_id and workspaces.id, never workspaces.slug. UPDATE-only, and never writes updated_at. Returns true when a membership row matched, false when the caller has no active membership.';
+'Sets the caller''s content-change follow state for one document (''following'' when true, sticky ''muted'' when false) and keeps content_email_muted_at synced. p_document_id is the documentId verbatim, the value held in workspace_members.workspace_id and workspaces.id, never workspaces.slug. UPDATE-only; never writes left_at or updated_at. Returns true when an active membership row matched, false otherwise.';
 
--- Reads the same state back. Null means the caller has no active membership
--- row, which is a different answer from "muted".
+-- Reads the same state back. Passive 'none' and sticky 'muted' both read false;
+-- null means the caller has no active membership row.
 create or replace function public.get_document_follow_state(p_document_id varchar(36))
 returns boolean
 language sql
@@ -7394,7 +8207,7 @@ stable
 security definer
 set search_path = public
 as $$
-    select wm.content_email_muted_at is null
+    select wm.follow_state = 'following'
     from public.workspace_members wm
     where wm.workspace_id = p_document_id
       and wm.member_id = auth.uid()
@@ -7402,7 +8215,7 @@ as $$
 $$;
 
 comment on function public.get_document_follow_state(varchar) is
-'Returns the caller''s content-change follow state for one document: true when following, false when muted, null when the caller has no active membership. p_document_id is the documentId verbatim, the value held in workspace_members.workspace_id, never workspaces.slug.';
+'Returns the caller''s content-change follow state for one document: true when follow_state = ''following'', false when ''none'' (passive) or ''muted'', null when the caller has no active membership. p_document_id is the documentId verbatim, the value held in workspace_members.workspace_id, never workspaces.slug.';
 
 -- Stated here like every other browser-facing function in this file. §5 of
 -- 29-lint-hardening sweeps it away on a local seed and §6 restores it, but the
@@ -7466,10 +8279,10 @@ grant  execute on function public.mark_document_connection_closed(varchar, uuid,
 -- Fan-out triggers for message-driven notifications (mentions, @everyone,
 -- replies, reactions, regular sends) and unread-count maintenance.
 
--- One receiver gate for every notification row (#396). It drops a row for an erased
--- (soft-deleted) receiver, or one who cannot open the channel's document. So the bell,
--- push and email (all AFTER INSERT) never fire. A row with no channel skips the document
--- check only. Both lookups hit a primary key.
+-- One receiver gate for every notification row (#396, #856). It drops a row for an erased
+-- (soft-deleted) receiver, one who cannot open the channel's document, or one without an
+-- active channel_members row on a non-PUBLIC channel. So the bell, push and email (all
+-- AFTER INSERT) never fire. A row with no channel skips the channel/document check only.
 create or replace function internal.skip_unopenable_notification()
 returns trigger
 language plpgsql
@@ -7489,7 +8302,19 @@ begin
         select 1
           from public.channels c
          where c.id = new.channel_id
-           and not internal.can_open_document(c.workspace_id, new.receiver_user_id)
+           and (
+               not internal.can_open_document(c.workspace_id, new.receiver_user_id)
+               or (
+                   c.type is distinct from 'PUBLIC'
+                   and not exists (
+                       select 1
+                         from public.channel_members cm
+                        where cm.channel_id = c.id
+                          and cm.member_id = new.receiver_user_id
+                          and cm.left_at is null
+                   )
+               )
+           )
     ) then
         return null;
     end if;
@@ -7508,7 +8333,7 @@ create trigger skip_unopenable_notification
 -- A picked mention node names its user by data-id, so a rename keeps it (#415). A typed token
 -- is @ plus the longest run of [A-Za-z0-9_-], at the start or after a character outside that set.
 -- It names the exact username holder, unless it equals a node's data-label in the same message.
--- A junk or 'everyone' id drops out. The @everyone WHEN clauses keep their own copy of the regex.
+-- A junk or 'everyone' id drops out. Capped at 20 distinct users (#856).
 create or replace function internal.mentioned_user_ids(p_content text, p_html text)
 returns setof uuid
 language sql
@@ -7521,231 +8346,228 @@ as $$
           from regexp_matches(coalesce(p_html, ''), '<span\s[^>]*>', 'g') as tag
          where tag[1] ~ '\sdata-type="mention"'
     )
-    select n.id::uuid
-      from nodes n
-     where n.id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-    union
-    select u.id
-      from regexp_matches(coalesce(p_content, ''), '(?:^|[^A-Za-z0-9_-])@([A-Za-z0-9_-]+)', 'g') as token
-      join public.users u on u.username = token[1]
-     where token[1] <> 'everyone'
-       and not exists (select 1 from nodes n where n.label = token[1]);
+    select id
+      from (
+          select n.id::uuid as id
+            from nodes n
+           where n.id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+          union
+          select u.id
+            from regexp_matches(coalesce(p_content, ''), '(?:^|[^A-Za-z0-9_-])@([A-Za-z0-9_-]+)', 'g') as token
+            join public.users u on u.username = token[1]
+           where token[1] <> 'everyone'
+             and not exists (select 1 from nodes n where n.label = token[1])
+      ) mentioned
+     limit 20;
 $$;
 
 revoke all on function internal.mentioned_user_ids(text, text) from public, anon, authenticated;
 
--- Fans out one notification per mentioned channel member.
-CREATE OR REPLACE FUNCTION create_mention_notifications()
+-- Single ordered AFTER INSERT trigger on public.messages (#858).
+-- Replaces create_mention_notifications, create_reply_notification,
+-- create_everyone_notifications, create_regular_message_notifications,
+-- increment_unread_count_on_new_message, update_channel_preview_on_new_message,
+-- update_original_message_metadata, and on_message_insert_queue.
+-- Strict lock order: channels (FOR NO KEY UPDATE) -> channel_members (ORDER BY member_id ASC FOR UPDATE).
+CREATE OR REPLACE FUNCTION public.handle_message_insert_side_effects()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
-    is_channel_muted BOOLEAN;
-    truncated_content TEXT;
+    v_workspace_id    VARCHAR(36);
+    v_channel_type    public.channel_type;
+    v_channel_muted   BOOLEAN;
+    v_last_everyone_at TIMESTAMPTZ;
+    v_preview         TEXT;
+    v_has_everyone    BOOLEAN := FALSE;
+    v_allow_everyone  BOOLEAN := FALSE;
+    v_mentioned_ids   UUID[] := '{}'::uuid[];
+    v_reply_author_id UUID;
 BEGIN
-    -- 1) Check if the channel exists and notifications are not globally muted on the channel
-    SELECT mute_in_app_notifications
-      INTO is_channel_muted
-      FROM public.channels
-     WHERE id = NEW.channel_id;
-
-    IF NOT FOUND THEN
-        -- Channel does not exist
-        RETURN NEW;
-    END IF;
-
-    IF is_channel_muted THEN
-        -- Channel-level mute is enabled, no notifications
-        RETURN NEW;
-    END IF;
-
-    -- 2) Verify that the sender exists (and is not deleted)
-    IF NOT EXISTS (
-        SELECT 1
-          FROM public.users
-         WHERE id = NEW.user_id
-    ) THEN
-        -- Sender does not exist
-        RETURN NEW;
-    END IF;
-
-    -- 3) Truncate message content for preview
-    truncated_content := message_content_preview(NEW.content, NEW.medias, NEW.type);
-
-    -- 4) One row per mentioned member who has not muted.
-    INSERT INTO public.notifications (
-        receiver_user_id,
-        sender_user_id,
-        type,
-        message_id,
-        channel_id,
-        message_preview,
-        created_at
-    )
-    SELECT
-        m.id,
-        NEW.user_id,
-        'mention',
-        NEW.id,
-        NEW.channel_id,
-        truncated_content,
-        timezone('utc', now())
-    FROM internal.mentioned_user_ids(NEW.content, NEW.html) AS m(id)
-    JOIN public.channel_members cm ON cm.member_id = m.id AND cm.channel_id = NEW.channel_id
-    WHERE m.id <> NEW.user_id
-      AND cm.mute_in_app_notifications = false
-      AND cm.notif_state <> 'MUTED';
-
-    RETURN NEW;
-END;
-$$;
-
-COMMENT ON FUNCTION create_mention_notifications() IS 'Creates notifications for users who are mentioned with @username in a message.';
-
--- Trigger: create_mention_notifications
-DROP TRIGGER IF EXISTS create_mention_notifications ON public.messages;
-CREATE TRIGGER create_mention_notifications
-AFTER INSERT ON public.messages
-FOR EACH ROW
-WHEN (NEW.content LIKE '%@%' AND NEW.type IS DISTINCT FROM 'notification')
-EXECUTE FUNCTION create_mention_notifications();
-
-COMMENT ON TRIGGER create_mention_notifications ON public.messages IS 'Creates notifications for users mentioned with @username in a message.';
-
--- Replies are high-signal: always notify the original author unless the
--- channel is muted, regardless of notif_state.
-CREATE OR REPLACE FUNCTION create_reply_notification()
-RETURNS TRIGGER
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public
-AS $$
-DECLARE
-    original_message RECORD;
-    truncated_content TEXT;
-BEGIN
-    -- Only process if this is a reply
-    IF NEW.reply_to_message_id IS NULL THEN
-        RETURN NEW;
-    END IF;
-
-    -- Get the original message and channel info
-    SELECT m.user_id, m.channel_id, c.mute_in_app_notifications
-    INTO original_message
-    FROM public.messages m
-    JOIN public.channels c ON c.id = m.channel_id
-    WHERE m.id = NEW.reply_to_message_id;
+    -- 1. Lock channel row first and update preview / activity timestamp.
+    SELECT c.workspace_id, c.type, COALESCE(c.mute_in_app_notifications, FALSE), c.last_everyone_at
+      INTO v_workspace_id, v_channel_type, v_channel_muted, v_last_everyone_at
+      FROM public.channels c
+     WHERE c.id = NEW.channel_id
+       FOR NO KEY UPDATE;
 
     IF NOT FOUND THEN
         RETURN NEW;
     END IF;
 
-    -- Skip if channel is globally muted
-    IF original_message.mute_in_app_notifications THEN
-        RETURN NEW;
-    END IF;
+    v_preview := public.message_content_preview(NEW.content, NEW.medias, NEW.type);
 
-    -- Skip if replying to own message
-    IF original_message.user_id = NEW.user_id THEN
-        RETURN NEW;
-    END IF;
-
-    -- Skip if user has muted this channel
-    IF EXISTS (
-        SELECT 1 FROM public.channel_members
-        WHERE channel_id = NEW.channel_id
-          AND member_id = original_message.user_id
-          AND mute_in_app_notifications = TRUE
-    ) THEN
-        RETURN NEW;
-    END IF;
-
-    -- Truncate content for preview
-    truncated_content := message_content_preview(NEW.content, NEW.medias, NEW.type);
-
-    -- Create the reply notification
-    INSERT INTO public.notifications (
-        receiver_user_id,
-        sender_user_id,
-        type,
-        message_id,
-        channel_id,
-        message_preview,
-        created_at
-    ) VALUES (
-        original_message.user_id,
-        NEW.user_id,
-        'reply'::notification_category,
-        NEW.id,
-        NEW.channel_id,
-        truncated_content,
-        timezone('utc', now())
-    );
-
-    RETURN NEW;
-END;
-$$;
-
-COMMENT ON FUNCTION create_reply_notification() IS
-'Creates notification for original message author when someone replies. Always notifies regardless of notif_state.';
-
--- Trigger: create_reply_notification
-DROP TRIGGER IF EXISTS create_reply_notification ON public.messages;
-CREATE TRIGGER create_reply_notification
-AFTER INSERT ON public.messages
-FOR EACH ROW
-WHEN (NEW.reply_to_message_id IS NOT NULL)
-EXECUTE FUNCTION create_reply_notification();
-
-COMMENT ON TRIGGER create_reply_notification ON public.messages IS
-'Notifies the original message author when someone replies to their message.';
-
--- Fans out @everyone to every non-sender channel member that hasn't muted.
-CREATE OR REPLACE FUNCTION create_everyone_notifications()
-RETURNS TRIGGER
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public
-AS $$
-DECLARE
-    channel_member_id UUID;
-    is_channel_muted  BOOLEAN;
-    truncated_content TEXT;
-BEGIN
-    -- 1) Check if the channel exists and if it's globally muted
-    SELECT mute_in_app_notifications
-      INTO is_channel_muted
-      FROM public.channels
+    UPDATE public.channels
+       SET last_message_preview = v_preview,
+           last_activity_at = now()
      WHERE id = NEW.channel_id;
 
-    IF NOT FOUND OR is_channel_muted THEN
-        RETURN NEW; -- Channel either doesn't exist or is muted globally
+    -- 2. Notice rows (type = 'notification') update channel preview only.
+    IF NEW.type = 'notification' THEN
+        RETURN NEW;
     END IF;
 
-    -- 2) Verify the sender exists
-    IF NOT EXISTS (
-        SELECT 1
-          FROM public.users
-         WHERE id = NEW.user_id
-    ) THEN
-        RETURN NEW; -- Sender doesn't exist or is deleted
+    -- 2b. Promote acting chatter from passive 'none' to 'following' (#863).
+    --     AND follow_state = 'none' avoids row locks on already-following members
+    --     and preserves sticky 'muted'. Never touches updated_at (roster "Last seen").
+    IF v_workspace_id IS NOT NULL AND NEW.user_id IS NOT NULL THEN
+        UPDATE public.workspace_members
+           SET follow_state = 'following',
+               content_email_muted_at = NULL
+         WHERE workspace_id = v_workspace_id
+           AND member_id = NEW.user_id
+           AND left_at IS NULL
+           AND follow_state = 'none';
     END IF;
 
-    -- 3) Truncate message content for preview
-    truncated_content := message_content_preview(NEW.content, NEW.medias, NEW.type);
+    -- 3. @everyone eligibility (document owner OR <= 50 active members) and 15-min cooldown.
+    v_has_everyone := COALESCE(NEW.content, '') ~ '(^|[^A-Za-z0-9_-])@everyone($|[^A-Za-z0-9_-])';
+    IF v_has_everyone
+       AND (v_last_everyone_at IS NULL OR v_last_everyone_at <= now() - interval '15 minutes')
+       AND (
+           EXISTS (
+               SELECT 1
+                 FROM public.document_access da
+                WHERE da.document_id = v_workspace_id
+                  AND da.owner_id = NEW.user_id
+           )
+           OR (
+               SELECT count(*)
+                 FROM (
+                     SELECT 1
+                       FROM public.channel_members cm
+                      WHERE cm.channel_id = NEW.channel_id
+                        AND cm.left_at IS NULL
+                      LIMIT 51
+                 ) active_cap
+           ) <= 50
+       )
+    THEN
+        v_allow_everyone := TRUE;
+        UPDATE public.channels
+           SET last_everyone_at = now()
+         WHERE id = NEW.channel_id;
+    END IF;
 
-    -- 4) Loop over channel members (excluding sender) who have not muted notifications
-    FOR channel_member_id IN
-        SELECT cm.member_id
-          FROM public.channel_members cm
-         WHERE cm.channel_id = NEW.channel_id
-           AND cm.member_id != NEW.user_id
-           AND cm.mute_in_app_notifications = false
-           AND cm.notif_state != 'MUTED'
-    LOOP
-        -- Insert the notification for each eligible member
+    -- 4. Compute mentioned users. On PUBLIC channels only, enrol sender and eligible
+    --    @mentioned active workspace members (no bulk passive enrolment, #330).
+    IF COALESCE(NEW.content, '') LIKE '%@%'
+       OR COALESCE(NEW.html, '') LIKE '%data-type="mention"%'
+    THEN
+        SELECT COALESCE(array_agg(m.id), '{}'::uuid[])
+          INTO v_mentioned_ids
+          FROM internal.mentioned_user_ids(NEW.content, NEW.html) AS m(id);
+    END IF;
+
+    IF v_channel_type = 'PUBLIC' AND v_workspace_id IS NOT NULL THEN
+        INSERT INTO public.channel_members (
+            channel_id,
+            member_id,
+            unread_message_count,
+            last_read_seq,
+            last_read_update_at
+        )
+        SELECT
+            NEW.channel_id,
+            candidates.member_id,
+            0,
+            CASE WHEN candidates.member_id = NEW.user_id THEN NEW.seq ELSE 0 END,
+            CASE WHEN candidates.member_id = NEW.user_id THEN now() ELSE now() - interval '1 second' END
+          FROM (
+              SELECT u.id AS member_id
+                FROM public.users u
+               WHERE u.id = NEW.user_id
+                 AND u.deleted_at IS NULL
+                 AND internal.can_open_document(v_workspace_id, u.id)
+              UNION
+              SELECT wm.member_id
+                FROM public.workspace_members wm
+                JOIN public.users u ON u.id = wm.member_id
+               WHERE wm.workspace_id = v_workspace_id
+                 AND wm.left_at IS NULL
+                 AND u.deleted_at IS NULL
+                 AND wm.member_id = ANY(v_mentioned_ids)
+                 AND internal.can_open_document(v_workspace_id, wm.member_id)
+          ) candidates
+         ORDER BY candidates.member_id ASC
+        ON CONFLICT (channel_id, member_id) DO NOTHING;
+    END IF;
+
+    -- 5. Lock channel_members in strict member_id ASC order and increment unread counts.
+    IF v_workspace_id IS NOT NULL THEN
+        WITH locked AS (
+            SELECT cm.id
+              FROM public.channel_members cm
+              JOIN public.workspace_members wm
+                ON wm.workspace_id = v_workspace_id
+               AND wm.member_id = cm.member_id
+               AND wm.left_at IS NULL
+             WHERE cm.channel_id = NEW.channel_id
+               AND cm.member_id <> NEW.user_id
+               AND cm.left_at IS NULL
+               AND cm.last_read_seq < NEW.seq
+               AND internal.can_open_document(v_workspace_id, cm.member_id)
+             ORDER BY cm.member_id ASC
+               FOR UPDATE OF cm
+        )
+        UPDATE public.channel_members cm
+           SET unread_message_count = COALESCE(cm.unread_message_count, 0) + 1
+          FROM locked
+         WHERE cm.id = locked.id;
+    END IF;
+
+    -- 6. Atomically append reply id into parent messages.metadata->'replied'.
+    IF NEW.reply_to_message_id IS NOT NULL THEN
+        UPDATE public.messages
+           SET metadata = CASE
+                   WHEN metadata IS NULL THEN jsonb_build_object('replied', jsonb_build_array(NEW.id::text))
+                   WHEN jsonb_typeof(metadata) = 'object' THEN jsonb_set(
+                       metadata,
+                       '{replied}',
+                       (CASE
+                           WHEN jsonb_typeof(metadata->'replied') = 'array' THEN metadata->'replied'
+                           ELSE '[]'::jsonb
+                        END) || to_jsonb(NEW.id::text),
+                       TRUE
+                   )
+                   ELSE metadata
+               END
+         WHERE id = NEW.reply_to_message_id
+           AND deleted_at IS NULL
+        RETURNING user_id INTO v_reply_author_id;
+    END IF;
+
+    -- 7. Single-CTE notification fan-out: at most one row per (message_id, receiver_user_id)
+    --    with strict priority mention > reply > channel_event > message.
+    IF NOT v_channel_muted
+       AND EXISTS (SELECT 1 FROM public.users u WHERE u.id = NEW.user_id AND u.deleted_at IS NULL)
+    THEN
+        WITH ranked AS (
+            SELECT
+                cm.member_id AS receiver_user_id,
+                CASE
+                    WHEN cm.member_id = ANY(v_mentioned_ids) THEN 'mention'::public.notification_category
+                    WHEN v_reply_author_id IS NOT NULL AND cm.member_id = v_reply_author_id THEN 'reply'::public.notification_category
+                    WHEN v_allow_everyone THEN 'channel_event'::public.notification_category
+                    WHEN cm.notif_state = 'ALL'::public.channel_notification_state
+                         AND (
+                             u.status IS DISTINCT FROM 'ONLINE'::public.user_status
+                             OR u.online_at IS NULL
+                             OR u.online_at <= now() - interval '2 minutes'
+                         ) THEN 'message'::public.notification_category
+                    ELSE NULL
+                END AS notif_type
+              FROM public.channel_members cm
+              JOIN public.users u ON u.id = cm.member_id
+             WHERE cm.channel_id = NEW.channel_id
+               AND cm.member_id <> NEW.user_id
+               AND cm.left_at IS NULL
+               AND u.deleted_at IS NULL
+               AND cm.notif_state IS DISTINCT FROM 'MUTED'::public.channel_notification_state
+               AND COALESCE(cm.mute_in_app_notifications, FALSE) = FALSE
+        )
         INSERT INTO public.notifications (
             receiver_user_id,
             sender_user_id,
@@ -7755,193 +8577,155 @@ BEGIN
             message_preview,
             created_at
         )
-        VALUES (
-            channel_member_id,
+        SELECT
+            r.receiver_user_id,
             NEW.user_id,
-            'channel_event',
+            r.notif_type,
             NEW.id,
             NEW.channel_id,
-            truncated_content,
-            timezone('utc', now())
-        );
-    END LOOP;
+            v_preview,
+            now()
+          FROM ranked r
+         WHERE r.notif_type IS NOT NULL;
+    END IF;
+
+    -- 8. Enqueue message_counter increment.
+    PERFORM pgmq.send(
+        'message_counter',
+        jsonb_build_object(
+            'channel_id',   NEW.channel_id,
+            'workspace_id', v_workspace_id,
+            'op',           'increment'
+        )
+    );
 
     RETURN NEW;
 END;
 $$;
 
-COMMENT ON FUNCTION create_everyone_notifications() IS 'Creates notifications for all channel members when @everyone is used in a message.';
+COMMENT ON FUNCTION public.handle_message_insert_side_effects() IS
+'Consolidated ordered AFTER INSERT trigger on public.messages: locks channels then channel_members (member_id ASC), updates preview, enforces @everyone cooldown/eligibility, enrols sender and @mentioned members on PUBLIC channels only, increments unread counts, updates reply metadata, fans out at most one notification per receiver (mention > reply > channel_event > message), and enqueues message_counter increment.';
 
--- Trigger: create_everyone_notifications
--- Tokenised match: `@everyoneElse` and `x@everyone` do not fire this trigger.
-DROP TRIGGER IF EXISTS create_everyone_notifications ON public.messages;
-CREATE TRIGGER create_everyone_notifications
+REVOKE ALL ON FUNCTION public.handle_message_insert_side_effects() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS handle_message_insert_side_effects ON public.messages;
+CREATE TRIGGER handle_message_insert_side_effects
 AFTER INSERT ON public.messages
 FOR EACH ROW
-WHEN (NEW.content ~ '(^|[^A-Za-z0-9_-])@everyone($|[^A-Za-z0-9_-])' AND NEW.type IS DISTINCT FROM 'notification')
-EXECUTE FUNCTION create_everyone_notifications();
+EXECUTE FUNCTION public.handle_message_insert_side_effects();
 
-COMMENT ON TRIGGER create_everyone_notifications ON public.messages IS 'Creates notifications for all channel members when @everyone is used.';
+COMMENT ON TRIGGER handle_message_insert_side_effects ON public.messages IS
+'Consolidated ordered side-effect trigger for message inserts (#858).';
 
--- Notifies offline, ALL-state, non-muted channel members for messages with no
--- @everyone and no mention of another channel member.
-CREATE OR REPLACE FUNCTION create_regular_message_notifications()
+-- Reactions are high-signal: promote acting reactor from passive 'none' to
+-- 'following' (#863) and notify active, non-muted message owners per new
+-- reaction entry, deduped over 5 minutes to curb toggle spam (#858).
+CREATE OR REPLACE FUNCTION public.create_reaction_notifications()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
-    is_channel_muted  BOOLEAN;
-    truncated_content TEXT;
-BEGIN
-    -- 1) Check if the channel exists and if it's globally muted
-    SELECT mute_in_app_notifications
-      INTO is_channel_muted
-      FROM public.channels
-     WHERE id = NEW.channel_id;
-
-    IF NOT FOUND OR is_channel_muted THEN
-        RETURN NEW; -- Channel doesn't exist or is globally muted
-    END IF;
-
-    -- 2) Verify the sender still exists
-    IF NOT EXISTS (
-        SELECT 1
-          FROM public.users
-         WHERE id = NEW.user_id
-    ) THEN
-        RETURN NEW; -- Sender doesn't exist or is deleted
-    END IF;
-
-    -- 3) A mention of another member makes this a mention message.
-    --    Membership alone decides it: a muted member still counts.
-    IF EXISTS (
-        SELECT 1
-          FROM internal.mentioned_user_ids(NEW.content, NEW.html) AS m(id)
-          JOIN public.channel_members cm ON cm.member_id = m.id AND cm.channel_id = NEW.channel_id
-         WHERE m.id <> NEW.user_id
-    ) THEN
-        RETURN NEW;
-    END IF;
-
-    -- 4) Truncate message content for preview
-    truncated_content := message_content_preview(NEW.content, NEW.medias, NEW.type);
-
-    -- 5) Notify ALL-state members who are not the sender and not online.
-    --    Online is the lease in internal.is_user_online, the rule push uses too.
-    INSERT INTO public.notifications (
-        receiver_user_id,
-        sender_user_id,
-        type,
-        message_id,
-        channel_id,
-        message_preview,
-        created_at
-    )
-    -- Reply notifications for the original-message author are emitted by
-    -- create_reply_notification; do not duplicate the row here.
-    SELECT
-        cm.member_id,
-        NEW.user_id,
-        'message'::notification_category,
-        NEW.id,
-        NEW.channel_id,
-        truncated_content,
-        timezone('utc', now())
-    FROM public.channel_members cm
-    WHERE cm.channel_id = NEW.channel_id
-      AND cm.member_id  != NEW.user_id
-      AND NOT internal.is_user_online(cm.member_id)
-      AND cm.mute_in_app_notifications = FALSE
-      AND cm.notif_state = 'ALL';
-
-    RETURN NEW;
-END;
-$$;
-
-COMMENT ON FUNCTION create_regular_message_notifications() IS 'Creates notifications for regular messages based on user notification preferences.';
-
--- Trigger: create_regular_message_notifications
--- A WHEN clause cannot hold a subquery, so it skips only @everyone here.
--- The function body skips a message that mentions another channel member.
-DROP TRIGGER IF EXISTS create_regular_message_notifications ON public.messages;
-CREATE TRIGGER create_regular_message_notifications
-AFTER INSERT ON public.messages
-FOR EACH ROW
-WHEN (NEW.content !~ '(^|[^A-Za-z0-9_-])@everyone($|[^A-Za-z0-9_-])' AND NEW.type IS DISTINCT FROM 'notification')
-EXECUTE FUNCTION create_regular_message_notifications();
-
-COMMENT ON TRIGGER create_regular_message_notifications ON public.messages IS 'Creates notifications for messages with no @everyone and no @token that names another channel member.';
-
--- Reactions are high-signal: always notify the message owner per new
--- reaction entry, regardless of notif_state. Channel mute still applies.
-CREATE OR REPLACE FUNCTION create_reaction_notifications()
-RETURNS TRIGGER AS $$
-DECLARE
     old_reactions     JSONB;
     new_reactions     JSONB;
     reaction_key      TEXT;
     new_reaction      JSONB;
-    sender_user_id    UUID;
+    v_sender_user_id  UUID;
+    v_workspace_id    VARCHAR(36);
     is_channel_muted  BOOLEAN;
-    is_user_muted     BOOLEAN;
+    v_is_muted        BOOLEAN;
+    v_can_notify      BOOLEAN := FALSE;
 BEGIN
-    -- 1) Check if the channel is globally muted
-    SELECT mute_in_app_notifications
-      INTO is_channel_muted
-      FROM public.channels
-     WHERE id = NEW.channel_id;
+    -- 1) Fetch channel workspace and global mute state
+    SELECT c.workspace_id, COALESCE(c.mute_in_app_notifications, FALSE)
+      INTO v_workspace_id, is_channel_muted
+      FROM public.channels c
+     WHERE c.id = NEW.channel_id;
 
-    IF NOT FOUND OR is_channel_muted THEN
+    IF NOT FOUND THEN
         RETURN NEW;
     END IF;
 
-    -- 2) Verify the message owner exists
-    IF NOT EXISTS (
-        SELECT 1 FROM public.users WHERE id = OLD.user_id
-    ) THEN
-        RETURN NEW;
+    -- 2) Determine whether the message owner is eligible for a reaction notification
+    IF NOT is_channel_muted
+       AND EXISTS (
+           SELECT 1
+             FROM public.users u
+            WHERE u.id = OLD.user_id
+              AND u.deleted_at IS NULL
+       )
+    THEN
+        SELECT (
+            cm.notif_state = 'MUTED'::public.channel_notification_state
+            OR COALESCE(cm.mute_in_app_notifications, FALSE)
+        )
+          INTO v_is_muted
+          FROM public.channel_members cm
+         WHERE cm.channel_id = NEW.channel_id
+           AND cm.member_id = OLD.user_id
+           AND cm.left_at IS NULL;
+
+        IF FOUND AND NOT COALESCE(v_is_muted, FALSE) THEN
+            v_can_notify := TRUE;
+        END IF;
     END IF;
 
-    -- 3) Check if user has muted this channel (ignore notif_state for reactions)
-    SELECT cm.mute_in_app_notifications
-      INTO is_user_muted
-      FROM public.channel_members cm
-     WHERE cm.channel_id = NEW.channel_id
-       AND cm.member_id = OLD.user_id;
-
-    IF is_user_muted THEN
-        RETURN NEW;
-    END IF;
-
-    -- 4) Compare old and new reactions
+    -- 3) Compare old and new reactions
     old_reactions := COALESCE(OLD.reactions, '{}'::jsonb);
-    new_reactions := NEW.reactions;
+    new_reactions := COALESCE(NEW.reactions, '{}'::jsonb);
 
-    -- 5) Loop through each reaction type
+    -- 4) Loop through each reaction type
     FOR reaction_key IN
         SELECT jsonb_object_keys(new_reactions)
     LOOP
         FOR new_reaction IN
             SELECT jsonb_array_elements(new_reactions -> reaction_key)
         LOOP
-            sender_user_id := (new_reaction ->> 'user_id')::UUID;
-
-            -- Skip if reacting to own message
-            IF sender_user_id = OLD.user_id THEN
-                CONTINUE;
-            END IF;
-
-            -- Skip if reaction already existed
+            -- Skip if reaction already existed (covers remove_reaction and unchanged keys)
             IF (old_reactions ? reaction_key)
                AND (old_reactions -> reaction_key) @> jsonb_build_array(new_reaction)
             THEN
                 CONTINUE;
             END IF;
 
-            -- Verify sender exists and create notification
-            IF EXISTS (SELECT 1 FROM public.users WHERE id = sender_user_id) THEN
+            v_sender_user_id := (new_reaction ->> 'user_id')::UUID;
+
+            -- Promote acting reactor from passive 'none' to 'following' (#863).
+            -- AND follow_state = 'none' avoids row locks on already-following members
+            -- and preserves sticky 'muted'. Never touches updated_at (roster "Last seen").
+            IF v_workspace_id IS NOT NULL AND v_sender_user_id IS NOT NULL THEN
+                UPDATE public.workspace_members
+                   SET follow_state = 'following',
+                       content_email_muted_at = NULL
+                 WHERE workspace_id = v_workspace_id
+                   AND member_id = v_sender_user_id
+                   AND left_at IS NULL
+                   AND follow_state = 'none';
+            END IF;
+
+            -- Skip notification when owner cannot be notified or reactor reacted to own message
+            IF NOT v_can_notify OR v_sender_user_id = OLD.user_id THEN
+                CONTINUE;
+            END IF;
+
+            -- Verify live sender and dedupe toggle spam over 5 minutes
+            IF EXISTS (
+                   SELECT 1
+                     FROM public.users u
+                    WHERE u.id = v_sender_user_id
+                      AND u.deleted_at IS NULL
+               )
+               AND NOT EXISTS (
+                   SELECT 1
+                     FROM public.notifications n
+                    WHERE n.message_id = NEW.id
+                      AND n.sender_user_id = v_sender_user_id
+                      AND n.type = 'reaction'::public.notification_category
+                      AND (n.message_preview = reaction_key OR n.message_preview LIKE reaction_key || ' %')
+                      AND n.created_at > now() - interval '5 minutes'
+               )
+            THEN
                 INSERT INTO public.notifications (
                     receiver_user_id,
                     sender_user_id,
@@ -7952,12 +8736,12 @@ BEGIN
                     created_at
                 ) VALUES (
                     OLD.user_id,
-                    sender_user_id,
-                    'reaction'::notification_category,
+                    v_sender_user_id,
+                    'reaction'::public.notification_category,
                     NEW.id,
                     NEW.channel_id,
-                    reaction_key,  -- Store the emoji
-                    timezone('utc', now())
+                    reaction_key || ' ' || left(coalesce(nullif(trim(NEW.content), ''), 'media'), 80),
+                    now()
                 );
             END IF;
         END LOOP;
@@ -7965,152 +8749,41 @@ BEGIN
 
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$$;
 
-COMMENT ON FUNCTION create_reaction_notifications() IS
-'Creates notification when someone reacts to your message. Always notifies regardless of notif_state.';
+COMMENT ON FUNCTION public.create_reaction_notifications() IS
+'Promotes acting reactors from passive follow_state ''none'' to ''following'' and creates reaction notifications for active non-muted message owners with 5-minute deduplication.';
+
+REVOKE ALL ON FUNCTION public.create_reaction_notifications() FROM PUBLIC, anon, authenticated;
 
 -- Trigger: create_reaction_notifications
+DROP TRIGGER IF EXISTS create_reaction_notifications ON public.messages;
 CREATE TRIGGER create_reaction_notifications
 AFTER UPDATE OF reactions ON public.messages
 FOR EACH ROW
 WHEN (OLD.reactions IS DISTINCT FROM NEW.reactions)
-EXECUTE FUNCTION create_reaction_notifications();
+EXECUTE FUNCTION public.create_reaction_notifications();
 
 COMMENT ON TRIGGER create_reaction_notifications ON public.messages IS 'Creates notifications when a message receives new reactions.';
 
--- Bumps unread_message_count for every workspace member except the sender, so
--- unread badges include people who never explicitly joined. On PUBLIC channels it
--- also creates the missing channel_members row; on every other type it must not,
--- because that row is what grants read access. Both skip a Private non-owner.
-CREATE OR REPLACE FUNCTION increment_unread_count_on_new_message() RETURNS TRIGGER AS $$
-DECLARE
-    workspace_id_var VARCHAR(36);
-    channel_type_var public.channel_type;
-BEGIN
-    -- Skip if message type is notification
-    IF NEW.type = 'notification' THEN
-        RETURN NEW;
-    END IF;
-
-    -- Get the workspace ID and type for the channel where the message was posted
-    SELECT workspace_id, type INTO workspace_id_var, channel_type_var
-    FROM public.channels
-    WHERE id = NEW.channel_id;
-
-    -- If channel doesn't exist or has no workspace, exit early
-    IF workspace_id_var IS NULL THEN
-        RETURN NEW;
-    END IF;
-
-    -- Auto-enrolment is PUBLIC-only, because internal.can_read_channel grants read
-    -- on an active channel_members row: enrolling the workspace into a DIRECT or
-    -- GROUP channel would publish it to everyone. PUBLIC already reads via its type,
-    -- so the row it creates grants nothing and only carries the unread badge.
-    IF channel_type_var = 'PUBLIC' THEN
-        -- Seed unread at 0, not 1: the increment UPDATE below always re-matches
-        -- this fresh row (its last_read_update_at is < NEW.created_at) and brings
-        -- it to 1 in the same transaction, so seeding 1 double-counts to 2.
-        INSERT INTO public.channel_members (channel_id, member_id, unread_message_count, last_read_update_at)
-        SELECT
-            NEW.channel_id,
-            wm.member_id,
-            0,
-            COALESCE((SELECT created_at FROM public.messages
-                     WHERE channel_id = NEW.channel_id
-                     ORDER BY created_at DESC
-                     LIMIT 1 OFFSET 1),
-                     timezone('utc', now()) - interval '1 second')
-        FROM public.workspace_members wm
-        WHERE wm.workspace_id = workspace_id_var
-          AND wm.left_at IS NULL
-          AND wm.member_id != NEW.user_id
-          AND internal.can_open_document(workspace_id_var, wm.member_id)
-          AND NOT EXISTS (
-              SELECT 1
-              FROM public.channel_members cm
-              WHERE cm.channel_id = NEW.channel_id
-                AND cm.member_id = wm.member_id
-          )
-        ON CONFLICT (channel_id, member_id) DO NOTHING;
-    END IF;
-
-    -- Then, increment unread message count for all existing channel members
-    -- who are also active workspace members (excluding the sender)
-    UPDATE public.channel_members cm
-    SET unread_message_count = unread_message_count + 1
-    FROM public.workspace_members wm
-    WHERE cm.channel_id = NEW.channel_id
-      AND cm.member_id != NEW.user_id
-      AND wm.workspace_id = workspace_id_var
-      AND wm.member_id = cm.member_id
-      AND wm.left_at IS NULL
-      AND cm.last_read_update_at < NEW.created_at
-      AND internal.can_open_document(workspace_id_var, cm.member_id);
-
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-COMMENT ON FUNCTION increment_unread_count_on_new_message() IS 'Increments unread message count for workspace members on a new message. Auto-enrols non-members on PUBLIC channels only — a channel_members row grants read access, so enrolling on any other type would expose the channel.';
-
--- Trigger: increment_unread_count
-CREATE TRIGGER increment_unread_count
-AFTER INSERT ON public.messages
-FOR EACH ROW
-EXECUTE FUNCTION increment_unread_count_on_new_message();
-
-COMMENT ON TRIGGER increment_unread_count ON public.messages IS 'Increments the unread message count for workspace members when a new message is posted; auto-enrols only on PUBLIC channels.';
-
-/**
- * DEPRECATED: update_unread_count_on_message_delete
- *
- * This function and its triggers have been removed.
- * Unread count decrements are now handled in handle_message_soft_delete()
- * in 10-3-func-message.sql, which decrements counts BEFORE deleting
- * notifications to ensure we know exactly which users to update.
- *
- * See: handle_message_soft_delete() in 10-3-func-message.sql
- */
-
--- Drop the old triggers (if they exist)
+-- Drop deprecated functions/triggers if present on older databases.
 DROP TRIGGER IF EXISTS update_unread_count_on_soft_delete ON public.messages;
 DROP TRIGGER IF EXISTS update_unread_count_on_hard_delete ON public.messages;
-
--- Drop the old function (if it exists)
 DROP FUNCTION IF EXISTS update_unread_count_on_message_delete();
-
--- ============================================================
--- Hardening: pin search_path = public on functions defined above
--- (idempotent — safe to re-run)
--- ============================================================
-ALTER FUNCTION public.create_mention_notifications() SET search_path = public;
-ALTER FUNCTION public.create_reply_notification() SET search_path = public;
-ALTER FUNCTION public.create_everyone_notifications() SET search_path = public;
-ALTER FUNCTION public.create_regular_message_notifications() SET search_path = public;
-ALTER FUNCTION public.create_reaction_notifications() SET search_path = public;
-ALTER FUNCTION public.increment_unread_count_on_new_message() SET search_path = public;
-
--- Trigger functions run as postgres (DEFINER) so internal side effects
--- (counters, previews, notifications) bypass RLS on side-effect tables.
--- search_path is already pinned above; flipping security mode is safe.
-ALTER FUNCTION public.create_mention_notifications() SECURITY DEFINER;
-ALTER FUNCTION public.create_reply_notification() SECURITY DEFINER;
-ALTER FUNCTION public.create_everyone_notifications() SECURITY DEFINER;
-ALTER FUNCTION public.create_regular_message_notifications() SECURITY DEFINER;
-ALTER FUNCTION public.create_reaction_notifications() SECURITY DEFINER;
-ALTER FUNCTION public.increment_unread_count_on_new_message() SECURITY DEFINER;
 
 
 -- Service-role fan-out for document content changes. It writes one
 -- content_change carrier per follower into public.notifications. The digest
 -- computes the real diff at send time, so extra carriers add no information.
+drop function if exists public.notify_document_content_change(varchar, uuid[], uuid, uuid, text);
+
 create or replace function public.notify_document_content_change(
     p_document_id varchar(36),
     p_editor_ids uuid[] default '{}',
     p_only_user uuid default null,
     p_actor_id uuid default null,
-    p_action_url text default null
+    p_action_url text default null,
+    p_occupant_ids uuid[] default '{}'
 )
 returns integer
 language plpgsql
@@ -8121,6 +8794,8 @@ declare
     -- A null inside the array makes `= any(...)` yield null, which rejects every
     -- candidate and fans out to nobody. Every REST write path sends [null].
     v_editor_ids uuid[] := array_remove(coalesce(p_editor_ids, '{}'::uuid[]), null::uuid);
+    v_occupant_ids uuid[] := array_remove(coalesce(p_occupant_ids, '{}'::uuid[]), null::uuid);
+    v_suppressed_ids uuid[] := v_editor_ids || v_occupant_ids;
     v_sender_user_id uuid;
     v_count integer := 0;
 begin
@@ -8143,31 +8818,66 @@ begin
         return 0;
     end if;
 
+    -- Promote confirmed editors from passive 'none' to 'following' (#863).
+    -- Never promote p_occupant_ids (passive open-tab readers), never override
+    -- sticky 'muted', and never touch updated_at (roster "Last seen").
+    if cardinality(v_editor_ids) > 0 then
+        update public.workspace_members
+           set follow_state = 'following',
+               content_email_muted_at = null
+         where workspace_id = p_document_id
+           and member_id = any (v_editor_ids)
+           and left_at is null
+           and follow_state = 'none';
+    end if;
+
     -- Insert a null sender, do not skip the row and do not abort the call.
     -- A REST write has no acting person, and the FK would fail the insert.
     v_sender_user_id := (select u.id from public.users u where u.id = p_actor_id);
 
     with recipients as (
-        select wm.member_id as receiver_user_id
+        select
+            wm.member_id as receiver_user_id,
+            wm.last_connection_closed_at as baseline_at
           from public.workspace_members wm
          where p_only_user is null
            and wm.workspace_id = p_document_id
            and wm.left_at is null
-           and wm.content_email_muted_at is null
+           and wm.follow_state = 'following'
+           and exists (
+               select 1
+                 from public.users u
+                where u.id = wm.member_id
+                  and u.deleted_at is null
+           )
         union all
         -- Membership is not required on this branch. An owner who opened the
-        -- document but never joined the workspace must still be reached. A
-        -- member who muted it, or who left it, is not: both arms read the mute
-        -- column the same way, and it only means anything while left_at is null.
-        select p_only_user
+        -- document but never joined the workspace (or sits in passive 'none')
+        -- must still be reached. A member who explicitly muted it, or who left
+        -- it, is not.
+        select
+            p_only_user as receiver_user_id,
+            (
+                select wm.last_connection_closed_at
+                  from public.workspace_members wm
+                 where wm.workspace_id = p_document_id
+                   and wm.member_id = p_only_user
+                   and wm.left_at is null
+                 limit 1
+            ) as baseline_at
          where p_only_user is not null
-           and exists (select 1 from public.users where id = p_only_user)
+           and exists (
+               select 1
+                 from public.users u
+                where u.id = p_only_user
+                  and u.deleted_at is null
+           )
            and not exists (
                select 1
                  from public.workspace_members wm
                 where wm.workspace_id = p_document_id
                   and wm.member_id = p_only_user
-                  and (wm.content_email_muted_at is not null or wm.left_at is not null)
+                  and (wm.follow_state = 'muted' or wm.content_email_muted_at is not null or wm.left_at is not null)
            )
     )
     insert into public.notifications (
@@ -8178,6 +8888,7 @@ begin
         channel_id,
         message_preview,
         action_url,
+        baseline_at,
         created_at
     )
     -- The window keys on an unread carrier, so reading one re-arms it and the
@@ -8190,10 +8901,11 @@ begin
         p_document_id,
         'Document content updated',
         p_action_url,
+        r.baseline_at,
         timezone('utc', now())
       from recipients r
-     -- One home for the self-suppression rule, rather than one copy per arm.
-     where not (r.receiver_user_id = any (v_editor_ids))
+     -- One home for self-suppression: skips both editors and live passive occupants.
+     where not (r.receiver_user_id = any (v_suppressed_ids))
        and not exists (
          select 1
            from public.notifications n
@@ -8209,16 +8921,16 @@ begin
 end;
 $$;
 
-comment on function public.notify_document_content_change(varchar, uuid[], uuid, uuid, text) is
-'Service-role only fan-out of document content changes. Inserts one content_change notification per eligible follower and returns the row count. Editors, members who muted the document, and anyone already holding an unread carrier from the last 24 hours are skipped. Writes nothing but notifications: it returns 0 when the document has no workspaces row or no channels row.';
+comment on function public.notify_document_content_change(varchar, uuid[], uuid, uuid, text, uuid[]) is
+'Service-role only fan-out of document content changes. Promotes confirmed p_editor_ids from follow_state ''none'' to ''following'' (never p_occupant_ids, never sticky ''muted''), inserts one content_change notification per eligible follower (preserving Last left as baseline_at) and returns the row count. Suppresses self-alerts for both p_editor_ids and p_occupant_ids, and skips anyone already holding an unread carrier from the last 24 hours. Returns 0 when the document has no workspaces row or no channels row.';
 
 -- Server-side only: the hocuspocus worker fans out with the service_role key.
 -- The webapp must never call it, so the browser roles stay revoked here too.
 -- §5 of 29-lint-hardening revokes from public, anon and authenticated only,
 -- so the service_role grant below survives that sweep.
-revoke execute on function public.notify_document_content_change(varchar, uuid[], uuid, uuid, text)
+revoke execute on function public.notify_document_content_change(varchar, uuid[], uuid, uuid, text, uuid[])
     from public, anon, authenticated;
-grant execute on function public.notify_document_content_change(varchar, uuid[], uuid, uuid, text)
+grant execute on function public.notify_document_content_change(varchar, uuid[], uuid, uuid, text, uuid[])
     to service_role;
 
 
@@ -8355,7 +9067,11 @@ RETURNS TABLE(
     has_more_older BOOLEAN,
     has_more_newer BOOLEAN,
     peer_max_read_seq BIGINT
-) AS $$
+)
+LANGUAGE plpgsql
+STABLE
+SET search_path = public
+AS $$
 DECLARE
     channel_result JSONB;
     messages_result JSONB;
@@ -8449,6 +9165,7 @@ BEGIN
             'joined_at', cm.joined_at,
             'left_at', cm.left_at,
             'mute_in_app_notifications', cm.mute_in_app_notifications,
+            'notif_state', cm.notif_state,
             'channel_member_role', cm.channel_member_role,
             'unread_message_count', cm.unread_message_count
         )
@@ -8726,7 +9443,7 @@ BEGIN
         has_more_newer_result,
         peer_max_read_seq_result;
 END;
-$$ LANGUAGE plpgsql STABLE;
+$$;
 -------------------------------
 -------------------------------
 -- Dropped (#319): no caller, and its access check let any user add any user to a DM.
@@ -8734,186 +9451,329 @@ drop function if exists public.create_direct_message_channel(varchar, uuid);
 
 
 ---------------------
-CREATE OR REPLACE FUNCTION public.notifications_summary(
-    _workspace_id VARCHAR(36) DEFAULT NULL
+create or replace function public.notifications_summary(
+    _workspace_id varchar(36) default null
 )
-RETURNS JSONB
-LANGUAGE plpgsql
-AS $$
-DECLARE
-    v_unread_count          BIGINT;
-    v_unread_mention_count  BIGINT;
-    v_last_unread           JSONB;
-    v_last_unread_mention   JSONB;
-BEGIN
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+    v_uid                   uuid   := auth.uid();
+    v_unread_count          bigint := 0;
+    v_unread_mention_count  bigint := 0;
+    v_last_unread           jsonb  := '[]'::jsonb;
+    v_last_unread_mention   jsonb  := '[]'::jsonb;
+begin
+    if v_uid is null then
+        return jsonb_build_object(
+            'unread_count',         0,
+            'unread_mention_count', 0,
+            'last_unread',          '[]'::jsonb,
+            'last_unread_mention',  '[]'::jsonb
+        );
+    end if;
+
     /*
        If _workspace_id is not NULL, filter notifications by channels in that workspace.
        Otherwise, no workspace filter. A row with no channel (a system alert) is
        account-wide, so it passes in every workspace.
     */
 
-    -- 1) Count all unread notifications
-    SELECT COUNT(*)
-    INTO v_unread_count
-    FROM public.notifications AS n
-    LEFT JOIN public.channels AS c ON c.id = n.channel_id
-    WHERE n.receiver_user_id = auth.uid()
-      AND n.readed_at IS NULL
-      AND (
-          _workspace_id IS NULL
-          OR n.channel_id IS NULL
-          OR c.workspace_id = _workspace_id
-      );
-
-    -- 2) Count all unread "mention" notifications
-    SELECT COUNT(*)
-    INTO v_unread_mention_count
-    FROM public.notifications AS n
-    LEFT JOIN public.channels AS c ON c.id = n.channel_id
-    WHERE n.receiver_user_id = auth.uid()
-      AND n.type = 'mention'
-      AND n.readed_at IS NULL
-      AND (
-          _workspace_id IS NULL
-          OR n.channel_id IS NULL
-          OR c.workspace_id = _workspace_id
-      );
-
-    -- 3) Last 6 unread notifications (with embedded sender data)
-    SELECT JSONB_AGG(to_jsonb(sub.*))
-    INTO v_last_unread
-    FROM (
-        SELECT
-            n.id,
-            n.type,
-            n.message_id,
+    -- 1) Single COUNT(*) FILTER pass over the partial unread index, grouped by channel_id
+    --    before joining channels and document_access so access checks run once per channel.
+    with grouped as (
+        select
             n.channel_id,
-            n.action_url,
-            n.message_preview,
-            n.created_at,
-            n.readed_at,
-            JSON_BUILD_OBJECT(
-                'id',               u.id,
-                'username',         u.username,
-                'full_name',        u.full_name,
-                'avatar_url',       u.avatar_url,
-                'display_name',     u.display_name,
-                'avatar_updated_at',u.avatar_updated_at
-            ) AS sender
-        FROM public.notifications AS n
-        LEFT JOIN public.channels AS c ON c.id = n.channel_id
-        LEFT JOIN public.users    AS u ON u.id = n.sender_user_id
-        WHERE n.receiver_user_id = auth.uid()
-          AND n.readed_at IS NULL
-          AND (
-              _workspace_id IS NULL
-              OR n.channel_id IS NULL
-              OR c.workspace_id = _workspace_id
+            count(*) as unread_count,
+            count(*) filter (
+                where n.type = 'mention'::public.notification_category
+            ) as unread_mention_count
+        from public.notifications as n
+        where n.receiver_user_id = v_uid
+          and n.readed_at is null
+        group by n.channel_id
+    )
+    select
+        coalesce(sum(g.unread_count), 0)::bigint,
+        coalesce(sum(g.unread_mention_count), 0)::bigint
+    into v_unread_count, v_unread_mention_count
+    from grouped as g
+    left join public.channels as c on c.id = g.channel_id
+    left join public.document_access as da on da.document_id = c.workspace_id
+    where (
+            _workspace_id is null
+            or g.channel_id is null
+            or c.workspace_id = _workspace_id
           )
-        ORDER BY n.created_at DESC
-        LIMIT 6
-    ) AS sub;
+      and (
+            g.channel_id is null
+            or (
+                c.id is not null
+                and (
+                    da.document_id is null
+                    or (
+                        not da.is_deleted
+                        and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+                    )
+                )
+                and (
+                    c.type = 'PUBLIC'
+                    or exists (
+                        select 1
+                        from public.channel_members as cm
+                        where cm.channel_id = c.id
+                          and cm.member_id = v_uid
+                          and cm.left_at is null
+                    )
+                )
+            )
+          );
 
-    -- 4) Last 6 unread "mention" notifications (with embedded sender data)
-    SELECT JSONB_AGG(to_jsonb(sub.*))
-    INTO v_last_unread_mention
-    FROM (
-        SELECT
-            n.id,
-            n.type,
-            n.message_id,
-            n.channel_id,
-            n.action_url,
-            n.message_preview,
-            n.created_at,
-            n.readed_at,
-            JSON_BUILD_OBJECT(
-                'id',               u.id,
-                'username',         u.username,
-                'full_name',        u.full_name,
-                'avatar_url',       u.avatar_url,
-                'display_name',     u.display_name,
-                'avatar_updated_at',u.avatar_updated_at
-            ) AS sender
-        FROM public.notifications AS n
-        LEFT JOIN public.channels AS c ON c.id = n.channel_id
-        LEFT JOIN public.users    AS u ON u.id = n.sender_user_id
-        WHERE n.receiver_user_id = auth.uid()
-          AND n.type = 'mention'
-          AND n.readed_at IS NULL
-          AND (
-              _workspace_id IS NULL
-              OR n.channel_id IS NULL
-              OR c.workspace_id = _workspace_id
-          )
-        ORDER BY n.created_at DESC
-        LIMIT 6
-    ) AS sub;
-
-    RETURN JSONB_BUILD_OBJECT(
-        'unread_count',         v_unread_count,
-        'unread_mention_count', v_unread_mention_count,
-        'last_unread',         COALESCE(v_last_unread, '[]'::JSONB),
-        'last_unread_mention', COALESCE(v_last_unread_mention, '[]'::JSONB)
-    );
-END;
-$$;
------------------------------------
-
-CREATE OR REPLACE FUNCTION public.get_unread_notifications_paginated(
-    _workspace_id VARCHAR(36) DEFAULT NULL,
-    _type         TEXT        DEFAULT NULL,
-    _page         INT         DEFAULT 1,
-    _page_size    INT         DEFAULT 6
-)
-RETURNS SETOF JSONB
-LANGUAGE plpgsql
-AS $$
-DECLARE
-    v_offset INT := (_page - 1) * _page_size;
-BEGIN
-    RETURN QUERY
-        SELECT to_jsonb(sub.*)
-        FROM (
-            SELECT
+    -- 2) Last 10 unread notifications (with workspace/heading context and embedded sender data)
+    if v_unread_count > 0 then
+        select coalesce(
+            jsonb_agg(to_jsonb(sub.*) order by sub.created_at desc, sub.id desc),
+            '[]'::jsonb
+        )
+        into v_last_unread
+        from (
+            select
                 n.id,
                 n.type,
                 n.message_id,
                 n.channel_id,
+                c.workspace_id,
+                c.heading_id,
+                n.action_url,
+                n.message_preview,
+                n.created_at,
+                n.readed_at,
+                n.baseline_at,
+                json_build_object(
+                    'id',                u.id,
+                    'username',          u.username,
+                    'full_name',         u.full_name,
+                    'avatar_url',        u.avatar_url,
+                    'display_name',      u.display_name,
+                    'avatar_updated_at', u.avatar_updated_at
+                ) as sender
+            from public.notifications as n
+            left join public.channels as c on c.id = n.channel_id
+            left join public.document_access as da on da.document_id = c.workspace_id
+            left join public.users as u on u.id = n.sender_user_id
+            where n.receiver_user_id = v_uid
+              and n.readed_at is null
+              and (
+                  _workspace_id is null
+                  or n.channel_id is null
+                  or c.workspace_id = _workspace_id
+              )
+              and (
+                  n.channel_id is null
+                  or (
+                      c.id is not null
+                      and (
+                          da.document_id is null
+                          or (
+                              not da.is_deleted
+                              and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+                          )
+                      )
+                      and (
+                          c.type = 'PUBLIC'
+                          or exists (
+                              select 1
+                              from public.channel_members as cm
+                              where cm.channel_id = c.id
+                                and cm.member_id = v_uid
+                                and cm.left_at is null
+                          )
+                      )
+                  )
+              )
+            order by n.created_at desc
+            limit 10
+        ) as sub;
+    end if;
+
+    -- 3) Last 10 unread "mention" notifications (with workspace/heading context and embedded sender data)
+    if v_unread_mention_count > 0 then
+        select coalesce(
+            jsonb_agg(to_jsonb(sub.*) order by sub.created_at desc, sub.id desc),
+            '[]'::jsonb
+        )
+        into v_last_unread_mention
+        from (
+            select
+                n.id,
+                n.type,
+                n.message_id,
+                n.channel_id,
+                c.workspace_id,
+                c.heading_id,
+                n.action_url,
+                n.message_preview,
+                n.created_at,
+                n.readed_at,
+                n.baseline_at,
+                json_build_object(
+                    'id',                u.id,
+                    'username',          u.username,
+                    'full_name',         u.full_name,
+                    'avatar_url',        u.avatar_url,
+                    'display_name',      u.display_name,
+                    'avatar_updated_at', u.avatar_updated_at
+                ) as sender
+            from public.notifications as n
+            left join public.channels as c on c.id = n.channel_id
+            left join public.document_access as da on da.document_id = c.workspace_id
+            left join public.users as u on u.id = n.sender_user_id
+            where n.receiver_user_id = v_uid
+              and n.type = 'mention'::public.notification_category
+              and n.readed_at is null
+              and (
+                  _workspace_id is null
+                  or n.channel_id is null
+                  or c.workspace_id = _workspace_id
+              )
+              and (
+                  n.channel_id is null
+                  or (
+                      c.id is not null
+                      and (
+                          da.document_id is null
+                          or (
+                              not da.is_deleted
+                              and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+                          )
+                      )
+                      and (
+                          c.type = 'PUBLIC'
+                          or exists (
+                              select 1
+                              from public.channel_members as cm
+                              where cm.channel_id = c.id
+                                and cm.member_id = v_uid
+                                and cm.left_at is null
+                          )
+                      )
+                  )
+              )
+            order by n.created_at desc
+            limit 10
+        ) as sub;
+    end if;
+
+    return jsonb_build_object(
+        'unread_count',         v_unread_count,
+        'unread_mention_count', v_unread_mention_count,
+        'last_unread',          v_last_unread,
+        'last_unread_mention',  v_last_unread_mention
+    );
+end;
+$$;
+
+comment on function public.notifications_summary(varchar) is
+'Returns unread counts (via a single channel-grouped COUNT(*) FILTER pass) and the latest 10 unread / mention notifications with workspace/heading context for auth.uid(), enforcing inline document_access and channel visibility.';
+-----------------------------------
+
+create or replace function public.get_unread_notifications_paginated(
+    _workspace_id varchar(36) default null,
+    _type         text        default null,
+    _page         int         default 1,
+    _page_size    int         default 10
+)
+returns setof jsonb
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+    v_uid    uuid := auth.uid();
+    v_limit  int  := greatest(coalesce(_page_size, 10), 0);
+    v_offset int  := greatest(coalesce(_page, 1) - 1, 0) * v_limit;
+begin
+    if v_uid is null or v_limit = 0 then
+        return;
+    end if;
+
+    return query
+        select to_jsonb(sub.*)
+        from (
+            select
+                n.id,
+                n.type,
+                n.message_id,
+                n.channel_id,
+                c.workspace_id,
+                c.heading_id,
                 n.message_preview,
                 n.action_url,
                 n.created_at,
-                JSON_BUILD_OBJECT(
-                    'id',               u.id,
-                    'username',         u.username,
-                    'full_name',        u.full_name,
-                    'avatar_url',       u.avatar_url,
-                    'display_name',     u.display_name,
-                    'avatar_updated_at',u.avatar_updated_at
-                ) AS sender
-            FROM public.notifications AS n
-            LEFT JOIN public.channels AS c ON c.id = n.channel_id
-            LEFT JOIN public.users    AS u ON u.id = n.sender_user_id
-            WHERE n.receiver_user_id = auth.uid()
-              AND n.readed_at IS NULL
+                n.readed_at,
+                n.baseline_at,
+                json_build_object(
+                    'id',                u.id,
+                    'username',          u.username,
+                    'full_name',         u.full_name,
+                    'avatar_url',        u.avatar_url,
+                    'display_name',      u.display_name,
+                    'avatar_updated_at', u.avatar_updated_at
+                ) as sender
+            from public.notifications as n
+            left join public.channels as c on c.id = n.channel_id
+            left join public.document_access as da on da.document_id = c.workspace_id
+            left join public.users as u on u.id = n.sender_user_id
+            where n.receiver_user_id = v_uid
+              and n.readed_at is null
               -- If _type is NULL, allow any type. Otherwise, match it.
-              AND (
-                _type IS NULL
-                OR n.type::text = _type
+              and (
+                  _type is null
+                  or n.type::text = _type
               )
               -- If _workspace_id is NULL, no workspace filter; otherwise match.
               -- System notifications (no channel) are always included.
-              AND (
-                _workspace_id IS NULL
-                OR n.channel_id IS NULL
-                OR c.workspace_id = _workspace_id
+              and (
+                  _workspace_id is null
+                  or n.channel_id is null
+                  or c.workspace_id = _workspace_id
               )
-            ORDER BY n.created_at DESC
-            LIMIT _page_size
-            OFFSET v_offset
-        ) AS sub;
-END;
+              and (
+                  n.channel_id is null
+                  or (
+                      c.id is not null
+                      and (
+                          da.document_id is null
+                          or (
+                              not da.is_deleted
+                              and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+                          )
+                      )
+                      and (
+                          c.type = 'PUBLIC'
+                          or exists (
+                              select 1
+                              from public.channel_members as cm
+                              where cm.channel_id = c.id
+                                and cm.member_id = v_uid
+                                and cm.left_at is null
+                          )
+                      )
+                  )
+              )
+            order by n.created_at desc
+            limit v_limit
+            offset v_offset
+        ) as sub;
+end;
 $$;
+
+comment on function public.get_unread_notifications_paginated(varchar, text, int, int) is
+'Returns paginated unread notifications with workspace/heading context for auth.uid(), enforcing inline document_access and channel visibility.';
 
 -------------------------
 
@@ -8931,23 +9791,28 @@ RETURNS TABLE (
   created_at TIMESTAMPTZ
 )
 LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
 AS $$
 BEGIN
-  -- Authorization: workspace mention lists must not enumerate users
-  -- across workspaces. Caller must be an active workspace member.
-  IF NOT EXISTS (
-    SELECT 1 FROM public.workspace_members wm
-    WHERE wm.workspace_id = _workspace_id
-      AND wm.member_id    = auth.uid()
-      AND wm.left_at IS NULL
-  ) THEN
+  -- Authorization: workspace mention lists must not enumerate users across workspaces.
+  -- Caller must be an active workspace member on an openable document (#858).
+  IF auth.uid() IS NULL
+     OR NOT internal.can_open_document(_workspace_id, auth.uid())
+     OR NOT EXISTS (
+       SELECT 1 FROM public.workspace_members wm
+       WHERE wm.workspace_id = _workspace_id
+         AND wm.member_id    = auth.uid()
+         AND wm.left_at IS NULL
+     )
+  THEN
     RAISE EXCEPTION 'Access denied: caller is not a member of workspace %.', _workspace_id;
   END IF;
 
   IF _username IS NULL OR _username = '' THEN
-    -- If no username is provided, return the 6 most recent users
+    -- If no username is provided, return the 6 most recent active workspace members
     RETURN QUERY
-      SELECT DISTINCT
+      SELECT
              u.id,
              u.username,
              u.full_name,
@@ -8955,19 +9820,19 @@ BEGIN
              u.avatar_url,
              u.avatar_updated_at,
              u.created_at
-        FROM public.users u
-        JOIN public.channel_members cm ON cm.member_id = u.id
-        JOIN public.channels c        ON c.id = cm.channel_id
-       WHERE c.workspace_id = _workspace_id
+        FROM public.workspace_members wm
+        JOIN public.users u ON u.id = wm.member_id
+       WHERE wm.workspace_id = _workspace_id
+         AND wm.left_at IS NULL
          AND u.deleted_at IS NULL
-         AND u.username != 'system'
+         AND u.username <> 'system'
        ORDER BY u.created_at DESC
        LIMIT 6;
 
   ELSE
-    -- If a username is provided, perform a partial match
+    -- If a username is provided, perform a partial match across active workspace members
     RETURN QUERY
-      SELECT DISTINCT
+      SELECT
              u.id,
              u.username,
              u.full_name,
@@ -8975,12 +9840,12 @@ BEGIN
              u.avatar_url,
              u.avatar_updated_at,
              u.created_at
-        FROM public.users u
-        JOIN public.channel_members cm ON cm.member_id = u.id
-        JOIN public.channels c        ON c.id = cm.channel_id
-       WHERE c.workspace_id = _workspace_id
+        FROM public.workspace_members wm
+        JOIN public.users u ON u.id = wm.member_id
+       WHERE wm.workspace_id = _workspace_id
+         AND wm.left_at IS NULL
          AND u.deleted_at IS NULL
-         AND u.username != 'system'
+         AND u.username <> 'system'
          AND u.username ILIKE '%' || _username || '%'
        ORDER BY u.username
        LIMIT 10;
@@ -9019,6 +9884,176 @@ $$;
 -- SET parallel_safe = true;
 
 -----------------------------------
+-- Calm interrupt-vs-passive unread bell counts (#862, R10 Part B).
+-- Keeps scalar public.get_unread_notif_count intact above for rolling deploys.
+create or replace function public.get_unread_notif_counts(
+    p_workspace_id varchar default null
+)
+returns table (
+    direct_unread_count bigint,
+    passive_unread_count bigint
+)
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+    v_uid uuid := auth.uid();
+begin
+    if v_uid is null then
+        return query select 0::bigint, 0::bigint;
+        return;
+    end if;
+
+    return query
+    with grouped as (
+        select
+            n.channel_id,
+            count(*) filter (
+                where n.type in (
+                    'mention'::public.notification_category,
+                    'reply'::public.notification_category,
+                    'channel_event'::public.notification_category,
+                    'system_alert'::public.notification_category
+                )
+            ) as direct_count,
+            count(*) filter (
+                where n.type in (
+                    'content_change'::public.notification_category,
+                    'reaction'::public.notification_category,
+                    'message'::public.notification_category
+                )
+            ) as passive_count
+        from public.notifications as n
+        where n.receiver_user_id = v_uid
+          and n.readed_at is null
+        group by n.channel_id
+    )
+    select
+        coalesce(sum(g.direct_count), 0)::bigint as direct_unread_count,
+        coalesce(sum(g.passive_count), 0)::bigint as passive_unread_count
+    from grouped as g
+    left join public.channels as c on c.id = g.channel_id
+    left join public.document_access as da on da.document_id = c.workspace_id
+    where (
+            p_workspace_id is null
+            or g.channel_id is null
+            or c.workspace_id = p_workspace_id
+          )
+      and (
+            g.channel_id is null
+            or (
+                c.id is not null
+                and (
+                    da.document_id is null
+                    or (
+                        not da.is_deleted
+                        and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+                    )
+                )
+                and (
+                    c.type = 'PUBLIC'
+                    or exists (
+                        select 1
+                        from public.channel_members as cm
+                        where cm.channel_id = c.id
+                          and cm.member_id = v_uid
+                          and cm.left_at is null
+                    )
+                )
+            )
+          );
+end;
+$$;
+
+comment on function public.get_unread_notif_counts(varchar) is
+'Returns direct (mention, reply, channel_event, system_alert) and passive (content_change, reaction, message) unread notification counts for auth.uid(), grouped by channel_id before inline document_access filtering. Includes channel_id IS NULL account-wide rows in every workspace.';
+
+-----------------------------------
+-- Per-workspace direct/passive unread counts for Home & Settings document rows (#862).
+create or replace function public.get_unread_counts_by_workspace(
+    p_workspace_ids text[]
+)
+returns table (
+    workspace_id varchar,
+    direct_unread_count bigint,
+    passive_unread_count bigint
+)
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+    v_uid uuid := auth.uid();
+begin
+    if v_uid is null
+       or p_workspace_ids is null
+       or coalesce(array_length(p_workspace_ids, 1), 0) = 0
+    then
+        return;
+    end if;
+
+    return query
+    with grouped as (
+        select
+            n.channel_id,
+            count(*) filter (
+                where n.type in (
+                    'mention'::public.notification_category,
+                    'reply'::public.notification_category,
+                    'channel_event'::public.notification_category,
+                    'system_alert'::public.notification_category
+                )
+            ) as direct_count,
+            count(*) filter (
+                where n.type in (
+                    'content_change'::public.notification_category,
+                    'reaction'::public.notification_category,
+                    'message'::public.notification_category
+                )
+            ) as passive_count
+        from public.notifications as n
+        where n.receiver_user_id = v_uid
+          and n.readed_at is null
+          and n.channel_id is not null
+        group by n.channel_id
+    )
+    select
+        c.workspace_id,
+        coalesce(sum(g.direct_count), 0)::bigint as direct_unread_count,
+        coalesce(sum(g.passive_count), 0)::bigint as passive_unread_count
+    from grouped as g
+    join public.channels as c on c.id = g.channel_id
+    left join public.document_access as da on da.document_id = c.workspace_id
+    where c.workspace_id = any(p_workspace_ids)
+      and (
+          da.document_id is null
+          or (
+              not da.is_deleted
+              and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+          )
+      )
+      and (
+          c.type = 'PUBLIC'
+          or exists (
+              select 1
+              from public.channel_members as cm
+              where cm.channel_id = c.id
+                and cm.member_id = v_uid
+                and cm.left_at is null
+          )
+      )
+    group by c.workspace_id
+    having coalesce(sum(g.direct_count), 0) + coalesce(sum(g.passive_count), 0) > 0;
+end;
+$$;
+
+comment on function public.get_unread_counts_by_workspace(text[]) is
+'Returns per-workspace direct and passive unread notification counts for auth.uid() across the requested workspace IDs, grouped by channel_id before inline document_access and channel visibility checks.';
+
+-----------------------------------
 CREATE OR REPLACE FUNCTION public.get_channel_notif_state(
   _channel_id VARCHAR(36)
 )
@@ -9045,7 +10080,7 @@ $$;
 -- Product invariant: docs.plus workspaces are document slugs. Opening any doc
 -- auto-bootstraps the workspace and joins the caller. Membership is self-service
 -- on a public document. A Private document refuses everyone but its owner (#396).
-CREATE OR REPLACE FUNCTION join_workspace(
+CREATE OR REPLACE FUNCTION public.join_workspace(
     _workspace_id VARCHAR(36)
 )
 RETURNS BOOLEAN
@@ -9085,16 +10120,21 @@ BEGIN
         WHERE workspace_id = _workspace_id AND member_id = user_id
     ) THEN
         -- Refresh "last visit" so the member roster shows a real last-seen time.
+        -- A passive re-join after leaving (left_at IS NOT NULL) restores active
+        -- membership in passive 'none' state without inheriting stale follow/mute flags (#863).
         UPDATE public.workspace_members
-        SET updated_at = timezone('utc', now())
+        SET updated_at = timezone('utc', now()),
+            left_at = NULL,
+            follow_state = CASE WHEN left_at IS NOT NULL THEN 'none' ELSE follow_state END,
+            content_email_muted_at = CASE WHEN left_at IS NOT NULL THEN NULL ELSE content_email_muted_at END
         WHERE workspace_id = _workspace_id AND member_id = user_id;
         -- Return true if the user is already a member
         RETURN TRUE;
     END IF;
 
-    -- Insert new workspace member record
-    INSERT INTO public.workspace_members (workspace_id, member_id)
-    VALUES (_workspace_id, user_id);
+    -- Insert new workspace member record in passive 'none' follow state (#863)
+    INSERT INTO public.workspace_members (workspace_id, member_id, follow_state)
+    VALUES (_workspace_id, user_id, 'none');
 
         -- For new workspace members, create channel_members entries for all channels in this workspace
     -- Use a single INSERT with CTEs for optimal performance
@@ -9114,6 +10154,7 @@ BEGIN
         JOIN public.channels c ON c.id = cmc.channel_id
         WHERE cmc.workspace_id = _workspace_id
           AND c.deleted_at IS NULL
+          AND c.type = 'PUBLIC'
     ),
     first_messages AS (
         SELECT DISTINCT ON (m.channel_id)
@@ -9138,7 +10179,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION join_workspace(VARCHAR(36)) IS
+COMMENT ON FUNCTION public.join_workspace(VARCHAR(36)) IS
 'Adds the currently authenticated user to the specified workspace.
 Returns TRUE if successful or if user is already a member.
 Raises 42501 for a Private document the caller does not own.';
@@ -9233,14 +10274,20 @@ ALTER FUNCTION public.get_channel_members_by_last_read_update(_channel_id charac
 -- Invoker RPCs the browser calls, guests included. Name the grants, so access
 -- does not rest on default privileges (#316).
 grant execute on function public.get_channel_aggregate_data(character varying, integer, uuid) to anon, authenticated, service_role;
-grant execute on function public.notifications_summary(character varying) to anon, authenticated, service_role;
 grant execute on function public.get_channel_members_by_last_read_update(character varying, timestamp with time zone) to anon, authenticated, service_role;
 grant execute on function public.get_unread_notif_count(character varying) to anon, authenticated, service_role;
-grant execute on function public.fetch_mentioned_users(character varying, text) to anon, authenticated, service_role;
+revoke execute on function public.fetch_mentioned_users(character varying, text) from public, anon;
+grant execute on function public.fetch_mentioned_users(character varying, text) to authenticated, service_role;
 
--- Signed-in only (#755): close public and anon.
+-- Signed-in only (#755, #861, #862): close public and anon.
+revoke all on function public.notifications_summary(character varying) from public, anon;
+grant execute on function public.notifications_summary(character varying) to authenticated;
 revoke execute on function public.get_unread_notifications_paginated(character varying, text, integer, integer) from public, anon;
 grant execute on function public.get_unread_notifications_paginated(character varying, text, integer, integer) to authenticated;
+revoke all on function public.get_unread_notif_counts(character varying) from public, anon;
+grant execute on function public.get_unread_notif_counts(character varying) to authenticated;
+revoke all on function public.get_unread_counts_by_workspace(text[]) from public, anon;
+grant execute on function public.get_unread_counts_by_workspace(text[]) to authenticated;
 revoke execute on function public.get_channel_notif_state(character varying) from public, anon;
 grant execute on function public.get_channel_notif_state(character varying) to authenticated;
 
@@ -9488,8 +10535,9 @@ grant execute on function public.fetch_messages_since(varchar, bigint, int)
   to authenticated, anon;
 
 -- advance_read_cursor: single-row UPDATE on channel_members.last_read_seq,
--- recomputes unread_message_count, stamps last_read_update_at. One row
--- broadcasts via realtime — useful for cross-tab sync without flooding.
+-- recomputes unread_message_count (excluding notice rows), stamps last_read_update_at,
+-- marks read message-linked non-reaction notifications up to v_new_seq (sparing
+-- content_change and reaction), and emits one coalesced BULK_READ broadcast (#858).
 create or replace function public.advance_read_cursor(
   p_channel_id varchar(36),
   p_up_to_seq  bigint
@@ -9497,12 +10545,15 @@ create or replace function public.advance_read_cursor(
 language plpgsql
 volatile
 security definer
-set search_path = ''
+set search_path = public
 as $$
 declare
   v_uid uuid := (select auth.uid());
   v_new_seq bigint;
   v_unread int;
+  v_prev_suppress text;
+  v_marked integer := 0;
+  v_workspace_id varchar(36);
 begin
   if v_uid is null then
     raise exception 'not authenticated' using errcode = '42501';
@@ -9524,21 +10575,63 @@ begin
     return;
   end if;
 
-  -- Exclude the reader's own messages: the increment trigger never counts a
-  -- sender's own message as unread, so the recompute must not either (a stale
-  -- debounced advance could otherwise transiently show your own send as unread).
+  -- Exclude the reader's own messages and notice rows: the insert trigger
+  -- never counts either as unread.
   select coalesce(count(*), 0) into v_unread
   from public.messages
   where channel_id = p_channel_id
     and deleted_at is null
+    and type is distinct from 'notification'::public.message_type
     and seq > v_new_seq
     and user_id <> v_uid;
 
   update public.channel_members
   set last_read_seq = v_new_seq,
       unread_message_count = v_unread,
-      last_read_update_at = (now() at time zone 'utc')
+      last_read_update_at = now()
   where channel_id = p_channel_id and member_id = v_uid;
+
+  -- Mark message-linked non-reaction bell notifications read in bulk with per-row
+  -- broadcasts suppressed, sparing content_change (message_id IS NULL) and reaction.
+  v_prev_suppress := current_setting('app.suppress_notification_broadcast', true);
+  perform set_config('app.suppress_notification_broadcast', 'on', true);
+
+  update public.notifications n
+     set readed_at = now()
+    from public.messages m
+   where n.receiver_user_id = v_uid
+     and n.channel_id = p_channel_id
+     and n.readed_at is null
+     and n.message_id is not null
+     and n.type <> 'reaction'::public.notification_category
+     and m.id = n.message_id
+     and m.seq <= v_new_seq;
+
+  get diagnostics v_marked = row_count;
+
+  perform set_config('app.suppress_notification_broadcast', coalesce(v_prev_suppress, ''), true);
+
+  if v_marked > 0 then
+    select c.workspace_id into v_workspace_id
+      from public.channels c
+     where c.id = p_channel_id;
+
+    begin
+      perform realtime.send(
+        jsonb_build_object(
+          'event', 'BULK_READ',
+          'workspace_id', v_workspace_id,
+          'channel_id', p_channel_id,
+          'count', v_marked
+        ),
+        'BULK_READ',
+        'notifications:' || v_uid::text,
+        true
+      );
+    exception when others then
+      raise warning 'notifications BULK_READ broadcast failed: %', sqlerrm;
+    end;
+  end if;
 
   -- Private topic `chatroom-read:{id}` gated by chatroom_read_topic_access
   -- on realtime.messages (members-only). The cursor write is the durable
@@ -9559,6 +10652,82 @@ $$;
 
 grant execute on function public.advance_read_cursor(varchar, bigint) to authenticated;
 revoke execute on function public.advance_read_cursor(varchar, bigint) from anon, public;
+
+-- mark_workspace_notifications_as_read: bulk-marks unread notifications for a
+-- workspace (or all workspaces when p_workspace_id IS NULL), including account-wide
+-- rows (channel_id IS NULL), suppressing per-row broadcasts and emitting one BULK_READ (#858).
+create or replace function public.mark_workspace_notifications_as_read(
+  p_workspace_id varchar default null
+) returns integer
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := (select auth.uid());
+  v_prev_suppress text;
+  v_marked integer := 0;
+begin
+  if v_uid is null then
+    raise exception 'not authenticated' using errcode = '42501';
+  end if;
+
+  if not exists (
+    select 1
+      from public.users u
+     where u.id = v_uid
+       and u.deleted_at is null
+  ) then
+    return 0;
+  end if;
+
+  v_prev_suppress := current_setting('app.suppress_notification_broadcast', true);
+  perform set_config('app.suppress_notification_broadcast', 'on', true);
+
+  update public.notifications n
+     set readed_at = now()
+   where n.receiver_user_id = v_uid
+     and n.readed_at is null
+     and (
+       p_workspace_id is null
+       or n.channel_id is null
+       or exists (
+         select 1
+           from public.channels c
+          where c.id = n.channel_id
+            and c.workspace_id = p_workspace_id
+       )
+     );
+
+  get diagnostics v_marked = row_count;
+
+  perform set_config('app.suppress_notification_broadcast', coalesce(v_prev_suppress, ''), true);
+
+  if v_marked > 0 then
+    begin
+      perform realtime.send(
+        jsonb_build_object(
+          'event', 'BULK_READ',
+          'workspace_id', p_workspace_id,
+          'channel_id', null,
+          'count', v_marked
+        ),
+        'BULK_READ',
+        'notifications:' || v_uid::text,
+        true
+      );
+    exception when others then
+      raise warning 'notifications BULK_READ broadcast failed: %', sqlerrm;
+    end;
+  end if;
+
+  return v_marked;
+end;
+$$;
+
+revoke all on function public.mark_workspace_notifications_as_read(varchar) from public, anon;
+grant execute on function public.mark_workspace_notifications_as_read(varchar) to authenticated;
 
 -- ---------------------------------------------------------------------------
 -- Authorization for `chatroom-read:{channel_id}` private topic.
@@ -9655,10 +10824,8 @@ using (
 
 -- Indexes on public.messages Table
 -- idx_messages_channel_id is covered by the composite (channel_id, created_at desc) below.
-create index idx_messages_user_id on public.messages (user_id);
--- idx_messages_type serves m.type = 'notification' filters in get_channel_aggregate_data
--- and pin RPCs (10-functions.sql); keep despite low cardinality.
-create index idx_messages_type on public.messages (type);
+-- Composite (user_id, created_at desc) serves check_message_rate_limit and user-id lookups (#856).
+create index if not exists idx_messages_user_created_at on public.messages (user_id, created_at desc);
 -- Plain created_at index for message analytics RPCs that filter on created_at only.
 create index if not exists idx_messages_created_at on public.messages (created_at);
 
@@ -9679,10 +10846,15 @@ create unique index idx_channel_members_channel_id_member_id on public.channel_m
 -- Indexes on public.notifications Table
 -- Optimizes query performance for receiver_user_id and created_at.
 create index idx_notifications_channel on public.notifications (channel_id);
-create index idx_notifications_receiver_user_id on public.notifications (receiver_user_id);
-create index idx_notifications_created_at on public.notifications (created_at);
 create index idx_notifications_receiver_user_id_created_at on public.notifications (receiver_user_id, created_at desc);
-create index idx_notifications_receiver_readed on public.notifications (receiver_user_id, readed_at) where readed_at is null;
+-- Covering partial index for unread bell counts and paginated unread lists (#859).
+create index if not exists idx_notifications_receiver_unread_cover
+  on public.notifications (receiver_user_id, created_at desc)
+  include (type, channel_id)
+  where readed_at is null;
+-- Compact BRIN index for time-range retention prunes on notifications.created_at (#859).
+create index if not exists idx_notifications_created_at_brin
+  on public.notifications using brin (created_at);
 
 -- Indexes on public.workspaces Table
 -- Optimizes query performance for created_by.
@@ -9697,6 +10869,11 @@ create index idx_messages_channel_id_created_at_active
 -- workspace_members lookups by member alone (RLS hot path: is_workspace_member()).
 -- The unique constraint covers (workspace_id, member_id); reverse direction needs its own index.
 create index idx_workspace_members_member_id on public.workspace_members (member_id);
+
+-- Active content-change followers per document (#863).
+create index if not exists idx_workspace_members_following
+  on public.workspace_members (workspace_id)
+  where left_at is null and follow_state = 'following';
 
 -- FK indexes on message-edit / soft-delete / reply hot triggers. Without
 -- these every edit or soft-delete does a seq scan on messages /
@@ -9714,13 +10891,10 @@ create index if not exists idx_notifications_message_id
 create index if not exists idx_channel_members_member_id
   on public.channel_members (member_id);
 
--- v2 chatroom hot paths: seq-ordered scans and per-member read cursor.
+-- v2 chatroom hot paths: seq-ordered scans (channel_members.last_read_seq stays unindexed for HOT updates, #859).
 create index if not exists idx_messages_channel_id_seq_desc
   on public.messages (channel_id, seq desc)
   where deleted_at is null;
-
-create index if not exists idx_channel_members_channel_member_lastread
-  on public.channel_members (channel_id, member_id, last_read_seq);
 
 -- Create system user for system messages and notifications
 -- Serves the 24-hour dedupe in notify_document_content_change. Without it the
@@ -9758,9 +10932,6 @@ create index if not exists idx_push_subscriptions_failed
 create index if not exists idx_push_subscriptions_active_last_used
     on public.push_subscriptions (last_used_at desc)
     where is_active = true;
-
-create index if not exists idx_notifications_type
-    on public.notifications (type);
 
 create index if not exists idx_channels_public_activity
     on public.channels (last_activity_at desc)
@@ -10047,7 +11218,9 @@ GRANT INSERT (id, channel_id, user_id, content, html, medias, type, metadata, re
 GRANT UPDATE (content, html, medias, type, deleted_at) ON public.messages TO authenticated;
 GRANT SELECT ON public.pinned_messages TO authenticated;
 GRANT SELECT ON public.channel_message_counts TO authenticated;
-GRANT SELECT, UPDATE ON public.notifications TO authenticated;
+GRANT SELECT ON public.notifications TO authenticated;
+REVOKE UPDATE ON public.notifications FROM authenticated;
+GRANT UPDATE (readed_at) ON public.notifications TO authenticated;
 GRANT SELECT ON public.message_bookmarks TO authenticated;
 -- SECURITY DEFINER RPCs are the only writers (join_workspace, the bookmark RPCs).
 REVOKE INSERT, UPDATE ON public.workspaces FROM authenticated;
@@ -10109,14 +11282,15 @@ CREATE POLICY workspaces_member_select ON public.workspaces
   USING (internal.is_workspace_member(id));
 
 
--- 2c. workspace_members — same-workspace members see each other.
+-- 2c. workspace_members — own row only so co-members cannot read another user's
+--     content_email_muted_at or last_connection_closed_at (#856).
 
 ALTER TABLE public.workspace_members ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS workspace_members_select ON public.workspace_members;
 
 CREATE POLICY workspace_members_select ON public.workspace_members
   FOR SELECT TO authenticated
-  USING (internal.is_workspace_member(workspace_id));
+  USING (member_id = (select auth.uid()));
 
 
 -- 2d. channels — PUBLIC bypass + member visibility.
@@ -10266,8 +11440,24 @@ CREATE POLICY notifications_self_select ON public.notifications
 
 CREATE POLICY notifications_self_update ON public.notifications
   FOR UPDATE TO authenticated
-  USING      (receiver_user_id = (select auth.uid()))
-  WITH CHECK (receiver_user_id = (select auth.uid()));
+  USING (
+    receiver_user_id = (select auth.uid())
+    AND EXISTS (
+      SELECT 1
+        FROM public.users u
+       WHERE u.id = (select auth.uid())
+         AND u.deleted_at IS NULL
+    )
+  )
+  WITH CHECK (
+    receiver_user_id = (select auth.uid())
+    AND EXISTS (
+      SELECT 1
+        FROM public.users u
+       WHERE u.id = (select auth.uid())
+         AND u.deleted_at IS NULL
+    )
+  );
 
 
 -- 2j. document_views (parent + month-partitions) — analytics only.
@@ -10402,8 +11592,8 @@ revoke execute on function public.remove_reaction(uuid, text) from anon, public;
 -- Automatically update user status to offline when inactive
 -- This cron job runs every 2 minutes and updates user status to 'OFFLINE'
 -- for users who haven't been active (based on online_at timestamp) for more than 2 minutes.
--- The 2-minute interval is consistent with the is_user_online() helper function
--- used by push notifications, ensuring cohesive online/offline behavior.
+-- The 2-minute interval matches the is_user_online() helper function
+-- used by push notifications so online/offline checks stay consistent.
 select cron.schedule(
     'update-user-status',
     '*/2 * * * *',
@@ -10418,7 +11608,7 @@ select cron.schedule(
 -- forever; function body is defined in 07-4 (push pipeline).
 select cron.schedule(
     'cleanup-push-subscriptions',
-    '*/5 * * * *',
+    '0 4 * * *',
     $$ select internal.cleanup_push_subscriptions(); $$
 );
 
@@ -10488,17 +11678,195 @@ comment on function public.get_cron_job_health() is
 revoke execute on function public.get_cron_job_health() from public, anon, authenticated;
 grant  execute on function public.get_cron_job_health() to service_role;
 
--- Commented out: Delete read notifications
--- This job would delete all notifications that have been read by users.
--- Uncomment if you want to periodically clean up read notifications from the database.
--- select cron.schedule(
---     'delete-read-notifications',
---     '0 0 * * *',  -- Run daily at midnight
---     $$
---     delete from public.notifications
---     where readed_at is not null;
---     $$
--- );
+-- =============================================================================
+-- Batched daily bloat prunes (#859)
+-- =============================================================================
+-- pg_cron executes these as postgres; revoke from every API role (including
+-- service_role) so internal.* service_role allowlists stay locked.
+
+create or replace function internal.prune_read_notifications()
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+    v_prev_suppress text;
+    v_batch integer;
+    v_total integer := 0;
+    v_loops integer := 0;
+begin
+    v_prev_suppress := current_setting('app.suppress_notification_broadcast', true);
+    perform set_config('app.suppress_notification_broadcast', 'on', true);
+
+    loop
+        with doomed as (
+            select id
+              from public.notifications
+             where readed_at is not null
+               and created_at < now() - interval '90 days'
+             limit 5000
+        )
+        delete from public.notifications n
+         using doomed d
+         where n.id = d.id;
+
+        get diagnostics v_batch = row_count;
+        v_total := v_total + v_batch;
+        v_loops := v_loops + 1;
+        exit when v_batch < 5000 or v_loops >= 20;
+    end loop;
+
+    perform set_config('app.suppress_notification_broadcast', coalesce(v_prev_suppress, ''), true);
+    return v_total;
+end;
+$$;
+
+comment on function internal.prune_read_notifications() is
+'Prunes read notifications older than 90 days in bounded batches while suppressing realtime broadcasts. Run daily via pg_cron.';
+
+revoke all on function internal.prune_read_notifications() from public, anon, authenticated, service_role;
+
+create or replace function internal.prune_email_bounces()
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+    v_batch integer;
+    v_total integer := 0;
+    v_loops integer := 0;
+begin
+    loop
+        with doomed as (
+            select id
+              from public.email_bounces
+             where (bounce_type = 'soft' and created_at < now() - interval '90 days')
+                or (bounce_type in ('hard', 'complaint') and created_at < now() - interval '365 days')
+             limit 5000
+        )
+        delete from public.email_bounces eb
+         using doomed d
+         where eb.id = d.id;
+
+        get diagnostics v_batch = row_count;
+        v_total := v_total + v_batch;
+        v_loops := v_loops + 1;
+        exit when v_batch < 5000 or v_loops >= 20;
+    end loop;
+
+    return v_total;
+end;
+$$;
+
+comment on function internal.prune_email_bounces() is
+'Prunes email_bounces in bounded batches (90 days for soft bounces, 365 days for hard bounces and complaints). Run daily via pg_cron.';
+
+revoke all on function internal.prune_email_bounces() from public, anon, authenticated, service_role;
+
+create or replace function internal.prune_stale_push_subscriptions()
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+    v_batch integer;
+    v_total integer := 0;
+    v_loops integer := 0;
+begin
+    loop
+        with doomed as (
+            select id
+              from public.push_subscriptions
+             where is_active = true
+               and coalesce(last_used_at, updated_at, created_at) < now() - interval '180 days'
+             limit 5000
+        )
+        delete from public.push_subscriptions ps
+         using doomed d
+         where ps.id = d.id;
+
+        get diagnostics v_batch = row_count;
+        v_total := v_total + v_batch;
+        v_loops := v_loops + 1;
+        exit when v_batch < 5000 or v_loops >= 20;
+    end loop;
+
+    return v_total;
+end;
+$$;
+
+comment on function internal.prune_stale_push_subscriptions() is
+'Prunes stale active push_subscriptions unused and unrefreshed for more than 180 days in bounded batches. Run daily via pg_cron.';
+
+revoke all on function internal.prune_stale_push_subscriptions() from public, anon, authenticated, service_role;
+
+create or replace function internal.prune_document_views_archive()
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+    v_batch integer;
+    v_total integer := 0;
+    v_loops integer := 0;
+begin
+    if to_regclass('pgmq.a_document_views') is null then
+        return 0;
+    end if;
+
+    loop
+        with doomed as (
+            select msg_id
+              from pgmq.a_document_views
+             where archived_at < now() - interval '30 days'
+             limit 5000
+        )
+        delete from pgmq.a_document_views a
+         using doomed d
+         where a.msg_id = d.msg_id;
+
+        get diagnostics v_batch = row_count;
+        v_total := v_total + v_batch;
+        v_loops := v_loops + 1;
+        exit when v_batch < 5000 or v_loops >= 20;
+    end loop;
+
+    return v_total;
+end;
+$$;
+
+comment on function internal.prune_document_views_archive() is
+'Prunes pgmq.a_document_views archive rows older than 30 days in bounded batches. Run daily via pg_cron.';
+
+revoke all on function internal.prune_document_views_archive() from public, anon, authenticated, service_role;
+
+select cron.schedule(
+    'prune-read-notifications',
+    '10 4 * * *',
+    $$ select internal.prune_read_notifications(); $$
+);
+
+select cron.schedule(
+    'prune-email-bounces',
+    '20 4 * * *',
+    $$ select internal.prune_email_bounces(); $$
+);
+
+select cron.schedule(
+    'prune-stale-push-subscriptions',
+    '25 4 * * *',
+    $$ select internal.prune_stale_push_subscriptions(); $$
+);
+
+select cron.schedule(
+    'prune-document-views-archive',
+    '30 4 * * *',
+    $$ select internal.prune_document_views_archive(); $$
+);
 
 
 -- ============================================================================
@@ -11117,7 +12485,6 @@ as $$
   select case
     when nullif(trim(coalesce(p_platform, '')), '') is not null then lower(trim(p_platform))
     when p_endpoint ilike '%web.push.apple.com%' then 'ios'
-    when p_endpoint ilike '%fcm.googleapis.com%' then 'web'
     else 'web'
   end;
 $$;
@@ -11178,8 +12545,10 @@ as $$
       when eq.error_message ilike '%bounce%soft%' or eq.error_message ilike '%mailbox%full%' then 'SOFT_BOUNCE'
       when eq.error_message ilike '%spam%' or eq.error_message ilike '%complaint%' then 'SPAM_COMPLAINT'
       when eq.error_message ilike '%rate%' or eq.error_message ilike '%limit%' then 'RATE_LIMITED'
-      when eq.error_message ilike '%timeout%' then 'TIMEOUT'
-      when eq.error_message ilike '%Permanent failure%' then 'PERMANENT_FAILURE'
+      when eq.error_message ilike '%timeout%' or eq.error_message ilike '%timed out%' then 'TIMEOUT'
+      when eq.error_message ilike '%operator failure%' or eq.error_message ilike '%eauth%' or eq.error_message ilike '%not configured%' then 'OPERATOR'
+      when eq.error_message ilike '%permanent failure%' then 'PERMANENT_FAILURE'
+      when eq.error_message ilike '%transient failure%' or eq.error_message ilike '%stalled%' then 'TRANSIENT'
       else 'OTHER'
     end as error_category,
     count(*) as failure_count,
@@ -11428,37 +12797,27 @@ returns table (
   disabled_count integer,
   subscription_ids uuid[]
 )
-language plpgsql
+language sql
 security definer
 set search_path = public
 as $$
-declare
-  v_count integer;
-  v_ids uuid[];
-begin
-  if p_subscription_ids is not null and array_length(p_subscription_ids, 1) > 0 then
-    select array_agg(id)
-    into v_ids
-    from public.push_subscriptions
-    where id = any(p_subscription_ids)
-      and is_active = true;
-  else
-    select array_agg(id)
-    into v_ids
-    from public.push_subscriptions
-    where failed_count >= p_min_failures
-      and is_active = true
-      and (p_error_pattern = '%' or last_error ilike p_error_pattern);
-  end if;
-
-  update public.push_subscriptions
-  set is_active = false, updated_at = now()
-  where id = any(coalesce(v_ids, array[]::uuid[]));
-
-  get diagnostics v_count = row_count;
-
-  return query select v_count, coalesce(v_ids, array[]::uuid[]);
-end;
+  with updated as (
+    update public.push_subscriptions
+    set is_active = false, updated_at = now()
+    where is_active = true
+      and case
+        when p_subscription_ids is not null and array_length(p_subscription_ids, 1) > 0 then
+          id = any(p_subscription_ids)
+        else
+          failed_count >= p_min_failures
+          and (p_error_pattern = '%' or last_error ilike p_error_pattern)
+      end
+    returning id
+  )
+  select
+    count(*)::integer as disabled_count,
+    coalesce(array_agg(id), array[]::uuid[]) as subscription_ids
+  from updated;
 $$;
 
 -- -----------------------------------------------------------------------------
@@ -11999,9 +13358,11 @@ DECLARE
         'get_bookmark_stats', 'get_user_bookmarks',
         -- Notifications
         'notifications_summary', 'get_unread_notif_count',
+        'get_unread_notif_counts', 'get_unread_counts_by_workspace',
         'get_unread_notifications_paginated', 'get_channel_notif_state',
-        'get_workspace_notifications', 'update_notification_preferences',
-        'get_notification_preferences',
+        'get_workspace_notifications', 'mark_workspace_notifications_as_read',
+        'update_notification_preferences',
+        'get_notification_preferences', 'reenable_email_notifications',
         -- Mentions
         'fetch_mentioned_users',
         -- Workspace / presence

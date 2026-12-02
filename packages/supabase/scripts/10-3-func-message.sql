@@ -18,69 +18,85 @@
  *   - Updates channel last_message_preview if needed
  * Returns: The NEW record (trigger standard)
  */
-CREATE OR REPLACE FUNCTION handle_message_soft_delete() RETURNS TRIGGER AS $$
+CREATE OR REPLACE FUNCTION public.handle_message_soft_delete()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
 DECLARE
-    current_metadata JSONB;
+    v_channel_id VARCHAR(36);
 BEGIN
-    -- Set deleted_at timestamp for soft delete
-    NEW.deleted_at := NOW();
-
     IF TG_OP = 'UPDATE' THEN
+        -- Strict lock order matching handle_message_insert_side_effects():
+        -- lock channels(id) first, then channel_members ordered by member_id ASC (#858).
+        IF OLD.channel_id IS NOT NULL THEN
+            SELECT id
+              INTO v_channel_id
+              FROM public.channels
+             WHERE id = OLD.channel_id
+               FOR NO KEY UPDATE;
+        END IF;
+
         -- Delete pinned message
         DELETE FROM public.pinned_messages WHERE message_id = OLD.id;
 
-        -- Decrement unread count for users with unread notifications for this message
-        -- Must happen BEFORE deleting notifications so we know who to decrement
-        UPDATE public.channel_members cm
-        SET unread_message_count = GREATEST(0, unread_message_count - 1)
-        FROM (
-            SELECT receiver_user_id, channel_id
-            FROM public.notifications
-            WHERE message_id = OLD.id AND readed_at IS NULL
-        ) n
-        WHERE cm.channel_id = n.channel_id AND cm.member_id = n.receiver_user_id;
+        -- Decrement unread_message_count for active members whose cursor is behind OLD.seq.
+        -- Symmetric inverse of handle_message_insert_side_effects() (skip notice rows).
+        IF v_channel_id IS NOT NULL AND OLD.type IS DISTINCT FROM 'notification'::public.message_type THEN
+            WITH locked AS (
+                SELECT cm.id
+                  FROM public.channel_members cm
+                 WHERE cm.channel_id = OLD.channel_id
+                   AND cm.member_id <> OLD.user_id
+                   AND cm.left_at IS NULL
+                   AND cm.last_read_seq < OLD.seq
+                   AND COALESCE(cm.unread_message_count, 0) > 0
+                 ORDER BY cm.member_id ASC
+                   FOR UPDATE
+            )
+            UPDATE public.channel_members cm
+               SET unread_message_count = GREATEST(0, COALESCE(cm.unread_message_count, 0) - 1)
+              FROM locked
+             WHERE cm.id = locked.id;
+        END IF;
 
         -- Delete associated notifications
         DELETE FROM public.notifications WHERE message_id = OLD.id;
 
         -- Update reply previews
         UPDATE public.messages
-        SET replied_message_preview = 'The message has been deleted'
-        WHERE reply_to_message_id = OLD.id;
+           SET replied_message_preview = 'The message has been deleted'
+         WHERE reply_to_message_id = OLD.id;
 
         -- Refresh the channel preview to the next-newest non-deleted message.
-        -- If OLD wasn't the latest, this resolves to the same row already in
-        -- last_message_preview (no-op effect). If OLD was the latest, this
-        -- pulls in the previous message. NULL when the channel is now empty.
-        IF OLD.channel_id IS NOT NULL AND EXISTS (SELECT 1 FROM public.channels WHERE id = OLD.channel_id) THEN
+        IF v_channel_id IS NOT NULL THEN
             UPDATE public.channels
-            SET last_message_preview = (
-                    SELECT message_content_preview(m.content, m.medias, m.type)
-                    FROM public.messages m
-                    WHERE m.channel_id = OLD.channel_id
-                      AND m.deleted_at IS NULL
-                      AND m.id <> OLD.id
-                    ORDER BY m.created_at DESC, m.id DESC
-                    LIMIT 1
-                ),
-                last_activity_at = NOW()
-            WHERE id = OLD.channel_id;
+               SET last_message_preview = (
+                       SELECT public.message_content_preview(m.content, m.medias, m.type)
+                         FROM public.messages m
+                        WHERE m.channel_id = OLD.channel_id
+                          AND m.deleted_at IS NULL
+                          AND m.id <> OLD.id
+                        ORDER BY m.created_at DESC, m.id DESC
+                        LIMIT 1
+                   ),
+                   last_activity_at = now()
+             WHERE id = v_channel_id;
         END IF;
 
-        -- Remove the reply from the metadata of the original message
+        -- Atomically remove the deleted reply ID from the parent's metadata.replied array.
         IF NEW.reply_to_message_id IS NOT NULL THEN
-            SELECT metadata INTO current_metadata FROM public.messages
-            WHERE id = NEW.reply_to_message_id;
-
-            IF current_metadata IS NOT NULL THEN
-                -- Remove the deleted message ID from the 'replied' array
-                current_metadata := jsonb_set(current_metadata, '{replied}', (current_metadata->'replied') - NEW.id::text);
-
-                -- Update the original message's metadata
-                UPDATE public.messages
-                SET metadata = current_metadata
-                WHERE id = NEW.reply_to_message_id;
-            END IF;
+            UPDATE public.messages
+               SET metadata = jsonb_set(
+                       metadata,
+                       '{replied}',
+                       (metadata->'replied') - NEW.id::text,
+                       FALSE
+                   )
+             WHERE id = NEW.reply_to_message_id
+               AND jsonb_typeof(metadata) = 'object'
+               AND jsonb_typeof(metadata->'replied') = 'array';
         END IF;
 
         -- Anon viewers can't observe soft-deletes via postgres_changes — the
@@ -102,9 +118,11 @@ BEGIN
         RETURN NEW;
     END IF;
 
-    RETURN NULL; -- Should not reach here for an UPDATE trigger
+    RETURN NULL;
 END;
-$$ LANGUAGE plpgsql;
+$$;
+
+REVOKE ALL ON FUNCTION public.handle_message_soft_delete() FROM PUBLIC, anon, authenticated;
 
 COMMENT ON FUNCTION handle_message_soft_delete() IS 'Performs cleanup operations when a message is soft-deleted including updating previews and removing references.';
 
@@ -155,33 +173,50 @@ EXECUTE FUNCTION public.clear_deleted_message_text();
  * Action: Updates previews in notifications, replies, and channel
  * Returns: The NEW record (trigger standard)
  */
-CREATE OR REPLACE FUNCTION update_message_preview_on_edit()
-RETURNS TRIGGER AS $$
+CREATE OR REPLACE FUNCTION public.update_message_preview_on_edit()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
 DECLARE
     truncated_content TEXT;
 BEGIN
-    truncated_content := message_content_preview(NEW.content, NEW.medias, NEW.type);
+    IF NEW.deleted_at IS NOT NULL THEN
+        RETURN NEW;
+    END IF;
+
+    truncated_content := public.message_content_preview(NEW.content, NEW.medias, NEW.type);
 
     -- Update unread notification preview
     UPDATE public.notifications
-    SET message_preview = truncated_content
-    WHERE message_id = NEW.id AND readed_at IS NULL;
+       SET message_preview = truncated_content
+     WHERE message_id = NEW.id AND readed_at IS NULL;
 
     -- Update previews for messages that are replies to the edited message
     UPDATE public.messages
-    SET replied_message_preview = truncated_content
-    WHERE reply_to_message_id = NEW.id;
+       SET replied_message_preview = truncated_content
+     WHERE reply_to_message_id = NEW.id;
 
-    -- Update last message preview in the channel of the edited message
-    IF NEW.channel_id IS NOT NULL AND EXISTS (SELECT 1 FROM public.channels WHERE id = NEW.channel_id) THEN
+    -- Update channel last_message_preview only if this live message is the latest in the channel (#858).
+    IF NEW.channel_id IS NOT NULL THEN
         UPDATE public.channels
-        SET last_message_preview = truncated_content
-        WHERE id = NEW.channel_id;
+           SET last_message_preview = truncated_content
+         WHERE id = NEW.channel_id
+           AND NOT EXISTS (
+               SELECT 1
+                 FROM public.messages m
+                WHERE m.channel_id = NEW.channel_id
+                  AND m.deleted_at IS NULL
+                  AND m.seq > NEW.seq
+           );
     END IF;
 
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$$;
+
+REVOKE ALL ON FUNCTION public.update_message_preview_on_edit() FROM PUBLIC, anon, authenticated;
 
 COMMENT ON FUNCTION update_message_preview_on_edit() IS 'Updates message previews in various tables when a message is edited.';
 
@@ -315,7 +350,7 @@ create or replace function public.remove_reaction(
 language plpgsql
 volatile
 security definer
-set search_path = ''
+set search_path = public
 as $$
 declare
   v_uid uuid := (select auth.uid());
@@ -354,6 +389,13 @@ begin
   end if;
 
   update public.messages set reactions = v_reactions where id = p_message_id;
+
+  delete from public.notifications
+   where message_id = p_message_id
+     and sender_user_id = v_uid
+     and type = 'reaction'::public.notification_category
+     and readed_at is null
+     and (message_preview = p_emoji or message_preview like p_emoji || ' %');
 
   return v_reactions;
 end;

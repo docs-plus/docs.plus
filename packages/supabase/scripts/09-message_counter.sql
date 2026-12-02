@@ -70,42 +70,23 @@ CREATE INDEX IF NOT EXISTS idx_channel_msg_counts_workspace_id
 -- 3. Create the queue
 SELECT FROM pgmq.create('message_counter');
 
--- 4. Trigger function to enqueue an increment event on message insert.
--- The payload workspace_id is informational. The worker reads the live
--- channel row, because a channel deleted after enqueue must drop the event.
--- Lookup is a PK probe on channels and adds < 1ms to the INSERT path.
-CREATE OR REPLACE FUNCTION public.on_message_insert_queue()
-RETURNS TRIGGER AS $$
-DECLARE
-    v_workspace_id text;
-BEGIN
-    SELECT workspace_id INTO v_workspace_id
-    FROM public.channels WHERE id = NEW.channel_id;
-
-    PERFORM pgmq.send(
-      'message_counter',
-      jsonb_build_object(
-        'channel_id',   NEW.channel_id,
-        'workspace_id', v_workspace_id,
-        'op',           'increment'
-      )
-    );
-  RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
--- 5. Apply the insert trigger to the messages table
-CREATE TRIGGER trigger_on_message_insert
-AFTER INSERT ON public.messages
-FOR EACH ROW
-EXECUTE FUNCTION public.on_message_insert_queue();
+-- 4-5. Insert increment moved into public.handle_message_insert_side_effects()
+--      in 10-func-notifications.sql (#858).
 
 -- 6. Trigger function to enqueue a decrement event on message delete.
 CREATE OR REPLACE FUNCTION public.on_message_delete_queue()
-RETURNS TRIGGER AS $$
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
 DECLARE
     v_workspace_id text;
 BEGIN
+    IF OLD.type = 'notification' THEN
+        RETURN OLD;
+    END IF;
+
     SELECT workspace_id INTO v_workspace_id
     FROM public.channels WHERE id = OLD.channel_id;
 
@@ -119,12 +100,16 @@ BEGIN
     );
   RETURN OLD;
 END;
-$$ LANGUAGE plpgsql;
+$$;
+
+REVOKE ALL ON FUNCTION public.on_message_delete_queue() FROM PUBLIC, anon, authenticated;
 
 -- 7. Apply the delete trigger to the messages table
+DROP TRIGGER IF EXISTS trigger_on_message_delete ON public.messages;
 CREATE TRIGGER trigger_on_message_delete
 AFTER DELETE ON public.messages
 FOR EACH ROW
+WHEN (OLD.type IS DISTINCT FROM 'notification')
 EXECUTE FUNCTION public.on_message_delete_queue();
 
 -- 7a. Soft-delete decrement.
@@ -132,10 +117,18 @@ EXECUTE FUNCTION public.on_message_delete_queue();
 -- channel_message_counts.message_count drifts upward forever. Fires only on
 -- the NULL -> NOT NULL transition so repeated UPDATEs don't double-count.
 CREATE OR REPLACE FUNCTION public.on_message_soft_delete_queue()
-RETURNS TRIGGER AS $$
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
 DECLARE
     v_workspace_id text;
 BEGIN
+    IF OLD.type = 'notification' THEN
+        RETURN NEW;
+    END IF;
+
     SELECT workspace_id INTO v_workspace_id
     FROM public.channels WHERE id = OLD.channel_id;
 
@@ -149,12 +142,15 @@ BEGIN
     );
   RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$$;
 
+REVOKE ALL ON FUNCTION public.on_message_soft_delete_queue() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS trigger_on_message_soft_delete ON public.messages;
 CREATE TRIGGER trigger_on_message_soft_delete
 AFTER UPDATE OF deleted_at ON public.messages
 FOR EACH ROW
-WHEN (OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL)
+WHEN (OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL AND OLD.type IS DISTINCT FROM 'notification')
 EXECUTE FUNCTION public.on_message_soft_delete_queue();
 
 -- 8. Batch worker function to process queued events
@@ -265,14 +261,4 @@ SELECT cron.schedule(
 -- Hardening: pin search_path = public on functions defined above
 -- (idempotent — safe to re-run)
 -- ============================================================
-ALTER FUNCTION public.on_message_insert_queue() SET search_path = public;
-ALTER FUNCTION public.on_message_delete_queue() SET search_path = public;
-ALTER FUNCTION public.on_message_soft_delete_queue() SET search_path = public;
 ALTER FUNCTION public.message_counter_batch_worker() SET search_path = public;
-
--- Trigger functions run as postgres (DEFINER) so internal side effects
--- (counters, previews, notifications) bypass RLS on side-effect tables.
--- search_path is already pinned above; flipping security mode is safe.
-ALTER FUNCTION public.on_message_insert_queue() SECURITY DEFINER;
-ALTER FUNCTION public.on_message_delete_queue() SECURITY DEFINER;
-ALTER FUNCTION public.on_message_soft_delete_queue() SECURITY DEFINER;

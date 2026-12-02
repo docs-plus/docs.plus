@@ -202,9 +202,11 @@ DECLARE
         'get_bookmark_stats', 'get_user_bookmarks',
         -- Notifications
         'notifications_summary', 'get_unread_notif_count',
+        'get_unread_notif_counts', 'get_unread_counts_by_workspace',
         'get_unread_notifications_paginated', 'get_channel_notif_state',
-        'get_workspace_notifications', 'update_notification_preferences',
-        'get_notification_preferences',
+        'get_workspace_notifications', 'mark_workspace_notifications_as_read',
+        'update_notification_preferences',
+        'get_notification_preferences', 'reenable_email_notifications',
         -- Mentions
         'fetch_mentioned_users',
         -- Workspace / presence

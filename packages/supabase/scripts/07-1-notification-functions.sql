@@ -8,35 +8,47 @@
 
 /**
  * Function: get_workspace_notifications
- * Description: Retrieves notifications for a specific user filtered by workspace
+ * Description: Retrieves notifications for the authenticated caller, optionally filtered by workspace.
  * Parameters:
- *   - p_user_id: UUID of the user to get notifications for
- *   - p_workspace_id: ID of the workspace to filter notifications by
+ *   - p_user_id: Optional legacy caller id (ignored when null; returns 0 rows if non-null and != auth.uid())
+ *   - p_workspace_id: Optional workspace/document ID filter (NULL returns across all accessible workspaces)
  *   - p_limit: Maximum number of notifications to return (default: 10)
  *   - p_offset: Number of notifications to skip for pagination (default: 0)
  *   - p_is_read: Whether to return read (true) or unread (false) notifications (default: true)
- * Returns: A set of JSON objects containing notification data with sender information
+ * Returns: A set of JSON objects containing notification data with workspace/heading context and sender info
  */
-create or replace function get_workspace_notifications(
-  p_user_id uuid,
-  p_workspace_id varchar,
+drop function if exists public.get_workspace_notifications(uuid, varchar, int, int, boolean);
+
+create or replace function public.get_workspace_notifications(
+  p_user_id uuid default null,
+  p_workspace_id varchar default null,
   p_limit int default 10,
   p_offset int default 0,
   p_is_read boolean default true
 )
-returns setof json as $$
+returns setof json
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_limit int := least(greatest(coalesce(p_limit, 50), 1), 100);
+  v_offset int := greatest(coalesce(p_offset, 0), 0);
 begin
-  -- Return filtered notifications based on workspace and read status
+  if v_uid is null then
+    return;
+  end if;
+
+  -- Preserve prior RLS contract: passing another user's id returns 0 rows.
+  if p_user_id is not null and p_user_id <> v_uid then
+    return;
+  end if;
+
+  -- Return filtered notifications based on workspace, read status, and inline access
   if p_is_read then
     return query
-    with workspace_channels as (
-      select id from channels where workspace_id = p_workspace_id
-    ),
-    workspace_messages as (
-      select m.id
-      from messages m
-      join workspace_channels wc on m.channel_id = wc.id
-    )
     select json_build_object(
       'id', n.id,
       'type', n.type,
@@ -44,10 +56,13 @@ begin
       'receiver_user_id', n.receiver_user_id,
       'message_id', n.message_id,
       'channel_id', n.channel_id,
+      'workspace_id', c.workspace_id,
+      'heading_id', c.heading_id,
       'message_preview', n.message_preview,
       'created_at', n.created_at,
       'readed_at', n.readed_at,
       'action_url', n.action_url,
+      'baseline_at', n.baseline_at,
       'sender', json_build_object(
         'id', u.id,
         'avatar_updated_at', u.avatar_updated_at,
@@ -57,30 +72,44 @@ begin
         'username', u.username
       )
     )
-    from notifications n
-    left join users u on n.sender_user_id = u.id
-    where n.receiver_user_id = p_user_id
-    and n.readed_at is not null
-    and (
-      -- Include system notifications (no channel or message)
-      (n.channel_id is null and n.message_id is null)
-      -- Include notifications for channels in this workspace
-      or n.channel_id in (select id from workspace_channels)
-      -- Include notifications for messages in channels in this workspace
-      or n.message_id in (select id from workspace_messages)
-    )
+    from public.notifications as n
+    left join public.channels as c on c.id = n.channel_id
+    left join public.document_access as da on da.document_id = c.workspace_id
+    left join public.users as u on n.sender_user_id = u.id
+    where n.receiver_user_id = v_uid
+      and n.readed_at is not null
+      and (
+        p_workspace_id is null
+        or n.channel_id is null
+        or c.workspace_id = p_workspace_id
+      )
+      and (
+        n.channel_id is null
+        or (
+          c.id is not null
+          and (
+            da.document_id is null
+            or (
+              not da.is_deleted
+              and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+            )
+          )
+          and (
+            c.type = 'PUBLIC'
+            or exists (
+              select 1
+              from public.channel_members as cm
+              where cm.channel_id = c.id
+                and cm.member_id = v_uid
+                and cm.left_at is null
+            )
+          )
+        )
+      )
     order by n.created_at desc
-    limit p_limit offset p_offset;
+    limit v_limit offset v_offset;
   else
     return query
-    with workspace_channels as (
-      select id from channels where workspace_id = p_workspace_id
-    ),
-    workspace_messages as (
-      select m.id
-      from messages m
-      join workspace_channels wc on m.channel_id = wc.id
-    )
     select json_build_object(
       'id', n.id,
       'type', n.type,
@@ -88,10 +117,13 @@ begin
       'receiver_user_id', n.receiver_user_id,
       'message_id', n.message_id,
       'channel_id', n.channel_id,
+      'workspace_id', c.workspace_id,
+      'heading_id', c.heading_id,
       'message_preview', n.message_preview,
       'created_at', n.created_at,
       'readed_at', n.readed_at,
       'action_url', n.action_url,
+      'baseline_at', n.baseline_at,
       'sender', json_build_object(
         'id', u.id,
         'avatar_updated_at', u.avatar_updated_at,
@@ -101,26 +133,48 @@ begin
         'username', u.username
       )
     )
-    from notifications n
-    left join users u on n.sender_user_id = u.id
-    where n.receiver_user_id = p_user_id
-    and n.readed_at is null
-    and (
-      -- Include system notifications (no channel or message)
-      (n.channel_id is null and n.message_id is null)
-      -- Include notifications for channels in this workspace
-      or n.channel_id in (select id from workspace_channels)
-      -- Include notifications for messages in channels in this workspace
-      or n.message_id in (select id from workspace_messages)
-    )
+    from public.notifications as n
+    left join public.channels as c on c.id = n.channel_id
+    left join public.document_access as da on da.document_id = c.workspace_id
+    left join public.users as u on n.sender_user_id = u.id
+    where n.receiver_user_id = v_uid
+      and n.readed_at is null
+      and (
+        p_workspace_id is null
+        or n.channel_id is null
+        or c.workspace_id = p_workspace_id
+      )
+      and (
+        n.channel_id is null
+        or (
+          c.id is not null
+          and (
+            da.document_id is null
+            or (
+              not da.is_deleted
+              and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+            )
+          )
+          and (
+            c.type = 'PUBLIC'
+            or exists (
+              select 1
+              from public.channel_members as cm
+              where cm.channel_id = c.id
+                and cm.member_id = v_uid
+                and cm.left_at is null
+            )
+          )
+        )
+      )
     order by n.created_at desc
-    limit p_limit offset p_offset;
+    limit v_limit offset v_offset;
   end if;
 end;
-$$ language plpgsql;
+$$;
 
-comment on function get_workspace_notifications(uuid, varchar, int, int, boolean) is
-'Returns notifications for a specific user filtered by workspace, with pagination and read/unread filtering options.';
+comment on function public.get_workspace_notifications(uuid, varchar, int, int, boolean) is
+'Returns notifications for the authenticated caller, optionally filtered by workspace, with workspace/heading context, pagination, read/unread filtering, and inline channel/document access checks.';
 
 -- ============================================================
 -- Hardening: pin search_path = public on functions defined above
