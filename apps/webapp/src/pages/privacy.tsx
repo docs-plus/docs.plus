@@ -36,7 +36,14 @@ export default function PrivacyPage() {
           </li>
           <li>Document and chat text you write, plus your name when you are signed in.</li>
           <li>Files you upload, and the account that uploaded them.</li>
-          <li>Notification choices, if you turn on notification mail.</li>
+          <li>
+            Notification choices, including your time zone. Your browser reports the time zone the
+            first time you sign in, so mail arrives at a sensible hour.
+          </li>
+          <li>
+            The documents where you edit or chat, and when you last left each one (Last left). We
+            use Last left to show what changed since you were away.
+          </li>
           <li>A session cookie so you stay signed in.</li>
           <li>Your theme choice, saved in your browser as docsplus-theme.</li>
           <li>
@@ -57,8 +64,11 @@ export default function PrivacyPage() {
           public: anyone on docs.plus can see them, signed in or not.
         </p>
         <p>
-          We use your email address to send sign-in links and the mail you turn on. When you create
-          a document, we email our team its link with your name, email address and profile photo.
+          We use your email address to send sign-in links and service notification mail. New
+          accounts get notification mail by default for documents where you edit or chat. Each mail
+          carries a one-click unsubscribe link, and you can change the setting any time in Settings.
+          That mail has no promotions. When you create a document, we email our team its link with
+          your name, email address and profile photo.
         </p>
         <p>
           Supabase stores this data. Our document database at DigitalOcean also keeps the email
@@ -193,7 +203,10 @@ export default function PrivacyPage() {
       </LegalSection>
 
       <LegalSection title="How long we keep data">
-        <p>We keep account data until you close your account.</p>
+        <p>
+          We keep account data until you close your account. That includes your notification
+          choices, your time zone and Last left.
+        </p>
         <p>A deleted document stays for 30 days. We then delete it permanently.</p>
         <p>Resend keeps sent mail and the mail logs for 30 days.</p>
         <p>
@@ -207,8 +220,8 @@ export default function PrivacyPage() {
         <ul className="list-disc space-y-2 pl-5">
           <li>Sign out in Settings.</li>
           <li>
-            Change notification mail in Settings. Notification and digest mail carry an unsubscribe
-            link.
+            Change notification mail in Settings. Every notification and digest mail carries a
+            one-click unsubscribe link.
           </li>
           <li>
             Email <TextLink href={CONTACT_MAILTO}>{LEGAL_CONTACT_EMAIL}</TextLink> to close your

@@ -6,17 +6,30 @@ import { Banner } from '@components/ui/Banner'
 import Button from '@components/ui/Button'
 import { FieldHelp } from '@components/ui/FieldHelp'
 import TextInput from '@components/ui/TextInput'
+import { TextLink } from '@components/ui/TextLink'
 import { supabaseClient } from '@utils/supabase'
 import { twMerge } from '@utils/twMerge'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { FcGoogle } from 'react-icons/fc'
 
+import { encodeNextHashRedirect, isEmbeddedWebView } from './authLanding'
 import {
   forgetSignedInAccount,
   type LastSignedInAccount,
   readSignedInAccount
 } from './lastSignedInAccount'
 import { describeEmailLinkError, LINK_LIFETIME } from './signInErrors'
+
+/** Sits below the sign-in actions on both hosts. Notification mail is on by default for new accounts. */
+function SignInLegalNote() {
+  return (
+    <p className="text-meta text-base-content/60">
+      By continuing you accept the <TextLink href="/terms">Terms</TextLink> and{' '}
+      <TextLink href="/privacy">Privacy</TextLink>. Emails about documents you take part in can be
+      changed in Settings or turned off in one click.
+    </p>
+  )
+}
 
 /** Production Auth refuses a second link to one address inside this window. */
 const RESEND_COOLDOWN_S = 60
@@ -27,10 +40,13 @@ function useSecondsLeft(until: number) {
   const [, setTick] = useState(0)
   const left = Math.max(0, Math.ceil((until - Date.now()) / 1000))
   useEffect(() => {
-    if (left === 0) return
-    const id = window.setTimeout(() => setTick((n) => n + 1), 1000)
-    return () => window.clearTimeout(id)
-  }, [left, until])
+    if (until <= Date.now()) return
+    const id = window.setInterval(() => {
+      setTick((n) => n + 1)
+      if (Date.now() >= until) window.clearInterval(id)
+    }, 1000)
+    return () => window.clearInterval(id)
+  }, [until])
   return left
 }
 
@@ -44,7 +60,7 @@ interface SignInParts {
 }
 
 interface SignInFormProps {
-  /** Post-auth return URL (pathname+search); the OAuth and email-link sign-ins land here. */
+  /** Post-auth return URL (pathname+search+hash); the OAuth and email-link sign-ins land here. */
   returnTo?: string
   /** Sheet host: taller touch targets for the buttons and the field. */
   touch?: boolean
@@ -64,10 +80,13 @@ const SignInForm = ({ returnTo, touch = false, children }: SignInFormProps) => {
   // A busy button drops focus, so a resend hands it here instead of to `body`.
   const backRef = useRef<HTMLButtonElement>(null)
   const resendIn = useSecondsLeft(resendAt)
-  // Read after mount, never during render: localStorage does not exist on the
-  // server, and reading it inline would make the markup differ on hydration.
+  // Read after mount, never during render: localStorage and navigator.userAgent differ on SSR.
   const [lastAccount, setLastAccount] = useState<LastSignedInAccount | null>(null)
-  useEffect(() => setLastAccount(readSignedInAccount()), [])
+  const [inEmbeddedWebView, setInEmbeddedWebView] = useState(false)
+  useEffect(() => {
+    setLastAccount(readSignedInAccount())
+    setInEmbeddedWebView(isEmbeddedWebView())
+  }, [])
 
   const useAnotherAccount = () => {
     forgetSignedInAccount()
@@ -85,13 +104,16 @@ const SignInForm = ({ returnTo, touch = false, children }: SignInFormProps) => {
 
   const isAnyLoading = googleBusy || emailBusy
 
+  const resolveReturnTarget = () =>
+    returnTo ?? `${window.location.pathname}${window.location.search}${window.location.hash}`
+
   const handleGoogleSignIn = async () => {
     // Full-tab only. Never `prompt: 'consent'` — that forces Google's
     // passkey challenge on every click.
     setGoogleBusy(true)
 
     try {
-      const authCallbackURL = returnTo ? new URL(returnTo, location.origin) : new URL(location.href)
+      const authCallbackURL = encodeNextHashRedirect(resolveReturnTarget(), window.location.origin)
       const { error } = await signInWithOAuth({
         provider: 'google',
         options: {
@@ -114,15 +136,10 @@ const SignInForm = ({ returnTo, touch = false, children }: SignInFormProps) => {
 
   /** One send for the first link and every resend; it owns the result state. True when a new link left. */
   const sendLink = async (email: string): Promise<boolean> => {
-    // Keep the return context (deep-link / open_heading_chat params), like OAuth. The env
-    // is an optional base override. Drop any hash: the mail appends `#token_hash=`.
+    // Preserve deep-link params and target `#hash` via `next_hash` because the mail appends `#token_hash=`.
     const redirectBase =
       process.env.NEXT_PUBLIC_SUPABASE_OTP_EMAIL_REDIRECT || window.location.origin
-    const target = new URL(
-      returnTo ?? window.location.pathname + window.location.search,
-      redirectBase
-    )
-    target.hash = ''
+    const target = encodeNextHashRedirect(resolveReturnTarget(), redirectBase)
 
     let error: unknown
     try {
@@ -157,8 +174,10 @@ const SignInForm = ({ returnTo, touch = false, children }: SignInFormProps) => {
 
   /** The house regex and an MX check; a failed check never blocks sign-in. */
   const looksDeliverable = async (email: string): Promise<boolean> => {
+    const apiBase = process.env.NEXT_PUBLIC_RESTAPI_URL?.replace(/\/+$/, '')
+    if (!apiBase) return true
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_RESTAPI_URL}/email/validate`, {
+      const res = await fetch(`${apiBase}/email/validate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email })
@@ -255,6 +274,59 @@ const SignInForm = ({ returnTo, touch = false, children }: SignInFormProps) => {
     })
   }
 
+  // Google's own colours ride daisyUI's `--btn-*` vars, so its hover and disabled
+  // states still apply; a `bg-*` utility would beat both.
+  const googleSignInButton = (
+    <Button
+      shape="block"
+      className={twMerge(
+        'border-google-stroke focus-visible:outline-primary font-medium [--btn-color:var(--color-google-fill)] [--btn-fg:var(--color-google-ink)]',
+        buttonHeight
+      )}
+      onClick={handleGoogleSignIn}
+      loading={googleBusy}
+      disabled={isAnyLoading}
+      startIcon={<FcGoogle className="size-[18px]" aria-hidden />}>
+      Continue with Google
+    </Button>
+  )
+
+  const magicLinkForm = (
+    <form onSubmit={handleSignInWithEmail} className="flex flex-col gap-4">
+      <TextInput
+        label="Email"
+        labelPosition="above"
+        type="email"
+        inputMode="email"
+        enterKeyHint="send"
+        name="email"
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
+        placeholder="mail@site.com"
+        autoComplete="username"
+        autoFocus={focusEmail}
+        // 16px text stops iOS Safari zooming on focus; iPadOS gets this dialog too.
+        className={twMerge('text-base', touch && 'min-h-11')}
+        value={magicLinkEmail}
+        onChange={(e) => setMagicLinkEmail(e.target.value)}
+        disabled={isAnyLoading}
+        error={Boolean(emailError)}
+        helperText={emailError || 'We will email you a sign-in link. No password.'}
+      />
+
+      <Button
+        variant="primary"
+        shape="block"
+        className={buttonHeight}
+        loading={emailBusy}
+        disabled={isAnyLoading}
+        type="submit">
+        Send magic link
+      </Button>
+    </form>
+  )
+
   return children({
     sent: false,
     title: 'Sign in',
@@ -289,56 +361,23 @@ const SignInForm = ({ returnTo, touch = false, children }: SignInFormProps) => {
           </PageCardIdentity>
         ) : null}
 
-        {/* Google's own colours ride daisyUI's `--btn-*` vars, so its hover and disabled
-            states still apply; a `bg-*` utility would beat both. */}
-        <Button
-          shape="block"
-          className={twMerge(
-            'border-google-stroke focus-visible:outline-primary font-medium [--btn-color:var(--color-google-fill)] [--btn-fg:var(--color-google-ink)]',
-            buttonHeight
-          )}
-          onClick={handleGoogleSignIn}
-          loading={googleBusy}
-          disabled={isAnyLoading}
-          startIcon={<FcGoogle className="size-[18px]" aria-hidden />}>
-          Continue with Google
-        </Button>
-
-        <hr className="border-base-300" />
-
-        <form onSubmit={handleSignInWithEmail} className="flex flex-col gap-4">
-          <TextInput
-            label="Email"
-            labelPosition="above"
-            type="email"
-            inputMode="email"
-            enterKeyHint="send"
-            name="email"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            placeholder="mail@site.com"
-            autoComplete="username"
-            autoFocus={focusEmail}
-            // 16px text stops iOS Safari zooming on focus; iPadOS gets this dialog too.
-            className={twMerge('text-base', touch && 'min-h-11')}
-            value={magicLinkEmail}
-            onChange={(e) => setMagicLinkEmail(e.target.value)}
-            disabled={isAnyLoading}
-            error={Boolean(emailError)}
-            helperText={emailError || 'We will email you a sign-in link. No password.'}
-          />
-
-          <Button
-            variant="primary"
-            shape="block"
-            className={buttonHeight}
-            loading={emailBusy}
-            disabled={isAnyLoading}
-            type="submit">
-            Send magic link
-          </Button>
-        </form>
+        {inEmbeddedWebView ? (
+          <>
+            <Banner tone="info" role="note">
+              Use the email link below — Google blocks sign-in inside in-app browsers.
+            </Banner>
+            {magicLinkForm}
+            <hr className="border-base-300" />
+            {googleSignInButton}
+          </>
+        ) : (
+          <>
+            {googleSignInButton}
+            <hr className="border-base-300" />
+            {magicLinkForm}
+          </>
+        )}
+        <SignInLegalNote />
       </>
     )
   })

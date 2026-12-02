@@ -1,4 +1,4 @@
-export const LEGAL_UPDATED = '4 November 2026'
+export const LEGAL_UPDATED = '2 December 2026'
 export const LEGAL_CONTACT_EMAIL = 'contact@newspeak.house'
 export const LEGAL_OPERATOR = 'Newspeak House'
 export const LEGAL_OPERATOR_URL = 'https://newspeak.house'

@@ -46,6 +46,12 @@ export default function TermsPage() {
       <LegalSection title="Your account">
         <p>You may open a public document without an account.</p>
         <p>A Google sign-in or an email link creates an account.</p>
+        <p>
+          A new account gets service notification mail for documents where you edit or chat. It has
+          no promotions. You can change it in Settings, or turn it off with the unsubscribe link in
+          any mail. The <TextLink href={PRIVACY_PATH}>privacy policy</TextLink> explains what we
+          store for it.
+        </p>
       </LegalSection>
 
       <LegalSection title="Your content">

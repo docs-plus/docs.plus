@@ -1,13 +1,16 @@
 import { Avatar } from '@components/ui/Avatar'
+import Button from '@components/ui/Button'
+import { usePopoverState } from '@components/ui/Popover'
 import { ToggleRow } from '@components/ui/ToggleRow'
 import { ToggleRowSkeleton } from '@components/ui/ToggleRowSkeleton'
 import type { useDocumentAccessMutation } from '@hooks/useDocumentAccessMutation'
+import { openOverlayHash } from '@hooks/useHashOverlay'
+import { useSheetStore } from '@stores'
+import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
 
-import type { DocumentSettingsRows } from './documentSettingsRows'
+import { type DocumentSettingsRows, followIntentReturnTo } from './documentSettingsRows'
 
 type SwitchState = { checked: boolean; disabled: boolean; onChange: () => void }
-
-const ROW_CLASS = 'min-h-11 py-2 sm:min-h-0'
 
 function SwitchRow({
   label,
@@ -18,8 +21,15 @@ function SwitchRow({
   description: string
   state?: SwitchState
 }) {
-  if (!state)
-    return <ToggleRowSkeleton label={label} description={description} className={ROW_CLASS} />
+  if (!state) {
+    return (
+      <ToggleRowSkeleton
+        label={label}
+        description={description}
+        className="min-h-11 py-2 sm:min-h-0"
+      />
+    )
+  }
   return (
     <ToggleRow
       label={label}
@@ -27,7 +37,7 @@ function SwitchRow({
       checked={state.checked}
       disabled={state.disabled}
       onChange={state.onChange}
-      className={ROW_CLASS}
+      className="min-h-11 py-2 sm:min-h-0"
     />
   )
 }
@@ -46,6 +56,24 @@ interface DocumentAccessWellProps {
 /** The soft well of Document settings. The panel and its chunk loader both draw this one. */
 export function DocumentAccessWell({ rows, access, follow }: DocumentAccessWellProps) {
   const { identity, isPrivate, readOnly } = rows
+  const { close: closePopover } = usePopoverState()
+
+  const closeSettingsSurface = () => {
+    closePopover()
+    if (useSheetStore.getState().activeSheet === 'documentSettings') {
+      useSheetStore.getState().closeSheet()
+    }
+  }
+
+  const handleOpenNotificationSettings = () => {
+    closeSettingsSurface()
+    openOverlayHash('settings', 'notifications')
+  }
+
+  const handleSignInToFollow = () => {
+    closeSettingsSurface()
+    openInlineSignInDialog({ returnTo: followIntentReturnTo(window.location) })
+  }
 
   return (
     <div className="bg-base-200 border-base-300 flex flex-col border-b">
@@ -104,11 +132,32 @@ export function DocumentAccessWell({ rows, access, follow }: DocumentAccessWellP
           </div>
         )}
         {rows.showFollow ? (
-          <SwitchRow
-            label="Follow"
-            description="Notify me when this document changes."
-            state={follow}
-          />
+          <div className="flex flex-col">
+            <SwitchRow
+              label="Follow"
+              description="Notify me when this document changes."
+              state={follow}
+            />
+            <Button
+              variant="quiet"
+              className="self-start pb-1"
+              onClick={handleOpenNotificationSettings}>
+              Notification settings
+            </Button>
+          </div>
+        ) : null}
+        {rows.showVisitorFollow ? (
+          <div className="flex min-h-11 items-center justify-between gap-3 py-2 sm:min-h-0">
+            <div className="min-w-0">
+              <p className="text-base-content text-sm font-medium">Follow updates</p>
+              <p className="text-base-content/60 text-meta">
+                Get a daily digest when this document changes.
+              </p>
+            </div>
+            <Button variant="quiet" className="shrink-0" onClick={handleSignInToFollow}>
+              Sign in to follow
+            </Button>
+          </div>
         ) : null}
       </div>
     </div>

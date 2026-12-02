@@ -1,4 +1,6 @@
+import { NEXT_HASH_PARAM, sanitizeNextHash } from '@components/auth/authLanding'
 import { HomepageLink, PageCard } from '@components/PageCard'
+import { replaceAppUrlThenNotifyHashChange } from '@components/pages/history/historyShareUrl'
 import Button, { quietActionClassName } from '@components/ui/Button'
 import { GlobalDialog } from '@components/ui/GlobalDialog'
 import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
@@ -51,16 +53,41 @@ const PrivateDocumentGate = ({
       if ((event !== 'INITIAL_SESSION' && event !== 'SIGNED_IN') || !session?.user) return
       if (reaskedRef.current) return
       reaskedRef.current = true
+
+      const url = new URL(window.location.href)
+      const safeNextHash = sanitizeNextHash(url.searchParams.get(NEXT_HASH_PARAM))
+      if (url.searchParams.has(NEXT_HASH_PARAM)) {
+        url.searchParams.delete(NEXT_HASH_PARAM)
+      }
+      const savedHash = sanitizeNextHash(url.hash)
+        ? url.hash
+        : safeNextHash
+          ? `#${safeNextHash}`
+          : ''
+      const basePath = `${url.pathname}${url.search}`
+
       // Non-shallow, so getServerSideProps re-runs with the new auth cookie.
-      // `shallow: true` would skip it and silently do nothing. The fragment-free
-      // form keeps `onlyAHashChange` from swallowing a `#history` deep link.
-      router.replace(window.location.pathname + window.location.search, undefined, {
-        scroll: false
+      // `shallow: true` would skip it and silently do nothing. Strip the fragment
+      // for the replace so `onlyAHashChange` cannot swallow `#history`, then restore it.
+      void router.replace(basePath, undefined, { scroll: false }).then(() => {
+        if (savedHash && window.location.hash !== savedHash) {
+          replaceAppUrlThenNotifyHashChange(
+            `${window.location.pathname}${window.location.search}${savedHash}`
+          )
+        }
       })
     })
 
     return () => data.subscription.unsubscribe()
   }, [variant, router])
+
+  const handleSignInClick = () => {
+    const returnTo =
+      typeof window !== 'undefined'
+        ? `${window.location.pathname}${window.location.search}${window.location.hash}`
+        : router.asPath
+    openInlineSignInDialog({ returnTo })
+  }
 
   return (
     <>
@@ -79,11 +106,7 @@ const PrivateDocumentGate = ({
           </>
         }>
         {variant === 'sign-in-required' ? (
-          <Button
-            type="button"
-            variant="primary"
-            shape="block"
-            onClick={() => openInlineSignInDialog({ returnTo: router.asPath })}>
+          <Button type="button" variant="primary" shape="block" onClick={handleSignInClick}>
             Sign in
           </Button>
         ) : variant === 'check-unavailable' ? (

@@ -1,3 +1,4 @@
+import { replaceAppUrlThenNotifyHashChange } from '@components/pages/history/historyShareUrl'
 import * as toast from '@components/toast'
 import { captureUnknown } from '@utils/observability'
 import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
@@ -9,13 +10,76 @@ import {
   describeTokenHashError
 } from './signInErrors'
 
+export const NEXT_HASH_PARAM = 'next_hash'
+
+/**
+ * Embedded mail and social in-app WebViews where Google rejects OAuth with
+ * `403 disallowed_useragent` (iOS Google Search App `GSA/`, Android WebView `; wv)`,
+ * Outlook/Office, Facebook `FBAN`/`FBAV`, Instagram).
+ */
+const EMBEDDED_WEBVIEW_RE =
+  /\bGSA\/|;\s*wv\)|\bFBAN\b|\bFBAV\b|\bInstagram\b|\bOutlook\b|\bMicrosoft Office\b/i
+
+export function isEmbeddedWebView(userAgent?: string): boolean {
+  const ua = userAgent ?? (typeof navigator !== 'undefined' ? navigator.userAgent : '')
+  return EMBEDDED_WEBVIEW_RE.test(ua)
+}
+
 const ERROR_PARAMS = ['error', 'error_code', 'error_description']
+const MAX_NEXT_HASH_LENGTH = 256
 let codeChecked = false
 
 const replaceUrl = (url: URL) =>
   window.history.replaceState(window.history.state, '', url.toString())
 
 const capture = (error: unknown) => captureUnknown(error, { tags: { surface: 'auth-landing' } })
+
+/**
+ * Validates a target fragment carried across sign-in redirects (`#history?compare=since`,
+ * `#settings?tab=notifications`, `#notifications`). Rejects auth tokens and control chars.
+ */
+export function sanitizeNextHash(raw: string | null | undefined): string {
+  if (!raw) return ''
+  const trimmed = raw.startsWith('#') ? raw.slice(1) : raw
+  if (!trimmed || trimmed.length > MAX_NEXT_HASH_LENGTH) return ''
+  if (/[\r\n\0]/.test(trimmed)) return ''
+  if (/^(?:token_hash|access_token|refresh_token|error)=/i.test(trimmed)) return ''
+  return trimmed
+}
+
+/**
+ * Encodes a target URL's `#hash` fragment into `?next_hash=` and strips `#hash` so
+ * OAuth callbacks and Supabase magic-link `#token_hash=` redirects never clobber it.
+ */
+export function encodeNextHashRedirect(targetInput: string, baseOrigin: string): URL {
+  const target = new URL(targetInput, baseOrigin)
+  const safeHash = sanitizeNextHash(target.hash)
+  if (safeHash) {
+    target.searchParams.set(NEXT_HASH_PARAM, safeHash)
+  }
+  target.hash = ''
+  return target
+}
+
+/**
+ * Moves `?next_hash=` back onto `url.hash` (unless `url.hash` already holds a non-auth fragment).
+ * Always removes `next_hash` from the query string.
+ */
+export function restoreNextHashOnUrl(
+  url: URL,
+  options: { overwriteHash?: boolean } = {}
+): { restoredHash: string; hadParam: boolean } {
+  const hadParam = url.searchParams.has(NEXT_HASH_PARAM)
+  const safeHash = sanitizeNextHash(url.searchParams.get(NEXT_HASH_PARAM))
+  if (hadParam) {
+    url.searchParams.delete(NEXT_HASH_PARAM)
+  }
+  if (safeHash && (options.overwriteHash || !sanitizeNextHash(url.hash))) {
+    url.hash = safeHash
+    return { restoredHash: `#${safeHash}`, hadParam }
+  }
+  return { restoredHash: '', hadParam }
+}
 
 /** One answer for every failed return. A reader already signed in gets a quiet note. */
 async function explainFailedReturn(message: string): Promise<void> {
@@ -55,8 +119,9 @@ async function explainFailedCodeExchange(): Promise<void> {
 
 /**
  * Finishes or explains a return from sign-in: an email link's `#token_hash`, a PKCE
- * `?code=`, or Auth's `?error_code=`. `proxy.ts` never runs on Next 15, so this is the
- * only place that reads them. Each one-shot param leaves the URL before any await.
+ * `?code=`, Auth's `?error_code=`, or a preserved `?next_hash=` fragment. `proxy.ts` never
+ * runs on Next 15, so this is the only place that reads them. Each one-shot param leaves
+ * the URL before any await.
  */
 export function handleAuthLanding(): void {
   const url = new URL(window.location.href)
@@ -64,8 +129,16 @@ export function handleAuthLanding(): void {
   const tokenHash = new URLSearchParams(url.hash.slice(1)).get('token_hash')
   if (tokenHash) {
     url.hash = ''
+    restoreNextHashOnUrl(url, { overwriteHash: true })
     replaceUrl(url)
     signInWithTokenHash(tokenHash).catch(capture)
+  } else if (url.searchParams.has(NEXT_HASH_PARAM)) {
+    const { restoredHash } = restoreNextHashOnUrl(url)
+    if (restoredHash) {
+      replaceAppUrlThenNotifyHashChange(`${url.pathname}${url.search}${url.hash}`)
+    } else {
+      replaceUrl(url)
+    }
   }
 
   const errorCode = url.searchParams.get('error_code')

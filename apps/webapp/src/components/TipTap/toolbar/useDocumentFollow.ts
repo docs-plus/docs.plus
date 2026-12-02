@@ -3,6 +3,8 @@ import * as toast from '@components/toast'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
 
+export const documentFollowKey = (documentId: string) => ['document-follow', documentId] as const
+
 /**
  * Follow state for one document. The read answers `null` when the caller has no
  * membership row. `typeof data === 'boolean'` treats that null and a still-pending
@@ -15,7 +17,7 @@ export function useDocumentFollow(args: { documentId: string; enabled: boolean }
   const [saving, setSaving] = useState(false)
 
   const { data, isLoading } = useQuery({
-    queryKey: ['document-follow', documentId],
+    queryKey: documentFollowKey(documentId),
     // Both follow RPCs are revoked from `anon`, so an unguarded read 403s.
     enabled: enabled && Boolean(documentId),
     staleTime: 30_000,
@@ -27,8 +29,8 @@ export function useDocumentFollow(args: { documentId: string; enabled: boolean }
   })
 
   const isMember = typeof data === 'boolean'
-  // A fresh member follows by default, so a pending or `null` read must not paint "off".
-  const following = optimistic ?? (isMember ? data : true)
+  // A passive join writes `follow_state = 'none'`, so a pending or `null` read paints "off".
+  const following = optimistic ?? (isMember ? data : false)
 
   const toggle = useCallback(async () => {
     const previous = following
@@ -44,7 +46,7 @@ export function useDocumentFollow(args: { documentId: string; enabled: boolean }
       return
     }
     // The panel unmounts on close, so the cache — not local state — carries the flip.
-    queryClient.setQueryData(['document-follow', documentId], next)
+    queryClient.setQueryData(documentFollowKey(documentId), next)
   }, [documentId, following, queryClient])
 
   // In flight only: a disabled or paused read is not loading, so no caller waits on it forever.

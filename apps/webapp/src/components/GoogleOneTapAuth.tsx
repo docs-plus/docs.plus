@@ -3,6 +3,7 @@ import {
   applySignedInProfile
 } from '@components/auth/applySignedInProfile'
 import * as toast from '@components/toast'
+import { openOverlayHash } from '@hooks/useHashOverlay'
 import { supabaseClient } from '@utils/supabase'
 // Type-only import backed by @types/google-one-tap (the runtime ships no types).
 // One Tap runtime is Google's GSI script loaded via next/script below — not the
@@ -21,6 +22,14 @@ const generateNonce = async (): Promise<[string, string]> => {
     .join('')
   return [nonce, hashedNonce]
 }
+
+/** Auth stamps `last_sign_in_at` within moments of `created_at` on a first sign-in. */
+const FIRST_SIGN_IN_WINDOW_MS = 60_000
+
+const isFirstSignIn = (user: { created_at: string; last_sign_in_at?: string }) =>
+  Boolean(user.last_sign_in_at) &&
+  Math.abs(Date.parse(user.last_sign_in_at!) - Date.parse(user.created_at)) <
+    FIRST_SIGN_IN_WINDOW_MS
 
 const GOOGLE_SCRIPT_LOAD_TIMEOUT_MS = 4000
 const POLL_INTERVAL_MS = 200
@@ -49,7 +58,16 @@ const GoogleOneTapAuth = () => {
 
         // Acknowledge before the profile round trip — the sign-in already earned
         // the feedback, and gating it on a fetch just adds dead air.
-        toast.Success('Signed in')
+        if (isFirstSignIn(data.user)) {
+          // New accounts get notification mail by default; say so and point to the switch.
+          toast.Info('Signed in. We email you about documents you take part in.', {
+            duration: 10_000,
+            actionLabel: 'Settings → Notifications',
+            onAction: () => openOverlayHash('settings', 'notifications')
+          })
+        } else {
+          toast.Success('Signed in')
+        }
 
         announceSignedInProfile(await applySignedInProfile(data.user))
       } catch (error) {
