@@ -20,6 +20,9 @@ This app is private and ships inside docs.plus, so each heading names the docs.p
   `ErrorBanner`, `CopyButton`, `LazyTrendAreaChart` wrapped in `ChartErrorBoundary`),
   `AdminAuthContext`, and optional external telemetry links in the sidebar footer
   (`NEXT_PUBLIC_GRAFANA_URL`, `NEXT_PUBLIC_LOKI_URL`, `NEXT_PUBLIC_GLITCHTIP_URL`).
+- Adds `DeliveryHealthCard` on Delivery Configuration. It shows the 7-day spam complaint rate (`< 0.10%` target), hard and soft bounce rates, bell read rate, and process-lifetime opt-out split ([#866](https://github.com/docs-plus/docs.plus/issues/866)).
+- Adds Push and Email failure-summary cards (`OPERATOR`, `TRANSIENT`, bounce, and push categories) to `DeliveryFailuresTab`. Adds Email DLQ **Replay** and **Discard** dialogs (with a 24-hour replay-window guard) and bounce **Unsuppress** ([#859](https://github.com/docs-plus/docs.plus/issues/859)).
+- Adds a live failure badge on the Delivery **Failures & DLQ** tab counting failed push subscriptions, failed emails, and Email DLQ jobs ([#859](https://github.com/docs-plus/docs.plus/issues/859)).
 
 ### Changed
 
@@ -33,6 +36,7 @@ This app is private and ships inside docs.plus, so each heading names the docs.p
 - Switched email setup probes on Delivery to cached reads (60 s) with an explicit **Test
   connection** action (`?probe=1`), and updated admin role grants/revokes to idempotent
   `PUT /api/admin/users/:id/admin`.
+- Adds adaptive `'auto'` digest grouping (`1–2` docs per-document, `3+` combined) and narrows digest HTML size bounds to `10–102 KB` in `DeliveryConfigTab`. Shows tri-state VAPID status (`Ready` / `Off` / `Invalid`) ([#857](https://github.com/docs-plus/docs.plus/issues/857), [#859](https://github.com/docs-plus/docs.plus/issues/859), [#860](https://github.com/docs-plus/docs.plus/issues/860)).
 
 ### Fixed
 
@@ -49,6 +53,7 @@ This app is private and ships inside docs.plus, so each heading names the docs.p
   (`utils/confirmToast.tsx`), background polling loops, realtime hooks
   (`hooks/useRealtimeSubscription.ts`), and 34 obsolete pages and components from the old
   12-route layout.
+- Removes the retired Push BullMQ DLQ table from `DeliveryFailuresTab` now that Web Push sends directly from `pgmq` ([#859](https://github.com/docs-plus/docs.plus/issues/859)).
 
 ### Documentation
 
@@ -58,6 +63,7 @@ This app is private and ships inside docs.plus, so each heading names the docs.p
 ### Internal
 
 - `docker/Dockerfile.bun` copies `apps/github-relay/package.json` so `bun install --frozen-lockfile` resolves the workspace member.
+- `docker/Dockerfile.bun` copies `packages/doc-diff/package.json` so `bun install --frozen-lockfile` resolves `@docs.plus/doc-diff` ([#864](https://github.com/docs-plus/docs.plus/issues/864)).
 
 ## [2.3.7] — 2026-11-30
 

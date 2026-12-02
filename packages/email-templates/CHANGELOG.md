@@ -10,6 +10,19 @@ This package is private and ships inside docs.plus, so each heading names the do
 
 ## [Unreleased]
 
+### Added
+
+- Adds runtime `appUrl` support to every template builder and renderer (`buildDigestEmail`, `buildNotificationEmail`, `buildNewDocumentEmail`, `renderUnsubscribePage`, and footer helpers). Self-hosted installs no longer emit hardcoded production URLs ([#857](https://github.com/docs-plus/docs.plus/issues/857)).
+- Adds a `"Review changes"` link (`reviewChangesUrl`) on the Change digest status bar. Clicking it opens `#history?compare=since` directly ([#860](https://github.com/docs-plus/docs.plus/issues/860)).
+- Adds a 15-minute `Undo` POST form in `unsubscribe.eta`. Readers can reverse one-click unsubscribe, `unfollow_doc`, or `weekly` actions right away ([#860](https://github.com/docs-plus/docs.plus/issues/860)).
+- Adds hidden preheaders (`buildDigestPreheader`), dark-mode `color-scheme` CSS, 375 px mobile rules, Outlook MSO table wrappers, and `dir="auto"` RTL text attributes ([#860](https://github.com/docs-plus/docs.plus/issues/860)).
+
+### Changed
+
+- Replaces legacy blue banners in `notification.eta` and `new-document.eta` with the unified `#eef1f6` pad-frame header in `base.eta` ([#860](https://github.com/docs-plus/docs.plus/issues/860)).
+- Updates aggregate digest headers, per-document unread badges (`docUnreadCount`), and the plain-text legal footer (`LEGAL_REASON`, `LEGAL_OPERATOR`, `LEGAL_POSTAL_ADDRESS`) ([#860](https://github.com/docs-plus/docs.plus/issues/860)).
+- Replaces linear trimming in `fitDigestDocuments` with deterministic binary search capped at `DIGEST_FIT_MAX_RENDERS = 9` renders. Reserves `DIGEST_QP_HEADROOM_RATIO = 0.88` headroom so quoted-printable mail stays under Gmail's 102 KB clip ([#860](https://github.com/docs-plus/docs.plus/issues/860)).
+
 ## [2.3.7] — 2026-11-30
 
 ### Internal

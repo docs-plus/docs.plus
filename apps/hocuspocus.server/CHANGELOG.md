@@ -57,6 +57,11 @@ This file is the operator and API changelog. The pad product lives in the [root 
   the App Performance dashboard shows them. On a CPU-bound bench at 16 in flight, answers per second
   read 4282.67-4998.47 with the metrics and 4288.2-4974.07 without (3 sessions each), so their cost
   is below what the bench can see.
+- Adds three Prisma migrations: `20261202150000_v239_sent_log_indexes_and_statement_size_trigger` (`sentAt` indexes on `EmailSentLog` and `PushSentLog` plus `FOR EACH STATEMENT` size-counter triggers), `20261202180000_v239_documents_anchor_index` (single-statement `CREATE INDEX CONCURRENTLY` on `Documents (documentId, createdAt DESC, version DESC)`), and `20261202180100_v239_documents_section_prints` (lz4-compressed `Documents.sectionPrints` JSONB column, `fillfactor = 85`) ([#859](https://github.com/docs-plus/docs.plus/issues/859), [#865](https://github.com/docs-plus/docs.plus/issues/865)).
+- Adds `GET /api/documents/titles` (1–50 batched `documentId` lookup) and `POST /api/metrics/push-outcome` (count-only prompt telemetry). Adds admin remediation routes `POST /api/admin/audit/notifications/dlq/email/:jobId/replay`, `/discard`, and `POST /api/admin/audit/notifications/users/:id/unsuppress-email` ([#859](https://github.com/docs-plus/docs.plus/issues/859), [#862](https://github.com/docs-plus/docs.plus/issues/862), [#866](https://github.com/docs-plus/docs.plus/issues/866)).
+- Adds `adminDeliveryHealth.service.ts` (60 s cached 7-day deliverability and bell read-rate aggregates) and Prometheus counters `email_bounces_total`, `email_unsubscribe_actions_total`, and `push_prompt_outcomes_total` ([#866](https://github.com/docs-plus/docs.plus/issues/866)).
+- Adds stateless WebSocket `history.section` reads (`changed-toc` and `heading-status`) gated by `DOC_SECTION_CHANGE_LINE` (default `true`). Worker saves write bounded `sectionPrints`, backed by a 500-entry `sectionChangeCache` and zero-decode phantom-notice suppression ([#865](https://github.com/docs-plus/docs.plus/issues/865)).
+- Adds `lib/documentAnchor.ts` (shared Anchor resolution with opt-in `fallbackToOldest`), `lib/ydoc.ts` (`withYdoc` cleanup wrapper), `EMAIL_REPLY_TO`, `EMAIL_UNSUBSCRIBE_SECRET_PREVIOUS`, and `scripts/backfill-follow-state.ts` ([#857](https://github.com/docs-plus/docs.plus/issues/857), [#859](https://github.com/docs-plus/docs.plus/issues/859), [#863](https://github.com/docs-plus/docs.plus/issues/863), [#864](https://github.com/docs-plus/docs.plus/issues/864)).
 
 ### Changed
 
@@ -161,6 +166,11 @@ This file is the operator and API changelog. The pad product lives in the [root 
   growing at `5.05x` median (`10.75x` p95, `14.25x` load-spike tail). That stays below the `23.1x`
   cold load peak, and the 14-day backtest recorded `0` fires
   ([#842](https://github.com/docs-plus/docs.plus/issues/842)).
+- Removes the Push BullMQ queue hop (`lib/push/queue.ts`, `lib/push/service.ts`) and shallow wrappers (`lib/gateway.ts`, `lib/email/service.ts`). `lib/push/pgmqConsumer.ts` sends Web Push directly using bounded `fetch` (`AbortController` plus 4 KiB cap), `PushSentLog` dedupe, and `read_ct <= 3` ([#856](https://github.com/docs-plus/docs.plus/issues/856), [#859](https://github.com/docs-plus/docs.plus/issues/859)).
+- Consolidates 19 `src/lib/email/` files into four deep modules (`delivery.ts`, `digest.ts`, `pgmqConsumer.ts`, `queue.ts`) and lazy-initializes `EmailQueue`. Caps SMTP timeouts at 15 s and resolves digest heading labels from `cardData.outline` without decoding Yjs. Adds silent adaptive `'auto'` digest grouping (`1–2` per-doc, `3+` combined), plus `unfollow_doc`, `weekly`, and 15-minute `undo` tokens ([#857](https://github.com/docs-plus/docs.plus/issues/857), [#859](https://github.com/docs-plus/docs.plus/issues/859), [#860](https://github.com/docs-plus/docs.plus/issues/860)).
+- Updates `contentChangeFanout.ts` to pass split `p_editor_ids` (promotes `'none' -> 'following'`) and `p_occupant_ids` (suppresses only) to the 6-arg `notify_document_content_change` RPC. Switches `document-changes` to shared `@docs.plus/doc-diff` ([#863](https://github.com/docs-plus/docs.plus/issues/863), [#864](https://github.com/docs-plus/docs.plus/issues/864)).
+- Adds `maxReadCount`, 180 s visibility timeout, batched `.in()` settles, and `acquireLargeDecode` around digest snapshot reads in `pgmqConsumer.ts`. Sequences SIGTERM drains (including `Last left` flushes) and tracks every Redis socket ([#859](https://github.com/docs-plus/docs.plus/issues/859), [#864](https://github.com/docs-plus/docs.plus/issues/864)).
+- Makes `configureVapid()` tri-state (`ready` / `off` / `invalid`), passes runtime `appUrl` into `@docs.plus/email-templates`, bounds `POST /api/email/validate` MX lookups to 2 s with rate limiting, and collapses WebSocket `onAuthenticate` into one metadata query ([#857](https://github.com/docs-plus/docs.plus/issues/857), [#865](https://github.com/docs-plus/docs.plus/issues/865)).
 
 ### Fixed
 
@@ -189,6 +199,10 @@ This file is the operator and API changelog. The pad product lives in the [root 
 - `createServerFactory` now passes `capabilities: { tools: { listChanged: false } }` to `McpServer`,
   matching the fixed tool set and stopping clients from opening unused `subscriptions/listen`
   streams ([#460](https://github.com/docs-plus/docs.plus/issues/460)).
+- Syncs `document_access.is_deleted` fail-closed across delete, restore, and `scripts/backfill-document-access.ts`. Scrubs `EmailSentLog` in `eraseAccounts` via `{ id, email }` and passes `document_id` on `NotificationEmailRequest` ([#856](https://github.com/docs-plus/docs.plus/issues/856)).
+- Closes six `Y.Doc` leaks across worker and REST paths via `withYdoc` and drops the redundant hourly drift pass in `retention.ts` ([#859](https://github.com/docs-plus/docs.plus/issues/859)).
+- Fixes empty Change digest diffs when editing media, embeds, Mermaid diagrams, dividers, task checkboxes, code languages, legacy PascalCase media, or unknown extension nodes (`diffSections.ts`, `compareDocs.ts`). Unknown nodes fall back to diff-only nodes instead of throwing, and in-place replacements render readable HTML and plain-text diff runs ([#864](https://github.com/docs-plus/docs.plus/issues/864)).
+- Fixes empty Change digest diffs when editing media, embeds, Mermaid diagrams, dividers, checklists, code languages, legacy PascalCase nodes, or custom extension nodes in `diffSections.ts` and `compareDocs.ts` ([#864](https://github.com/docs-plus/docs.plus/issues/864)).
 
 ### Security
 
@@ -218,6 +232,7 @@ This file is the operator and API changelog. The pad product lives in the [root 
   multi-A or `HOCUSPOCUS_INTERNAL_PEERS`, decoding WHATWG IPv4-mapped IPv6 addresses to block
   loopback, link-local (`169.254.169.254`), and multicast peer SSRF
   ([#816](https://github.com/docs-plus/docs.plus/issues/816)).
+- Requires `EMAIL_UNSUBSCRIBE_SECRET` in production when email is active and adds constant-time `EMAIL_UNSUBSCRIBE_SECRET_PREVIOUS` rotation. Treats spam complaints identically to hard bounces for auto-suppression ([#857](https://github.com/docs-plus/docs.plus/issues/857)).
 
 ### Removed
 
@@ -232,6 +247,7 @@ This file is the operator and API changelog. The pad product lives in the [root 
 ### Internal
 
 - `docker/Dockerfile.bun` copies `apps/github-relay/package.json` so `bun install --frozen-lockfile` resolves the workspace member.
+- `docker/Dockerfile.bun` copies `packages/doc-diff` so backend images resolve `@docs.plus/doc-diff` ([#864](https://github.com/docs-plus/docs.plus/issues/864)).
 - `scripts/bench-link-tolerance/` measures how much load the link-metadata routes take, against a
   fake origin on loopback, with no traffic off the machine. At the production limits (one replica,
   1 CPU, 512M), on one laptop, before #786 the image relay ran out of memory first. REST held
@@ -255,6 +271,14 @@ This file is the operator and API changelog. The pad product lives in the [root 
   `HOCUSPOCUS_INTERNAL_URL`) configure multi-replica Redis room-owner routing; single-replica and
   Compose multi-A setups work with defaults
   ([#816](https://github.com/docs-plus/docs.plus/issues/816)).
+- **`v2.3.9` notifications & email rollout (`#856`–`#866`) — follow this exact deploy order:**
+  1. **Webapp legal pages & `BULK_READ` first (or together with SQL):** Deploy `@docs.plus/webapp` with the `BULK_READ` listener (`#858`) and updated `privacy.tsx`, `terms.tsx`, and sign-in notice (`#863`) before applying `20261202140000` and `20261202190000`.
+  2. **Drain Push BullMQ before cutover:** Drain any queued jobs in Redis `push-notifications` before deploying the `hocuspocus-worker` and `rest-api` builds that remove Push BullMQ (`#859`).
+  3. **Supabase SQL & grants check:** Push `20261202120000` through `20261202190000` in timestamp order (`bunx supabase db push --linked`), then run `packages/supabase/scripts/check-grants.sql` read-only against production.
+  4. **Backfills:** Run `bun scripts/backfill-document-access.ts` (dry run, then `--apply`) after `20261202120000` (`#856`). Run `bun scripts/backfill-follow-state.ts` (dry run, then `--apply`) after `20261202190000` (`#863`) so existing owners and editors become `'following'` while passive visitors stay `'none'`.
+  5. **Prisma migrations:** Run `bunx prisma migrate deploy` for `20261202150000`, `20261202180000` (single-statement `CREATE INDEX CONCURRENTLY`, runs outside a transaction), and `20261202180100` (`sectionPrints`).
+  6. **Services & alerts:** Deploy `hocuspocus-worker` -> `hocuspocus-server` -> `rest-api` -> `webapp` -> `admin-dashboard`, then reload Grafana alerting rules (`rules-workers.yml`). Ship `apps/webapp/public/email/bell.png` and email templates together (`(build): back front`).
+  7. **Environment:** Confirm `EMAIL_UNSUBSCRIBE_SECRET` is set in production whenever email is active. Optional: `EMAIL_UNSUBSCRIBE_SECRET_PREVIOUS`, `EMAIL_REPLY_TO`, and `DOC_SECTION_CHANGE_LINE` (default `true`).
 
 ## [2.3.7] — 2026-11-30
 

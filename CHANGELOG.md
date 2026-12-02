@@ -30,6 +30,11 @@ This file is the product changelog. Every app, package and extension keeps its o
   section body again from Markdown and keeps every picture, video and file in it. The Markdown
   names each media block by its number, and the tool refuses a write that would lose one
   ([#719](https://github.com/docs-plus/docs.plus/issues/719)).
+- Adds a compact Home notification bell (zero WebSockets), calm split badges (direct count vs passive dot), and account-wide PWA app badges. Adds a unified `NotificationPanel` with `This doc | All docs`, an unread filter, and **Mark as unread**. Detail: `apps/webapp/CHANGELOG.md` ([#862](https://github.com/docs-plus/docs.plus/issues/862)).
+- Adds `History at a Section` (**Show changes** in the desktop TOC menu), passive 3 px left `success` TOC change bars with hover tooltips, and the nameless heading-chat `Section change line` above the feed. Detail: `apps/webapp/CHANGELOG.md`, `apps/hocuspocus.server/CHANGELOG.md` ([#865](https://github.com/docs-plus/docs.plus/issues/865)).
+- Adds `#history?compare=since` deep links, a change stepper (`HistoryCompareStepper`), and `"Review changes"` on the Change digest status bar, anchored to an immutable `baseline_at` timestamp. Detail: `apps/webapp/CHANGELOG.md`, `packages/email-templates/CHANGELOG.md` ([#860](https://github.com/docs-plus/docs.plus/issues/860), [#864](https://github.com/docs-plus/docs.plus/issues/864)).
+- Adds a quiet **Follow updates** row in `Document settings`, 3-state participation-based Follow (`none` / `following` / `muted`), new-account default-on email with 15-minute mention/reply fallback, and updated Privacy and Terms disclosures. Legacy accounts keep their opt-out state. Detail: `apps/webapp/CHANGELOG.md`, `packages/supabase/CHANGELOG.md` ([#863](https://github.com/docs-plus/docs.plus/issues/863)).
+- Adds 7-day deliverability and engagement health tiles (`DeliveryHealthCard`), Email DLQ Replay/Discard, bounce Unsuppress, and failure-summary cards in the admin dashboard. Detail: `apps/admin-dashboard/CHANGELOG.md`, `apps/hocuspocus.server/CHANGELOG.md` ([#859](https://github.com/docs-plus/docs.plus/issues/859), [#866](https://github.com/docs-plus/docs.plus/issues/866)).
 
 ### Changed
 
@@ -97,6 +102,9 @@ This file is the product changelog. Every app, package and extension keeps its o
   dedicated `/socket.io` router, case-insensitive `/metrics` block, `cap_drop: [ALL]`,
   `512M` memory cap, fail-fast `/app/extra/healthcheck` CI gate, and WAL-safe online SQLite
   backups in `scripts/ops/backup-prod.sh` ([#748](https://github.com/docs-plus/docs.plus/issues/748)).
+- Unifies immediate, admin, and Supabase auth emails onto the `#eef1f6` pad-frame header with dark mode, 375 px mobile layout, Outlook wrappers, and RTL support. Adds adaptive `'auto'` digest grouping (`1–2` docs per-doc, `3+` combined), `<= 9`-render binary-search HTML fitting, and 15-minute `Undo` on unsubscribe. Detail: `packages/email-templates/CHANGELOG.md`, `packages/supabase/CHANGELOG.md` ([#860](https://github.com/docs-plus/docs.plus/issues/860)).
+- Removes the Push BullMQ queue hop so Web Push sends directly from `pgmq`. Consolidates email internals into four deep modules and replaces fragmented webapp notification stores with `privateTopicHub`, `notificationClient`, `pushDevice`, and `resetPadChatState`. Detail: `apps/hocuspocus.server/CHANGELOG.md`, `apps/webapp/CHANGELOG.md` ([#859](https://github.com/docs-plus/docs.plus/issues/859), [#861](https://github.com/docs-plus/docs.plus/issues/861)).
+- Consolidates `messages` insert triggers into one ordered trigger with `PUBLIC`-only `@mention` enrolment, 5-minute reaction dedupe, and coalesced `BULK_READ` broadcasts. Detail: `packages/supabase/CHANGELOG.md` ([#858](https://github.com/docs-plus/docs.plus/issues/858)).
 
 ### Fixed
 
@@ -159,6 +167,8 @@ This file is the product changelog. Every app, package and extension keeps its o
 - The admin Documents row-actions menu now renders in a Floating UI portal so it is never clipped
   by the table's horizontal scroll box, even on single-row search results. Detail:
   `apps/admin-dashboard/CHANGELOG.md` ([#849](https://github.com/docs-plus/docs.plus/issues/849)).
+- Preserves target `#hash` fragments across sign-in via `next_hash`, closes Service Worker, Realtime, and timer leaks, fixes six `Y.Doc` leaks, and adds a **Re-enable email** flow for bounced accounts. Detail: `apps/webapp/CHANGELOG.md`, `apps/hocuspocus.server/CHANGELOG.md` ([#857](https://github.com/docs-plus/docs.plus/issues/857), [#859](https://github.com/docs-plus/docs.plus/issues/859), [#861](https://github.com/docs-plus/docs.plus/issues/861)).
+- Change digest emails and History Compare now show clear diffs when you replace or update images, videos, embeds, Mermaid diagrams, checklists, dividers, or custom extension blocks instead of blank sections. Detail: `apps/hocuspocus.server/CHANGELOG.md`, `apps/webapp/CHANGELOG.md`, `packages/doc-diff/CHANGELOG.md` ([#864](https://github.com/docs-plus/docs.plus/issues/864)).
 
 ### Security
 
@@ -183,6 +193,7 @@ This file is the product changelog. Every app, package and extension keeps its o
   all CodeQL production findings (linear URL/image checks, service-worker `message` origin guard,
   inline boot-script `<` escaping, fixed-point HTML stripping, and backslash-safe Markdown alt
   escaping).
+- Restricts `workspace_members_select` RLS to each user's own row and mirrors `document_access.is_deleted` fail-closed across chat and notification policies. Scrubs `EmailSentLog` on account erasure, enforces strict preference and push-subscription caps, and adds `EMAIL_UNSUBSCRIBE_SECRET_PREVIOUS` rotation with spam-complaint auto-suppression. Detail: `packages/supabase/CHANGELOG.md`, `apps/hocuspocus.server/CHANGELOG.md` ([#856](https://github.com/docs-plus/docs.plus/issues/856), [#857](https://github.com/docs-plus/docs.plus/issues/857)).
 
 ### Documentation
 
@@ -245,6 +256,9 @@ This file is the product changelog. Every app, package and extension keeps its o
 - Added `scripts/bench-sync-chip.ts`, `scripts/check-sync-chip.ts`, and `scripts/proxy-ws-delay.ts`
   to benchmark pad sync-chip timing over a delayed WebSocket proxy and verify content safety
   checks ([#835](https://github.com/docs-plus/docs.plus/issues/835)).
+- Extracts private zero-build `@docs.plus/doc-diff` (`packages/doc-diff`). Wires its tests into `scripts/check-ci.ts` and `.github/scripts/detect-change-scopes.sh`, and copies it into the webapp, backend, and admin Dockerfiles. Detail: `packages/doc-diff/CHANGELOG.md` ([#864](https://github.com/docs-plus/docs.plus/issues/864), [#865](https://github.com/docs-plus/docs.plus/issues/865)).
+- Adds the `worker-email-complaint-rate-high` (`> 0.10%` 7d) Grafana alert and switches the push failure query to `pgmq_messages_total{queue="push",status="failed"}` in `scripts/observability/grafana/provisioning/alerting/rules-workers.yml` ([#859](https://github.com/docs-plus/docs.plus/issues/859), [#866](https://github.com/docs-plus/docs.plus/issues/866)).
+- Adds `apps/hocuspocus.server/scripts/backfill-follow-state.ts` (dry-run by default) to promote existing owners and editors into 3-state `'following'` without touching passive visitors or sticky mutes ([#863](https://github.com/docs-plus/docs.plus/issues/863)).
 
 ### Migration
 
@@ -252,6 +266,7 @@ This file is the product changelog. Every app, package and extension keeps its o
   live before Next.js content negotiation serves `Accept: text/markdown`
   ([#822](https://github.com/docs-plus/docs.plus/issues/822)). See
   [`apps/hocuspocus.server/CHANGELOG.md`](apps/hocuspocus.server/CHANGELOG.md#migration).
+- Follow the `v2.3.9` rollout order in [`apps/hocuspocus.server/CHANGELOG.md`](apps/hocuspocus.server/CHANGELOG.md#migration). It covers legal pages, `BULK_READ`, Push BullMQ drain, eight Supabase migrations, both backfills, three Prisma migrations, and service rollout ([#856](https://github.com/docs-plus/docs.plus/issues/856)–[#866](https://github.com/docs-plus/docs.plus/issues/866)).
 
 ## [2.3.7] — 2026-11-30
 

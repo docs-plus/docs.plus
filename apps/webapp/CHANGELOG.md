@@ -29,6 +29,13 @@ plus the house order in [`RELEASE_POLICY.md`](../../RELEASE_POLICY.md).
   `X-Robots-Tag: noindex, nofollow`, `Cache-Control: no-store`, and Workbox `NetworkOnly` cache
   isolation (never matching `*/*` or creating drafts)
   ([#822](https://github.com/docs-plus/docs.plus/issues/822)).
+- Adds a compact zero-WebSocket Home notification bell (`HomePage`) and account-wide PWA `navigator.setAppBadge` counts. Adds calm split badges (`NotificationBellBadge`: direct count vs passive dot) and Home document unread dots. Unifies desktop and mobile into one `NotificationPanel` with `This doc | All docs`, an unread filter, and **Mark as unread** ([#862](https://github.com/docs-plus/docs.plus/issues/862)).
+- Adds `AppLiveAnnouncer` plus WAI-ARIA roles, accessible labels, and keyboard navigation across the notification bell, panel, and settings tabs ([#862](https://github.com/docs-plus/docs.plus/issues/862)).
+- Adds `#history?compare=since` deep-link support, `HistoryCompareStepper`, shared `HistoryCompareBanner`, and a virtualized mobile `HistoryCompareSheet` ([#864](https://github.com/docs-plus/docs.plus/issues/864)).
+- Adds `History at a Section` (**Show changes** in desktop `TocContextMenu`, section-scoped compare decorations, and screen-reader Added/Removed labels). Adds passive 3 px left `success` TOC change bars with one delegated `TocDesktop` hover tooltip and `TocSectionPreview` cue (`useSectionChanges`), plus the nameless heading-chat `SectionChangeLine` above the feed ([#865](https://github.com/docs-plus/docs.plus/issues/865)).
+- Adds a quiet **Follow updates** visitor row (`?follow=1`) in `DocumentAccessWell`, a first-sign-in email notice in `SignInForm` and `GoogleOneTapAuth`, one-time IANA timezone capture in `useProfileSync`, and email disclosures in `privacy.tsx` and `terms.tsx` ([#863](https://github.com/docs-plus/docs.plus/issues/863)).
+- Adds interactive-only push permission outcome reporting (`POST /api/metrics/push-outcome`) inside `pushDevice.subscribe()` ([#866](https://github.com/docs-plus/docs.plus/issues/866)).
+- Adds a monochrome Android notification badge (`public/icons/badge-monochrome-72x72.png`) and **Re-enable email** (`reenableEmailNotifications`) in `NotificationsSection` for bounced accounts ([#857](https://github.com/docs-plus/docs.plus/issues/857), [#861](https://github.com/docs-plus/docs.plus/issues/861)).
 
 ### Changed
 
@@ -73,6 +80,10 @@ seconds."` when a large snapshot decode times out waiting for the `rest-api` dec
 - Upgraded `@tiptap/*` to `3.33.1` and `@tiptap/y-tiptap` to `^3.3.0`, and dropped
   `patches/@tiptap%2Fy-tiptap@3.0.10.patch`. Added `captureMessageOnce('onContentError', ...)` in
   `TipTap.tsx` ([#701](https://github.com/docs-plus/docs.plus/issues/701)).
+- Replaces `stores/notification.ts`, `readDedupe.ts`, and `NOTIFICATION_STATE_CHANGED` PubSub with four deep modules: `privateTopicHub`, `notificationClient`, `pushDevice`, and `resetPadChatState` ([#861](https://github.com/docs-plus/docs.plus/issues/861)).
+- Switches History Compare and block authorship to shared `@docs.plus/doc-diff` with a bounded 16 MB `historyDecodeCache` ([#864](https://github.com/docs-plus/docs.plus/issues/864)).
+- Loads `BottomSheet` bodies lazily through `next/dynamic` with `ChunkLoadFallback`. Raises `<Toaster>` `zIndex` to `110` above `ChatMediaGallery` and batches cross-document title lookups through `GET /api/documents/titles` ([#861](https://github.com/docs-plus/docs.plus/issues/861), [#862](https://github.com/docs-plus/docs.plus/issues/862)).
+- Refreshes `public/email/bell.png` for the pad-frame digest header. Marks `/unsubscribe`, `/api/email/unsubscribe`, and `/receive` as Workbox `NetworkOnly` and strips `notification_id` from Workbox cache keys ([#860](https://github.com/docs-plus/docs.plus/issues/860), [#861](https://github.com/docs-plus/docs.plus/issues/861)).
 
 ### Fixed
 
@@ -136,6 +147,10 @@ seconds."` when a large snapshot decode times out waiting for the `rest-api` dec
   DOM-selection focus checks (`hasActiveSelectionInView` + `selectionchange` cleanup) so all four
   pad comment triggers stay enabled on read-only documents and block during `providerStatus === 'error'`
   ([#825](https://github.com/docs-plus/docs.plus/issues/825)).
+- Preserves target `#hash` fragments across sign-in via `next_hash`. Deep links such as `#notifications`, `#settings?tab=notifications`, and `#history?compare=since` survive OAuth and magic-link redirects ([#861](https://github.com/docs-plus/docs.plus/issues/861)).
+- Handles coalesced `BULK_READ` notification broadcasts cleanly. Closes Service Worker, `Permissions`, timer, and Supabase Realtime `removeChannel()` leaks on unmount and sign-out ([#858](https://github.com/docs-plus/docs.plus/issues/858), [#861](https://github.com/docs-plus/docs.plus/issues/861)).
+- Fixes History Compare (`compareDecorations.ts`) on media, embed, Mermaid diagram, and custom extension edits. Replaced media sources show an added outline plus a removed chip, same-source resizes stay attr-only, legacy PascalCase media normalizes cleanly, and removed labels omit raw UUIDs and generic player paths ([#864](https://github.com/docs-plus/docs.plus/issues/864)).
+- Fixes History Compare (`compareDecorations.ts`) for replaced media `src` values, media captions, custom extension leaves, legacy PascalCase media snapshots, silent `hardBreak` nodes, and same-source resizes beside text edits ([#864](https://github.com/docs-plus/docs.plus/issues/864)).
 
 ### Internal
 
@@ -146,6 +161,7 @@ seconds."` when a large snapshot decode times out waiting for the `rest-api` dec
   fallback logs in `src/utils/observability.ts` and `src/utils/supabase/error-handler.ts` through
   `logger` (`src/utils/logger.test.ts`) ([#711](https://github.com/docs-plus/docs.plus/issues/711)).
 - `docker/Dockerfile.bun` copies `apps/github-relay/package.json` so `bun install --frozen-lockfile` resolves the workspace member.
+- `docker/Dockerfile.bun` copies `packages/doc-diff` into the webapp builder so Next.js transpiles `@docs.plus/doc-diff` ([#864](https://github.com/docs-plus/docs.plus/issues/864)).
 - Added `apps/webapp/scripts/bench-pad-fill.ts` to time cold `/demo` fills and sum collab
   WebSocket bytes via CDP ([#738](https://github.com/docs-plus/docs.plus/issues/738)).
 

@@ -27,6 +27,14 @@ This package is private and ships inside docs.plus, so each heading names the do
     multi-query client/JS table scans with single-pass aggregates.
   - Added `pg_trgm` extension and admin search/filter indexes in `00-bootstrap.sql` and
     `11-indexes.sql`.
+- `20261202120000_v239_access_mirror_and_push_caps.sql` adds `public.document_access.is_deleted` across all four `internal.*` document-access policy primitives. It restricts `workspace_members_select` to own rows and limits `notifications` `UPDATE` to `readed_at` for active users. It adds a strict `update_notification_preferences` allowlist (`4,096 B` cap), a 20 msg/min `check_message_rate_limit` trigger (`mentioned_user_ids` capped at 20), and null-safe `https://` plus 20-device caps on `push_subscriptions` ([#856](https://github.com/docs-plus/docs.plus/issues/856)).
+- `20261202130000_v239_email_routing_bounce_quiet_hours.sql` adds hidden `public.users.email_reenabled_at`, `public.reenable_email_notifications()`, `auth.users` email sync, and bounce-clear triggers. It adds `email_queue.workspace_id`, a 4-arg `internal.check_email_rate_limit`, DST-safe quiet-hours rollover, complaint-inclusive `idx_email_bounces_email`, and pending-row cancellation in `apply_unsubscribe` ([#857](https://github.com/docs-plus/docs.plus/issues/857)).
+- `20261202140000_v239_unified_triggers_unread_broadcast.sql` adds `public.channels.last_everyone_at`, backfills legacy `mute_in_app_notifications` to `notif_state = 'MUTED'`, and drops `check_duplicate_member` plus nine retired triggers. It consolidates `messages` `AFTER INSERT` into one ordered `handle_message_insert_side_effects()` with `PUBLIC`-only `@mention` enrolment and `channels -> channel_members` lock order. It adds 5-min reaction dedupe, switches `fetch_mentioned_users` to `workspace_members`, and adds `mark_workspace_notifications_as_read()` plus coalesced `BULK_READ` broadcasts in `advance_read_cursor` ([#858](https://github.com/docs-plus/docs.plus/issues/858)).
+- `20261202150000_v239_worker_scale_indexes_and_prunes.sql` returns `read_ct` from `consume_push_queue` and `consume_email_queue` and adds `public.record_push_subscription_failure`. It replaces indexes on `email_queue`, `channel_members`, `notifications`, and `messages` with HOT-safe covering and BRIN indexes, batches `compile_digest_emails` (`LIMIT 500` every 5 min), and adds four daily `internal.prune_*` `pg_cron` jobs. It also adds `OPERATOR` and `TRANSIENT` buckets to `get_email_failure_summary()` and converts `get_workspace_notifications()` to `SECURITY DEFINER` pinned to `auth.uid()` ([#859](https://github.com/docs-plus/docs.plus/issues/859)).
+- `20261202160000_v239_reaction_preview_and_unsubscribe_actions.sql` stores `"<emoji> <snippet>"` (`80`-char cap) in `create_reaction_notifications()`. It replaces 2-arg `apply_unsubscribe` with 4-arg `apply_unsubscribe(uuid, text, varchar, jsonb)` supporting `unfollow_doc`, `weekly`, and lossless `undo` ([#860](https://github.com/docs-plus/docs.plus/issues/860)).
+- `20261202170000_v239_definer_notification_summary_and_counts.sql` labels voice notes `'Voice message'` in `message_content_preview()` and converts `notifications_summary()` and `get_unread_notifications_paginated()` to `SECURITY DEFINER` pinned to `auth.uid()` (10-item limit, `workspace_id`, `heading_id`). It adds `get_unread_notif_counts` and `get_unread_counts_by_workspace` while keeping scalar `get_unread_notif_count` intact for rolling deploys ([#861](https://github.com/docs-plus/docs.plus/issues/861), [#862](https://github.com/docs-plus/docs.plus/issues/862)).
+- `20261202180000_v239_content_change_baseline_at.sql` adds nullable `public.notifications.baseline_at` frozen from `workspace_members.last_connection_closed_at` inside `notify_document_content_change`. It exposes `baseline_at` in all three notification read RPCs ([#864](https://github.com/docs-plus/docs.plus/issues/864)).
+- `20261202190000_v239_follow_state_and_r1_r9_defaults.sql` adds 3-state `public.workspace_members.follow_state` (`'none' | 'following' | 'muted'`) and backfills muted and chatting members while leaving passive visitors at `'none'`. It promotes active participants without touching sticky `'muted'`, `left_at`, or `updated_at`, and splits `notify_document_content_change` into 6 arguments (`p_editor_ids` vs `p_occupant_ids`). It also stamps default-on email and 15-min mention/reply fallback in `handle_new_user()` for new accounts only ([#863](https://github.com/docs-plus/docs.plus/issues/863)).
 
 ### Changed
 
@@ -35,6 +43,7 @@ This package is private and ships inside docs.plus, so each heading names the do
   `get_push_queue_stats` reports live queue metrics accurately.
 - `get_notification_health` (`27-failed-notifications-audit.sql`) and `get_ghost_accounts`
   (`28-ghost-accounts-audit.sql`) now compute aggregates in SQL without full-table JS scans.
+- Refreshes `templates/confirm-signup.html`, `templates/magic-link.html`, and `templates/change-email-address.html` with the `#eef1f6` pad-frame header, dark-mode styles, and 375 px mobile fit ([#860](https://github.com/docs-plus/docs.plus/issues/860)).
 
 ### Fixed
 
@@ -47,12 +56,14 @@ This package is private and ships inside docs.plus, so each heading names the do
 - Dropped seven unused admin analytics RPCs (`get_retention_metrics`, `get_dau_trend`,
   `get_activity_heatmap`, `get_top_active_documents`, `get_communication_stats`,
   `get_notification_reach_stats`, and `get_document_views_batch_trends`).
+- Deletes the unused `templates/invite.html` auth email template ([#860](https://github.com/docs-plus/docs.plus/issues/860)).
 
 ### Migration
 
 - Push `20261201120000_admin_dashboard_integrity_and_scale.sql` (`bunx supabase db push --linked`)
   before deploying `@docs.plus/hocuspocus` and `@docs.plus/admin-dashboard`, then run
   `packages/supabase/scripts/check-grants.sql` read-only against production.
+- Push all eight `20261202*` migrations (`20261202120000` through `20261202190000`) in the sequence listed in [`apps/hocuspocus.server/CHANGELOG.md`](../../apps/hocuspocus.server/CHANGELOG.md#migration). Run `packages/supabase/scripts/check-grants.sql` read-only after applying them ([#856](https://github.com/docs-plus/docs.plus/issues/856)–[#865](https://github.com/docs-plus/docs.plus/issues/865)).
 
 ## [2.3.7] — 2026-11-30
 
