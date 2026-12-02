@@ -28,3 +28,12 @@ export function formatBytes(bytes: number): string {
 export function userLabel(name?: string | null, email?: string | null): string | null {
   return name || email?.split('@')[0] || null
 }
+
+export function formatPercent(value: number | null | undefined, digits?: number): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return '--'
+  return digits === undefined ? `${value}%` : `${value.toFixed(digits)}%`
+}
+
+export function errorMessage(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message ? err.message : fallback
+}

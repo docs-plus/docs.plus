@@ -1,4 +1,4 @@
-import { LuApple, LuGlobe, LuMail, LuSmartphone } from 'react-icons/lu'
+import { LuApple, LuGlobe, LuMail, LuMailX, LuSmartphone } from 'react-icons/lu'
 
 import { Tooltip } from './Tooltip'
 
@@ -7,9 +7,10 @@ export interface NotificationBadgesProps {
   ios?: boolean
   android?: boolean
   email?: boolean
+  emailSuppressed?: boolean
 }
 
-const CHANNELS = [
+const PUSH_CHANNELS = [
   {
     key: 'web',
     icon: LuGlobe,
@@ -27,18 +28,46 @@ const CHANNELS = [
     icon: LuSmartphone,
     label: 'Android Push enabled',
     tone: 'bg-warning/15 text-[var(--warning-ink)]'
-  },
-  { key: 'email', icon: LuMail, label: 'Email enabled', tone: 'bg-info/15 text-[var(--info-ink)]' }
+  }
 ] as const
 
-/** Renders only active notification channels with lightweight Floating UI tooltips. */
-export function NotificationBadges({ web, ios, android, email }: NotificationBadgesProps) {
-  const active = CHANNELS.filter((ch) =>
-    ch.key === 'web' ? web : ch.key === 'ios' ? ios : ch.key === 'android' ? android : email
-  )
+const EMAIL_ENABLED_BADGE = {
+  key: 'email',
+  icon: LuMail,
+  label: 'Email enabled',
+  tone: 'bg-info/15 text-[var(--info-ink)]'
+} as const
+
+const EMAIL_SUPPRESSED_BADGE = {
+  key: 'email-suppressed',
+  icon: LuMailX,
+  label: 'Email suppressed (bounced)',
+  tone: 'bg-error/15 text-[var(--error-ink)]'
+} as const
+
+/** Renders active notification channels and bounce-suppressed email state with Floating UI tooltips. */
+export function NotificationBadges({
+  web,
+  ios,
+  android,
+  email,
+  emailSuppressed
+}: NotificationBadgesProps) {
+  const active: Array<{
+    key: string
+    icon: typeof LuGlobe
+    label: string
+    tone: string
+  }> = PUSH_CHANNELS.filter((ch) => (ch.key === 'web' ? web : ch.key === 'ios' ? ios : android))
+
+  if (emailSuppressed) {
+    active.push(EMAIL_SUPPRESSED_BADGE)
+  } else if (email) {
+    active.push(EMAIL_ENABLED_BADGE)
+  }
 
   if (active.length === 0) {
-    return <span className="text-base-content/50 text-xs">Off</span>
+    return <span className="text-base-content/60 text-xs">Off</span>
   }
 
   return (

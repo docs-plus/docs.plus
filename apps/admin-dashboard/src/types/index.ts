@@ -15,6 +15,7 @@ export interface UserNotificationSubs {
   ios: boolean
   android: boolean
   email: boolean
+  email_suppressed?: boolean
 }
 
 export interface User {
@@ -350,8 +351,11 @@ export interface PushSubscriptionSummary {
   }
 }
 
+export type VapidStatus = 'ready' | 'off' | 'invalid'
+
 export interface PushGatewayRawHealth {
   vapid_configured: boolean
+  vapid_status?: VapidStatus
   vapid_subject: string | null
   queue_connected: boolean
   pending_jobs: number
@@ -419,6 +423,29 @@ export interface SentLogCounts7d {
   pushDeliveries7d: number
 }
 
+export interface DeliveryHealth7d {
+  windowDays: number
+  emailSent: number
+  hardBounces: number
+  softBounces: number
+  complaints: number
+  hardBounceRatePct: number | null
+  softBounceRatePct: number | null
+  complaintRatePct: number | null
+  complaintTargetPct: number
+  bellNotifications: number
+  bellRead: number
+  bellReadRatePct: number | null
+}
+
+export interface DeliveryOptOutCounts {
+  since: string
+  unfollowDoc: number
+  globalCategory: number
+  weekly: number
+  undo: number
+}
+
 export interface DeliverySummaryResponse {
   refreshedAt: string
   health: NotificationHealth | null
@@ -429,6 +456,9 @@ export interface DeliverySummaryResponse {
   pushFailures: PushFailureSummary[]
   emailFailures: EmailFailureSummary[]
   pushGateway: PushGatewayRawHealth | null
+  emailDlqCount?: number | null
+  deliveryHealth7d?: DeliveryHealth7d | null
+  optOuts?: DeliveryOptOutCounts | null
   errors: string[]
 }
 
@@ -467,24 +497,24 @@ export interface EmailDlqJob {
   failureCode: string | null
   to: string[]
   failedReason: string | null
-}
-
-export interface PushDlqJob {
-  id: string
-  name: string
-  timestamp: number
-  failedAt: string | null
-  type: string
-  userId: string | null
-  notificationId: string | null
-  notificationType: string | null
-  failedReason: string | null
+  replayWindowExpired?: boolean
 }
 
 export interface DLQContents {
-  push: { jobs: PushDlqJob[]; count: number }
   email: { jobs: EmailDlqJob[]; count: number }
   error?: string
+}
+
+export interface EmailDlqActionResult {
+  success: boolean
+  jobId: string
+}
+
+export interface UnsuppressUserEmailResult {
+  success: boolean
+  user_id: string
+  email_reenabled_at: string
+  cleared_bounce_info: boolean
 }
 
 export interface DisableResult {
@@ -496,7 +526,6 @@ export interface DisableResult {
 export interface DeleteInactiveResult {
   success: boolean
   deleted_count: number
-  subscription_ids: string[]
 }
 
 export interface StaleDocument {
@@ -652,7 +681,7 @@ export interface McpUsage {
   registeredApps: { name: string; createdAt: string; redirectOrigins: string[] }[] | null
 }
 
-export type DigestGrouping = 'document' | 'aggregate'
+export type DigestGrouping = 'auto' | 'document' | 'aggregate'
 
 export interface DigestMailSettings {
   grouping: DigestGrouping

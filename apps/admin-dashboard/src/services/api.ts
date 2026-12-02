@@ -11,6 +11,7 @@ import type {
   Document,
   DocumentDetail,
   EmailBounce,
+  EmailDlqActionResult,
   EmailSetup,
   GhostAccountsResponse,
   GhostBulkDeleteResult,
@@ -27,9 +28,25 @@ import type {
   StaleDocument,
   StaleDocumentsSummary,
   TestSendResult,
+  UnsuppressUserEmailResult,
   User,
   UserDetail
 } from '@/types'
+
+function extractErrorMessage(body: unknown): string | null {
+  if (typeof body !== 'object' || body === null || !('error' in body)) return null
+  const err = body.error
+  if (typeof err === 'string') return err
+  if (
+    typeof err === 'object' &&
+    err !== null &&
+    'message' in err &&
+    typeof err.message === 'string'
+  ) {
+    return err.message
+  }
+  return null
+}
 
 /**
  * Authenticated fetch wrapper for all admin routes. System-wide aggregates and
@@ -41,20 +58,15 @@ export async function fetchApi<T>(endpoint: string, options?: RequestInit): Prom
   const response = await fetch(`${API_URL}${endpoint}`, {
     ...options,
     headers: {
-      'Content-Type': 'application/json',
+      ...(options?.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
       Authorization: `Bearer ${accessToken}`,
       ...options?.headers
     }
   })
 
   if (!response.ok) {
-    const error = await response.json().catch(() => null)
-    const serverMessage =
-      typeof error?.error === 'string'
-        ? error.error
-        : typeof error?.error?.message === 'string'
-          ? error.error.message
-          : null
+    const body: unknown = await response.json().catch(() => null)
+    const serverMessage = extractErrorMessage(body)
 
     if (response.status === 401) {
       throw new Error(serverMessage || 'Session expired. Sign in again.')
@@ -378,12 +390,13 @@ export async function fetchEmailBounces(options?: {
   return fetchApi(`/api/admin/audit/notifications/email-bounces?${params.toString()}`)
 }
 
-export async function disableFailedSubscriptions(
-  minFailures: number,
-  errorPattern?: string,
-  subscriptionIds?: string[],
+export async function disableFailedSubscriptions(options: {
+  minFailures?: number
+  errorPattern?: string
+  subscriptionIds?: string[]
   reason?: string
-): Promise<DisableResult> {
+}): Promise<DisableResult> {
+  const { minFailures = 5, errorPattern, subscriptionIds, reason } = options
   return fetchApi('/api/admin/audit/notifications/disable-failed', {
     method: 'POST',
     body: JSON.stringify({
@@ -407,6 +420,33 @@ export async function deleteInactiveSubscriptions(
 
 export async function fetchDLQContents(limit = 20): Promise<DLQContents> {
   return fetchApi(`/api/admin/audit/notifications/dlq?limit=${limit}`)
+}
+
+export async function runEmailDlqAction(
+  jobId: string,
+  action: 'replay' | 'discard',
+  reason?: string
+): Promise<EmailDlqActionResult> {
+  return fetchApi(
+    `/api/admin/audit/notifications/dlq/email/${encodeURIComponent(jobId)}/${action}`,
+    {
+      method: 'POST',
+      body: JSON.stringify(reason ? { reason } : {})
+    }
+  )
+}
+
+export async function unsuppressBouncedUser(
+  userId: string,
+  reason?: string
+): Promise<UnsuppressUserEmailResult> {
+  return fetchApi(
+    `/api/admin/audit/notifications/users/${encodeURIComponent(userId)}/unsuppress-email`,
+    {
+      method: 'POST',
+      body: JSON.stringify(reason ? { reason } : {})
+    }
+  )
 }
 
 // MCP domain
