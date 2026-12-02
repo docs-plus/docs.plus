@@ -15,7 +15,8 @@ groups:
           severity: critical
         annotations:
           summary: store-documents has had jobs waiting at every check for 10m (edit-persistence stall / data-loss risk). A healthy worker drains the queue within seconds.
-          runbook_url: 'Restart/drain hocuspocus-worker; check redis + postgres.'
+          description: 'Restart/drain hocuspocus-worker; check redis + postgres.'
+          runbook_url: 'https://github.com/docs-plus/docs.plus/blob/main/docs/RUNBOOK-backend.md#edits-arriving-but-no-document-saved'
         data:
           - refId: A
             relativeTimeRange: { from: 600, to: 0 }
@@ -57,7 +58,8 @@ groups:
           severity: warning
         annotations:
           summary: version-change-summary has had jobs waiting at every check for 15m. Each job takes under a second, so the summary worker has stalled. Waiting jobs have no TTL and grow Redis memory; new Version cards fall back to the Document card.
-          runbook_url: 'Restart hocuspocus-worker; check its logs for "Change summary worker error".'
+          description: 'Restart hocuspocus-worker; check its logs for "Change summary worker error".'
+          runbook_url: 'https://github.com/docs-plus/docs.plus/blob/main/docs/RUNBOOK-backend.md#dead-letter-queue-not-empty'
         data:
           - refId: A
             relativeTimeRange: { from: 600, to: 0 }
@@ -133,20 +135,23 @@ groups:
       - uid: worker-notification-job-failures
         title: Notification job failures (>3 in 10m)
         condition: C
-        for: 10m
+        for: 0s
         noDataState: OK
         execErrState: Error
         labels:
           severity: warning
         annotations:
           summary: More than 3 email/push notification jobs failed in the last 10m
+          runbook_url: 'https://github.com/docs-plus/docs.plus/blob/main/docs/RUNBOOK-backend.md#email'
         data:
           - refId: A
             relativeTimeRange: { from: 600, to: 0 }
             datasourceUid: prometheus
             model:
               datasource: { type: prometheus, uid: prometheus }
-              expr: 'sum by (queue) (increase(jobs_total{queue=~"email-notifications|push-notifications",status="failed"}[10m]))'
+              # Email delivery runs on BullMQ + pgmq consumer; push runs directly from pgmq.
+              # `for: 0s`, because a short burst keeps the 10m increase above 3 for less than 10m.
+              expr: 'sum by (queue) (increase(jobs_total{queue="email-notifications",status="failed"}[10m])) or sum by (queue) (increase(pgmq_messages_total{queue=~"push|email",status="failed"}[10m]))'
               instant: true
               intervalMs: 1000
               maxDataPoints: 43200
@@ -179,7 +184,8 @@ groups:
           severity: warning
         annotations:
           summary: '3 or more push subscriptions were switched off in 1h. Reason gone is a 404/410 reply from the push service. Reason failed-count is a row that reached 5 failures. The FCM outage of 2026-08-09 switched devices off this way and nobody saw it for two months.'
-          runbook_url: 'Check the push block of the worker /health, the push_subscriptions rows with is_active false and their last_error, and the FCM status page.'
+          description: 'Check the push block of the worker /health, the push_subscriptions rows with is_active false and their last_error, and the FCM status page.'
+          runbook_url: 'https://github.com/docs-plus/docs.plus/blob/main/docs/RUNBOOK-backend.md#before-you-start'
         data:
           - refId: A
             relativeTimeRange: { from: 3600, to: 0 }
@@ -220,7 +226,7 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: 'DLQ {{ $labels.queue }} holds failed jobs. store-documents-dlq: run apps/hocuspocus.server/scripts/drain-store-dlq.ts in hocuspocus-worker (dry run, then --apply) to replay them. email-notifications-dlq: run apps/hocuspocus.server/scripts/drain-email-dlq.ts the same way. push: inspect GET /api/admin/audit/notifications/dlq.'
+          summary: 'DLQ {{ $labels.queue }} holds failed jobs. store-documents-dlq: run apps/hocuspocus.server/scripts/drain-store-dlq.ts in hocuspocus-worker (dry run, then --apply) to replay them. email-notifications-dlq: run apps/hocuspocus.server/scripts/drain-email-dlq.ts the same way or replay/discard from Admin Delivery.'
           runbook_url: 'https://github.com/docs-plus/docs.plus/blob/main/docs/RUNBOOK-backend.md#dead-letter-queue-not-empty'
         data:
           - refId: A
@@ -292,4 +298,49 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [90] }
+              refId: C
+
+      - uid: worker-email-complaint-rate-high
+        title: Email spam complaint rate above 0.10% (7d)
+        condition: C
+        for: 15m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: Rolling 7-day email spam complaint rate exceeded the 0.10% Gmail/Yahoo bulk-sender target.
+          description: 'Check Admin Delivery Failures & DLQ (Email bounces tab) for recent spam complaints and review digest frequency or copy.'
+          runbook_url: 'https://github.com/docs-plus/docs.plus/blob/main/docs/RUNBOOK-backend.md#email'
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              datasource: { type: prometheus, uid: prometheus }
+              # Complaints are recorded in rest-api (email_bounces_total{type="complaint"});
+              # deliveries complete in hocuspocus-worker (jobs_total{queue="email-notifications",status="completed"}).
+              # Minimum volume (>= 100 completed) and count (>= 2 complaints) prevent a single
+              # complaint on a low-volume instance from paging for 7 days.
+              expr: '(sum(increase(email_bounces_total{type="complaint"}[7d])) / (sum(increase(jobs_total{queue="email-notifications",status="completed"}[7d])) >= 100)) and (sum(increase(email_bounces_total{type="complaint"}[7d])) >= 2)'
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              datasource: { type: __expr__, uid: __expr__ }
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              datasource: { type: __expr__, uid: __expr__ }
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0.001] }
               refId: C
