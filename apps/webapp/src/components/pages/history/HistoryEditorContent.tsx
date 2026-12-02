@@ -5,6 +5,7 @@ import { ScrollArea } from '@components/ui/ScrollArea'
 import { useStore } from '@stores'
 import { EditorContent as TiptapEditorContent } from '@tiptap/react'
 import { isSessionExpired, shouldShowSyncErrorWhileLoading } from '@utils/providerCollabStatus'
+import { twMerge } from '@utils/twMerge'
 
 import { HistoryPadTitleNotice } from './HistoryPadTitleNotice'
 import { useLatestPadTitleChange } from './hooks/useLatestPadTitleChange'
@@ -31,6 +32,7 @@ const EDITOR_CLASS: Record<HistoryEditorVariant, string> = {
 export function HistoryEditorContent({ variant }: { variant: HistoryEditorVariant }) {
   const loadingHistory = useStore((state) => state.loadingHistory)
   const editor = useStore((state) => state.editor)
+  const compareMode = useStore((state) => state.compareMode)
   const documentId = useStore((state) => state.settings.metadata?.documentId)
   const providerSyncing = useStore((state) => state.settings.editor.providerSyncing)
   const providerStatus = useStore((state) => state.settings.providerStatus)
@@ -41,35 +43,39 @@ export function HistoryEditorContent({ variant }: { variant: HistoryEditorVarian
   const editorClass = EDITOR_CLASS[variant]
 
   const needsAuth = isSessionExpired(providerStatus)
+  const showSyncError =
+    (providerSyncing && shouldShowSyncErrorWhileLoading(providerStatus)) ||
+    (loadingHistory && providerStatus === 'offline')
+  const hideEditor = showSyncError || loadingHistory || !editor
 
-  if (providerSyncing && shouldShowSyncErrorWhileLoading(providerStatus)) {
-    return (
-      <ScrollArea className={scrollRootClass} scrollbarSize="thin">
-        <SyncErrorCard
-          offline={providerStatus === 'offline'}
-          needsAuth={needsAuth}
-          className={skeletonClass}
-        />
-      </ScrollArea>
-    )
-  }
-
-  if (loadingHistory || !editor) {
-    return (
-      <ScrollArea className={scrollRootClass} scrollbarSize="thin">
-        <EditorContentSkeleton className={skeletonClass} />
-      </ScrollArea>
-    )
-  }
-
+  // Keep TiptapEditorContent mounted with `hidden` while loading/offline so ProseMirror
+  // does not tear down and recreate every node view on version switches or reconnects.
   return (
     <ScrollArea className={scrollRootClass} scrollbarSize="thin">
       <div className="flex w-full min-w-0 flex-col items-center">
-        {needsAuth && <SessionExpiredBanner />}
-        {padTitleNotice ? (
-          <HistoryPadTitleNotice notice={padTitleNotice} variant={variant} />
-        ) : null}
-        <TiptapEditorContent editor={editor} className={editorClass} />
+        {showSyncError ? (
+          <SyncErrorCard
+            offline={providerStatus === 'offline'}
+            needsAuth={needsAuth}
+            className={skeletonClass}
+          />
+        ) : hideEditor ? (
+          <EditorContentSkeleton className={skeletonClass} />
+        ) : (
+          <>
+            {needsAuth && <SessionExpiredBanner />}
+            {/* Never stack two info banners: HistoryCompareBanner owns the info slot in Compare mode. */}
+            {!compareMode && padTitleNotice ? (
+              <HistoryPadTitleNotice notice={padTitleNotice} variant={variant} />
+            ) : null}
+          </>
+        )}
+        {editor && (
+          <TiptapEditorContent
+            editor={editor}
+            className={twMerge(editorClass, hideEditor && 'hidden')}
+          />
+        )}
       </div>
     </ScrollArea>
   )

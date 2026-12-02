@@ -6,7 +6,7 @@ type HistoryEditorVariant = 'desktop' | 'mobile'
 
 const WRAP: Record<HistoryEditorVariant, string> = {
   desktop: 'mt-4 mb-2 w-full max-w-4xl px-6 sm:px-8',
-  mobile: 'mx-3 mt-3 mb-2'
+  mobile: 'mt-3 mb-2 w-full px-3'
 }
 
 export function HistoryPadTitleNotice({

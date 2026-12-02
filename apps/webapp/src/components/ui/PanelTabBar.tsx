@@ -1,6 +1,6 @@
 import { formatCappedCount } from '@utils/formatCappedCount'
 import { twMerge } from '@utils/twMerge'
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { type KeyboardEvent, useCallback, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { IconType } from 'react-icons'
 
 export type PanelTabOption<T extends string = string> = {
@@ -17,6 +17,12 @@ type PanelTabBarProps<T extends string> = {
   capitalize?: boolean
   /** Replaces the panel inset, e.g. `p-0` inside a card. */
   className?: string
+  /** Shared prefix so a sibling `role="tabpanel"` can wire `aria-labelledby`. */
+  idPrefix?: string
+  /** Id of the controlled `role="tabpanel"` element. */
+  panelId?: string
+  /** Enforces 44px (`min-h-11`) touch targets (mobile sheets). */
+  touchTarget?: boolean
 }
 
 type IndicatorRect = { left: number; width: number }
@@ -44,8 +50,13 @@ export function PanelTabBar<T extends string>({
   activeTab,
   onSelect,
   capitalize = false,
-  className
+  className,
+  idPrefix,
+  panelId,
+  touchTarget = false
 }: PanelTabBarProps<T>) {
+  const generatedPrefix = useId()
+  const prefix = idPrefix ?? generatedPrefix
   const trackRef = useRef<HTMLDivElement>(null)
   const tabRefs = useRef(new Map<T, HTMLButtonElement>())
   const [indicator, setIndicator] = useState<IndicatorRect | null>(null)
@@ -80,6 +91,35 @@ export function PanelTabBar<T extends string>({
     else tabRefs.current.delete(label)
   }
 
+  const handleKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+      if (tabs.length === 0) return
+      let nextIndex: number | null = null
+      switch (event.key) {
+        case 'ArrowRight':
+          nextIndex = (index + 1) % tabs.length
+          break
+        case 'ArrowLeft':
+          nextIndex = (index - 1 + tabs.length) % tabs.length
+          break
+        case 'Home':
+          nextIndex = 0
+          break
+        case 'End':
+          nextIndex = tabs.length - 1
+          break
+        default:
+          return
+      }
+      event.preventDefault()
+      const nextTab = tabs[nextIndex]
+      if (!nextTab) return
+      onSelect(nextTab.label)
+      tabRefs.current.get(nextTab.label)?.focus()
+    },
+    [tabs, onSelect]
+  )
+
   // Sentence case ("In progress"); the label span is a flex item, so `::first-letter` applies.
   const labelClass = capitalize ? 'first-letter:uppercase' : undefined
 
@@ -92,25 +132,30 @@ export function PanelTabBar<T extends string>({
         {indicator && (
           <span
             aria-hidden
-            className="bg-base-100 rounded-field pointer-events-none absolute top-1 bottom-1 shadow-sm transition-[left,width] duration-200 ease-out"
+            className="bg-base-100 rounded-field pointer-events-none absolute top-1 bottom-1 shadow-sm motion-safe:transition-[left,width] motion-safe:duration-200 motion-safe:ease-out"
             style={{ left: indicator.left, width: indicator.width }}
           />
         )}
-        {tabs.map((tab) => {
+        {tabs.map((tab, index) => {
           const isActive = activeTab === tab.label
           const count = tab.count
 
           return (
             <button
               key={tab.label}
+              id={`${prefix}-tab-${index}`}
               ref={setTabRef(tab.label)}
               type="button"
               role="tab"
+              tabIndex={isActive ? 0 : -1}
               aria-selected={isActive}
+              aria-controls={panelId}
               aria-label={tabAriaLabel(tab.label, count)}
               onClick={() => onSelect(tab.label)}
+              onKeyDown={(e) => handleKeyDown(e, index)}
               className={twMerge(
-                'rounded-field focus-visible:ring-primary relative z-10 flex min-h-9 flex-1 items-center justify-center px-2 py-1.5 text-sm font-medium whitespace-nowrap transition-colors duration-200 focus-visible:ring-2 focus-visible:outline-none',
+                'rounded-field focus-visible:ring-primary relative z-10 flex flex-1 items-center justify-center px-2 py-1.5 text-sm font-medium whitespace-nowrap transition-colors duration-200 focus-visible:ring-2 focus-visible:outline-none',
+                touchTarget ? 'min-h-11' : 'min-h-9 max-md:min-h-11',
                 isActive
                   ? 'text-base-content font-semibold'
                   : 'text-base-content/70 hover:text-base-content'

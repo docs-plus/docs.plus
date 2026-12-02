@@ -4,12 +4,12 @@ import { PanelTabBar } from '@components/ui/PanelTabBar'
 import { Icons } from '@icons'
 import { useStore } from '@stores'
 import { twMerge } from '@utils/twMerge'
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useCallback, useState } from 'react'
 
 import { HistoryAuthorsBody } from './components/HistoryAuthorsBody'
 import { HistorySidebarBody } from './components/HistorySidebarBody'
 import { HistorySidebarSkeleton } from './components/HistorySidebarSkeleton'
-import { useHistoryCompare } from './hooks/useHistoryCompare'
+import { useSelectCompareBase } from './hooks/useHistoryCompare'
 import { useHistorySidebarRows } from './hooks/useHistorySidebarRows'
 import { useVersionContent } from './hooks/useVersionContent'
 import { requestOlderHistoryPage } from './statelessMessageHandlers'
@@ -44,7 +44,7 @@ function SidebarHeader({
           size="sm"
           iconSize={20}
           aria-label="Close history"
-          className="-mt-1 -mr-1 shrink-0"
+          className="-mt-1 -mr-1 shrink-0 max-md:min-h-11 max-md:min-w-11"
         />
       )}
     </header>
@@ -67,7 +67,7 @@ function SidebarFrame({
   return (
     <div
       className={twMerge(
-        'sidebar bg-base-200 border-base-300 h-full min-h-0 w-[25%] shrink-0 border-l',
+        'sidebar bg-base-200 border-base-300 h-full min-h-0 w-[25%] max-w-96 min-w-72 shrink-0 border-l',
         className
       )}>
       <div className="flex h-full min-h-0 flex-col overflow-hidden motion-safe:animate-[doc-content-in_200ms_ease-out_both]">
@@ -91,12 +91,27 @@ const HistorySidebar = ({
   variant?: 'desktop' | 'mobile'
 }) => {
   const loadingHistory = useStore((state) => state.loadingHistory)
-  const { watchVersionContent } = useVersionContent()
-  const { compareMode, selectCompareBase } = useHistoryCompare()
-  const [tab, setTab] = useState<HistoryTab>('Versions')
+  const compareMode = useStore((state) => state.compareMode)
   const historyHasMore = useStore((state) => state.historyHasMore)
+  const { watchVersionContent } = useVersionContent()
+  const selectCompareBase = useSelectCompareBase()
+  const [tab, setTab] = useState<HistoryTab>('Versions')
   const { historyList, activeVersion, rows, openDays, toggleDay, toggleSession } =
     useHistorySidebarRows()
+
+  const handleSelectVersion = useCallback(
+    (version: number) => {
+      // Desktop compare: a row click reassigns A. Mobile compare picks A in the
+      // sheet; this drawer always watches B.
+      if (variant === 'desktop' && useStore.getState().compareMode) {
+        selectCompareBase(version)
+        return
+      }
+      watchVersionContent(version)
+      onClose?.()
+    },
+    [variant, selectCompareBase, watchVersionContent, onClose]
+  )
 
   // The loader sits inside the real frame, so the swap to rows moves nothing.
   if (loadingHistory && historyList.length === 0) {
@@ -153,16 +168,8 @@ const HistorySidebar = ({
           openDays={openDays}
           onToggleDay={toggleDay}
           onToggleSession={toggleSession}
-          onSelectVersion={(version) => {
-            // Desktop compare: a row click reassigns A. Mobile compare picks A in the
-            // sheet; this drawer always watches B.
-            if (variant === 'desktop' && compareMode) {
-              selectCompareBase(version)
-              return
-            }
-            watchVersionContent(version)
-            onClose?.()
-          }}
+          disableActivePick={variant === 'desktop' && compareMode}
+          onSelectVersion={handleSelectVersion}
         />
       )}
     </SidebarFrame>

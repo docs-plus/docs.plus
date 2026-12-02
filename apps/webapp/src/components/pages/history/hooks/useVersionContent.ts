@@ -16,8 +16,17 @@ export const useVersionContent = () => {
 
   const watchVersionContent = useCallback(
     (version: number, options: WatchVersionContentOptions = {}) => {
-      const hocuspocusProvider = useStore.getState().settings.hocuspocusProvider
+      const state = useStore.getState()
+      const hocuspocusProvider = state.settings.hocuspocusProvider
       if (!hocuspocusProvider) return
+
+      // Mobile drawer watches B while compare may be active; never allow B === A.
+      if (
+        state.compareMode &&
+        (state.compareBaseItem?.version === version || state.pendingCompareVersion === version)
+      ) {
+        state.resetCompare()
+      }
 
       const { updateUrl = true } = options
       setPendingWatchVersion(version)

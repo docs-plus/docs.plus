@@ -1,6 +1,26 @@
+import type {
+  CompareChangeStep,
+  CompareDiffState,
+  CompareSinceOrigin,
+  PendingCompare,
+  PendingCompareSection,
+  PendingCompareSince,
+  SectionCompareStatus
+} from '@components/pages/history/types'
 import { Editor } from '@tiptap/react'
 import { ClientAuthorBinding, HistoryAnchor, HistoryItem, HistoryProfileMap } from '@types'
 import { immer } from 'zustand/middleware/immer'
+
+export type {
+  CompareChangeStep,
+  CompareDiffState,
+  CompareSinceOrigin,
+  PendingCompare,
+  PendingCompareSection,
+  PendingCompareSince,
+  SectionCompareStatus
+}
+
 interface IHistoryStore {
   historyList: HistoryItem[]
   activeHistory: HistoryItem | null
@@ -18,11 +38,31 @@ interface IHistoryStore {
   /** Version of the second in-flight watch that fills `compareBaseItem`. */
   pendingCompareVersion: number | null
   /**
-   * Last left: the ISO instant this reader's last live session on the document
-   * closed, never the notification's own `created_at`. History compare consumes
-   * it once, so it must survive `resetHistorySessionForMount`.
+   * Single unified pending Compare intent (whole-doc `since` or section-scoped `section`).
+   * Writing either slot overwrites this one source of truth, preventing precedence conflicts.
+   * Survives `resetHistorySessionForMount` for matching documents; cleared on mismatch or exit.
    */
-  pendingCompareSince: string | null
+  pendingCompare: PendingCompare | null
+  /** Mirror of `pendingCompare` when `kind === 'since'` for backwards-compatible selectors. */
+  pendingCompareSince: PendingCompareSince | null
+  /** Mirror of `pendingCompare` when `kind === 'section'` for backwards-compatible selectors. */
+  pendingCompareSection: PendingCompareSection | null
+  /** Last left instant for the active Compare view, driving the shared banner copy. */
+  compareSince: string | null
+  /** Active section `toc-id` filter while viewing History at a Section (`null` = whole document). */
+  compareSectionTocId: string | null
+  /** Originating Heading chat `toc-id` to refocus on desktop "Back to document". */
+  returnToHeadingChatTocId: string | null
+  /** Stepper targets from the current Compare diff, in document order. */
+  compareSteps: CompareChangeStep[]
+  /** Zero-based active step index into `compareSteps` (-1 when empty). */
+  compareActiveStepIndex: number
+  /** True when block-sharded diffing fell back to a coarse span for a huge block. */
+  compareCoarse: boolean
+  /** Outcome of a section-scoped Compare diff (`null` in whole-document mode). */
+  compareSectionStatus: SectionCompareStatus | null
+  /** Heading label of the active section-scoped Compare target, if resolved. */
+  compareSectionHeadingText: string | null
   /** The server's Anchor for one `since`, from a list reply that echoed it. Never part of `historyList`. */
   historyAnchor: HistoryAnchor | null
   /** A background `document:saved` re-list is in flight; its failure must not blank the sidebar. */
@@ -42,12 +82,72 @@ interface IHistoryStore {
   setCompareMode: (compareMode: boolean) => void
   setCompareBaseItem: (item: HistoryItem | null) => void
   setPendingCompareVersion: (version: number | null) => void
-  setPendingCompareSince: (since: string | null) => void
+  setPendingCompare: (pending: PendingCompare | null) => void
+  clearPendingCompare: () => void
+  setPendingCompareSince: (pending: PendingCompareSince | null) => void
+  setPendingCompareSection: (section: PendingCompareSection | null) => void
+  clearPendingCompareSection: () => void
+  setCompareSince: (since: string | null) => void
+  setCompareSectionTocId: (tocId: string | null) => void
+  setReturnToHeadingChatTocId: (tocId: string | null) => void
+  setCompareDiffState: (diff: CompareDiffState) => void
+  setCompareActiveStepIndex: (index: number) => void
+  resetCompareDiffState: () => void
+  /** Atomically exits Compare and clears all 6 compare fields (including diff state) in one `set()`. */
+  resetCompare: () => void
   setHistoryAnchor: (anchor: HistoryAnchor | null) => void
   setSilentListRefresh: (silent: boolean) => void
   setHistoryHasMore: (historyHasMore: boolean) => void
   setHistoryNextBefore: (historyNextBefore: number | null) => void
   setPendingOlderBefore: (pendingOlderBefore: number | null) => void
+}
+
+function clearCompareDiffFields(state: {
+  compareSteps: CompareChangeStep[]
+  compareActiveStepIndex: number
+  compareCoarse: boolean
+  compareSectionStatus: SectionCompareStatus | null
+  compareSectionHeadingText: string | null
+}): void {
+  state.compareSteps = []
+  state.compareActiveStepIndex = -1
+  state.compareCoarse = false
+  state.compareSectionStatus = null
+  state.compareSectionHeadingText = null
+}
+
+function applyPendingCompare(
+  state: {
+    pendingCompare: PendingCompare | null
+    pendingCompareSince: PendingCompareSince | null
+    pendingCompareSection: PendingCompareSection | null
+  },
+  next: PendingCompare | null
+): void {
+  state.pendingCompare = next
+  if (next === null) {
+    state.pendingCompareSince = null
+    state.pendingCompareSection = null
+    return
+  }
+  if (next.kind === 'since') {
+    state.pendingCompareSince = {
+      documentId: next.documentId,
+      since: next.since,
+      origin: next.origin
+    }
+    state.pendingCompareSection = null
+    return
+  }
+  state.pendingCompareSince = null
+  state.pendingCompareSection = {
+    documentId: next.documentId,
+    tocId: next.tocId,
+    since: next.since,
+    ...(next.returnToHeadingChat !== undefined
+      ? { returnToHeadingChat: next.returnToHeadingChat }
+      : {})
+  }
 }
 
 const history = immer<IHistoryStore>((set) => ({
@@ -61,7 +161,17 @@ const history = immer<IHistoryStore>((set) => ({
   compareMode: false,
   compareBaseItem: null,
   pendingCompareVersion: null,
+  pendingCompare: null,
   pendingCompareSince: null,
+  pendingCompareSection: null,
+  compareSince: null,
+  compareSectionTocId: null,
+  returnToHeadingChatTocId: null,
+  compareSteps: [],
+  compareActiveStepIndex: -1,
+  compareCoarse: false,
+  compareSectionStatus: null,
+  compareSectionHeadingText: null,
   historyAnchor: null,
   silentListRefresh: false,
   historyHasMore: false,
@@ -128,9 +238,92 @@ const history = immer<IHistoryStore>((set) => ({
     })
   },
 
-  setPendingCompareSince: (pendingCompareSince: string | null) => {
+  setPendingCompare: (pending: PendingCompare | null) => {
     set((state) => {
-      state.pendingCompareSince = pendingCompareSince
+      applyPendingCompare(state, pending)
+    })
+  },
+
+  clearPendingCompare: () => {
+    set((state) => {
+      applyPendingCompare(state, null)
+    })
+  },
+
+  setPendingCompareSince: (pendingCompareSince: PendingCompareSince | null) => {
+    set((state) => {
+      if (pendingCompareSince === null) {
+        if (state.pendingCompare?.kind === 'since') applyPendingCompare(state, null)
+        return
+      }
+      applyPendingCompare(state, { kind: 'since', ...pendingCompareSince })
+    })
+  },
+
+  setPendingCompareSection: (pendingCompareSection: PendingCompareSection | null) => {
+    set((state) => {
+      if (pendingCompareSection === null) {
+        if (state.pendingCompare?.kind === 'section') applyPendingCompare(state, null)
+        return
+      }
+      applyPendingCompare(state, { kind: 'section', ...pendingCompareSection })
+    })
+  },
+
+  clearPendingCompareSection: () => {
+    set((state) => {
+      if (state.pendingCompare?.kind === 'section') applyPendingCompare(state, null)
+    })
+  },
+
+  setCompareSince: (compareSince: string | null) => {
+    set((state) => {
+      state.compareSince = compareSince
+    })
+  },
+
+  setCompareSectionTocId: (compareSectionTocId: string | null) => {
+    set((state) => {
+      state.compareSectionTocId = compareSectionTocId
+    })
+  },
+
+  setReturnToHeadingChatTocId: (returnToHeadingChatTocId: string | null) => {
+    set((state) => {
+      state.returnToHeadingChatTocId = returnToHeadingChatTocId
+    })
+  },
+
+  setCompareDiffState: (diff: CompareDiffState) => {
+    set((state) => {
+      state.compareSteps = diff.steps
+      state.compareActiveStepIndex = diff.activeStepIndex
+      state.compareCoarse = diff.coarse
+      state.compareSectionStatus = diff.sectionStatus
+      state.compareSectionHeadingText = diff.sectionHeadingText
+    })
+  },
+
+  setCompareActiveStepIndex: (index: number) => {
+    set((state) => {
+      state.compareActiveStepIndex = index
+    })
+  },
+
+  resetCompareDiffState: () => {
+    set((state) => {
+      clearCompareDiffFields(state)
+    })
+  },
+
+  resetCompare: () => {
+    set((state) => {
+      state.compareMode = false
+      state.compareBaseItem = null
+      state.pendingCompareVersion = null
+      state.compareSince = null
+      state.compareSectionTocId = null
+      clearCompareDiffFields(state)
     })
   },
 

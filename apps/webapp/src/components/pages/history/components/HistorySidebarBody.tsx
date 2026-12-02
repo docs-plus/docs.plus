@@ -22,7 +22,12 @@ function OlderVersionsButton({ onShowOlder }: { onShowOlder?: () => void }) {
   if (!onShowOlder) return null
   return (
     <div className="px-3 py-2">
-      <Button variant="ghost" size="sm" className="w-full" loading={loading} onClick={onShowOlder}>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="w-full max-md:min-h-11"
+        loading={loading}
+        onClick={onShowOlder}>
         Show older versions
       </Button>
     </div>

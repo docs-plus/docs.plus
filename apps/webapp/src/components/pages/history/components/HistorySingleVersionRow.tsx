@@ -1,24 +1,27 @@
 import type { HistoryItem } from '@types'
 import { twMerge } from '@utils/twMerge'
+import { memo } from 'react'
 
 import { CopyVersionLinkButton, HistoryTimelineDot, VersionSummary } from './HistorySidebarRowParts'
 
-export function HistorySingleVersionRow({
+export const HistorySingleVersionRow = memo(function HistorySingleVersionRow({
   version,
   activeVersion,
   latestVersion,
   onSelectVersion,
-  comparePick = false
+  comparePick = false,
+  disableActivePick = false
 }: {
   version: HistoryItem
   activeVersion: number
   latestVersion: number
   onSelectVersion: (version: number) => void
   comparePick?: boolean
+  disableActivePick?: boolean
 }) {
   const isCurrentActive = version.version === activeVersion
   const isLatest = version.version === latestVersion
-  const pickBlocked = comparePick && isCurrentActive
+  const pickBlocked = (comparePick || disableActivePick) && isCurrentActive
 
   return (
     <div
@@ -34,8 +37,12 @@ export function HistorySingleVersionRow({
         type="button"
         onClick={() => onSelectVersion(version.version)}
         disabled={pickBlocked}
+        aria-current={isCurrentActive ? 'true' : undefined}
         aria-label={pickBlocked ? 'This is the version you are viewing' : undefined}
-        className="rounded-box focus-visible:ring-primary flex min-h-11 min-w-0 flex-1 cursor-pointer items-center justify-start gap-2.5 px-3 py-2.5 text-left focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset disabled:cursor-not-allowed disabled:opacity-40">
+        className={twMerge(
+          'rounded-box focus-visible:ring-primary flex min-h-11 min-w-0 flex-1 cursor-pointer items-center justify-start gap-2.5 px-3 py-2.5 text-left focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset disabled:cursor-not-allowed',
+          comparePick && 'disabled:opacity-40'
+        )}>
         <HistoryTimelineDot active={isCurrentActive} className="size-2 shrink-0" />
         <VersionSummary
           version={version}
@@ -54,4 +61,4 @@ export function HistorySingleVersionRow({
       )}
     </div>
   )
-}
+})

@@ -7,9 +7,11 @@ import {
   resolveHistoryListTargetVersion
 } from '@components/pages/history/historyShareUrl'
 import type {
-  HistoryListWireResponse,
-  HistoryRevertWireResponse,
-  HistoryStatelessPayload
+  HistoryFailedResponsePayload,
+  HistoryListResponsePayload,
+  HistoryRevertResponsePayload,
+  HistoryStatelessPayload,
+  HistoryWatchResponsePayload
 } from '@components/pages/history/historyStatelessWire'
 import {
   HISTORY_ERROR,
@@ -66,6 +68,9 @@ let deepLinkPages = 0
 let deepLinkRetried = false
 let walkTimer: ReturnType<typeof setTimeout> | undefined
 
+const isHistoryReplyType = (type: string | undefined): boolean =>
+  type == null || type === 'history.list' || type === 'history.watch' || type === 'history.revert'
+
 export function cancelDeepLinkWalk(): void {
   clearTimeout(walkTimer)
   walkTimer = undefined
@@ -111,7 +116,7 @@ function pageTowardDeepLink() {
   }, HISTORY_LIST_GAP_MS)
 }
 
-function clearEmptyHistory(deps: HistoryStatelessHandlerDeps, notify: () => void) {
+function clearEmptyHistory(notify: () => void) {
   store().setPendingWatchVersion(null)
   store().setHistoryList([])
   store().setActiveHistory(null)
@@ -120,13 +125,9 @@ function clearEmptyHistory(deps: HistoryStatelessHandlerDeps, notify: () => void
   normalizeToPlainHistoryHash()
 }
 
-function tryHydrateVersion(
-  deps: HistoryStatelessHandlerDeps,
-  item: HistoryItem,
-  logMessage: string
-): boolean {
+function tryHydrateVersion(item: HistoryItem, logMessage: string): boolean {
   if (item.data == null) return false
-  applySnapshot(deps, item, logMessage)
+  applySnapshot(item, logMessage)
   return true
 }
 
@@ -143,9 +144,7 @@ function recoverAfterWatchFailure(deps: HistoryStatelessHandlerDeps, failedVersi
   store().setActiveHistory(sidebarItem)
   store().setPendingWatchVersion(null)
 
-  if (
-    tryHydrateVersion(deps, sidebarItem, 'History: could not decode list row after watch failed')
-  ) {
+  if (tryHydrateVersion(sidebarItem, 'History: could not decode list row after watch failed')) {
     return
   }
 
@@ -166,9 +165,7 @@ function recoverAfterWatchFailure(deps: HistoryStatelessHandlerDeps, failedVersi
     }
 
     store().setActiveHistory(fallback)
-    if (
-      tryHydrateVersion(deps, fallback, 'History: could not decode fallback row after eviction')
-    ) {
+    if (tryHydrateVersion(fallback, 'History: could not decode fallback row after eviction')) {
       return
     }
     store().setLoadingHistory(true)
@@ -180,16 +177,23 @@ function recoverAfterWatchFailure(deps: HistoryStatelessHandlerDeps, failedVersi
   deps.watchVersionContent(sidebarItem.version, { updateUrl: false })
 }
 
-function applySnapshot(deps: HistoryStatelessHandlerDeps, item: HistoryItem, logMessage: string) {
+function applySnapshot(item: HistoryItem, logMessage: string) {
   store().setActiveHistory(item)
   store().setPendingWatchVersion(null)
+  // Never leave Compare active when B switches onto the same version as A (e.g. mobile drawer pick).
+  if (store().compareMode && store().compareBaseItem?.version === item.version) {
+    store().resetCompare()
+  }
   resolveHistoryApplyResult(applyHistoryItemToEditor(store().editor, item), {
     logMessage,
     setLoadingHistory: store().setLoadingHistory
   })
 }
 
-function handleHistoryFailed(payload: HistoryStatelessPayload, deps: HistoryStatelessHandlerDeps) {
+function handleHistoryFailed(
+  payload: HistoryFailedResponsePayload,
+  deps: HistoryStatelessHandlerDeps
+) {
   const failedType = payload.type
   const failedVersion = store().pendingWatchVersion
 
@@ -210,13 +214,12 @@ function handleHistoryFailed(payload: HistoryStatelessPayload, deps: HistoryStat
   if (failedType === 'history.watch') {
     if (payload.reason === 'rate-limited') {
       const watchRefused = store().pendingWatchVersion != null
-      const compareRefused = store().pendingCompareVersion != null
       store().setPendingWatchVersion(null)
       store().setPendingCompareVersion(null)
       store().setLoadingHistory(false)
       // Same strand as the compare arm below: compare mode with no base blocks every row.
-      if (compareRefused && !watchRefused && store().compareBaseItem == null) {
-        store().setCompareMode(false)
+      if (store().compareMode && store().compareBaseItem == null) {
+        store().resetCompare()
       }
       // The URL already names the refused version; point it back at what the editor shows.
       const active = store().activeHistory
@@ -229,12 +232,13 @@ function handleHistoryFailed(payload: HistoryStatelessPayload, deps: HistoryStat
     // The echo names the refused version. A failed A must not evict the row
     // the reader is viewing.
     if (payload.version != null && payload.version === store().pendingCompareVersion) {
+      const wasSection = store().compareSectionTocId != null
       // Leaving compareMode on with no base strands the sidebar: every row click
       // reassigns an A side that never renders, so no version can be opened.
-      store().setPendingCompareVersion(null)
-      store().setCompareMode(false)
-      store().setCompareBaseItem(null)
-      toast.Error("Can't compare this version")
+      store().resetCompare()
+      toast.Error(
+        wasSection ? 'Could not load the changes for this section.' : "Can't compare this version"
+      )
       return
     }
     // A stale reply that names neither slot must not replace the viewed version.
@@ -280,8 +284,8 @@ function handleHistoryFailed(payload: HistoryStatelessPayload, deps: HistoryStat
   store().setLoadingHistory(false)
 }
 
-function handleHistoryRevert(payload: HistoryStatelessPayload) {
-  const ack = payload.response as HistoryRevertWireResponse | null
+function handleHistoryRevert(payload: HistoryRevertResponsePayload) {
+  const ack = payload.response ?? null
   // The server rewrote the live Y.Doc, so the restored text is already arriving over
   // y-sync. Applying it here would race that write. Clear loading before the hash so
   // no skeleton frame paints; the toast host sits outside the unmounted subtree.
@@ -305,8 +309,8 @@ function applyListCursor(hasMore: boolean, nextBefore: number | null) {
   store().setPendingOlderBefore(null)
 }
 
-function handleHistoryList(payload: HistoryStatelessPayload, deps: HistoryStatelessHandlerDeps) {
-  const raw = payload.response as HistoryListWireResponse | null | undefined
+function handleHistoryList(payload: HistoryListResponsePayload, deps: HistoryStatelessHandlerDeps) {
+  const raw = payload.response
 
   // An older page is still detected by `raw.beforeVersion`, because old and new
   // servers both send it. Only the failure arm reads the top-level `beforeVersion` echo.
@@ -341,7 +345,7 @@ function handleHistoryList(payload: HistoryStatelessPayload, deps: HistoryStatel
 
   if (raw == null) {
     if (silent) return
-    clearEmptyHistory(deps, () => toast.Error('Could not load version history.'))
+    clearEmptyHistory(() => toast.Error('Could not load version history.'))
     return
   }
   if (Array.isArray(raw)) {
@@ -380,7 +384,7 @@ function handleHistoryList(payload: HistoryStatelessPayload, deps: HistoryStatel
   const head = list[0]
   if (!list.length || !head) {
     if (silent) return
-    clearEmptyHistory(deps, () => toast.Info('No saved versions for this document yet.'))
+    clearEmptyHistory(() => toast.Info('No saved versions for this document yet.'))
     return
   }
 
@@ -428,8 +432,11 @@ function openResolvedTarget(list: HistoryItem[], deps: HistoryStatelessHandlerDe
   deps.watchVersionContent(targetVersion, { updateUrl: syncUrlOnWatch })
 }
 
-function handleHistoryWatch(payload: HistoryStatelessPayload, deps: HistoryStatelessHandlerDeps) {
-  const response = payload.response as HistoryItem | null
+function handleHistoryWatch(
+  payload: HistoryWatchResponsePayload,
+  deps: HistoryStatelessHandlerDeps
+) {
+  const response = payload.response ?? null
   const pending = store().pendingWatchVersion
   const pendingCompare = store().pendingCompareVersion
 
@@ -443,10 +450,13 @@ function handleHistoryWatch(payload: HistoryStatelessPayload, deps: HistoryState
 
   if (response == null) {
     if (payload.version != null && payload.version === pendingCompare) {
-      store().setPendingCompareVersion(null)
-      store().setCompareMode(false)
-      store().setCompareBaseItem(null)
-      toast.Error('Could not load the version to compare against.')
+      const wasSection = store().compareSectionTocId != null
+      store().resetCompare()
+      toast.Error(
+        wasSection
+          ? 'Could not load the changes for this section.'
+          : 'Could not load the version to compare against.'
+      )
       return
     }
     if (payload.version != null && payload.version !== pending) return
@@ -458,7 +468,7 @@ function handleHistoryWatch(payload: HistoryStatelessPayload, deps: HistoryState
     return
   }
 
-  applySnapshot(deps, response, `History: could not decode version payload v${response.version}`)
+  applySnapshot(response, `History: could not decode version payload v${response.version}`)
 }
 
 export function handleHistoryStatelessPayload(
@@ -480,6 +490,9 @@ export function handleHistoryStatelessPayload(
   }
 
   if (payload.msg !== HISTORY_RESPONSE) return
+
+  // Ignore reply types that History view did not send (e.g. `history.section` used by TOC/chat).
+  if (!isHistoryReplyType(payload.type)) return
 
   if (payload.error === HISTORY_ERROR) {
     handleHistoryFailed(payload, deps)

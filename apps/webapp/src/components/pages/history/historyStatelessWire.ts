@@ -36,20 +36,52 @@ export type HistoryRevertWireResponse = {
   backupVersion: number
 }
 
-export type HistoryStatelessPayload = {
-  msg?: string
+export type HistorySavedBroadcastPayload = {
+  msg: typeof HISTORY_SAVED_MSG
+  documentId?: string
+  version?: number
+}
+
+export type HistoryFailedResponsePayload = {
+  msg: typeof HISTORY_RESPONSE
+  error: typeof HISTORY_ERROR
   type?: 'history.list' | 'history.watch' | 'history.revert'
-  response?: HistoryListWireResponse | HistoryItem | HistoryRevertWireResponse | null
-  error?: typeof HISTORY_ERROR
   /** Present on the version ops; legacy list/watch failures carry the bare error only. */
   reason?: VersionFailureReason
-  /** `document:saved` broadcast only — a different message on the same parse. */
-  documentId?: string
-  /** Request echo on a list or watch reply. The saved version on `document:saved`. */
   version?: number
+  beforeVersion?: number
+}
+
+export type HistoryListResponsePayload = {
+  msg: typeof HISTORY_RESPONSE
+  type: 'history.list'
+  error?: undefined
+  response?: HistoryListWireResponse | null
   since?: string
   beforeVersion?: number
 }
+
+export type HistoryWatchResponsePayload = {
+  msg: typeof HISTORY_RESPONSE
+  type: 'history.watch'
+  error?: undefined
+  response?: HistoryItem | null
+  version?: number
+}
+
+export type HistoryRevertResponsePayload = {
+  msg: typeof HISTORY_RESPONSE
+  type: 'history.revert'
+  error?: undefined
+  response?: HistoryRevertWireResponse | null
+}
+
+export type HistoryStatelessPayload =
+  | HistorySavedBroadcastPayload
+  | HistoryFailedResponsePayload
+  | HistoryListResponsePayload
+  | HistoryWatchResponsePayload
+  | HistoryRevertResponsePayload
 
 export type HistoryStatelessSender = {
   sendStateless: (payload: string) => void

@@ -21,12 +21,43 @@ describe('parseHistoryHash', () => {
     expect(parseHistoryHash('#history')).toEqual({
       isHistory: true,
       version: null,
-      versionQueryInvalid: false
+      versionQueryInvalid: false,
+      compareSince: false,
+      since: null
     })
   })
 
   it('reads a version', () => {
     expect(parseHistoryHash('#history?version=7').version).toBe(7)
+  })
+
+  it('parses #history?compare=since with and without an ISO since parameter', () => {
+    expect(parseHistoryHash('#history?compare=since')).toEqual({
+      isHistory: true,
+      version: null,
+      versionQueryInvalid: false,
+      compareSince: true,
+      since: null
+    })
+
+    const iso = '2026-12-01T10:15:00.000Z'
+    expect(parseHistoryHash(`#history?compare=since&since=${encodeURIComponent(iso)}`)).toEqual({
+      isHistory: true,
+      version: null,
+      versionQueryInvalid: false,
+      compareSince: true,
+      since: iso
+    })
+  })
+
+  it('ignores malformed since values beside compare=since', () => {
+    expect(parseHistoryHash('#history?compare=since&since=not-a-date')).toEqual({
+      isHistory: true,
+      version: null,
+      versionQueryInvalid: false,
+      compareSince: true,
+      since: null
+    })
   })
 
   // An unreadable version must not silently mean "the head": the sidebar shows a
@@ -36,7 +67,9 @@ describe('parseHistoryHash', () => {
     expect(parsed).toEqual({
       isHistory: true,
       version: null,
-      versionQueryInvalid: true
+      versionQueryInvalid: true,
+      compareSince: false,
+      since: null
     })
   })
 
@@ -108,6 +141,17 @@ describe('the hash writers keep the router state', () => {
 
     clearHistoryHash()
     expect(window.location.hash).toBe('')
+  })
+
+  it('normalizes #history?compare=since&since=... back to plain #history', () => {
+    window.history.replaceState(
+      routerState,
+      '',
+      '/pad#history?compare=since&since=2026-12-01T10:15:00.000Z'
+    )
+    normalizeToPlainHistoryHash()
+    expect(window.location.hash).toBe('#history')
+    expect(window.history.state).toEqual(routerState)
   })
 })
 

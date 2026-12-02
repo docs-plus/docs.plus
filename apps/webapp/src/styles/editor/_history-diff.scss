@@ -1,17 +1,35 @@
 // Version compare — read-only history editor only. The ground tint carries the meaning;
 // ink stays base-content so a same-hue tint plus same-hue ink can never fail AA.
 .history_editor .ProseMirror {
+  // Locked `.history-diff-added` wash (design-system.md §Desktop history); native `<ins>`
+  // suppresses browser default underline on standard screens and gains underline in forced-colors.
   .history-diff-added {
     background-color: color-mix(in oklch, var(--color-success) 22%, transparent);
     border-radius: 2px;
     box-decoration-break: clone;
+    text-decoration: none;
   }
 
-  // Formatting-only edit: the words did not change, so a ground tint would read as
+  // Inserted media/embed/horizontalRule leaf nodes (Decorated via Decoration.node).
+  .history-diff-added-leaf {
+    outline: 2px solid color-mix(in oklch, var(--color-success) 65%, transparent);
+    outline-offset: 2px;
+    border-radius: var(--radius-field);
+  }
+
+  // Formatting-only block/node edit: the words did not change, so a ground tint would read as
   // rewritten text. An edge marks the block instead.
   .history-diff-attr {
     border-inline-start: 3px solid color-mix(in oklch, var(--color-success) 55%, transparent);
     padding-inline-start: 0.5rem;
+  }
+
+  // Mark-only inline edit (bold, link href, etc.): distinguishes format changes without
+  // duplicating unchanged text inside a `<del>` widget.
+  .history-diff-mark {
+    border-bottom: 2px dotted color-mix(in oklch, var(--color-success) 75%, transparent);
+    border-radius: 2px;
+    box-decoration-break: clone;
   }
 
   del.history-diff-removed {
@@ -20,5 +38,82 @@
     box-decoration-break: clone;
     color: color-mix(in oklch, var(--color-base-content) 70%, transparent);
     text-decoration: line-through;
+  }
+
+  del.history-diff-removed-media {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.125rem 0.5rem;
+    margin-inline: 0.125rem;
+    border: 1px dashed color-mix(in oklch, var(--color-error) 55%, transparent);
+    border-radius: var(--radius-field);
+    background-color: color-mix(in oklch, var(--color-error) 12%, transparent);
+    color: var(--error-ink);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+
+  .history-diff-removed-block {
+    margin-block: 0.375rem;
+  }
+
+  .history-diff-removed-row > td,
+  .history-diff-removed-cell {
+    background-color: color-mix(in oklch, var(--color-error) 8%, transparent);
+  }
+
+  .history-diff-removed-item {
+    list-style: none;
+  }
+
+  // Changed Mermaid diagram: mark the frame and auto-unfold folded source even on attr-only edits.
+  .mermaid-diagram.history-diff-diagram-changed {
+    border-inline-start: 3px solid var(--color-success);
+  }
+
+  .mermaid-diagram[data-source='folded']:is(.history-diff-diagram-changed, .history-diff-attr) {
+    .mermaid-diagram__source {
+      grid-template-rows: 1fr;
+
+      > pre {
+        padding-block: var(--prose-pre-padding-block);
+        visibility: visible;
+      }
+    }
+
+    .mermaid-diagram__summary {
+      display: none;
+    }
+  }
+
+  // Active stepper target (isolated single-decoration plugin).
+  .history-diff-step-current {
+    outline: var(--focus-ring-soft);
+    outline-offset: 2px;
+    border-radius: 2px;
+    scroll-margin-top: 5rem;
+  }
+}
+
+@media (forced-colors: active) {
+  .history_editor .ProseMirror {
+    .history-diff-added {
+      text-decoration: underline;
+      text-decoration-thickness: 2px;
+      text-underline-offset: 2px;
+    }
+
+    .history-diff-mark {
+      border-bottom: 2px dotted CanvasText;
+    }
+
+    del.history-diff-removed {
+      text-decoration: line-through;
+    }
+
+    .history-diff-step-current {
+      outline: 2px solid Highlight;
+    }
   }
 }

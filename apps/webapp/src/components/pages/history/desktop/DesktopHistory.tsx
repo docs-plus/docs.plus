@@ -1,3 +1,4 @@
+import { HistoryCompareBanner } from '../HistoryCompareBanner'
 import { HistoryEditorContent } from '../HistoryEditorContent'
 import HistorySidebar from '../HistorySidebar'
 import { useHistoryCompareDecorations } from '../hooks/useHistoryCompareDecorations'
@@ -13,6 +14,7 @@ const DesktopHistory = () => {
       <div className="editor relative flex min-h-0 min-w-0 flex-1 flex-row justify-around align-top">
         <div className="mainWrapper relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden align-top">
           <Toolbar />
+          <HistoryCompareBanner />
           <HistoryEditorContent variant="desktop" />
         </div>
         <HistorySidebar />

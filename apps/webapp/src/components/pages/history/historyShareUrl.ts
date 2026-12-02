@@ -8,6 +8,18 @@ import { formatVersionDate } from './helpers'
 
 const HISTORY_ROUTE = 'history'
 const VERSION_QUERY = 'version'
+const COMPARE_QUERY = 'compare'
+const SINCE_QUERY = 'since'
+const COMPARE_SINCE_VALUE = 'since'
+
+const ISO_DATE_PREFIX = /^\d{4}-\d{2}-\d{2}T/
+
+function parseIsoSince(raw: string | null): string | null {
+  if (!raw) return null
+  const trimmed = raw.trim()
+  if (!ISO_DATE_PREFIX.test(trimmed)) return null
+  return Number.isFinite(Date.parse(trimmed)) ? trimmed : null
+}
 
 export type ParsedHistoryHash = {
   isHistory: boolean
@@ -15,26 +27,63 @@ export type ParsedHistoryHash = {
   version: number | null
   /** `version` query present but not a finite number. */
   versionQueryInvalid: boolean
+  /** True for `#history?compare=since` deep links from email, push, or bell. */
+  compareSince: boolean
+  /** Valid ISO instant from optional `since=<iso>` beside `compare=since`, else null. */
+  since: string | null
 }
 
 export function parseHistoryHash(hash: string): ParsedHistoryHash {
   const { route, search } = splitHashRoute(hash)
   if (route !== HISTORY_ROUTE) {
-    return { isHistory: false, version: null, versionQueryInvalid: false }
+    return {
+      isHistory: false,
+      version: null,
+      versionQueryInvalid: false,
+      compareSince: false,
+      since: null
+    }
   }
   const params = new URLSearchParams(search)
+  const compareSince = params.get(COMPARE_QUERY) === COMPARE_SINCE_VALUE
+  const since = compareSince ? parseIsoSince(params.get(SINCE_QUERY)) : null
+
   if (!params.has(VERSION_QUERY)) {
-    return { isHistory: true, version: null, versionQueryInvalid: false }
+    return {
+      isHistory: true,
+      version: null,
+      versionQueryInvalid: false,
+      compareSince,
+      since
+    }
   }
   const v = params.get(VERSION_QUERY)
   if (v === null || v === '') {
-    return { isHistory: true, version: null, versionQueryInvalid: true }
+    return {
+      isHistory: true,
+      version: null,
+      versionQueryInvalid: true,
+      compareSince,
+      since
+    }
   }
   const n = Number(v)
   if (!Number.isFinite(n)) {
-    return { isHistory: true, version: null, versionQueryInvalid: true }
+    return {
+      isHistory: true,
+      version: null,
+      versionQueryInvalid: true,
+      compareSince,
+      since
+    }
   }
-  return { isHistory: true, version: n, versionQueryInvalid: false }
+  return {
+    isHistory: true,
+    version: n,
+    versionQueryInvalid: false,
+    compareSince,
+    since
+  }
 }
 
 /**
@@ -130,7 +179,7 @@ export function clearHistoryHash(): void {
 export function normalizeToPlainHistoryHash(): void {
   const p = parseHistoryHash(window.location.hash)
   if (!p.isHistory) return
-  if (p.version == null && !p.versionQueryInvalid) return
+  if (p.version == null && !p.versionQueryInvalid && !p.compareSince && p.since == null) return
   const { pathname, search } = window.location
   updateAppUrl('replace', `${pathname}${search}#${HISTORY_ROUTE}`)
 }

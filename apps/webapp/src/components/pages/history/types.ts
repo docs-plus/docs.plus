@@ -20,7 +20,50 @@ export type SidebarRow =
   | { kind: 'single-version'; session: VersionSession; version: HistoryItem }
   | { kind: 'session'; session: VersionSession; expanded: boolean }
 
-export type CompareDecorationsResult = { decorations: Decoration[] } | { error: 'undecodable' }
+export type CompareSinceOrigin = 'notification' | 'url' | 'section'
+
+export interface PendingCompareSince {
+  documentId: string
+  since: string
+  origin: CompareSinceOrigin
+}
+
+export interface PendingCompareSection {
+  documentId: string
+  tocId: string
+  since: string | null
+  returnToHeadingChat?: boolean
+}
+
+export type PendingCompare =
+  ({ kind: 'since' } & PendingCompareSince) | ({ kind: 'section' } & PendingCompareSection)
+
+export type SectionCompareStatus =
+  'changed' | 'unchanged' | 'subheadings-only' | 'not-in-baseline' | 'not-in-latest'
+
+export interface CompareChangeStep {
+  from: number
+  to: number
+}
+
+export interface CompareDiffState {
+  steps: CompareChangeStep[]
+  activeStepIndex: number
+  coarse: boolean
+  sectionStatus: SectionCompareStatus | null
+  sectionHeadingText: string | null
+}
+
+export type CompareDecorationsResult =
+  | {
+      decorations: Decoration[]
+      steps: CompareChangeStep[]
+      coarse: boolean
+      sectionStatus: SectionCompareStatus | null
+      sectionHeadingText: string | null
+      sectionHeadingPos: number | null
+    }
+  | { error: 'undecodable' }
 
 export type AuthorRosterRow = {
   /** A userId, or the literal `anonymous` / `unrecorded`. */
@@ -58,6 +101,8 @@ export type HistorySidebarRowHandlers = {
   onToggleDay: (dayKey: string) => void
   onToggleSession: (sessionId: string) => void
   onSelectVersion: (version: number) => void
-  /** Compare picker: hide copy-link and block the viewed version. */
+  /** Mobile compare picker: hide copy-link and block picking the viewed version. */
   comparePick?: boolean
+  /** Desktop compare mode: block picking the viewed version (B) while keeping copy-link. */
+  disableActivePick?: boolean
 }

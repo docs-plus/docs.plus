@@ -156,6 +156,7 @@
   .history_editor {
     header,
     .tiptap__toolbar,
+    .history-compare-banner,
     .sidebar {
       display: none;
     }
@@ -163,11 +164,34 @@
       width: 100% !important;
     }
     // The decorations live inside .ProseMirror, so the hides above miss them.
-    // A printed page that silently includes deleted text is wrong output.
+    // A printed page that silently includes deleted text or diff borders is wrong output.
     .history-diff-added {
       background: none;
+      text-decoration: none;
     }
-    del.history-diff-removed {
+    .history-diff-added-leaf {
+      outline: none;
+    }
+    .history-diff-attr {
+      border-inline-start: 0;
+      padding-inline-start: 0;
+    }
+    .history-diff-mark {
+      background: none;
+      border-bottom: 0;
+    }
+    .history-diff-diagram-changed {
+      border-inline-start: 0;
+    }
+    .history-diff-step-current {
+      outline: none;
+      box-shadow: none;
+    }
+    del.history-diff-removed,
+    .history-diff-removed-block,
+    .history-diff-removed-row,
+    .history-diff-removed-cell,
+    .history-diff-removed-item {
       display: none;
     }
     // Authorship is a reading aid, not part of the document. Zeroing the margin is

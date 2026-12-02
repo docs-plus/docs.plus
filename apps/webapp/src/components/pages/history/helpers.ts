@@ -6,42 +6,30 @@ import type { GroupedByDay, VersionSession } from './types'
 
 const SESSION_GAP_MS = 2 * 60 * 1000
 
-const getContentFromYdocObject = (content: string) => {
-  const ydoc = new Y.Doc()
-  const update = Uint8Array.from(atob(content), (c) => c.charCodeAt(0))
-  Y.applyUpdate(ydoc, update)
-  const prosemirrorJson = ProsemirrorTransformer.fromYdoc(ydoc)
-  return prosemirrorJson.default
-}
-
-/** Safe for network payloads — returns `null` on bad base64 / corrupt Yjs. */
-export const tryGetProsemirrorFromHistoryYdoc = (content: string | undefined): unknown | null => {
+export const decodeHistoryYdoc = (content: string | undefined): Y.Doc | null => {
   if (content == null || content === '') return null
+  const ydoc = new Y.Doc()
   try {
-    return getContentFromYdocObject(content)
+    const update = Uint8Array.from(atob(content), (c) => c.charCodeAt(0))
+    Y.applyUpdate(ydoc, update)
+    return ydoc
   } catch {
+    ydoc.destroy()
     return null
   }
 }
 
-export const formatRelativeTime = (date: Date | string): string => {
-  const now = new Date()
-  const then = new Date(date)
-  const diffMs = now.getTime() - then.getTime()
-  const diffMin = Math.floor(diffMs / 60000)
-  const diffHours = Math.floor(diffMs / 3600000)
-  const diffDays = Math.floor(diffMs / 86400000)
-
-  if (diffMin < 1) return 'Just now'
-  if (diffMin < 60) return `${diffMin} min ago`
-  if (diffHours < 24) return `${diffHours} hour${diffHours > 1 ? 's' : ''} ago`
-  if (diffDays === 1) return 'Yesterday'
-  if (diffDays < 7) return `${diffDays} days ago`
-
-  return then.toLocaleDateString(navigator.language, {
-    month: 'short',
-    day: 'numeric'
-  })
+/** Safe for network payloads — returns `null` on bad base64 / corrupt Yjs. */
+export const tryGetProsemirrorFromHistoryYdoc = (content: string | undefined): unknown | null => {
+  const ydoc = decodeHistoryYdoc(content)
+  if (!ydoc) return null
+  try {
+    return ProsemirrorTransformer.fromYdoc(ydoc).default
+  } catch {
+    return null
+  } finally {
+    ydoc.destroy()
+  }
 }
 
 export const formatTime = (date: Date | string): string => {
@@ -146,12 +134,12 @@ export const formatVersionDate = (date: Date | string) => {
   }
 }
 
-const isSameCalendarDay = (a: Date, b: Date) =>
+export const isSameCalendarDay = (a: Date, b: Date) =>
   a.getFullYear() === b.getFullYear() &&
   a.getMonth() === b.getMonth() &&
   a.getDate() === b.getDate()
 
-function formatCompareDay(date: Date): string {
+export function formatCompareDay(date: Date): string {
   const now = new Date()
   return date.toLocaleDateString(navigator.language, {
     month: 'short',

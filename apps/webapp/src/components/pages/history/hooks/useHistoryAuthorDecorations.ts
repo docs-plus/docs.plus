@@ -1,5 +1,9 @@
+import {
+  createMetaDecorationPlugin,
+  dispatchDecorationSet
+} from '@components/pages/history/utils/metaDecorationPlugin'
 import { useStore } from '@stores'
-import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { useEffect, useRef } from 'react'
 
@@ -31,28 +35,14 @@ export const useHistoryAuthorDecorations = ({
   useEffect(() => {
     if (!editor || editor.isDestroyed) return
 
-    const plugin = new Plugin<DecorationSet>({
-      key: historyAuthorsPluginKey,
-      state: {
-        init: () => DecorationSet.empty,
-        apply(tr, value) {
-          // A version switch replaces the whole document. Refuse to guess rather
-          // than repaint a set built for content that is gone.
-          if (tr.docChanged) return DecorationSet.empty
-          const next = tr.getMeta(historyAuthorsPluginKey)
-          return next === undefined ? value : (next as DecorationSet)
-        }
-      },
-      props: {
-        decorations: (state) => historyAuthorsPluginKey.getState(state) ?? DecorationSet.empty,
-        handleClick: (view, pos) => {
-          // Never hijack a click that ends a text selection: reading a version and
-          // copying out of it has to keep working.
-          if (!view.state.selection.empty) return false
-          const index = view.state.doc.resolve(pos).index(0)
-          if (index >= 0 && index < blockCountRef.current) onBlockClickRef.current(index)
-          return false
-        }
+    const plugin = createMetaDecorationPlugin(historyAuthorsPluginKey, {
+      handleClick: (view, pos) => {
+        // Never hijack a click that ends a text selection: reading a version and
+        // copying out of it has to keep working.
+        if (!view.state.selection.empty) return false
+        const index = view.state.doc.resolve(pos).index(0)
+        if (index >= 0 && index < blockCountRef.current) onBlockClickRef.current(index)
+        return false
       }
     })
 
@@ -88,6 +78,6 @@ export const useHistoryAuthorDecorations = ({
     const set = decorations.length
       ? DecorationSet.create(editor.state.doc, decorations)
       : DecorationSet.empty
-    editor.view.dispatch(editor.state.tr.setMeta(historyAuthorsPluginKey, set))
+    dispatchDecorationSet(editor, historyAuthorsPluginKey, set)
   }, [editor, ranges, markedIndices, focusedIndex])
 }

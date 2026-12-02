@@ -1,10 +1,11 @@
-import { clearHistoryHash } from '@components/pages/history/historyShareUrl'
 import ToolbarButton from '@components/TipTap/toolbar/ToolbarButton'
 import Button from '@components/ui/Button'
 import { ModalDrawerOpener } from '@components/ui/ModalDrawer'
 import { Icons } from '@icons'
 import { useSheetStore, useStore } from '@stores'
 
+import { exitHistoryView } from '../clearHistorySession'
+import { HistoryCompareStepper } from '../components/HistoryCompareStepper'
 import { formatCompareRange, formatVersionDate } from '../helpers'
 import { useCopyHistoryVersionLink } from '../hooks/useCopyHistoryVersionLink'
 import { useGetVersionInfo } from '../hooks/useGetVersionInfo'
@@ -18,13 +19,15 @@ const Toolbar = ({ onOpenCompareSheet }: { onOpenCompareSheet: () => void }) => 
   const loadingHistory = useStore((state) => state.loadingHistory)
   const versionInfo = useGetVersionInfo()
   const { requestRestore, restoring, canRestore, allowRestore } = useVersionRestore()
-  const { compareMode, compareBaseItem, canCompare, exitCompare } = useHistoryCompare()
+  const { compareMode, compareBaseItem, pendingCompareVersion, canCompare, exitCompare } =
+    useHistoryCompare()
   const close = useSheetStore((state) => state.closeSheet)
   const compareSheetOpen = useSheetStore((state) => state.activeSheet === 'historyCompare')
   const compareRange =
     compareMode && compareBaseItem && activeHistory
       ? formatCompareRange(compareBaseItem.createdAt, activeHistory.createdAt)
       : null
+  const showCompareBar = compareMode && (compareRange != null || pendingCompareVersion != null)
   const {
     copy: copyVersionLink,
     copied,
@@ -44,12 +47,12 @@ const Toolbar = ({ onOpenCompareSheet }: { onOpenCompareSheet: () => void }) => 
     <header className="bg-base-100 sticky top-0 left-0 z-30 w-full shrink-0">
       <div className="border-base-300 flex min-h-12 w-full items-center border-b px-2">
         <ToolbarButton
-          className="shrink-0 touch-manipulation"
-          onClick={() => clearHistoryHash()}
-          aria-label="Back to Editor"
-          tooltip="Back to the Editor"
+          className="min-h-11 min-w-11 shrink-0 touch-manipulation"
+          onClick={() => exitHistoryView()}
+          aria-label="Back to document"
+          tooltip="Back to document"
           tooltipPlacement="right">
-          <Icons.back size={ICON_SIZE} className="stroke-[1.75]" />
+          <Icons.back size={ICON_SIZE} className="stroke-[1.75]" aria-hidden />
         </ToolbarButton>
 
         <div className="flex min-w-0 flex-1 items-center justify-center">
@@ -69,7 +72,7 @@ const Toolbar = ({ onOpenCompareSheet }: { onOpenCompareSheet: () => void }) => 
 
         <div className="flex shrink-0 items-center">
           <ToolbarButton
-            className="shrink-0 touch-manipulation"
+            className="min-h-11 min-w-11 shrink-0 touch-manipulation"
             onClick={() => void copyVersionLink()}
             disabled={!versionInfo}
             tooltip={copyLinkLabel}
@@ -80,7 +83,7 @@ const Toolbar = ({ onOpenCompareSheet }: { onOpenCompareSheet: () => void }) => 
             </span>
           </ToolbarButton>
           <ToolbarButton
-            className="shrink-0 touch-manipulation"
+            className="min-h-11 min-w-11 shrink-0 touch-manipulation"
             onClick={() => {
               if (compareMode) {
                 hideChanges()
@@ -89,14 +92,15 @@ const Toolbar = ({ onOpenCompareSheet }: { onOpenCompareSheet: () => void }) => 
               onOpenCompareSheet()
             }}
             isActive={compareMode}
+            aria-pressed={compareMode}
             disabled={!canCompare && !compareMode}
             aria-label={compareMode ? 'Hide changes' : 'Show what changed'}
             tooltip={
               compareMode
                 ? 'Hide changes'
-                : 'Show what changed in this version. Edits that only changed formatting show nothing, and very large differences are shown as one block.'
+                : 'Show what changed between versions (additions, deletions, and formatting edits).'
             }>
-            <Icons.splitVertical size={ICON_SIZE} className="stroke-[1.75]" />
+            <Icons.splitVertical size={ICON_SIZE} className="stroke-[1.75]" aria-hidden />
           </ToolbarButton>
 
           {compareSheetOpen ? (
@@ -104,15 +108,23 @@ const Toolbar = ({ onOpenCompareSheet }: { onOpenCompareSheet: () => void }) => 
               type="button"
               disabled
               aria-label="Open version history"
-              className="btn btn-sm btn-ghost btn-square shrink-0 touch-manipulation">
-              <Icons.menu size={ICON_SIZE} className="text-base-content/70 stroke-[1.75]" />
+              className="btn btn-sm btn-ghost btn-square min-h-11 min-w-11 shrink-0 touch-manipulation">
+              <Icons.menu
+                size={ICON_SIZE}
+                className="text-base-content/70 stroke-[1.75]"
+                aria-hidden
+              />
             </button>
           ) : (
             <ModalDrawerOpener
               modalId="mobile_history_panel"
               ariaLabel="Open version history"
-              className="btn btn-sm btn-ghost btn-square drawer-button shrink-0 touch-manipulation">
-              <Icons.menu size={ICON_SIZE} className="text-base-content/70 stroke-[1.75]" />
+              className="btn btn-sm btn-ghost btn-square drawer-button min-h-11 min-w-11 shrink-0 touch-manipulation">
+              <Icons.menu
+                size={ICON_SIZE}
+                className="text-base-content/70 stroke-[1.75]"
+                aria-hidden
+              />
             </ModalDrawerOpener>
           )}
         </div>
@@ -123,6 +135,7 @@ const Toolbar = ({ onOpenCompareSheet }: { onOpenCompareSheet: () => void }) => 
           <Button
             variant="primary"
             size="sm"
+            className="min-h-11"
             loading={restoring}
             loadingText="Restoring…"
             disabled={!canRestore}
@@ -135,29 +148,36 @@ const Toolbar = ({ onOpenCompareSheet }: { onOpenCompareSheet: () => void }) => 
         </div>
       )}
 
-      {compareRange && (
-        <div className="border-base-300 flex min-w-0 items-center gap-2 border-b px-2 py-1.5">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="min-w-0 flex-1 justify-start truncate font-normal"
-            onClick={onOpenCompareSheet}
-            aria-label={compareRange.ariaLabel}>
-            <span className="text-base-content font-medium">{compareRange.fromLabel}</span>
-            <span aria-hidden className="text-base-content/50 mx-1.5">
-              →
-            </span>
-            <span className="text-base-content font-medium">{compareRange.toLabel}</span>
-          </Button>
-          <Button
-            variant="ghost"
-            size="xs"
-            className="shrink-0"
-            onClick={hideChanges}
-            aria-label="Hide changes">
-            Hide changes
-          </Button>
+      {showCompareBar && (
+        <div className="border-base-300 flex min-w-0 flex-wrap items-center justify-between gap-2 border-b px-2 py-1.5">
+          {compareRange ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="min-h-11 min-w-0 flex-1 justify-start truncate font-normal"
+              onClick={onOpenCompareSheet}
+              aria-label={compareRange.ariaLabel}>
+              <span className="text-base-content font-medium">{compareRange.fromLabel}</span>
+              <span aria-hidden className="text-base-content/50 mx-1.5">
+                →
+              </span>
+              <span className="text-base-content font-medium">{compareRange.toLabel}</span>
+            </Button>
+          ) : (
+            <div className="min-w-0 flex-1" />
+          )}
+          <div className="flex shrink-0 items-center gap-1.5">
+            <HistoryCompareStepper variant="mobile" />
+            <Button
+              variant="ghost"
+              size="sm"
+              className="min-h-11 shrink-0"
+              onClick={hideChanges}
+              aria-label="Hide changes">
+              Hide changes
+            </Button>
+          </div>
         </div>
       )}
     </header>

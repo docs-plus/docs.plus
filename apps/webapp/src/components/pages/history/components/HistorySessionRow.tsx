@@ -1,12 +1,13 @@
 import { Icons } from '@icons'
 import { useStore } from '@stores'
+import { formatRelativeTime } from '@utils/formatTime'
 import { twMerge } from '@utils/twMerge'
-import { useMemo } from 'react'
+import { memo, useMemo } from 'react'
 
-import { formatRelativeTime, formatTime, sessionContainsVersion } from '../helpers'
+import { formatTime, sessionContainsVersion } from '../helpers'
 import type { VersionSession } from '../types'
 import {
-  CompareBaseMarker,
+  CompareVersionMarker,
   CopyVersionLinkButton,
   HistoryLatestBadge,
   HistoryTimelineDot,
@@ -16,14 +17,15 @@ import {
   VersionTriggerBadge
 } from './HistorySidebarRowParts'
 
-export function HistorySessionRow({
+export const HistorySessionRow = memo(function HistorySessionRow({
   session,
   expanded,
   activeVersion,
   latestVersion,
   onToggleSession,
   onSelectVersion,
-  comparePick = false
+  comparePick = false,
+  disableActivePick = false
 }: {
   session: VersionSession
   expanded: boolean
@@ -32,6 +34,7 @@ export function HistorySessionRow({
   onToggleSession: (sessionId: string) => void
   onSelectVersion: (version: number) => void
   comparePick?: boolean
+  disableActivePick?: boolean
 }) {
   const isActive = sessionContainsVersion(session, activeVersion)
   const isLatestSession = session.isLatest
@@ -53,6 +56,7 @@ export function HistorySessionRow({
       {/* Plain buttons with inset rings: the card clips overflow, so a btn outline would not show. */}
       <button
         type="button"
+        aria-expanded={expanded}
         onClick={() => onToggleSession(session.id)}
         className={twMerge(
           'hover:bg-base-200 focus-visible:ring-primary flex min-h-11 w-full cursor-pointer items-center justify-start gap-2.5 px-3 py-2.5 text-left transition-colors duration-150 focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset',
@@ -85,9 +89,9 @@ export function HistorySessionRow({
         <PeopleAttribution people={people} inline showName={false} />
 
         {expanded ? (
-          <Icons.chevronUp className="text-base-content/50 shrink-0" size={16} />
+          <Icons.chevronUp className="text-base-content/50 shrink-0" size={16} aria-hidden />
         ) : (
-          <Icons.chevronDown className="text-base-content/50 shrink-0" size={16} />
+          <Icons.chevronDown className="text-base-content/50 shrink-0" size={16} aria-hidden />
         )}
       </button>
 
@@ -101,13 +105,13 @@ export function HistorySessionRow({
             {session.versions.map((version) => {
               const isCurrentActive = version.version === activeVersion
               const isLatest = version.version === latestVersion
-              const pickBlocked = comparePick && isCurrentActive
+              const pickBlocked = (comparePick || disableActivePick) && isCurrentActive
 
               return (
                 <li
                   key={version.version}
                   className={twMerge(
-                    'group rounded-field flex min-h-10 items-stretch overflow-hidden transition-colors duration-150',
+                    'group rounded-field flex min-h-11 items-stretch overflow-hidden transition-colors duration-150 md:min-h-10',
                     isCurrentActive ? 'bg-primary/10' : 'hover:bg-base-200'
                   )}
                   data-testid={`history-version-row-${version.version}`}>
@@ -115,8 +119,12 @@ export function HistorySessionRow({
                     type="button"
                     onClick={() => onSelectVersion(version.version)}
                     disabled={pickBlocked}
+                    aria-current={isCurrentActive ? 'true' : undefined}
                     aria-label={pickBlocked ? 'This is the version you are viewing' : undefined}
-                    className="rounded-field focus-visible:ring-primary flex min-h-10 min-w-0 flex-1 cursor-pointer items-center justify-start gap-2 px-2.5 py-2 text-left focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset disabled:cursor-not-allowed disabled:opacity-40">
+                    className={twMerge(
+                      'rounded-field focus-visible:ring-primary flex min-h-11 min-w-0 flex-1 cursor-pointer items-center justify-start gap-2 px-2.5 py-2 text-left focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset disabled:cursor-not-allowed md:min-h-10',
+                      comparePick && 'disabled:opacity-40'
+                    )}>
                     <HistoryTimelineDot active={isCurrentActive} className="size-1.5 shrink-0" />
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-2">
@@ -131,7 +139,10 @@ export function HistorySessionRow({
                         {/* Trailing group: one line, so the badge and faces share an
                             anchor instead of doubling the height of the majority row. */}
                         <span className="ml-auto flex min-w-0 shrink items-center gap-1.5">
-                          <CompareBaseMarker version={version.version} />
+                          <CompareVersionMarker
+                            version={version.version}
+                            isActive={isCurrentActive}
+                          />
                           <VersionTriggerBadge trigger={version.trigger} />
                           <VersionAttribution item={version} inline />
                         </span>
@@ -162,4 +173,4 @@ export function HistorySessionRow({
       )}
     </div>
   )
-}
+})

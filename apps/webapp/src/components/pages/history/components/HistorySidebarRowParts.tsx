@@ -5,10 +5,11 @@ import { Icons } from '@icons'
 import { useStore } from '@stores'
 import type { HistoryItem, HistoryProfile, HistoryProfileMap, VersionTrigger } from '@types'
 import { resolveDisplayName } from '@utils/avatarFace'
+import { formatRelativeTime } from '@utils/formatTime'
 import { twMerge } from '@utils/twMerge'
 import { useMemo } from 'react'
 
-import { formatRelativeTime, formatTime } from '../helpers'
+import { formatTime } from '../helpers'
 import { useCopyHistoryVersionLink } from '../hooks/useCopyHistoryVersionLink'
 
 export function CopyVersionLinkButton({
@@ -32,7 +33,7 @@ export function CopyVersionLinkButton({
       iconSize={16}
       className={twMerge(
         'shrink-0 border-0 bg-transparent shadow-none active:bg-transparent',
-        'min-h-10 min-w-10 hover:bg-transparent md:min-h-9 md:min-w-9',
+        'min-h-11 min-w-11 hover:bg-transparent md:min-h-9 md:min-w-9',
         'focus-visible:ring-primary focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset',
         isActiveRow ? 'text-primary' : 'text-base-content/70 hover:text-base-content',
         'transition-opacity duration-150',
@@ -60,6 +61,7 @@ export function CopyVersionLinkButton({
 export function HistoryTimelineDot({ active, className }: { active: boolean; className?: string }) {
   return (
     <div
+      aria-hidden
       className={twMerge(
         'rounded-full transition-colors',
         active ? 'bg-primary' : 'bg-base-300',
@@ -92,11 +94,38 @@ const VERSION_TRIGGER_LABELS: Partial<Record<VersionTrigger, string>> = {
   'schema-migration': 'Migration'
 }
 
-/** Marks which row is compare's A side; without it the reassign click is illegible. */
-export function CompareBaseMarker({ version }: { version: number }) {
+/** Marks which row is Compare's A (`Base`) or B (`Viewing`) side; without it reassigning A is illegible. */
+export function CompareVersionMarker({
+  version,
+  isActive
+}: {
+  version: number
+  isActive?: boolean
+}) {
+  const compareMode = useStore((state) => state.compareMode)
   const isBase = useStore((state) => state.compareBaseItem?.version === version)
-  if (!isBase) return null
-  return <span className="badge badge-ghost badge-xs shrink-0">A</span>
+  if (!compareMode) return null
+  if (isBase) {
+    return (
+      <span
+        className="badge badge-neutral badge-xs shrink-0 font-semibold whitespace-nowrap"
+        title="Base version (A)"
+        aria-label="Base version A">
+        A · Base
+      </span>
+    )
+  }
+  if (isActive) {
+    return (
+      <span
+        className="badge badge-primary badge-xs shrink-0 font-semibold whitespace-nowrap"
+        title="Viewing version (B)"
+        aria-label="Viewing version B">
+        B · Viewing
+      </span>
+    )
+  }
+  return null
 }
 
 export function VersionTriggerBadge({ trigger }: { trigger?: VersionTrigger | null }) {
@@ -207,7 +236,7 @@ export function VersionSummary({
         </span>
         {showLatest && <HistoryLatestBadge />}
         <VersionTriggerBadge trigger={version.trigger} />
-        <CompareBaseMarker version={version.version} />
+        <CompareVersionMarker version={version.version} isActive={active} />
       </div>
       <p className="text-base-content/60 mt-0.5 text-xs">{formatRelativeTime(version.createdAt)}</p>
       <VersionAttribution item={version} />

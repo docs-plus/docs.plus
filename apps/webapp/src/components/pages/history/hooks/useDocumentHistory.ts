@@ -1,23 +1,31 @@
+import { parseHistoryHash } from '@components/pages/history/historyShareUrl'
 import { sendHistoryListRequest } from '@components/pages/history/historyStatelessWire'
 import { useStore } from '@stores'
 import { useCallback } from 'react'
 
 export const useDocumentHistory = () => {
   const documentId = useStore((state) => state.settings.metadata?.documentId)
-  const setLoadingHistory = useStore((state) => state.setLoadingHistory)
-  const setSilentListRefresh = useStore((state) => state.setSilentListRefresh)
 
   const fetchHistory = useCallback(() => {
-    const hocuspocusProvider = useStore.getState().settings.hocuspocusProvider
+    const state = useStore.getState()
+    const hocuspocusProvider = state.settings.hocuspocusProvider
     if (!hocuspocusProvider) return
     // A silent reply that never landed would latch the flag and make this foreground
     // list return early without hydrating — spinner up, nothing behind it.
-    setSilentListRefresh(false)
-    setLoadingHistory(true)
+    state.setSilentListRefresh(false)
+    state.setLoadingHistory(true)
+
+    const pendingSince =
+      state.pendingCompare?.documentId === documentId
+        ? state.pendingCompare.since
+        : typeof window !== 'undefined'
+          ? parseHistoryHash(window.location.hash).since
+          : null
+
     sendHistoryListRequest(hocuspocusProvider, documentId, {
-      since: useStore.getState().pendingCompareSince
+      since: pendingSince
     })
-  }, [documentId, setLoadingHistory, setSilentListRefresh])
+  }, [documentId])
 
   return { fetchHistory }
 }
