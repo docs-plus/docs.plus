@@ -9,7 +9,7 @@ Production ops paging stays on Telegram. This service sends only repository acti
 - **Ingress:** `POST /webhook/github` verifies `X-Hub-Signature-256` and returns `202` in milliseconds.
 - **State:** SQLite WAL stores webhook delivery IDs, per-channel FIFO queues, batch windows, star cooldowns, and `entity -> message_id` anchors. Dropping a failed job releases its stored delivery ID so manual GitHub redelivery works after a fix.
 - **Delivery:** One REST-only Discord Bot Token posts new cards, updates anchors with `PATCH`, and threads human updates via `message_reference`.
-- **Health and alerts:** Startup and 10-minute checks verify Discord channel permissions and expose `channels` on internal `GET /health`. The `incident-github-relay-delivery` Loki rule (`scripts/observability/grafana/provisioning/alerting/rules-app-logs.yml`) alerts Telegram on dropped jobs, denied permissions, or failed digests.
+- **Health and alerts:** Startup and periodic checks verify Discord channel permissions and expose `channels` on internal `GET /health`. Checks run every 10 minutes while healthy and every 4 minutes while unhealthy, then log recovery when checks pass again. The `incident-github-relay-delivery` Loki rule (`scripts/observability/grafana/provisioning/alerting/rules-app-logs.yml`) alerts Telegram on dropped jobs, permission failures, or failed digests.
 - **Digests:** An internal scheduler posts a weekday morning triage digest to `#triage`. It also posts 2-week (alternate Fridays) and monthly (1st of month) shipped reports to `#github`.
 
 ## Discord Bot Setup
@@ -23,7 +23,7 @@ Invite the bot to the docs.plus server with these four channel permissions in `#
 3. `Read Message History`
 4. `Embed Links`
 
-For read-only channels such as `#releases`, add a channel-level allow overwrite for the bot role. In Discord, a channel-level `@everyone` deny overrides server-level role grants.
+For read-only channels such as `#releases`, add a channel-level allow overwrite for the bot user or role, then click **Save Changes**. In Discord, a channel-level `@everyone` deny overrides server-level role grants, and unsaved overwrites stay at `allow: 0`.
 
 ## Production Setup
 

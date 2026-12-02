@@ -148,5 +148,5 @@ A new push cancels the older run in its group, and a push run diffs only its own
 - Trigger tokenizer: `.github/scripts/parse-build-trigger.sh`
 - Change-scope classifier: `.github/scripts/detect-change-scopes.sh` (test: `detect-change-scopes.test.sh`)
 - Cancelled-push check: `.github/scripts/detect-cancel-gap.sh` (test: `detect-cancel-gap.test.sh`)
-- Telegram notifier: `scripts/ci/notify-telegram.sh` (shared by prod deploy, observability, runner-watchdog, chatroom-e2e, and editor-e2e failure steps; never fails the caller)
+- Telegram notifier: `scripts/ci/notify-telegram.sh` (shared by prod deploy, observability, github-relay, runner-watchdog, chatroom-e2e, and editor-e2e failure steps; never fails the caller)
 - Run report: `.github/scripts/write-run-report.sh` (reads `gh run view --json jobs` output; prints Markdown)

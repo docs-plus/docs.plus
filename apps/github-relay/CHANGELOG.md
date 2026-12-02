@@ -12,7 +12,7 @@ This app is private and ships inside docs.plus, so each heading names the docs.p
 
 ### Added
 
-- Add Discord channel permission verification (`src/discord/permissions.ts`) at startup and every 10 minutes. Expose channel status on internal `GET /health` and gate `CI/CD GitHub Relay` deploys on definitive permission denials.
+- Add Discord channel permission verification (`src/discord/permissions.ts`) at startup and on a timer. Expose channel status on internal `GET /health` and gate `CI/CD GitHub Relay` deploys on definitive permission denials.
 - Add Grafana Loki alert rule (`incident-github-relay-delivery`) for dropped Discord jobs, failed channel permission checks, and scheduled digest failures.
 - Initial standalone `@docs.plus/github-relay` Bun and SQLite webhook relay service (`apps/github-relay/`).
   - Verifies GitHub webhook signatures (`X-Hub-Signature-256`) on `POST /webhook/github` and returns `202` in milliseconds into per-channel SQLite WAL FIFO queues with delivery-ID deduplication, batch windows, star cooldowns, and `entity -> message_id` anchors.
@@ -21,7 +21,7 @@ This app is private and ships inside docs.plus, so each heading names the docs.p
 
 ### Fixed
 
-- Recheck denied Discord channels every 4 minutes and stamp the timer before the request. Staying inside Loki's 10-minute window stops `incident-github-relay-delivery` from flapping every 11 minutes.
+- Recheck unhealthy Discord channels every 4 minutes, stamp the timer before the request, and log recovery when checks pass again. Staying inside Loki's 10-minute window stops `incident-github-relay-delivery` from flapping every 11 minutes.
 - Convert GitHub Markdown pipe tables in release notes into Discord bullet lists instead of raw `|` lines. Preserve `<br>` inside table cells and inline code tags during HTML stripping.
 - Link product release cards to `CHANGELOG.md` and resolve real `Compare Diff` URLs from the release body or previous matching tag. Omit the button when no previous tag exists instead of duplicating the release tag URL.
 - Release stored `X-GitHub-Delivery` IDs when a queued job drops, so manual GitHub redelivery succeeds after fixing the cause.
