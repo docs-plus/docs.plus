@@ -15,9 +15,9 @@ Nothing on this page exists in docs.plus today. Do not describe a feature here a
 
 ## Features
 
-| Feature                         | Status                          | Area                  | Documents                                                                                               | Discussion                                                     |
-| ------------------------------- | ------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| Section changes in heading chat | Proposed. Seven decisions open. | Heading chat, History | [RFC](section-changes-in-heading-chat/rfc.md) · [Research](section-changes-in-heading-chat/research.md) | [#101](https://github.com/docs-plus/docs.plus/discussions/101) |
+| Feature                         | Status                                                                                                                  | Area                       | Documents                                                                                               | Discussion                                                     |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| Section changes in heading chat | Accepted (2026-12-02, [#865](https://github.com/docs-plus/docs.plus/issues/865), implemented on main, awaiting release) | Heading chat, TOC, History | [RFC](section-changes-in-heading-chat/rfc.md) · [Research](section-changes-in-heading-chat/research.md) | [#101](https://github.com/docs-plus/docs.plus/discussions/101) |
 
 ## Add a feature
 
