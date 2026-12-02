@@ -11,9 +11,10 @@ import { createPortal } from 'react-dom'
 
 import { DropIndicatorPortal } from './dnd/DropIndicatorPortal'
 import { noCollisions, restrictToVerticalAxis } from './dnd/utils'
-import { useToc, useTocAutoScroll, useTocDrag } from './hooks'
+import { useSectionChangesSync, useToc, useTocAutoScroll, useTocDrag } from './hooks'
 import { TOC_CLASSES } from './tocClasses'
 import { TocContextMenu } from './TocContextMenu'
+import { TocDelegatedTooltip } from './TocDelegatedTooltip'
 import { TocEmptyState } from './TocEmptyState'
 import { TocHeader } from './TocHeader'
 import { TocItemDesktop } from './TocItemDesktop'
@@ -34,6 +35,7 @@ function TocDesktopComponent({ className = '' }: TocDesktopProps) {
   const listRef = useRef<HTMLUListElement>(null)
 
   useTocAutoScroll()
+  useSectionChangesSync()
 
   const profileId = useAuthStore((s) => s.profile?.id)
   const locked = useStore((s) => selectDocumentEditingLocked(s.settings, profileId))
@@ -44,10 +46,7 @@ function TocDesktopComponent({ className = '' }: TocDesktopProps) {
   const [contextMenuState, setContextMenuState] = useState<{
     headingId: string | null
     isOpen: boolean
-  }>({
-    headingId: null,
-    isOpen: false
-  })
+  }>({ headingId: null, isOpen: false })
 
   const handleBeforeShow = useCallback((target: Element) => {
     const tocItem = target.closest(`.${TOC_CLASSES.item}`)
@@ -72,6 +71,7 @@ function TocDesktopComponent({ className = '' }: TocDesktopProps) {
   }, [])
 
   const hasItems = items.length > 0
+  const tooltipDisabled = Boolean(activeId) || contextMenuState.isOpen
 
   const headerItem = (
     <li className={TOC_CLASSES.header}>
@@ -81,9 +81,10 @@ function TocDesktopComponent({ className = '' }: TocDesktopProps) {
 
   if (!hasItems) {
     return (
-      <div className={className}>
-        <ul className={TOC_CLASSES.listMenu}>{headerItem}</ul>
+      <div className={className} ref={contextMenuRef}>
+        <ul className={`${TOC_CLASSES.list} menu w-full p-0`}>{headerItem}</ul>
         <TocEmptyState />
+        <TocDelegatedTooltip containerRef={contextMenuRef} disabled={tooltipDisabled} />
       </div>
     )
   }
@@ -95,7 +96,9 @@ function TocDesktopComponent({ className = '' }: TocDesktopProps) {
         collisionDetection={noCollisions}
         modifiers={[restrictToVerticalAxis]}
         {...handlers}>
-        <ul ref={listRef} className={`${TOC_CLASSES.listMenu} ${activeId ? 'is-dragging' : ''}`}>
+        <ul
+          ref={listRef}
+          className={twMerge(TOC_CLASSES.list, 'menu w-full p-0', activeId && 'is-dragging')}>
           {headerItem}
           <ContextMenu
             aria-label="Section options"
@@ -183,6 +186,7 @@ function TocDesktopComponent({ className = '' }: TocDesktopProps) {
         )}
       </DndContext>
       {!locked && <AppendHeadingButton className="mt-4" />}
+      <TocDelegatedTooltip containerRef={contextMenuRef} disabled={tooltipDisabled} />
     </div>
   )
 }

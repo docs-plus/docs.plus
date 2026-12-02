@@ -29,6 +29,29 @@ const consumePaneStack = (): void => {
   popNext()
 }
 
+/** Resolves once any pending `{ chatPane | composer* | historyDismiss }` markers finish popping. */
+export async function whenPaneStackSettles(): Promise<void> {
+  if (typeof window === 'undefined' || !isPaneStackMarker(window.history.state)) return
+  await new Promise<void>((resolve) => {
+    let settled = false
+    const finish = () => {
+      if (settled) return
+      settled = true
+      window.removeEventListener('popstate', onPop)
+      window.clearTimeout(timer)
+      resolve()
+    }
+    const onPop = () => {
+      if (!isPaneStackMarker(window.history.state)) queueMicrotask(finish)
+    }
+    window.addEventListener('popstate', onPop)
+    const timer = window.setTimeout(finish, 500)
+    queueMicrotask(() => {
+      if (!isPaneStackMarker(window.history.state)) finish()
+    })
+  })
+}
+
 /**
  * Own `{ chatPane: true }` entry, not `useHistoryDismiss`. A pop that lands on a
  * stacked overlay marker is not a close; Close consumes those markers first.

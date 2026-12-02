@@ -38,10 +38,11 @@ export function TocHeader({ variant }: TocHeaderProps) {
   const trail = workspaceId ? (
     <TocRowTrail
       headingId={workspaceId}
+      headingTitle={docMetadata?.title || 'Document'}
       isActive={isActive}
       showPresence={variant === 'desktop'}
       maxAvatars={3}
-      triggerClassName={variant === 'mobile' ? 'size-8 rounded-full' : undefined}
+      triggerClassName={variant === 'mobile' ? 'min-h-11 min-w-11 rounded-full' : undefined}
       onChatClick={handleChatClick}
     />
   ) : null

@@ -16,7 +16,7 @@ import {
   useState
 } from 'react'
 
-import { tocActions, useToc } from './hooks'
+import { tocActions, useActiveChangedTocIds, useSectionChangesSync, useToc } from './hooks'
 import {
   planRail,
   railLayout,
@@ -86,21 +86,21 @@ function readRailGeometry(nav: HTMLElement): RailGeometry {
   }
 }
 
-function tickDashClass(kind: TickKind): string {
+function tickDashClass(kind: TickKind, isChanged: boolean): string {
   switch (kind) {
     case 'chat':
     case 'focused':
       return 'bg-primary h-0.5'
     case 'hover':
-      return 'bg-base-content h-0.5'
+      return isChanged ? 'bg-success h-0.5' : 'bg-base-content h-0.5'
     case 'near':
-      return 'bg-base-content/75 h-0.5'
+      return isChanged ? 'bg-success h-0.5' : 'bg-base-content/75 h-0.5'
     case 'mid':
-      return 'bg-base-content/60 h-0.5'
+      return isChanged ? 'bg-success h-0.5' : 'bg-base-content/60 h-0.5'
     case 'far':
-      return 'bg-base-content/50 h-0.5'
+      return isChanged ? 'bg-success h-0.5' : 'bg-base-content/50 h-0.5'
     case 'idle':
-      return 'bg-base-content/40 h-0.5'
+      return isChanged ? 'bg-success h-0.5' : 'bg-base-content/40 h-0.5'
     default: {
       const _exhaustive: never = kind
       return _exhaustive
@@ -352,6 +352,7 @@ const TocTick = memo(function TocTick({
   id,
   label,
   kind,
+  isChanged,
   grow,
   durationMs,
   preview
@@ -359,6 +360,7 @@ const TocTick = memo(function TocTick({
   id: string
   label: string
   kind: TickKind
+  isChanged: boolean
   grow: number
   durationMs: number
   preview: RailPreviewApi
@@ -367,11 +369,21 @@ const TocTick = memo(function TocTick({
     tocActions.navigateToHeading(id, { openChat: false })
   }, [id])
 
+  const ariaLabel =
+    kind === 'chat'
+      ? isChanged
+        ? `${label}, chat open, changed since you left`
+        : `${label}, chat open`
+      : isChanged
+        ? `${label}, changed since you left`
+        : label
+
   return (
     <button
       type="button"
       data-toc-id={id}
-      aria-label={kind === 'chat' ? `${label}, chat open` : label}
+      data-section-changed={isChanged ? 'true' : undefined}
+      aria-label={ariaLabel}
       aria-current={kind === 'focused' ? 'true' : undefined}
       className="focus-visible:ring-primary flex h-2 w-full shrink-0 items-center justify-start px-0.5 focus-visible:ring-1 focus-visible:outline-none"
       onFocus={(event) => preview.tickFocus(event, id)}
@@ -382,7 +394,7 @@ const TocTick = memo(function TocTick({
         data-toc-tick=""
         className={twMerge(
           'inline-block origin-left rounded-full motion-safe:transition-[width,background-color] motion-safe:ease-out',
-          tickDashClass(kind)
+          tickDashClass(kind, isChanged)
         )}
         style={{
           width: TICK_WIDTH.idle + (TICK_WIDTH[kind] - TICK_WIDTH.idle) * grow,
@@ -415,6 +427,8 @@ function tickKind(args: {
 
 export function TocTickRail({ onOpenWide }: { onOpenWide: () => void }) {
   const { items } = useToc()
+  useSectionChangesSync()
+  const changedTocIds = useActiveChangedTocIds()
   const navRef = useRef<HTMLElement>(null)
   const chatReserve = useChatRailReserve()
   const viewport = useRailViewport(navRef, items.length)
@@ -426,6 +440,10 @@ export function TocTickRail({ onOpenWide }: { onOpenWide: () => void }) {
   const visible = useMemo(() => plan.fit(maxTicks, spyForFit), [plan, maxTicks, spyForFit])
   const spyTickId = plan.tickFor(visible, focusedHeadingId ?? null)
   const chatTickId = plan.tickFor(visible, chatHeadingId ?? null)
+  const changedTickIds = useMemo(
+    () => plan.changedTicksFor(visible, changedTocIds),
+    [plan, visible, changedTocIds]
+  )
   const [hover, setHover] = useState<TickHoverState>(HOVER_IDLE)
   const { start, end, stackH, stackOffset } = railLayout({
     count: visible.length,
@@ -531,6 +549,7 @@ export function TocTickRail({ onOpenWide }: { onOpenWide: () => void }) {
                     id={item.id}
                     label={tickLabel(item)}
                     kind={kind}
+                    isChanged={changedTickIds.has(item.id)}
                     grow={grow}
                     durationMs={isProximity ? proximityDurationMs : 0}
                     preview={preview}
@@ -544,6 +563,7 @@ export function TocTickRail({ onOpenWide }: { onOpenWide: () => void }) {
       <TocSectionPreview
         headingId={previewId}
         label={previewLabel}
+        sectionEdited={previewId != null && changedTickIds.has(previewId)}
         referenceEl={previewAnchor}
         api={preview}
         cardRef={cardRef}

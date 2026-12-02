@@ -92,6 +92,24 @@
     &.context-menu-active {
       background-color: color-mix(in oklch, var(--color-primary) 15%, transparent) !important;
     }
+
+    // Passive 3 px left `success` bar for headings changed since Last left.
+    // Micro prose radius (2px) sits cleanly inside the 12px row padding without
+    // obstructing `.toc__fold-btn` or `.toc-drag-handle` (z-index: 2 on hover).
+    &.toc__row--changed::before {
+      content: '';
+      position: absolute;
+      inset-inline-start: 2px;
+      inset-block: 5px;
+      width: 3px;
+      border-radius: 2px;
+      background-color: var(--color-success);
+      pointer-events: none;
+
+      @media (forced-colors: active) {
+        background-color: Highlight;
+      }
+    }
   }
 
   &.closed > .toc__children {

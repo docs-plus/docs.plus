@@ -8,7 +8,7 @@ import { selectDocumentEditingLocked } from '@hooks/isDocumentEditingLocked'
 import { Icons } from '@icons'
 import { useAuthStore, useStore } from '@stores'
 
-import { canDeleteSection, tocActions } from './hooks'
+import { canDeleteSection, openSectionHistoryFromToc, tocActions } from './hooks'
 
 interface TocContextMenuProps {
   headingId: string | null
@@ -48,7 +48,16 @@ export function TocContextMenu({ headingId, isOpen, onToggle }: TocContextMenuPr
       title: 'Copy link',
       icon: <Icons.link size={16} />,
       onClick: () => void tocActions.copyLink(headingId)
-    }
+    },
+    ...(profileId
+      ? [
+          {
+            title: 'Show changes',
+            icon: <Icons.history size={16} />,
+            onClick: () => openSectionHistoryFromToc(headingId)
+          }
+        ]
+      : [])
   ]
 
   return (

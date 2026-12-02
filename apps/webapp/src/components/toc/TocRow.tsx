@@ -3,6 +3,8 @@ import type { MouseEvent, ReactNode } from 'react'
 
 import { TOC_CLASSES } from './tocClasses'
 
+const SECTION_CHANGED_TOOLTIP = 'Changed since you left · Right-click for changes'
+
 type TocRowProps = {
   headingId: string
   className?: string
@@ -11,6 +13,8 @@ type TocRowProps = {
   isActive?: boolean
   /** Scroll-spy — daisyUI `menu-focus` when not also chat-open */
   isFocused?: boolean
+  /** Section edited since frozen visit Last left — passive 3 px left `success` bar */
+  hasSectionChange?: boolean
   title: string
   /** `title` is the `Heading N` fallback of an empty heading: paint it in placeholder ink. */
   titleIsPlaceholder?: boolean
@@ -31,6 +35,7 @@ export function TocRow({
   titleClassName,
   isActive,
   isFocused,
+  hasSectionChange = false,
   title,
   titleIsPlaceholder = false,
   density = 'desktop',
@@ -47,9 +52,13 @@ export function TocRow({
         density === 'mobile' ? 'min-h-11' : 'min-h-8',
         isActive && 'menu-active',
         !isActive && isFocused && 'menu-focus',
+        hasSectionChange && TOC_CLASSES.rowChanged,
         className
       )}
-      data-id={headingId}>
+      data-id={headingId}
+      data-section-changed={hasSectionChange ? 'true' : undefined}
+      data-toc-tip={hasSectionChange && density === 'desktop' ? SECTION_CHANGED_TOOLTIP : undefined}
+      data-toc-tip-placement={hasSectionChange && density === 'desktop' ? 'right' : undefined}>
       {/* Always three grid children so menu’s auto column lands on the title. */}
       <span className="flex min-h-5 shrink-0 items-center">{leading}</span>
       <a
@@ -64,7 +73,7 @@ export function TocRow({
           className={twMerge(
             TOC_CLASSES.link,
             titleClassName,
-            titleIsPlaceholder && TOC_CLASSES.placeholderTitle
+            titleIsPlaceholder && 'text-[var(--pad-placeholder-ink)]'
           )}>
           {title}
         </span>

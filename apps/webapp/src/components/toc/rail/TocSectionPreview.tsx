@@ -27,12 +27,6 @@ import {
 } from '../utils/sectionPreviewClone'
 import type { RailPreviewApi } from './useRailPreview'
 
-const TITLE_CLASS =
-  'tiptap ProseMirror text-base-content min-w-0 flex-1 text-sm leading-snug font-semibold [overflow-wrap:anywhere] line-clamp-2 [&_a]:text-primary [&_:is(h1,h2,h3,h4,h5,h6)]:!m-0 [&_:is(h1,h2,h3,h4,h5,h6)]:!pr-0 [&_:is(h1,h2,h3,h4,h5,h6)]:!text-sm [&_:is(h1,h2,h3,h4,h5,h6)]:!font-semibold [&_:is(h1,h2,h3,h4,h5,h6)]:!leading-snug [&_:is(h1,h2,h3,h4,h5,h6)]:!text-base-content'
-
-const BODY_CLASS =
-  'tiptap ProseMirror text-base-content/70 min-h-0 text-xs leading-relaxed [overflow-wrap:anywhere] line-clamp-3 [&_a]:text-primary [&_hr]:hidden [&_ol]:my-0.5 [&_p]:!my-0 [&_pre]:p-1.5 [&_pre]:text-[10px] [&_ul]:my-0.5 [&_:is(h1,h2,h3,h4,h5,h6)]:!m-0 [&_:is(h1,h2,h3,h4,h5,h6)]:!pr-0 [&_:is(h1,h2,h3,h4,h5,h6)]:!text-sm [&_:is(h1,h2,h3,h4,h5,h6)]:!font-semibold [&_:is(h1,h2,h3,h4,h5,h6)]:!leading-snug'
-
 /** Shows cloned DOM. `inert` keeps cloned links and controls out of reach; the card names the heading. */
 function CloneHost({
   node,
@@ -117,6 +111,7 @@ function PreviewChatAction({
 export function TocSectionPreview({
   headingId,
   label,
+  sectionEdited = false,
   referenceEl,
   api,
   cardRef,
@@ -124,6 +119,7 @@ export function TocSectionPreview({
 }: {
   headingId: string | null
   label: string
+  sectionEdited?: boolean
   referenceEl: HTMLElement | null
   api: RailPreviewApi
   cardRef: RefObject<HTMLElement | null>
@@ -145,17 +141,27 @@ export function TocSectionPreview({
   // closeMs 0: a scrub closes the old card at once, so it never lingers beside the next one.
   const { isMounted, styles: transitionStyles } = useOverlayTransition(context, { closeMs: 0 })
   const floatingRef = useMergeRefs([refs.setFloating, cardRef])
-  const [preview, setPreview] = useState<SectionPreview | null>(null)
+  const [previewState, setPreviewState] = useState<{
+    headingId: string
+    data: SectionPreview
+  } | null>(null)
 
   useLayoutEffect(() => {
     refs.setReference(referenceEl)
   }, [referenceEl, refs])
 
   useLayoutEffect(() => {
-    setPreview(isMounted && headingId ? buildSectionPreview(headingId) : null)
+    if (!isMounted || !headingId) {
+      setPreviewState(null)
+      return
+    }
+    const built = buildSectionPreview(headingId)
+    setPreviewState(built ? { headingId, data: built } : null)
   }, [headingId, isMounted, label])
 
   if (!isMounted || !headingId) return null
+
+  const preview = previewState?.headingId === headingId ? previewState.data : null
 
   return (
     <FloatingPortal>
@@ -174,7 +180,11 @@ export function TocSectionPreview({
         onKeyDown={api.cardKeyDown}>
         <div className="flex flex-col gap-1 p-3">
           <div className="flex items-start gap-2">
-            <CloneHost node={preview?.heading ?? null} fallback={label} className={TITLE_CLASS} />
+            <CloneHost
+              node={preview?.heading ?? null}
+              fallback={label}
+              className="tiptap ProseMirror text-base-content [&_a]:text-primary [&_:is(h1,h2,h3,h4,h5,h6)]:text-base-content! line-clamp-2 min-w-0 flex-1 text-sm leading-snug font-semibold [overflow-wrap:anywhere] [&_:is(h1,h2,h3,h4,h5,h6)]:m-0! [&_:is(h1,h2,h3,h4,h5,h6)]:pr-0! [&_:is(h1,h2,h3,h4,h5,h6)]:text-sm! [&_:is(h1,h2,h3,h4,h5,h6)]:leading-snug! [&_:is(h1,h2,h3,h4,h5,h6)]:font-semibold!"
+            />
             <PreviewChatAction
               headingId={headingId}
               label={label}
@@ -182,7 +192,20 @@ export function TocSectionPreview({
               onClick={api.openChat}
             />
           </div>
-          {preview?.body && <CloneHost node={preview.body} className={BODY_CLASS} />}
+          {sectionEdited && (
+            <div
+              data-toc-preview-edited=""
+              className="flex items-center gap-1.5 text-xs font-medium text-[var(--success-ink)]">
+              <span className="bg-success size-1.5 shrink-0 rounded-full" aria-hidden="true" />
+              <span>Section edited</span>
+            </div>
+          )}
+          {preview?.body && (
+            <CloneHost
+              node={preview.body}
+              className="tiptap ProseMirror text-base-content/70 [&_a]:text-primary line-clamp-3 min-h-0 text-xs leading-relaxed [overflow-wrap:anywhere] [&_:is(h1,h2,h3,h4,h5,h6)]:m-0! [&_:is(h1,h2,h3,h4,h5,h6)]:pr-0! [&_:is(h1,h2,h3,h4,h5,h6)]:text-sm! [&_:is(h1,h2,h3,h4,h5,h6)]:leading-snug! [&_:is(h1,h2,h3,h4,h5,h6)]:font-semibold! [&_hr]:hidden [&_ol]:my-0.5 [&_p]:my-0! [&_pre]:p-1.5 [&_pre]:text-[10px] [&_ul]:my-0.5"
+            />
+          )}
         </div>
         {preview?.media && <MediaWell media={preview.media} />}
       </div>

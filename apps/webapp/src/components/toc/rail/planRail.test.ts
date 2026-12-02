@@ -64,6 +64,22 @@ describe('planRail tickFor', () => {
   })
 })
 
+describe('planRail changedTicksFor', () => {
+  const items = outline('t:1', 'a:2-', 'a1:3', 'a2:4', 'b:2', 'b1:3')
+  const plan = planRail(items)
+  const visible = plan.fit(Infinity, null)
+
+  it('maps visible headings directly and folded descendants to their visible ancestor', () => {
+    const ticks = plan.changedTicksFor(visible, new Set(['a2', 'b1', 'unknown']))
+    expect([...ticks].sort()).toEqual(['a', 'b1'])
+  })
+
+  it('returns an empty set when no changed ids match', () => {
+    expect(plan.changedTicksFor(visible, new Set()).size).toBe(0)
+    expect(plan.changedTicksFor(visible, new Set(['zz'])).size).toBe(0)
+  })
+})
+
 describe('railLayout', () => {
   it('centers a short stack in the live rail', () => {
     expect(railLayout({ count: 5, scrollTop: 0, height: 100 }).stackOffset).toBe(30)

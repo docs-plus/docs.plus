@@ -1,5 +1,4 @@
 import { AvatarStack } from '@components/ui/AvatarStack'
-import { Tooltip } from '@components/ui/Tooltip'
 import UnreadBadge from '@components/ui/UnreadBadge'
 import { usePresentUsers } from '@hooks/usePresentUsers'
 import { useHeadingUnreadCount } from '@hooks/useUnreadCount'
@@ -11,8 +10,10 @@ import { TOC_CLASSES } from './tocClasses'
 
 type TocRowTrailProps = {
   headingId: string
+  /** Section heading or document title so each chat trigger has a distinct accessible name. */
+  headingTitle?: string
   isActive: boolean
-  /** Desktop rows: presence stack and pointer cursor. Phone rows omit both. */
+  /** Desktop rows: presence stack, pointer cursor, and delegated TOC tooltip. Phone rows omit all three. */
   showPresence?: boolean
   triggerClassName?: string
   onChatClick: (e: MouseEvent) => void
@@ -22,6 +23,7 @@ type TocRowTrailProps = {
 
 export function TocRowTrail({
   headingId,
+  headingTitle,
   isActive,
   showPresence = false,
   triggerClassName,
@@ -31,35 +33,44 @@ export function TocRowTrail({
 }: TocRowTrailProps) {
   const unreadCount = useHeadingUnreadCount(headingId)
   const presentUsers = usePresentUsers(showPresence ? headingId : '')
+  const trimmedTitle = headingTitle?.trim()
+  const chatAriaLabel = trimmedTitle
+    ? unreadCount > 0
+      ? `Open chat for ${trimmedTitle}, ${unreadCount} unread`
+      : `Open chat for ${trimmedTitle}`
+    : unreadCount > 0
+      ? `${unreadCount} unread — open chat`
+      : 'Open chat'
 
   return (
     <span className="relative flex shrink-0 items-center gap-1.5">
-      <Tooltip title="Chat room" placement={tooltipPlacement}>
-        <button
-          type="button"
-          className={twMerge(
-            TOC_CLASSES.chatTrigger,
-            'flex items-center justify-center',
-            unreadCount <= 0 && 'size-6',
-            triggerClassName
-          )}
-          data-heading-id={headingId}
-          onClick={onChatClick}
-          aria-label={unreadCount > 0 ? `${unreadCount} unread — open chat` : 'Open chat'}>
-          {unreadCount > 0 ? (
-            <UnreadBadge count={unreadCount} size="sm" variant="error" />
-          ) : (
-            <Icons.chatroom
-              className={twMerge(
-                TOC_CLASSES.chatIcon,
-                showPresence && 'cursor-pointer',
-                isActive && TOC_CLASSES.chatIconActive
-              )}
-              size={20}
-            />
-          )}
-        </button>
-      </Tooltip>
+      <button
+        type="button"
+        className={twMerge(
+          TOC_CLASSES.chatTrigger,
+          'flex items-center justify-center',
+          showPresence ? unreadCount <= 0 && 'size-6' : 'min-h-11 min-w-11',
+          triggerClassName
+        )}
+        data-heading-id={headingId}
+        data-toc-tip={showPresence ? 'Chat room' : undefined}
+        data-toc-tip-placement={showPresence ? tooltipPlacement : undefined}
+        onClick={onChatClick}
+        aria-label={chatAriaLabel}>
+        {unreadCount > 0 ? (
+          <UnreadBadge count={unreadCount} size="sm" variant="error" />
+        ) : (
+          <Icons.chatroom
+            aria-hidden
+            className={twMerge(
+              TOC_CLASSES.chatIcon,
+              showPresence && 'cursor-pointer',
+              isActive && TOC_CLASSES.chatIconActive
+            )}
+            size={20}
+          />
+        )}
+      </button>
       {/* In-flow, right of chat, right-anchored: fixed right edge as the stack grows.
           translate-x nudges it to the column's inner edge (visual only — chat/mobile flow intact). */}
       {showPresence && presentUsers.length > 0 && (

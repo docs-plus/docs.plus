@@ -6,6 +6,8 @@ const TICK_OVERSCAN = 16
 const RAIL_SPY_CONTEXT_TICKS = 8
 const RAIL_MAX_VIEWPORT_RATIO = 0.84
 
+const EMPTY_TICK_SET: ReadonlySet<string> = new Set()
+
 export type RailItem = Pick<TocItem, 'id' | 'level' | 'open'>
 
 type RailPlan<T extends RailItem> = {
@@ -13,6 +15,8 @@ type RailPlan<T extends RailItem> = {
   fit: (maxTicks: number, spyId: string | null) => T[]
   /** The tick that stands for `id`: itself, else its nearest visible ancestor. */
   tickFor: (visible: T[], id: string | null) => string | null
+  /** Visible ticks whose heading or a hidden/folded descendant is in `changedIds`. */
+  changedTicksFor: (visible: T[], changedIds: ReadonlySet<string>) => ReadonlySet<string>
 }
 
 type RailLayout = {
@@ -108,6 +112,40 @@ function visibleTickId(items: RailItem[], visible: RailItem[], id: string | null
   return null
 }
 
+function visibleChangedTicks(
+  items: RailItem[],
+  visible: RailItem[],
+  changedIds: ReadonlySet<string>
+): ReadonlySet<string> {
+  if (changedIds.size === 0 || visible.length === 0) return EMPTY_TICK_SET
+  const visibleIds = new Set<string>()
+  for (const item of visible) visibleIds.add(item.id)
+
+  const indexById = new Map<string, number>()
+  for (let i = 0; i < items.length; i += 1) indexById.set(items[i].id, i)
+
+  const out = new Set<string>()
+  for (const id of changedIds) {
+    if (visibleIds.has(id)) {
+      out.add(id)
+      continue
+    }
+    const idx = indexById.get(id)
+    if (idx === undefined) continue
+    let need = items[idx].level
+    for (let i = idx - 1; i >= 0; i -= 1) {
+      const ancestor = items[i]
+      if (ancestor.level >= need) continue
+      need = ancestor.level
+      if (visibleIds.has(ancestor.id)) {
+        out.add(ancestor.id)
+        break
+      }
+    }
+  }
+  return out.size > 0 ? out : EMPTY_TICK_SET
+}
+
 /**
  * Folds the outline once. The caller memoizes the plan on `items` and `fit` on its
  * own inputs, so `visible` keeps its identity while nothing it depends on changes.
@@ -116,7 +154,8 @@ export function planRail<T extends RailItem>(items: T[]): RailPlan<T> {
   const folded = foldRail(items)
   return {
     fit: (maxTicks, spyId) => fitRailItems(folded, maxTicks, spyId),
-    tickFor: (visible, id) => visibleTickId(items, visible, id)
+    tickFor: (visible, id) => visibleTickId(items, visible, id),
+    changedTicksFor: (visible, changedIds) => visibleChangedTicks(items, visible, changedIds)
   }
 }
 

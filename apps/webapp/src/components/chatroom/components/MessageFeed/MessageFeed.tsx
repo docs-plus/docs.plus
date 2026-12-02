@@ -3,11 +3,13 @@ import { isMessage } from '@components/chatroom/types/chat-items'
 import { backlogCount } from '@components/chatroom/utils/backlogCount'
 import { useChatStore } from '@stores'
 import { twMerge } from '@utils/twMerge'
+import { useRef } from 'react'
 
 import { ChatList } from '../ChatList/ChatList'
 import { ChatListContextMenu } from '../ChatList/ChatListContextMenu'
 import { JumpToPresentButton } from '../JumpToPresentButton'
 import { PinnedMessagesBar } from '../PinnedMessagesBar'
+import { SectionChangeLine } from '../SectionChangeLine'
 import { ChatroomFeedSkeleton } from '../skeleton'
 import { MessageFeedError } from './components/FeedStates/MessageFeedError'
 import { NewMessagesBanner } from './NewMessagesBanner'
@@ -18,6 +20,7 @@ interface Props {
 }
 
 const MessageFeed = ({ className, showScrollToBottom = true }: Props) => {
+  const feedRef = useRef<HTMLDivElement>(null)
   const {
     channelId,
     variant,
@@ -55,6 +58,7 @@ const MessageFeed = ({ className, showScrollToBottom = true }: Props) => {
   return (
     <MessageFeedError>
       <div
+        ref={feedRef}
         className={twMerge(
           'message-feed scrollbar-custom relative flex min-h-0 flex-1 scrollbar-thin flex-col overflow-hidden',
           className
@@ -70,6 +74,7 @@ const MessageFeed = ({ className, showScrollToBottom = true }: Props) => {
             'flex min-h-0 flex-1 flex-col',
             !isFeedReady && 'pointer-events-none opacity-0'
           )}>
+          <SectionChangeLine paneContainerRef={feedRef} />
           <PinnedMessagesBar channelId={channelId} onJumpToMessage={scrollToMessage} />
           {showNewMessagesBanner && (
             <NewMessagesBanner

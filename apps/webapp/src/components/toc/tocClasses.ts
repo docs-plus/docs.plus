@@ -7,15 +7,15 @@ export const TOC_CLASSES = {
   /** Desktop sticky first `<li>` wrapping the doc-title row inside `.menu`. */
   header: 'toc__header',
   headerRow: 'toc__header-row',
-  /** daisyUI menu + product list shell. `w-full p-0` lives here: a phone list once missed it. */
-  listMenu: 'toc__list menu w-full p-0',
+  /** Product list shell; apply daisyUI `menu w-full p-0` at call sites. */
+  list: 'toc__list',
   item: 'toc__item',
   /** Leading, link, and trail are siblings (never nest buttons in `<a>`). */
   row: 'toc__row',
+  /** Passive 3 px left `success` bar for headings changed since Last left. */
+  rowChanged: 'toc__row--changed',
   rowLink: 'toc__row-link',
   link: 'toc__link',
-  /** An empty heading's `Heading N` label, in the editor's placeholder ink. */
-  placeholderTitle: 'text-[var(--pad-placeholder-ink)]',
   children: 'toc__children',
   /** DS-12: on the landing parent's child list while an allowed target is held. */
   dropParent: 'is-drop-parent',

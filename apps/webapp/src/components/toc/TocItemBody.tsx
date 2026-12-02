@@ -1,6 +1,5 @@
 import { headingLabel } from '@components/TipTap/placeholders'
 import { useModal } from '@components/ui/ModalDrawer'
-import { Tooltip } from '@components/ui/Tooltip'
 import type { useDraggable } from '@dnd-kit/core'
 import { Icons } from '@icons'
 import { padUrl } from '@services/padUrl'
@@ -9,7 +8,7 @@ import type { TocItem as TocItemType } from '@types'
 import { twMerge } from '@utils/twMerge'
 import { memo, type MouseEvent, type ReactNode, useCallback } from 'react'
 
-import { tocActions } from './hooks'
+import { tocActions, useIsSectionChanged } from './hooks'
 import { TOC_CLASSES } from './tocClasses'
 import { TocRow } from './TocRow'
 import { TocRowTrail } from './TocRowTrail'
@@ -50,6 +49,7 @@ function TocItemBodyComponent({
   const isDesktop = variant === 'desktop'
   const isFocused = useFocusedHeadingStore((s) => s.focusedHeadingId === item.id)
   const isActive = useChatStore((state) => state.chatRoom.headingId === item.id)
+  const hasSectionChange = useIsSectionChanged(item.id)
   const modal = useModal()
 
   const hasChildren = nestedNodes.length > 0
@@ -104,6 +104,8 @@ function TocItemBodyComponent({
         foldSize,
         item.open ? 'opened' : 'closed'
       )}
+      data-toc-tip={isDesktop ? 'Toggle' : undefined}
+      data-toc-tip-placement={isDesktop ? 'top' : undefined}
       onClick={handleToggle}
       aria-expanded={item.open}
       aria-label={item.open ? 'Collapse section' : 'Expand section'}>
@@ -119,45 +121,43 @@ function TocItemBodyComponent({
         <span className={TOC_CLASSES.levelBadge}>H{item.level}</span>
         {canDrag && (
           <span className="relative flex shrink-0 items-center self-stretch">
-            <Tooltip title="Drag to reorder" placement="bottom">
-              <button
-                type="button"
-                className={TOC_CLASSES.dragHandle}
-                aria-label="Drag to reorder"
-                {...draggable.listeners}
-                onClick={(e) => e.preventDefault()}>
-                <Icons.gripVertical size={16} aria-hidden className="stroke-[1.75]" />
-              </button>
-            </Tooltip>
+            <button
+              type="button"
+              className={TOC_CLASSES.dragHandle}
+              aria-label="Drag to reorder"
+              data-toc-tip="Drag to reorder"
+              data-toc-tip-placement="bottom"
+              {...draggable.listeners}
+              onClick={(e) => e.preventDefault()}>
+              <Icons.gripVertical size={16} aria-hidden className="stroke-[1.75]" />
+            </button>
           </span>
         )}
-        {hasChildren ? (
-          <Tooltip title="Toggle" placement="top">
-            {fold}
-          </Tooltip>
-        ) : (
-          fold
-        )}
+        {fold}
       </>
     ) : (
       fold
     )
 
+  const rowTitle = headingLabel({ text: item.textContent, level: item.level })
+
   return (
     <li ref={draggable?.setNodeRef} className={liClassName} data-id={item.id}>
       <TocRow
         headingId={item.id}
-        title={headingLabel({ text: item.textContent, level: item.level })}
+        title={rowTitle}
         titleIsPlaceholder={!item.textContent.trim()}
         density={variant}
         isActive={isActive}
         isFocused={isFocused}
+        hasSectionChange={hasSectionChange}
         onTitleClick={handleClick}
         titleHref={padUrl.link({ kind: 'heading', headingId: item.id })}
         leading={leading}
         trail={
           <TocRowTrail
             headingId={item.id}
+            headingTitle={rowTitle}
             isActive={isActive}
             showPresence={isDesktop}
             tooltipPlacement={isDesktop ? 'left' : 'top'}
