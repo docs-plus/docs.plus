@@ -235,7 +235,7 @@ export function DocumentDrawer({ slug, onClose }: DocumentDrawerProps) {
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  disabled={!data.isPrivate && !canLock}
+                  disabled={isTrashed || (!data.isPrivate && isOwnerless)}
                   onClick={() => setFlagField('isPrivate')}
                   className="btn btn-outline btn-sm gap-1.5">
                   {data.isPrivate ? (
@@ -252,7 +252,7 @@ export function DocumentDrawer({ slug, onClose }: DocumentDrawerProps) {
                 </button>
                 <button
                   type="button"
-                  disabled={(!data.readOnly && !canLock) || data.isPrivate}
+                  disabled={isTrashed || data.isPrivate || (!data.readOnly && isOwnerless)}
                   onClick={() => setFlagField('readOnly')}
                   className="btn btn-outline btn-sm gap-1.5">
                   {data.readOnly ? (
