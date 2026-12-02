@@ -4,7 +4,65 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="supported-color-schemes" content="light dark" />
     <title>Sign in to docs.plus</title>
+    <style type="text/css">
+      :root {
+        color-scheme: light dark;
+        supported-color-schemes: light dark;
+      }
+      @media (prefers-color-scheme: dark) {
+        body,
+        .dp-well {
+          background-color: #070d18 !important;
+        }
+        .dp-sheet {
+          background-color: #0b1220 !important;
+          border-color: #2d3f57 !important;
+        }
+        .dp-subcard {
+          background-color: #0f172a !important;
+          border-color: #2d3f57 !important;
+        }
+        .dp-divider {
+          border-color: #2d3f57 !important;
+        }
+        .dp-text {
+          color: #e5e7eb !important;
+        }
+        .dp-muted,
+        .dp-meta {
+          color: #94a3b8 !important;
+        }
+        .dp-link {
+          color: #6ea8ff !important;
+        }
+        .dp-btn {
+          background-color: #6ea8ff !important;
+          color: #0b1220 !important;
+        }
+      }
+      @media only screen and (max-width: 600px) {
+        .dp-outer-pad {
+          padding: 16px 8px !important;
+        }
+        .dp-sheet-pad {
+          padding: 20px 16px 16px !important;
+        }
+        .dp-status-table,
+        .dp-status-table tbody,
+        .dp-status-table tr,
+        .dp-status-table td {
+          display: block !important;
+          width: 100% !important;
+          text-align: left !important;
+        }
+        .dp-status-right {
+          padding-top: 8px !important;
+        }
+      }
+    </style>
     <!--[if mso]>
       <style type="text/css">
         table {
@@ -16,19 +74,31 @@
       </style>
     <![endif]-->
   </head>
-
   <body
+    bgcolor="#eef1f6"
+    class="dp-well"
     style="
       margin: 0;
       padding: 0;
-      font-family:
-        -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-      background-color: #f5f5f5;
+      font-family: Helvetica, Arial, sans-serif;
+      background-color: #eef1f6;
+      color: #0f172a;
       -webkit-font-smoothing: antialiased;
     ">
-    <!-- Preheader (hidden preview text in email clients) -->
-    <div style="display: none; max-height: 0; overflow: hidden; mso-hide: all">
-      Your magic link to sign in to docs.plus is ready.
+    <!-- Preheader (padded hidden preview text in email clients) -->
+    <div
+      style="
+        display: none;
+        max-height: 0;
+        overflow: hidden;
+        font-size: 1px;
+        line-height: 1px;
+        color: #eef1f6;
+        opacity: 0;
+        mso-hide: all;
+      ">
+      Use this link to sign in to docs.plus. It expires in 1
+      hour.&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;
     </div>
 
     <table
@@ -36,152 +106,243 @@
       width="100%"
       cellpadding="0"
       cellspacing="0"
-      style="background-color: #f5f5f5">
+      bgcolor="#eef1f6"
+      class="dp-well"
+      style="background-color: #eef1f6">
       <tr>
-        <td align="center" style="padding: 40px 20px">
-          <!-- Main card -->
+        <td align="center" class="dp-outer-pad" style="padding: 28px 16px">
+          <!--[if mso]>
+          <table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td>
+          <![endif]-->
           <table
             role="presentation"
-            class="content"
-            width="600"
+            class="content dp-sheet"
+            width="100%"
             cellpadding="0"
             cellspacing="0"
+            bgcolor="#ffffff"
             style="
+              width: 100%;
+              max-width: 600px;
               background-color: #ffffff;
-              border-radius: 12px;
-              overflow: hidden;
-              box-shadow: 0 4px 6px rgba(0, 0, 0, 0.07);
+              border: 1px solid #dce3ed;
+              border-radius: 10px;
             ">
-            <!-- Header -->
             <tr>
-              <td style="background: #1a73e8; padding: 24px 32px; text-align: center">
-                <h1
-                  style="
-                    margin: 0;
-                    color: #ffffff;
-                    font-size: 22px;
-                    font-weight: 600;
-                    letter-spacing: -0.3px;
-                  ">
-                  docs.plus
-                </h1>
-              </td>
-            </tr>
-
-            <!-- Content -->
-            <tr>
-              <td style="padding: 32px">
-                <p style="margin: 0 0 24px; color: #1f2937; font-size: 16px; line-height: 1.5">
-                  Hi there,
-                </p>
-
-                <p style="margin: 0 0 8px; color: #6b7280; font-size: 15px; line-height: 1.6">
-                  You requested a magic link to sign in to your account. Click the button below to
-                  continue. This link expires in 1 hour.
-                </p>
-
-                <!-- CTA Button: the app reads #token_hash and calls verifyOtp. Never the ConfirmationURL variable: its PKCE code works only in the browser that asked. -->
+              <td class="dp-sheet-pad" style="padding: 24px 28px 20px">
+                <!-- Shared pad-frame header -->
                 <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
                   <tr>
-                    <td align="center" style="padding: 24px 0 16px">
-                      <!--[if mso]>
-                        <v:roundrect
-                          xmlns:v="urn:schemas-microsoft-com:vml"
-                          xmlns:w="urn:schemas-microsoft-com:office:word"
-                          href="{{ .RedirectTo }}#token_hash={{ .TokenHash }}"
-                          style="height: 44px; v-text-anchor: middle; width: 200px"
-                          arcsize="18%"
-                          fillcolor="#1a73e8"
-                          stroke="f">
-                          <w:anchorlock />
-                          <center
-                            style="
-                              color: #ffffff;
-                              font-family: Arial, sans-serif;
-                              font-size: 14px;
-                              font-weight: bold;
-                            ">
-                            Sign In
-                          </center>
-                        </v:roundrect>
-                      <![endif]-->
-                      <!--[if !mso]><!-->
-                      <a
-                        href="{{ .RedirectTo }}#token_hash={{ .TokenHash }}"
-                        style="
-                          display: inline-block;
-                          background: #1a73e8;
-                          color: #ffffff;
-                          text-decoration: none;
-                          padding: 12px 32px;
-                          border-radius: 8px;
-                          font-size: 14px;
-                          font-weight: 600;
-                          line-height: 1.4;
-                        ">
-                        Sign In
-                      </a>
-                      <!--<![endif]-->
+                    <td
+                      class="dp-divider"
+                      style="padding-bottom: 14px; border-bottom: 1px solid #dce3ed">
+                      <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                        <tr>
+                          <td width="30" valign="middle">
+                            <a href="{{ .SiteURL }}" style="text-decoration: none">
+                              <img
+                                src="{{ .SiteURL }}/email/mark.png"
+                                width="24"
+                                height="24"
+                                alt="docs.plus"
+                                style="display: block; width: 24px; height: 24px; border: 0" />
+                            </a>
+                          </td>
+                          <td valign="middle" style="padding-left: 8px">
+                            <a
+                              href="{{ .SiteURL }}"
+                              class="dp-text"
+                              style="
+                                color: #0f172a;
+                                font-size: 16px;
+                                font-weight: 700;
+                                letter-spacing: -0.02em;
+                                text-decoration: none;
+                              ">
+                              docs.plus
+                            </a>
+                          </td>
+                        </tr>
+                      </table>
                     </td>
                   </tr>
-                </table>
 
-                <!-- Security notice -->
-                <table
-                  role="presentation"
-                  width="100%"
-                  cellpadding="0"
-                  cellspacing="0"
-                  style="margin-top: 8px">
+                  <!-- Content -->
                   <tr>
-                    <td
-                      style="
-                        background-color: #f9fafb;
-                        border-radius: 8px;
-                        border: 1px solid #e5e7eb;
-                        padding: 16px;
-                      ">
-                      <p style="margin: 0; color: #6b7280; font-size: 13px; line-height: 1.5">
-                        🔒 If you didn't request this link, you can safely ignore this email. No
-                        action is needed — your account remains secure.
+                    <td style="padding-top: 20px">
+                      <h1
+                        class="dp-text"
+                        style="
+                          margin: 0 0 8px;
+                          color: #0f172a;
+                          font-size: 20px;
+                          line-height: 28px;
+                          font-weight: 600;
+                        ">
+                        Sign in to docs.plus
+                      </h1>
+
+                      <p
+                        class="dp-muted"
+                        style="
+                          margin: 0 0 20px;
+                          color: #475569;
+                          font-size: 14.5px;
+                          line-height: 22px;
+                        ">
+                        Use this link to sign in as
+                        <strong class="dp-text" style="color: #0f172a">{{ .Email }}</strong>
+                        . It expires in 1 hour.
                       </p>
+
+                      <!-- CTA Button: the app reads #token_hash and calls verifyOtp. Never the ConfirmationURL variable: its PKCE code works only in the browser that asked. -->
+                      <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                        <tr>
+                          <td align="left" style="padding-bottom: 20px">
+                            <table
+                              role="presentation"
+                              cellpadding="0"
+                              cellspacing="0"
+                              border="0"
+                              style="border-collapse: separate">
+                              <tr>
+                                <td
+                                  align="center"
+                                  valign="middle"
+                                  bgcolor="#1a73e8"
+                                  class="dp-btn"
+                                  style="
+                                    background-color: #1a73e8;
+                                    border-radius: 8px;
+                                    padding: 10px 24px;
+                                  ">
+                                  <a
+                                    href="{{ .RedirectTo }}#token_hash={{ .TokenHash }}"
+                                    class="dp-btn"
+                                    style="
+                                      display: inline-block;
+                                      color: #ffffff;
+                                      text-decoration: none;
+                                      font-family: Helvetica, Arial, sans-serif;
+                                      font-size: 14px;
+                                      font-weight: 600;
+                                      line-height: 20px;
+                                    ">
+                                    Sign in
+                                  </a>
+                                </td>
+                              </tr>
+                            </table>
+                          </td>
+                        </tr>
+                      </table>
+
+                      <!-- Security notice -->
+                      <table
+                        role="presentation"
+                        width="100%"
+                        cellpadding="0"
+                        cellspacing="0"
+                        bgcolor="#f8fafc"
+                        class="dp-subcard"
+                        style="
+                          background-color: #f8fafc;
+                          border: 1px solid #dce3ed;
+                          border-radius: 8px;
+                        ">
+                        <tr>
+                          <td style="padding: 12px 14px">
+                            <p
+                              class="dp-muted"
+                              style="margin: 0; color: #475569; font-size: 13px; line-height: 19px">
+                              If you did not ask for this link, ignore this email. Your account
+                              stays safe.
+                            </p>
+                          </td>
+                        </tr>
+                      </table>
+                    </td>
+                  </tr>
+
+                  <!-- Card footer strip -->
+                  <tr>
+                    <td style="padding-top: 20px">
+                      <table
+                        role="presentation"
+                        width="100%"
+                        cellpadding="0"
+                        cellspacing="0"
+                        class="dp-status-table">
+                        <tr>
+                          <td
+                            class="dp-divider dp-meta"
+                            style="
+                              padding-top: 12px;
+                              border-top: 1px solid #dce3ed;
+                              color: #636a76;
+                              font-size: 12px;
+                              line-height: 18px;
+                            ">
+                            Requested for {{ .Email }}
+                          </td>
+                          <td
+                            align="right"
+                            class="dp-divider dp-status-right"
+                            style="
+                              padding-top: 12px;
+                              border-top: 1px solid #dce3ed;
+                              font-size: 12px;
+                              line-height: 18px;
+                            ">
+                            <a
+                              href="{{ .SiteURL }}"
+                              class="dp-link"
+                              style="color: #155cc0; font-weight: 600; text-decoration: none">
+                              Go to docs.plus
+                            </a>
+                          </td>
+                        </tr>
+                      </table>
                     </td>
                   </tr>
                 </table>
               </td>
             </tr>
+          </table>
 
-            <!-- Footer -->
+          <!-- Outer legal footer -->
+          <table
+            role="presentation"
+            width="100%"
+            cellpadding="0"
+            cellspacing="0"
+            style="width: 100%; max-width: 600px">
             <tr>
-              <td
-                style="
-                  padding: 24px 32px;
-                  border-top: 1px solid #e5e7eb;
-                  background-color: #f9fafb;
-                ">
+              <td align="center" style="padding-top: 18px">
                 <p
+                  class="dp-meta"
                   style="
-                    margin: 0 0 8px;
-                    color: #9ca3af;
-                    font-size: 12px;
-                    text-align: center;
+                    margin: 0;
+                    color: #636a76;
+                    font-size: 11px;
                     line-height: 1.5;
+                    text-align: center;
                   ">
-                  You're receiving this email because a sign-in was requested for {{ .Email }}.
-                </p>
-                <p style="margin: 0; color: #9ca3af; font-size: 12px; text-align: center">
-                  <a href="{{ .SiteURL }}" style="color: #1a73e8; text-decoration: none">
-                    Go to docs.plus
+                  &copy; docs.plus &middot; Newspeak House, 133-135 Bethnal Green Road, London E2
+                  7DG, UK &middot;
+                  <a
+                    href="{{ .SiteURL }}/privacy"
+                    class="dp-link"
+                    style="color: #155cc0; text-decoration: none">
+                    Privacy
                   </a>
                 </p>
               </td>
             </tr>
           </table>
-
-          <!-- Copyright -->
-          <p style="margin: 24px 0 0; color: #9ca3af; font-size: 11px; text-align: center">
-            &copy; docs.plus. All rights reserved.
-          </p>
+          <!--[if mso]>
+          </td></tr></table>
+          <![endif]-->
         </td>
       </tr>
     </table>

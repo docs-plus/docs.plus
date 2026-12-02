@@ -149,6 +149,7 @@ site_url = "http://localhost:3000"
 # A list of *exact* URLs that auth providers are permitted to redirect to post authentication.
 additional_redirect_urls = [
   "http://localhost:3000",
+  "http://localhost:3000/**",
   "https://localhost:3000",
   "http://localhost:3001",
   "https://localhost:3001"
@@ -235,10 +236,9 @@ content_path = "./supabase/templates/magic-link.html"
 subject = "Confirm your email for docs.plus"
 content_path = "./supabase/templates/confirm-signup.html"
 
-# Uncomment to customize email template
-# [auth.email.template.invite]
-# subject = "You have been invited"
-# content_path = "./supabase/templates/invite.html"
+[auth.email.template.email_change]
+subject = "Confirm your new email for docs.plus"
+content_path = "./supabase/templates/change-email-address.html"
 
 [auth.sms]
 # Allow/disallow new user signups via SMS to your project.
