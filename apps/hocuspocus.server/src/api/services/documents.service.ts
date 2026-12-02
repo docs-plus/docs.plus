@@ -4,6 +4,7 @@ import type { PrismaClient } from '../../generated/prisma/client'
 import { publishDocumentAccessEvent } from '../../lib/accessRealtime'
 import { writeDocumentAccessMirror } from '../../lib/documentAccessMirror'
 import { deriveDocumentId, INITIAL_EPOCH } from '../../lib/documentId'
+import { PUBLIC_METADATA_SELECT } from '../../lib/documentMetadataSelect'
 import { AppError, handlePrismaError, NotFoundError, ValidationError } from '../../lib/errors'
 import { documentsServiceLogger } from '../../lib/logger'
 import { isDocumentOwner, isOpenDocument } from '../../lib/ownerAccess'
@@ -154,22 +155,6 @@ export const getDocumentBySlug = async (prisma: PrismaClient, slug: string, with
     throw handlePrismaError(error)
   }
 }
-
-/** Create, slug GET, update, and the public fleet. Never `preview`, `lastOpenedAt` or `cardData`. */
-export const PUBLIC_METADATA_SELECT = {
-  id: true,
-  slug: true,
-  title: true,
-  description: true,
-  documentId: true,
-  keywords: true,
-  ownerId: true,
-  readOnly: true,
-  isPrivate: true,
-  createdAt: true,
-  updatedAt: true,
-  deletedAt: true
-} as const
 
 export const updateDocument = async (
   prisma: PrismaClient,

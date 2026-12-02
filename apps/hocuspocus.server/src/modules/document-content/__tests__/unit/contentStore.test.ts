@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/client'
+import { PUBLIC_METADATA_SELECT } from '../../../../lib/documentMetadataSelect'
 import { AppError, ValidationError } from '../../../../lib/errors'
-import type { TiptapDocJson } from '../../types'
 import { createDocumentWithContent, type WriteAccessMirror } from '../../infra/contentStore'
+import type { TiptapDocJson } from '../../types'
 
 const validContent: TiptapDocJson = {
   type: 'doc',
@@ -16,6 +17,7 @@ const validContent: TiptapDocJson = {
 const makePrismaRecorder = (opts: { collideFirst?: boolean } = {}) => {
   const events: string[] = []
   const metadataCreates: Array<Record<string, unknown>> = []
+  const metadataSelects: Array<unknown> = []
   let txCount = 0
 
   const prisma = {
@@ -31,8 +33,9 @@ const makePrismaRecorder = (opts: { collideFirst?: boolean } = {}) => {
       }
       const tx = {
         documentMetadata: {
-          create: async (arg: { data: Record<string, unknown> }) => {
+          create: async (arg: { data: Record<string, unknown>; select?: unknown }) => {
             metadataCreates.push(arg.data)
+            metadataSelects.push(arg.select)
             return { ...arg.data, createdAt: new Date() }
           }
         },
@@ -44,12 +47,12 @@ const makePrismaRecorder = (opts: { collideFirst?: boolean } = {}) => {
     }
   } as unknown as PrismaClient
 
-  return { prisma, events, metadataCreates }
+  return { prisma, events, metadataCreates, metadataSelects }
 }
 
 describe('createDocumentWithContent', () => {
   test('skips the access mirror and sets isPrivate false for public documents', async () => {
-    const { prisma, metadataCreates } = makePrismaRecorder()
+    const { prisma, metadataCreates, metadataSelects } = makePrismaRecorder()
     let mirrorCalls = 0
     const mirror: WriteAccessMirror = async () => {
       mirrorCalls += 1
@@ -66,6 +69,7 @@ describe('createDocumentWithContent', () => {
     expect(mirrorCalls).toBe(0)
     expect(metadataCreates).toHaveLength(1)
     expect(metadataCreates[0]?.isPrivate).toBe(false)
+    expect(metadataSelects[0]).toEqual(PUBLIC_METADATA_SELECT)
   })
 
   test('refuses isPrivate without an owner using ValidationError before mirror or database writes', async () => {

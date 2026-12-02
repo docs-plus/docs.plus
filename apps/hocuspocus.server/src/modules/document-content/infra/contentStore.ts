@@ -4,6 +4,7 @@ import * as Y from 'yjs'
 
 import type { PrismaClient } from '../../../generated/prisma/client'
 import { writeDocumentAccessMirror } from '../../../lib/documentAccessMirror'
+import { PUBLIC_METADATA_SELECT } from '../../../lib/documentMetadataSelect'
 import { AppError, handlePrismaError, ValidationError } from '../../../lib/errors'
 import { withUniqueSlug } from '../../../lib/slug'
 import { encodeContent } from '../domain/encodeContent'
@@ -119,7 +120,8 @@ export const createDocumentWithContent = async (
           ownerId: params.ownerId ?? null,
           email: params.email ?? null,
           isPrivate
-        }
+        },
+        select: PUBLIC_METADATA_SELECT
       })
       // Same attribution rule as the apply route in http/controller.ts.
       await tx.documents.create({

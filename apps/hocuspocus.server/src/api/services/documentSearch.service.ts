@@ -3,11 +3,11 @@ import {
   fillMissingDocumentPreviews,
   parseDocumentGridPreview
 } from '../../lib/documentGridPreview'
+import { PUBLIC_METADATA_SELECT } from '../../lib/documentMetadataSelect'
 import { handlePrismaError, ValidationError } from '../../lib/errors'
 import { documentsServiceLogger } from '../../lib/logger'
 import { getOwnerProfiles } from '../../lib/profiles'
 import type { SearchDocumentsParams } from '../../types'
-import { PUBLIC_METADATA_SELECT } from './documents.service'
 
 const SORT_FIELD_MAP: Record<
   string,

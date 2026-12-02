@@ -3,8 +3,9 @@ import type { JSONContent } from '@tiptap/core'
 import type { Logger } from 'pino'
 import type * as Y from 'yjs'
 
-import type { DocumentMetadata, PrismaClient } from '../../generated/prisma/client'
+import type { PrismaClient } from '../../generated/prisma/client'
 import type { VerifyServiceRole } from '../../http/serviceRole'
+import type { PublicDocumentMetadata } from '../../lib/documentMetadataSelect'
 import type { RedisClient, StoreDocumentContext } from '../../types'
 
 export type { VerifyServiceRole }
@@ -142,7 +143,8 @@ export type ReadOutcome =
   { ok: true; content: TiptapDocJson | string } | { ok: false; error: unknown }
 
 export type CreateOutcome =
-  { status: 'created'; document: DocumentMetadata } | { status: 'invalid-content'; detail: string }
+  | { status: 'created'; document: PublicDocumentMetadata }
+  | { status: 'invalid-content'; detail: string }
 
 /** The newest content: the live room when one is loaded, else the persisted head. */
 export type ContentReadOutcome =
