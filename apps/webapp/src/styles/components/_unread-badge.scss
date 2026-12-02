@@ -7,7 +7,7 @@
 // ProseMirror plugin and can't easily host a React subtree.
 // =============================================================================
 
-@mixin unread-badge($top: -4px, $right: -8px, $size: 20px, $font-size: 11px) {
+@mixin unread-badge($top: -4px, $right: -8px, $size: 20px, $font-size: 12px) {
   position: relative;
 
   &::before {
@@ -38,37 +38,27 @@
     // Clip text overflow inside badge
     overflow: hidden;
 
-    // Default: entry animation
-    animation: badge-entry 0.3s ease-out forwards;
-  }
-
-  // Count UP - slide from bottom
-  &[data-count-dir='up']::before {
-    animation: badge-count-up 0.25s ease-out forwards;
-  }
-
-  // Count DOWN - slide from top
-  &[data-count-dir='down']::before {
-    animation: badge-count-down 0.25s ease-out forwards;
+    @media (prefers-reduced-motion: no-preference) {
+      animation: badge-entry 200ms ease-out backwards;
+    }
   }
 }
 
 // =============================================================================
 // Heading Actions — badge only on .ha-chat-btn (not .ha-group) to avoid duplicates
-// Hit target is size-11 (2.75rem ≈ 44px): keep badge clearly subordinate to the icon.
+// Hit target is size-11 (2.75rem ≈ 44px): align sizing with <UnreadBadge size="sm" /> (20px / 12px).
 // =============================================================================
 .ha-chat-btn[data-unread-count]:not([data-unread-count='']) {
-  @include unread-badge($top: -1px, $right: -1px, $size: 18px, $font-size: 13px);
+  @include unread-badge($top: -1px, $right: -1px, $size: 20px, $font-size: 12px);
   visibility: visible !important;
 
   &::before {
     left: auto;
-    padding: 0 4px;
+    padding: 0 6px;
     font-weight: 600;
-    letter-spacing: -0.02em;
     // Upper-right of the circle without dominating the 44px hit target
-    top: 1px;
-    right: 1px;
+    top: 0;
+    right: 0;
   }
 
   &::after {

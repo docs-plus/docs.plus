@@ -1,4 +1,5 @@
 import { SheetLayout } from '@components/SheetLayout'
+import { useDocumentFollow } from '@components/TipTap/toolbar/useDocumentFollow'
 import {
   ContextMenuDivider,
   ContextMenuRow,
@@ -15,6 +16,7 @@ import { useDocumentAccessMutation } from '@hooks/useDocumentAccessMutation'
 import { Icons } from '@icons'
 import { padUrl } from '@services/padUrl'
 import { type SheetDataMap, useSheetStore, useStore } from '@stores'
+import { useQueryClient } from '@tanstack/react-query'
 import { twMerge } from '@utils/twMerge'
 import { type MouseEvent, type ReactNode, useEffect, useId } from 'react'
 
@@ -160,6 +162,21 @@ function RowMenuItems({ doc, scope, isOwner, onRename, onDelete, rows, close }: 
   const canDuplicate = isOwner || !isPrivate
   const { duplicate, isPending: isDuplicating } = useDuplicateDocument(scope.userId)
   const { toggleFavorite, isPending: isFavoriting } = useToggleDocumentFavorite(scope.userId)
+  const queryClient = useQueryClient()
+  const {
+    following,
+    canToggle: canToggleFollow,
+    toggle: toggleFollow
+  } = useDocumentFollow({
+    documentId,
+    enabled: Boolean(scope.userId)
+  })
+  const cachedFollowState = queryClient.getQueryData<boolean | null>([
+    'document-follow',
+    documentId
+  ])
+  const showFollowAction = Boolean(scope.userId) && typeof cachedFollowState === 'boolean'
+
   const { setPrivate, setReadOnly, isControlDisabled } = useDocumentAccessMutation({
     documentId,
     userId: scope.userId,
@@ -219,7 +236,21 @@ function RowMenuItems({ doc, scope, isOwner, onRename, onDelete, rows, close }: 
         </Action>
       )}
 
-      {canDuplicate && <Divider />}
+      {(canDuplicate || showFollowAction) && <Divider />}
+
+      {showFollowAction && (
+        <Action
+          icon={
+            following ? <Icons.notificationsOff size={16} /> : <Icons.notifications size={16} />
+          }
+          disabled={!canToggleFollow}
+          onClick={() => {
+            cancel()
+            void toggleFollow()
+          }}>
+          {following ? 'Unfollow' : 'Follow'}
+        </Action>
+      )}
 
       {isOwner && (
         <Action icon={<Icons.pencilLine size={16} />} onClick={startRename}>

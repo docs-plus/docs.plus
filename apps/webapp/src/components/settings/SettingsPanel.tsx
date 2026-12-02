@@ -11,7 +11,14 @@ import { sheetSafeAreaPadMobileClassName } from '@utils/sheetBodyPadding'
 import { twMerge } from '@utils/twMerge'
 import dynamic from 'next/dynamic'
 import { useRouter } from 'next/router'
-import { type ComponentType, type CSSProperties, useCallback, useState } from 'react'
+import {
+  type ComponentType,
+  type CSSProperties,
+  useCallback,
+  useEffect,
+  useRef,
+  useState
+} from 'react'
 import type { IconType } from 'react-icons'
 import { LuChevronLeft, LuChevronRight, LuExternalLink, LuLogOut } from 'react-icons/lu'
 
@@ -156,6 +163,33 @@ const SettingsPanel = ({ defaultTab, onClose }: SettingsPanelProps) => {
   const email = useAuthStore((s) => s.session?.email)
   const supportRows = supportRowsFor(useRouter().pathname)
   const { isLoading: signOutLoading, handleSignOut } = useSignOut()
+  const backButtonRef = useRef<HTMLButtonElement>(null)
+  const tabButtonRefs = useRef<Partial<Record<TabType, HTMLButtonElement | null>>>({})
+  const prevShowContentRef = useRef(showContent)
+
+  // Keep the active tab in sync when a hash route or caller targets a named tab while mounted.
+  useEffect(() => {
+    if (defaultTab !== undefined) {
+      setActiveTab(defaultTab)
+      setShowContent(true)
+    }
+  }, [defaultTab])
+
+  // On mobile drill-in / back, move focus onto the visible pane's control so keyboard and
+  // screen-reader users never stay stranded on the hidden off-screen pane.
+  useEffect(() => {
+    if (prevShowContentRef.current === showContent) return
+    prevShowContentRef.current = showContent
+    if (typeof window === 'undefined' || !window.matchMedia('(max-width: 767px)').matches) return
+    const rafId = requestAnimationFrame(() => {
+      if (showContent) {
+        backButtonRef.current?.focus()
+      } else {
+        tabButtonRefs.current[activeTab]?.focus()
+      }
+    })
+    return () => cancelAnimationFrame(rafId)
+  }, [showContent, activeTab])
 
   const handleTabChange = useCallback((tab: TabType) => {
     setActiveTab(tab)
@@ -216,6 +250,9 @@ const SettingsPanel = ({ defaultTab, onClose }: SettingsPanelProps) => {
                 return (
                   <li key={item.id}>
                     <Button
+                      ref={(el) => {
+                        tabButtonRefs.current[item.id] = el
+                      }}
                       onClick={() => handleTabChange(item.id)}
                       aria-current={isActive ? 'page' : undefined}
                       variant={isActive ? 'primary' : 'ghost'}
@@ -278,6 +315,7 @@ const SettingsPanel = ({ defaultTab, onClose }: SettingsPanelProps) => {
         }`}>
         <div className="border-base-300 bg-base-100 flex shrink-0 items-center gap-2 border-b px-4 py-3 max-md:py-1.5">
           <Button
+            ref={backButtonRef}
             onClick={handleBack}
             variant="ghost"
             size="sm"

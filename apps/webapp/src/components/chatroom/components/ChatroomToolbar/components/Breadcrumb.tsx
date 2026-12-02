@@ -53,8 +53,17 @@ export const Breadcrumb = ({ className }: Props) => {
   if (!headingPath || !headingId) {
     return <ChatroomBreadcrumbSkeleton variant="desktop" />
   }
-  // A plain spacer, so screen readers do not announce an empty Breadcrumb landmark.
-  if (!headingPath.length) return <div className={twMerge('flex min-w-0 flex-1', className)} />
+  if (!headingPath.length) {
+    return (
+      <span
+        className={twMerge(
+          'text-base-content/60 min-w-0 flex-1 truncate text-sm font-medium',
+          className
+        )}>
+        Removed section
+      </span>
+    )
+  }
 
   return (
     <nav className={twMerge('flex min-w-0 flex-1', className)} aria-label="Breadcrumb">

@@ -1,10 +1,18 @@
 import { clearOverlayHash, useHashOverlay } from '@hooks/useHashOverlay'
+import { useLocationHash } from '@hooks/useLocationHash'
 import { selectSettingsMayOpen, useAuthStore } from '@stores'
+import { splitHashRoute } from '@utils/splitHashRoute'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import type { SettingsTakeoverProps } from '../SettingsTakeover'
 import type { TabType } from '../types'
 import { isMobileSurface } from '../utils/isMobileSurface'
+
+function isHistoryCompareSinceHash(hash: string): boolean {
+  const { route, search } = splitHashRoute(hash)
+  if (route !== 'history') return false
+  return new URLSearchParams(search).get('compare') === 'since'
+}
 
 /**
  * Sole consumer of the takeover's history entry. Pops it (if present) and resolves once
@@ -56,7 +64,7 @@ const useSettingsModal = () => {
 
 /**
  * Which overlay hash a host consumes. Only one mount per page may take `#settings`, or one
- * link opens two takeovers. Home takes `#settings` alone and leaves `#notifications` in place.
+ * link opens two takeovers. Home takes `#settings` alone when `notifications` is omitted.
  */
 type SettingsHashIntake = 'none' | 'settings' | { notifications: () => void }
 
@@ -75,8 +83,11 @@ export const useSettingsOpener = ({
   const { isOpen, setIsOpen } = useSettingsModal()
   const [tab, setTab] = useState<TabType | undefined>(undefined)
   const user = useAuthStore((state) => state.profile)
+  const authLoading = useAuthStore((state) => state.loading)
   const settingsMayOpen = useAuthStore(selectSettingsMayOpen)
+  const locationHash = useLocationHash()
   const { overlay, settingsTab: hashTab } = useHashOverlay()
+  const promptedHashRef = useRef<string | null>(null)
 
   // No argument means a plain button, which must not reopen the tab a hash asked for.
   const open = useCallback(
@@ -102,6 +113,28 @@ export const useSettingsOpener = ({
       if (user) notifications?.()
     } else if (settingsMayOpen) open(hashTab ?? undefined)
   }, [takesHash, notifications, overlay, hashTab, user, settingsMayOpen, open])
+
+  // Prompt inline sign-in when a signed-out user arrives at `#settings`, `#notifications`,
+  // or `#history?compare=since`, keeping the hash so `next_hash` lands them there after auth.
+  useEffect(() => {
+    if (!takesHash || authLoading || user || settingsMayOpen) {
+      if (user || !locationHash) promptedHashRef.current = null
+      return
+    }
+    const wantsSettings = overlay === 'settings'
+    const wantsNotifications = overlay === 'notifications' && Boolean(notifications)
+    const wantsHistoryCompare = isHistoryCompareSinceHash(locationHash)
+
+    if (!wantsSettings && !wantsNotifications && !wantsHistoryCompare) {
+      promptedHashRef.current = null
+      return
+    }
+    if (promptedHashRef.current === locationHash) return
+    promptedHashRef.current = locationHash
+
+    const returnTo = `${window.location.pathname}${window.location.search}${window.location.hash}`
+    void import('@utils/openInlineSignInDialog').then((m) => m.openInlineSignInDialog({ returnTo }))
+  }, [takesHash, authLoading, user, settingsMayOpen, overlay, notifications, locationHash])
 
   const takeover: SettingsTakeoverProps = { open: isOpen, onOpenChange: setIsOpen, defaultTab: tab }
   return { open, takeover }

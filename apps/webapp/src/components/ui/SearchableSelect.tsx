@@ -118,6 +118,7 @@ const SearchableSelect = ({
   const [search, setSearch] = useState('')
   const [highlightedIndex, setHighlightedIndex] = useState(0)
 
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
 
@@ -161,11 +162,11 @@ const SearchableSelect = ({
   const displayValue = selectedOption?.label || placeholder
 
   useEffect(() => {
-    if (isOpen) {
-      setSearch('')
-      setHighlightedIndex(0)
-      setTimeout(() => searchInputRef.current?.focus(), 10)
-    }
+    if (!isOpen) return
+    setSearch('')
+    setHighlightedIndex(0)
+    const timerId = window.setTimeout(() => searchInputRef.current?.focus(), 10)
+    return () => clearTimeout(timerId)
   }, [isOpen])
 
   useEffect(() => {
@@ -178,6 +179,7 @@ const SearchableSelect = ({
     (optionValue: string) => {
       onChange(optionValue)
       setIsOpen(false)
+      requestAnimationFrame(() => triggerRef.current?.focus())
     },
     [onChange]
   )
@@ -213,6 +215,7 @@ const SearchableSelect = ({
         case 'Escape':
           e.preventDefault()
           setIsOpen(false)
+          requestAnimationFrame(() => triggerRef.current?.focus())
           break
         case 'Tab':
           setIsOpen(false)
@@ -231,22 +234,33 @@ const SearchableSelect = ({
   )
 
   const triggerClasses = buildTriggerClasses(size)
+  const labelId = label ? `${id}-label` : undefined
+  const valueId = `${id}-value`
   const helperId = helperText ? `${id}-help` : undefined
   const listboxId = `${id}-listbox`
+
+  const setTriggerRef = useCallback(
+    (node: HTMLButtonElement | null) => {
+      triggerRef.current = node
+      refs.setReference(node)
+    },
+    [refs]
+  )
 
   return (
     <div className={twMerge('flex w-full flex-col gap-1.5', wrapperClassName)}>
       {label && (
-        <label htmlFor={id} className={fieldLabelClassName}>
+        <label id={labelId} htmlFor={id} className={fieldLabelClassName}>
           {label}
         </label>
       )}
 
       {/* Trigger Button — uses DaisyUI select class (same as Select) */}
       <button
-        ref={refs.setReference}
+        ref={setTriggerRef}
         type="button"
         id={id}
+        role="combobox"
         disabled={disabled}
         className={twMerge(
           triggerClasses,
@@ -257,9 +271,12 @@ const SearchableSelect = ({
         )}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
+        aria-controls={listboxId}
+        aria-labelledby={labelId ? `${labelId} ${valueId}` : undefined}
         aria-describedby={helperId}
         {...getReferenceProps({ onKeyDown: handleKeyDown })}>
         <span
+          id={valueId}
           className={twMerge(
             'truncate',
             !selectedOption && 'text-base-content/50',
@@ -269,8 +286,9 @@ const SearchableSelect = ({
         </span>
         <Icons.chevronDown
           size={16}
+          aria-hidden
           className={twMerge(
-            'text-base-content/50 shrink-0 transition-transform duration-200',
+            'text-base-content/50 shrink-0 motion-safe:transition-transform motion-safe:duration-200',
             isOpen && 'rotate-180'
           )}
         />
@@ -290,7 +308,12 @@ const SearchableSelect = ({
                 ref={searchInputRef}
                 ghost
                 size="sm"
-                startIcon={<Icons.search size={16} className="text-base-content/60 shrink-0" />}
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={isOpen}
+                startIcon={
+                  <Icons.search size={16} className="text-base-content/60 shrink-0" aria-hidden />
+                }
                 value={search}
                 onChange={(e) => {
                   setSearch(e.target.value)
@@ -311,7 +334,12 @@ const SearchableSelect = ({
               preserveWidth={false}
               className="min-h-0 min-w-0 flex-1"
               style={{ maxHeight }}>
-              <div ref={listRef} id={listboxId} role="listbox" className="p-1.5">
+              <div
+                ref={listRef}
+                id={listboxId}
+                role="listbox"
+                aria-labelledby={labelId}
+                className="p-1.5">
                 {filteredOptions.length === 0 ? (
                   <div className="text-base-content/60 px-2.5 py-2 text-sm">{emptyMessage}</div>
                 ) : (

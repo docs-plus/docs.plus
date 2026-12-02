@@ -1,12 +1,10 @@
-import { markNotificationAsRead } from '@api'
-import { trackClientRead } from '@components/notificationPanel/feed/readDedupe'
-import { NOTIFICATION_STATE_CHANGED } from '@services/eventsHub'
+import { openOverlayHash, parseOverlayHash } from '@hooks/useHashOverlay'
+import { markNotificationReadById } from '@services/notificationClient'
 import { openChatFromLink } from '@services/openChatFromLink'
 import { padUrl } from '@services/padUrl'
-import { useAuthStore, useStore } from '@stores'
-import { isPushSupported } from '@utils/push-notifications'
+import { useAuthStore } from '@stores'
+import { closeChannelOSNotifications, isPushSupported } from '@utils/push-notifications'
 import Router, { useRouter } from 'next/router'
-import PubSub from 'pubsub-js'
 import { useEffect, useRef } from 'react'
 
 // The service worker sets it when a push click opens a new window (#312).
@@ -14,29 +12,7 @@ const NOTIFICATION_ID_PARAM = 'notification_id'
 
 const markPushNotificationRead = async (notificationId: string) => {
   try {
-    // Before the write, so its realtime UPDATE cannot lower the count a second time.
-    trackClientRead(notificationId)
-    await markNotificationAsRead(notificationId)
-
-    const { notifications, updateNotifications, setNotificationTab, notificationTabs } =
-      useStore.getState()
-
-    ;(['Unread', 'Mentions'] as const).forEach((tab) => {
-      const tabNotifications = notifications.get(tab)
-      if (tabNotifications) {
-        const filtered = tabNotifications.filter((n) => n.id !== notificationId)
-        if (filtered.length !== tabNotifications.length) {
-          updateNotifications(tab, filtered)
-          const tabInfo = notificationTabs.find((t) => t.label === tab)
-          if (tabInfo?.count) {
-            setNotificationTab(tab, Math.max(0, tabInfo.count - 1))
-          }
-        }
-      }
-    })
-
-    // Listeners include the notification summary refresh and the app icon badge.
-    PubSub.publish(NOTIFICATION_STATE_CHANGED)
+    await markNotificationReadById(notificationId)
   } catch (err) {
     console.error('Failed to mark notification as read:', err)
   }
@@ -44,25 +20,56 @@ const markPushNotificationRead = async (notificationId: string) => {
 
 const handleNotificationClick = async (event: MessageEvent) => {
   if (event.data?.type !== 'NOTIFICATION_CLICK') return
-  const { url, notification_id } = event.data
+  const { url, notification_id, channel_id } = event.data as {
+    url?: string
+    notification_id?: string
+    channel_id?: string
+  }
 
   if (notification_id) await markPushNotificationRead(notification_id)
+  if (channel_id) void closeChannelOSNotifications(channel_id)
 
-  if (url) {
-    const pad = padUrl.read(url)
-    if (!pad) return
+  if (!url) return
 
-    if (pad.chat && pad.slug === padUrl.read()?.slug) {
+  let target: URL
+  try {
+    target = new URL(url, window.location.origin)
+  } catch {
+    return
+  }
+  if (target.origin !== window.location.origin) return
+
+  const overlayHash = parseOverlayHash(target.hash)
+  const samePathAndSearch =
+    target.pathname === window.location.pathname && target.search === window.location.search
+
+  if (overlayHash.overlay && samePathAndSearch) {
+    openOverlayHash(overlayHash.overlay, overlayHash.settingsTab ?? undefined)
+    return
+  }
+
+  const pad = padUrl.read(target.href)
+  if (pad) {
+    if (pad.chat && pad.slug === padUrl.read()?.slug && !target.hash) {
       // Stays in-app, same as NotificationItem. The id is resolved against this pad.
       void openChatFromLink(pad.chat.linkId, {
         fetchMsgsFromId: pad.chat.messageId,
         scroll2Heading: true
       })
-    } else if (pad.path !== padUrl.read()?.path) {
-      // Another pad's chatroom id would open on this pad, so load its page.
-      // The path only, so an absolute action_url stays on this origin.
-      window.location.assign(pad.path)
+      return
     }
+    const nextHref = `${pad.path}${target.hash}`
+    const currentHref = `${window.location.pathname}${window.location.search}${window.location.hash}`
+    if (nextHref !== currentHref) {
+      void Router.push(nextHref)
+    }
+    return
+  }
+
+  const nextHref = `${target.pathname}${target.search}${target.hash}`
+  const currentHref = `${window.location.pathname}${window.location.search}${window.location.hash}`
+  if (nextHref !== currentHref) {
+    void Router.push(nextHref)
   }
 }
 
@@ -91,8 +98,9 @@ export function useNotificationClickBridge() {
       if (pendingIdRef.current) {
         // Strip before the session wait, so Share never copies the id.
         url.searchParams.delete(NOTIFICATION_ID_PARAM)
-        const path = padUrl.read(url.href)?.path
-        if (path) void Router.replace(path, undefined, { shallow: true })
+        const pad = padUrl.read(url.href)
+        const nextHref = pad ? `${pad.path}${url.hash}` : `${url.pathname}${url.search}${url.hash}`
+        if (nextHref) void Router.replace(nextHref, undefined, { shallow: true })
       }
     }
     const notificationId = pendingIdRef.current

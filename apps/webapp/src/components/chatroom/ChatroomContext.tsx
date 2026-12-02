@@ -55,6 +55,7 @@ export const ChatroomProvider: React.FC<{
 }> = ({ channelId, resolveError = null, variant, deepLinkMessageId = null, children }) => {
   const listRef = useRef<VirtuosoMessageListMethods<ChatItem, unknown> | null>(null)
   const [atBottom, setAtBottom] = useState(true)
+  const atBottomRef = useRef(true)
   const [newCount, setNewCount] = useState(0)
   const [hasMention, setHasMention] = useState(false)
 
@@ -102,10 +103,26 @@ export const ChatroomProvider: React.FC<{
     feedMode
   })
 
+  const { advance } = useReadCursor(channelId)
+
   const handleBufferedArrival = useCallback((delta: BufferedArrival) => {
     setNewCount((n) => n + delta.count)
     if (delta.hasMention) setHasMention(true)
   }, [])
+
+  // Short non-scrolling chats stay `atBottom` across live appends without firing
+  // `onScroll` or `onAtBottomChange`; advance the read cursor directly on tail append.
+  const handleTailAppend = useCallback(
+    (maxSeq: number) => {
+      if (!atBottomRef.current || !dataIncludesTailRef.current || maxSeq <= 0) return
+      advance(maxSeq, 'sent')
+      useChatStore.getState().setOptimisticUnread(channelId, 0)
+      if (maxSeq > lastOptimisticSeqRef.current) {
+        lastOptimisticSeqRef.current = maxSeq
+      }
+    },
+    [advance, channelId, dataIncludesTailRef]
+  )
 
   useChannelRealtime({
     channelId,
@@ -115,10 +132,9 @@ export const ChatroomProvider: React.FC<{
     currentUserId,
     currentUsername,
     onBufferedArrival: handleBufferedArrival,
+    onTailAppend: handleTailAppend,
     feedMode
   })
-
-  const { advance } = useReadCursor(channelId)
   const windowSeqRefs = useMemo(
     () => ({
       oldestSeqRef,
@@ -175,6 +191,7 @@ export const ChatroomProvider: React.FC<{
   // Advance read cursor only when the rendered window includes the live tail.
   const onAtBottomChange = useCallback(
     (b: boolean) => {
+      atBottomRef.current = b
       setAtBottom(b)
       if (!b) {
         useChatStore.getState().setUnreadSuppressedChannel(null)

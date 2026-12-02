@@ -7,7 +7,7 @@ import type { NotificationPreferences } from '@types'
 export const notificationPreferencesKey = (userId: string | undefined) =>
   ['notification-preferences', userId] as const
 
-async function fetchNotificationPreferences(): Promise<NotificationPreferences> {
+export async function fetchNotificationPreferences(): Promise<NotificationPreferences> {
   const { data, error } = await getNotificationPreferences()
   if (error) throw error
   return (data ?? {}) as NotificationPreferences

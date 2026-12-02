@@ -1,4 +1,9 @@
 import { ChunkLoadFallback } from '@components/ChunkLoadFallback'
+import {
+  notificationBellAriaLabel,
+  NotificationBellBadge
+} from '@components/notificationPanel/components/NotificationBellBadge'
+import { NotificationPanelSkeleton } from '@components/notificationPanel/components/NotificationPanelSkeleton'
 import { useFadeAfterFirstSync } from '@components/pages/document/hooks/useFadeAfterFirstSync'
 import { useSettingsOpener } from '@components/settings/hooks/useSettingsOpener'
 import { SettingsTakeover } from '@components/settings/SettingsTakeover'
@@ -11,19 +16,15 @@ import {
   popoverPanelClassName,
   PopoverTrigger
 } from '@components/ui/Popover'
-import UnreadBadge from '@components/ui/UnreadBadge'
-import { useNotificationCount } from '@hooks/useNotificationCount'
-import { DocsPlusIcon } from '@icons'
-import { Icons } from '@icons'
-import { selectDocumentId, selectIsSignedIn, useAuthStore, useStore } from '@stores'
-import { useThemeStore } from '@stores'
+import { DocsPlusIcon, Icons } from '@icons'
+import { useNotificationCounts } from '@services/notificationClient'
+import { selectDocumentId, selectIsSignedIn, useAuthStore, useStore, useThemeStore } from '@stores'
 import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
 import { twMerge } from '@utils/twMerge'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import React, { useCallback, useState } from 'react'
 
-import { NotificationPanelSkeleton } from '../../notificationPanel/components/NotificationPanelSkeleton'
 import DocTitle from '../DocTitle'
 import FilterBar from './FilterBar'
 import PresentUsers from './PresentUsers'
@@ -34,11 +35,48 @@ import ShareModal from './ShareModal'
 
 const NotificationPanel = dynamic(
   () =>
-    import('../../notificationPanel/desktop/NotificationPanel').then(
-      (mod) => mod.NotificationPanel
-    ),
+    import('@components/notificationPanel/NotificationPanel').then((mod) => mod.NotificationPanel),
   { loading: (p) => <ChunkLoadFallback {...p} skeleton={<NotificationPanelSkeleton />} /> }
 )
+
+interface DesktopNotificationBellProps {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}
+
+/** Isolated bell leaf so Realtime unread count ticks never re-render `PadTitle`. */
+const DesktopNotificationBell = ({ open, onOpenChange }: DesktopNotificationBellProps) => {
+  const workspaceId = useStore(selectDocumentId)
+  const { workspace } = useNotificationCounts({ workspaceId, mode: 'realtime' })
+
+  return (
+    <Popover placement="bottom-end" open={open} onOpenChange={onOpenChange}>
+      {/* A controlled `open` disables the Popover's own `useClick`, so the bell
+          carries the toggle itself. Outside click and Esc still close it.
+          No tooltip: it stays up under the open panel while the pointer rests here. */}
+      <PopoverTrigger asChild>
+        <Button
+          variant="ghost"
+          shape="circle"
+          className="relative"
+          onClick={() => onOpenChange(!open)}
+          aria-label={notificationBellAriaLabel(workspace.direct, workspace.passive)}>
+          <Icons.notifications size={20} className="text-base-content/70" aria-hidden="true" />
+          <NotificationBellBadge
+            direct={workspace.direct}
+            passive={workspace.passive}
+            size="sm"
+            badgeClassName="absolute -top-1 -right-2"
+            dotClassName="absolute top-1.5 right-1.5"
+          />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className={popoverPanelClassName}>
+        <NotificationPanel />
+      </PopoverContent>
+    </Popover>
+  )
+}
 
 const PadTitle = () => {
   const user = useAuthStore((state) => state.profile)
@@ -51,9 +89,6 @@ const PadTitle = () => {
   const [isNotificationsOpen, setNotificationsOpen] = useState(false)
   const openNotifications = useCallback(() => setNotificationsOpen(true), [])
   const settings = useSettingsOpener({ hashIntake: { notifications: openNotifications } })
-  const workspaceId = useStore(selectDocumentId)
-
-  const unreadCount = useNotificationCount({ workspaceId })
 
   return (
     <>
@@ -111,33 +146,10 @@ const PadTitle = () => {
 
           {/* Notifications - authenticated users only */}
           {isAuthServiceAvailable && isSignedIn && (
-            <Popover
-              placement="bottom-end"
+            <DesktopNotificationBell
               open={isNotificationsOpen}
-              onOpenChange={setNotificationsOpen}>
-              {/* A controlled `open` disables the Popover's own `useClick`, so the bell
-                  carries the toggle itself. Outside click and Esc still close it.
-                  No tooltip: it stays up under the open panel while the pointer rests here. */}
-              <PopoverTrigger asChild>
-                <Button
-                  variant="ghost"
-                  shape="circle"
-                  className="relative"
-                  onClick={() => setNotificationsOpen((open) => !open)}
-                  aria-label="Notifications">
-                  <Icons.notifications size={20} className="text-base-content/70" />
-                  <UnreadBadge
-                    count={unreadCount}
-                    size="sm"
-                    variant="error"
-                    className="absolute -top-1 -right-2"
-                  />
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent className={popoverPanelClassName}>
-                <NotificationPanel />
-              </PopoverContent>
-            </Popover>
+              onOpenChange={setNotificationsOpen}
+            />
           )}
 
           {/* Profile / Sign in */}

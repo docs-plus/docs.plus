@@ -18,6 +18,8 @@ interface DocumentListRowProps {
   doc: OwnedDocument
   scope: DocumentsListScope
   members?: DocumentMembersEntry
+  /** Per-workspace unread counts for painting a calm unread dot. */
+  unread?: { direct: number; passive: number }
   onOpenDocument?: () => void
   index: number
   isActive: boolean
@@ -35,6 +37,7 @@ function DocumentListRow({
   doc,
   scope,
   members,
+  unread,
   onOpenDocument,
   index,
   isActive,
@@ -42,6 +45,7 @@ function DocumentListRow({
   onDelete,
   renameInDialog
 }: DocumentListRowProps) {
+  const totalUnread = (unread?.direct ?? 0) + (unread?.passive ?? 0)
   const label = documentDisplayName(doc)
   const date = documentListDate(doc, scope.sortKey)
   // Another person's row names its owner. An ownerless row has no name to show.
@@ -158,9 +162,15 @@ function DocumentListRow({
             }
           }}
           className="rounded-field focus-visible:ring-primary flex min-w-0 flex-1 items-center gap-3 px-2 py-3 text-left transition-colors after:absolute after:inset-0 focus-visible:ring-2 focus-visible:outline-none">
-          <LuFileText size={18} className="text-base-content/60 shrink-0" />
+          <LuFileText size={18} className="text-base-content/60 shrink-0" aria-hidden />
           <span className="flex min-w-0 flex-1 flex-col">
-            <DocumentRowLabel doc={doc} className="text-sm" />
+            <span className="flex min-w-0 items-center gap-1.5">
+              {totalUnread > 0 && (
+                <span className="bg-primary size-2 shrink-0 rounded-full" aria-hidden="true" />
+              )}
+              <DocumentRowLabel doc={doc} className="min-w-0 text-sm" />
+              {totalUnread > 0 && <span className="sr-only">{`, ${totalUnread} unread`}</span>}
+            </span>
             {ownerName ? (
               <span className="text-meta text-base-content/60 truncate">
                 <bdi>{ownerName}</bdi>

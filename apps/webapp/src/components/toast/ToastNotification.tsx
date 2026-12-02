@@ -45,8 +45,8 @@ export const ToastNotification = (
           // Theme-aware inverse surface (light-dark via color-scheme, no dark: variant)
           'surface-inverse-raised',
           'shadow-xl',
-          'transition-[opacity,transform] duration-200 ease-out',
-          t.visible ? 'translate-y-0 opacity-100' : 'translate-y-2 opacity-0',
+          'motion-safe:transition-[opacity,transform] motion-safe:duration-200 motion-safe:ease-out',
+          t.visible ? 'translate-y-0 opacity-100' : 'opacity-0 motion-safe:translate-y-2',
           opts.className
         )}
         {...liveRegion}>
@@ -66,7 +66,7 @@ export const ToastNotification = (
               opts.onAction?.()
               toast.dismiss(t.id)
             }}
-            className="shrink-0 text-sm font-semibold text-[var(--inverse-action-ink)] hover:underline">
+            className="rounded-field -my-2 inline-flex min-h-10 shrink-0 items-center px-2 text-sm font-semibold text-[var(--inverse-action-ink)] hover:underline focus-visible:ring-2 focus-visible:ring-current focus-visible:outline-none">
             {opts.actionLabel}
           </button>
         )}

@@ -2,9 +2,13 @@ import { canCommentInDocument } from '@hooks/isDocumentEditingLocked'
 import { AddCommentSVG, ChatLeftSVG, ChatOutlineSVG } from '@icons'
 import { buildTextCommentAnchor, publishDocumentComment } from '@services/commentAnchor'
 import { CHAT_OPEN } from '@services/eventsHub'
+import { formatHeadingChatAriaLabel } from '@services/headingWidgetUnread'
+import { useChatStore } from '@stores'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 import { type Editor, type ProseMirrorNode, TIPTAP_NODES } from '@types'
+import { formatCappedCount } from '@utils/formatCappedCount'
+import { resolveHeadingUnreadCount } from '@utils/unreadDisplay'
 import * as PubSub from 'pubsub-js'
 
 import {
@@ -36,6 +40,13 @@ const createChatButton = (headingId: string, editor: Editor): HTMLButtonElement 
   button.setAttribute('title', 'Open chat')
   button.setAttribute('aria-label', 'Open chat')
   button.dataset.headingId = headingId
+
+  // Seed unread badge at decoration build time so ProseMirror rebuilds never drop it.
+  const unreadCount = resolveHeadingUnreadCount(headingId, useChatStore.getState())
+  if (unreadCount > 0) {
+    button.dataset.unreadCount = formatCappedCount(unreadCount)
+    button.setAttribute('aria-label', formatHeadingChatAriaLabel(unreadCount))
+  }
 
   Object.assign(button.style, {
     userSelect: 'none',

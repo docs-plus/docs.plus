@@ -15,6 +15,8 @@ interface DocumentGridTileProps {
   doc: OwnedDocument
   scope: DocumentsListScope
   members?: DocumentMembersEntry
+  /** Per-workspace unread counts for painting a calm unread dot. */
+  unread?: { direct: number; passive: number }
   onOpenDocument?: () => void
   index: number
   isActive: boolean
@@ -27,12 +29,14 @@ function DocumentGridTile({
   doc,
   scope,
   members,
+  unread,
   onOpenDocument,
   index,
   isActive,
   onActivate,
   onDelete
 }: DocumentGridTileProps) {
+  const totalUnread = (unread?.direct ?? 0) + (unread?.passive ?? 0)
   const label = documentDisplayName(doc)
   const date = documentListDate(doc, scope.sortKey)
   // An old server omits isOwner, and it answers the owned list only.
@@ -72,8 +76,12 @@ function DocumentGridTile({
             </span>
           )}
         </span>
-        <span className="text-base-content line-clamp-2 px-3 pt-3 text-sm font-medium">
-          {label}
+        <span className="text-base-content flex items-center gap-1.5 px-3 pt-3 text-sm font-medium">
+          {totalUnread > 0 && (
+            <span className="bg-primary size-2 shrink-0 rounded-full" aria-hidden="true" />
+          )}
+          <span className="line-clamp-2 min-w-0">{label}</span>
+          {totalUnread > 0 && <span className="sr-only">{`, ${totalUnread} unread`}</span>}
         </span>
         <span className="text-meta text-base-content/60 truncate px-3 pt-0.5">
           {ownerName ? (

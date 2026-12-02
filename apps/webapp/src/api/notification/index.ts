@@ -1,5 +1,4 @@
-export * from './getAllNotifications'
 export * from './getLastReadNotification'
-export * from './getMentionNotifications'
 export * from './markAllNotificationsAsRead'
 export * from './markNotificationAsRead'
+export * from './markNotificationAsUnread'

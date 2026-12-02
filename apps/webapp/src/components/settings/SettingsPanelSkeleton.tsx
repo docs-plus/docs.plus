@@ -20,6 +20,7 @@ import {
   LuExternalLink,
   LuFilePlus,
   LuFileText,
+  LuGlobe,
   LuKeyRound,
   LuLink,
   LuMail,
@@ -32,7 +33,7 @@ import {
 } from 'react-icons/lu'
 import { SiModelcontextprotocol } from 'react-icons/si'
 
-import SettingsCard from './components/SettingsCard'
+import SettingsCard, { SettingsCardHeader } from './components/SettingsCard'
 import {
   DARK_THEMES,
   type DocumentViewMode,
@@ -343,37 +344,61 @@ export const AppearanceSkeleton = () => {
   )
 }
 
-// The four real cards are Push, Time zone, Quiet hours and Email. Quiet hours and email start off.
-// On iOS Safari the Push card holds a notice, not toggles; the section passes it in.
+// The four real cards are Push, Time zone, Quiet hours and Email. Known labels stay real while
+// switch states remain bones until preferences load. On iOS Safari the section passes `pushNotice`.
 export const NotificationsSkeleton = ({ pushNotice }: { pushNotice?: ReactNode }) => (
   <div className="space-y-4">
     <SettingsCard>
-      <CardHeaderSkeleton icon={LuBell} titleWidth="w-40" />
+      <SettingsCardHeader icon={LuBell} title="Push notifications" />
       {pushNotice ?? (
         <div className="divide-base-300 divide-y">
-          {[0, 1, 2, 3].map((i) => (
-            <ToggleRowSkeleton key={i} />
-          ))}
+          <ToggleRowSkeleton
+            label="Push on this device"
+            description="Get notified about mentions, replies, and reactions."
+          />
+          <div className="pt-2">
+            <p className="text-meta text-base-content/60 pb-1">Applies to all subscribed devices</p>
+            <div className="divide-base-300 divide-y">
+              <ToggleRowSkeleton label="Mentions" description="When someone mentions you with @" />
+              <ToggleRowSkeleton
+                label="Replies"
+                description="When someone replies to your message"
+              />
+              <ToggleRowSkeleton
+                label="Reactions"
+                description="When someone reacts to your message"
+              />
+            </div>
+          </div>
         </div>
       )}
     </SettingsCard>
     <SettingsCard>
+      <SettingsCardHeader icon={LuGlobe} title="Time zone" />
       <div className="flex max-w-xs flex-col gap-1.5">
-        <TextLine bone="h-3 w-16" />
+        <span className="text-meta text-base-content font-semibold">Time zone</span>
         <div className="skeleton rounded-field h-10 w-full" />
-        <TextLine bone="h-3 w-64 max-w-full" />
+        <p className="text-meta text-base-content/60">
+          Quiet hours and email digests use this time zone.
+        </p>
       </div>
     </SettingsCard>
     <SettingsCard>
-      <CardHeaderSkeleton icon={LuClock} titleWidth="w-24" />
+      <SettingsCardHeader icon={LuClock} title="Quiet hours" />
       <div className="divide-base-300 divide-y">
-        <ToggleRowSkeleton />
+        <ToggleRowSkeleton
+          label="Enable quiet hours"
+          description="No push notifications or instant emails during these hours. The bell still shows them."
+        />
       </div>
     </SettingsCard>
     <SettingsCard>
-      <CardHeaderSkeleton icon={LuMail} titleWidth="w-40" />
+      <SettingsCardHeader icon={LuMail} title="Email notifications" />
       <div className="divide-base-300 divide-y">
-        <ToggleRowSkeleton />
+        <ToggleRowSkeleton
+          label="Enable email notifications"
+          description="Receive notifications via email when you're away from the app."
+        />
       </div>
     </SettingsCard>
   </div>
@@ -512,7 +537,7 @@ const SettingsPanelSkeleton = ({ defaultTab }: { defaultTab?: TabType }) => {
 
         <ScrollArea className="min-h-0 flex-1 overscroll-contain p-4 sm:p-6" scrollbarSize="thin">
           <div className="bg-base-200 rounded-box mb-4 flex items-center gap-2.5 p-2.5">
-            <div className="skeleton ring-base-100 size-8 shrink-0 rounded-full shadow-sm ring-2" />
+            <div className="skeleton ring-base-100 size-8 shrink-0 rounded-full ring-2" />
             <div className="min-w-0 flex-1">
               <TextLine bone="h-3.5 w-28" />
               <TextLine bone="h-3 w-36" />

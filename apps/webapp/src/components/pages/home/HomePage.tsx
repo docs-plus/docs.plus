@@ -1,25 +1,40 @@
+import { ChunkLoadFallback } from '@components/ChunkLoadFallback'
 import { CommandJump } from '@components/commandJump/CommandJump'
+import {
+  notificationBellAriaLabel,
+  NotificationBellBadge
+} from '@components/notificationPanel/components/NotificationBellBadge'
+import { NotificationPanelSkeleton } from '@components/notificationPanel/components/NotificationPanelSkeleton'
 import { ownerDocumentsPrefix } from '@components/settings/documentsQueryKey'
 import { useSettingsOpener } from '@components/settings/hooks/useSettingsOpener'
 import { SettingsTakeover } from '@components/settings/SettingsTakeover'
 import { Avatar } from '@components/ui/Avatar'
 import Button from '@components/ui/Button'
 import { GlobalDialog } from '@components/ui/GlobalDialog'
+import {
+  Popover,
+  PopoverContent,
+  popoverPanelClassName,
+  PopoverTrigger
+} from '@components/ui/Popover'
 import { TextLink } from '@components/ui/TextLink'
 import { useNavigateToDocument } from '@hooks/useNavigateToDocument'
 import useVirtualKeyboard from '@hooks/useVirtualKeyboard'
+import { Icons } from '@icons'
+import { useNotificationCounts } from '@services/notificationClient'
 import {
   NO_DOCUMENT,
   selectIsSignedIn,
   selectSettingsMayOpen,
   useAuthStore,
+  useSheetStore,
   useStore
 } from '@stores'
 import { useQueryClient } from '@tanstack/react-query'
 import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
 import { twMerge } from '@utils/twMerge'
 import dynamic from 'next/dynamic'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { LuUser } from 'react-icons/lu'
 
 import { BrandLockup } from './BrandLockup'
@@ -35,6 +50,62 @@ import { SkipLink } from './SkipLink'
 const HomeDocuments = dynamic(() => import('./HomeDocuments').then((m) => m.HomeDocuments), {
   ssr: false
 })
+
+const NotificationPanel = dynamic(
+  () => import('@components/notificationPanel/NotificationPanel').then((m) => m.NotificationPanel),
+  {
+    ssr: false,
+    loading: (p) => <ChunkLoadFallback {...p} skeleton={<NotificationPanelSkeleton />} />
+  }
+)
+
+interface HomeNotificationBellProps {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}
+
+/**
+ * Zero-socket account-wide bell for Home (`/`): polls via `notificationClient` (`mode: 'poll'`)
+ * on mount, 30 s throttled visibility/focus, `BroadcastChannel`, and bell click — zero WebSockets.
+ */
+function HomeNotificationBell({ open, onOpenChange }: HomeNotificationBellProps) {
+  const { account, refetch } = useNotificationCounts({ mode: 'poll' })
+
+  const handleBellClick = () => {
+    void refetch()
+    if (typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches) {
+      useSheetStore.getState().openSheet('notifications')
+      return
+    }
+    onOpenChange(!open)
+  }
+
+  return (
+    <Popover placement="bottom-end" open={open} onOpenChange={onOpenChange}>
+      {/* Controlled `open` disables Popover's `useClick`, so the bell owns its toggle (`CLAUDE.md:423`). */}
+      <PopoverTrigger asChild>
+        <Button
+          variant="ghost"
+          shape="circle"
+          className="relative size-11"
+          onClick={handleBellClick}
+          aria-label={notificationBellAriaLabel(account.direct, account.passive)}>
+          <Icons.notifications size={20} className="text-base-content/70" aria-hidden="true" />
+          <NotificationBellBadge
+            direct={account.direct}
+            passive={account.passive}
+            size="sm"
+            badgeClassName="absolute -top-0.5 -right-0.5"
+            dotClassName="absolute top-2 right-2"
+          />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className={popoverPanelClassName}>
+        <NotificationPanel defaultScope="all" />
+      </PopoverContent>
+    </Popover>
+  )
+}
 
 const HOME_FLEX_SPACER = 'motion-safe:transition-[flex-grow] max-sm:min-h-0 max-sm:shrink'
 
@@ -61,7 +132,15 @@ const HomePage = ({ hostname, isAuthServiceAvailable }: HomePageProps) => {
   const user = useAuthStore((state) => state.profile)
   const isSignedIn = useAuthStore(selectIsSignedIn)
   const [displayHostname, setDisplayHostname] = useState(hostname)
-  const settings = useSettingsOpener({ hashIntake: 'settings' })
+  const [isNotificationsOpen, setNotificationsOpen] = useState(false)
+  const openNotifications = useCallback(() => {
+    if (typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches) {
+      useSheetStore.getState().openSheet('notifications')
+      return
+    }
+    setNotificationsOpen(true)
+  }, [])
+  const settings = useSettingsOpener({ hashIntake: { notifications: openNotifications } })
   const isProfileOpen = settings.takeover.open
   // Home is static, so auth settles after paint. The avatar slot holds a bone until then.
   const settingsMayOpen = useAuthStore(selectSettingsMayOpen)
@@ -109,18 +188,29 @@ const HomePage = ({ hostname, isAuthServiceAvailable }: HomePageProps) => {
           {isAuthServiceAvailable && (
             <div className="flex items-center gap-2">
               {user ? (
-                <Button
-                  variant="ghost"
-                  shape="circle"
-                  size="lg"
-                  className="border-0 p-0 transition-transform hover:scale-105"
-                  onClick={() => settings.open()}
-                  aria-label="Open profile settings"
-                  aria-haspopup="dialog"
-                  tooltip="Profile"
-                  tooltipPlacement="bottom">
-                  <Avatar face={user} clickable={false} size="lg" className="pointer-events-none" />
-                </Button>
+                <>
+                  <HomeNotificationBell
+                    open={isNotificationsOpen}
+                    onOpenChange={setNotificationsOpen}
+                  />
+                  <Button
+                    variant="ghost"
+                    shape="circle"
+                    size="lg"
+                    className="border-0 p-0 transition-transform hover:scale-105"
+                    onClick={() => settings.open()}
+                    aria-label="Open profile settings"
+                    aria-haspopup="dialog"
+                    tooltip="Profile"
+                    tooltipPlacement="bottom">
+                    <Avatar
+                      face={user}
+                      clickable={false}
+                      size="lg"
+                      className="pointer-events-none"
+                    />
+                  </Button>
+                </>
               ) : settingsMayOpen ? (
                 <div
                   className={twMerge(

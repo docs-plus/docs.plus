@@ -1,10 +1,11 @@
+import type { TMsgRow } from '@types'
 import { immer } from 'zustand/middleware/immer'
 
 export interface ChannelPinnedMessagesState {
-  pinnedMessages: Map<string, Map<string, any>>
-  addChannelPinnedMessage: (channelId: string, message: any) => void
+  pinnedMessages: Map<string, Map<string, TMsgRow>>
+  addChannelPinnedMessage: (channelId: string, message: TMsgRow) => void
   removeChannelPinnedMessage: (channelId: string, messageId: string) => void
-  bulkSetChannelPinnedMessages: (channelId: string, messages: any[]) => void
+  bulkSetChannelPinnedMessages: (channelId: string, messages: TMsgRow[]) => void
 }
 
 const channelPinnedMessagesStore = immer<ChannelPinnedMessagesState>((set) => ({
@@ -12,22 +13,19 @@ const channelPinnedMessagesStore = immer<ChannelPinnedMessagesState>((set) => ({
 
   addChannelPinnedMessage: (channelId, message) =>
     set((state) => {
-      const channelMessages = state.pinnedMessages.get(channelId) || new Map()
+      const channelMessages = state.pinnedMessages.get(channelId) ?? new Map<string, TMsgRow>()
       channelMessages.set(message.id, message)
       state.pinnedMessages.set(channelId, channelMessages)
     }),
 
   removeChannelPinnedMessage: (channelId, messageId) =>
     set((state) => {
-      const channelMessages = state.pinnedMessages.get(channelId)
-      if (channelMessages) {
-        channelMessages.delete(messageId)
-      }
+      state.pinnedMessages.get(channelId)?.delete(messageId)
     }),
 
   bulkSetChannelPinnedMessages: (channelId, messages) =>
     set((state) => {
-      const channelMessages = state.pinnedMessages.get(channelId) || new Map()
+      const channelMessages = state.pinnedMessages.get(channelId) ?? new Map<string, TMsgRow>()
       messages.forEach((message) => channelMessages.set(message.id, message))
       state.pinnedMessages.set(channelId, channelMessages)
     })

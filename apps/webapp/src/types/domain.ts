@@ -79,6 +79,8 @@ export type TNotification = {
   }
   readed_at: string | null
   channel_id: string | null
+  workspace_id?: string | null
+  heading_id?: string | null
   created_at: string
   message_id: string | null
   message_preview: string
@@ -86,6 +88,8 @@ export type TNotification = {
    *  Required, not optional: all three fetch RPCs select it, so an absent key
    *  would mean a query forgot the column rather than a row without a link. */
   action_url: string | null
+  /** Frozen Last left instant recorded when a `content_change` carrier row was minted. */
+  baseline_at?: string | null
 }
 
 export type TNotificationSummary = {

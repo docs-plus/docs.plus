@@ -57,6 +57,12 @@ const DesktopPadChat = memo(function DesktopPadChat() {
   )
 })
 
+// Isolated leaf so chat unread ticks never re-render DesktopEditor or the pad shell.
+const UnreadSyncBridge = memo(function UnreadSyncBridge() {
+  useUnreadSync()
+  return null
+})
+
 // Mod-f stays with the browser until the first sync.
 const DesktopPadFind = memo(function DesktopPadFind() {
   const editor = useStore((state) => state.settings.editor.instance)
@@ -97,8 +103,6 @@ const DesktopEditor = () => {
 
   const tocHeightClass =
     isRail || isSettlingToRail ? 'h-[calc(100%-var(--chat-panel-height,0px))]' : 'h-full'
-
-  useUnreadSync()
 
   useHeadingScrollSpy(editorWrapperRef)
 
@@ -173,6 +177,7 @@ const DesktopEditor = () => {
         )}
       </div>
 
+      <UnreadSyncBridge />
       <HyperlinkPopoverPortal />
       <HovercardPortal />
     </>

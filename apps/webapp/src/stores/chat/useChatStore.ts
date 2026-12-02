@@ -27,18 +27,35 @@ export interface IStore
     ReturnType<typeof optimisticUnreadStore>,
     ReturnType<typeof peerReadCursorStore>,
     ReturnType<typeof unreadSuppressionStore>,
-    ReturnType<typeof bootstrapStore> {}
+    ReturnType<typeof bootstrapStore> {
+  /** Atomically clears pad-scoped channel/unread maps on pad switch and sign-out. */
+  resetPadChatState: () => void
+}
 
-export const useChatStore = create<IStore>((...props) => ({
-  ...workspaceSettingsStore(...props),
-  ...channelMembersStore(...props),
-  ...channelPinnedMessagesStore(...props),
-  ...chatRoom(...props),
-  ...channelsStore(...props),
-  ...bookmark(...props),
-  ...emojiPickerStore(...props),
-  ...optimisticUnreadStore(...props),
-  ...peerReadCursorStore(...props),
-  ...unreadSuppressionStore(...props),
-  ...bootstrapStore(...props)
-}))
+export const useChatStore = create<IStore>((...props) => {
+  const [set] = props
+  return {
+    ...workspaceSettingsStore(...props),
+    ...channelMembersStore(...props),
+    ...channelPinnedMessagesStore(...props),
+    ...chatRoom(...props),
+    ...channelsStore(...props),
+    ...bookmark(...props),
+    ...emojiPickerStore(...props),
+    ...optimisticUnreadStore(...props),
+    ...peerReadCursorStore(...props),
+    ...unreadSuppressionStore(...props),
+    ...bootstrapStore(...props),
+    resetPadChatState: () => {
+      set({
+        channels: new Map(),
+        optimisticUnread: new Map(),
+        channelMembers: new Map(),
+        pinnedMessages: new Map(),
+        peerReadSeq: new Map(),
+        workspaceSettings: { channels: new Map() },
+        unreadSuppressedChannelId: null
+      })
+    }
+  }
+})

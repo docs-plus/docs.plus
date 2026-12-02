@@ -3,7 +3,7 @@ import { supabaseClient } from '@utils/supabase'
 type Tupdate = {
   channelId: string
   memberId: string
-  notifState: 'all' | 'mentions' | 'muted'
+  notifState: 'ALL' | 'MENTIONS' | 'MUTED'
 }
 
 export const updateChannelNotifState = async ({ channelId, memberId, notifState }: Tupdate) => {

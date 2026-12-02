@@ -27,10 +27,15 @@ const useServiceWorker = () => {
   useEffect(() => {
     if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return
 
+    let disposed = false
     let refreshing = false
     // A first install claims an uncontrolled page (clientsClaim), which also fires
     // controllerchange. Only a worker replacing an existing controller is a deploy.
     let hadController = navigator.serviceWorker.controller !== null
+
+    let activeRegistration: ServiceWorkerRegistration | null = null
+    let registeredUpdateFoundHandler: (() => void) | null = null
+    const stateChangeHandlers = new Map<ServiceWorker, (event: Event) => void>()
 
     const handleControllerChange = () => {
       if (!hadController) {
@@ -48,6 +53,7 @@ const useServiceWorker = () => {
       reg: ServiceWorkerRegistration,
       priorActive: ServiceWorker | null
     ) => {
+      if (disposed) return
       const sw = event.target as ServiceWorker
       if (sw.state === 'installed' && navigator.serviceWorker.controller) {
         // There's already a controller → this is an UPDATE, not first install
@@ -66,24 +72,31 @@ const useServiceWorker = () => {
         // leaving installing/waiting null but a CHANGED active worker.
         reportSwIssue('worker-redundant', sw.scriptURL)
       }
+      if (sw.state === 'activated' || sw.state === 'redundant') {
+        const listener = stateChangeHandlers.get(sw)
+        if (listener) {
+          sw.removeEventListener('statechange', listener)
+          stateChangeHandlers.delete(sw)
+        }
+      }
     }
 
     const handleUpdateFound = (reg: ServiceWorkerRegistration) => {
+      if (disposed) return
       const newWorker = reg.installing
-      if (newWorker) {
-        // Snapshot the active worker so redundant-time can tell a successor
-        // (active changed → benign) from a failed install (active unchanged).
-        const priorActive = reg.active
-        newWorker.addEventListener('statechange', (event) =>
-          handleStateChange(event, reg, priorActive)
-        )
-      }
+      if (!newWorker || stateChangeHandlers.has(newWorker)) return
+      // Snapshot the active worker so redundant-time can tell a successor
+      // (active changed → benign) from a failed install (active unchanged).
+      const priorActive = reg.active
+      const onStateChange = (event: Event) => handleStateChange(event, reg, priorActive)
+      stateChangeHandlers.set(newWorker, onStateChange)
+      newWorker.addEventListener('statechange', onStateChange)
     }
 
     const checkForUpdates = () => {
       navigator.serviceWorker.getRegistration().then((reg) => {
         // A failed check leaves the current worker in control; the next trigger retries.
-        if (reg) reg.update().catch(() => {})
+        if (!disposed && reg) reg.update().catch(() => {})
       })
     }
 
@@ -100,25 +113,39 @@ const useServiceWorker = () => {
     window.addEventListener('focus', checkForUpdates)
     window.addEventListener('online', checkForUpdates)
 
-    navigator.serviceWorker.ready.then((reg) => {
-      // A worker can already be waiting from a previous visit.
-      if (reg.waiting) {
-        console.info('[SW] Update waiting on load, activating…')
-        activateWaitingWorker()
-      }
+    navigator.serviceWorker.ready
+      .then((reg) => {
+        if (disposed) return
+        activeRegistration = reg
 
-      reg.addEventListener('updatefound', () => handleUpdateFound(reg))
+        // A worker can already be waiting from a previous visit.
+        if (reg.waiting) {
+          console.info('[SW] Update waiting on load, activating…')
+          activateWaitingWorker()
+        }
 
-      reg.update().catch(() => {})
-    })
+        registeredUpdateFoundHandler = () => handleUpdateFound(reg)
+        reg.addEventListener('updatefound', registeredUpdateFoundHandler)
+
+        reg.update().catch(() => {})
+      })
+      .catch(() => {})
 
     const updateInterval = setInterval(checkForUpdates, 10 * 60 * 1000)
 
     return () => {
+      disposed = true
       document.removeEventListener('visibilitychange', handleVisibilityChange)
       window.removeEventListener('focus', checkForUpdates)
       window.removeEventListener('online', checkForUpdates)
       navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange)
+      if (activeRegistration && registeredUpdateFoundHandler) {
+        activeRegistration.removeEventListener('updatefound', registeredUpdateFoundHandler)
+      }
+      for (const [worker, listener] of stateChangeHandlers) {
+        worker.removeEventListener('statechange', listener)
+      }
+      stateChangeHandlers.clear()
       clearInterval(updateInterval)
     }
   }, [activateWaitingWorker])

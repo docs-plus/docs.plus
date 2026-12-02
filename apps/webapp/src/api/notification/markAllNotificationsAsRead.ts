@@ -1,10 +1,13 @@
 import { supabaseClient } from '@utils/supabase'
 
-export const markAllNotificationsAsRead = async (userId: string) => {
+/**
+ * Bulk-marks unread notifications for a workspace, or across all workspaces when
+ * `workspaceId` is null/omitted. Emits a single `BULK_READ` broadcast.
+ */
+export const markAllNotificationsAsRead = async (workspaceId: string | null = null) => {
   return supabaseClient
-    .from('notifications')
-    .update({ readed_at: new Date().toISOString() })
-    .eq('receiver_user_id', userId)
-    .is('readed_at', null)
+    .rpc('mark_workspace_notifications_as_read', {
+      p_workspace_id: workspaceId || null
+    })
     .throwOnError()
 }

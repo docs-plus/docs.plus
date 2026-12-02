@@ -35,9 +35,9 @@ export const NewMessagesBanner = ({ count, sinceIso, onMarkAsRead }: NewMessages
         type="button"
         variant="ghost"
         size="xs"
-        className="text-primary-content hover:bg-primary-content/15 shrink-0"
+        className="text-primary-content hover:bg-primary-content/15 shrink-0 max-md:min-h-11 max-md:px-3"
         onClick={onMarkAsRead}>
-        Mark as read
+        Jump to latest
       </Button>
     </div>
   )

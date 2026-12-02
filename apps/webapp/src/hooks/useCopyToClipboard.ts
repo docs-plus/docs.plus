@@ -1,6 +1,6 @@
 import * as toast from '@components/toast'
 import { copyToClipboard as copyToClipboardUtil } from '@utils/clipboard'
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 export interface UseCopyToClipboardOptions {
   resetDelay?: number
@@ -30,7 +30,16 @@ export const useCopyToClipboard = (
 
   const [copied, setCopied] = useState(false)
   const [copying, setCopying] = useState(false)
-  const timeoutRef = useRef<NodeJS.Timeout | null>(null)
+  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (timeoutRef.current) {
+        clearTimeout(timeoutRef.current)
+        timeoutRef.current = null
+      }
+    }
+  }, [])
 
   const reset = useCallback(() => {
     setCopied(false)
@@ -44,6 +53,7 @@ export const useCopyToClipboard = (
     async (text: string): Promise<boolean> => {
       if (timeoutRef.current) {
         clearTimeout(timeoutRef.current)
+        timeoutRef.current = null
       }
 
       setCopying(true)
@@ -65,6 +75,7 @@ export const useCopyToClipboard = (
         onSuccess?.()
 
         timeoutRef.current = setTimeout(() => {
+          timeoutRef.current = null
           setCopied(false)
         }, resetDelay)
 

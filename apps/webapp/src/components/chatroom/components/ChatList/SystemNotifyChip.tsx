@@ -44,14 +44,22 @@ const MentionLabel = ({ message, className }: { message: MessageRow; className?:
     return <span className={twMerge('font-semibold', className)}>{label}</span>
   }
 
+  if (!message.user_id) {
+    return <span className={twMerge('font-semibold', className)}>@{username}</span>
+  }
+
   return (
-    <span
-      className={twMerge('mention text-primary cursor-pointer !p-0 font-semibold', className)}
+    <button
+      type="button"
+      className={twMerge(
+        'mention rounded-field focus-visible:ring-primary cursor-pointer border-0 bg-transparent !p-0 font-semibold text-[var(--primary-ink)] hover:underline focus-visible:ring-2 focus-visible:outline-none',
+        className
+      )}
       data-type="mention"
-      data-id={message.user_id ?? ''}
+      data-id={message.user_id}
       data-label={username}>
       @{username}
-    </span>
+    </button>
   )
 }
 

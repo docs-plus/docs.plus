@@ -31,7 +31,6 @@ export function FeedSeparator(props: Props) {
         )}>
         <span className="bg-error/40 h-px flex-1" aria-hidden />
         <span className="shrink-0 text-xs font-semibold text-[var(--error-ink)]">New messages</span>
-        <span className="badge badge-error badge-xs shrink-0 font-bold uppercase">New</span>
         <span className="bg-error/40 h-px flex-1" aria-hidden />
       </div>
     )

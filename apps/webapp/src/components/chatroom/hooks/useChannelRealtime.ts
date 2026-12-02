@@ -52,6 +52,7 @@ export type ChannelRealtimeArgs = {
   currentUserId: string | null
   currentUsername: string | null
   onBufferedArrival: (delta: BufferedArrival) => void
+  onTailAppend?: (maxSeq: number) => void
   feedMode?: ChannelFeedMode
 }
 
@@ -63,10 +64,13 @@ export const useChannelRealtime = ({
   currentUserId,
   currentUsername,
   onBufferedArrival,
+  onTailAppend,
   feedMode = 'all'
 }: ChannelRealtimeArgs) => {
   const feedModeRef = useRef(feedMode)
   feedModeRef.current = feedMode
+  const onTailAppendRef = useRef(onTailAppend)
+  onTailAppendRef.current = onTailAppend
   const arrivalBufferRef = useRef<Map<string, MessageItem>>(new Map())
   const updateBufferRef = useRef<Map<string, MessageItem>>(new Map())
   const deleteBufferRef = useRef<Set<string>>(new Set())
@@ -147,6 +151,7 @@ export const useChannelRealtime = ({
         .filter((item) => messageItemVisibleInFeed(item, feedModeRef.current))
 
       if (dataIncludesTailRef.current) {
+        let maxAppendedSentSeq = 0
         for (const item of sorted) {
           // Try in-place merge (covers optimistic → echo reconciliation).
           let merged = false
@@ -160,6 +165,9 @@ export const useChannelRealtime = ({
           if (merged) {
             if (typeof item.seq === 'number') {
               newestSeqRef.current = Math.max(newestSeqRef.current ?? 0, item.seq)
+              if (item.status === 'sent') {
+                maxAppendedSentSeq = Math.max(maxAppendedSentSeq, item.seq)
+              }
             }
             continue
           }
@@ -180,7 +188,13 @@ export const useChannelRealtime = ({
           }
           if (typeof item.seq === 'number') {
             newestSeqRef.current = Math.max(newestSeqRef.current ?? 0, item.seq)
+            if (item.status === 'sent') {
+              maxAppendedSentSeq = Math.max(maxAppendedSentSeq, item.seq)
+            }
           }
+        }
+        if (maxAppendedSentSeq > 0) {
+          onTailAppendRef.current?.(maxAppendedSentSeq)
         }
       } else if (detached.length > 0) {
         const tag = currentUsername ? `@${currentUsername}` : null

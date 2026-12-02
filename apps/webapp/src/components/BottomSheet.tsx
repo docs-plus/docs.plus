@@ -1,11 +1,5 @@
-import SignInSheet from '@components/auth/SignInSheet'
-import { BookmarkPanel } from '@components/bookmarkPanel'
-import { GalleryMenuSheet } from '@components/chatroom/components/ChatMediaGallery/GalleryOverflowMenu'
-import MessageReactionSheet from '@components/pages/document/components/chat/MessageReactionSheet'
-import HistoryCompareSheet from '@components/pages/history/mobile/HistoryCompareSheet'
-import { DocumentRowMenuSheet } from '@components/settings/components/DocumentRowMenu'
-import DocumentSettingsPanel from '@components/TipTap/toolbar/desktop/DocumentSettingsPanel'
-import FilterPanel from '@components/TipTap/toolbar/desktop/FilterPanel'
+import { ChunkLoadFallback } from '@components/ChunkLoadFallback'
+import { NotificationPanelSkeleton } from '@components/notificationPanel/components/NotificationPanelSkeleton'
 import {
   FloatingFocusManager,
   useDismiss,
@@ -18,15 +12,117 @@ import { type SheetData, type SheetDataMap, sheetTransitionHandlers, useSheetSto
 import { tabbablesIn } from '@utils/tabbables'
 import { twMerge } from '@utils/twMerge'
 import { useMotionValueEvent } from 'motion/react'
+import dynamic from 'next/dynamic'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Sheet, SheetProps } from 'react-modal-sheet'
 
-import { NotificationPanel } from './notificationPanel/desktop/NotificationPanel'
-import LinkEditorSheet from './TipTap/hyperlinkPopovers/LinkEditorSheet'
-import LinkPreviewSheet from './TipTap/hyperlinkPopovers/LinkPreviewSheet'
-import MediaControlsSheet from './TipTap/mediaPopovers/MediaControlsSheet'
-import MediaInsertSheet from './TipTap/mediaPopovers/MediaInsertSheet'
-import SlashMenuSheet from './TipTap/slash/SlashMenuSheet'
+const SheetBodySkeleton = () => (
+  <div className="flex flex-col gap-3 px-4 py-5" aria-hidden>
+    <div className="skeleton h-5 w-36" />
+    <div className="skeleton rounded-field h-11 w-full" />
+    <div className="skeleton rounded-field h-11 w-full" />
+    <div className="skeleton rounded-field h-11 w-3/4" />
+  </div>
+)
+
+// Every sheet body loads lazily via `next/dynamic` + `ChunkLoadFallback` (`CLAUDE.md:196`)
+// so editor, chat, emoji-mart, and sheet chunks stay out of `_app` and `/` first-load JS.
+const NotificationPanel = dynamic(
+  () => import('@components/notificationPanel/NotificationPanel').then((m) => m.NotificationPanel),
+  {
+    ssr: false,
+    loading: (p) => (
+      <ChunkLoadFallback {...p} skeleton={<NotificationPanelSkeleton variant="sheet" />} />
+    )
+  }
+)
+
+const FilterPanel = dynamic(() => import('@components/TipTap/toolbar/desktop/FilterPanel'), {
+  ssr: false,
+  loading: (p) => <ChunkLoadFallback {...p} skeleton={<SheetBodySkeleton />} />
+})
+
+const BookmarkPanel = dynamic(
+  () => import('@components/bookmarkPanel').then((m) => m.BookmarkPanel),
+  {
+    ssr: false,
+    loading: (p) => <ChunkLoadFallback {...p} skeleton={<SheetBodySkeleton />} />
+  }
+)
+
+const DocumentSettingsPanel = dynamic(
+  () => import('@components/TipTap/toolbar/desktop/DocumentSettingsPanel'),
+  {
+    ssr: false,
+    loading: (p) => <ChunkLoadFallback {...p} skeleton={<SheetBodySkeleton />} />
+  }
+)
+
+const LinkPreviewSheet = dynamic(() => import('./TipTap/hyperlinkPopovers/LinkPreviewSheet'), {
+  ssr: false,
+  loading: (p) => <ChunkLoadFallback {...p} skeleton={<SheetBodySkeleton />} />
+})
+
+const LinkEditorSheet = dynamic(() => import('./TipTap/hyperlinkPopovers/LinkEditorSheet'), {
+  ssr: false,
+  loading: (p) => <ChunkLoadFallback {...p} skeleton={<SheetBodySkeleton />} />
+})
+
+const MediaControlsSheet = dynamic(() => import('./TipTap/mediaPopovers/MediaControlsSheet'), {
+  ssr: false,
+  loading: (p) => <ChunkLoadFallback {...p} skeleton={<SheetBodySkeleton />} />
+})
+
+const MediaInsertSheet = dynamic(() => import('./TipTap/mediaPopovers/MediaInsertSheet'), {
+  ssr: false,
+  loading: (p) => <ChunkLoadFallback {...p} skeleton={<SheetBodySkeleton />} />
+})
+
+const SlashMenuSheet = dynamic(() => import('./TipTap/slash/SlashMenuSheet'), {
+  ssr: false,
+  loading: (p) => <ChunkLoadFallback {...p} skeleton={<SheetBodySkeleton />} />
+})
+
+const HistoryCompareSheet = dynamic(
+  () => import('@components/pages/history/mobile/HistoryCompareSheet'),
+  {
+    ssr: false,
+    loading: (p) => <ChunkLoadFallback {...p} skeleton={<SheetBodySkeleton />} />
+  }
+)
+
+const MessageReactionSheet = dynamic(
+  () => import('@components/pages/document/components/chat/MessageReactionSheet'),
+  {
+    ssr: false,
+    loading: (p) => <ChunkLoadFallback {...p} skeleton={<SheetBodySkeleton />} />
+  }
+)
+
+const SignInSheet = dynamic(() => import('@components/auth/SignInSheet'), {
+  ssr: false,
+  loading: (p) => <ChunkLoadFallback {...p} skeleton={<SheetBodySkeleton />} />
+})
+
+const DocumentRowMenuSheet = dynamic(
+  () =>
+    import('@components/settings/components/DocumentRowMenu').then((m) => m.DocumentRowMenuSheet),
+  {
+    ssr: false,
+    loading: (p) => <ChunkLoadFallback {...p} skeleton={<SheetBodySkeleton />} />
+  }
+)
+
+const GalleryMenuSheet = dynamic(
+  () =>
+    import('@components/chatroom/components/ChatMediaGallery/GalleryOverflowMenu').then(
+      (m) => m.GalleryMenuSheet
+    ),
+  {
+    ssr: false,
+    loading: (p) => <ChunkLoadFallback {...p} skeleton={<SheetBodySkeleton />} />
+  }
+)
 
 type SheetEntry<K extends keyof SheetDataMap> = {
   render: (data: SheetDataMap[K]) => React.ReactNode

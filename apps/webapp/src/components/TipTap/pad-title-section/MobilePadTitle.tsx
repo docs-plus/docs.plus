@@ -1,3 +1,7 @@
+import {
+  notificationBellAriaLabel,
+  NotificationBellBadge
+} from '@components/notificationPanel/components/NotificationBellBadge'
 import { useFadeAfterFirstSync } from '@components/pages/document/hooks/useFadeAfterFirstSync'
 import { useSettingsOpener } from '@components/settings/hooks/useSettingsOpener'
 import { SettingsTakeover } from '@components/settings/SettingsTakeover'
@@ -8,10 +12,9 @@ import { Avatar } from '@components/ui/Avatar'
 import Button from '@components/ui/Button'
 import { RenameDialog } from '@components/ui/dialogs/RenameDialog'
 import { ModalDrawerOpener } from '@components/ui/ModalDrawer'
-import UnreadBadge from '@components/ui/UnreadBadge'
-import { useNotificationCount } from '@hooks/useNotificationCount'
 import useUpdateDocMetadata from '@hooks/useUpdateDocMetadata'
 import { Icons } from '@icons'
+import { useNotificationCounts } from '@services/notificationClient'
 import { releasePadEditMode } from '@services/openHeadingChatroom'
 import {
   selectDocumentId,
@@ -118,24 +121,29 @@ const openNotificationsSheet = () => useSheetStore.getState().openSheet('notific
 
 const NotificationButton = () => {
   const workspaceId = useStore(selectDocumentId)
-  const unreadCount = useNotificationCount({ workspaceId })
+  const { workspace } = useNotificationCounts({ workspaceId, mode: 'realtime' })
 
   return (
     <Button
       variant="ghost"
       size="sm"
       shape="square"
-      className="relative"
+      className="relative min-h-11 min-w-11"
       onClick={openNotificationsSheet}
-      aria-label="Notifications"
+      aria-label={notificationBellAriaLabel(workspace.direct, workspace.passive)}
       tooltip="Notifications"
       tooltipPlacement="bottom">
-      <Icons.notificationsActive size={20} className="text-base-content/70 stroke-[1.75]" />
-      <UnreadBadge
-        count={unreadCount}
+      <Icons.notifications
+        size={20}
+        className="text-base-content/70 stroke-[1.75]"
+        aria-hidden="true"
+      />
+      <NotificationBellBadge
+        direct={workspace.direct}
+        passive={workspace.passive}
         size="xs"
-        variant="error"
-        className="absolute top-0.5 right-0.5"
+        badgeClassName="absolute top-1 right-1"
+        dotClassName="absolute top-2 right-2"
       />
     </Button>
   )
@@ -237,6 +245,7 @@ const MobilePadTitle = () => {
     canEditDocumentMetadata(state.settings.metadata, profileId)
   )
   const isSignedIn = useAuthStore(selectIsSignedIn)
+  const isAuthServiceAvailable = useStore((state) => state.settings.isAuthServiceAvailable)
   const [fadeIn] = useFadeAfterFirstSync()
   // The read↔edit crossfade plays from the first mode swap on, never on mount. At the
   // S0→S1 swap the S0 header already sits here, so a fade would blink it.
@@ -311,7 +320,7 @@ const MobilePadTitle = () => {
               <ProviderSyncStatus compact />
               <PrivateIndicator />
               <ReadOnlyIndicator />
-              {isSignedIn && <NotificationButton />}
+              {isAuthServiceAvailable && isSignedIn && <NotificationButton />}
               <UserProfileButton
                 user={user}
                 isSignedIn={isSignedIn}

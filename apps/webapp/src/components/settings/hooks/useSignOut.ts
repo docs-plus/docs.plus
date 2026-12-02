@@ -2,6 +2,7 @@ import { signOut } from '@api'
 import * as toast from '@components/toast'
 import { clearAllComposerDrafts } from '@db/messageComposerDB'
 import { clearMediaSession } from '@hooks/mediaSession'
+import { useAuthStore } from '@stores'
 import { isPushSupported, unregisterPushSubscription } from '@utils/push-notifications'
 import { supabaseClient } from '@utils/supabase'
 import { useState } from 'react'
@@ -18,7 +19,7 @@ export const useSignOut = () => {
     // Before signOut, because the RPC needs a live session. The next person on this browser
     // then gets no pushes for this account. Without permission no live subscription is left.
     if (isPushSupported() && Notification.permission === 'granted') {
-      await unregisterPushSubscription()
+      await unregisterPushSubscription(useAuthStore.getState().profile?.id)
     }
     const { error } = await signOut()
     if (error) {

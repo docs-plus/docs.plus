@@ -24,8 +24,13 @@ const BreadcrumbMobile = () => {
     return <ChatroomBreadcrumbSkeleton variant="mobile" />
   }
 
-  // A plain spacer, so screen readers do not announce an empty Breadcrumb landmark.
-  if (!headingPath.length) return <div className="min-w-0 flex-1" />
+  if (!headingPath.length) {
+    return (
+      <div className="min-w-0 flex-1">
+        <p className="text-base-content/60 truncate text-sm font-medium">Removed section</p>
+      </div>
+    )
+  }
 
   const ancestors = headingPath.slice(0, -1)
   const current = headingPath[headingPath.length - 1]

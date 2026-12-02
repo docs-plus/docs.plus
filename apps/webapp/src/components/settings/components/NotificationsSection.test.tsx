@@ -40,7 +40,11 @@ jest.mock('@components/toast', () => ({
 }))
 
 jest.mock('@components/pwa', () => ({
-  showPWAInstallPrompt: jest.fn()
+  forceShowPWAInstallPrompt: jest.fn()
+}))
+
+jest.mock('@hooks/useProfileSync', () => ({
+  broadcastProfileSync: jest.fn()
 }))
 
 jest.mock('@hooks/usePlatformDetection', () => ({
@@ -63,6 +67,7 @@ jest.mock('@hooks/usePushNotifications', () => ({
     error: null,
     errorCode: null,
     isRecoverable: false,
+    getLastError: () => null,
     subscribe: jest.fn(),
     unsubscribe: jest.fn()
   })

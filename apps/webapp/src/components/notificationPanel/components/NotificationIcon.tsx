@@ -1,30 +1,36 @@
 import { Tooltip } from '@components/ui/Tooltip'
 import { Icons } from '@icons'
+import type { ComponentType } from 'react'
+
+type IconComponent = ComponentType<{
+  size?: number
+  className?: string
+  'aria-hidden'?: boolean
+}>
+
+const NOTIFICATION_ICON_MAP: Record<string, { Icon: IconComponent; label: string }> = {
+  mention: { Icon: Icons.mention, label: 'Mention' },
+  message: { Icon: Icons.thread, label: 'Message' },
+  reply: { Icon: Icons.reply, label: 'Reply' },
+  reaction: { Icon: Icons.emoji, label: 'Reaction' },
+  thread_message: { Icon: Icons.messagesSquare, label: 'Thread message' },
+  channel_event: { Icon: Icons.megaphone, label: 'Channel event' },
+  direct_message: { Icon: Icons.mail, label: 'Direct message' },
+  invitation: { Icon: Icons.share, label: 'Invitation' },
+  content_change: { Icon: Icons.pencil, label: 'Document change' },
+  system_alert: { Icon: Icons.alert, label: 'System alert' }
+}
 
 const NotificationIcon = ({ type, size = 16 }: { type: string; size?: number }) => {
-  const iconProps = { size, className: 'text-base-content/60' }
-
-  const iconMap: Record<string, { icon: React.ReactNode; label: string }> = {
-    mention: { icon: <Icons.mention {...iconProps} />, label: 'Mention' },
-    message: { icon: <Icons.thread {...iconProps} />, label: 'Message' },
-    reply: { icon: <Icons.reply {...iconProps} />, label: 'Reply' },
-    reaction: { icon: <Icons.emoji {...iconProps} />, label: 'Reaction' },
-    thread_message: { icon: <Icons.messagesSquare {...iconProps} />, label: 'Thread message' },
-    channel_event: { icon: <Icons.megaphone {...iconProps} />, label: 'Channel event' },
-    direct_message: { icon: <Icons.mail {...iconProps} />, label: 'Direct message' },
-    invitation: { icon: <Icons.share {...iconProps} />, label: 'Invitation' },
-    content_change: { icon: <Icons.pencil {...iconProps} />, label: 'Document change' },
-    system_alert: { icon: <Icons.alert {...iconProps} />, label: 'System alert' }
-  }
-
-  const entry = iconMap[type]
+  const entry = NOTIFICATION_ICON_MAP[type]
   if (!entry) return null
+  const { Icon, label } = entry
 
   // The Tooltip shows on hover only, so the span carries the type name for assistive tech.
   return (
-    <Tooltip title={entry.label} placement="right">
-      <span role="img" aria-label={entry.label}>
-        {entry.icon}
+    <Tooltip title={label} placement="right">
+      <span role="img" aria-label={label}>
+        <Icon size={size} className="text-base-content/60" aria-hidden />
       </span>
     </Tooltip>
   )

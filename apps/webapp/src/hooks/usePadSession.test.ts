@@ -39,6 +39,13 @@ jest.mock('@stores', () => {
   const useChatStore = createStore((set: any) => ({
     channels: new Map(),
     clearAndInitialChannels: () => set({ channels: new Map() }),
+    resetPadChatState: () =>
+      set({
+        channels: new Map(),
+        optimisticUnread: new Map(),
+        channelMembers: new Map(),
+        unreadSuppressedChannelId: null
+      }),
     bulkSetChannels: (rows: Array<{ id: string }>) =>
       set((s: any) => ({ channels: new Map([...s.channels, ...rows.map((r) => [r.id, r])]) }))
   }))

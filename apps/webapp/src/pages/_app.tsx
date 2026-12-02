@@ -12,6 +12,7 @@ import {
   HOME_OG_IMAGE_WIDTH,
   HOME_SITE_URL
 } from '@components/pages/home/homeMetadata'
+import { AppLiveAnnouncer } from '@components/ui/AppLiveAnnouncer'
 import { MutationCache, QueryCache, QueryClient } from '@tanstack/react-query'
 import { trackEvent } from '@utils/analytics'
 import { installChunkLoadRecovery } from '@utils/chunkLoadRecovery'
@@ -216,7 +217,13 @@ export default function MyApp({
             a phone link-edit throws and Next paints the client crash page. */}
         <AppQueryClientRoot queryClient={queryClient}>
           <Component {...pageProps} />
-          <Toaster />
+          <AppLiveAnnouncer />
+          <Toaster
+            containerStyle={{
+              zIndex: 110,
+              bottom: 'max(1rem, env(safe-area-inset-bottom))'
+            }}
+          />
           <BottomSheet />
         </AppQueryClientRoot>
       </MotionConfig>

@@ -5,7 +5,7 @@ import { usePanelTabSwipe } from '@hooks/usePanelTabSwipe'
 import type { PanelSurfaceVariant } from '@types'
 import { sheetBodyPadClassName } from '@utils/sheetBodyPadding'
 import type { ReactNode, Ref } from 'react'
-import { Fragment, useCallback } from 'react'
+import { Fragment, useCallback, useId } from 'react'
 
 /** Lockstep with MOTION_PANEL_MS (200) — tab bar pill slide uses the same duration. */
 const TAB_CONTENT_FADE_CLASS = 'motion-safe:animate-[doc-content-in_200ms_ease-out_both]' as const
@@ -49,6 +49,14 @@ export function TabbedPanelBody<TTab extends string, TItem>({
   isError = false,
   errorState
 }: TabbedPanelBodyProps<TTab, TItem>) {
+  const baseId = useId()
+  const panelId = `${baseId}-panel`
+  const activeTabIndex = Math.max(
+    0,
+    tabs.findIndex((tab) => tab.label === activeTab)
+  )
+  const activeTabId = `${baseId}-tab-${activeTabIndex}`
+
   const isSheet = variant === 'sheet'
   const isEmpty = !isLoading && items.length === 0
   const { containerRef, slideStyle, scrollLocked, fadeEnter, isAnimating, handlers } =
@@ -74,6 +82,9 @@ export function TabbedPanelBody<TTab extends string, TItem>({
         activeTab={activeTab}
         onSelect={handleTabSelect}
         capitalize={capitalize}
+        idPrefix={baseId}
+        panelId={panelId}
+        touchTarget={isSheet}
       />
       <ScrollArea
         className={
@@ -84,8 +95,10 @@ export function TabbedPanelBody<TTab extends string, TItem>({
         hideScrollbar
         preserveWidth={false}>
         <div
+          id={panelId}
+          role="tabpanel"
+          aria-labelledby={activeTabId}
           ref={isSheet ? containerRef : undefined}
-          key={activeTab}
           style={slideStyle}
           className={fadeEnter ? TAB_CONTENT_FADE_CLASS : undefined}>
           {isLoading && items.length === 0 && loadingSkeleton}

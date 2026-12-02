@@ -1,20 +1,16 @@
 import { PostgrestResponse } from '@supabase/supabase-js'
-import { Database } from '@types'
+import { TNotification } from '@types'
 import { supabaseClient } from '@utils/supabase'
-
-type TNotification = Database['public']['Tables']['notifications']['Row']
 
 export const getLastReadNotification = async (
   userId: string,
-  workspaceId: string
-): Promise<
-  PostgrestResponse<TNotification & { sender: Database['public']['Tables']['users']['Row'] }>
-> => {
+  workspaceId: string | null = null
+): Promise<PostgrestResponse<TNotification>> => {
   return supabaseClient
     .rpc('get_workspace_notifications', {
-      p_user_id: userId,
-      p_workspace_id: workspaceId,
-      p_limit: 6,
+      p_user_id: userId || null,
+      p_workspace_id: workspaceId || null,
+      p_limit: 10,
       p_is_read: true
     })
     .throwOnError()
@@ -22,20 +18,17 @@ export const getLastReadNotification = async (
 
 export const getPaginatedLastReadNotifications = async (
   userId: string,
-  workspaceId: string,
+  workspaceId: string | null = null,
   page: number = 1,
   pageSize: number = 10
-): Promise<
-  PostgrestResponse<TNotification & { sender: Database['public']['Tables']['users']['Row'] }>
-> => {
-  const from = (page - 1) * pageSize
-  const _to = from + pageSize - 1
+): Promise<PostgrestResponse<TNotification>> => {
+  const offset = Math.max(0, (page - 1) * pageSize)
 
   return supabaseClient
     .rpc('get_workspace_notifications', {
-      p_user_id: userId,
-      p_workspace_id: workspaceId,
-      p_offset: from,
+      p_user_id: userId || null,
+      p_workspace_id: workspaceId || null,
+      p_offset: offset,
       p_limit: pageSize,
       p_is_read: true
     })

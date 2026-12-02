@@ -11,15 +11,15 @@ export const Loading = (content: React.ReactNode) => {
           // Theme-aware inverse surface (light-dark via color-scheme, no dark: variant)
           'surface-inverse-raised',
           'shadow-xl',
-          'transition-[opacity,transform] duration-200 ease-out',
-          t.visible ? 'translate-y-0 opacity-100' : 'translate-y-2 opacity-0',
+          'motion-safe:transition-[opacity,transform] motion-safe:duration-200 motion-safe:ease-out',
+          t.visible ? 'translate-y-0 opacity-100' : 'opacity-0 motion-safe:translate-y-2',
           // Functional 300ms delay, not motion: a fast job never flashes its spinner.
           // `backwards` fill hands opacity back to the exit transition afterwards.
-          'animate-[doc-content-in_120ms_ease-out_300ms_backwards]'
+          'motion-safe:animate-[doc-content-in_120ms_ease-out_300ms_backwards] motion-reduce:animate-[doc-content-in_0ms_step-end_300ms_backwards]'
         )}
         role="status"
         aria-live="polite">
-        <span className="loading loading-spinner loading-sm shrink-0" />
+        <span className="loading loading-spinner loading-sm shrink-0" aria-hidden="true" />
 
         <div className="flex-1 text-sm font-medium">{content}</div>
       </div>

@@ -1,16 +1,17 @@
 type Flush = () => Promise<unknown> | undefined
 
-let pendingFlush: Flush | null = null
+const pendingFlushes = new Set<Flush>()
 
-/** The open Notifications section registers its debounced save; returns the unregister. */
+/** Registers a pending preference flush handler; returns its unregister cleanup. */
 export const registerPendingPreferenceFlush = (flush: Flush) => {
-  pendingFlush = flush
+  pendingFlushes.add(flush)
   return () => {
-    if (pendingFlush === flush) pendingFlush = null
+    pendingFlushes.delete(flush)
   }
 }
 
 /** Sign-out awaits this first: after `signOut()` the RPC refuses the write (42501). */
 export const flushPendingPreferenceWrites = async () => {
-  await pendingFlush?.()
+  const flushes = Array.from(pendingFlushes)
+  await Promise.all(flushes.map((flush) => Promise.resolve(flush()).catch(() => undefined)))
 }

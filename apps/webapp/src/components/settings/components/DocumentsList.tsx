@@ -1,4 +1,5 @@
 import { ListGroupLabel } from '@components/ui/ListGroupLabel'
+import { useUnreadCountsByWorkspace } from '@services/notificationClient'
 import { twMerge } from '@utils/twMerge'
 import { useMemo } from 'react'
 
@@ -37,10 +38,9 @@ function DocumentsList({
   className
 }: DocumentsListProps) {
   const items = useMemo(() => buildDocumentsListItems(docs, scope.sortKey), [docs, scope.sortKey])
-  const { data: membersMap } = useDocumentMembers(
-    docs.map((d) => d.documentId),
-    !!scope.userId
-  )
+  const docIds = useMemo(() => docs.map((d) => d.documentId), [docs])
+  const { data: membersMap } = useDocumentMembers(docIds, !!scope.userId)
+  const { countsByWorkspace } = useUnreadCountsByWorkspace(docIds, { enabled: !!scope.userId })
   const { bindListRef, activeIndex, setActiveIndex, handleListKeyDown, handleDelete } = actions
 
   const isListView = viewMode === 'list'
@@ -75,6 +75,7 @@ function DocumentsList({
       doc: item.doc,
       scope,
       members: membersMap?.get(item.doc.documentId),
+      unread: countsByWorkspace[item.doc.documentId],
       onOpenDocument,
       index: item.index,
       isActive: item.index === activeIndex,

@@ -4,8 +4,13 @@ import { fireEvent, render, screen } from '@testing-library/react'
 
 import { DocumentRowMenuSheet, type DocumentRowMenuProps } from './DocumentRowMenu'
 
+const mockRpc = jest.fn(async () => ({ data: true, error: null }))
+
 jest.mock('@utils/supabase', () => ({
-  supabaseClient: { auth: { getSession: async () => ({ data: { session: null } }) } }
+  supabaseClient: {
+    auth: { getSession: async () => ({ data: { session: null } }) },
+    rpc: (...args: unknown[]) => mockRpc(...args)
+  }
 }))
 
 const props: DocumentRowMenuProps = {

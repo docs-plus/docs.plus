@@ -1,10 +1,11 @@
 import { FloatingTree } from '@floating-ui/react'
 import { useProfileSync } from '@hooks/useProfileSync'
+import { bindNotificationQueryClient } from '@services/notificationClient'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { getRoutePolicy } from '@utils/routePolicy'
 import dynamic from 'next/dynamic'
 import { useRouter } from 'next/router'
-import { ReactNode } from 'react'
+import { ReactNode, useEffect } from 'react'
 
 // The gallery is closed at load, so its code loads after hydration. Accepted gap: it has no
 // loader, so a failed chunk leaves the gallery unopenable. An error card here would show on
@@ -18,8 +19,10 @@ const ChatMediaGallery = dynamic(
 )
 
 // Inside the provider but outside the document shell, because it runs on every route.
-function ProfileSync() {
-  useProfileSync()
+// Realtime topic subscription inside `useProfileSync` is gated on `documentShell` so Home
+// opens zero WebSockets (`apps/webapp/CLAUDE.md:441`).
+function ProfileSync({ documentShell }: { documentShell: boolean }) {
+  useProfileSync({ documentShell })
   return null
 }
 
@@ -32,9 +35,11 @@ export function AppQueryClientRoot({ children, queryClient }: AppQueryClientRoot
   const router = useRouter()
   const { documentShell } = getRoutePolicy(router.pathname)
 
+  useEffect(() => bindNotificationQueryClient(queryClient), [queryClient])
+
   return (
     <QueryClientProvider client={queryClient}>
-      <ProfileSync />
+      <ProfileSync documentShell={documentShell} />
       {documentShell ? (
         <>
           <ChatMediaGallery />

@@ -1,33 +1,11 @@
 // -----------------------------------------------------------------------------
 // Service Worker Extension for Docs.plus
-// Handles: Lifecycle (activate/claim), Share target, Push notifications
-// Version: 2.4.0 - Imported by Workbox sw.js via importScripts
+// Handles: Share target, Push notifications, Push subscription rotation
+// Version: 2.5.0 - Imported by Workbox sw.js via importScripts
+// (Workbox owns SKIP_WAITING and clients.claim() — no duplicate listeners here.)
 // -----------------------------------------------------------------------------
 
 console.info("[SW Extension] Push notification handlers loaded");
-
-// ── Lifecycle: claim clients on activate ──
-// When a new SW activates (after SKIP_WAITING), immediately claim all
-// open tabs/windows so they start using the new SW without requiring
-// a manual page reload. This is critical for mobile PWA where the user
-// may not close/reopen the app.
-self.addEventListener("activate", (event) => {
-  console.info("[SW Extension] Activating — claiming all clients…");
-  event.waitUntil(self.clients.claim());
-});
-
-// Message handler for cross-tab communication and SW updates
-self.addEventListener("message", (event) => {
-  if (event.origin !== self.location.origin) return;
-  const data = event.data;
-
-  // Handle SKIP_WAITING from update hook (Workbox also handles this)
-  if (data && data.type === "SKIP_WAITING") {
-    console.info("[SW Extension] Received SKIP_WAITING, activating new version…");
-    self.skipWaiting();
-    return;
-  }
-});
 
 // Share target: Android posts a shared file to /receive (manifest share_target).
 // A page cannot read a POST body, so the worker keeps the file in Cache Storage and
@@ -44,7 +22,8 @@ self.addEventListener("fetch", (event) => {
 });
 
 async function stashSharedFile(request) {
-  const back = (query) => Response.redirect(new URL(`/receive?${query}`, self.location.origin).href, 303);
+  const back = (query) =>
+    Response.redirect(new URL(`/receive?${query}`, self.location.origin).href, 303);
   try {
     const form = await request.formData();
     const file = form.get("file");
@@ -72,15 +51,11 @@ async function stashSharedFile(request) {
 // Push Notification Handlers
 // -----------------------------------------------------------------------------
 
-// -----------------------------------------------------------------------------
-// Notification Content Builder (Single Source of Truth)
-// -----------------------------------------------------------------------------
-
 /**
- * Build notification title based on type and sender
- * @param {string} type - Notification type (mention, reply, reaction, etc.)
- * @param {string} senderName - Display name of the sender
- * @returns {string} Human-readable notification title
+ * Build notification title based on type and sender.
+ * @param {string} type
+ * @param {string} senderName
+ * @returns {string}
  */
 function buildNotificationTitle(type, senderName) {
   const name = senderName || "Someone";
@@ -110,14 +85,12 @@ function buildNotificationTitle(type, senderName) {
 }
 
 /**
- * Build notification body/preview text
- * @param {object} data - Push notification payload
- * @returns {string} Notification body text
+ * Build notification body/preview text.
+ * @param {object} data
+ * @returns {string}
  */
 function buildNotificationBody(data) {
-  // Use message preview if available
   if (data.message_preview) {
-    // Truncate long messages
     const maxLength = 100;
     if (data.message_preview.length > maxLength) {
       return data.message_preview.substring(0, maxLength) + "...";
@@ -125,7 +98,6 @@ function buildNotificationBody(data) {
     return data.message_preview;
   }
 
-  // Fallback based on type
   switch (data.type) {
     case "mention":
       return "You were mentioned in a conversation";
@@ -137,6 +109,47 @@ function buildNotificationBody(data) {
       return "You have a new invitation";
     default:
       return "";
+  }
+}
+
+/**
+ * Mirror unread count onto the installed PWA icon from background pushes.
+ * Never throws in browsers without Badging API support.
+ */
+async function updateBadgeFromPush(data) {
+  try {
+    if (!self.navigator || typeof self.navigator.setAppBadge !== "function") return;
+    if (typeof data.unread_count === "number" && Number.isFinite(data.unread_count)) {
+      if (data.unread_count > 0) {
+        await self.navigator.setAppBadge(Math.floor(data.unread_count));
+      } else if (typeof self.navigator.clearAppBadge === "function") {
+        await self.navigator.clearAppBadge();
+      }
+      return;
+    }
+    // Indeterminate badge dot when payload omits exact count.
+    await self.navigator.setAppBadge();
+  } catch {
+    // Best effort on background push.
+  }
+}
+
+/** Close any other open OS notifications for the same channel when one is clicked. */
+async function closeStaleChannelNotifications(channelId) {
+  if (!channelId || typeof self.registration.getNotifications !== "function") return;
+  try {
+    const list = await self.registration.getNotifications();
+    for (const item of list) {
+      const itemData = item.data || {};
+      if (
+        itemData.channel_id === channelId ||
+        (typeof itemData.url === "string" && itemData.url.includes(`chatroom=${channelId}`))
+      ) {
+        item.close();
+      }
+    }
+  } catch {
+    // Best effort cleanup.
   }
 }
 
@@ -157,48 +170,88 @@ self.addEventListener("push", (event) => {
   // Use notification_id as tag so each notification is unique on iOS.
   // iOS Safari does NOT support `renotify` — using a generic tag like "mention"
   // would cause each new mention to silently replace the previous one.
-  const tag = data.notification_id || `${data.type}-${Date.now()}`;
+  const tag = data.notification_id || `${data.type || "notif"}-${Date.now()}`;
+
+  const notificationData = {
+    url: data.action_url || "/",
+    notification_id: data.notification_id,
+    channel_id: data.channel_id || null,
+  };
 
   const options = {
     body: buildNotificationBody(data),
     icon: data.sender_avatar || "/icons/android-chrome-192x192.png",
-    badge: "/icons/favicon-32x32.png",
+    badge: "/icons/badge-monochrome-72x72.png",
     tag,
     renotify: true,
     requireInteraction: false,
-    data: {
-      url: data.action_url || "/",
-      notification_id: data.notification_id,
-    },
+    data: notificationData,
   };
 
-  event.waitUntil(self.registration.showNotification(title, options));
+  // Chain a minimal fallback for iOS 16.4+ where remote icons or extended options can reject.
+  const showPromise = self.registration.showNotification(title, options).catch((error) => {
+    console.warn("[SW Extension] showNotification failed, retrying minimal fallback", error);
+    return self.registration.showNotification(title, {
+      body: options.body,
+      tag,
+      data: notificationData,
+    });
+  });
+
+  event.waitUntil(Promise.all([showPromise, updateBadgeFromPush(data)]));
+});
+
+// Handle browser-initiated push subscription rotation
+self.addEventListener("pushsubscriptionchange", (event) => {
+  event.waitUntil(
+    (async () => {
+      try {
+        const key = event.oldSubscription?.options?.applicationServerKey;
+        if (key && self.registration?.pushManager) {
+          await self.registration.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: key,
+          });
+        }
+        const clientList = await clients.matchAll({ type: "window", includeUncontrolled: true });
+        for (const client of clientList) {
+          if (client.url.startsWith(self.location.origin)) {
+            client.postMessage({ type: "PUSH_SUBSCRIPTION_CHANGED" });
+          }
+        }
+      } catch (error) {
+        console.warn("[SW Extension] pushsubscriptionchange recovery deferred to next load", error);
+      }
+    })()
+  );
 });
 
 // Handle notification click
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
 
+  const payloadData = event.notification.data || {};
+  const channelId = payloadData.channel_id || null;
+
   // action_url comes from the payload, so only a same-origin path may open.
   let url = "/";
   try {
-    const target = new URL(event.notification.data?.url || "/", self.location.origin);
+    const target = new URL(payloadData.url || "/", self.location.origin);
     if (target.origin === self.location.origin) url = target.href;
   } catch {}
 
   event.waitUntil(
-    clients
-      .matchAll({ type: "window", includeUncontrolled: true })
-      .then((clientList) => {
-        // Check if there's already a window open
+    Promise.all([
+      closeStaleChannelNotifications(channelId),
+      clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientList) => {
         for (const client of clientList) {
-          if (client.url.includes(self.location.origin) && "focus" in client) {
-            // Focus existing window and navigate
+          if (client.url.startsWith(self.location.origin) && "focus" in client) {
             client.focus();
             client.postMessage({
               type: "NOTIFICATION_CLICK",
-              url: url,
-              notification_id: event.notification.data?.notification_id,
+              url,
+              notification_id: payloadData.notification_id,
+              channel_id: channelId,
             });
             return;
           }
@@ -206,17 +259,16 @@ self.addEventListener("notificationclick", (event) => {
         // Open new window if none exists. It gets no postMessage, so the id goes in the
         // URL. The page marks it read once the session exists.
         if (clients.openWindow) {
-          const notificationId = event.notification.data?.notification_id;
+          const notificationId = payloadData.notification_id;
           if (!notificationId) return clients.openWindow(url);
           const target = new URL(url, self.location.origin);
           target.searchParams.set("notification_id", String(notificationId));
           return clients.openWindow(target.href);
         }
-      })
+      }),
+    ])
   );
 });
 
-// Handle notification close (for analytics if needed)
-self.addEventListener("notificationclose", (event) => {
-  // Optional: track dismissed notifications
-});
+// Handle notification close (reserved for future telemetry)
+self.addEventListener("notificationclose", () => {});

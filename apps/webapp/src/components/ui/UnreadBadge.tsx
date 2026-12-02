@@ -49,9 +49,7 @@ const UnreadBadge = ({
         sizeClasses[size],
         variantClasses[variant],
         className
-      )}
-      aria-live="polite"
-      aria-atomic="true">
+      )}>
       {/* The reels render every digit 0-9, so they stay out of the tree; the text is the one name. */}
       <span className="inline-flex" aria-hidden>
         <RollingNumber value={count} max={max} />

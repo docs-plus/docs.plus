@@ -1,4 +1,6 @@
-import { getChannels, getChannelsWithMessageCounts, joinWorkspace } from '@api'
+import { getChannels, getChannelsWithMessageCounts, joinWorkspace, setDocumentFollow } from '@api'
+import { FOLLOW_INTENT_PARAM } from '@components/TipTap/toolbar/desktop/documentSettingsRows'
+import * as toast from '@components/toast'
 import { closeOpenChatRoom } from '@services/openHeadingChatroom'
 import { useAuthStore, useChatStore, useStore } from '@stores'
 import type { Channel } from '@types'
@@ -24,6 +26,31 @@ async function fetchChannels(documentId: string, userId: string | undefined): Pr
 }
 
 /**
+ * `?follow=1` is a visitor's Follow intent carried through sign-in. Read and strip it in one
+ * step, so a StrictMode double effect or a second join answer cannot apply it twice.
+ */
+function consumeFollowIntent(): boolean {
+  const url = new URL(window.location.href)
+  if (url.searchParams.get(FOLLOW_INTENT_PARAM) !== '1') return false
+  url.searchParams.delete(FOLLOW_INTENT_PARAM)
+  // Keep `history.state`: the Next router reads it to restore the page on Back.
+  window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`)
+  return true
+}
+
+/** Needs the membership row, so it runs only after `join_workspace` answered. */
+async function applyFollowIntent(documentId: string): Promise<void> {
+  try {
+    const res = await setDocumentFollow({ documentId, follow: true })
+    if (res.error || !res.data) throw res.error ?? new Error('No membership row')
+    toast.Success('Following document updates')
+  } catch (error) {
+    logger.error('[follow intent]', error, { documentId })
+    toast.Error('Could not follow this document')
+  }
+}
+
+/**
  * The Pad session. It seeds the store, loads channels and joins the workspace.
  * The pad page stays mounted across a document switch, so all three reset for a new one.
  * It never gates rendering: the provider stays the page's only gate.
@@ -42,11 +69,11 @@ export default function usePadSession(doc: DocumentMetadata): void {
   // Close A's room before B paints, while the presence channel is still A's.
   useLayoutEffect(() => closeOpenChatRoom, [documentId])
 
-  // bulkSetChannels only merges, so this is the only clear on a switch. Forget the
-  // loaded key too: a quick A to B to A must load A's channels again.
+  // Reset channels, optimistic unreads, member rows, and tail suppression atomically
+  // on pad switch. Forget the loaded key too: A -> B -> A must reload A's channels.
   useEffect(() => {
     channelsLoadedKeyRef.current = ''
-    useChatStore.getState().clearAndInitialChannels([])
+    useChatStore.getState().resetPadChatState()
   }, [documentId])
 
   useEffect(() => {
@@ -93,6 +120,7 @@ export default function usePadSession(doc: DocumentMetadata): void {
         if (joinKeyRef.current !== sessionKey) return
         if (response.error) throw response.error
         setWorkspaceSetting('workspaceJoin', 'joined')
+        if (consumeFollowIntent()) return applyFollowIntent(documentId)
       })
       .catch((error) => {
         console.error('[workspace], joinWorkspaceRequest!', error)

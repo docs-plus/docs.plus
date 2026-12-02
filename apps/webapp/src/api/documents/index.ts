@@ -1,5 +1,6 @@
 export { ConversionError } from './conversionErrors'
 export * from './exportDocument'
+export * from './getDocumentTitles'
 export * from './importCaps'
 export * from './importDocument'
 export * from './types'

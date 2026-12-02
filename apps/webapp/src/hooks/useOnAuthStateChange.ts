@@ -1,9 +1,12 @@
 import { applySignedInProfile } from '@components/auth/applySignedInProfile'
 import { handleAuthLanding } from '@components/auth/authLanding'
-import { useAuthStore } from '@stores'
+import { resetNotificationPreferencesQueue } from '@components/settings/hooks/useUpdateNotificationPreferences'
+import { resetSectionChangesVisit } from '@components/toc/hooks/useSectionChanges'
+import { resetNotificationClient } from '@services/notificationClient'
+import { pushDevice } from '@services/pushDevice'
+import { useAuthStore, useChatStore } from '@stores'
 import type { User } from '@supabase/supabase-js'
 import { trackSignUpOnce } from '@utils/analytics'
-import { writeAppBadge } from '@utils/appBadge'
 import { setObservabilityUser } from '@utils/observability'
 import { supabaseClient } from '@utils/supabase'
 import { useCallback, useEffect } from 'react'
@@ -59,8 +62,21 @@ export const useOnAuthStateChange = () => {
         getUserProfile(session.user)
       }
       if (event === 'SIGNED_OUT') {
-        // The bell hook stops at a null profile, so it never zeroes the app icon.
-        writeAppBadge(0)
+        const previousUserId =
+          useAuthStore.getState().profile?.id ?? useAuthStore.getState().session?.id ?? null
+        // Clear notification caches, dedupe entries, realtime bindings, and app badge.
+        resetNotificationClient()
+        resetNotificationPreferencesQueue()
+        resetSectionChangesVisit()
+        const chatState = useChatStore.getState()
+        chatState.resetPadChatState()
+        chatState.clearBookmarks()
+        chatState.setBookmarkTab('in progress', 0)
+        chatState.setBookmarkTab('archive', 0)
+        chatState.setBookmarkTab('read', 0)
+        chatState.setBookmarkActiveTab('in progress')
+        chatState.setBookmarkPage(1)
+        void pushDevice.onSignOut(previousUserId)
         // Every sign-out path and every other tab lands here.
         void clearMediaSession()
         setObservabilityUser(null)
