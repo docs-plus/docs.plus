@@ -66,4 +66,27 @@ describe('workbox-runtime-caching markdown negotiation isolation', () => {
       cacheName: 'others'
     })
   })
+
+  it('serializes every plugin callback cleanly when workbox-build flattens newlines to spaces', async () => {
+    const pluginRules = rules.filter(
+      (rule) => rule.options?.cacheName === 'next-data' || rule.options?.cacheName === 'others'
+    )
+    expect(pluginRules).toHaveLength(2)
+
+    for (const rule of pluginRules) {
+      const plugins = rule.options?.plugins ?? []
+      const stripPlugin = plugins.find((plugin) => typeof plugin.cacheKeyWillBeUsed === 'function')
+      expect(stripPlugin).toBeDefined()
+
+      // workbox-build collapses plugin function newlines to spaces in sw.js.
+      const flattened = stripPlugin.cacheKeyWillBeUsed.toString().replace(/\s+/g, ' ')
+      const compiled = vm.runInNewContext(`(${flattened})`, { URL })
+
+      const withParam = { url: 'https://docs.plus/my-pad?notification_id=n-1&tab=doc' }
+      expect(await compiled({ request: withParam })).toBe('https://docs.plus/my-pad?tab=doc')
+
+      const withoutParam = { url: 'https://docs.plus/my-pad?tab=doc' }
+      expect(await compiled({ request: withoutParam })).toBe(withoutParam)
+    }
+  })
 })

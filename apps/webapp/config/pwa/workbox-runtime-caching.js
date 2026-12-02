@@ -1,8 +1,25 @@
 const defaultCache = require('next-pwa/cache')
 
-// next-pwa serializes each route's urlPattern via Function.toString() into sw.js.
-// Matchers must be self-contained: no module-scope references inside urlPattern
-// functions or the worker throws ReferenceError on intercept.
+// next-pwa serializes each route's urlPattern and plugin functions via Function.toString()
+// into sw.js. Matchers and plugin callbacks must be self-contained: no module-scope
+// references inside them or the worker throws ReferenceError on intercept.
+
+// Strip one-shot `notification_id` query param from Workbox cache keys so opening a push
+// link never stores duplicate per-notification entries in `others` or `next-data`.
+// workbox-build flattens plugin callbacks to a single line in sw.js while Prettier (`semi: false`)
+// omits statement semicolons, so every internal statement must terminate with `}` (no ASI).
+const stripNotificationIdPlugin = {
+  cacheKeyWillBeUsed: async ({ request }) =>
+    ((url) => {
+      if (!url.searchParams.has('notification_id')) {
+        return request
+      }
+      if (url.searchParams.delete('notification_id') === undefined) {
+        return url.href
+      }
+      return url.href
+    })(new URL(request.url))
+}
 
 // Default next-pwa rules 3/5/6 and 13 intercept cross-origin subresources. SW fetch()
 // is gated by connect-src, not img/media/script-src. Do not enumerate remote hosts in
@@ -10,6 +27,7 @@ const defaultCache = require('next-pwa/cache')
 // script (NetworkFirst has no cache fallback, so a blocked gtag.js/widgets.js throws
 // an uncaught `no-response`).
 let adapted = 0
+let cacheKeyAdapted = 0
 
 const cache = defaultCache.map((route) => {
   const pattern = route.urlPattern
@@ -72,6 +90,17 @@ const cache = defaultCache.map((route) => {
     }
   }
 
+  if (route.options?.cacheName === 'next-data' || route.options?.cacheName === 'others') {
+    cacheKeyAdapted++
+    return {
+      ...route,
+      options: {
+        ...route.options,
+        plugins: [...(route.options.plugins || []), stripNotificationIdPlugin]
+      }
+    }
+  }
+
   return route
 })
 
@@ -83,6 +112,14 @@ if (adapted !== EXPECTED_ADAPTED) {
   throw new Error(
     `[workbox-runtime-caching] adapted ${adapted} cross-origin media rules, expected ${EXPECTED_ADAPTED}. ` +
       `The next-pwa default cache changed — re-verify the rule discriminators.`
+  )
+}
+
+const EXPECTED_CACHE_KEY_ADAPTED = 2
+if (cacheKeyAdapted !== EXPECTED_CACHE_KEY_ADAPTED) {
+  throw new Error(
+    `[workbox-runtime-caching] adapted ${cacheKeyAdapted} notification_id cache-key rules, expected ${EXPECTED_CACHE_KEY_ADAPTED}. ` +
+      `The next-pwa default cache changed — re-verify next-data/others rules.`
   )
 }
 
@@ -121,10 +158,29 @@ const markdownNegotiationRule = {
   handler: 'NetworkOnly'
 }
 
+// Unsubscribe links carry signed one-time/undo tokens and render per-token HTML from
+// rest-api via Next rewrite. Never cache them in `others` or serve a stale confirm page.
+const unsubscribeRule = {
+  urlPattern: ({ url }) =>
+    url.pathname === '/unsubscribe' ||
+    url.pathname.startsWith('/unsubscribe/') ||
+    url.pathname === '/api/email/unsubscribe',
+  handler: 'NetworkOnly'
+}
+
+// Inbound share target (/receive) carries one-shot query flags and pulls transient files
+// from SHARE_CACHE. Keep it out of Workbox Cache Storage so offline/stale pages never replay.
+const receiveShareTargetRule = {
+  urlPattern: ({ url }) => url.pathname === '/receive' || url.pathname.startsWith('/receive/'),
+  handler: 'NetworkOnly'
+}
+
 module.exports = [
   credentialedRequestRule,
   mcpStatusProbeRule,
   padHovercardRule,
   markdownNegotiationRule,
+  unsubscribeRule,
+  receiveShareTargetRule,
   ...cache
 ]
