@@ -58,6 +58,8 @@ COPY apps/github-relay/package.json ./apps/github-relay/
 COPY packages/supabase/package.json ./packages/supabase/
 COPY packages/email-templates ./packages/email-templates
 COPY packages/pad-url ./packages/pad-url
+# Raw TypeScript source consumed by webapp builder; manifest-only here so source edits keep build-extensions and builder installs CACHED.
+COPY packages/doc-diff/package.json ./packages/doc-diff/
 # floating-popover/floating-tooltip are bundled into hyperlink/hypermultimedia dist (not
 # external), so their source must be present and built before those extensions build.
 COPY packages/floating-popover ./packages/floating-popover
@@ -201,6 +203,7 @@ RUN bun install --frozen-lockfile --ignore-scripts
 # existing directory, so apps/webapp/node_modules survives.
 # Never add --link here: it overrides the directory mode and defeats the merge.
 COPY apps/webapp ./apps/webapp
+COPY packages/doc-diff ./packages/doc-diff
 # src/types/history.ts type-imports VersionTrigger from here, and next build typechecks.
 COPY apps/hocuspocus.server/src/types/versionTrigger.ts ./apps/hocuspocus.server/src/types/versionTrigger.ts
 

@@ -42,6 +42,7 @@
     "prisma": "7.10.1"
   },
   "dependencies": {
+    "@docs.plus/doc-diff": "workspace:*",
     "@docs.plus/email-templates": "workspace:*",
     "@docs.plus/extension-hyperlink": "workspace:*",
     "@docs.plus/extension-hypermultimedia": "workspace:*",

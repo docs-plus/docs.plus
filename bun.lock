@@ -91,6 +91,7 @@
       "name": "@docs.plus/hocuspocus",
       "version": "2.3.7",
       "dependencies": {
+        "@docs.plus/doc-diff": "workspace:*",
         "@docs.plus/email-templates": "workspace:*",
         "@docs.plus/extension-hyperlink": "workspace:*",
         "@docs.plus/extension-hypermultimedia": "workspace:*",
@@ -157,6 +158,7 @@
         "@dicebear/core": "^10.7.0",
         "@dicebear/styles": "^10.6.0",
         "@dnd-kit/core": "^6.3.1",
+        "@docs.plus/doc-diff": "workspace:*",
         "@docs.plus/extension-hyperlink": "workspace:*",
         "@docs.plus/extension-hypermultimedia": "workspace:*",
         "@docs.plus/extension-indent": "workspace:*",
@@ -414,6 +416,19 @@
       "peerDependencies": {
         "@tiptap/core": "catalog:",
         "@tiptap/pm": "catalog:",
+      },
+    },
+    "packages/doc-diff": {
+      "name": "@docs.plus/doc-diff",
+      "version": "1.0.0",
+      "devDependencies": {
+        "@tiptap/pm": "catalog:",
+        "bun-types": "catalog:",
+        "yjs": "catalog:",
+      },
+      "peerDependencies": {
+        "@tiptap/pm": "catalog:",
+        "yjs": "catalog:",
       },
     },
     "packages/document-swarm": {
@@ -942,6 +957,8 @@
     "@dnd-kit/utilities": ["@dnd-kit/utilities@3.2.2", "", { "dependencies": { "tslib": "^2.0.0" }, "peerDependencies": { "react": ">=16.8.0" } }, "sha512-+MKAJEOfaBe5SmV6t34p80MMKhjvUz0vRrvVJbPT0WElzaOJ/1xs+D+KDv+tD/NE5ujfrChEcshd4fLn0wpiqg=="],
 
     "@docs.plus/admin-dashboard": ["@docs.plus/admin-dashboard@workspace:apps/admin-dashboard"],
+
+    "@docs.plus/doc-diff": ["@docs.plus/doc-diff@workspace:packages/doc-diff"],
 
     "@docs.plus/document-swarm": ["@docs.plus/document-swarm@workspace:packages/document-swarm"],
 

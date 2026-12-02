@@ -267,6 +267,11 @@ if (!(await runGate('pad url', ['bun', 'run', '--filter', '@docs.plus/pad-url', 
   failed = true
 }
 
+// Shared ProseMirror canonicalization, block-sharded diffing, and Yjs authorship.
+if (!(await runGate('doc diff', ['bun', 'run', '--filter', '@docs.plus/doc-diff', 'test']))) {
+  failed = true
+}
+
 if (
   !(await runGate('github relay', ['bun', 'run', '--filter', '@docs.plus/github-relay', 'test']))
 ) {
