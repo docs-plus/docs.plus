@@ -6,48 +6,64 @@
 
 import { resolveMx } from 'node:dns/promises'
 
-import {
-  buildDigestEmail,
-  renderNotificationEmail,
-  renderUnsubscribePage
-} from '@docs.plus/email-templates'
+import { renderUnsubscribePage } from '@docs.plus/email-templates'
 import { zValidator } from '@hono/zod-validator'
-import { type Context, Hono } from 'hono'
+import { type Context, Hono, type MiddlewareHandler } from 'hono'
 import { z } from 'zod'
 
 import { config } from '../config/env'
 import { houseEnvelopeHook } from '../http/envelope'
 import { verifyServiceRole } from '../lib/auth'
-import { emailGateway } from '../lib/email'
-import { recordEmailBounce } from '../lib/email/bounces'
+import { getEmailGatewayHealth, sendGenericEmail } from '../lib/email'
+import { recordEmailBounce } from '../lib/email/delivery'
+import { isRecord } from '../lib/isRecord'
 import { emailLogger } from '../lib/logger'
+import { emailUnsubscribeActionsTotal } from '../lib/metrics'
 import { getServiceRoleClient } from '../lib/supabase'
-import { type UnsubscribePayload, verifyUnsubscribeToken } from '../lib/unsubscribeToken'
+import {
+  signUnsubscribeToken,
+  type UnsubscribeAction,
+  type UnsubscribePayload,
+  verifyUnsubscribeToken
+} from '../lib/unsubscribeToken'
+import { TIMED_OUT, withinTimeout } from '../lib/withinTimeout'
+import { emailValidateRateLimiter } from '../middleware'
 import {
   emailBounceSchema,
   sendGenericEmailSchema,
   validateEmailBody
 } from '../schemas/email.schema'
-import type { DigestDocument } from '../types/email.types'
+import { renderEmailPreview } from './emailPreview'
 
 const emailRouter = new Hono()
 
 /** Do not swap for `z.string().email()`. */
 const HOUSE_EMAIL_REGEX = /^[\w-]+(\.[\w-]+)*@([a-z\d-]+(\.[a-z\d-]+)*\.[a-z]{2,7})$/i
+const MX_LOOKUP_TIMEOUT_MS = 2_000
+
+const requireServiceRole: MiddlewareHandler = async (c, next) => {
+  if (!verifyServiceRole(c.req.header('Authorization'))) {
+    return c.json({ error: 'Unauthorized' }, 401)
+  }
+  await next()
+}
+
+/** Bounds DNS MX resolution so hanging resolvers cannot tie up a request slot. */
+async function resolveMxBounded(domain: string, timeoutMs = MX_LOOKUP_TIMEOUT_MS) {
+  const result = await withinTimeout(resolveMx(domain), timeoutMs)
+  if (result === TIMED_OUT) throw new Error('MX lookup timeout')
+  return result
+}
 
 emailRouter.post(
   '/send-generic',
   zValidator('json', sendGenericEmailSchema, houseEnvelopeHook),
+  requireServiceRole,
   async (c) => {
-    const authHeader = c.req.header('Authorization')
-    if (!verifyServiceRole(authHeader)) {
-      return c.json({ error: 'Unauthorized' }, 401)
-    }
-
     try {
       const payload = c.req.valid('json')
 
-      const result = await emailGateway.sendGenericEmail({
+      const result = await sendGenericEmail({
         to: [payload.to],
         subject: payload.subject,
         html: payload.html,
@@ -70,7 +86,7 @@ emailRouter.post(
 /** Public, so status only (#423). The admin Email setup page has the detail. */
 emailRouter.get('/health', async (c) => {
   try {
-    const { queue_connected } = await emailGateway.getHealth()
+    const { queue_connected } = await getEmailGatewayHealth()
     const ready = config.email.delivery.status === 'ready'
     return c.json({ status: ready && queue_connected ? 'ok' : 'degraded', queue_connected })
   } catch (err) {
@@ -81,7 +97,7 @@ emailRouter.get('/health', async (c) => {
 
 emailRouter.get('/status', (c) => {
   return c.json({
-    operational: emailGateway.isOperational(),
+    operational: config.email.delivery.status === 'ready',
     timestamp: new Date().toISOString()
   })
 })
@@ -89,6 +105,7 @@ emailRouter.get('/status', (c) => {
 /** Public. Both answers are 200 `{ isValid }`. */
 emailRouter.post(
   '/validate',
+  emailValidateRateLimiter,
   zValidator('json', validateEmailBody, houseEnvelopeHook),
   async (c) => {
     const { email } = c.req.valid('json')
@@ -97,220 +114,61 @@ emailRouter.post(
     }
 
     try {
-      await resolveMx(email.slice(email.lastIndexOf('@') + 1))
-      return c.json({ isValid: true })
+      const records = await resolveMxBounded(email.slice(email.lastIndexOf('@') + 1))
+      return c.json({ isValid: records.length > 0 })
     } catch {
       return c.json({ isValid: false })
     }
   }
 )
 
-/** A hard bounce auto-disables email for that user, inside the RPC. */
-emailRouter.post('/bounce', zValidator('json', emailBounceSchema, houseEnvelopeHook), async (c) => {
-  const authHeader = c.req.header('Authorization')
-  if (!verifyServiceRole(authHeader)) {
-    return c.json({ error: 'Unauthorized' }, 401)
-  }
-
-  const event = c.req.valid('json')
-  try {
-    const bounceId = await recordEmailBounce(event)
-    return c.json({
-      success: true,
-      bounce_id: bounceId,
-      auto_suppressed: event.bounce_type === 'hard'
-    })
-  } catch (err) {
-    emailLogger.error({ err }, 'Error processing bounce webhook')
-    return c.json({ error: 'Failed to record bounce' }, 500)
-  }
-})
-
-/**
- * Typed as `DigestDocument` so the one surface built for eyeballing the mail
- * cannot drift from the payload it stands for. The untyped fixture it replaces
- * carried no `content_changes`, so the Change block never rendered here.
- */
-function digestPreviewDocuments(appUrl: string): DigestDocument[] {
-  return [
-    {
-      name: 'API Documentation',
-      slug: 'api-documentation',
-      url: `${appUrl}/api-documentation`,
-      workspace_id: 'Zrl8S6a5609d4ViFEf5',
-      channels: [
-        {
-          name: 'general',
-          id: 'ch-001',
-          url: `${appUrl}/api-documentation?chatroom=ch-001`,
-          notifications: [
-            {
-              type: 'mention',
-              sender_name: 'John Doe',
-              message_preview: 'Hey @Jane, can you review the auth section?',
-              action_url: `${appUrl}/api-documentation?chatroom=ch-001`,
-              created_at: new Date(Date.now() - 3600000).toISOString()
-            },
-            {
-              type: 'reply',
-              sender_name: 'Alice Chen',
-              message_preview: "I've added the rate limiting docs as discussed.",
-              action_url: `${appUrl}/api-documentation?chatroom=ch-001`,
-              created_at: new Date(Date.now() - 7200000).toISOString()
-            }
-          ]
-        }
-      ],
-      content_changes: {
-        document_id: 'Zrl8S6a5609d4ViFEf5',
-        since: new Date(Date.now() - 7200000).toISOString(),
-        fromLastLeft: true,
-        contributorCount: 3,
-        sections: [
-          {
-            text: 'Rate limiting',
-            url: `${appUrl}/api-documentation?id=rate-limiting`,
-            status: 'modified',
-            tocId: 'rate-limiting',
-            runs: [
-              { kind: 'same', text: 'Requests over the cap ' },
-              { kind: 'removed', text: 'fail' },
-              { kind: 'added', text: ' wait' },
-              {
-                kind: 'same',
-                text: '. Later retries use the same key and stay in the queue until a slot opens.'
-              }
-            ],
-            chats: [
-              {
-                type: 'message',
-                sender_name: 'Lena',
-                message_preview: 'The cap should wait, not fail.',
-                action_url: `${appUrl}/api-documentation?chatroom=rate-limiting`,
-                created_at: '2026-09-21T09:14:00.000Z'
-              }
-            ]
-          },
-          {
-            text: 'Error codes',
-            url: `${appUrl}/api-documentation?id=error-codes`,
-            status: 'modified',
-            tocId: 'error-codes'
-          },
-          {
-            text: 'Webhooks',
-            url: `${appUrl}/api-documentation?id=webhooks`,
-            status: 'added',
-            tocId: 'webhooks',
-            runs: [{ kind: 'added', text: 'We send a POST to your URL for each event.' }]
-          },
-          {
-            text: 'Legacy tokens',
-            url: `${appUrl}/api-documentation`,
-            status: 'removed',
-            runs: [{ kind: 'removed', text: 'Legacy tokens stop working on 1 March.' }]
-          },
-          {
-            text: 'Pagination',
-            url: `${appUrl}/api-documentation?id=pagination`,
-            status: 'moved',
-            tocId: 'pagination'
-          },
-          {
-            text: 'Authentication',
-            url: `${appUrl}/api-documentation?id=authentication`,
-            status: 'modified',
-            previousLevel: 2,
-            tocId: 'authentication'
-          },
-          {
-            text: '',
-            url: `${appUrl}/api-documentation`,
-            status: 'added',
-            runs: [{ kind: 'added', text: 'A paragraph under a heading with no name.' }]
-          }
-        ]
-      }
-    },
-    {
-      name: 'Product Roadmap',
-      slug: 'product-roadmap',
-      url: `${appUrl}/product-roadmap`,
-      workspace_id: 'Kp2Rt9x4471b8QaWLm3',
-      // No sections means no detail could be computed or placed, so the mail shows the note line.
-      content_changes: {
-        document_id: 'Kp2Rt9x4471b8QaWLm3',
-        since: new Date(Date.now() - 14400000).toISOString(),
-        fromLastLeft: false
-      },
-      channels: [
-        {
-          name: 'q1-planning',
-          id: 'ch-002',
-          url: `${appUrl}/product-roadmap?chatroom=ch-002`,
-          notifications: [
-            {
-              type: 'reaction',
-              sender_name: 'Bob Wilson',
-              message_preview: 'Reacted to your message about the timeline',
-              action_url: `${appUrl}/product-roadmap?chatroom=ch-002`,
-              created_at: new Date(Date.now() - 14400000).toISOString()
-            }
-          ]
-        }
-      ]
+/** Hard bounces and complaints auto-disable email for that user inside the RPC. */
+emailRouter.post(
+  '/bounce',
+  zValidator('json', emailBounceSchema, houseEnvelopeHook),
+  requireServiceRole,
+  async (c) => {
+    const event = c.req.valid('json')
+    try {
+      const bounceId = await recordEmailBounce(event)
+      return c.json({
+        success: true,
+        bounce_id: bounceId,
+        auto_suppressed: event.bounce_type === 'hard' || event.bounce_type === 'complaint'
+      })
+    } catch (err) {
+      emailLogger.error({ err }, 'Error processing bounce webhook')
+      return c.json({ error: 'Failed to record bounce' }, 500)
     }
-  ]
-}
+  }
+)
 
 /** Renders a template against hardcoded sample data, for visual testing only. */
-emailRouter.get('/preview/:type', async (c) => {
-  const authHeader = c.req.header('Authorization')
-  if (!verifyServiceRole(authHeader)) {
-    return c.json({ error: 'Unauthorized' }, 401)
-  }
-
+emailRouter.get('/preview/:type', requireServiceRole, (c) => {
   const type = c.req.param('type')
-  const appUrl = config.email.appUrl
-
-  if (type === 'notification') {
-    const html = renderNotificationEmail({
-      recipientName: 'Jane Smith',
-      senderName: 'John Doe',
-      notificationType: 'mention',
-      messagePreview:
-        "Hey @Jane, can you review the latest changes to the API docs? I've updated the authentication section.",
-      actionUrl: `${appUrl}/api-documentation?chatroom=general`,
-      documentName: 'API Documentation',
-      channelName: 'general'
-    })
-    return c.html(html)
+  const html = renderEmailPreview(type, config.email.appUrl)
+  if (html === null) {
+    return c.json({ error: `Unknown template type: ${type}. Use "notification" or "digest".` }, 400)
   }
-
-  if (type === 'digest') {
-    const { html } = buildDigestEmail({
-      recipientName: 'Jane Smith',
-      frequency: 'daily',
-      documents: digestPreviewDocuments(appUrl),
-      periodEnd: new Date().toISOString()
-    })
-    return c.html(html)
-  }
-
-  return c.json({ error: `Unknown template type: ${type}. Use "notification" or "digest".` }, 400)
+  return c.html(html)
 })
 
 interface UnsubscribeResult {
   success: boolean
   user_id?: string
   action?: string
+  action_description?: string
   message?: string
   email?: string
+  prev?: Record<string, unknown> | null
   error?: string
 }
 
 type UnsubscribeOutcome =
-  { status: 'ok'; result: UnsubscribeResult } | { status: 'unconfigured' } | { status: 'failed' }
+  | { status: 'ok'; payload: UnsubscribePayload; result: UnsubscribeResult }
+  | { status: 'invalid'; message: string }
+  | { status: 'unconfigured' }
+  | { status: 'failed' }
 
 const INVALID_TOKEN_MESSAGE = 'This unsubscribe link is invalid or has expired.'
 const SERVICE_ERROR_PAGE = {
@@ -319,6 +177,71 @@ const SERVICE_ERROR_PAGE = {
 }
 const INVALID_TOKEN_PAGE = { title: 'Unable to unsubscribe', message: INVALID_TOKEN_MESSAGE }
 
+interface UnsubscribeConfirmCopy {
+  title: string
+  message: string
+  confirmLabel: string
+  warning?: string
+}
+
+const CONFIRM_COPY: Record<UnsubscribeAction, UnsubscribeConfirmCopy> = {
+  mentions: {
+    title: 'Unsubscribe from mentions?',
+    message:
+      'Stop receiving email notifications when someone mentions you. Nothing changes until you confirm.',
+    confirmLabel: 'Unsubscribe from mentions'
+  },
+  replies: {
+    title: 'Unsubscribe from replies?',
+    message:
+      'Stop receiving email notifications when someone replies to your messages. Nothing changes until you confirm.',
+    confirmLabel: 'Unsubscribe from replies'
+  },
+  reactions: {
+    title: 'Unsubscribe from reactions?',
+    message:
+      'Stop receiving email notifications when someone reacts to your messages. Nothing changes until you confirm.',
+    confirmLabel: 'Unsubscribe from reactions'
+  },
+  digest: {
+    title: 'Unsubscribe from digests?',
+    message:
+      'Stop receiving Change digest emails from docs.plus. Immediate mention and reply emails stay on. Nothing changes until you confirm.',
+    confirmLabel: 'Unsubscribe from digests'
+  },
+  all: {
+    title: 'Unsubscribe from all emails?',
+    message:
+      'Stop receiving all notification and digest emails from docs.plus. Nothing changes until you confirm.',
+    confirmLabel: 'Unsubscribe from all'
+  },
+  unfollow_doc: {
+    title: 'Unfollow this document?',
+    message:
+      'Stop receiving Change digest emails for this document. Immediate mentions and other documents stay on. Nothing changes until you confirm.',
+    confirmLabel: 'Unfollow this document'
+  },
+  weekly: {
+    title: 'Switch to weekly emails?',
+    message:
+      'Change your email schedule to a single weekly digest. Nothing changes until you confirm.',
+    confirmLabel: 'Switch to weekly',
+    warning:
+      'Switching to weekly also batches chat notification emails (mentions, replies, and reactions) into your weekly digest instead of sending them immediately.'
+  },
+  undo: {
+    title: 'Undo email change?',
+    message: 'Restore your previous email notification preference.',
+    confirmLabel: 'Undo'
+  }
+}
+
+const COMPLETED_TITLE: Partial<Record<UnsubscribeAction, string>> = {
+  unfollow_doc: 'Unfollowed document',
+  weekly: 'Switched to weekly',
+  undo: 'Preferences restored'
+}
+
 /** The one token check. GET and POST both call it, so they cannot disagree on a token. */
 function checkUnsubscribeToken(token: string): UnsubscribePayload | 'unconfigured' | null {
   const secret = config.email.unsubscribeSecret
@@ -326,15 +249,26 @@ function checkUnsubscribeToken(token: string): UnsubscribePayload | 'unconfigure
     emailLogger.error('EMAIL_UNSUBSCRIBE_SECRET is not set — cannot verify unsubscribe tokens')
     return 'unconfigured'
   }
-  return verifyUnsubscribeToken({ token, secret })
+  return verifyUnsubscribeToken({
+    token,
+    secret,
+    previousSecret: config.email.unsubscribeSecretPrevious || undefined
+  })
 }
+
+const renderRuntimeUnsubscribePage = (
+  params: Omit<Parameters<typeof renderUnsubscribePage>[0], 'appUrl'>
+): string => renderUnsubscribePage({ ...params, appUrl: config.email.appUrl })
 
 /**
  * Identity comes from the token, which is verified here rather than in Postgres.
  * A missing secret and a missing client are both `unconfigured`: neither is the
  * visitor's fault, and each must not read to them as an expired link.
  */
-async function processUnsubscribe(token: string): Promise<UnsubscribeOutcome> {
+async function processUnsubscribe(
+  token: string,
+  via: 'email link' | 'List-Unsubscribe-Post'
+): Promise<UnsubscribeOutcome> {
   const supabase = getServiceRoleClient()
   if (!supabase) {
     emailLogger.error('Supabase service-role client is not configured for unsubscribe')
@@ -343,22 +277,30 @@ async function processUnsubscribe(token: string): Promise<UnsubscribeOutcome> {
 
   const payload = checkUnsubscribeToken(token)
   if (payload === 'unconfigured') return { status: 'unconfigured' }
-  if (!payload) {
-    return {
-      status: 'ok',
-      result: { success: false, error: 'invalid_token', message: INVALID_TOKEN_MESSAGE }
-    }
-  }
+  if (!payload) return { status: 'invalid', message: INVALID_TOKEN_MESSAGE }
 
-  const { data, error } = await supabase.rpc('apply_unsubscribe', {
+  const rpcArgs: Record<string, unknown> = {
     p_user_id: payload.uid,
     p_action: payload.act
-  })
+  }
+  if (payload.doc !== undefined) rpcArgs.p_document_id = payload.doc
+  if (payload.prev !== undefined) rpcArgs.p_prev = payload.prev
+
+  const { data, error } = await supabase.rpc('apply_unsubscribe', rpcArgs)
   if (error) {
     emailLogger.error({ err: error }, 'apply_unsubscribe RPC failed')
     return { status: 'failed' }
   }
-  return { status: 'ok', result: data as UnsubscribeResult }
+
+  const result = data as UnsubscribeResult
+  if (result.success) {
+    emailUnsubscribeActionsTotal.inc({ action: payload.act })
+    emailLogger.info(
+      { user_id: result.user_id, action: result.action },
+      `User unsubscribed via ${via}`
+    )
+  }
+  return { status: 'ok', payload, result }
 }
 
 /**
@@ -367,44 +309,57 @@ async function processUnsubscribe(token: string): Promise<UnsubscribeOutcome> {
  */
 async function applyUnsubscribeAsPage(c: Context, token: string): Promise<Response> {
   try {
-    const outcome = await processUnsubscribe(token)
+    const outcome = await processUnsubscribe(token, 'email link')
 
-    if (outcome.status !== 'ok') return c.html(renderUnsubscribePage(SERVICE_ERROR_PAGE))
+    if (outcome.status === 'unconfigured' || outcome.status === 'failed') {
+      return c.html(renderRuntimeUnsubscribePage(SERVICE_ERROR_PAGE), 500)
+    }
+    if (outcome.status === 'invalid') {
+      return c.html(renderRuntimeUnsubscribePage(INVALID_TOKEN_PAGE), 400)
+    }
 
-    const result = outcome.result
+    const { payload, result } = outcome
 
     if (result.success) {
-      emailLogger.info(
-        {
-          user_id: result.user_id,
-          action: result.action
-        },
-        'User unsubscribed via email link'
-      )
+      // Mint a 15-minute signed undo token only after POST confirmation succeeds.
+      const undoToken =
+        payload.act !== 'undo' && isRecord(result.prev) && config.email.unsubscribeSecret
+          ? signUnsubscribeToken({
+              userId: payload.uid,
+              action: 'undo',
+              secret: config.email.unsubscribeSecret,
+              doc: payload.doc,
+              prev: result.prev
+            })
+          : undefined
 
       return c.html(
-        renderUnsubscribePage({
-          title: 'Unsubscribed',
-          message: result.message || 'You have been unsubscribed successfully.',
+        renderRuntimeUnsubscribePage({
+          title: COMPLETED_TITLE[payload.act] ?? 'Unsubscribed',
+          message: result.message || 'Your email preferences have been updated.',
           email: result.email,
+          undoToken,
           showHomeLink: true
-        })
+        }),
+        200
       )
     }
 
     return c.html(
-      renderUnsubscribePage({
+      renderRuntimeUnsubscribePage({
         ...INVALID_TOKEN_PAGE,
         message: result.message || INVALID_TOKEN_MESSAGE
-      })
+      }),
+      400
     )
   } catch (err) {
     emailLogger.error({ err }, 'Error processing unsubscribe')
     return c.html(
-      renderUnsubscribePage({
+      renderRuntimeUnsubscribePage({
         title: 'Error',
         message: 'An unexpected error occurred. Please try again later.'
-      })
+      }),
+      500
     )
   }
 }
@@ -418,23 +373,28 @@ emailRouter.get('/unsubscribe', (c) => {
 
   if (!token) {
     return c.html(
-      renderUnsubscribePage({
+      renderRuntimeUnsubscribePage({
         title: 'Invalid link',
         message: 'This unsubscribe link is missing required information.'
-      })
+      }),
+      400
     )
   }
 
   const payload = checkUnsubscribeToken(token)
-  if (payload === 'unconfigured') return c.html(renderUnsubscribePage(SERVICE_ERROR_PAGE))
-  if (!payload) return c.html(renderUnsubscribePage(INVALID_TOKEN_PAGE))
+  if (payload === 'unconfigured') {
+    return c.html(renderRuntimeUnsubscribePage(SERVICE_ERROR_PAGE), 500)
+  }
+  if (!payload) {
+    return c.html(renderRuntimeUnsubscribePage(INVALID_TOKEN_PAGE), 400)
+  }
 
   return c.html(
-    renderUnsubscribePage({
-      title: 'Unsubscribe?',
-      message: 'Press Unsubscribe to stop these emails. Nothing changes until you press it.',
+    renderRuntimeUnsubscribePage({
+      ...CONFIRM_COPY[payload.act],
       confirm: true
-    })
+    }),
+    200
   )
 })
 
@@ -455,7 +415,7 @@ emailRouter.post(
     }
 
     try {
-      const outcome = await processUnsubscribe(token)
+      const outcome = await processUnsubscribe(token, 'List-Unsubscribe-Post')
 
       if (outcome.status === 'unconfigured') {
         return c.json({ error: 'Service not configured' }, 500)
@@ -463,17 +423,12 @@ emailRouter.post(
       if (outcome.status === 'failed') {
         return c.json({ error: 'Failed to process unsubscribe' }, 500)
       }
+      if (outcome.status === 'invalid') {
+        return c.json({ error: 'Invalid token' }, 400)
+      }
 
       const result = outcome.result
-
       if (result.success) {
-        emailLogger.info(
-          {
-            user_id: result.user_id,
-            action: result.action
-          },
-          'User unsubscribed via List-Unsubscribe-Post'
-        )
         return c.json({ success: true })
       }
 

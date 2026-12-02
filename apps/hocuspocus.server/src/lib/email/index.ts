@@ -11,20 +11,50 @@ export type {
   EmailJobData,
   EmailResult,
   EmailStatus,
-  EmailStatusCallback,
   GenericEmailRequest,
   NotificationEmailRequest,
   NotificationType
 } from '../../types/email.types'
-export { sendNewDocumentNotification } from './document-notification'
 export {
-  getEmailQueueConsumerHealth,
-  startEmailQueueConsumer,
-  stopEmailQueueConsumer
-} from './pgmqConsumer'
-export { createEmailWorker, getEmailDlqDepth, getEmailQueueHealth, queueEmail } from './queue'
-export { updateSupabaseEmailStatus } from './sender'
-export { emailGateway, EmailGatewayService } from './service'
+  deliverEmail,
+  oneClickUrl,
+  recordEmailBounce,
+  unsubscribeLinkUrl,
+  updateSupabaseEmailStatuses
+} from './delivery'
+export {
+  DEFAULT_DIGEST_MAX_KB,
+  DIGEST_MAX_KB_MAX,
+  DIGEST_MAX_KB_MIN,
+  type DigestGrouping,
+  resolveHeadingLabel
+} from './digest'
+export {
+  discardEmailDlqEntry,
+  drainEmailDeadLetterQueue,
+  getEmailDlqDepth,
+  listEmailDlqEntries,
+  replayEmailDlqEntry
+} from './dlq'
+export { sendNewDocumentNotification } from './newDocumentEmail'
+export {
+  checkEmailProviderConnection,
+  closeEmailQueue,
+  createEmailWorker,
+  getEmailDeadLetterQueue,
+  getEmailGatewayHealth,
+  getEmailQueue,
+  getEmailQueueHealth,
+  logEmailConfig,
+  queueEmail,
+  sendGenericEmail
+} from './queue'
+export {
+  readDigestGrouping,
+  readDigestMaxKb,
+  writeDigestGrouping,
+  writeDigestMaxKb
+} from './settings'
 export {
   buildDigestEmail,
   buildListUnsubscribeHeaders,

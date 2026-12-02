@@ -1,5 +1,5 @@
 import { adminLogger } from '../../lib/logger'
-import { pushGateway } from '../../lib/push'
+import { getPushGatewayHealth } from '../../lib/push'
 import type { ListUsersQuery, PushActivityQuery } from '../../schemas/admin.schema'
 import type { AppContext } from '../../types/hono.types'
 import * as users from '../services/adminUsers.service'
@@ -18,8 +18,9 @@ export const getNotificationStatsAdmin = rpcRoute({
   errMsg: 'Failed to fetch notification statistics'
 })
 
-/** Answers 200 even when push is down, so the dashboard reads VAPID and queue flags from the body. */
-export const getPushGatewayAdmin = async (c: AppContext) => c.json(await pushGateway.getHealth())
+/** Answers 200 even when push is down, so the dashboard reads VAPID and sent counts from the body. */
+export const getPushGatewayAdmin = async (c: AppContext) =>
+  c.json(await getPushGatewayHealth(c.get('prisma')))
 
 export async function getPushPipelineAdmin(c: AppContext) {
   const supabase = getSupabaseClient()

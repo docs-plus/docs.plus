@@ -9,7 +9,7 @@ import type { EmailBounceEvent } from '../../../types/email.types'
 import { toDeliveryEvent } from '../domain/resend/toDeliveryEvent'
 import { verifySignature } from '../domain/resend/verifySignature'
 import type { DeliveryEvent } from '../domain/types'
-import type { WebhookDedupe } from '../infra/webhookDedupe'
+import type { DedupeClaim, WebhookDedupe } from '../infra/webhookDedupe'
 
 const MAX_WEBHOOK_BODY_BYTES = 64 * 1024
 
@@ -33,32 +33,46 @@ const unauthorized = (c: Context): Response =>
 
 type RecordableEvent = Exclude<DeliveryEvent, { type: 'ignored' }>
 
-const applyEvent = async (event: RecordableEvent, deps: ControllerDeps): Promise<void> => {
+const applyRecipientEvent = async (
+  event: RecordableEvent,
+  email: string,
+  deps: ControllerDeps
+): Promise<void> => {
   if (event.type === 'failed') {
     // Resend accepted the send and failed it later, for example on a used-up
     // quota. `err_kind` operator lets incident-email-operator count it.
     const err = new EmailSendError('operator', event.reason ?? 'unknown', 'Resend failed the email')
     deps.logger.error(
-      { err, jobId: event.jobId, provider: 'resend', to: event.emails.map(maskEmail).join(',') },
+      { err, jobId: event.jobId, provider: 'resend', to: maskEmail(email) },
       'Email failed after send'
     )
     return
   }
 
   const bounceType = event.type === 'complaint' ? 'complaint' : 'hard'
-  for (const email of event.emails) {
-    await deps.recordEmailBounce({
-      email,
-      bounce_type: bounceType,
-      provider: 'resend',
-      reason: event.reason
-    })
+  await deps.recordEmailBounce({
+    email,
+    bounce_type: bounceType,
+    provider: 'resend',
+    reason: event.reason
+  })
+}
+
+const uniqueRecipients = (emails: readonly string[]): string[] => {
+  const seen = new Map<string, string>()
+  for (const raw of emails) {
+    const trimmed = raw.trim()
+    const key = trimmed.toLowerCase()
+    if (key && !seen.has(key)) seen.set(key, trimmed)
   }
+  return [...seen.values()]
 }
 
 /**
- * Order is fixed: raw body, signature, then the dedupe claim. A key is never
- * claimed for an unsigned request, so a forger cannot block a real event.
+ * Order is fixed: raw body, signature, then per-recipient `(svixId, email)` dedupe
+ * claim. A key is never claimed for an unsigned request, so a forger cannot block a
+ * real event, and a partial failure on a multi-recipient event never re-records
+ * recipients already marked done.
  */
 export const createController =
   (deps: ControllerDeps): Handler =>
@@ -91,32 +105,41 @@ export const createController =
     const event = toDeliveryEvent(payload, deps.namespaceTag)
     if (event.type === 'ignored') return ok(c, { received: true })
 
-    let claim
-    try {
-      claim = await deps.dedupe.claim(svixId)
-    } catch (err) {
-      deps.logger.error({ err, svixId }, 'email webhook dedupe unavailable')
-      return fail(c, 503, 'SERVICE_UNAVAILABLE', 'Event not recorded. Retry later.')
+    let hadPending = false
+    for (const email of uniqueRecipients(event.emails)) {
+      let claim: DedupeClaim
+      try {
+        claim = await deps.dedupe.claim(svixId, email)
+      } catch (err) {
+        deps.logger.error({ err, svixId }, 'email webhook dedupe unavailable')
+        return fail(c, 503, 'SERVICE_UNAVAILABLE', 'Event not recorded. Retry later.')
+      }
+      // `done` is a redelivery of a recorded recipient: a 409 would make Svix retry it.
+      if (claim === 'done') continue
+      if (claim === 'pending') {
+        hadPending = true
+        continue
+      }
+
+      try {
+        await applyRecipientEvent(event, email, deps)
+      } catch (err) {
+        deps.logger.error({ err, svixId, type: event.type }, 'email webhook event not recorded')
+        await deps.dedupe.release(svixId, email).catch((releaseErr: unknown) => {
+          deps.logger.warn({ err: releaseErr, svixId }, 'email webhook key not released')
+        })
+        return fail(c, 500, 'INTERNAL_SERVER_ERROR', 'Event not recorded. Retry later.')
+      }
+
+      // The write stands. A lost done mark only lets a redelivery after 60 s write again.
+      await deps.dedupe.markDone(svixId, email).catch((err: unknown) => {
+        deps.logger.warn({ err, svixId }, 'email webhook key not marked done')
+      })
     }
-    // `done` is a redelivery of a recorded event: a 409 would make Svix retry it.
-    if (claim === 'done') return ok(c, { received: true })
-    if (claim === 'pending') {
+
+    if (hadPending) {
       return fail(c, 409, 'CONFLICT', 'This event is still being recorded. Retry later.')
     }
 
-    try {
-      await applyEvent(event, deps)
-    } catch (err) {
-      deps.logger.error({ err, svixId, type: event.type }, 'email webhook event not recorded')
-      await deps.dedupe.release(svixId).catch((releaseErr: unknown) => {
-        deps.logger.warn({ err: releaseErr, svixId }, 'email webhook key not released')
-      })
-      return fail(c, 500, 'INTERNAL_SERVER_ERROR', 'Event not recorded. Retry later.')
-    }
-
-    // The write stands. A lost done mark only lets a redelivery after 60 s write again.
-    await deps.dedupe.markDone(svixId).catch((err: unknown) => {
-      deps.logger.warn({ err, svixId }, 'email webhook key not marked done')
-    })
     return ok(c, { received: true })
   }

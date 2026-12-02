@@ -6,8 +6,10 @@ type EmailEnv = Parameters<typeof resolveEmailConfig>[0]
 
 // The parsed shape env.schema hands over when nothing email-related is set.
 const UNSET: EmailEnv = {
+  NODE_ENV: 'development',
   EMAIL_PROVIDER: undefined,
   EMAIL_FROM: undefined,
+  EMAIL_UNSUBSCRIBE_SECRET: '',
   RESEND_API_KEY: undefined,
   SENDGRID_API_KEY: undefined,
   SMTP_HOST: '',
@@ -179,6 +181,37 @@ describe('resolveEmailConfig', () => {
       expect(namespaceOf({ PUBLIC_RESTAPI_URL: '', APP_URL: 'https://docs.acme.com/' })).toBe(
         'docs.acme.com'
       )
+    })
+  })
+
+  describe('EMAIL_UNSUBSCRIBE_SECRET in production', () => {
+    test('fails to invalid in production when email is configured without a secret', () => {
+      expect(
+        problemsOf(resolve({ ...SMTP_READY, NODE_ENV: 'production', EMAIL_UNSUBSCRIBE_SECRET: '' }))
+      ).toEqual(['EMAIL_UNSUBSCRIBE_SECRET is required in production when email is configured'])
+    })
+
+    test('fails to invalid in production when the secret is whitespace only', () => {
+      expect(
+        problemsOf(
+          resolve({ ...SMTP_READY, NODE_ENV: 'production', EMAIL_UNSUBSCRIBE_SECRET: '   ' })
+        )
+      ).toEqual(['EMAIL_UNSUBSCRIBE_SECRET is required in production when email is configured'])
+    })
+
+    test('is ready in production when EMAIL_UNSUBSCRIBE_SECRET is set', () => {
+      const result = resolve({
+        ...SMTP_READY,
+        NODE_ENV: 'production',
+        EMAIL_UNSUBSCRIBE_SECRET: 'a-strong-production-secret-at-least-32-chars'
+      })
+      expect(result.status).toBe('ready')
+    })
+
+    test('stays off in production when no email provider is configured', () => {
+      expect(resolve({ NODE_ENV: 'production', EMAIL_UNSUBSCRIBE_SECRET: '' })).toEqual({
+        status: 'off'
+      })
     })
   })
 })

@@ -1,5 +1,5 @@
 /**
- * Writes a Supabase `document_access` row for every Private document in Prisma (#396).
+ * Writes a Supabase `document_access` row for every Private or trashed document in Prisma (#396, #856).
  * Until it runs, their chat stays open. Dry run by default; `--apply` upserts, so re-runs are safe.
  * Run: bun --env-file=../../.env.local scripts/backfill-document-access.ts [--apply]
  */
@@ -9,13 +9,19 @@ import { prisma } from '../src/lib/prisma'
 const APPLY = process.argv.includes('--apply')
 
 const rows = await prisma.documentMetadata.findMany({
-  where: { isPrivate: true },
-  select: { documentId: true, ownerId: true },
+  where: {
+    OR: [{ isPrivate: true }, { deletedAt: { not: null } }]
+  },
+  select: { documentId: true, isPrivate: true, ownerId: true, deletedAt: true },
   orderBy: { documentId: 'asc' }
 })
 
-console.log(`Private documents in Prisma: ${rows.length}`)
-for (const row of rows) console.log(`  ${row.documentId} owner=${row.ownerId ?? 'none'}`)
+console.log(`Private or trashed documents in Prisma: ${rows.length}`)
+for (const row of rows) {
+  console.log(
+    `  ${row.documentId} private=${row.isPrivate} deleted=${row.deletedAt !== null} owner=${row.ownerId ?? 'none'}`
+  )
+}
 
 if (!APPLY) {
   console.log('\nDry run. Pass --apply to write the mirror rows.')
@@ -28,8 +34,9 @@ for (const row of rows) {
   try {
     await writeDocumentAccessMirror({
       documentId: row.documentId,
-      isPrivate: true,
-      ownerId: row.ownerId
+      isPrivate: row.isPrivate,
+      ownerId: row.ownerId,
+      isDeleted: row.deletedAt !== null
     })
   } catch (error) {
     failed++

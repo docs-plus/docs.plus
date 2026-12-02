@@ -118,8 +118,7 @@ describe('createDocumentWithContent', () => {
 
   test('writes the access mirror once before the transaction and sets isPrivate true across uniqueSlug retries', async () => {
     const { prisma, events, metadataCreates } = makePrismaRecorder({ collideFirst: true })
-    const mirrorCalls: Array<{ documentId: string; isPrivate: boolean; ownerId: string | null }> =
-      []
+    const mirrorCalls: Array<Parameters<WriteAccessMirror>[0]> = []
     const mirror: WriteAccessMirror = async (params) => {
       events.push('mirror')
       mirrorCalls.push(params)
@@ -139,7 +138,8 @@ describe('createDocumentWithContent', () => {
     expect(mirrorCalls[0]).toEqual({
       documentId: metadataCreates[0]?.documentId as string,
       isPrivate: true,
-      ownerId: 'user-1'
+      ownerId: 'user-1',
+      isDeleted: false
     })
     expect(events).toEqual(['mirror', 'tx:1', 'tx:2'])
     expect(metadataCreates[0]?.isPrivate).toBe(true)

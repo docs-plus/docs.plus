@@ -1,15 +1,15 @@
-import type { Job } from 'bullmq'
-
-import { EmailDeadLetterQueue } from '../../lib/email/queue'
+import { mapWithConcurrency } from '../../lib/concurrency'
+import { discardEmailDlqEntry, listEmailDlqEntries, replayEmailDlqEntry } from '../../lib/email/dlq'
 import { adminLogger } from '../../lib/logger'
 import { maskEmail } from '../../lib/maskEmail'
-import { pushDeadLetterQueue } from '../../lib/push/queue'
 import type {
+  AdminReasonBody,
   AuditEmailBouncesQuery,
   AuditFailedSubsQuery,
   BulkDeleteInput,
   DeleteInactiveSubsInput,
   DisableFailedSubsInput,
+  DlqJobIdParam,
   DlqQuery,
   GhostAccountsQuery,
   GhostBulkDeleteInput,
@@ -19,9 +19,7 @@ import type {
   StaleDocumentsQuery,
   UserIdParamInput
 } from '../../schemas/admin.schema'
-import type { EmailDLQData } from '../../types/email.types'
 import type { AppContext } from '../../types/hono.types'
-import type { PushDLQData } from '../../types/push.types'
 import { setAdminAuditMeta } from '../middleware/adminAuth'
 import * as ghost from '../services/adminGhostAccounts.service'
 import * as mediaStorage from '../services/adminMediaStorage.service'
@@ -30,7 +28,7 @@ import * as stale from '../services/adminStaleDocuments.service'
 import { getSupabaseClient } from '../utils/supabase'
 import { rpcRoute, valid } from './admin-helpers'
 
-const DLQ_PARKED_STATES = ['waiting', 'delayed', 'prioritized'] as const
+const ANONYMOUS_CLEANUP_CONCURRENCY = 5
 
 export const getNotificationHealth = rpcRoute({
   rpc: 'get_notification_health',
@@ -189,88 +187,115 @@ export async function deleteInactiveSubscriptions(c: AppContext) {
   }
 }
 
-// Job payloads hold raw recipients and message bodies, so only masked metadata leaves the server.
-function summarizeEmailDlqJob(j: Job<EmailDLQData>) {
-  const data = j.data as Partial<EmailDLQData> | undefined
-  const rawTo =
-    data?.payload && 'to' in data.payload ? (data.payload as { to?: string | string[] }).to : null
-  const maskedTo = [rawTo]
-    .flat()
-    .filter((addr): addr is string => typeof addr === 'string' && addr.length > 0)
-    .map(maskEmail)
-
-  return {
-    id: j.id,
-    name: j.name,
-    timestamp: j.timestamp,
-    failedAt: data?.failedAt ?? null,
-    type: data?.type ?? 'unknown',
-    failureKind: data?.failureKind ?? null,
-    failureCode: data?.failureCode ?? null,
-    to: maskedTo,
-    failedReason: data?.failureReason ?? j.failedReason ?? null
-  }
-}
-
-function summarizePushDlqJob(j: Job<PushDLQData>) {
-  const data = j.data as Partial<PushDLQData> | undefined
-  return {
-    id: j.id,
-    name: j.name,
-    timestamp: j.timestamp,
-    failedAt: data?.failedAt ?? null,
-    type: data?.type ?? 'notification',
-    userId: data?.payload?.user_id ?? null,
-    notificationId: data?.payload?.notification_id ?? null,
-    notificationType: data?.payload?.type ?? null,
-    failedReason: data?.failureReason ?? j.failedReason ?? null
-  }
-}
-
-const sumCounts = (counts: Record<string, number>) =>
-  Object.values(counts).reduce((sum, n) => sum + (Number.isFinite(n) ? n : 0), 0)
-
 export async function getDeadLetterQueueContents(c: AppContext) {
-  if (!pushDeadLetterQueue && !EmailDeadLetterQueue) {
-    return c.json({
-      push: { jobs: [], count: 0 },
-      email: { jobs: [], count: 0 },
-      error: 'Redis not configured'
-    })
-  }
-
   try {
     const { limit } = valid<DlqQuery>(c, 'query')
-    const endIdx = Math.max(limit - 1, 0)
-
-    const [pushJobs, emailJobs, pushCounts, emailCounts] = await Promise.all([
-      pushDeadLetterQueue
-        ? pushDeadLetterQueue.getJobs([...DLQ_PARKED_STATES], 0, endIdx).catch(() => [])
-        : Promise.resolve([]),
-      EmailDeadLetterQueue
-        ? EmailDeadLetterQueue.getJobs([...DLQ_PARKED_STATES], 0, endIdx).catch(() => [])
-        : Promise.resolve([]),
-      pushDeadLetterQueue
-        ? pushDeadLetterQueue.getJobCounts(...DLQ_PARKED_STATES).catch(() => ({}))
-        : Promise.resolve({}),
-      EmailDeadLetterQueue
-        ? EmailDeadLetterQueue.getJobCounts(...DLQ_PARKED_STATES).catch(() => ({}))
-        : Promise.resolve({})
-    ])
+    const result = await listEmailDlqEntries(limit)
+    if (!result.available) {
+      return c.json({
+        email: { jobs: [], count: 0 },
+        error: 'Redis not configured'
+      })
+    }
 
     return c.json({
-      push: {
-        jobs: pushJobs.slice(0, limit).map(summarizePushDlqJob),
-        count: sumCounts(pushCounts)
-      },
       email: {
-        jobs: emailJobs.slice(0, limit).map(summarizeEmailDlqJob),
-        count: sumCounts(emailCounts)
+        jobs: result.jobs,
+        count: result.count
       }
     })
   } catch (error) {
     adminLogger.error({ err: error }, 'Failed to get DLQ contents')
     return c.json({ error: 'Failed to fetch DLQ contents' }, 500)
+  }
+}
+
+async function runEmailDlqAction(
+  c: AppContext,
+  opts: {
+    verb: 'replay' | 'discard'
+    auditAction: 'email.dlq_replay' | 'email.dlq_discard'
+    run: (jobId: string) => Promise<{ status: string; jobId?: string }>
+  }
+) {
+  try {
+    const { jobId } = valid<DlqJobIdParam>(c, 'param')
+    const { reason } = valid<AdminReasonBody>(c, 'json')
+    const outcome = await opts.run(jobId)
+
+    if (outcome.status === 'unavailable') {
+      return c.json({ error: 'Redis is not available' }, 503)
+    }
+    if (outcome.status === 'not-found') {
+      return c.json({ error: 'Email DLQ entry not found' }, 404)
+    }
+
+    setAdminAuditMeta(c, {
+      action: opts.auditAction,
+      targetType: 'email_dlq_job',
+      targetId: jobId,
+      ...(opts.verb === 'replay' ? { diff: { replayedJobId: outcome.jobId ?? null } } : {}),
+      reason
+    })
+    return c.json({ success: true, jobId: outcome.jobId ?? jobId })
+  } catch (error) {
+    adminLogger.error({ err: error }, `Failed to ${opts.verb} email DLQ job`)
+    return c.json({ error: `Failed to ${opts.verb} email DLQ entry` }, 500)
+  }
+}
+
+export const replayEmailDlqJob = (c: AppContext) =>
+  runEmailDlqAction(c, {
+    verb: 'replay',
+    auditAction: 'email.dlq_replay',
+    run: replayEmailDlqEntry
+  })
+
+export const discardEmailDlqJob = (c: AppContext) =>
+  runEmailDlqAction(c, {
+    verb: 'discard',
+    auditAction: 'email.dlq_discard',
+    run: discardEmailDlqEntry
+  })
+
+export async function unsuppressBouncedUser(c: AppContext) {
+  const supabase = getSupabaseClient()
+  if (!supabase) return c.json({ error: 'Supabase not configured' }, 500)
+
+  try {
+    const { id: userId } = valid<UserIdParamInput>(c, 'param')
+    const { reason } = valid<AdminReasonBody>(c, 'json')
+    const outcome = await notificationFailures.unsuppressBouncedUser(supabase, userId)
+
+    if (outcome.status === 'error') {
+      adminLogger.error({ err: outcome.error, userId }, 'Failed to unsuppress bounced user')
+      return c.json({ error: 'Failed to unsuppress user email' }, 500)
+    }
+    if (outcome.status === 'not_found') {
+      return c.json({ error: 'User not found' }, 404)
+    }
+
+    setAdminAuditMeta(c, {
+      action: 'email.unsuppress_bounced_user',
+      targetType: 'user',
+      targetId: userId,
+      diff: {
+        email: outcome.masked_email,
+        clearedBounceInfo: outcome.cleared_bounce_info,
+        previousEmailEnabled: outcome.previous_email_enabled,
+        emailReenabledAt: outcome.email_reenabled_at
+      },
+      reason
+    })
+    return c.json({
+      success: true,
+      user_id: outcome.user_id,
+      email_reenabled_at: outcome.email_reenabled_at,
+      cleared_bounce_info: outcome.cleared_bounce_info
+    })
+  } catch (error) {
+    adminLogger.error({ err: error }, 'Failed to unsuppress bounced user')
+    return c.json({ error: 'Failed to unsuppress user email' }, 500)
   }
 }
 
@@ -326,49 +351,29 @@ export async function getGhostDeletionImpact(c: AppContext) {
   }
 }
 
-/** Smart-delete one ghost account; answers 409 when gone, no longer a ghost, or an admin. */
-export async function deleteGhostAccount(c: AppContext) {
+async function eraseSingleAccount(c: AppContext, mode: 'ghost' | 'owner_request') {
   const adminAuth = getSupabaseClient()
   if (!adminAuth) return c.json({ error: 'Supabase not configured' }, 500)
 
   try {
     const { id: userId } = valid<UserIdParamInput>(c, 'param')
     const store = ghost.supabaseAccountStore(adminAuth, c.get('prisma'))
-    const [outcome] = await ghost.eraseAccounts(store, 'ghost', [userId])
+    const [outcome] = await ghost.eraseAccounts(store, mode, [userId])
     if (outcome.status === 'refused') return c.json({ error: outcome.reason }, 409)
     if (outcome.status === 'failed') throw outcome.error
     if (outcome.status === 'incomplete') {
       throw new Error(`Profile cleared; ${ghost.erasureFailureText(outcome)}. Retry.`)
     }
-    setAdminAuditMeta(c, {
-      action: 'ghost.delete',
-      targetType: 'user',
-      targetId: userId,
-      diff: { strategy: outcome.status }
-    })
-    if (outcome.status === 'soft_deleted') {
-      return c.json({ success: true, strategy: 'soft_delete', reason: outcome.reason })
-    }
-    return c.json({ success: true, strategy: 'hard_delete' })
-  } catch (error) {
-    adminLogger.error({ err: error }, 'Failed to delete ghost account')
-    return c.json({ error: 'Failed to delete account' }, 500)
-  }
-}
-
-/** Soft-deletes one account on its owner's request. Answers 409 for an unknown id or an admin. */
-export async function deleteUserAccount(c: AppContext) {
-  const adminAuth = getSupabaseClient()
-  if (!adminAuth) return c.json({ error: 'Supabase not configured' }, 500)
-
-  try {
-    const { id: userId } = valid<UserIdParamInput>(c, 'param')
-    const store = ghost.supabaseAccountStore(adminAuth, c.get('prisma'))
-    const [outcome] = await ghost.eraseAccounts(store, 'owner_request', [userId])
-    if (outcome.status === 'refused') return c.json({ error: outcome.reason }, 409)
-    if (outcome.status === 'failed') throw outcome.error
-    if (outcome.status === 'incomplete') {
-      throw new Error(`Profile cleared; ${ghost.erasureFailureText(outcome)}. Retry.`)
+    if (mode === 'ghost') {
+      setAdminAuditMeta(c, {
+        action: 'ghost.delete',
+        targetType: 'user',
+        targetId: userId,
+        diff: { strategy: outcome.status }
+      })
+      return outcome.status === 'soft_deleted'
+        ? c.json({ success: true, strategy: 'soft_delete', reason: outcome.reason })
+        : c.json({ success: true, strategy: 'hard_delete' })
     }
     setAdminAuditMeta(c, {
       action: 'user.erase',
@@ -378,10 +383,19 @@ export async function deleteUserAccount(c: AppContext) {
     })
     return c.json({ success: true })
   } catch (error) {
-    adminLogger.error({ err: error }, 'Failed to delete user account')
+    adminLogger.error(
+      { err: error },
+      mode === 'ghost' ? 'Failed to delete ghost account' : 'Failed to delete user account'
+    )
     return c.json({ error: 'Failed to delete account' }, 500)
   }
 }
+
+/** Smart-delete one ghost account; answers 409 when gone, no longer a ghost, or an admin. */
+export const deleteGhostAccount = (c: AppContext) => eraseSingleAccount(c, 'ghost')
+
+/** Soft-deletes one account on its owner's request. Answers 409 for an unknown id or an admin. */
+export const deleteUserAccount = (c: AppContext) => eraseSingleAccount(c, 'owner_request')
 
 export async function bulkDeleteGhostAccounts(c: AppContext) {
   const adminAuth = getSupabaseClient()
@@ -458,11 +472,13 @@ export async function cleanupAnonymousSessions(c: AppContext) {
     const { minAgeDays, reason } = valid<GhostCleanupAnonymousInput>(c, 'json')
     const { ids, totalMatching } = await ghost.fetchStaleAnonymousIds(adminAuth, minAgeDays, 50)
 
+    const settled = await mapWithConcurrency(ids, ANONYMOUS_CLEANUP_CONCURRENCY, (userId) =>
+      adminAuth.auth.admin.deleteUser(userId)
+    )
     const results = { deleted: 0, failed: 0 }
-    for (const userId of ids) {
-      const { error } = await adminAuth.auth.admin.deleteUser(userId)
-      if (error) results.failed++
-      else results.deleted++
+    for (const outcome of settled) {
+      if (outcome.status === 'fulfilled' && !outcome.value.error) results.deleted++
+      else results.failed++
     }
 
     const remaining = Math.max(0, totalMatching - ids.length)

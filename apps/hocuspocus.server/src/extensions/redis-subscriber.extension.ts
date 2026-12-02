@@ -3,7 +3,46 @@ import type { Extension } from '@hocuspocus/server'
 import { handleDocumentAccessEvent, sendToLocalConnections } from '../lib/accessRealtime'
 import { redisLogger } from '../lib/logger'
 import { getRedisSubscriber } from '../lib/redis'
+import { type SectionChangeCache, sectionChangeCache } from '../lib/sectionChangeCache'
 import type { RedisClient, SaveConfirmation } from '../types'
+
+/**
+ * Processes one `doc:*:saved` or `doc:*:access` pub/sub message.
+ * Evicts `sectionChangeCache` entries on `:saved` BEFORE checking whether the
+ * room is loaded on this replica so unloaded documents never serve stale TOC diffs.
+ */
+export function handleDocumentChannelMessage(
+  instance: { documents: Map<string, any> },
+  channel: string,
+  message: string,
+  cache: Pick<SectionChangeCache, 'evictDocument'> = sectionChangeCache
+): void {
+  const documentId = channel.split(':')[1]
+  if (!documentId) return
+
+  if (channel.endsWith(':saved')) {
+    cache.evictDocument(documentId)
+  }
+
+  const document = instance.documents.get(documentId)
+  if (!document) return
+
+  if (channel.endsWith(':saved')) {
+    const data: SaveConfirmation = JSON.parse(message)
+    sendToLocalConnections(document, {
+      msg: 'document:saved',
+      documentId: data.documentId,
+      version: data.version,
+      timestamp: data.timestamp
+    })
+    redisLogger.info({ documentId, version: data.version }, 'Broadcasted save confirmation')
+    return
+  }
+
+  if (channel.endsWith(':access')) {
+    handleDocumentAccessEvent(document, documentId, JSON.parse(message))
+  }
+}
 
 export class RedisSubscriberExtension implements Extension {
   private subscriber: RedisClient | null = null
@@ -29,25 +68,7 @@ export class RedisSubscriberExtension implements Extension {
 
       this.pmessageHandler = (_pattern: string, channel: string, message: string) => {
         try {
-          const documentId = channel.split(':')[1]
-          const document = instance.documents.get(documentId)
-          if (!document) return
-
-          if (channel.endsWith(':saved')) {
-            const data: SaveConfirmation = JSON.parse(message)
-            sendToLocalConnections(document, {
-              msg: 'document:saved',
-              documentId: data.documentId,
-              version: data.version,
-              timestamp: data.timestamp
-            })
-            redisLogger.info({ documentId, version: data.version }, 'Broadcasted save confirmation')
-            return
-          }
-
-          if (channel.endsWith(':access')) {
-            handleDocumentAccessEvent(document, documentId, JSON.parse(message))
-          }
+          handleDocumentChannelMessage(instance, channel, message)
         } catch (err) {
           redisLogger.error({ err, channel }, 'Error processing Redis document channel message')
         }

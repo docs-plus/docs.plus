@@ -2,7 +2,7 @@
  * Manual smoke test for the GlitchTip capture pipeline.
  *
  * Proves that `captureUnknown` — the funnel every wired site calls
- * (REST/WS/worker process handlers, gateway init, BullMQ worker/queue/DLQ) —
+ * (REST/WS/worker process handlers, BullMQ worker/queue/DLQ) —
  * reaches GlitchTip end-to-end. Delivery here proves delivery at every site,
  * since they all funnel through this one function.
  *
@@ -31,7 +31,7 @@ async function main() {
 
   const marker = `obs-smoke-${new Date().toISOString()}`
   const surfaces = [
-    'rest: process handlers + gateway-init .catch (index.ts)',
+    'rest: process handlers (index.ts)',
     'ws: process handlers + shutdown (hocuspocus.server.ts)',
     'worker: uncaughtException/unhandledRejection (hocuspocus.worker.ts)',
     'queue: worker.on(error) + Queue.on(error) + DLQ final attempt (lib/queue.ts)'

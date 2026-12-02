@@ -645,8 +645,7 @@ describe('MCP documentTools', () => {
   })
 
   test('create_document defaults to public, supports private Invite only, and fails closed on 503 mirror error', async () => {
-    const mirrorCalls: Array<{ documentId: string; isPrivate: boolean; ownerId: string | null }> =
-      []
+    const mirrorCalls: Array<Parameters<WriteAccessMirror>[0]> = []
     const okHarness = createToolHarness(
       baseDoc,
       {},
@@ -685,7 +684,8 @@ describe('MCP documentTools', () => {
       {
         documentId: okHarness.createdMetadata[1].documentId,
         isPrivate: true,
-        ownerId: OWNER
+        ownerId: OWNER,
+        isDeleted: false
       }
     ])
     expect(okHarness.createdMetadata[1]?.isPrivate).toBe(true)

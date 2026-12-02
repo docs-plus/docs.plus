@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import { DIGEST_MAX_KB_MAX, DIGEST_MAX_KB_MIN } from '../lib/email/digestGrouping'
+import { DIGEST_MAX_KB_MAX, DIGEST_MAX_KB_MIN } from '../lib/email/digest'
 import { MCP_USAGE_MAX_DAYS } from '../modules/mcp/infra/usageStore'
 
 export const numericIdParamSchema = z.object({
@@ -128,6 +128,19 @@ export const dlqQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).optional().default(20)
 })
 
+export const dlqJobIdParamSchema = z.object({
+  jobId: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .refine((value) => !value.includes(':'), 'Invalid job ID')
+})
+
+export const adminReasonBodySchema = z.object({
+  reason: z.string().trim().max(300).optional()
+})
+
 export const pushActivityQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).optional().default(20)
 })
@@ -198,7 +211,7 @@ export const mediaStorageQuerySchema = z.object({
 
 export const digestSettingsBodySchema = z
   .object({
-    grouping: z.enum(['document', 'aggregate']).optional(),
+    grouping: z.enum(['auto', 'document', 'aggregate']).optional(),
     maxKb: z.number().int().min(DIGEST_MAX_KB_MIN).max(DIGEST_MAX_KB_MAX).optional()
   })
   .refine((body) => body.grouping !== undefined || body.maxKb !== undefined, {
@@ -225,6 +238,8 @@ export type AuditEmailBouncesQuery = z.infer<typeof auditEmailBouncesQuerySchema
 export type DisableFailedSubsInput = z.infer<typeof disableFailedSubsSchema>
 export type DeleteInactiveSubsInput = z.infer<typeof deleteInactiveSubsSchema>
 export type DlqQuery = z.infer<typeof dlqQuerySchema>
+export type DlqJobIdParam = z.infer<typeof dlqJobIdParamSchema>
+export type AdminReasonBody = z.infer<typeof adminReasonBodySchema>
 export type PushActivityQuery = z.infer<typeof pushActivityQuerySchema>
 export type GhostAccountsQuery = z.infer<typeof ghostAccountsQuerySchema>
 export type GhostSummaryQuery = z.infer<typeof ghostSummaryQuerySchema>

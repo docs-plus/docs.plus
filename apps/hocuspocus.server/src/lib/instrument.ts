@@ -47,11 +47,16 @@ export function captureHttpError(error: unknown, context?: CaptureContext) {
   return captureUnknown(error, context)
 }
 
+const CAPTURE_ONCE_MAX_KEYS = 256
 const captureOnceKeys = new Set<string>()
 
 /** One GlitchTip event per process for sustained infra failures (pgmq poll loops). */
 export function captureOnce(key: string, value: unknown, context?: CaptureContext) {
   if (captureOnceKeys.has(key)) return
+  if (captureOnceKeys.size >= CAPTURE_ONCE_MAX_KEYS) {
+    const oldest = captureOnceKeys.values().next().value
+    if (oldest !== undefined) captureOnceKeys.delete(oldest)
+  }
   captureOnceKeys.add(key)
   return captureUnknown(value, context)
 }

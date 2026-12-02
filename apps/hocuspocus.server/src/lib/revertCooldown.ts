@@ -37,12 +37,18 @@ export const createRevertCooldown = (redis: RedisClient | null): RevertCooldown 
   const localCoolingDown = (documentId: string, now: number): boolean => {
     const previous = lastRevertAt.get(documentId)
     if (previous !== undefined && now - previous < REVERT_COOLDOWN_MS) return true
-    // Bounded without a timer: sweep expired keys only once the map is large.
+    // Bounded without a timer: sweep expired keys once full, then evict oldest if still at cap.
     if (lastRevertAt.size >= REVERT_COOLDOWN_MAX_KEYS) {
       for (const [key, at] of lastRevertAt) {
         if (now - at >= REVERT_COOLDOWN_MS) lastRevertAt.delete(key)
       }
+      while (lastRevertAt.size >= REVERT_COOLDOWN_MAX_KEYS) {
+        const oldest = lastRevertAt.keys().next().value
+        if (oldest === undefined) break
+        lastRevertAt.delete(oldest)
+      }
     }
+    lastRevertAt.delete(documentId)
     lastRevertAt.set(documentId, now)
     return false
   }

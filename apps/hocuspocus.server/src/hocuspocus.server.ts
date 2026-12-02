@@ -19,8 +19,18 @@ import { decideStatelessRelay, MAX_STATELESS_RELAY_BYTES } from './extensions/st
 import { syncBytesExtension } from './extensions/syncBytes.extension'
 import { type SupabaseUser, verifyServiceRole, verifySupabaseTokenOutcome } from './lib/auth'
 import { countActiveConnections } from './lib/health'
-import { handleHistoryStateless, WATCH_RATE_LIMITED } from './lib/history-stateless'
+import {
+  handleHistorySection,
+  handleHistoryStateless,
+  type HistorySectionReply,
+  type HistorySectionRequest,
+  sectionFallbackReply,
+  sectionReadLimiter,
+  toVersion,
+  WATCH_RATE_LIMITED
+} from './lib/history-stateless'
 import { captureUnknown, flushObservability } from './lib/instrument'
+import { isRecord } from './lib/isRecord'
 import { decodeJwtClaims, isConnectedAppToken } from './lib/jwtClaims'
 import { loadedStateBytes } from './lib/loadedStateBytes'
 import { wsLogger } from './lib/logger'
@@ -51,17 +61,15 @@ import { closeQueues, refreshPendingStateKeyTtls } from './lib/queue'
 import { disconnectRedis, getRedisClient } from './lib/redis'
 import { createRevertCooldown } from './lib/revertCooldown'
 import { admitWatchBytes, watchOverBudget } from './lib/watchBudget'
-import { resolveWsAccess } from './lib/wsAccess'
+import { TIMED_OUT, withinTimeout } from './lib/withinTimeout'
+import { loadWsDocumentAccess, resolveWsAccess, type WsDocumentAccessState } from './lib/wsAccess'
 import * as documentContent from './modules/document-content'
 import { MAX_WS_MESSAGE_BYTES } from './modules/document-content/types'
 import type { RevertOutcome, VersionFailureReason, VersionOps } from './modules/document-versions'
 import * as documentVersions from './modules/document-versions'
-import { MAX_VERSION_NUMBER } from './modules/document-versions/types'
 import { documentIdField } from './schemas/document.schema'
 import type { HistoryPayload } from './types/document.types'
 import type { StoreDocumentContext } from './types/queue.types'
-
-process.env.NODE_ENV = process.env.NODE_ENV || 'development'
 
 // An old provider sends the whole room's awareness back in one frame on join,
 // about 500 B per person, so a big room must fit. A throw here closes the
@@ -111,6 +119,24 @@ let versionOps: VersionOps | null = null
 const REVERT_TYPE = 'history.revert'
 const LIST_TYPE = 'history.list'
 const WATCH_TYPE = 'history.watch'
+const SECTION_TYPE = 'history.section'
+
+function sendHistorySectionResponse(
+  connection: Connection,
+  documentId: string,
+  reply: HistorySectionReply,
+  since?: string
+) {
+  connection.sendStateless(
+    JSON.stringify({
+      msg: 'history.response',
+      type: SECTION_TYPE,
+      documentId,
+      ...(since !== undefined ? { since } : {}),
+      ...reply
+    })
+  )
+}
 
 // A revert runs six whole-document traversals on this event loop and appends a
 // permanent backup row. Unlike its REST twin, a revert is reachable by any
@@ -148,14 +174,8 @@ async function handleHistoryRevert(
 
   // `Documents.version` is int4: an out-of-range number would throw out of the
   // op before its own error handling and read back as a wedged persister.
-  if (
-    typeof version !== 'number' ||
-    !Number.isInteger(version) ||
-    version < 1 ||
-    version > MAX_VERSION_NUMBER
-  ) {
-    return refuse('not-found')
-  }
+  const validVersion = toVersion(version)
+  if (validVersion === undefined) return refuse('not-found')
 
   // After validation so a malformed flood cannot burn the document's only slot,
   // and before the ops so a real flood never reaches the traversals.
@@ -169,15 +189,18 @@ async function handleHistoryRevert(
 
   let outcome: RevertOutcome
   try {
-    outcome = await versionOps.revertOp(documentId, version, { actorId })
+    outcome = await versionOps.revertOp(documentId, validVersion, { actorId })
   } catch (error) {
-    wsLogger.error({ err: error, documentId, version }, 'history.revert threw')
+    wsLogger.error({ err: error, documentId, version: validVersion }, 'history.revert threw')
     captureUnknown(error)
     return refuse('persist-failed')
   }
 
   if (outcome.status !== 'reverted') {
-    wsLogger.warn({ documentId, version, status: outcome.status }, 'history.revert refused')
+    wsLogger.warn(
+      { documentId, version: validVersion, status: outcome.status },
+      'history.revert refused'
+    )
     return refuse(documentVersions.versionFailureReason(outcome))
   }
 
@@ -266,7 +289,9 @@ const statelessExtension = {
     let parsedPayload: {
       msg?: string
       type?: string
+      mode?: string
       documentId?: string
+      tocId?: string
       version?: number
       beforeVersion?: number
       since?: string
@@ -274,6 +299,74 @@ const statelessExtension = {
     try {
       parsedPayload = JSON.parse(payload) as typeof parsedPayload
     } catch {
+      return
+    }
+
+    if (
+      parsedPayload.msg === SECTION_TYPE ||
+      (parsedPayload.msg === 'history' && parsedPayload.type === SECTION_TYPE)
+    ) {
+      const canonicalId = roomDocumentId(document)
+      if (!canonicalId) return
+      const mode = parsedPayload.mode
+      const since = typeof parsedPayload.since === 'string' ? parsedPayload.since : undefined
+      if (mode !== 'changed-toc' && mode !== 'heading-status') {
+        wsLogger.warn(
+          { documentId: canonicalId, mode: String(mode).slice(0, 64) },
+          'Refused invalid history.section mode'
+        )
+        sendHistoryResponse(
+          connection,
+          SECTION_TYPE,
+          null,
+          { error: HISTORY_FAILED },
+          since !== undefined ? { since } : {}
+        )
+        return
+      }
+
+      const rawTocId = typeof parsedPayload.tocId === 'string' ? parsedPayload.tocId : undefined
+      const fallbackReply = sectionFallbackReply(mode, rawTocId)
+
+      if (parsedPayload.documentId != null && parsedPayload.documentId !== canonicalId) {
+        wsLogger.warn(
+          { clientDocumentId: parsedPayload.documentId, canonicalId, mode },
+          'history.section documentId does not match connection room'
+        )
+        sendHistorySectionResponse(connection, canonicalId, fallbackReply, since)
+        return
+      }
+
+      const rawUser = connection.context?.user as { sub?: unknown; is_anonymous?: unknown } | null
+      const userId =
+        typeof rawUser?.sub === 'string' && rawUser.sub.length > 0 && rawUser.is_anonymous !== true
+          ? rawUser.sub
+          : null
+      const rawArrivedAt = connection.context?.occupancy?.arrivedAt ?? connection.context?.arrivedAt
+      const arrivedAt =
+        typeof rawArrivedAt === 'number' && Number.isFinite(rawArrivedAt) ? rawArrivedAt : null
+
+      const sectionRequest: HistorySectionRequest =
+        mode === 'changed-toc'
+          ? { mode: 'changed-toc', documentId: canonicalId, since }
+          : { mode: 'heading-status', documentId: canonicalId, tocId: rawTocId, since }
+
+      try {
+        const reply = await handleHistorySection(sectionRequest, {
+          connection,
+          userId,
+          arrivedAt,
+          enabled: config.hocuspocus.sectionChangeLine,
+          limiter: sectionReadLimiter
+        })
+        sendHistorySectionResponse(connection, canonicalId, reply, since)
+      } catch (error) {
+        wsLogger.warn(
+          { err: error, documentId: canonicalId, mode },
+          'Error handling history.section'
+        )
+        sendHistorySectionResponse(connection, canonicalId, fallbackReply, since)
+      }
       return
     }
 
@@ -521,7 +614,7 @@ const serverConfig = {
 
     // The room id is the bare documentId. Resolve the user first, then deny
     // anonymous access to admin-set private documents at one choke point.
-    const isProd = process.env.NODE_ENV === 'production'
+    const isProd = config.app.env === 'production'
     // Expired/invalid Supabase tokens on (re)connect are expected and high-volume:
     // reject them so the client refreshes, but don't capture them as errors.
     // Outside production the caller falls back to anonymous instead.
@@ -542,13 +635,15 @@ const serverConfig = {
     } else {
       let tokenData: { slug?: string; deviceType?: string; accessToken?: string }
       try {
-        tokenData = JSON.parse(token)
-        slug = tokenData.slug || ''
-        deviceType = tokenData.deviceType || 'desktop'
+        const parsed: unknown = JSON.parse(token)
+        if (!isRecord(parsed)) throw new Error('Token payload must be a JSON object')
+        tokenData = parsed as { slug?: string; deviceType?: string; accessToken?: string }
+        slug = typeof tokenData.slug === 'string' ? tokenData.slug : ''
+        deviceType = typeof tokenData.deviceType === 'string' ? tokenData.deviceType : 'desktop'
       } catch (error) {
-        wsLogger.error({ err: error, documentName }, 'Auth error')
-        captureUnknown(error)
-        if (isProd) throw new Error('Authentication failed', { cause: error })
+        // Malformed client tokens are client noise, not server faults — count without alerting GlitchTip.
+        wsLogger.warn({ err: error, documentName }, 'Malformed WS auth token')
+        refuseInvalidToken()
         user = null
         slug = ''
         deviceType = 'desktop'
@@ -599,54 +694,47 @@ const serverConfig = {
 
     // Privacy is read authoritatively from the DB (never trust the client). "Private"
     // means owner-only; anonymous and signed-in non-owners are rejected. A failed
-    // lookup can't determine privacy, so we fail CLOSED (deny) rather than admit as
+    // lookup leaves `access` null and fails CLOSED (deny) rather than admitting as
     // public; a successful public-doc lookup still connects without auth.
-    let isPrivate = false
-    let readOnly = false
-    let ownerId: string | null = null
-    let lookupFailed = false
-    // Declared outside the try so a lookup throw leaves it false and `lookupFailed`
-    // (not a stale default) drives the fail-closed deny — the audit-#1 bug shape.
-    let deleted = false
-    let purged = false
+    let access: WsDocumentAccessState | null = null
     try {
       // A tab that missed the purge close frame would reconnect on the old id and sync
-      // its erased IndexedDB mirror back up. The tombstone is read even when a row
-      // exists, because a row re-created after the purge must not admit that tab.
-      const [meta, tombstone] = await Promise.all([
-        prisma.documentMetadata.findUnique({
-          where: { documentId: documentName },
-          select: { isPrivate: true, readOnly: true, ownerId: true, deletedAt: true }
-        }),
-        prisma.documentPurgeTombstone.findUnique({
-          where: { documentId: documentName },
-          select: { documentId: true }
-        })
-      ])
-      isPrivate = meta?.isPrivate === true
-      readOnly = meta?.readOnly === true
-      ownerId = meta?.ownerId ?? null
-      purged = tombstone != null
-      deleted = meta?.deletedAt != null || purged
+      // its erased IndexedDB mirror back up. One SQL query reads both metadata and
+      // tombstone, halving pool checkout pressure against DB_POOL_SIZE=5.
+      access = await loadWsDocumentAccess(prisma, documentName)
     } catch (error) {
-      lookupFailed = true
       wsLogger.warn({ err: error, documentName }, 'Private-doc lookup failed; denying connection')
     }
 
-    if (resolveWsAccess({ isPrivate, ownerId, user, lookupFailed, deleted }) === 'deny') {
+    const lookupFailed = access === null
+    if (
+      resolveWsAccess({
+        isPrivate: access?.isPrivate ?? false,
+        ownerId: access?.ownerId ?? null,
+        user,
+        lookupFailed,
+        deleted: access?.deleted ?? false
+      }) === 'deny'
+    ) {
       // Same precedence as resolveWsAccess, so the label names the arm that denied.
       // `purged` splits out of `deleted` because a purged reconnect is a resurrection
       // attempt, not a visit to a trashed document.
-      const reason = lookupFailed
+      const reason = !access
         ? 'lookup-failed'
-        : purged
+        : access.purged
           ? 'purged'
-          : deleted
+          : access.deleted
             ? 'deleted'
             : 'private'
       wsAuthRejectionsTotal.inc({ reason })
       wsLogger.info(
-        { documentName, hasUser: Boolean(user), lookupFailed, deleted, purged },
+        {
+          documentName,
+          hasUser: Boolean(user),
+          lookupFailed,
+          deleted: access?.deleted ?? false,
+          purged: access?.purged ?? false
+        },
         'Denying WS connection to private/deleted/uncertain document'
       )
       throw new Error('Access denied for private document')
@@ -655,11 +743,11 @@ const serverConfig = {
     // Enforce the admin readOnly lock on the WRITE path. The client editor
     // honors it, but a raw WS client could otherwise write; owners keep edit
     // rights. v3 renamed the payload field: connectionConfig, NOT connection.
-    if (readOnly && user?.sub !== ownerId) {
+    if (access?.readOnly && user?.sub !== access.ownerId) {
       connectionConfig.readOnly = true
     }
 
-    return { user, slug, documentId: documentName, deviceType, tokenExp }
+    return { user, slug, documentId: documentName, deviceType, tokenExp, arrivedAt: Date.now() }
   }
 }
 
@@ -698,10 +786,14 @@ seedWsAlertSeries()
 
 server.listen()
 
+if (!config.hocuspocus.sectionChangeLine) {
+  wsLogger.info('Section change line reads disabled (DOC_SECTION_CHANGE_LINE=false)')
+}
+
 wsLogger.info({
   msg: '🚀 WebSocket Server started successfully',
   port: baseConfig.port,
-  environment: process.env.NODE_ENV,
+  environment: config.app.env,
   url: `ws://localhost:${baseConfig.port}`,
   maxPayload: server.webSocketServer.options.maxPayload,
   bun: Bun.version
@@ -818,29 +910,25 @@ const shutdown = async (exitCode = 0) => {
     clearInterval(stateKeyTtlRefresh)
     if (roomRegistryHeartbeat) clearInterval(roomRegistryHeartbeat)
 
-    let destroyTimer: ReturnType<typeof setTimeout> | undefined
     // Close WS and unload rooms cleanly before unregisterMany/internalServer.stop()
     // so no new room can load and re-register after unregister begins.
     // A rejection is caught here, not rethrown. The outer catch flushes Sentry
     // but skips the queue, DB and Redis close below — the tail this bound exists
     // to reach. A hang and a throw have to end the same way.
-    const destroyFailed = await Promise.race([
+    const destroyOutcome = await withinTimeout(
       server
         .destroy()
         .then(() => null)
         .catch((err: unknown) => err ?? new Error('server.destroy() rejected')),
-      new Promise<'timeout'>((resolve) => {
-        destroyTimer = setTimeout(() => resolve('timeout'), SERVER_DESTROY_TIMEOUT_MS)
-      })
-    ])
-    clearTimeout(destroyTimer)
+      SERVER_DESTROY_TIMEOUT_MS
+    )
 
     if (roomRegistry) {
       await roomRegistry.unregisterMany([...server.hocuspocus.documents.keys()])
     }
     internalServer.stop()
 
-    if (destroyFailed === 'timeout') {
+    if (destroyOutcome === TIMED_OUT) {
       // A count only, never pad ids: it tells a room that never unloaded from a slow socket (#760).
       wsLogger.error(
         {
@@ -849,12 +937,12 @@ const shutdown = async (exitCode = 0) => {
         },
         'WebSocket server did not stop in time — continuing shutdown so queues, DB and Sentry still close'
       )
-    } else if (destroyFailed) {
+    } else if (destroyOutcome) {
       wsLogger.error(
-        { err: destroyFailed },
+        { err: destroyOutcome },
         'WebSocket server stop threw — continuing shutdown so queues, DB and Sentry still close'
       )
-      captureUnknown(destroyFailed)
+      captureUnknown(destroyOutcome)
     } else {
       wsLogger.info('WebSocket server stopped')
     }

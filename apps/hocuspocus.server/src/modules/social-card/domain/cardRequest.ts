@@ -1,3 +1,5 @@
+import { UUID_PATTERN } from '../../../lib/uuid'
+
 export const CARD_KINDS = ['document', 'heading', 'chat', 'message', 'version', 'filter'] as const
 export type CardKind = (typeof CARD_KINDS)[number]
 
@@ -23,7 +25,7 @@ export interface CardQuery {
 
 // A toc-id, a channel id or a message uuid: all fit 36 characters.
 export const SUB_ID = /^[A-Za-z0-9_-]{1,36}$/
-export const MESSAGE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+export const MESSAGE_ID = UUID_PATTERN
 export const VERSION = /^[1-9]\d{0,8}$/
 // The term cap: a filter link with more terms or longer terms gets the Document card.
 export const MAX_TERMS = 4

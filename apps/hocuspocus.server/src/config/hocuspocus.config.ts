@@ -10,8 +10,10 @@ import { Prisma } from '../generated/prisma/client'
 import { checkEnvBoolean, generateRandomId } from '../utils'
 import { config } from './env'
 import { isRoomSealed } from '../lib/accessRealtime'
-import { drainContributors } from '../lib/contributors'
+import { fanOutContentChange } from '../lib/contentChangeFanout'
+import { drainContributorsAcrossReplicas } from '../lib/contributors'
 import { buildStoreJobId, enqueueStoreDocument } from '../lib/queue'
+import { getRedisClient } from '../lib/redis'
 import { lockDocumentStore } from '../lib/lockDocumentStore'
 import { type PersistSnapshotResult, persistSnapshot } from '../lib/persistSnapshot'
 import { loadedStateBytes } from '../lib/loadedStateBytes'
@@ -37,6 +39,7 @@ import {
   transformNestedToFlat
 } from '../lib/schema-migration'
 import { migrationExtensions } from '../lib/migration-extensions'
+import { toUint8ArrayView, withYdoc } from '../lib/ydoc'
 import type { MachineVersionTrigger, StoreDocumentContext } from '../types'
 
 const getServerName = () => `${config.app.name}_${generateRandomId(4)}`
@@ -61,13 +64,13 @@ const noteFallbackHead = ({ outcome, versionData }: PersistSnapshotResult) => {
   }
 }
 
-const generateDefaultState = () => {
-  const ydoc = new Y.Doc()
-  const ymeta = ydoc.getMap('metadata')
-  ymeta.set('needsInitialization', true)
-  ymeta.set('isDraft', true)
-  return Y.encodeStateAsUpdate(ydoc)
-}
+const generateDefaultState = () =>
+  withYdoc(null, (ydoc) => {
+    const ymeta = ydoc.getMap('metadata')
+    ymeta.set('needsInitialization', true)
+    ymeta.set('isDraft', true)
+    return Y.encodeStateAsUpdate(ydoc)
+  })
 
 // A rebuilt CRDT has fresh item identities. Serving that CRDT without persisting
 // lets a returning client (IndexedDB cache of a previous rebuild) merge two
@@ -186,13 +189,11 @@ const configureExtensions = (): { extensions: Extension[]; redisWired: boolean }
           // Controlled by ENABLE_SCHEMA_MIGRATION env var — remove after all docs migrated.
           if (doc?.data && checkEnvBoolean(process.env.ENABLE_SCHEMA_MIGRATION)) {
             try {
-              const ydoc = new Y.Doc()
-              const buffer = rawState instanceof Buffer ? new Uint8Array(rawState) : rawState
-              Y.applyUpdate(ydoc, buffer)
-              const pmJson = TiptapTransformer.fromYdoc(ydoc, 'default') as Record<
-                string,
-                unknown
-              > | null
+              const pmJson = withYdoc(
+                rawState,
+                (ydoc) =>
+                  TiptapTransformer.fromYdoc(ydoc, 'default') as Record<string, unknown> | null
+              )
 
               if (pmJson && (isOldSchema(pmJson as any) || hasLegacyMediaNodes(pmJson as any))) {
                 dbLogger.info(
@@ -205,7 +206,12 @@ const configureExtensions = (): { extensions: Extension[]; redisWired: boolean }
                   'default',
                   migrationExtensions
                 )
-                const migratedState = Buffer.from(Y.encodeStateAsUpdate(newYdoc))
+                let migratedState: Buffer<ArrayBuffer>
+                try {
+                  migratedState = Buffer.from(Y.encodeStateAsUpdate(newYdoc))
+                } finally {
+                  newYdoc.destroy()
+                }
                 const served = await persistMigratedSnapshot(
                   documentName,
                   doc.version,
@@ -279,7 +285,11 @@ const configureExtensions = (): { extensions: Extension[]; redisWired: boolean }
             : (versionContext.user?.sub ?? null)
         // Drain once, above the try: the fallback below must ship the same ids,
         // and a second drain there would find an empty set.
-        const contributors = drainContributors(document)
+        const contributors = await drainContributorsAcrossReplicas(
+          document,
+          documentName,
+          getRedisClient()
+        )
         const stateBuffer: Buffer = state
         noteLoadedBytes(document, stateBuffer.byteLength)
         // Observed above the try so the queue-down fallback is counted too. Both
@@ -318,7 +328,7 @@ const configureExtensions = (): { extensions: Extension[]; redisWired: boolean }
             const saveMergedVersion = () =>
               persistSnapshot(prisma, {
                 documentId: documentName,
-                incoming: new Uint8Array(stateBuffer),
+                incoming: toUint8ArrayView(stateBuffer),
                 commitMessage: commitMessage || '',
                 trigger,
                 triggeredBy,
@@ -327,8 +337,10 @@ const configureExtensions = (): { extensions: Extension[]; redisWired: boolean }
                 skipUnchanged: config.docStore.skipUnchanged
               })
 
+            let saved: PersistSnapshotResult
             try {
-              noteFallbackHead(await saveMergedVersion())
+              saved = await saveMergedVersion()
+              noteFallbackHead(saved)
             } catch (raceErr) {
               // The advisory lock serializes every writer on this image, so a P2002
               // now comes from one that skips it, such as an older image in a rolling
@@ -339,7 +351,8 @@ const configureExtensions = (): { extensions: Extension[]; redisWired: boolean }
                 raceErr.code === 'P2002'
               ) {
                 try {
-                  noteFallbackHead(await saveMergedVersion())
+                  saved = await saveMergedVersion()
+                  noteFallbackHead(saved)
                 } catch (retryErr) {
                   // A third writer landed between the retry's re-read and its
                   // insert. Give up on this flush rather than loop; the next
@@ -364,6 +377,13 @@ const configureExtensions = (): { extensions: Extension[]; redisWired: boolean }
             }
 
             dbLogger.info({ documentName }, 'Document saved via fallback (direct DB)')
+            if (saved.outcome !== 'unchanged') {
+              void fanOutContentChange({
+                documentId: documentName,
+                contributors,
+                actorId: triggeredBy
+              }).catch(() => {})
+            }
           } catch (dbErr) {
             // Never rethrow. Hocuspocus's debouncer caches the rejected promise under
             // onStoreDocument-<docName> for the process lifetime, so this room stops saving

@@ -3,6 +3,7 @@ import { Hono } from 'hono'
 
 import { houseEnvelopeHook } from '../../http/envelope'
 import {
+  adminReasonBodySchema,
   auditEmailBouncesQuerySchema,
   auditFailedSubsQuerySchema,
   bulkDeleteSchema,
@@ -11,6 +12,7 @@ import {
   deleteInactiveSubsSchema,
   digestSettingsBodySchema,
   disableFailedSubsSchema,
+  dlqJobIdParamSchema,
   dlqQuerySchema,
   ghostAccountsQuerySchema,
   ghostBulkDeleteSchema,
@@ -199,6 +201,24 @@ admin.get(
   '/audit/notifications/dlq',
   zValidator('query', dlqQuerySchema, houseEnvelopeHook),
   adminController.getDeadLetterQueueContents
+)
+admin.post(
+  '/audit/notifications/dlq/email/:jobId/replay',
+  zValidator('param', dlqJobIdParamSchema, houseEnvelopeHook),
+  zValidator('json', adminReasonBodySchema, houseEnvelopeHook),
+  adminController.replayEmailDlqJob
+)
+admin.post(
+  '/audit/notifications/dlq/email/:jobId/discard',
+  zValidator('param', dlqJobIdParamSchema, houseEnvelopeHook),
+  zValidator('json', adminReasonBodySchema, houseEnvelopeHook),
+  adminController.discardEmailDlqJob
+)
+admin.post(
+  '/audit/notifications/users/:id/unsuppress-email',
+  zValidator('param', userIdParamSchema, houseEnvelopeHook),
+  zValidator('json', adminReasonBodySchema, houseEnvelopeHook),
+  adminController.unsuppressBouncedUser
 )
 
 // Ghost accounts audit (static paths before parameterized `:id`)

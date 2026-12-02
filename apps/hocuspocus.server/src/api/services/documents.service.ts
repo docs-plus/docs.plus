@@ -124,6 +124,50 @@ export const createDocument = async (prisma: PrismaClient, params: CreateDocumen
   }
 }
 
+export type DocumentTitleEntry = {
+  title: string | null
+  slug: string
+}
+
+export const getDocumentTitles = async (
+  prisma: PrismaClient,
+  ids: string[],
+  requesterId?: string,
+  isAnonymous = false
+): Promise<Record<string, DocumentTitleEntry>> => {
+  if (ids.length === 0) return {}
+
+  const accessFilter =
+    requesterId && !isAnonymous
+      ? { OR: [{ isPrivate: false }, { ownerId: requesterId }] }
+      : { isPrivate: false }
+
+  try {
+    const rows = await prisma.documentMetadata.findMany({
+      where: {
+        documentId: { in: ids },
+        deletedAt: null,
+        ...accessFilter
+      },
+      select: {
+        documentId: true,
+        title: true,
+        slug: true
+      }
+    })
+
+    return Object.fromEntries(
+      rows.map((row) => [row.documentId, { title: row.title, slug: row.slug }])
+    )
+  } catch (error) {
+    documentsServiceLogger.error(
+      { err: error, count: ids.length },
+      'Error fetching document titles'
+    )
+    throw handlePrismaError(error)
+  }
+}
+
 export const getDocumentBySlug = async (prisma: PrismaClient, slug: string, withCard: boolean) => {
   if (!slug || slug.trim().length === 0) {
     throw new ValidationError('Slug is required and cannot be empty')
@@ -243,7 +287,12 @@ export const updateDocument = async (
     // A failed Prisma write after it leaves the mirror Private while Prisma is public or has no row,
     // so the chat stays closed.
     if (updateData.isPrivate === true) {
-      await writeDocumentAccessMirror({ documentId, isPrivate: true, ownerId: ownerAfterWrite })
+      await writeDocumentAccessMirror({
+        documentId,
+        isPrivate: true,
+        ownerId: ownerAfterWrite,
+        isDeleted: false
+      })
     }
 
     // Anchor a draft under its URL slug when this PUT creates the row; without a
@@ -305,7 +354,8 @@ export const updateDocument = async (
       await writeDocumentAccessMirror({
         documentId,
         isPrivate: upsertedDoc.isPrivate,
-        ownerId: upsertedDoc.ownerId
+        ownerId: upsertedDoc.ownerId,
+        isDeleted: false
       })
     }
 
@@ -348,13 +398,22 @@ const setDeletedAt = async (
     where: { documentId },
     select: { ownerId: true, isPrivate: true, slug: true }
   })
-  if (!isDocumentOwner(existing, requesterId)) return { authorized: false }
+  if (!existing || !isDocumentOwner(existing, requesterId)) return { authorized: false }
 
-  // A partial purge may already have deleted the Private mirror row, and a missing row
-  // opens the chat. So a Private restore writes the row first. A failed write keeps the
-  // document in Trash.
-  if (deletedAt === null && existing?.isPrivate) {
-    await writeDocumentAccessMirror({ documentId, isPrivate: true, ownerId: existing.ownerId })
+  const isPrivate = Boolean(existing.isPrivate)
+
+  // Fail closed (#856):
+  // - Soft-delete writes `isDeleted: true` before Prisma so chat closes before Trash lands.
+  // - Private restore writes `isPrivate: true, isDeleted: true` before Prisma (closing any
+  //   partial-purge gap safely if Prisma throws), then clears `isDeleted` after Prisma succeeds.
+  // - Public restore clears Prisma first, then clears `isDeleted` in the mirror.
+  if (deletedAt !== null || isPrivate) {
+    await writeDocumentAccessMirror({
+      documentId,
+      isPrivate,
+      ownerId: existing.ownerId,
+      isDeleted: true
+    })
   }
 
   try {
@@ -366,16 +425,26 @@ const setDeletedAt = async (
     throw handlePrismaError(error)
   }
 
-  if (deletedAt !== null && existing) void forgetPadCards(existing.slug)
+  if (deletedAt !== null) void forgetPadCards(existing.slug)
 
   // One publish covers soft delete and restore. Not on the P2025 path above —
   // nothing changed there.
   void publishDocumentAccessEvent({
     documentId,
     deleted: deletedAt !== null,
-    ownerId: existing?.ownerId ?? null,
+    ownerId: existing.ownerId,
     timestamp: new Date().toISOString()
   })
+
+  if (deletedAt === null) {
+    await writeDocumentAccessMirror({
+      documentId,
+      isPrivate,
+      ownerId: existing.ownerId,
+      isDeleted: false
+    })
+  }
+
   return { authorized: true }
 }
 

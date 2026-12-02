@@ -20,8 +20,10 @@ export type EmailConfig =
 
 type EmailEnv = Pick<
   Env,
+  | 'NODE_ENV'
   | 'EMAIL_PROVIDER'
   | 'EMAIL_FROM'
+  | 'EMAIL_UNSUBSCRIBE_SECRET'
   | 'RESEND_API_KEY'
   | 'SENDGRID_API_KEY'
   | 'SMTP_HOST'
@@ -80,7 +82,7 @@ export interface EmailEnvFacts {
 
 /** Pure. Feeds the admin Email setup page, which must never see a secret value. */
 export function describeEmailEnv(
-  env: EmailEnv & Pick<Env, 'RESEND_WEBHOOK_SECRET' | 'EMAIL_UNSUBSCRIBE_SECRET'>
+  env: EmailEnv & Pick<Env, 'RESEND_WEBHOOK_SECRET'>
 ): EmailEnvFacts {
   const webhookRaw = nonBlank(env.RESEND_WEBHOOK_SECRET)
   return {
@@ -136,6 +138,9 @@ export function resolveEmailConfig(env: EmailEnv): EmailConfig {
   const problems: string[] = []
   const from = nonBlank(env.EMAIL_FROM)
   if (!from) problems.push('EMAIL_FROM is required')
+  if (env.NODE_ENV === 'production' && !nonBlank(env.EMAIL_UNSUBSCRIBE_SECRET)) {
+    problems.push('EMAIL_UNSUBSCRIBE_SECRET is required in production when email is configured')
+  }
 
   let providerConfig: EmailProviderConfig | undefined
   if (provider === 'resend') {

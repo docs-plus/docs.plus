@@ -13,7 +13,7 @@ import { toBullMQConnection } from '../types/redis.types'
 import { enqueueChangeSummary } from './changeSummaryQueue'
 import { fanOutContentChange } from './contentChangeFanout'
 import { refreshDocumentGridPreview } from './documentGridPreview'
-import { sendNewDocumentNotification } from './email/document-notification'
+import { sendNewDocumentNotification } from './email/newDocumentEmail'
 import { captureUnknown } from './instrument'
 import { queueLogger } from './logger'
 import {
@@ -35,8 +35,10 @@ import {
   createRedisConnection,
   getRedisPublisher
 } from './redis'
+import { computeDocumentSectionPrintsOutcome } from './sectionPrints'
 import { withUniqueSlug } from './slug'
 import { judgeStoreDlqEntry } from './storeDlqDisposition'
+import { toUint8ArrayView } from './ydoc'
 
 // Upsert document metadata under a caller-chosen slug. The slug-collision retry
 // belongs to the caller, OUTSIDE the transaction. A P2002 aborts the Postgres
@@ -474,6 +476,24 @@ const noteHeadSize = (
 const roundMs = (phaseMs: PhaseMs): PhaseMs =>
   Object.fromEntries(Object.entries(phaseMs).map(([k, v]) => [k, Math.round(v * 10) / 10]))
 
+// Track post-commit tasks (content-change fan-out and new-document emails) so
+// SIGTERM drains them cleanly before closing queues, Postgres, and Redis.
+const pendingPostCommitTasks = new Set<Promise<unknown>>()
+
+const trackPostCommitTask = (task: Promise<unknown>): void => {
+  pendingPostCommitTasks.add(task)
+  void task.finally(() => {
+    pendingPostCommitTasks.delete(task)
+  })
+}
+
+/** Awaits every in-flight post-commit fan-out or new-document notification. */
+export const drainPendingPostCommitTasks = async (): Promise<void> => {
+  while (pendingPostCommitTasks.size > 0) {
+    await Promise.allSettled([...pendingPostCommitTasks])
+  }
+}
+
 export const createDocumentWorker = () => {
   const redisPublisher = getRedisPublisher()
   // Worker MUST have dedicated connection (uses blocking commands)
@@ -502,7 +522,7 @@ export const createDocumentWorker = () => {
         const fetchStarted = performance.now()
         rawState = await resolveJobState(data)
         addPhase('state_fetch', fetchStarted)
-        const incoming = new Uint8Array(rawState)
+        let incoming: Uint8Array | null = toUint8ArrayView(rawState)
         incomingBytes = incoming.byteLength
 
         const baseSlug = context.slug || data.documentName
@@ -513,7 +533,7 @@ export const createDocumentWorker = () => {
         const persisted = await withUniqueSlug(baseSlug, (candidateSlug) =>
           persistSnapshot(prisma, {
             documentId: data.documentName,
-            incoming,
+            incoming: incoming!,
             commitMessage: data.commitMessage || '',
             trigger: data.trigger ?? null,
             // Attribution is read top-level only: the serialized context carries a second
@@ -536,6 +556,9 @@ export const createDocumentWorker = () => {
               })
           })
         )
+        // Release raw state immediately after commit so card/preview decode does not pin two copies.
+        rawState = null
+        incoming = null
         const { outcome, version, versionData, previousBytes, createdSlug } = persisted
 
         countOutcome(outcome)
@@ -581,17 +604,60 @@ export const createDocumentWorker = () => {
 
         enqueueChangeSummary({ documentId: data.documentName, version })
 
+        let sectionPrintsUnchanged = false
         const cardStarted = performance.now()
+        // One decode feeds cardData, grid preview, and sectionPrints outside the store lock.
+        const decoded = ydocToPmJson(versionData)
+        const json = decoded.ok ? decoded.json : null
         try {
-          // One decode feeds both writes; the card write never throws.
-          const decoded = ydocToPmJson(versionData)
-          const json = decoded.ok ? decoded.json : null
           await refreshCardData(prisma, { documentId: data.documentName, version, json })
           await refreshDocumentGridPreview(prisma, { documentId: data.documentName, json })
         } catch (err) {
           queueLogger.warn(
             { err, documentId: data.documentName },
             'Failed to persist document grid preview'
+          )
+        }
+        try {
+          const printOutcome = computeDocumentSectionPrintsOutcome(json, versionData.byteLength)
+          if (!printOutcome.prints) {
+            queueLogger.debug(
+              {
+                documentId: data.documentName,
+                version,
+                reason: decoded.ok ? printOutcome.reason : 'decode-failed',
+                bytes: versionData.byteLength
+              },
+              'Skipped document sectionPrints write'
+            )
+          } else {
+            const printsPayload = JSON.stringify(printOutcome.prints)
+            const rows = await prisma.$queryRaw<{ unchanged: boolean }[]>`
+              WITH prev AS (
+                SELECT "sectionPrints"
+                FROM "Documents"
+                WHERE "documentId" = ${data.documentName} AND version < ${version}
+                ORDER BY version DESC
+                LIMIT 1
+              ),
+              updated AS (
+                UPDATE "Documents"
+                SET "sectionPrints" = CAST(${printsPayload} AS jsonb)
+                WHERE "documentId" = ${data.documentName} AND version = ${version}
+                RETURNING "sectionPrints"
+              )
+              SELECT (
+                (SELECT "sectionPrints" FROM prev) IS NOT NULL
+                AND (SELECT "sectionPrints" FROM updated) IS NOT NULL
+                AND (SELECT "sectionPrints" FROM prev) = (SELECT "sectionPrints" FROM updated)
+              ) AS unchanged
+            `
+            sectionPrintsUnchanged = rows[0]?.unchanged === true
+          }
+        } catch (err) {
+          queueLogger.warn(
+            { err, documentId: data.documentName, version },
+            'Failed to persist document sectionPrints'
           )
         }
         addPhase('card', cardStarted)
@@ -604,43 +670,59 @@ export const createDocumentWorker = () => {
           memoryAfter: sampleMemory()
         })
 
-        // Send email notification AFTER transaction commits (fire-and-forget)
+        // Send email notification AFTER transaction commits (tracked for clean SIGTERM drain)
         if (persisted.isFirst && createdSlug) {
           const userMeta = context.user?.user_metadata
-          setImmediate(() => {
-            sendNewDocumentNotification({
-              documentId: data.documentName,
-              documentName: context.slug || data.documentName,
-              slug: createdSlug,
-              creatorEmail: context.user?.email,
-              creatorId: context.user?.sub,
-              creatorName: userMeta?.full_name || userMeta?.name,
-              creatorAvatarUrl: userMeta?.avatar_url,
-              createdAt: new Date()
-            }).catch((err) => {
-              queueLogger.error(
-                { err, documentId: data.documentName },
-                'Failed to send new document notification email'
+          trackPostCommitTask(
+            Promise.resolve()
+              .then(() =>
+                sendNewDocumentNotification({
+                  documentId: data.documentName,
+                  documentName: context.slug || data.documentName,
+                  slug: createdSlug,
+                  creatorEmail: context.user?.email,
+                  creatorId: context.user?.sub,
+                  creatorName: userMeta?.full_name || userMeta?.name,
+                  creatorAvatarUrl: userMeta?.avatar_url,
+                  createdAt: new Date()
+                })
               )
-            })
-          })
+              .catch((err) => {
+                queueLogger.error(
+                  { err, documentId: data.documentName },
+                  'Failed to send new document notification email'
+                )
+              })
+          )
         }
 
         publishSaved()
 
-        // Content-change fan-out (fire-and-forget, a sibling of the two blocks
-        // above and NOT part of the first-creation one — a content change fires
-        // on every save). The callback only reads and calls: the helper owns the
-        // try/catch, and a sync throw out here would bypass the catch below.
-        setImmediate(() => {
-          // The only audience facts this seam holds. `contributors` is
-          // per-replica and best-effort; a null actor is a server-driven save.
-          void fanOutContentChange({
-            documentId: data.documentName,
-            contributors: data.contributors,
-            actorId: data.triggeredBy ?? null
-          })
-        })
+        // Content-change fan-out (tracked for clean SIGTERM drain; gated on
+        // JSONB sectionPrints equality so volatile-only churn saves stay silent).
+        if (!sectionPrintsUnchanged) {
+          trackPostCommitTask(
+            Promise.resolve()
+              .then(() =>
+                fanOutContentChange({
+                  documentId: data.documentName,
+                  contributors: data.contributors,
+                  actorId: data.triggeredBy ?? null
+                })
+              )
+              .catch((err) => {
+                queueLogger.error(
+                  { err, documentId: data.documentName },
+                  'Failed to fan out content change notification'
+                )
+              })
+          )
+        } else {
+          queueLogger.debug(
+            { documentId: data.documentName, version },
+            'Skipped content-change fan-out: sectionPrints unchanged from prior head'
+          )
+        }
 
         return { success: true, version }
       } catch (err) {

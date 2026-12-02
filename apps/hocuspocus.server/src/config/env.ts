@@ -44,7 +44,8 @@ export const config = {
       enabled: env.HOCUSPOCUS_THROTTLE,
       attempts: env.HOCUSPOCUS_THROTTLE_ATTEMPTS,
       banTime: env.HOCUSPOCUS_THROTTLE_BANTIME
-    }
+    },
+    sectionChangeLine: env.DOC_SECTION_CHANGE_LINE
   },
 
   database: {
@@ -120,9 +121,11 @@ export const config = {
   email: {
     delivery: resolveEmailConfig(env),
     facts: emailFacts,
+    replyTo: env.EMAIL_REPLY_TO,
     notificationEmails: env.NEW_DOCUMENT_NOTIFICATION_EMAILS.filter((email) => email.includes('@')),
     appUrl,
     unsubscribeSecret: env.EMAIL_UNSUBSCRIBE_SECRET,
+    unsubscribeSecretPrevious: env.EMAIL_UNSUBSCRIBE_SECRET_PREVIOUS,
     webhookSecret,
     gateway: {
       workerConcurrency: env.EMAIL_WORKER_CONCURRENCY,

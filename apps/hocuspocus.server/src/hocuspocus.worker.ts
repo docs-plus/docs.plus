@@ -6,12 +6,19 @@ import { purgeDocumentFootprint } from './api/services/documentPurge.service'
 import { config } from './config/env'
 import { closeChangeSummaryQueue, createChangeSummaryWorker } from './lib/changeSummaryQueue'
 import {
-  emailGateway,
+  checkEmailProviderConnection,
+  closeEmailQueue,
+  createEmailWorker,
+  getEmailGatewayHealth,
+  logEmailConfig
+} from './lib/email'
+import {
   getEmailQueueConsumerHealth,
   startEmailQueueConsumer,
   stopEmailQueueConsumer
-} from './lib/email'
+} from './lib/email/pgmqConsumer'
 import { captureUnknown, flushObservability } from './lib/instrument'
+import { isRecord } from './lib/isRecord'
 import { workerLogger } from './lib/logger'
 import {
   metricsContentType,
@@ -20,20 +27,28 @@ import {
   seedWorkerAlertSeries
 } from './lib/metrics'
 import { checkDatabaseHealth, prisma, shutdownDatabase } from './lib/prisma'
+import { configureVapid, getPushGatewayHealth, publishPushVapidStatus } from './lib/push'
 import {
   getPushQueueConsumerHealth,
-  pushGateway,
   startPushQueueConsumer,
   stopPushQueueConsumer
-} from './lib/push'
-import { closeQueues, createDocumentWorker, getStoreQueueOldestWaitingAgeMs } from './lib/queue'
+} from './lib/push/pgmqConsumer'
+import {
+  closeQueues,
+  createDocumentWorker,
+  drainPendingPostCommitTasks,
+  getStoreQueueOldestWaitingAgeMs
+} from './lib/queue'
 import { checkRedisHealth, disconnectRedis, getRedisClient, waitForRedisReady } from './lib/redis'
 import { type LeaseOutcome, withRedisLease } from './lib/redisLease'
 import { createRetention } from './lib/retention'
 import { getServiceRoleClient } from './lib/supabase'
+import { TIMED_OUT, withinTimeout } from './lib/withinTimeout'
 import { startWorkerMetricsSampling } from './lib/workerMetricsSampler'
 
 const CLEANUP_INTERVAL_MS = config.worker.idempotencyCleanupIntervalMs
+/** An `invalid` email config holds mail, so the worker repeats the line that pages. */
+const EMAIL_CONFIG_INVALID_REPEAT_MS = 5 * 60 * 1000
 
 // The entry point schedules; the rules live in lib/retention so a test can
 // reach them without booting a worker.
@@ -49,6 +64,7 @@ const retention = createRetention({
 })
 
 let cleanupInterval: ReturnType<typeof setInterval> | null = null
+let invalidEmailRepeatInterval: ReturnType<typeof setInterval> | null = null
 
 const WORKER_HEALTH_PORT = config.worker.healthPort
 
@@ -73,30 +89,57 @@ workerLogger.info('✅ Redis connection established and ready')
 
 // This is the ONLY place workers should be created - not in rest-api
 const documentWorker = createDocumentWorker()
-const changeSummaryWorker = createChangeSummaryWorker()
+const changeSummaryWorker = config.socialCard.kinds.has('version')
+  ? createChangeSummaryWorker()
+  : null
 
 workerLogger.info({
   msg: '🔧 BullMQ document worker started',
   concurrency: config.bullmq.concurrency,
+  changeSummaryEnabled: changeSummaryWorker !== null,
   rateLimit: {
     max: config.bullmq.rateLimitMax,
     duration: config.bullmq.rateLimitDuration
   }
 })
 
-await emailGateway.initialize(true)
-workerLogger.info('📧 Email gateway worker initialized')
-
-await pushGateway.initialize(true)
-workerLogger.info('🔔 Push gateway worker initialized')
-
-const pushConsumerStarted = startPushQueueConsumer()
-// `invalid` holds mail: the pgmq messages stay unread until the config is fixed.
+// Email worker (direct — no gateway wrapper). `invalid` holds mail and repeats the paging log line.
+logEmailConfig()
+const emailWorker = createEmailWorker()
+void checkEmailProviderConnection().catch((err: unknown) => {
+  workerLogger.error({ err }, 'Email connection check failed')
+})
 const emailConfigStatus = config.email.delivery.status
+if (emailConfigStatus === 'invalid') {
+  invalidEmailRepeatInterval = setInterval(logEmailConfig, EMAIL_CONFIG_INVALID_REPEAT_MS)
+  invalidEmailRepeatInterval.unref()
+}
+workerLogger.info(
+  { workerEnabled: emailWorker !== null, configStatus: emailConfigStatus },
+  '📧 Email worker initialized'
+)
+
+// Push runs directly from pgmq -> web-push (no Push BullMQ queue or worker).
+const pushStatus = configureVapid()
+await publishPushVapidStatus(redis)
+if (pushStatus === 'invalid') {
+  workerLogger.error('Push VAPID configuration is invalid')
+} else if (pushStatus === 'off') {
+  workerLogger.info('Push running with VAPID off')
+} else {
+  workerLogger.info('🔔 Push VAPID ready')
+}
+
+const pushConsumerStarted = pushStatus === 'ready' && startPushQueueConsumer()
+// `invalid` holds mail: the pgmq messages stay unread until the config is fixed.
 const emailConsumerStarted = emailConfigStatus !== 'invalid' && startEmailQueueConsumer()
 
 if (pushConsumerStarted) {
   workerLogger.info('📬 Push notification pgmq consumer started (polling every 2s)')
+} else if (pushStatus === 'off') {
+  workerLogger.info('Push notification pgmq consumer skipped - VAPID is off')
+} else if (pushStatus === 'invalid') {
+  workerLogger.error('⚠️ Push notification pgmq consumer not started - VAPID config invalid')
 } else {
   workerLogger.warn('⚠️ Push notification pgmq consumer not started - check Supabase config')
 }
@@ -120,18 +163,28 @@ const RETENTION_LOCK_KEY = 'retention-sweep-lease'
 // retention.run() spans several connections and opens no transaction.
 const RETENTION_LOCK_TTL_S = Math.max(1, Math.floor(CLEANUP_INTERVAL_MS / 2000))
 
+// Track active retention run so SIGTERM awaits it before closing DB/Redis.
+let activeRetention: Promise<LeaseOutcome> | null = null
+
 // Count every arm; all three are otherwise silent. `retention_lease_total` in
 // lib/metrics.ts records why `skipped` cannot be read on its own.
-const runRetentionOnce = async (): Promise<LeaseOutcome> => {
-  const outcome = await withRedisLease(
-    redis,
-    RETENTION_LOCK_KEY,
-    RETENTION_LOCK_TTL_S,
-    retention.run,
-    workerLogger
-  )
-  retentionLeaseTotal.inc({ outcome })
-  return outcome
+const runRetentionOnce = (): Promise<LeaseOutcome> => {
+  if (activeRetention) return activeRetention
+  const run = (async () => {
+    const outcome = await withRedisLease(
+      redis,
+      RETENTION_LOCK_KEY,
+      RETENTION_LOCK_TTL_S,
+      retention.run,
+      workerLogger
+    )
+    retentionLeaseTotal.inc({ outcome })
+    return outcome
+  })().finally(() => {
+    if (activeRetention === run) activeRetention = null
+  })
+  activeRetention = run
+  return run
 }
 
 cleanupInterval = setInterval(() => void runRetentionOnce(), CLEANUP_INTERVAL_MS)
@@ -160,8 +213,10 @@ const STORE_QUEUE_MAX_WAIT_AGE_MS = 120_000
 healthApp.get('/health', async (c) => {
   const docWorkerRunning = documentWorker.isRunning()
   const docWorkerPaused = documentWorker.isPaused()
-  const emailHealth = await emailGateway.getHealth()
-  const pushHealth = await pushGateway.getHealth()
+  const [emailHealth, pushHealth] = await Promise.all([
+    getEmailGatewayHealth(),
+    getPushGatewayHealth(prisma)
+  ])
   const pushConsumerHealth = getPushQueueConsumerHealth()
   const emailConsumerHealth = getEmailQueueConsumerHealth()
 
@@ -180,56 +235,60 @@ healthApp.get('/health', async (c) => {
     docWorkerRunning &&
     !docWorkerPaused &&
     storeQueueLive &&
-    pushConsumerHealth.running &&
+    (pushConsumerHealth.running || pushStatus === 'off') &&
+    pushStatus !== 'invalid' &&
     // A held consumer is by design under `invalid`; it pages through its own log line.
     (emailConsumerHealth.running || emailConfigStatus === 'invalid') &&
-    // Dev keeps empty VAPID keys on purpose (#482). In production, missing keys must page.
-    (pushHealth.vapid_configured || config.app.env !== 'production') &&
     dbHealthy &&
     redisHealthy
 
-  return c.json({
-    status: allHealthy ? 'healthy' : 'unhealthy',
-    timestamp: new Date().toISOString(),
-    workers: {
-      document: {
-        running: docWorkerRunning,
-        paused: docWorkerPaused,
-        queueLive: storeQueueLive,
-        oldestWaitingAgeMs: storeQueueOldestWaitingAgeMs ?? null,
-        name: documentWorker.name
+  return c.json(
+    {
+      status: allHealthy ? 'healthy' : 'unhealthy',
+      timestamp: new Date().toISOString(),
+      workers: {
+        document: {
+          running: docWorkerRunning,
+          paused: docWorkerPaused,
+          queueLive: storeQueueLive,
+          oldestWaitingAgeMs: storeQueueOldestWaitingAgeMs ?? null,
+          name: documentWorker.name
+        },
+        email: {
+          pending: emailHealth.pending_jobs,
+          failed: emailHealth.failed_jobs,
+          provider: emailHealth.provider,
+          configStatus: emailConfigStatus
+        },
+        push: {
+          pending: pushHealth.pending_jobs,
+          failed: pushHealth.failed_jobs,
+          vapid_configured: pushHealth.vapid_configured,
+          vapid_status: pushStatus,
+          sent_last_hour: pushHealth.sent_last_hour
+        }
       },
-      email: {
-        pending: emailHealth.pending_jobs,
-        failed: emailHealth.failed_jobs,
-        provider: emailHealth.provider,
-        configStatus: emailConfigStatus
+      pgmq_consumers: {
+        push: {
+          running: pushConsumerHealth.running,
+          messagesProcessed: pushConsumerHealth.metrics.messagesProcessed,
+          messagesFailed: pushConsumerHealth.metrics.messagesFailed,
+          lastPollAt: pushConsumerHealth.metrics.lastPollAt
+        },
+        email: {
+          running: emailConsumerHealth.running,
+          messagesProcessed: emailConsumerHealth.metrics.messagesProcessed,
+          messagesFailed: emailConsumerHealth.metrics.messagesFailed,
+          lastPollAt: emailConsumerHealth.metrics.lastPollAt
+        }
       },
-      push: {
-        pending: pushHealth.pending_jobs,
-        failed: pushHealth.failed_jobs,
-        vapid_configured: pushHealth.vapid_configured
+      services: {
+        redis: redisHealthy ? 'connected' : 'disconnected',
+        database: dbHealthy ? 'connected' : 'disconnected'
       }
     },
-    pgmq_consumers: {
-      push: {
-        running: pushConsumerHealth.running,
-        messagesProcessed: pushConsumerHealth.metrics.messagesProcessed,
-        messagesFailed: pushConsumerHealth.metrics.messagesFailed,
-        lastPollAt: pushConsumerHealth.metrics.lastPollAt
-      },
-      email: {
-        running: emailConsumerHealth.running,
-        messagesProcessed: emailConsumerHealth.metrics.messagesProcessed,
-        messagesFailed: emailConsumerHealth.metrics.messagesFailed,
-        lastPollAt: emailConsumerHealth.metrics.lastPollAt
-      }
-    },
-    services: {
-      redis: redisHealthy ? 'connected' : 'disconnected',
-      database: dbHealthy ? 'connected' : 'disconnected'
-    }
-  })
+    allHealthy ? 200 : 503
+  )
 })
 
 // Prometheus scrape target; internal-only, served on the worker health port.
@@ -270,7 +329,7 @@ const FATAL_ERRORS = ['EADDRINUSE', 'ERR_WORKER_OUT_OF_MEMORY', 'ENOMEM', 'FATAL
 
 const isFatalError = (err: Error | unknown): boolean => {
   const message = err instanceof Error ? err.message : String(err)
-  const code = (err as any)?.code
+  const code = isRecord(err) ? err.code : undefined
   return FATAL_ERRORS.some((fatal) => message.includes(fatal) || code === fatal)
 }
 
@@ -285,15 +344,17 @@ const shutdown = async (exitCode = 0) => {
   workerLogger.info('🛑 Shutting down worker gracefully...')
 
   try {
-    // Stop health server first to fail health checks
+    // 1. Fail health checks and stop recurring timers first.
     healthServer.stop()
 
     if (cleanupInterval) {
       clearInterval(cleanupInterval)
       cleanupInterval = null
     }
-
-    stopWorkerMetricsSampling()
+    if (invalidEmailRepeatInterval) {
+      clearInterval(invalidEmailRepeatInterval)
+      invalidEmailRepeatInterval = null
+    }
 
     await documentWorker.pause()
     workerLogger.info('Document worker paused')
@@ -301,28 +362,35 @@ const shutdown = async (exitCode = 0) => {
     workerLogger.info({ timeoutMs: SHUTDOWN_TIMEOUT_MS }, 'Waiting for active jobs to complete...')
 
     const shutdownPromise = (async () => {
-      // Drain the pgmq consumers FIRST: an in-flight poll enqueues onto the
-      // email/push BullMQ queues, so closing those concurrently would risk an
-      // add-after-close. Once the consumers stop, tear down the rest.
+      // 2. Await any in-flight retention sweep and metrics sampler ticks.
+      await Promise.allSettled([activeRetention, stopWorkerMetricsSampling()])
+
+      // 3. Drain pgmq consumers before closing BullMQ workers/queues so no in-flight
+      //    poll enqueues into a closed email queue or writes after DB teardown.
       await Promise.all([stopPushQueueConsumer(), stopEmailQueueConsumer()])
-      await Promise.all([
-        // A store job still running enqueues its summary, so that queue closes after it.
-        documentWorker
-          .close()
-          .then(() => Promise.all([changeSummaryWorker.close(), closeChangeSummaryQueue()])),
-        closeQueues(),
-        emailGateway.shutdown(),
-        pushGateway.shutdown()
-      ])
+
+      // 4. Close documentWorker, then drain tracked post-commit fan-outs / new-doc
+      //    emails (which may still touch Supabase or enqueue onto emailQueue), then
+      //    close changeSummaryWorker and emailWorker.
+      await documentWorker.close()
+      await drainPendingPostCommitTasks()
+      await Promise.all([changeSummaryWorker?.close(), emailWorker?.close()])
+
+      // 5. Close producer queues and email provider last before DB/Redis shutdown.
+      await Promise.all([closeQueues(), closeChangeSummaryQueue(), closeEmailQueue()])
     })()
 
-    const timeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('Shutdown timeout')), SHUTDOWN_TIMEOUT_MS)
-    )
-
-    await Promise.race([shutdownPromise, timeoutPromise]).catch((err) => {
-      workerLogger.warn({ err }, 'Timeout reached - forcing worker shutdown')
-    })
+    try {
+      const outcome = await withinTimeout(shutdownPromise, SHUTDOWN_TIMEOUT_MS)
+      if (outcome === TIMED_OUT) {
+        workerLogger.warn(
+          { timeoutMs: SHUTDOWN_TIMEOUT_MS },
+          'Timeout reached - forcing worker shutdown'
+        )
+      }
+    } catch (err) {
+      workerLogger.warn({ err }, 'Error while closing workers - continuing shutdown')
+    }
 
     workerLogger.info('All workers closed')
 
@@ -384,4 +452,4 @@ process.on('unhandledRejection', (reason) => {
   // Don't exit - BullMQ handles job retries internally
 })
 
-export { documentWorker, emailGateway, pushGateway }
+export { documentWorker, emailWorker }

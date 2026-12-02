@@ -40,15 +40,35 @@ export const createRetention = (deps: RetentionDeps): { run: () => Promise<void>
 
   const cleanupExpiredLogs = async (): Promise<void> => {
     try {
-      const [email, push] = await Promise.all([
-        prisma.emailSentLog.deleteMany({ where: { expiresAt: { lt: new Date() } } }),
-        prisma.pushSentLog.deleteMany({ where: { expiresAt: { lt: new Date() } } })
-      ])
-      if (email.count > 0 || push.count > 0) {
-        logger.info(
-          { emailDeleted: email.count, pushDeleted: push.count },
-          '🧹 Cleaned up expired idempotency logs'
-        )
+      const cutoff = new Date()
+      let emailDeleted = 0
+      for (let batch = 0; batch < PRUNE_MAX_BATCHES; batch += 1) {
+        const deleted = await prisma.$executeRaw`
+        DELETE FROM "EmailSentLog"
+        WHERE id IN (
+          SELECT id FROM "EmailSentLog"
+          WHERE "expiresAt" < ${cutoff}
+          LIMIT ${PRUNE_BATCH_SIZE}
+        )`
+        emailDeleted += deleted
+        if (deleted < PRUNE_BATCH_SIZE) break
+      }
+
+      let pushDeleted = 0
+      for (let batch = 0; batch < PRUNE_MAX_BATCHES; batch += 1) {
+        const deleted = await prisma.$executeRaw`
+        DELETE FROM "PushSentLog"
+        WHERE id IN (
+          SELECT id FROM "PushSentLog"
+          WHERE "expiresAt" < ${cutoff}
+          LIMIT ${PRUNE_BATCH_SIZE}
+        )`
+        pushDeleted += deleted
+        if (deleted < PRUNE_BATCH_SIZE) break
+      }
+
+      if (emailDeleted > 0 || pushDeleted > 0) {
+        logger.info({ emailDeleted, pushDeleted }, '🧹 Cleaned up expired idempotency logs')
       }
     } catch (err) {
       logger.warn({ err }, 'Failed to cleanup expired idempotency logs')

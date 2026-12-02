@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 
+import type { PrismaClient } from '../../../generated/prisma/client'
 import type {
   AccountStore,
   AuthUser,
+  ErasureTarget,
   GhostDeletionImpact,
   SoftDeleteOutcome,
   UnfinishedErasure
@@ -10,15 +12,22 @@ import type {
 import {
   eraseAccounts,
   erasureFailureText,
-  isUnfinishedErasure
+  isUnfinishedErasure,
+  supabaseAccountStore
 } from '../adminGhostAccounts.service'
 
 const OLD = '2020-01-01T00:00:00.000Z'
 // An unconfirmed email sign-up: a ghost at any age.
-const ghostUser = (id: string): AuthUser => ({ id, created_at: OLD, app_metadata: {} })
-// Confirmed and signed in: never a ghost.
-const activeUser = (id: string): AuthUser => ({
+const ghostUser = (id: string, email?: string): AuthUser => ({
   id,
+  email,
+  created_at: OLD,
+  app_metadata: {}
+})
+// Confirmed and signed in: never a ghost.
+const activeUser = (id: string, email?: string): AuthUser => ({
+  id,
+  email,
   created_at: OLD,
   email_confirmed_at: OLD,
   last_sign_in_at: OLD,
@@ -58,12 +67,12 @@ function fakeStore(seed: Seed = {}) {
       step('ownedDocumentCounts', ids)
       return new Map(Object.entries(seed.owned ?? {}).filter(([id]) => ids.includes(id)))
     },
-    async softDelete(ids) {
-      step('softDelete', ids)
-      return ids.map((id) => seed.soft?.[id] ?? { id, status: 'ok' })
+    async softDelete(targets) {
+      step('softDelete', targets)
+      return targets.map(({ id }) => seed.soft?.[id] ?? { id, status: 'ok' })
     },
-    async hardDelete(id) {
-      step('hardDelete', id)
+    async hardDelete(target) {
+      step('hardDelete', target)
     }
   }
   const called = (method: keyof AccountStore) => calls.filter(([m]) => m === method)
@@ -73,12 +82,14 @@ function fakeStore(seed: Seed = {}) {
 const WRITES: (keyof AccountStore)[] = ['softDelete', 'hardDelete']
 
 describe('eraseAccounts — owner request', () => {
-  test('soft-deletes an active account and never reads impact, counts or hard-deletes', async () => {
-    const { store, called } = fakeStore({ users: [activeUser('a')] })
+  test('soft-deletes an active account with its email and never reads impact, counts or hard-deletes', async () => {
+    const { store, called } = fakeStore({ users: [activeUser('a', 'Alice@Example.com')] })
     expect(await eraseAccounts(store, 'owner_request', ['a'])).toEqual([
       { id: 'a', status: 'soft_deleted', reason: undefined }
     ])
-    expect(called('softDelete')).toEqual([['softDelete', ['a']]])
+    expect(called('softDelete')).toEqual([
+      ['softDelete', [{ id: 'a', email: 'Alice@Example.com' }]]
+    ])
     expect(called('readImpact')).toEqual([])
     expect(called('ownedDocumentCounts')).toEqual([])
     expect(called('hardDelete')).toEqual([])
@@ -121,14 +132,20 @@ describe('eraseAccounts — ghost gate (#412)', () => {
     for (const m of WRITES) expect(called(m)).toEqual([])
   })
 
-  test('every store call sees the lowercased id', async () => {
+  test('every store call sees the lowercased id and preserves email on delete target', async () => {
     const id = 'ABCDEF00-0000-4000-8000-00000000000A'
     const lower = id.toLowerCase()
-    const { store, calls } = fakeStore({ users: [ghostUser(lower)] })
+    const { store, calls } = fakeStore({ users: [ghostUser(lower, 'ghost@example.com')] })
     expect(await eraseAccounts(store, 'ghost', [id])).toEqual([
       { id: lower, status: 'hard_deleted' }
     ])
-    for (const [, arg] of calls) expect([arg].flat()).toEqual([lower])
+    for (const [method, arg] of calls) {
+      if (method === 'hardDelete') {
+        expect(arg).toEqual({ id: lower, email: 'ghost@example.com' })
+      } else {
+        expect([arg].flat()).toEqual([lower])
+      }
+    }
   })
 })
 
@@ -150,7 +167,7 @@ describe('eraseAccounts — ghost soft or hard', () => {
 
   test('blocking messages give a soft delete; nothing blocking gives a hard delete', async () => {
     const { store, called } = fakeStore({
-      users: [ghostUser('m'), ghostUser('h')],
+      users: [ghostUser('m', 'msg@example.com'), ghostUser('h', 'hard@example.com')],
       impacts: { m: { has_blocking_messages: true, message_count: 3 } }
     })
     expect(await eraseAccounts(store, 'ghost', ['m', 'h'])).toEqual([
@@ -161,7 +178,8 @@ describe('eraseAccounts — ghost soft or hard', () => {
       },
       { id: 'h', status: 'hard_deleted' }
     ])
-    expect(called('hardDelete')).toEqual([['hardDelete', 'h']])
+    expect(called('softDelete')).toEqual([['softDelete', [{ id: 'm', email: 'msg@example.com' }]]])
+    expect(called('hardDelete')).toEqual([['hardDelete', { id: 'h', email: 'hard@example.com' }]])
   })
 
   test('a count fault rejects the call before any write', async () => {
@@ -234,10 +252,173 @@ describe('eraseAccounts — batch outcomes', () => {
 
   test('a hard-delete fault fails that id only', async () => {
     const { store } = fakeStore({ users: [ghostUser('a'), ghostUser('b')] })
-    store.hardDelete = async (id) => {
+    store.hardDelete = async ({ id }: ErasureTarget) => {
       if (id === 'a') throw new Error('auth down')
     }
     const outcomes = await eraseAccounts(store, 'ghost', ['a', 'b'], { batch: true })
     expect(outcomes.map((o) => `${o.id}:${o.status}`)).toEqual(['a:failed', 'b:hard_deleted'])
+  })
+})
+
+describe('supabaseAccountStore — erasure hygiene (#856)', () => {
+  function makeDeps(
+    overrides: {
+      workspaceMembersError?: { message: string } | null
+      favoritesError?: Error
+      sentLogError?: Error
+    } = {}
+  ) {
+    const events: string[] = []
+    let groupByWhere: unknown
+    let favoriteWhere: unknown
+    let sentLogArgs: unknown
+    let workspaceMembersFilter: {
+      update?: Record<string, unknown>
+      eq?: [string, unknown]
+      is?: [string, unknown]
+    } = {}
+
+    const prisma = {
+      documentMetadata: {
+        groupBy: async (args: { where: unknown }) => {
+          groupByWhere = args.where
+          return [{ ownerId: 'u1', _count: { _all: 2 } }]
+        }
+      },
+      documentFavorite: {
+        deleteMany: async (args: { where: unknown }) => {
+          events.push('prisma:favorites')
+          favoriteWhere = args.where
+          if (overrides.favoritesError) throw overrides.favoritesError
+          return { count: 1 }
+        }
+      },
+      emailSentLog: {
+        updateMany: async (args: unknown) => {
+          events.push('prisma:emailSentLog')
+          sentLogArgs = args
+          if (overrides.sentLogError) throw overrides.sentLogError
+          return { count: 1 }
+        }
+      }
+    } as unknown as PrismaClient
+
+    const client = {
+      storage: {
+        from: () => ({
+          list: async () => ({ data: [], error: null }),
+          remove: async () => ({ error: null })
+        })
+      },
+      auth: {
+        admin: {
+          updateUserById: async () => ({ error: null }),
+          deleteUser: async (id: string) => {
+            events.push(`auth:deleteUser:${id}`)
+            return { error: null }
+          }
+        }
+      },
+      from: (table: string) => {
+        if (table === 'workspace_members') {
+          return {
+            update: (payload: Record<string, unknown>) => {
+              workspaceMembersFilter.update = payload
+              return {
+                eq: (col: string, val: unknown) => {
+                  workspaceMembersFilter.eq = [col, val]
+                  return {
+                    is: async (isCol: string, isVal: unknown) => {
+                      workspaceMembersFilter.is = [isCol, isVal]
+                      events.push('supabase:workspace_members')
+                      return { error: overrides.workspaceMembersError ?? null }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+        return {
+          update: () => ({
+            eq: () => ({
+              is: async () => ({ error: null }),
+              then: (resolve: (v: { error: null }) => void) => resolve({ error: null })
+            })
+          }),
+          delete: () => ({
+            eq: () => ({
+              eq: async () => ({ error: null }),
+              then: (resolve: (v: { error: null }) => void) => resolve({ error: null })
+            })
+          })
+        }
+      }
+    } as unknown as Parameters<typeof supabaseAccountStore>[0]
+
+    return {
+      store: supabaseAccountStore(client, prisma),
+      events,
+      getGroupByWhere: () => groupByWhere,
+      getFavoriteWhere: () => favoriteWhere,
+      getSentLogArgs: () => sentLogArgs,
+      getWorkspaceMembersFilter: () => workspaceMembersFilter
+    }
+  }
+
+  test('ownedDocumentCounts includes trashed documents (no deletedAt filter)', async () => {
+    const { store, getGroupByWhere } = makeDeps()
+    const counts = await store.ownedDocumentCounts(['u1'])
+    expect(counts.get('u1')).toBe(2)
+    expect(getGroupByWhere()).toEqual({ ownerId: { in: ['u1'] } })
+  })
+
+  test('hardDelete removes favorites and scrubs EmailSentLog before auth.deleteUser, and aborts on scrub error', async () => {
+    const ok = makeDeps()
+    await ok.store.hardDelete({ id: 'u1', email: 'Alice@Example.com' })
+    expect(ok.events).toEqual(['prisma:favorites', 'prisma:emailSentLog', 'auth:deleteUser:u1'])
+    expect(ok.getFavoriteWhere()).toEqual({ userId: 'u1' })
+    expect(ok.getSentLogArgs()).toEqual({
+      where: { recipient: { equals: 'Alice@Example.com', mode: 'insensitive' } },
+      data: { recipient: '<erased>' }
+    })
+
+    // Missing email skips EmailSentLog update while still removing favorites before deleteUser.
+    const noEmail = makeDeps()
+    await noEmail.store.hardDelete({ id: 'u2', email: null })
+    expect(noEmail.events).toEqual(['prisma:favorites', 'auth:deleteUser:u2'])
+
+    // Prisma scrub failure aborts before auth.deleteUser so retrying remains possible.
+    const fail = makeDeps({ sentLogError: new Error('prisma down') })
+    await expect(fail.store.hardDelete({ id: 'u3', email: 'a@b.test' })).rejects.toThrow(
+      'prisma down'
+    )
+    expect(fail.events).toEqual(['prisma:favorites', 'prisma:emailSentLog'])
+  })
+
+  test('softDelete marks active workspace_members left, cleans Prisma tables, and reports step errors without aborting siblings', async () => {
+    const ok = makeDeps()
+    const [okRes] = await ok.store.softDelete([{ id: 'u1', email: 'Bob@Example.com' }])
+    expect(okRes).toEqual({ id: 'u1', status: 'ok' })
+    expect(ok.getWorkspaceMembersFilter().eq).toEqual(['member_id', 'u1'])
+    expect(ok.getWorkspaceMembersFilter().is).toEqual(['left_at', null])
+    expect(typeof ok.getWorkspaceMembersFilter().update?.left_at).toBe('string')
+    expect(ok.getFavoriteWhere()).toEqual({ userId: 'u1' })
+    expect(ok.getSentLogArgs()).toEqual({
+      where: { recipient: { equals: 'Bob@Example.com', mode: 'insensitive' } },
+      data: { recipient: '<erased>' }
+    })
+
+    const partial = makeDeps({
+      workspaceMembersError: { message: 'wm failed' },
+      favoritesError: new Error('fav failed'),
+      sentLogError: new Error('log failed')
+    })
+    const [incRes] = await partial.store.softDelete([{ id: 'u1', email: 'Bob@Example.com' }])
+    expect(incRes).toEqual({
+      id: 'u1',
+      status: 'incomplete',
+      steps: ['workspace membership cleanup', 'favorite removal', 'sent email log scrub']
+    })
   })
 })

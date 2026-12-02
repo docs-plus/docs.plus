@@ -4,6 +4,7 @@ import type { OccupancyCandidate, ReadingState } from '../document-occupancy.ext
 import {
   advanceReading,
   decideOccupancy,
+  drainTrackedPromises,
   READ_DWELL_MS,
   readingVisibility
 } from '../document-occupancy.extension'
@@ -28,6 +29,7 @@ describe('decideOccupancy', () => {
     expect(decideOccupancy(candidate(), NOW)).toEqual({
       userId: OWNER,
       member: `${OWNER}:${SOCKET}`,
+      arrivedAt: NOW,
       lastTouchAt: NOW,
       visibleSince: NOW,
       readAt: null
@@ -140,5 +142,28 @@ describe('readingVisibility', () => {
     expect(readingVisibility('{"msg":"reading","visible":"no"}')).toBeNull()
     expect(readingVisibility('{"type":"docTitle"}')).toBeNull()
     expect(readingVisibility('not json')).toBeNull()
+  })
+})
+
+describe('drainTrackedPromises (SIGTERM drain bound)', () => {
+  test('drains tracked disconnect tasks before timeout and bounds stalled promises', async () => {
+    const pending = new Set<Promise<void>>()
+    let done = false
+    let tracked: Promise<void>
+    tracked = new Promise<void>((resolve) => setTimeout(resolve, 15))
+      .then(() => {
+        done = true
+      })
+      .finally(() => {
+        pending.delete(tracked)
+      })
+    pending.add(tracked)
+
+    expect(await drainTrackedPromises(pending, 500)).toBe(true)
+    expect(done).toBe(true)
+    expect(pending.size).toBe(0)
+
+    const stuck = new Set<Promise<void>>([new Promise<void>(() => {})])
+    expect(await drainTrackedPromises(stuck, 25)).toBe(false)
   })
 })

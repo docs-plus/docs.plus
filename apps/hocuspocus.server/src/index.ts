@@ -1,13 +1,15 @@
 import './lib/instrument'
 
+import { zValidator } from '@hono/zod-validator'
 import { Hono } from 'hono'
 import { requestId } from 'hono/request-id'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
+import { z } from 'zod'
 
 import pkg from '../package.json'
 import emailRouter from './api/email'
 import { adminAuthMiddleware } from './api/middleware/adminAuth'
-import { optionalPadReader } from './api/middleware/auth'
+import { optionalPadReader, requireUser } from './api/middleware/auth'
 import adminRouter from './api/routers/admin.router'
 import documentsRouter from './api/routers/documents.router'
 import healthRouter from './api/routers/health.router'
@@ -15,12 +17,12 @@ import hypermultimediaRouter, {
   HYPERMULTIMEDIA_MOUNT_PATH
 } from './api/routers/hypermultimedia.router'
 import { config } from './config/env' // import runs env validation (fail-fast at boot)
+import { houseEnvelopeHook } from './http/envelope'
 import { verifyServiceRole, verifySupabaseTokenOutcome } from './lib/auth'
-import { emailGateway, getEmailDlqDepth, getEmailQueueHealth } from './lib/email'
-import { recordEmailBounce } from './lib/email/bounces'
+import { closeEmailQueue, getEmailDlqDepth, getEmailQueueHealth } from './lib/email'
+import { deliverEmail, recordEmailBounce } from './lib/email/delivery'
 import { getEmailProvider } from './lib/email/providers'
 import { resendTagValue } from './lib/email/providers/resend'
-import { deliverEmail } from './lib/email/sender'
 import { AppError, getErrorResponse } from './lib/errors'
 import { captureHttpError, captureUnknown, flushObservability } from './lib/instrument'
 import { conversionLogger, logger, restApiLogger } from './lib/logger'
@@ -29,16 +31,19 @@ import {
   httpMetricsMiddleware,
   metricsContentType,
   metricsText,
+  PUSH_PROMPT_OUTCOMES,
+  PUSH_PROMPT_PLATFORMS,
+  pushPromptOutcomesTotal,
   seedRestAlertSeries
 } from './lib/metrics'
 import { setPadCardForgetter } from './lib/padLinkCards'
 import { prisma, shutdownDatabase } from './lib/prisma'
 import { getOwnerProfiles } from './lib/profiles'
-import { pushGateway } from './lib/push'
 import { disconnectRedis, getRedisClient } from './lib/redis'
 import { padSlugOfUrl } from './lib/slug'
 import { getServiceRoleClient } from './lib/supabase'
-import { setupMiddleware } from './middleware'
+import { TIMED_OUT, withinTimeout } from './lib/withinTimeout'
+import { setupMiddleware, userRateLimiter } from './middleware'
 import * as documentChanges from './modules/document-changes'
 import * as documentContent from './modules/document-content'
 import * as documentConversion from './modules/document-conversion'
@@ -125,6 +130,29 @@ app.get('/metrics', async (c) => {
   c.header('Content-Type', metricsContentType)
   return c.body(await metricsText())
 })
+
+// Aggregate push permission prompt outcomes from the local webapp (#866).
+// Count-only strict enums; never logs user IDs, document IDs, or PII.
+const pushOutcomeBodySchema = z.object({
+  outcome: z.enum(PUSH_PROMPT_OUTCOMES),
+  platform: z.enum(PUSH_PROMPT_PLATFORMS)
+})
+const pushOutcomeRateLimiter = userRateLimiter({
+  points: 30,
+  duration: 60 * 60,
+  keyPrefix: 'push-outcome'
+})
+app.post(
+  '/api/metrics/push-outcome',
+  requireUser,
+  pushOutcomeRateLimiter,
+  zValidator('json', pushOutcomeBodySchema, houseEnvelopeHook),
+  (c) => {
+    const { outcome, platform } = c.req.valid('json')
+    pushPromptOutcomesTotal.inc({ outcome, platform })
+    return c.body(null, 204)
+  }
+)
 
 app.route('/health', healthRouter)
 app.route('/api/documents', documentsRouter)
@@ -253,17 +281,6 @@ app.onError((err, c) => {
 
 seedRestAlertSeries()
 
-// Queue-only here so rest-api replicas do not start duplicate workers.
-emailGateway.initialize(false).catch((err) => {
-  restApiLogger.error({ err }, 'Failed to initialize email gateway')
-  captureUnknown(err)
-})
-
-pushGateway.initialize(false).catch((err) => {
-  restApiLogger.error({ err }, 'Failed to initialize push gateway')
-  captureUnknown(err)
-})
-
 // Bun's 10 s default closed the socket mid-duplicate while the handler ran on. A
 // slow copy then reported failure over a copy that completed, and a retry stacked
 // a second one. The 60 s budget covers the bounded media copy a duplicate does —
@@ -313,16 +330,9 @@ const shutdown = async (exitCode = 0) => {
     // Stop accepting new requests, then wait for the in-flight ones. A bare
     // stop() drops that promise. An export or import was therefore cut on every
     // rolling deploy — work that holds no pooled Prisma client to delay the tail.
-    let drainTimer: ReturnType<typeof setTimeout> | undefined
-    const drained = await Promise.race([
-      server.stop().then(() => true),
-      new Promise<false>((resolve) => {
-        drainTimer = setTimeout(() => resolve(false), DRAIN_TIMEOUT_MS)
-      })
-    ])
-    clearTimeout(drainTimer)
+    const drainOutcome = await withinTimeout(server.stop(), DRAIN_TIMEOUT_MS)
     // Without this line a long retire looks the same as a clean one in Loki (#760).
-    if (!drained) {
+    if (drainOutcome === TIMED_OUT) {
       restApiLogger.warn(
         {
           timeoutMs: DRAIN_TIMEOUT_MS,
@@ -336,8 +346,7 @@ const shutdown = async (exitCode = 0) => {
     // Close MCP after in-flight HTTP requests drain so active MCP tool calls finish
     // cleanly during rolling deploys instead of failing mid-request.
     await mcpModule.close()
-    await emailGateway.shutdown()
-    await pushGateway.shutdown()
+    await closeEmailQueue()
     await shutdownDatabase()
     await disconnectRedis()
 

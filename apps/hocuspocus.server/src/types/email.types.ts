@@ -1,8 +1,10 @@
 // The digest payload shape is declared once, in the package that renders it.
 import type { DigestDocument, DigestFrequency, NotificationType } from '@docs.plus/email-templates'
 
-import type { EmailDlqDisposition } from '../lib/email/dlqDisposition'
 import type { EmailErrorKind } from '../lib/email/providers/types'
+
+/** `unresolved` is the one state the DLQ drain leaves parked in the queue. */
+export type EmailDlqDisposition = 'replay' | 'discard' | 'unresolved'
 
 export type {
   DigestChangedSection,
@@ -34,7 +36,9 @@ export interface NotificationEmailRequest {
   notification_type: NotificationType
   message_preview: string
 
+  document_id?: string
   document_name?: string
+  channel_id?: string
   channel_name?: string
   action_url?: string
 
@@ -60,14 +64,12 @@ export interface EmailResult {
   skipped?: boolean
 }
 
-export interface EmailJobData {
-  type: 'notification' | 'generic' | 'digest'
-  payload: NotificationEmailRequest | GenericEmailRequest | DigestEmailRequest
-  attempts?: number
-  created_at: string
-}
+export type EmailJobData =
+  | { type: 'notification'; payload: NotificationEmailRequest; created_at: string }
+  | { type: 'generic'; payload: GenericEmailRequest; created_at: string }
+  | { type: 'digest'; payload: DigestEmailRequest; created_at: string }
 
-export interface EmailDLQData extends EmailJobData {
+export type EmailDLQData = EmailJobData & {
   originalJobId?: string
   failureReason: string
   /** Absent on an entry written before failures were typed; the drain leaves those alone. */
@@ -102,6 +104,8 @@ export interface DigestEmailRequest {
   period_end: string
   /** The email_queue rows this mail settles once the provider answers. */
   queue_ids?: string[]
+  /** Per-document subset of `queue_ids`, so send-time doc stripping settles dropped rows as skipped. */
+  queue_ids_by_doc?: Record<string, string[]>
 }
 
 export interface EmailGatewayHealth {
@@ -110,14 +114,8 @@ export interface EmailGatewayHealth {
   failed_jobs: number
 }
 
-export interface EmailStatusCallback {
-  queue_id: string
-  status: EmailStatus
-  sent_at?: string
-  error_message?: string
-}
-
-export type BounceType = 'hard' | 'soft' | 'complaint'
+export const BOUNCE_TYPES = ['hard', 'soft', 'complaint'] as const
+export type BounceType = (typeof BOUNCE_TYPES)[number]
 
 export interface EmailBounceEvent {
   email: string

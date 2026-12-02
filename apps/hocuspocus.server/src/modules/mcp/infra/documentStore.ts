@@ -1,7 +1,7 @@
 import { isReservedSlug } from '@docs.plus/pad-url'
 
 import type { PrismaClient } from '../../../generated/prisma/client'
-import { sendNewDocumentNotification } from '../../../lib/email/document-notification'
+import { sendNewDocumentNotification } from '../../../lib/email/newDocumentEmail'
 import { emailLogger } from '../../../lib/logger'
 import { normalizeSlug } from '../../../lib/slug'
 import {

@@ -31,6 +31,9 @@ export const READ_DWELL_MS = 10_000
 /** The stateless `msg` the pad sends when its tab is shown or hidden. */
 export const READING_MSG = 'reading'
 
+/** Max wait for detached `Last left` stamps during SIGTERM teardown. */
+export const DISCONNECT_DRAIN_TIMEOUT_MS = 3_000
+
 export interface ReadingState {
   /** When the tab last became visible; null while it is hidden. */
   visibleSince: number | null
@@ -42,6 +45,8 @@ export interface ReadingState {
 export interface OccupancyContext extends ReadingState {
   userId: string
   member: string
+  /** Instant this room connection opened (used by `history.section` `arrivedAt + D` rule). */
+  arrivedAt: number
   /** The score last written to the set. */
   lastTouchAt: number
 }
@@ -76,6 +81,8 @@ export const advanceReading = (
 
 interface ConnectionContext {
   occupancy?: OccupancyContext
+  /** Instant this room connection opened (mirrored on context for `history.section`). */
+  arrivedAt?: number
   /** A report that landed before `connected` planted the marker. */
   reportedVisible?: boolean
 }
@@ -113,6 +120,7 @@ export const decideOccupancy = (
   return {
     userId,
     member: occupancyMember(userId, socketId),
+    arrivedAt: nowMs,
     lastTouchAt: nowMs,
     visibleSince: hidden ? null : nowMs,
     readAt: null
@@ -128,6 +136,35 @@ export const readingVisibility = (payload: string): boolean | null => {
   } catch {
     return null
   }
+}
+
+/** Awaits every tracked promise up to `timeoutMs`, never throwing and always clearing the timer. */
+export const drainTrackedPromises = async (
+  pending: ReadonlySet<Promise<void>>,
+  timeoutMs: number
+): Promise<boolean> => {
+  if (pending.size === 0) return true
+  const deadline = Date.now() + timeoutMs
+  while (pending.size > 0) {
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) return false
+    const snapshot = [...pending]
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const settled = await Promise.race([
+      Promise.allSettled(snapshot).then(() => true),
+      new Promise<false>((resolve) => {
+        timer = setTimeout(() => resolve(false), remaining)
+      })
+    ]).finally(() => {
+      clearTimeout(timer)
+    })
+    if (!settled) return false
+    // Stop cleanly if a caller passes a static set that does not delete settled tasks.
+    if (snapshot.every((task) => pending.has(task)) && pending.size === snapshot.length) {
+      return true
+    }
+  }
+  return true
 }
 
 const stampLastLeft = async (
@@ -190,12 +227,15 @@ const touch = (
 }
 
 export class DocumentOccupancyExtension implements Extension {
+  private readonly pendingDisconnects = new Set<Promise<void>>()
+
   // `connected` runs after onAuthenticate, so context.user is populated.
   async connected(payload: connectedPayload) {
     const occupancy = decideOccupancy(payload, Date.now())
     if (!occupancy) return
 
     payload.context.occupancy = occupancy
+    payload.context.arrivedAt = occupancy.arrivedAt
     if (occupancy.visibleSince !== null) {
       touch(payload.documentName, occupancy, occupancy.lastTouchAt, 'register')
     }
@@ -243,7 +283,23 @@ export class DocumentOccupancyExtension implements Extension {
     // Hocuspocus 3.4.4 runs this hook twice for one close (#601), so the first run takes the marker.
     delete (context as ConnectionContext).occupancy
 
-    void releaseAndStamp(documentName, occupancy).catch(() => {})
+    let tracked: Promise<void>
+    tracked = releaseAndStamp(documentName, occupancy)
+      .catch(() => {})
+      .finally(() => {
+        this.pendingDisconnects.delete(tracked)
+      })
+    this.pendingDisconnects.add(tracked)
+  }
+
+  async onDestroy() {
+    const drained = await drainTrackedPromises(this.pendingDisconnects, DISCONNECT_DRAIN_TIMEOUT_MS)
+    if (!drained) {
+      occupancyLogger.warn(
+        { remaining: this.pendingDisconnects.size, timeoutMs: DISCONNECT_DRAIN_TIMEOUT_MS },
+        'Timed out draining Last left disconnect stamps on shutdown'
+      )
+    }
   }
 }
 

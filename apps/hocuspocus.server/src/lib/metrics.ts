@@ -3,8 +3,12 @@ import { collectDefaultMetrics, Counter, Gauge, Histogram, Registry } from 'prom
 
 import pkg from '../../package.json'
 import { APPLY_MODES } from '../modules/document-content/types'
+import { BOUNCE_TYPES } from '../types/email.types'
 import { CHANGE_SUMMARY_QUEUE_NAME } from './changeSummaryQueueName'
-import { EMAIL_QUEUE_NAME } from './email/jobIdentity'
+import { UNSUBSCRIBE_ACTIONS } from './unsubscribeToken'
+
+// Kept inline (matching lib/email/queue.ts) so metrics.ts stays free of email/redis/env imports.
+const EMAIL_QUEUE_NAME = 'email-notifications'
 
 // One shared registry for every service; runtime defaults (heap, RSS, CPU,
 // event-loop lag, GC where Bun exposes them) attach here once at import time.
@@ -697,19 +701,36 @@ export const seedRestAlertSeries = (): void => {
       rateLimitFailOpenTotal.inc({ reason, bucket }, 0)
     }
   }
+  // #866: the complaint alert and the Admin Delivery card read these.
+  for (const type of BOUNCE_TYPES) {
+    emailBouncesTotal.inc({ type }, 0)
+  }
+  for (const action of UNSUBSCRIBE_ACTIONS) {
+    emailUnsubscribeActionsTotal.inc({ action }, 0)
+  }
+  for (const outcome of PUSH_PROMPT_OUTCOMES) {
+    for (const platform of PUSH_PROMPT_PLATFORMS) {
+      pushPromptOutcomesTotal.inc({ outcome, platform }, 0)
+    }
+  }
 }
 
 export const seedWorkerAlertSeries = (): void => {
-  for (const queue of [
-    'store-documents',
-    EMAIL_QUEUE_NAME,
-    'push-notifications',
-    CHANGE_SUMMARY_QUEUE_NAME
-  ]) {
+  for (const queue of ['store-documents', EMAIL_QUEUE_NAME, CHANGE_SUMMARY_QUEUE_NAME]) {
     jobsTotal.inc({ queue, status: 'failed' }, 0)
   }
-  // Only the store queue splits a retried attempt from its last one (#726).
+  // Store and email queues split retried attempts from terminal failures.
   jobsTotal.inc({ queue: 'store-documents', status: 'retried' }, 0)
+  jobsTotal.inc({ queue: EMAIL_QUEUE_NAME, status: 'retried' }, 0)
+  // #866: the 7d spam complaint rate alert divides complaints by completed email jobs.
+  jobsTotal.inc({ queue: EMAIL_QUEUE_NAME, status: 'completed' }, 0)
+  // Worker records synchronous SMTP permanent bounces via `recordEmailBounce`.
+  for (const type of BOUNCE_TYPES) {
+    emailBouncesTotal.inc({ type }, 0)
+  }
+  // Push runs directly from pgmq (no BullMQ queue); seed pgmq failure series for alerts.
+  pgmqMessagesTotal.inc({ queue: 'push', status: 'failed' }, 0)
+  pgmqMessagesTotal.inc({ queue: 'email', status: 'failed' }, 0)
   for (const reason of ['gone', 'failed-count']) {
     pushSubscriptionsDeactivatedTotal.inc({ reason }, 0)
   }
@@ -782,6 +803,74 @@ export const largeDecodeTotal = new Counter({
   labelNames: ['route', 'outcome'] as const,
   registers: [register]
 })
+
+// #866 retention telemetry. Aggregate counts only: no user, document, title or
+// content label, and nothing leaves this server. `unfollow_doc` against the
+// global categories shows whether the per-document unfollow spares the global
+// opt-out. A labelled series does not exist until its first inc, so rest-api
+// seeds every pair in `seedRestAlertSeries`.
+export const emailUnsubscribeActionsTotal = new Counter({
+  name: 'email_unsubscribe_actions_total',
+  help: 'Confirmed email unsubscribe applications, by action',
+  labelNames: ['action'] as const,
+  registers: [register]
+})
+
+// The webapp reports the browser permission prompt through POST /api/metrics/push-outcome.
+export const PUSH_PROMPT_OUTCOMES = ['enabled', 'denied', 'dismissed'] as const
+export const PUSH_PROMPT_PLATFORMS = ['desktop', 'android', 'ios-pwa'] as const
+export type PushPromptOutcome = (typeof PUSH_PROMPT_OUTCOMES)[number]
+export type PushPromptPlatform = (typeof PUSH_PROMPT_PLATFORMS)[number]
+
+export const pushPromptOutcomesTotal = new Counter({
+  name: 'push_prompt_outcomes_total',
+  help: 'Push permission prompt results reported by the webapp, by outcome and platform',
+  labelNames: ['outcome', 'platform'] as const,
+  registers: [register]
+})
+
+// Bounce and spam complaint counts recorded by `recordEmailBounce` (Resend webhook,
+// POST /api/email/bounce, and synchronous SMTP worker bounces). Paired with worker
+// `jobs_total{queue="email-notifications",status="completed"}` in the Grafana rolling
+// 7d > 0.10% spam complaint alert.
+export const emailBouncesTotal = new Counter({
+  name: 'email_bounces_total',
+  help: 'Recorded email bounces and spam complaints, by type',
+  labelNames: ['type'] as const,
+  registers: [register]
+})
+
+/** Process-lifetime unsubscribe breakdown read by Admin Delivery summary. */
+export interface EmailUnsubscribeCounts {
+  since: string
+  unfollowDoc: number
+  /** Global opt-outs: `digest`, `mentions`, `replies`, `reactions`, and `all`. */
+  globalCategory: number
+  weekly: number
+  undo: number
+}
+
+const GLOBAL_UNSUBSCRIBE_ACTIONS = new Set(['digest', 'mentions', 'replies', 'reactions', 'all'])
+const metricsProcessStartedAt = new Date().toISOString()
+
+export async function readEmailUnsubscribeCounts(): Promise<EmailUnsubscribeCounts> {
+  const { values } = await emailUnsubscribeActionsTotal.get()
+  const counts: EmailUnsubscribeCounts = {
+    since: metricsProcessStartedAt,
+    unfollowDoc: 0,
+    globalCategory: 0,
+    weekly: 0,
+    undo: 0
+  }
+  for (const { labels, value } of values) {
+    const action = String(labels.action)
+    if (action === 'unfollow_doc') counts.unfollowDoc += value
+    else if (action === 'weekly') counts.weekly += value
+    else if (action === 'undo') counts.undo += value
+    else if (GLOBAL_UNSUBSCRIBE_ACTIONS.has(action)) counts.globalCategory += value
+  }
+  return counts
+}
 
 export const metricsContentType = register.contentType
 

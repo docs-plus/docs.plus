@@ -8,8 +8,12 @@ import { buildDigestEmail, countDigestItems, fitDigestDocuments } from '@docs.pl
 import { describe, expect, it } from 'bun:test'
 
 import { resolveContentChangeAudience } from '../../src/lib/contentChangeAudience'
-import { enrichDigestDocuments, resolveDigestSince } from '../../src/lib/email/digestContentChanges'
-import { buildDigestDocuments, groupDigestDocuments } from '../../src/lib/email/digestDocuments'
+import {
+  buildDigestDocuments,
+  enrichDigestDocuments,
+  groupDigestDocuments,
+  resolveDigestSince
+} from '../../src/lib/email/digest'
 import type { ComputeOutcome, SectionNode } from '../../src/modules/document-changes/types'
 import type { DigestDocument } from '../../src/types/email.types'
 
@@ -346,7 +350,7 @@ describe('enrichDigestDocuments', () => {
     expect(sections?.[0]!.chats).toBeUndefined()
   })
 
-  it('keeps sending when compute throws, and still enriches the other document', async () => {
+  it('drops the failed stub block when compute throws, and still enriches the other document', async () => {
     const documents = await enrichDigestDocuments(
       [enrichableDoc('Bad6a648b3056yMseW'), enrichableDoc()],
       enrichDeps({
@@ -357,8 +361,9 @@ describe('enrichDigestDocuments', () => {
       })
     )
     expect(documents).toHaveLength(2)
-    expect(documents[0]!.content_changes?.document_id).toBe('Bad6a648b3056yMseW')
-    expect(documents[0]!.content_changes?.sections).toBeUndefined()
+    expect(documents[0]!.content_changes).toBeUndefined()
+    expect(documents[0]!.reviewChangesUrl).toBeUndefined()
+    expect(documents[0]!.docUnreadCount).toBe(0)
     expect(documents[1]!.content_changes?.sections).toHaveLength(1)
   })
 
@@ -501,8 +506,9 @@ describe('enrichDigestDocuments', () => {
       periodEnd: '2026-09-03T00:00:00.000Z'
     })
     const introAt = html.indexOf('>Intro<')
-    const chatAt = html.indexOf('The second click should close it.')
-    const cardAt = html.indexOf('# general')
+    // Start after the hidden preheader (which echoes the first chat preview near the top).
+    const chatAt = html.indexOf('The second click should close it.', introAt)
+    const cardAt = html.indexOf('# general', introAt)
     expect(introAt).toBeGreaterThan(-1)
     expect(chatAt).toBeGreaterThan(introAt)
     expect(cardAt).toBeGreaterThan(chatAt)

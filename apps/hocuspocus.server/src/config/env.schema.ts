@@ -202,6 +202,10 @@ export const envSchema = z.object({
   RESEND_WEBHOOK_SECRET: z.string().optional(),
   SENDGRID_API_KEY: z.string().optional(),
   EMAIL_FROM: z.string().optional(),
+  EMAIL_REPLY_TO: z
+    .string()
+    .optional()
+    .transform((v) => v?.trim() || undefined),
   SMTP_HOST: z.string().optional().default(''),
   SMTP_PORT: numericString('587'),
   SMTP_USER: z.string().optional().default(''),
@@ -214,6 +218,13 @@ export const envSchema = z.object({
   // the sender fails closed at first use. A short secret is worse than none: it is
   // recovered offline from one link, and then mints a token for any user.
   EMAIL_UNSUBSCRIBE_SECRET: z
+    .string()
+    .refine((v) => v === '' || v.length >= 32, 'must be empty or at least 32 characters')
+    .optional()
+    .default(''),
+
+  // Previous secret kept during rotation so in-flight 90-day unsubscribe links still verify.
+  EMAIL_UNSUBSCRIBE_SECRET_PREVIOUS: z
     .string()
     .refine((v) => v === '' || v.length >= 32, 'must be empty or at least 32 characters')
     .optional()
@@ -255,6 +266,13 @@ export const envSchema = z.object({
   // On unless `0` or `false`. Off, a save equal to the head mints a row again, as
   // before #704. That is the rollback, and it loses no content.
   DOC_STORE_SKIP_UNCHANGED: z
+    .string()
+    .optional()
+    .default('true')
+    .transform((val) => val !== '0' && val.toLowerCase() !== 'false'),
+  // On unless `0` or `false`. Off, `history.section` WS reads answer unknown/degraded
+  // with zero DB queries (kill switch for TOC change bar and Heading chat Section change line).
+  DOC_SECTION_CHANGE_LINE: z
     .string()
     .optional()
     .default('true')

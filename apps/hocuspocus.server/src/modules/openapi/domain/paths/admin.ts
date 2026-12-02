@@ -1,6 +1,7 @@
 import type { z } from 'zod'
 
 import {
+  adminReasonBodySchema,
   auditEmailBouncesQuerySchema,
   auditFailedSubsQuerySchema,
   bulkDeleteSchema,
@@ -9,6 +10,7 @@ import {
   deleteInactiveSubsSchema,
   digestSettingsBodySchema,
   disableFailedSubsSchema,
+  dlqJobIdParamSchema,
   dlqQuerySchema,
   ghostAccountsQuerySchema,
   ghostBulkDeleteSchema,
@@ -83,7 +85,7 @@ const routes: AdminRoute[] = [
     summary: 'Composite notification delivery summary',
     group: 'Delivery',
     description:
-      'Returns notification health, push subscription breakdown, push queue metrics, notification category counts, 7-day queued send logs, and failure summaries in one call.'
+      'Returns notification health, push subscription breakdown, push pgmq metrics, worker VAPID health, notification category counts, 7-day send logs, email DLQ depth, rolling 7-day deliverability (sent, bounce and spam complaint rates) and bell read rate, opt-out counts since this server started (per-document unfollow against global categories), and failure summaries in one call. Aggregate counts only.'
   },
   {
     path: '/stats',
@@ -120,7 +122,7 @@ const routes: AdminRoute[] = [
     summary: 'Update change digest grouping or size cap',
     group: 'Delivery',
     description:
-      'Send `grouping`, `maxKb`, or both. Stored in Redis, so returns `503` without Redis.',
+      'Send `grouping` (`auto`, `document`, or `aggregate`), `maxKb` (10–102 KB), or both. Stored in Redis, so returns `503` without Redis.',
     body: digestSettingsBodySchema
   },
   {
@@ -152,7 +154,7 @@ const routes: AdminRoute[] = [
     summary: 'Push gateway status',
     group: 'Delivery',
     description:
-      'VAPID and queue flags with queue counts. Always 200 with the status, even when push is not configured.'
+      'Worker VAPID readiness (from Redis with local fallback) and 1-hour push volume from `PushSentLog`. Always 200 with the status, even when push is not configured.'
   },
   {
     path: '/push/recent-activity',
@@ -398,11 +400,53 @@ const routes: AdminRoute[] = [
     path: '/audit/notifications/dlq',
     method: 'get',
     id: 'adminGetDeadLetterQueue',
-    summary: 'BullMQ dead-letter queue summaries for push and email',
+    summary: 'BullMQ dead-letter queue summary for email',
     group: 'Delivery',
     description:
-      'Summarizes parked jobs across waiting, delayed, and prioritized states with masked email addresses. Never returns raw job payloads.',
+      'Summarizes parked email DLQ jobs across waiting, delayed, and prioritized states with masked email addresses. Never returns raw job payloads.',
     query: dlqQuerySchema
+  },
+  {
+    path: '/audit/notifications/dlq/email/{jobId}/replay',
+    method: 'post',
+    id: 'adminReplayEmailDlqJob',
+    summary: 'Replay one email dead-letter queue entry',
+    group: 'Delivery',
+    description:
+      'Removes any failed original job in the email queue, re-enqueues with the original job ID, and removes the DLQ entry. Audited via Loki.',
+    pathSchema: dlqJobIdParamSchema,
+    body: adminReasonBodySchema,
+    extraResponses: {
+      '404': legacyResponse('Email DLQ entry not found.')
+    }
+  },
+  {
+    path: '/audit/notifications/dlq/email/{jobId}/discard',
+    method: 'post',
+    id: 'adminDiscardEmailDlqJob',
+    summary: 'Discard one email dead-letter queue entry',
+    group: 'Delivery',
+    description:
+      'Permanently removes a parked entry from the email dead-letter queue without resending. Audited via Loki.',
+    pathSchema: dlqJobIdParamSchema,
+    body: adminReasonBodySchema,
+    extraResponses: {
+      '404': legacyResponse('Email DLQ entry not found.')
+    }
+  },
+  {
+    path: '/audit/notifications/users/{id}/unsuppress-email',
+    method: 'post',
+    id: 'adminUnsuppressBouncedUser',
+    summary: 'Clear email bounce suppression for a user',
+    group: 'Delivery',
+    description:
+      'Sets `email_enabled = true`, strips `email_bounce_info`, and stamps `email_reenabled_at = now()` while keeping `email_bounces` rows for audit history. Returns `404` for missing or erased accounts.',
+    pathSchema: userIdParamSchema,
+    body: adminReasonBodySchema,
+    extraResponses: {
+      '404': legacyResponse('User not found or already erased.')
+    }
   },
   {
     path: '/email/setup',

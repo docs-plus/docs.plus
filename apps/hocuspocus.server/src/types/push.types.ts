@@ -15,7 +15,7 @@ export interface PushSubscription {
   user_id: string
   device_id: string
   device_name?: string
-  platform: 'web' | 'ios' | 'android'
+  platform: 'web' | 'ios' | 'android' | 'desktop'
   push_credentials: {
     endpoint: string
     keys: {
@@ -43,23 +43,14 @@ export interface PushSendResult {
   error?: string
 }
 
+export type VapidStatus = 'ready' | 'off' | 'invalid'
+
 export interface PushGatewayHealth {
   vapid_configured: boolean
+  vapid_status: VapidStatus
   vapid_subject: string | null
   queue_connected: boolean
   pending_jobs: number
   failed_jobs: number
   sent_last_hour: number
-}
-
-export interface PushJobData {
-  type: 'notification'
-  payload: PushNotificationRequest
-  created_at: string
-}
-
-export interface PushDLQData extends PushJobData {
-  originalJobId?: string
-  failureReason: string
-  failedAt: string
 }

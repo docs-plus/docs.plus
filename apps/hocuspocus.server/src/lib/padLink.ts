@@ -15,11 +15,13 @@ export function padLink(slug: string, target: PadTarget, appUrl = ''): string {
   return `${appUrl}${padUrlCore.format(target, { slug }, 'path')}`
 }
 
-/** The columns a link needs: the slug, and the audience fields that decide who may open it. */
+/** The columns a link needs: the slug, display metadata, and the audience fields. */
 export interface PadLinkRow extends ContentChangeMetadata {
   documentId: string
   slug: string
   title: string | null
+  cardData?: unknown
+  headBytes?: number
 }
 
 /** One batched read by documentId, in exact case. A missing id has no row. */
@@ -34,6 +36,8 @@ export function readPadLinkRows(
       documentId: true,
       slug: true,
       title: true,
+      cardData: true,
+      headBytes: true,
       isPrivate: true,
       ownerId: true,
       deletedAt: true

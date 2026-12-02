@@ -1,9 +1,10 @@
+import { UnrecoverableError } from 'bullmq'
 import { describe, expect, test } from 'bun:test'
 
-import { decideEmailFailure } from '../failureDecision'
 import { classifyResendError } from '../providers/resend'
 import { classifySmtpError } from '../providers/smtp'
 import { EmailSendError } from '../providers/types'
+import { decideEmailFailure, isTerminalEmailFailure } from '../queue'
 
 const ATTEMPTS = 6
 // attemptsMade counts prior attempts, so 5 is the sixth and last run.
@@ -33,6 +34,27 @@ describe('decideEmailFailure', () => {
   test('treats an error that is not an EmailSendError as transient', () => {
     expect(decideEmailFailure(new Error('template exploded'), NOT_LAST, ATTEMPTS)).toBe('retry')
     expect(decideEmailFailure('a string', NOT_LAST, ATTEMPTS)).toBe('retry')
+  })
+})
+
+describe('isTerminalEmailFailure', () => {
+  test('treats BullMQ stalled-out errors as terminal even when attemptsMade < attempts', () => {
+    const stalled = new Error('job stalled more than allowable limit')
+    expect(isTerminalEmailFailure(stalled, 1, ATTEMPTS)).toBe(true)
+  })
+
+  test('treats non-stalled retryable attempts before max attempts as non-terminal', () => {
+    expect(isTerminalEmailFailure(new Error('provider 503'), 1, ATTEMPTS)).toBe(false)
+    expect(isTerminalEmailFailure(new Error('provider 503'), ATTEMPTS - 1, ATTEMPTS)).toBe(false)
+  })
+
+  test('treats exhausted attempts, UnrecoverableError, and missing job as terminal', () => {
+    expect(isTerminalEmailFailure(new Error('provider 503'), ATTEMPTS, ATTEMPTS)).toBe(true)
+    expect(isTerminalEmailFailure(new UnrecoverableError('permanent'), 1, ATTEMPTS)).toBe(true)
+    const crossRealm = new Error('permanent')
+    crossRealm.name = 'UnrecoverableError'
+    expect(isTerminalEmailFailure(crossRealm, 1, ATTEMPTS)).toBe(true)
+    expect(isTerminalEmailFailure(new Error('missing job'), undefined, ATTEMPTS)).toBe(true)
   })
 })
 

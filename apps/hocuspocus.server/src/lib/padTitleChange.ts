@@ -1,10 +1,8 @@
 import { logger } from './logger'
 import { getServiceRoleClient } from './supabase'
+import { isUuid } from './uuid'
 
 const padTitleChangeLogger = logger.child({ service: 'pad-title-change' })
-
-/** `p_actor_id` is uuid, and a malformed value raises 22P02 for the whole call. */
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export function isPadTitleChange(params: {
   existed: boolean
@@ -43,7 +41,8 @@ async function postPadTitleChangeNotice(params: {
 }): Promise<void> {
   const { documentId, actorId, titleFrom, titleTo } = params
 
-  if (!UUID_PATTERN.test(actorId)) {
+  /** `p_actor_id` is uuid, and a malformed value raises 22P02 for the whole call. */
+  if (!isUuid(actorId)) {
     padTitleChangeLogger.warn(
       { documentId },
       'Skipped pad title change notice: actor id is not a uuid'

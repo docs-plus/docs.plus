@@ -1,12 +1,14 @@
 import { fail, ok } from '../../http/envelope'
+import { getEmailDlqDepth } from '../../lib/email/dlq'
 import {
   readDigestGrouping,
   readDigestMaxKb,
   writeDigestGrouping,
   writeDigestMaxKb
-} from '../../lib/email/digestGrouping'
+} from '../../lib/email/settings'
 import { adminLogger } from '../../lib/logger'
-import { pushGateway } from '../../lib/push'
+import { readEmailUnsubscribeCounts } from '../../lib/metrics'
+import { getPushGatewayHealth } from '../../lib/push'
 import { getRedisClient } from '../../lib/redis'
 import type {
   DeleteDocumentInput,
@@ -23,6 +25,7 @@ import type {
 import type { AppContext } from '../../types/hono.types'
 import { setAdminAuditMeta } from '../middleware/adminAuth'
 import * as analytics from '../services/adminAnalytics.service'
+import * as deliveryHealth from '../services/adminDeliveryHealth.service'
 import * as mcp from '../services/adminMcp.service'
 import * as stats from '../services/adminStats.service'
 import * as users from '../services/adminUsers.service'
@@ -329,7 +332,9 @@ export async function getDeliverySummary(c: AppContext) {
     sentLogRes,
     pushFailuresRes,
     emailFailuresRes,
-    pushGatewayRes
+    pushGatewayRes,
+    emailDlqDepthRes,
+    deliveryHealthRes
   ] = await Promise.allSettled([
     supabase.rpc('get_notification_health'),
     supabase.rpc('get_push_subscription_summary'),
@@ -338,7 +343,9 @@ export async function getDeliverySummary(c: AppContext) {
     stats.getSentLogCounts7d(prisma),
     supabase.rpc('get_push_failure_summary'),
     supabase.rpc('get_email_failure_summary'),
-    pushGateway.getHealth()
+    getPushGatewayHealth(prisma),
+    getEmailDlqDepth(),
+    deliveryHealth.getDeliveryHealth7d(supabase)
   ])
 
   const rawQueue = unwrapSettledRpc<RawPushQueueStats>(
@@ -362,6 +369,20 @@ export async function getDeliverySummary(c: AppContext) {
         errors.push('pushGateway'),
         null)
 
+  const emailDlqCount =
+    emailDlqDepthRes.status === 'fulfilled'
+      ? emailDlqDepthRes.value
+      : (adminLogger.error({ err: emailDlqDepthRes.reason }, 'Delivery email DLQ depth failed'),
+        errors.push('emailDlqCount'),
+        null)
+
+  const health7d =
+    deliveryHealthRes.status === 'fulfilled'
+      ? deliveryHealthRes.value
+      : (adminLogger.error({ err: deliveryHealthRes.reason }, 'Delivery health 7d failed'),
+        errors.push('deliveryHealth7d'),
+        null)
+
   return c.json({
     refreshedAt: new Date().toISOString(),
     health: unwrapSettledRpc(healthRes, 'health', errors, 'Delivery'),
@@ -372,6 +393,9 @@ export async function getDeliverySummary(c: AppContext) {
     pushFailures: unwrapSettledRpc(pushFailuresRes, 'pushFailures', errors, 'Delivery') ?? [],
     emailFailures: unwrapSettledRpc(emailFailuresRes, 'emailFailures', errors, 'Delivery') ?? [],
     pushGateway: gateway,
+    emailDlqCount,
+    deliveryHealth7d: health7d,
+    optOuts: await readEmailUnsubscribeCounts(),
     errors
   })
 }

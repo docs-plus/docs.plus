@@ -1,6 +1,7 @@
 /**
  * Poll/ack/metrics/lifecycle live in the shared createPgmqConsumer; this module
- * owns only the email-specific message mapping, status updates, and RPC names.
+ * owns email-specific message mapping, per-batch decode caching, large-decode
+ * gating, zero-decode heading resolution, adaptive digest planning, and status settles.
  */
 
 import { fitDigestDocuments } from '@docs.plus/email-templates'
@@ -8,6 +9,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 
 import { config } from '../../config/env'
 import { createComputeDocumentChanges } from '../../modules/document-changes/domain/computeDocumentChanges'
+import type { ComputeDocumentChanges, ComputeOutcome } from '../../modules/document-changes/types'
 import type {
   DigestDocument,
   DigestEmailRequest,
@@ -16,35 +18,44 @@ import type {
 } from '../../types/email.types'
 import { chatLink, type ChatSource } from '../chatLink'
 import { captureUnknown } from '../instrument'
+import { acquireLargeDecode, LARGE_DECODE_BYTES, LARGE_DECODE_WAIT_MS } from '../largeDecodeGate'
 import { emailLogger } from '../logger'
-import { maskEmail } from '../maskEmail'
-import { readPadLinkRows } from '../padLink'
-import { createPgmqConsumer, deterministicJobId } from '../pgmqConsumer'
+import { maskEmail, maskEmailsIn } from '../maskEmail'
+import { largeDecodeTotal } from '../metrics'
+import { type PadLinkRow, readPadLinkRows } from '../padLink'
+import {
+  cachedInBatch,
+  createPgmqConsumer,
+  deterministicJobId,
+  isMessageActive,
+  type PgmqConsumerContext
+} from '../pgmqConsumer'
 import { prisma } from '../prisma'
 import { getOwnerProfiles } from '../profiles'
 import { getRedisClient } from '../redis'
-import { enrichDigestDocuments } from './digestContentChanges'
+import { resolveUnsubscribe, updateSupabaseEmailStatuses } from './delivery'
 import {
   buildDigestDocuments,
   CONTENT_CHANGE_TYPE,
+  decideDigestOutcome,
   digestDocumentId,
   type DigestDocumentMeta,
   type DigestRawNotification,
-  normaliseDigestFrequency
-} from './digestDocuments'
-import { readDigestGrouping, readDigestMaxKb } from './digestGrouping'
-import {
-  decideDigestOutcome,
+  enrichDigestDocuments,
+  normaliseDigestFrequency,
   parseLastVisitStamp,
   planDigestMails,
+  resolveHeadingLabel,
   visibleDigestDocuments
-} from './digestMessage'
+} from './digest'
 import { queueEmail } from './queue'
-import { resolveUnsubscribe, updateSupabaseEmailStatus } from './sender'
+import { readDigestGrouping, readDigestMaxKb } from './settings'
 
 const POLL_INTERVAL_MS = 2000
 const BATCH_SIZE = 50
-const VISIBILITY_TIMEOUT = 60 // Seconds before message becomes visible again
+const VISIBILITY_TIMEOUT = 180 // Seconds before message becomes visible again (covers slow digest compute)
+const EMAIL_PGMQ_CONCURRENCY = 2
+const EMAIL_PGMQ_MAX_READ_COUNT = 3
 
 interface EmailQueuePayload {
   queue_id?: string
@@ -75,6 +86,43 @@ const computeDocumentChanges = createComputeDocumentChanges({
   logger: emailLogger,
   getOwnerProfiles
 })
+
+/** Anchor digest `now` and `created_at` to `payload.enqueued_at` so redeliveries preserve dedupe. */
+function resolveAnchorDate(enqueuedAt: string | undefined): Date {
+  const parsed = enqueuedAt ? Date.parse(enqueuedAt) : Number.NaN
+  return Number.isNaN(parsed) ? new Date() : new Date(parsed)
+}
+
+/**
+ * Wraps `computeDocumentChanges` with a per-batch `(documentId, since, until, scope)` cache
+ * and gates uncached decodes through `acquireLargeDecode` so concurrent digest workers
+ * cannot double-decode multi-MB snapshots in parallel.
+ */
+function createBatchComputeChanges(
+  batchCache: Map<string, unknown>,
+  metaById: Map<string, DigestDocumentMeta>
+): ComputeDocumentChanges {
+  return (request) => {
+    const cacheKey = `changes:${request.documentId}|${request.since.toISOString()}|${request.until.toISOString()}|${request.scope}`
+    const headBytes = metaById.get(request.documentId)?.headBytes ?? 0
+    // computeDocumentChanges decodes baseline + head (2 snapshots). Fail-safe to gate when size unknown.
+    const estimatedBytes = headBytes > 0 ? headBytes * 2 : LARGE_DECODE_BYTES
+
+    return cachedInBatch<ComputeOutcome>(batchCache, cacheKey, async () => {
+      const release = await acquireLargeDecode(estimatedBytes, LARGE_DECODE_WAIT_MS, (outcome) =>
+        largeDecodeTotal.inc({ route: 'worker-digest-changes', outcome })
+      )
+      if (!release) {
+        throw new Error('Large decode gate timed out for digest change compute')
+      }
+      try {
+        return await computeDocumentChanges(request)
+      } finally {
+        release()
+      }
+    })
+  }
+}
 
 interface WorkspaceMemberVisitRow {
   last_connection_closed_at: string | null
@@ -116,22 +164,23 @@ async function readDigestLastVisits(
 
 /**
  * No single business id exists, so the BullMQ jobId is hashed from the recipient,
- * frequency, document and the message's whole queue id list, never one mail's share.
- * A server that settled every id on every mail hashed the same inputs, so a
- * redelivery across the deploy dedupes.
+ * frequency, resolved mode (`aggregate` vs `docKey`), and the message's whole queue id list.
+ * Transient errors leave un-handed-off rows in `processing` until `onPoison` settles them.
  */
 async function processDigestMessage(
   client: SupabaseClient,
   msgId: number,
-  payload: EmailQueuePayload
+  payload: EmailQueuePayload,
+  ctx: PgmqConsumerContext
 ): Promise<boolean> {
   const appUrl = config.email.appUrl
 
-  const now = new Date()
+  const now = resolveAnchorDate(payload.enqueued_at)
+  const anchorIso = now.toISOString()
+  const anchorSeconds = Math.floor(now.getTime() / 1000)
+  const anchorYear = now.getUTCFullYear()
   const frequency = normaliseDigestFrequency(payload.frequency)
   const recipientId = payload.recipient_id || ''
-  // Rows a queued mail carries. That mail settles them, so the catch leaves them alone.
-  const handedOff = new Set<string>()
 
   try {
     const notifications = payload.notifications || []
@@ -159,7 +208,7 @@ async function processDigestMessage(
     let enriched: DigestDocument[] = built
     try {
       enriched = await enrichDigestDocuments(built, {
-        computeChanges: computeDocumentChanges,
+        computeChanges: createBatchComputeChanges(ctx.batchCache, metaById),
         readLastVisits: (reader, documentIds) => readDigestLastVisits(client, reader, documentIds),
         logger: emailLogger,
         appUrl,
@@ -186,15 +235,10 @@ async function processDigestMessage(
     }
 
     if (outcome.kind === 'skip') {
-      await Promise.all(
-        queueIds.map((id) =>
-          updateSupabaseEmailStatus({
-            queue_id: id,
-            status: 'skipped',
-            error_message: 'No digest content'
-          })
-        )
-      )
+      await updateSupabaseEmailStatuses(queueIds, {
+        status: 'skipped',
+        error_message: 'No digest content'
+      })
       emailLogger.info({ msgId, to: maskEmail(payload.recipient_email) }, 'Digest email skipped')
       return true
     }
@@ -204,52 +248,67 @@ async function processDigestMessage(
     const plan = planDigestMails(outcome.documents, { grouping, queueIds, queueIdsByDocument })
     const maxBytes = maxKb * 1024
     const queueKey = [...queueIds].sort().join(',')
-    const footer = recipientId ? resolveUnsubscribe(recipientId, 'digest')?.footer : undefined
 
     for (const { documents, queueIds: mailQueueIds } of plan.mails) {
+      const resolvedAggregate = documents.length > 1
       const docKey = documents.map((document) => document.workspace_id).join(',')
+      const singleDocId = resolvedAggregate ? undefined : documents[0]?.workspace_id
+      const footer = recipientId
+        ? resolveUnsubscribe(recipientId, 'digest', anchorSeconds, {
+            documentId: singleDocId,
+            includeWeekly: frequency === 'daily'
+          })?.footer
+        : undefined
       const fitted = fitDigestDocuments(
         {
           recipientName: payload.recipient_name || 'User',
           frequency,
           documents,
-          periodEnd: now.toISOString(),
-          footer
+          periodEnd: anchorIso,
+          footer,
+          appUrl,
+          year: anchorYear
         },
         maxBytes
       )
+      const queueIdsByDoc = queueIdsByDocument
+        ? Object.fromEntries(
+            documents
+              .map(
+                (doc) => [doc.workspace_id, queueIdsByDocument.get(doc.workspace_id) ?? []] as const
+              )
+              .filter(([, ids]) => ids.length > 0)
+          )
+        : undefined
       const digestPayload: DigestEmailRequest = {
         to: payload.recipient_email!,
         recipient_name: payload.recipient_name || 'User',
         recipient_id: payload.recipient_id!,
         frequency,
         documents: fitted,
-        period_end: now.toISOString(),
-        queue_ids: mailQueueIds
+        period_end: anchorIso,
+        queue_ids: mailQueueIds,
+        ...(queueIdsByDoc && Object.keys(queueIdsByDoc).length > 0
+          ? { queue_ids_by_doc: queueIdsByDoc }
+          : {})
       }
-      const idempotencyJobId =
-        grouping === 'aggregate'
-          ? deterministicJobId('digest', payload.recipient_id, payload.frequency, queueKey)
-          : deterministicJobId('digest', payload.recipient_id, payload.frequency, docKey, queueKey)
+      // Key digest jobId on the resolved mode so `'auto'` matches `'document'`/`'aggregate'` consistently.
+      const idempotencyJobId = resolvedAggregate
+        ? deterministicJobId('digest', payload.recipient_id, payload.frequency, queueKey)
+        : deterministicJobId('digest', payload.recipient_id, payload.frequency, docKey, queueKey)
       // Without Redis the send runs inline and settles its rows; its failure is final.
       await queueEmail(
-        { type: 'digest', payload: digestPayload, created_at: new Date().toISOString() },
+        { type: 'digest', payload: digestPayload, created_at: anchorIso },
         idempotencyJobId
       )
-      for (const id of mailQueueIds) handedOff.add(id)
     }
 
     // A mailed row stays 'processing' until the email worker hears from the provider.
-    // Settled after the loop, so a failed enqueue leaves these rows to the catch.
-    await Promise.all(
-      plan.leftOver.map((id) =>
-        updateSupabaseEmailStatus({
-          queue_id: id,
-          status: 'skipped',
-          error_message: 'Not in any digest mail'
-        })
-      )
-    )
+    // Settled after the loop, so a failed enqueue leaves these rows in 'processing' for retry.
+    await updateSupabaseEmailStatuses(plan.leftOver, {
+      status: 'skipped',
+      error_message: 'Not in any digest mail'
+    })
     emailLogger.info(
       {
         msgId,
@@ -264,49 +323,70 @@ async function processDigestMessage(
     return true
   } catch (err) {
     emailLogger.error({ err, msgId }, 'Error processing digest queue message')
-
-    // With Redis, a redelivery re-plans and the job ids dedupe the mails already queued.
-    await Promise.all(
-      pgmqQueueIds(payload)
-        .filter((queueId) => !handedOff.has(queueId))
-        .map((queueId) =>
-          updateSupabaseEmailStatus({
-            queue_id: queueId,
-            status: 'failed',
-            error_message: String(err)
-          })
-        )
-    )
+    // Keep rows in 'processing' on transient pgmq retries; `onPoison` settles 'failed' once exhausted.
     return false
   }
+}
+
+interface ChannelMeta {
+  workspace_id: string | null
+  heading_id: string | null
+}
+
+/** Per-batch cached read of `(workspace_id, heading_id)` for a channel. */
+function readChannelMeta(
+  client: SupabaseClient,
+  channelId: string,
+  batchCache: Map<string, unknown>
+): Promise<ChannelMeta | null> {
+  return cachedInBatch(batchCache, `channel:${channelId}`, async () => {
+    const { data, error } = await client
+      .from('channels')
+      .select('workspace_id, heading_id')
+      .eq('id', channelId)
+      .maybeSingle()
+    if (error) throw error
+    if (!data) return null
+    return {
+      workspace_id: (data.workspace_id as string | null) ?? null,
+      heading_id: (data.heading_id as string | null) ?? null
+    }
+  })
+}
+
+/** Per-batch cached read of one document's link metadata row (avoids N+1 on fan-outs). */
+function readPadRow(
+  documentId: string,
+  batchCache: Map<string, unknown>
+): Promise<PadLinkRow | null> {
+  return cachedInBatch(batchCache, `pad:${documentId}`, async () => {
+    const rows = await readPadLinkRows(prisma, [documentId])
+    return rows[0] ?? null
+  })
 }
 
 /** A row queued before #647 names only its channel, so the document comes from there. */
 async function readChannelSource(
   client: SupabaseClient,
-  channelId: string
+  channelId: string,
+  batchCache: Map<string, unknown>
 ): Promise<ChatSource | null> {
-  const { data, error } = await client
-    .from('channels')
-    .select('workspace_id')
-    .eq('id', channelId)
-    .maybeSingle()
-  if (error) throw error
-  return { documentId: data?.workspace_id ?? null, messageId: null }
+  const meta = await readChannelMeta(client, channelId, batchCache)
+  return { documentId: meta?.workspace_id ?? null, messageId: null }
 }
 
 /** queue_id (the email_queue row id) is the stable BullMQ jobId. */
 async function processNotificationMessage(
   client: SupabaseClient,
   msgId: number,
-  payload: EmailQueuePayload
+  payload: EmailQueuePayload,
+  ctx: PgmqConsumerContext
 ): Promise<boolean> {
   // A content_change is digest-only: this chat-shaped mail cannot show a change.
   // One SQL line keeps carriers out of this path, and that line is hand-deployed,
   // so refusing here costs at most one carrier on a mis-ordered deploy.
   if (payload.notification_type === CONTENT_CHANGE_TYPE) {
-    await updateSupabaseEmailStatus({
-      queue_id: payload.queue_id!,
+    await updateSupabaseEmailStatuses(pgmqQueueIds(payload), {
       status: 'skipped',
       error_message: 'content_change is digest-only'
     })
@@ -316,28 +396,33 @@ async function processNotificationMessage(
 
   // A failed read is not an answer: leave the row 'processing' so pgmq redelivers.
   let link: Awaited<ReturnType<typeof chatLink.forEmail>>
+  let messageActive: boolean
   try {
-    link = await chatLink.forEmail(
-      {
-        recipient_id: payload.recipient_id || '',
-        channel_id: payload.channel_id,
-        workspace_id: payload.workspace_id,
-        message_id: payload.message_id
-      },
-      {
-        readSource: () => readChannelSource(client, payload.channel_id || ''),
-        readPadRow: async (documentId) => (await readPadLinkRows(prisma, [documentId]))[0] ?? null
-      },
-      config.email.appUrl
-    )
+    ;[link, messageActive] = await Promise.all([
+      chatLink.forEmail(
+        {
+          recipient_id: payload.recipient_id || '',
+          channel_id: payload.channel_id,
+          workspace_id: payload.workspace_id,
+          message_id: payload.message_id
+        },
+        {
+          readSource: () => readChannelSource(client, payload.channel_id || '', ctx.batchCache),
+          readPadRow: (documentId) => readPadRow(documentId, ctx.batchCache)
+        },
+        config.email.appUrl
+      ),
+      payload.message_id
+        ? isMessageActive(client, payload.message_id, ctx.batchCache)
+        : Promise.resolve(true)
+    ])
   } catch (err) {
-    emailLogger.warn({ err, msgId }, 'Email link lookup failed; deferred')
+    emailLogger.warn({ err, msgId }, 'Email link or message lookup failed; deferred')
     return false
   }
 
   if (link.kind === 'leave-out') {
-    await updateSupabaseEmailStatus({
-      queue_id: payload.queue_id!,
+    await updateSupabaseEmailStatuses(pgmqQueueIds(payload), {
       status: 'skipped',
       error_message: 'Document not openable by the reader'
     })
@@ -345,7 +430,34 @@ async function processNotificationMessage(
     return true
   }
 
+  if (!messageActive) {
+    await updateSupabaseEmailStatuses(pgmqQueueIds(payload), {
+      status: 'skipped',
+      error_message: 'Message deleted'
+    })
+    emailLogger.info({ msgId, messageId: payload.message_id }, 'Email skipped; message deleted')
+    return true
+  }
+
+  // Resolve human Pad title and Heading label purely from cardData.outline (zero Y.Doc decode).
+  const documentName = link.title?.trim() || link.slug || undefined
+  let channelName: string | undefined
+  if (payload.channel_id && link.documentId) {
+    try {
+      const chMeta = await readChannelMeta(client, payload.channel_id, ctx.batchCache)
+      const headingId = chMeta?.heading_id ?? payload.channel_id
+      channelName = resolveHeadingLabel(link.cardData, link.documentId, headingId) ?? undefined
+    } catch (err) {
+      // Context label is decoration; never defer mail on a failed channel heading lookup.
+      emailLogger.warn(
+        { err, msgId, channelId: payload.channel_id },
+        'Channel heading lookup failed'
+      )
+    }
+  }
+
   try {
+    const anchorIso = resolveAnchorDate(payload.enqueued_at).toISOString()
     const emailPayload: NotificationEmailRequest = {
       queue_id: payload.queue_id!,
       to: payload.to!,
@@ -356,13 +468,17 @@ async function processNotificationMessage(
       sender_avatar_url: payload.sender_avatar_url || undefined,
       notification_type: (payload.notification_type as NotificationType) || 'message',
       message_preview: payload.message_preview || '',
+      document_id: link.documentId,
+      document_name: documentName,
+      channel_id: payload.channel_id || undefined,
+      channel_name: channelName,
       action_url: link.url
     }
 
     // Without Redis the send runs inline and settles its row; its failure is
     // final, so the message is acked and never sent a second time.
     const queued = await queueEmail(
-      { type: 'notification', payload: emailPayload, created_at: new Date().toISOString() },
+      { type: 'notification', payload: emailPayload, created_at: anchorIso },
       payload.queue_id ? `email-${payload.queue_id}` : undefined
     )
 
@@ -374,14 +490,7 @@ async function processNotificationMessage(
   } catch (err) {
     emailLogger.error({ err, msgId }, 'Error processing email queue message')
     captureUnknown(err)
-
-    if (payload.queue_id) {
-      await updateSupabaseEmailStatus({
-        queue_id: payload.queue_id,
-        status: 'failed',
-        error_message: String(err)
-      })
-    }
+    // Keep row in 'processing' on transient pgmq retries; `onPoison` settles 'failed' once exhausted.
     return false
   }
 }
@@ -405,6 +514,16 @@ const consumer = createPgmqConsumer<EmailQueuePayload>({
   pollIntervalMs: POLL_INTERVAL_MS,
   batchSize: BATCH_SIZE,
   visibilityTimeout: VISIBILITY_TIMEOUT,
+  concurrency: EMAIL_PGMQ_CONCURRENCY,
+  maxReadCount: EMAIL_PGMQ_MAX_READ_COUNT,
+  onPoison: async (payload, msgId, readCt) => {
+    await updateSupabaseEmailStatuses(pgmqQueueIds(payload), {
+      status: 'failed',
+      error_message: maskEmailsIn(
+        `pgmq message ${msgId} exceeded maxReadCount (${readCt}/${EMAIL_PGMQ_MAX_READ_COUNT})`
+      )
+    })
+  },
   processMessage: async (payload, msgId, ctx) => {
     const client = ctx.getClient()
     if (!client) return false
@@ -412,18 +531,17 @@ const consumer = createPgmqConsumer<EmailQueuePayload>({
     // An unparseable time gives NaN, and NaN is never older: it counts as fresh.
     const ageMs = Date.now() - Date.parse(payload.enqueued_at)
     if (ageMs > EMAIL_MAX_AGE_MS) {
-      await Promise.all(
-        pgmqQueueIds(payload).map((id) =>
-          updateSupabaseEmailStatus({ queue_id: id, status: 'skipped', error_message: 'stale' })
-        )
-      )
+      await updateSupabaseEmailStatuses(pgmqQueueIds(payload), {
+        status: 'skipped',
+        error_message: 'stale'
+      })
       emailLogger.info({ msgId, ageMs, type: payload.type }, 'Stale email message skipped')
       return true
     }
 
     return payload.type === 'digest'
-      ? processDigestMessage(client, msgId, payload)
-      : processNotificationMessage(client, msgId, payload)
+      ? processDigestMessage(client, msgId, payload, ctx)
+      : processNotificationMessage(client, msgId, payload, ctx)
   }
 })
 

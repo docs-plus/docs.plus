@@ -83,11 +83,22 @@ export const isSafeUrl = (rawUrl: string): boolean => {
 }
 
 /** `lookup` takes no signal, so a stage timeout could not cut a slow resolver short. */
-const rejectOnAbort = (signal: AbortSignal): Promise<never> =>
-  new Promise((_, reject) => {
-    if (signal.aborted) reject(signal.reason)
-    else signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+const rejectOnAbort = <T>(promise: Promise<T>, signal: AbortSignal): Promise<T> => {
+  if (signal.aborted) {
+    promise.catch(() => {})
+    return Promise.reject(signal.reason)
+  }
+  let onAbort: (() => void) | undefined
+  const abortPromise = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason)
+    signal.addEventListener('abort', onAbort, { once: true })
   })
+  // Silence a late rejection from lookup if abort wins the race.
+  promise.catch(() => {})
+  return Promise.race([promise, abortPromise]).finally(() => {
+    if (onAbort) signal.removeEventListener('abort', onAbort)
+  })
+}
 
 /**
  * Resolve the host and allow it only if every answer is public. This is what
@@ -109,7 +120,7 @@ export const resolvesToPublicAddress = async (
 
   try {
     const resolving = lookup(host, { all: true })
-    const answers = await (signal ? Promise.race([resolving, rejectOnAbort(signal)]) : resolving)
+    const answers = await (signal ? rejectOnAbort(resolving, signal) : resolving)
     return answers.length > 0 && answers.every(({ address }) => !isPrivateAddress(address))
   } catch {
     // Fail closed. A resolver error is not proof the name is public, and

@@ -33,6 +33,20 @@ export const DUPLICATE_RATE_LIMIT_DURATION_S = 15 * 60
 export const MARKDOWN_READ_RATE_LIMIT_POINTS = 60
 export const MARKDOWN_READ_RATE_LIMIT_DURATION_S = 60
 
+// Per-IP budget for public MX checks (#856): bounds DNS amplification on POST /api/email/validate.
+export const EMAIL_VALIDATE_RATE_LIMIT_POINTS = 10
+export const EMAIL_VALIDATE_RATE_LIMIT_DURATION_S = 60
+
+// Dedicated IP buckets for provider webhooks and unsubscribe pages (#859) so bursty
+// Svix retries or corporate mail scanners never collide with pad traffic on the global pool.
+export const EMAIL_WEBHOOK_RATE_LIMIT_POINTS = 120
+export const EMAIL_WEBHOOK_RATE_LIMIT_DURATION_S = 60
+export const EMAIL_UNSUBSCRIBE_RATE_LIMIT_POINTS = 30
+export const EMAIL_UNSUBSCRIBE_RATE_LIMIT_DURATION_S = 60
+
+const EMAIL_WEBHOOKS_PATH_PREFIX = '/api/email/webhooks/'
+const EMAIL_UNSUBSCRIBE_PATH = '/api/email/unsubscribe'
+
 // Media reads get their own budget rather than an exemption. The route is public
 // and every GET is an S3 round trip, so an unbounded one is an amplifier.
 // Production runs RATE_LIMIT_MAX=500, so the 25 cold pad loads derived at the
@@ -230,6 +244,16 @@ export const createDuplicateRateLimiter = (storeClient?: RedisClient | null) =>
     storeClient
   })
 
+export const createEmailValidateRateLimiter = (storeClient?: RedisClient | null) =>
+  rateLimiter({
+    points: EMAIL_VALIDATE_RATE_LIMIT_POINTS,
+    duration: EMAIL_VALIDATE_RATE_LIMIT_DURATION_S,
+    keyPrefix: 'email-validate',
+    storeClient
+  })
+
+export const emailValidateRateLimiter = createEmailValidateRateLimiter()
+
 export const pinoLogger = () => {
   return async (c: Context, next: Next) => {
     const start = Date.now()
@@ -401,6 +425,18 @@ export const setupMiddleware = (app: Hono, opts: MiddlewareOptions) => {
     keyPrefix: 'doc-markdown',
     storeClient: opts.storeClient
   })
+  const emailWebhookRateLimiter = rateLimiter({
+    points: EMAIL_WEBHOOK_RATE_LIMIT_POINTS,
+    duration: EMAIL_WEBHOOK_RATE_LIMIT_DURATION_S,
+    keyPrefix: 'email-webhook',
+    storeClient: opts.storeClient
+  })
+  const emailUnsubscribeRateLimiter = rateLimiter({
+    points: EMAIL_UNSUBSCRIBE_RATE_LIMIT_POINTS,
+    duration: EMAIL_UNSUBSCRIBE_RATE_LIMIT_DURATION_S,
+    keyPrefix: 'email-unsubscribe',
+    storeClient: opts.storeClient
+  })
   const mcpAuth503RateLimiter = rateLimiter({
     points: 100,
     duration: 60,
@@ -440,6 +476,12 @@ export const setupMiddleware = (app: Hono, opts: MiddlewareOptions) => {
     }
     if (isMarkdownReadPath(path)) {
       return markdownReadRateLimiter(c, next)
+    }
+    if (path.startsWith(EMAIL_WEBHOOKS_PATH_PREFIX)) {
+      return emailWebhookRateLimiter(c, next)
+    }
+    if (path === EMAIL_UNSUBSCRIBE_PATH) {
+      return emailUnsubscribeRateLimiter(c, next)
     }
 
     // The public read only. The POST on this same prefix is an upload, and it

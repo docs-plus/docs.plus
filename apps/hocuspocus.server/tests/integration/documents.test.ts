@@ -32,7 +32,7 @@ import {
   createDocumentsController,
   defaultDocumentsController
 } from '../../src/api/controllers/documents.controller'
-import { sendNewDocumentNotification } from '../../src/lib/email/document-notification'
+import { sendNewDocumentNotification } from '../../src/lib/email/newDocumentEmail'
 import { getOwnerProfile } from '../../src/lib/profiles'
 import {
   optionalPadReader,
@@ -41,6 +41,7 @@ import {
   requireUser
 } from '../../src/api/middleware/auth'
 import { createDocumentsRouter } from '../../src/api/routers/documents.router'
+import { getDocumentTitles } from '../../src/api/services/documents.service'
 import { searchDocuments } from '../../src/api/services/documentSearch.service'
 import { config } from '../../src/config/env'
 import { acquireLargeDecode, LARGE_DECODE_BYTES } from '../../src/lib/largeDecodeGate'
@@ -612,6 +613,245 @@ describe('Documents API', () => {
         offset: 0
       })
       expect(slugs(fleet)).toEqual(['plain', 'starred'])
+    })
+  })
+
+  describe('GET /api/documents/titles', () => {
+    const matchesWhere = (row: Record<string, any>, where: any): boolean =>
+      Object.entries(where ?? {}).every(([key, cond]: [string, any]) => {
+        if (key === 'OR') return cond.some((branch: any) => matchesWhere(row, branch))
+        const value = row[key]
+        if (cond === null || typeof cond !== 'object') return value === cond
+        if ('in' in cond) return value != null && cond.in.includes(value)
+        throw new Error(`Unsupported filter on ${key}`)
+      })
+
+    test('requires authentication and never falls through to /:docName', async () => {
+      let slugLookups = 0
+      let batchLookups = 0
+      mockPrisma.documentMetadata.findUnique = async () => {
+        slugLookups += 1
+        return null
+      }
+      mockPrisma.documentMetadata.findMany = async () => {
+        batchLookups += 1
+        return []
+      }
+
+      for (const [path, headers] of [
+        ['/api/documents/titles', {}],
+        ['/api/documents/titles?ids=doc-1', {}],
+        ['/api/documents/titles?ids=doc-1', { Authorization: 'Bearer invalid-token' }]
+      ] as const) {
+        const response = await testServer.get(path, headers)
+        const body = await response.json()
+        expect(response.status).toBe(401)
+        expect(body.success).toBe(false)
+        expect(body.error).toHaveProperty('code', 'UNAUTHORIZED')
+      }
+
+      expect(slugLookups).toBe(0)
+      expect(batchLookups).toBe(0)
+    })
+
+    test('returns public and own private live titles, deduplicates ids, and omits other private or trashed docs', async () => {
+      const deletedAt = new Date('2026-01-01T00:00:00.000Z')
+      const table = [
+        {
+          documentId: 'pub-1',
+          title: 'Public Plan',
+          slug: 'public-plan',
+          isPrivate: false,
+          ownerId: 'user-456',
+          deletedAt: null
+        },
+        {
+          documentId: 'pub-null-title',
+          title: null,
+          slug: 'untitled-pad',
+          isPrivate: false,
+          ownerId: null,
+          deletedAt: null
+        },
+        {
+          documentId: 'own-priv',
+          title: 'My Secret',
+          slug: 'my-secret',
+          isPrivate: true,
+          ownerId: 'user-123',
+          deletedAt: null
+        },
+        {
+          documentId: 'other-priv',
+          title: 'Other Secret',
+          slug: 'other-secret',
+          isPrivate: true,
+          ownerId: 'user-456',
+          deletedAt: null
+        },
+        {
+          documentId: 'ownerless-priv',
+          title: 'Orphan Secret',
+          slug: 'orphan-secret',
+          isPrivate: true,
+          ownerId: null,
+          deletedAt: null
+        },
+        {
+          documentId: 'own-trashed',
+          title: 'Deleted Own',
+          slug: 'deleted-own',
+          isPrivate: false,
+          ownerId: 'user-123',
+          deletedAt
+        },
+        {
+          documentId: 'pub-trashed',
+          title: 'Deleted Public',
+          slug: 'deleted-public',
+          isPrivate: false,
+          ownerId: 'user-456',
+          deletedAt
+        }
+      ]
+
+      let slugLookups = 0
+      let captured: any
+      mockPrisma.documentMetadata.findUnique = async () => {
+        slugLookups += 1
+        return null
+      }
+      mockPrisma.documentMetadata.findMany = async (args: any) => {
+        captured = args
+        return table
+          .filter((row) => matchesWhere(row, args.where))
+          .map((row) =>
+            Object.fromEntries(
+              Object.entries(args.select)
+                .filter(([, selected]) => Boolean(selected))
+                .map(([field]) => [field, (row as Record<string, unknown>)[field]])
+            )
+          )
+      }
+
+      const idsParam = [
+        'pub-1',
+        'pub-null-title',
+        'own-priv',
+        'other-priv',
+        'ownerless-priv',
+        'own-trashed',
+        'pub-trashed',
+        'missing-doc',
+        'pub-1'
+      ].join(',')
+
+      const response = await testServer.get(`/api/documents/titles?ids=${idsParam}`, {
+        token: 'valid-test-token'
+      })
+      const body = await response.json()
+
+      expect(response.status).toBe(200)
+      expect(response.headers.get('cache-control')).toBe('private, no-store')
+      expect(slugLookups).toBe(0)
+      expect(captured).toEqual({
+        where: {
+          documentId: {
+            in: [
+              'pub-1',
+              'pub-null-title',
+              'own-priv',
+              'other-priv',
+              'ownerless-priv',
+              'own-trashed',
+              'pub-trashed',
+              'missing-doc'
+            ]
+          },
+          deletedAt: null,
+          OR: [{ isPrivate: false }, { ownerId: 'user-123' }]
+        },
+        select: {
+          documentId: true,
+          title: true,
+          slug: true
+        }
+      })
+      expect(body).toEqual({
+        success: true,
+        data: {
+          'pub-1': { title: 'Public Plan', slug: 'public-plan' },
+          'pub-null-title': { title: null, slug: 'untitled-pad' },
+          'own-priv': { title: 'My Secret', slug: 'my-secret' }
+        }
+      })
+    })
+
+    test('restricts anonymous callers to public documents only', async () => {
+      let captured: any
+      const prisma = {
+        documentMetadata: {
+          findMany: async (args: any) => {
+            captured = args
+            return [{ documentId: 'pub-1', title: 'Public Plan', slug: 'public-plan' }]
+          }
+        }
+      } as any
+
+      const result = await getDocumentTitles(prisma, ['pub-1', 'own-priv'], 'user-123', true)
+
+      expect(captured.where).toEqual({
+        documentId: { in: ['pub-1', 'own-priv'] },
+        deletedAt: null,
+        isPrivate: false
+      })
+      expect(result).toEqual({
+        'pub-1': { title: 'Public Plan', slug: 'public-plan' }
+      })
+    })
+
+    test('rejects missing, empty, malformed, and >50 unique ids with 400 VALIDATION_ERROR', async () => {
+      let batchLookups = 0
+      mockPrisma.documentMetadata.findMany = async () => {
+        batchLookups += 1
+        return []
+      }
+
+      const fiftyOneIds = Array.from({ length: 51 }, (_, i) => `doc-${i + 1}`).join(',')
+      const invalidPaths = [
+        '/api/documents/titles',
+        '/api/documents/titles?ids=',
+        '/api/documents/titles?ids=,,,',
+        '/api/documents/titles?ids=valid-id,../bad',
+        `/api/documents/titles?ids=${fiftyOneIds}`
+      ]
+
+      for (const path of invalidPaths) {
+        const response = await testServer.get(path, { token: 'valid-test-token' })
+        const body = await response.json()
+        expect(response.status).toBe(400)
+        expect(body.success).toBe(false)
+        expect(body.error).toHaveProperty('code', 'VALIDATION_ERROR')
+      }
+
+      expect(batchLookups).toBe(0)
+
+      // 50 unique ids plus one duplicate stays inside the 50-id cap after deduplication.
+      const fiftyUniquePlusDup = [
+        ...Array.from({ length: 50 }, (_, i) => `doc-${i + 1}`),
+        'doc-1'
+      ].join(',')
+      let receivedIds: string[] = []
+      mockPrisma.documentMetadata.findMany = async (args: any) => {
+        receivedIds = args.where.documentId.in
+        return []
+      }
+
+      const okRes = await testServer.get(`/api/documents/titles?ids=${fiftyUniquePlusDup}`, {
+        token: 'valid-test-token'
+      })
+      expect(okRes.status).toBe(200)
+      expect(receivedIds).toHaveLength(50)
     })
   })
 
@@ -1274,10 +1514,26 @@ describe('Documents API', () => {
       expect(updated).toBe(false)
     })
 
-    test('owner delete soft-deletes and sets deletedAt', async () => {
+    test('owner delete writes mirror is_deleted=true before Prisma and sets deletedAt', async () => {
+      const events: string[] = []
+      const upserts: Record<string, unknown>[] = []
+      serviceRoleClient = {
+        from: () => ({
+          upsert: async (row: Record<string, unknown>) => {
+            events.push(`mirror:deleted=${row.is_deleted}`)
+            upserts.push(row)
+            return { error: null }
+          }
+        })
+      }
       let captured: any
-      mockPrisma.documentMetadata.findUnique = async () => ({ ownerId: 'user-123' })
+      mockPrisma.documentMetadata.findUnique = async () => ({
+        ownerId: 'user-123',
+        isPrivate: false,
+        slug: 'my-doc'
+      })
       mockPrisma.documentMetadata.update = async (args: any) => {
+        events.push('prisma')
         captured = args
         return { id: 1, documentId: 'abc123', deletedAt: args.data.deletedAt }
       }
@@ -1289,11 +1545,41 @@ describe('Documents API', () => {
 
       expect(response.status).toBe(200)
       expect(data.success).toBe(true)
+      expect(events).toEqual(['mirror:deleted=true', 'prisma'])
+      expect(upserts[0]).toMatchObject({
+        document_id: 'abc123',
+        is_private: false,
+        owner_id: 'user-123',
+        is_deleted: true
+      })
       expect(captured.where).toEqual({ documentId: 'abc123' })
       expect(captured.data.deletedAt).toBeInstanceOf(Date)
     })
 
+    test('soft-delete fails closed with 503 and skips Prisma when mirror is unavailable', async () => {
+      let updated = false
+      mockPrisma.documentMetadata.findUnique = async () => ({
+        ownerId: 'user-123',
+        isPrivate: false,
+        slug: 'my-doc'
+      })
+      mockPrisma.documentMetadata.update = async () => {
+        updated = true
+        return {}
+      }
+
+      const response = await testServer.delete('/api/documents/abc123', {
+        token: 'valid-test-token'
+      })
+      const data = await response.json()
+
+      expect(response.status).toBe(503)
+      expect(data.error).toHaveProperty('code', 'SERVICE_UNAVAILABLE')
+      expect(updated).toBe(false)
+    })
+
     test('re-delete after the row is gone (P2025) still succeeds', async () => {
+      serviceRoleClient = { from: () => ({ upsert: async () => ({ error: null }) }) }
       mockPrisma.documentMetadata.findUnique = async () => ({ ownerId: 'user-123' })
       mockPrisma.documentMetadata.update = async () => {
         throw { code: 'P2025' }
@@ -1336,10 +1622,26 @@ describe('Documents API', () => {
       expect(updated).toBe(false)
     })
 
-    test('owner restore clears deletedAt', async () => {
+    test('public owner restore clears deletedAt first, then upserts mirror is_deleted=false', async () => {
+      const events: string[] = []
+      const upserts: Record<string, unknown>[] = []
+      serviceRoleClient = {
+        from: () => ({
+          upsert: async (row: Record<string, unknown>) => {
+            events.push(`mirror:private=${row.is_private},deleted=${row.is_deleted}`)
+            upserts.push(row)
+            return { error: null }
+          }
+        })
+      }
       let captured: any
-      mockPrisma.documentMetadata.findUnique = async () => ({ ownerId: 'user-123' })
+      mockPrisma.documentMetadata.findUnique = async () => ({
+        ownerId: 'user-123',
+        isPrivate: false,
+        slug: 'my-doc'
+      })
       mockPrisma.documentMetadata.update = async (args: any) => {
+        events.push('prisma')
         captured = args
         return { id: 1, documentId: 'abc123', deletedAt: null }
       }
@@ -1354,6 +1656,60 @@ describe('Documents API', () => {
       expect(response.status).toBe(200)
       expect(data.success).toBe(true)
       expect(captured.data.deletedAt).toBeNull()
+      expect(events).toEqual(['prisma', 'mirror:private=false,deleted=false'])
+      expect(upserts[0]).toMatchObject({
+        document_id: 'abc123',
+        is_private: false,
+        owner_id: 'user-123',
+        is_deleted: false
+      })
+    })
+
+    test('private restore uses 3-step fail-closed sequence and keeps is_deleted=true if Prisma fails', async () => {
+      const events: string[] = []
+      serviceRoleClient = {
+        from: () => ({
+          upsert: async (row: Record<string, unknown>) => {
+            events.push(`mirror:private=${row.is_private},deleted=${row.is_deleted}`)
+            return { error: null }
+          }
+        })
+      }
+      mockPrisma.documentMetadata.findUnique = async () => ({
+        ownerId: 'user-123',
+        isPrivate: true,
+        slug: 'secret-doc'
+      })
+      mockPrisma.documentMetadata.update = async () => {
+        events.push('prisma')
+        return { id: 1, documentId: 'abc123', deletedAt: null }
+      }
+
+      const okRes = await testServer.post(
+        '/api/documents/abc123/restore',
+        {},
+        { token: 'valid-test-token' }
+      )
+      expect(okRes.status).toBe(200)
+      expect(events).toEqual([
+        'mirror:private=true,deleted=true',
+        'prisma',
+        'mirror:private=true,deleted=false'
+      ])
+
+      // If Prisma throws (or P2025), step 3 never runs so mirror stays is_deleted=true.
+      events.length = 0
+      mockPrisma.documentMetadata.update = async () => {
+        events.push('prisma-p2025')
+        throw { code: 'P2025' }
+      }
+      const raceRes = await testServer.post(
+        '/api/documents/abc123/restore',
+        {},
+        { token: 'valid-test-token' }
+      )
+      expect(raceRes.status).toBe(200)
+      expect(events).toEqual(['mirror:private=true,deleted=true', 'prisma-p2025'])
     })
   })
 
@@ -1864,6 +2220,7 @@ describe('Documents API', () => {
     })
 
     test('restores each owned id and clears deletedAt', async () => {
+      serviceRoleClient = { from: () => ({ upsert: async () => ({ error: null }) }) }
       const updated: string[] = []
       mockPrisma.documentMetadata.findUnique = async () => ({ ownerId: 'user-123' })
       mockPrisma.documentMetadata.update = async (args: any) => {
@@ -1885,6 +2242,7 @@ describe('Documents API', () => {
     })
 
     test('skips non-owned ids; count reflects restored only', async () => {
+      serviceRoleClient = { from: () => ({ upsert: async () => ({ error: null }) }) }
       mockPrisma.documentMetadata.findUnique = async (args: any) =>
         args.where.documentId === 'mine' ? { ownerId: 'user-123' } : { ownerId: 'someone-else' }
       let updates = 0

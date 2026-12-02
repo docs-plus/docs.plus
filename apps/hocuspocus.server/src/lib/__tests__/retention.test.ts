@@ -91,7 +91,36 @@ describe('retention', () => {
       autosaveRetentionDays: 0,
       deleteRetentionDays: 0
     }).run()
-    expect(capture.sql).toEqual([])
+    expect(capture.sql.filter((q) => q.includes('"Documents"'))).toEqual([])
+  })
+
+  test('batches expired idempotency log cleanup in bounded chunks', async () => {
+    const emailCounts = [1000, 250]
+    const pushCounts = Array.from({ length: 12 }, () => 1000)
+    const { capture, prisma } = harness({
+      $executeRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        const sql = strings.join('?')
+        capture.sql.push(sql)
+        capture.values.push(values)
+        if (sql.includes('"EmailSentLog"')) return emailCounts.shift() ?? 0
+        if (sql.includes('"PushSentLog"')) return pushCounts.shift() ?? 0
+        return 0
+      }
+    })
+
+    await createRetention({
+      prisma,
+      purge: null,
+      logger: silent,
+      autosaveRetentionDays: 0,
+      deleteRetentionDays: 0
+    }).run()
+
+    const emailQueries = capture.sql.filter((q) => q.includes('"EmailSentLog"'))
+    const pushQueries = capture.sql.filter((q) => q.includes('"PushSentLog"'))
+    expect(emailQueries).toHaveLength(2)
+    expect(pushQueries).toHaveLength(10)
+    expect(emailQueries[0]).toContain('LIMIT ?')
   })
 
   test('the reaper needs a Supabase client and skips without one', async () => {

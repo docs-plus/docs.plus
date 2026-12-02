@@ -1,6 +1,7 @@
 import { fetchFleetRows } from '../api/services/adminMediaStorage.service'
+import { config } from '../config/env'
 import { getChangeSummaryQueue } from './changeSummaryQueue'
-import { EmailDeadLetterQueue, EmailQueue } from './email/queue'
+import { getEmailDeadLetterQueue, getEmailQueue } from './email/queue'
 import { workerLogger } from './logger'
 import {
   cronJobLastSuccess,
@@ -9,7 +10,7 @@ import {
   pgmqQueueLength,
   queueJobs
 } from './metrics'
-import { pushDeadLetterQueue, pushQueue } from './push/queue'
+import { publishPushVapidStatus } from './push'
 import { DeadLetterQueue, StoreDocumentQueue } from './queue'
 import { getServiceRoleClient } from './supabase'
 
@@ -21,18 +22,18 @@ const QUEUE_METRICS_INTERVAL_MS = 15000
 const CRON_HEALTH_SAMPLE_EVERY_TICKS = 12
 
 // DLQs included: their `waiting` depth is the alerting signal for poisoned jobs.
-const monitoredQueues = [
-  StoreDocumentQueue,
-  DeadLetterQueue,
-  EmailQueue,
-  EmailDeadLetterQueue,
-  pushQueue,
-  pushDeadLetterQueue
-].filter((queue) => queue !== null)
+const monitoredQueues = [StoreDocumentQueue, DeadLetterQueue].filter((queue) => queue !== null)
 
 async function sampleQueueDepth() {
-  // Got per tick, not at import: the change summary queue opens its socket on first use.
-  for (const queue of [...monitoredQueues, getChangeSummaryQueue()]) {
+  // Got per tick, not at import: lazy queues open their sockets on first use.
+  // Change summary queue is gated on `version` card kind so idle workers never open its socket.
+  const queues = [
+    ...monitoredQueues,
+    getEmailQueue(),
+    getEmailDeadLetterQueue(),
+    config.socialCard.kinds.has('version') ? getChangeSummaryQueue() : null
+  ].filter((queue) => queue !== null)
+  for (const queue of queues) {
     try {
       const counts = await queue.getJobCounts()
       for (const [state, count] of Object.entries(counts)) {
@@ -137,18 +138,36 @@ async function sampleMediaUsage() {
 // Fleet-wide media stats scan every workspace, so sample them on a slower cadence.
 const MEDIA_USAGE_SAMPLE_EVERY_TICKS = 20
 let metricsTick = 0
+let inFlight: Promise<void> | null = null
 
-function sampleWorkerMetrics() {
-  void sampleQueueDepth()
-  void samplePgmqQueueMetrics()
-  if (metricsTick % CRON_HEALTH_SAMPLE_EVERY_TICKS === 0) void sampleCronJobHealth()
-  if (metricsTick % MEDIA_USAGE_SAMPLE_EVERY_TICKS === 0) void sampleMediaUsage()
-  metricsTick++
+function sampleWorkerMetrics(): void {
+  // Prevent overlapping ticks under slow Postgres/Supabase responses.
+  if (inFlight) return
+  const tick = metricsTick++
+  const tasks: Promise<unknown>[] = [
+    sampleQueueDepth(),
+    samplePgmqQueueMetrics(),
+    // Refresh worker VAPID readiness key (TTL 90 s) every 15 s metrics tick.
+    publishPushVapidStatus()
+  ]
+  if (tick % CRON_HEALTH_SAMPLE_EVERY_TICKS === 0) tasks.push(sampleCronJobHealth())
+  if (tick % MEDIA_USAGE_SAMPLE_EVERY_TICKS === 0) tasks.push(sampleMediaUsage())
+
+  const run = Promise.allSettled(tasks).then(() => {
+    if (inFlight === run) inFlight = null
+  })
+  inFlight = run
 }
 
-// Sample queue depth on a fixed cadence so /metrics reflects backlog without per-job polling.
-export function startWorkerMetricsSampling(): () => void {
+/**
+ * Sample queue depth on a fixed cadence so `/metrics` reflects backlog without per-job polling.
+ * Returns an async stop function that clears the interval and awaits any in-flight tick.
+ */
+export function startWorkerMetricsSampling(): () => Promise<void> {
   const interval = setInterval(sampleWorkerMetrics, QUEUE_METRICS_INTERVAL_MS)
   sampleWorkerMetrics()
-  return () => clearInterval(interval)
+  return async () => {
+    clearInterval(interval)
+    if (inFlight) await inFlight
+  }
 }

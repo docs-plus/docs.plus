@@ -1,13 +1,19 @@
 import { describe, expect, test } from 'bun:test'
+import type { Logger } from 'pino'
 
 import type { PadLinkRow } from '../../padLink'
-import { buildDigestDocuments, type DigestRawNotification } from '../digestDocuments'
+import { sanitizePlainText } from '../../sanitizePlainText'
 import {
+  buildDigestDocuments,
   decideDigestOutcome,
+  type DigestRawNotification,
+  enrichDigestDocuments,
+  groupDigestDocuments,
   parseLastVisitStamp,
   planDigestMails,
+  resolveHeadingLabel,
   visibleDigestDocuments
-} from '../digestMessage'
+} from '../digest'
 
 const OWNER = 'owner-uuid'
 const STRANGER = 'stranger-uuid'
@@ -185,5 +191,130 @@ describe('digest queue ids per mail', () => {
     const old = notifications.map(({ queue_id, ...n }) => n)
     const all = ['q1', 'q2', 'q3', 'q4', 'q5', 'q6']
     expect(mailQueueIds(old, rows)).toEqual({ perMail: [all, all], leftOver: [] })
+  })
+})
+
+describe('resolveHeadingLabel (zero Y.Doc decode)', () => {
+  const fullCardData = {
+    v: 1,
+    blocks: [],
+    outline: {
+      title: 'Product Roadmap',
+      titleId: 'title-toc-1',
+      items: [
+        { id: 'sec-pricing', level: 2, text: 'Pricing tiers', parent: -1, blocks: [] },
+        { id: 'sec-launch', level: 2, text: 'Launch checklist', parent: -1, blocks: [] }
+      ]
+    }
+  }
+
+  test('resolves workspace chat, title heading, TOC items, legacy null, truncated TOC, and removed sections', () => {
+    expect(resolveHeadingLabel(fullCardData, 'Doc1', 'Doc1')).toBe('Workspace chat')
+    expect(resolveHeadingLabel(fullCardData, 'Doc1', 'title-toc-1')).toBe('Product Roadmap')
+    expect(resolveHeadingLabel(fullCardData, 'Doc1', 'sec-pricing')).toBe('Pricing tiers')
+    expect(resolveHeadingLabel(fullCardData, 'Doc1', 'deleted-toc-id')).toBe('Removed section')
+    expect(resolveHeadingLabel(null, 'Doc1', 'sec-pricing')).toBeNull()
+    expect(
+      resolveHeadingLabel(
+        { ...fullCardData, outline: { ...fullCardData.outline, truncated: true } },
+        'Doc1',
+        'beyond-200-id'
+      )
+    ).toBeNull()
+  })
+
+  test('never leaks raw 32-char UUID channel names in buildDigestDocuments', () => {
+    const rawUuid = '550e8400-e29b-41d4-a716-446655440000'
+    const visible = visibleDigestDocuments([row({ cardData: fullCardData })], STRANGER)
+    const { documents } = buildDigestDocuments(
+      [
+        chat({ channel_id: 'c-1', heading_id: 'sec-pricing', channel_name: rawUuid }),
+        chat({ channel_id: 'c-2', heading_id: rawUuid, channel_name: rawUuid })
+      ],
+      visible,
+      APP
+    )
+    expect(documents[0]?.channels.map((c) => c.name)).toEqual(['Pricing tiers', 'Removed section'])
+    expect(documents[0]?.notificationsUrl).toBe('https://docs.plus/quarterly-plan#notifications')
+    expect(documents[0]?.docUnreadCount).toBe(2)
+
+    const legacyVisible = visibleDigestDocuments([row({ cardData: null })], STRANGER)
+    const legacy = buildDigestDocuments(
+      [chat({ channel_id: 'c-3', heading_id: rawUuid, channel_name: rawUuid })],
+      legacyVisible,
+      APP
+    )
+    expect(legacy.documents[0]?.channels[0]?.name).toBe('Section')
+  })
+})
+
+describe('adaptive auto digest grouping (R8)', () => {
+  const makeDoc = (id: string) => ({
+    name: id,
+    slug: id.toLowerCase(),
+    url: `${APP}/${id.toLowerCase()}`,
+    workspace_id: id,
+    channels: []
+  })
+
+  test('emits per-document mails for 1–2 docs and combines at 3+ docs under auto', () => {
+    const one = [makeDoc('Doc1')]
+    const two = [makeDoc('Doc1'), makeDoc('Doc2')]
+    const three = [makeDoc('Doc1'), makeDoc('Doc2'), makeDoc('Doc3')]
+
+    expect(groupDigestDocuments(one, 'auto')).toHaveLength(1)
+    expect(groupDigestDocuments(two, 'auto')).toHaveLength(2)
+    expect(groupDigestDocuments(three, 'auto')).toEqual([three])
+    expect(groupDigestDocuments(three, 'document')).toHaveLength(3)
+    expect(groupDigestDocuments(two, 'aggregate')).toEqual([two])
+  })
+})
+
+describe('sanitizePlainText Bidi stripping and code-point truncation', () => {
+  test('strips Bidi override/isolate controls and never splits surrogate pairs', () => {
+    expect(sanitizePlainText('hello \u202Eworld\u2066!', 50)).toBe('hello world!')
+    // 5 astral emoji (10 UTF-16 code units, 5 code points): slicing at 3 keeps 3 intact emoji.
+    expect(sanitizePlainText('🎉🚀🔥✨💡', 3)).toBe('🎉🚀🔥')
+  })
+})
+
+describe('enrichDigestDocuments — drops failed stub blocks', () => {
+  const silentLogger = { warn: () => {}, info: () => {}, debug: () => {} } as unknown as Logger
+
+  test('drops content_changes stub when compute fails or throws', async () => {
+    const built = buildDigestDocuments(
+      [carrier('Doc1'), chat({ workspace_id: 'Doc1', channel_id: 'ch1' })],
+      visibleDigestDocuments([row()], STRANGER),
+      APP
+    )
+
+    const onRefused = await enrichDigestDocuments(built.documents, {
+      computeChanges: async () => ({ ok: false, reason: 'undecodable', error: new Error('bad') }),
+      readLastVisits: async () => new Map(),
+      logger: silentLogger,
+      recipientId: STRANGER,
+      frequency: 'daily',
+      now: new Date('2026-12-02T12:00:00.000Z'),
+      retentionDays: 30,
+      appUrl: APP
+    })
+    expect(onRefused[0]?.content_changes).toBeUndefined()
+    expect(onRefused[0]?.reviewChangesUrl).toBeUndefined()
+    expect(onRefused[0]?.channels).toHaveLength(1)
+
+    const onThrow = await enrichDigestDocuments(built.documents, {
+      computeChanges: async () => {
+        throw new Error('gate timed out')
+      },
+      readLastVisits: async () => new Map(),
+      logger: silentLogger,
+      recipientId: STRANGER,
+      frequency: 'daily',
+      now: new Date('2026-12-02T12:00:00.000Z'),
+      retentionDays: 30,
+      appUrl: APP
+    })
+    expect(onThrow[0]?.content_changes).toBeUndefined()
+    expect(onThrow[0]?.reviewChangesUrl).toBeUndefined()
   })
 })

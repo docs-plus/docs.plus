@@ -9,6 +9,7 @@ import { openableSlug, padLink, type PadLinkRow } from './padLink'
 export interface ChatSource {
   documentId: string | null
   messageId: string | null
+  messageDeleted?: boolean
 }
 
 export interface ChatLinkLookups {
@@ -32,18 +33,35 @@ async function findChat(chat: KnownChat, lookups: ChatLinkLookups) {
       ? await lookups.readSource()
       : null
   if (!source?.documentId) return null
+  if (source.messageDeleted) return { deleted: true as const }
   return {
+    deleted: false as const,
+    documentId: source.documentId,
     row: await lookups.readPadRow(source.documentId),
     messageId: (chat.messageId || source.messageId) ?? undefined
   }
 }
 
 export interface ChatPushFields {
+  user_id: string
   notification_id: string
   type: string
   action_url: string
   channel_id: string | null
+  message_id?: string | null
 }
+
+export type PushLinkOutcome = { kind: 'link'; url: string } | { kind: 'leave-out' }
+export type EmailLinkOutcome =
+  | {
+      kind: 'link'
+      url: string
+      documentId?: string
+      title?: string | null
+      slug?: string
+      cardData?: unknown
+    }
+  | { kind: 'leave-out' }
 
 /** The types a chat message writes. SQL gives them a message and a channel, but no link. */
 const CHAT_NOTIFICATION_TYPES = new Set([
@@ -55,29 +73,46 @@ const CHAT_NOTIFICATION_TYPES = new Set([
 ])
 
 /**
- * Returns the row's own link when it has one. With no metadata row it keeps the
- * empty link, so the service worker opens `/`. It never falls back to
- * `workspace_slug`, because a link to the lowercased id mints a junk draft pad.
- * No reader gate: the maintainer's leave-out rule covers mail only.
+ * Gates chat and `content_change` pushes with `openableSlug`. Returns `leave-out`
+ * when the reader cannot open the pad or the message was deleted.
  */
-async function forPush(payload: ChatPushFields, lookups: ChatLinkLookups): Promise<string> {
-  if (
-    !CHAT_NOTIFICATION_TYPES.has(payload.type) ||
-    payload.action_url ||
-    !payload.channel_id ||
-    !payload.notification_id
-  ) {
-    return payload.action_url
+async function forPush(
+  payload: ChatPushFields,
+  lookups: ChatLinkLookups
+): Promise<PushLinkOutcome> {
+  if (payload.type === 'content_change') {
+    if (!payload.channel_id) return { kind: 'leave-out' }
+    const row = await lookups.readPadRow(payload.channel_id)
+    const slug = openableSlug(row, payload.user_id)
+    if (!slug) return { kind: 'leave-out' }
+    return { kind: 'link', url: payload.action_url || padLink(slug, { kind: 'document' }) }
   }
 
-  const chat = await findChat({ channelId: payload.channel_id }, lookups)
-  if (!chat?.row?.slug) return payload.action_url
+  if (!CHAT_NOTIFICATION_TYPES.has(payload.type)) {
+    return { kind: 'link', url: payload.action_url }
+  }
 
-  return padLink(chat.row.slug, {
-    kind: 'chat',
-    linkId: payload.channel_id,
-    messageId: chat.messageId
-  })
+  if (!payload.channel_id || !payload.notification_id) {
+    return { kind: 'leave-out' }
+  }
+
+  const chat = await findChat(
+    { channelId: payload.channel_id, messageId: payload.message_id },
+    lookups
+  )
+  if (!chat || chat.deleted) return { kind: 'leave-out' }
+
+  const slug = openableSlug(chat.row, payload.user_id)
+  if (!slug) return { kind: 'leave-out' }
+
+  const url =
+    payload.action_url ||
+    padLink(slug, {
+      kind: 'chat',
+      linkId: payload.channel_id,
+      messageId: chat.messageId
+    })
+  return { kind: 'link', url }
 }
 
 /** The immediate email's fields. `workspace_id` and `message_id` are absent on a row queued before #647. */
@@ -90,14 +125,13 @@ export interface ChatEmailFields {
 
 /**
  * `link` when the reader can open the pad; `leave-out` when they cannot, so the mail
- * is skipped. A row that names no channel and no document opens Home on purpose,
- * never `?chatroom=` on Home, which opens no chat. A lookup that throws defers the message.
+ * is skipped. A row that names no channel and no document opens Home on purpose.
  */
 async function forEmail(
   fields: ChatEmailFields,
   lookups: ChatLinkLookups,
   appUrl: string
-): Promise<{ kind: 'link'; url: string } | { kind: 'leave-out' }> {
+): Promise<EmailLinkOutcome> {
   const channelId = fields.channel_id || null
   const chat = await findChat(
     { channelId, documentId: fields.workspace_id, messageId: fields.message_id },
@@ -106,6 +140,7 @@ async function forEmail(
   if (!chat) {
     return channelId ? { kind: 'leave-out' } : { kind: 'link', url: `${appUrl}/` }
   }
+  if (chat.deleted) return { kind: 'leave-out' }
 
   const slug = openableSlug(chat.row, fields.recipient_id)
   if (!slug) return { kind: 'leave-out' }
@@ -113,8 +148,15 @@ async function forEmail(
   const url = channelId
     ? padLink(slug, { kind: 'chat', linkId: channelId, messageId: chat.messageId }, appUrl)
     : padLink(slug, { kind: 'document' }, appUrl)
-  return { kind: 'link', url }
+  return {
+    kind: 'link',
+    url,
+    documentId: chat.documentId,
+    title: chat.row?.title ?? null,
+    slug,
+    ...(chat.row?.cardData !== undefined ? { cardData: chat.row.cardData } : {})
+  }
 }
 
-/** One lookup shape. Push links any pad it finds; email leaves out a pad its reader cannot open. */
+/** One lookup shape. Both push and email leave out pads the reader cannot open. */
 export const chatLink = { forPush, forEmail }

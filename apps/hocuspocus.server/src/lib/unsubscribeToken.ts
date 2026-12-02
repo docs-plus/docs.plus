@@ -1,19 +1,37 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 
+import { isRecord } from './isRecord'
+
 /**
  * One-click unsubscribe tokens. The token is the whole credential, so the link
  * needs no session. The secret arrives as an argument and never from `config`,
  * because that import validates the whole environment and would make this
- * module untestable. URL shapes live in `email/unsubscribeUrls.ts`.
+ * module untestable. URL shapes live in `email/delivery.ts`.
  */
-const UNSUBSCRIBE_ACTIONS = ['mentions', 'replies', 'reactions', 'digest', 'all'] as const
+export const UNSUBSCRIBE_ACTIONS = [
+  'mentions',
+  'replies',
+  'reactions',
+  'digest',
+  'all',
+  'unfollow_doc',
+  'weekly',
+  'undo'
+] as const
 
 export type UnsubscribeAction = (typeof UNSUBSCRIBE_ACTIONS)[number]
 
 /** `exp` is seconds, not milliseconds. */
-export type UnsubscribePayload = { uid: string; act: UnsubscribeAction; exp: number }
+export type UnsubscribePayload = {
+  uid: string
+  act: UnsubscribeAction
+  exp: number
+  doc?: string
+  prev?: Record<string, unknown>
+}
 
-const TOKEN_TTL_SECONDS = 90 * 24 * 60 * 60
+export const TOKEN_TTL_SECONDS = 90 * 24 * 60 * 60
+export const UNDO_TOKEN_TTL_SECONDS = 15 * 60
 
 const isAction = (value: string): value is UnsubscribeAction =>
   (UNSUBSCRIBE_ACTIONS as readonly string[]).includes(value)
@@ -41,16 +59,26 @@ export function signUnsubscribeToken(opts: {
   userId: string
   action: UnsubscribeAction
   secret: string
+  doc?: string
+  prev?: Record<string, unknown>
   nowSeconds?: number
 }): string {
   const now = opts.nowSeconds ?? Math.floor(Date.now() / 1000)
+  const ttl = opts.action === 'undo' ? UNDO_TOKEN_TTL_SECONDS : TOKEN_TTL_SECONDS
   const payload: UnsubscribePayload = {
     uid: opts.userId,
     act: opts.action,
-    exp: now + TOKEN_TTL_SECONDS
+    exp: now + ttl,
+    ...(typeof opts.doc === 'string' && opts.doc.length > 0 ? { doc: opts.doc } : {}),
+    ...(isRecord(opts.prev) ? { prev: opts.prev } : {})
   }
   const payloadB64 = toBase64Url(Buffer.from(JSON.stringify(payload), 'utf8'))
   return `${payloadB64}.${sign(payloadB64, requireSecret(opts.secret))}`
+}
+
+const matchesSignature = (payloadB64: string, supplied: Buffer, secret: string): boolean => {
+  const expected = Buffer.from(sign(payloadB64, secret), 'utf8')
+  return expected.length === supplied.length && timingSafeEqual(expected, supplied)
 }
 
 /**
@@ -61,6 +89,7 @@ export function signUnsubscribeToken(opts: {
 export function verifyUnsubscribeToken(opts: {
   token: string
   secret: string
+  previousSecret?: string
   nowSeconds?: number
 }): UnsubscribePayload | null {
   const now = opts.nowSeconds ?? Math.floor(Date.now() / 1000)
@@ -70,9 +99,14 @@ export function verifyUnsubscribeToken(opts: {
   if (parts.length !== 2) return null
   const [payloadB64, provided] = parts as [string, string]
 
-  const expected = Buffer.from(sign(payloadB64, secret), 'utf8')
   const supplied = Buffer.from(provided, 'utf8')
-  if (expected.length !== supplied.length || !timingSafeEqual(expected, supplied)) return null
+  const validCurrent = matchesSignature(payloadB64, supplied, secret)
+  const validPrevious = Boolean(
+    !validCurrent &&
+    opts.previousSecret &&
+    matchesSignature(payloadB64, supplied, opts.previousSecret)
+  )
+  if (!validCurrent && !validPrevious) return null
 
   let payload: unknown
   try {
@@ -82,10 +116,20 @@ export function verifyUnsubscribeToken(opts: {
   }
 
   // A forged payload cannot reach here, but a shape change across a deploy can.
-  if (typeof payload !== 'object' || payload === null) return null
-  const { uid, act, exp } = payload as Record<string, unknown>
+  if (!isRecord(payload)) return null
+  const { uid, act, exp, doc, prev } = payload
   if (typeof uid !== 'string' || typeof act !== 'string' || !isAction(act)) return null
-  if (typeof exp !== 'number' || exp < now) return null
+  if (typeof exp !== 'number' || !Number.isFinite(exp) || exp < now) return null
+  if (doc !== undefined && (typeof doc !== 'string' || doc.length === 0)) return null
+  if (prev !== undefined && !isRecord(prev)) return null
+  if (act === 'unfollow_doc' && !doc) return null
+  if (act === 'undo' && !prev) return null
 
-  return { uid, act, exp }
+  return {
+    uid,
+    act,
+    exp,
+    ...(doc !== undefined ? { doc } : {}),
+    ...(prev !== undefined ? { prev } : {})
+  }
 }

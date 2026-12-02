@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Logger } from 'pino'
 
+import { mapWithConcurrency } from './concurrency'
 import { captureOnce } from './instrument'
 import { pgmqLastSuccessfulPoll, pgmqMessagesTotal } from './metrics'
 import { getServiceRoleClient } from './supabase'
@@ -21,8 +22,46 @@ export function deterministicJobId(prefix: string, ...fields: (string | undefine
   return `${prefix}-${digest}`
 }
 
+/**
+ * Deduplicates concurrent and repeated async lookups within one pgmq poll batch.
+ * Never poisons the cache on rejection so another message in the batch can retry.
+ */
+export function cachedInBatch<T>(
+  batchCache: Map<string, unknown>,
+  key: string,
+  load: () => Promise<T>
+): Promise<T> {
+  const cached = batchCache.get(key)
+  if (cached) return cached as Promise<T>
+
+  const flight = load()
+  flight.catch(() => {
+    if (batchCache.get(key) === flight) batchCache.delete(key)
+  })
+  batchCache.set(key, flight)
+  return flight
+}
+
+/** Per-batch cached check that a chat message exists and has not been soft-deleted. */
+export function isMessageActive(
+  client: SupabaseClient,
+  messageId: string,
+  batchCache: Map<string, unknown>
+): Promise<boolean> {
+  return cachedInBatch(batchCache, `msg-active:${messageId}`, async () => {
+    const { data, error } = await client
+      .from('messages')
+      .select('deleted_at')
+      .eq('id', messageId)
+      .maybeSingle()
+    if (error) throw error
+    return data !== null && data.deleted_at === null
+  })
+}
+
 export interface PgmqMessage<TPayload> {
   msg_id: number
+  read_ct?: number
   payload: TPayload
   enqueued_at: string
 }
@@ -46,16 +85,33 @@ export interface PgmqConsumerOptions<TPayload> {
   pollIntervalMs: number
   batchSize: number
   visibilityTimeout: number
+  /** Bounded in-batch message concurrency (defaults to batchSize). */
+  concurrency?: number
   /**
-   * Map + enqueue one message. Returning true counts it processed; the consumer
+   * Max pgmq deliveries (`read_ct`) before a failing message is poisoned-acked.
+   * Stops poison messages looping forever across visibility windows.
+   */
+  maxReadCount?: number
+  /** Optional hook run before acking a poisoned message (e.g. settle Supabase rows). */
+  onPoison?: (
+    payload: TPayload,
+    msgId: number,
+    readCt: number,
+    ctx: PgmqConsumerContext
+  ) => Promise<void>
+  /**
+   * Map + handle one message. Returning true counts it processed; the consumer
    * owns the ack and metrics so handlers cannot drift on those.
    */
   processMessage: (payload: TPayload, msgId: number, ctx: PgmqConsumerContext) => Promise<boolean>
 }
 
-/** Helpers exposed to processMessage so handlers reuse the shared client. */
+/** Helpers exposed to processMessage so handlers reuse the shared client and per-batch cache. */
 export interface PgmqConsumerContext {
   getClient: () => SupabaseClient | null
+  readCt: number
+  /** Fresh per poll batch and discarded when the batch settles. */
+  batchCache: Map<string, unknown>
 }
 
 export interface PgmqConsumer {
@@ -65,10 +121,22 @@ export interface PgmqConsumer {
 }
 
 export function createPgmqConsumer<TPayload>(options: PgmqConsumerOptions<TPayload>): PgmqConsumer {
-  const { label, logger, readRpc, ackRpc, pollIntervalMs, batchSize, visibilityTimeout } = options
+  const {
+    label,
+    logger,
+    readRpc,
+    ackRpc,
+    pollIntervalMs,
+    batchSize,
+    visibilityTimeout,
+    maxReadCount
+  } = options
+  const concurrency = Math.max(1, options.concurrency ?? batchSize)
 
   let supabase: SupabaseClient | null = null
   let pollTimer: ReturnType<typeof setTimeout> | null = null
+  let activePoll: Promise<void> | null = null
+  let started = false
   let isProcessing = false
   let isShuttingDown = false
 
@@ -83,13 +151,17 @@ export function createPgmqConsumer<TPayload>(options: PgmqConsumerOptions<TPaylo
   }
 
   function scheduleNextPoll(): void {
-    if (isShuttingDown) return
+    if (isShuttingDown || !started) return
     pollTimer = setTimeout(runPollCycle, nextDelayMs())
   }
 
-  async function runPollCycle(): Promise<void> {
-    await pollQueue()
-    scheduleNextPoll()
+  function runPollCycle(): void {
+    pollTimer = null
+    const run = pollQueue().finally(() => {
+      if (activePoll === run) activePoll = null
+      scheduleNextPoll()
+    })
+    activePoll = run
   }
 
   const metrics: PgmqConsumerMetrics = {
@@ -159,18 +231,64 @@ export function createPgmqConsumer<TPayload>(options: PgmqConsumerOptions<TPaylo
     }
   }
 
-  const ctx: PgmqConsumerContext = { getClient }
+  async function dropPoison(
+    message: PgmqMessage<TPayload>,
+    readCt: number,
+    ctx: PgmqConsumerContext
+  ): Promise<void> {
+    logger.error(
+      { msgId: message.msg_id, readCt, maxReadCount },
+      `${label} pgmq message exceeded maxReadCount; acking poison message`
+    )
+    captureOnce(
+      `pgmq:${label}:poison`,
+      new Error(`${label} pgmq poison message ${message.msg_id} (read_ct=${readCt})`),
+      { tags: { surface: 'pgmq', phase: 'poison', label } }
+    )
+    if (options.onPoison) {
+      try {
+        await options.onPoison(message.payload, message.msg_id, readCt, ctx)
+      } catch (err) {
+        logger.error({ err, msgId: message.msg_id }, `Error in ${label} onPoison handler`)
+      }
+    }
+    await ackMessage(message.msg_id)
+    metrics.messagesFailed++
+    pgmqMessagesTotal.inc({ queue: label, status: 'failed' })
+  }
 
-  async function handleMessage(message: PgmqMessage<TPayload>): Promise<boolean> {
-    const ok = await options.processMessage(message.payload, message.msg_id, ctx)
+  async function handleMessage(
+    message: PgmqMessage<TPayload>,
+    batchCache: Map<string, unknown>
+  ): Promise<boolean> {
+    const readCt = typeof message.read_ct === 'number' ? message.read_ct : 1
+    const ctx: PgmqConsumerContext = { getClient, readCt, batchCache }
+
+    if (maxReadCount !== undefined && readCt > maxReadCount) {
+      await dropPoison(message, readCt, ctx)
+      return false
+    }
+
+    let ok = false
+    try {
+      ok = await options.processMessage(message.payload, message.msg_id, ctx)
+    } catch (err) {
+      logger.error({ err, msgId: message.msg_id }, `Unhandled error in ${label} processMessage`)
+      ok = false
+    }
+
     if (!ok) {
+      if (maxReadCount !== undefined && readCt >= maxReadCount) {
+        await dropPoison(message, readCt, ctx)
+        return false
+      }
       metrics.messagesFailed++
       pgmqMessagesTotal.inc({ queue: label, status: 'failed' })
       return false
     }
 
-    // Enqueue succeeded; ack so pgmq stops redelivering. A failed ack only risks
-    // redelivery, which the stable BullMQ jobId now collapses.
+    // Handling succeeded; ack so pgmq stops redelivering. A failed ack only risks
+    // redelivery, which downstream idempotency collapses.
     const acked = await ackMessage(message.msg_id)
     if (!acked) {
       logger.warn({ msgId: message.msg_id }, `Failed to ack ${label} message - may be reprocessed`)
@@ -196,11 +314,23 @@ export function createPgmqConsumer<TPayload>(options: PgmqConsumerOptions<TPaylo
       }
 
       metrics.consecutiveEmptyPolls = 0
-      logger.debug({ count: messages.length }, `Processing ${label} queue batch`)
+      logger.debug({ count: messages.length, concurrency }, `Processing ${label} queue batch`)
 
-      const results = await Promise.allSettled(messages.map(handleMessage))
-      const succeeded = results.filter((r) => r.status === 'fulfilled' && r.value).length
-      const failed = results.length - succeeded
+      const batchCache = new Map<string, unknown>()
+      let succeeded = 0
+      let failed = 0
+
+      await mapWithConcurrency(
+        messages,
+        concurrency,
+        async (msg) => {
+          const ok = await handleMessage(msg, batchCache)
+          if (ok) succeeded++
+          else failed++
+        },
+        () => isShuttingDown
+      )
+
       if (failed > 0) {
         logger.warn({ succeeded, failed }, `Some ${label} queue messages failed`)
       }
@@ -214,7 +344,7 @@ export function createPgmqConsumer<TPayload>(options: PgmqConsumerOptions<TPaylo
 
   return {
     start(): boolean {
-      if (pollTimer) {
+      if (started) {
         logger.warn(`${label} queue consumer already running`)
         return false
       }
@@ -224,11 +354,12 @@ export function createPgmqConsumer<TPayload>(options: PgmqConsumerOptions<TPaylo
       }
 
       logger.info(
-        { pollInterval: pollIntervalMs, batchSize, visibilityTimeout },
+        { pollInterval: pollIntervalMs, batchSize, visibilityTimeout, concurrency, maxReadCount },
         `Starting ${label} queue consumer (pgmq architecture)`
       )
 
       isShuttingDown = false
+      started = true
       pgmqLastSuccessfulPoll.set({ queue: label }, Date.now() / 1000)
       runPollCycle()
       return true
@@ -236,15 +367,14 @@ export function createPgmqConsumer<TPayload>(options: PgmqConsumerOptions<TPaylo
 
     async stop(): Promise<void> {
       isShuttingDown = true
+      started = false
       if (pollTimer) {
         clearTimeout(pollTimer)
         pollTimer = null
       }
 
-      let waitCount = 0
-      while (isProcessing && waitCount < 10) {
-        await new Promise((resolve) => setTimeout(resolve, 500))
-        waitCount++
+      if (activePoll) {
+        await activePoll
       }
 
       logger.info(
@@ -255,7 +385,7 @@ export function createPgmqConsumer<TPayload>(options: PgmqConsumerOptions<TPaylo
 
     getHealth() {
       return {
-        running: pollTimer !== null && !isShuttingDown,
+        running: started && !isShuttingDown,
         metrics: { ...metrics }
       }
     }

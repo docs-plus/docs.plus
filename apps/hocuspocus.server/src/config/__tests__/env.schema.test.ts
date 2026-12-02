@@ -145,4 +145,24 @@ describe('envSchema', () => {
       }
     })
   })
+
+  describe('DOC_SECTION_CHANGE_LINE', () => {
+    test('defaults to true and disables only on "0" or case-insensitive "false"', () => {
+      const def = envSchema.safeParse(REQUIRED_ENV)
+      expect(def.success).toBe(true)
+      if (def.success) expect(def.data.DOC_SECTION_CHANGE_LINE).toBe(true)
+
+      for (const off of ['0', 'false', 'FALSE']) {
+        const parsed = envSchema.safeParse({ ...REQUIRED_ENV, DOC_SECTION_CHANGE_LINE: off })
+        expect(parsed.success).toBe(true)
+        if (parsed.success) expect(parsed.data.DOC_SECTION_CHANGE_LINE).toBe(false)
+      }
+
+      for (const on of ['1', 'true', 'TRUE']) {
+        const parsed = envSchema.safeParse({ ...REQUIRED_ENV, DOC_SECTION_CHANGE_LINE: on })
+        expect(parsed.success).toBe(true)
+        if (parsed.success) expect(parsed.data.DOC_SECTION_CHANGE_LINE).toBe(true)
+      }
+    })
+  })
 })

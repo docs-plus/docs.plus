@@ -180,23 +180,29 @@ export const waitForRedisReady = async (
   }
 
   return new Promise((resolve) => {
-    const timeout = setTimeout(() => {
-      redisLogger.error({ status: client.status }, 'Redis ready timeout - connection failed')
-      resolve(false)
-    }, timeoutMs)
-
-    client.once('ready', () => {
+    let settled = false
+    const finish = (ok: boolean) => {
+      if (settled) return
+      settled = true
       clearTimeout(timeout)
-      resolve(true)
-    })
-
-    const errorHandler = (err: Error) => {
-      redisLogger.error({ err }, 'Redis connection error during startup')
-      clearTimeout(timeout)
-      resolve(false)
+      client.off('ready', onReady)
+      client.off('error', onError)
+      resolve(ok)
     }
 
-    client.once('error', errorHandler)
+    const onReady = () => finish(true)
+    const onError = (err: Error) => {
+      redisLogger.error({ err }, 'Redis connection error during startup')
+      finish(false)
+    }
+
+    const timeout = setTimeout(() => {
+      redisLogger.error({ status: client.status }, 'Redis ready timeout - connection failed')
+      finish(false)
+    }, timeoutMs)
+
+    client.once('ready', onReady)
+    client.once('error', onError)
   })
 }
 
@@ -265,6 +271,10 @@ export const getRedisPublisher = (): RedisClient | null => {
   return redisPublisher
 }
 
+// Track every dedicated connection (BullMQ queues/workers) so disconnectRedis()
+// quits them all on SIGTERM instead of leaving sockets open until process.exit().
+const trackedConnections = new Set<RedisClient>()
+
 export const createRedisConnection = (options: Partial<RedisOptions> = {}): RedisClient | null => {
   const config = getRedisConfig()
 
@@ -278,11 +288,16 @@ export const createRedisConnection = (options: Partial<RedisOptions> = {}): Redi
   const commandTimeout =
     'commandTimeout' in options ? options.commandTimeout : config.commandTimeout
 
-  return new Redis({
+  const client = new Redis({
     ...config,
     ...options,
     commandTimeout
   })
+  trackedConnections.add(client)
+  client.once('end', () => {
+    trackedConnections.delete(client)
+  })
+  return client
 }
 
 export const getRedisStats = () => {
@@ -337,6 +352,19 @@ export const disconnectRedis = async () => {
       }
     }
   }
+
+  const extra = [...trackedConnections]
+  trackedConnections.clear()
+  await Promise.allSettled(
+    extra.map(async (client) => {
+      if (client.status === 'end') return
+      try {
+        await client.quit()
+      } catch {
+        client.disconnect()
+      }
+    })
+  )
 
   redis = null
   redisSubscriber = null

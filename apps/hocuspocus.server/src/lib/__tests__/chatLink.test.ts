@@ -22,6 +22,7 @@ const padRow = (over: Partial<PadLinkRow> = {}): PadLinkRow => ({
 })
 
 const payload = (over: Partial<ChatPushFields> = {}): ChatPushFields => ({
+  user_id: READER,
   notification_id: 'notif-1',
   type: 'mention',
   action_url: '',
@@ -31,45 +32,104 @@ const payload = (over: Partial<ChatPushFields> = {}): ChatPushFields => ({
 
 const pushLookups = (
   row: PadLinkRow | null = padRow(),
-  messageId: string | null = 'msg-1'
+  messageId: string | null = 'msg-1',
+  messageDeleted = false
 ): ChatLinkLookups => ({
-  readSource: async () => ({ messageId, documentId: DOC_ID }),
+  readSource: async () => ({ messageId, documentId: DOC_ID, messageDeleted }),
   readPadRow: async (documentId) => (documentId === DOC_ID ? row : null)
 })
 
 describe('chatLink.forPush', () => {
   it('links the human slug, the chatroom and the message', async () => {
-    expect(await chatLink.forPush(payload(), pushLookups())).toBe(
-      '/api-docs?chatroom=heading-1&msg_id=msg-1'
-    )
+    expect(await chatLink.forPush(payload(), pushLookups())).toEqual({
+      kind: 'link',
+      url: '/api-docs?chatroom=heading-1&msg_id=msg-1'
+    })
   })
 
   it('leaves out msg_id when the row names no message', async () => {
-    expect(await chatLink.forPush(payload(), pushLookups(padRow(), null))).toBe(
-      '/api-docs?chatroom=heading-1'
-    )
+    expect(await chatLink.forPush(payload(), pushLookups(padRow(), null))).toEqual({
+      kind: 'link',
+      url: '/api-docs?chatroom=heading-1'
+    })
   })
 
-  it('keeps the empty link when the document has no metadata row', async () => {
-    expect(await chatLink.forPush(payload(), pushLookups(null))).toBe('')
+  it('leaves out when the document has no metadata row', async () => {
+    expect(await chatLink.forPush(payload(), pushLookups(null))).toEqual({ kind: 'leave-out' })
   })
 
-  it('has no reader gate: a Private or trashed pad still links', async () => {
-    const link = '/api-docs?chatroom=heading-1&msg_id=msg-1'
-    expect(await chatLink.forPush(payload(), pushLookups(padRow({ isPrivate: true })))).toBe(link)
-    expect(await chatLink.forPush(payload(), pushLookups(padRow({ deletedAt: new Date() })))).toBe(
-      link
-    )
+  it('gates Private and trashed pads with openableSlug', async () => {
+    expect(await chatLink.forPush(payload(), pushLookups(padRow({ isPrivate: true })))).toEqual({
+      kind: 'leave-out'
+    })
+    expect(
+      await chatLink.forPush(
+        payload({ user_id: 'owner-uuid' }),
+        pushLookups(padRow({ isPrivate: true }))
+      )
+    ).toEqual({
+      kind: 'link',
+      url: '/api-docs?chatroom=heading-1&msg_id=msg-1'
+    })
+    expect(
+      await chatLink.forPush(
+        payload({ user_id: 'owner-uuid' }),
+        pushLookups(padRow({ deletedAt: new Date() }))
+      )
+    ).toEqual({ kind: 'leave-out' })
   })
 
-  it('keeps a link the row already carries', async () => {
+  it('leaves out when the linked message was soft-deleted', async () => {
+    expect(await chatLink.forPush(payload(), pushLookups(padRow(), 'msg-1', true))).toEqual({
+      kind: 'leave-out'
+    })
+  })
+
+  it('keeps an existing action_url when the reader can open the pad', async () => {
     const own = 'https://docs.plus/api-docs'
-    expect(await chatLink.forPush(payload({ action_url: own }), pushLookups())).toBe(own)
+    expect(await chatLink.forPush(payload({ action_url: own }), pushLookups())).toEqual({
+      kind: 'link',
+      url: own
+    })
+    expect(
+      await chatLink.forPush(payload({ action_url: own }), pushLookups(padRow({ isPrivate: true })))
+    ).toEqual({ kind: 'leave-out' })
   })
 
-  it('builds no chat link for a row that is not a chat type', async () => {
-    const row = payload({ type: 'content_change', channel_id: DOC_ID })
-    expect(await chatLink.forPush(row, pushLookups())).toBe('')
+  it('gates content_change via channel_id and openableSlug', async () => {
+    const row = payload({
+      type: 'content_change',
+      channel_id: DOC_ID,
+      action_url: 'https://docs.plus/api-docs'
+    })
+    expect(await chatLink.forPush(row, pushLookups())).toEqual({
+      kind: 'link',
+      url: 'https://docs.plus/api-docs'
+    })
+    expect(await chatLink.forPush(row, pushLookups(padRow({ isPrivate: true })))).toEqual({
+      kind: 'leave-out'
+    })
+    expect(
+      await chatLink.forPush(
+        { ...row, user_id: 'owner-uuid' },
+        pushLookups(padRow({ isPrivate: true }))
+      )
+    ).toEqual({
+      kind: 'link',
+      url: 'https://docs.plus/api-docs'
+    })
+    expect(await chatLink.forPush({ ...row, action_url: '' }, pushLookups())).toEqual({
+      kind: 'link',
+      url: '/api-docs'
+    })
+  })
+
+  it('passes through non-chat system_alert rows', async () => {
+    const row = payload({ type: 'system_alert', channel_id: null, action_url: '/#notifications' })
+    expect(await chatLink.forPush(row, pushLookups())).toEqual({
+      kind: 'link',
+      url: '/#notifications'
+    })
   })
 })
 
@@ -87,16 +147,21 @@ const oldRowLookups = (documentId: string | null): ChatLinkLookups => ({
 })
 
 describe('chatLink.forEmail (#647)', () => {
-  it('links the pad, the chatroom and the message, not Home', async () => {
+  it('links the pad, the chatroom and the message, returning title, slug, and cardData', async () => {
+    const cardData = { v: 1, blocks: [], outline: { title: 'API docs', titleId: 't1', items: [] } }
     const fields = {
       recipient_id: READER,
       channel_id: 'heading-1',
       workspace_id: DOC_ID,
       message_id: 'msg-1'
     }
-    expect(await chatLink.forEmail(fields, emailLookups(), APP)).toEqual({
+    expect(await chatLink.forEmail(fields, emailLookups(padRow({ cardData })), APP)).toEqual({
       kind: 'link',
-      url: 'https://docs.plus/api-docs?chatroom=heading-1&msg_id=msg-1'
+      url: 'https://docs.plus/api-docs?chatroom=heading-1&msg_id=msg-1',
+      documentId: DOC_ID,
+      title: 'API docs',
+      slug: 'api-docs',
+      cardData
     })
   })
 
@@ -106,7 +171,13 @@ describe('chatLink.forEmail (#647)', () => {
       oldRowLookups(DOC_ID),
       APP
     )
-    expect(outcome).toEqual({ kind: 'link', url: 'https://docs.plus/api-docs?chatroom=heading-1' })
+    expect(outcome).toEqual({
+      kind: 'link',
+      url: 'https://docs.plus/api-docs?chatroom=heading-1',
+      documentId: DOC_ID,
+      title: 'API docs',
+      slug: 'api-docs'
+    })
   })
 
   it('an old row whose channel is gone leaves out, never ?chatroom= on Home', async () => {

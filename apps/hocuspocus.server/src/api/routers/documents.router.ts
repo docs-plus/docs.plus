@@ -8,6 +8,7 @@ import {
   createDocumentSchema,
   docIdParamSchema,
   documentQuerySchema,
+  documentTitlesQuerySchema,
   setDocumentFavoriteSchema,
   trashPurgeSchema,
   trashRestoreSchema,
@@ -41,6 +42,14 @@ export interface DocumentsRouterDeps {
 export const createDocumentsRouter = (deps: DocumentsRouterDeps): Hono => {
   const documents = new Hono()
   const { controller } = deps
+
+  // Registered before `/:docName` so Hono never captures `titles` as a document slug.
+  documents.get(
+    '/titles',
+    deps.requireUser,
+    zValidator('query', documentTitlesQuerySchema, houseEnvelopeHook),
+    controller.getDocumentTitles
+  )
 
   // Get single document by slug — optionalPadReader attaches the caller so the controller
   // can owner-gate private docs (public stays open; anon/non-owner get a 403 hint).

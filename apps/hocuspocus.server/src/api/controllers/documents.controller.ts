@@ -4,7 +4,7 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status'
 
 import { config } from '../../config/env'
 import { fail, ok } from '../../http/envelope'
-import { sendNewDocumentNotification } from '../../lib/email/document-notification'
+import { sendNewDocumentNotification } from '../../lib/email/newDocumentEmail'
 import { AppError, getErrorResponse } from '../../lib/errors'
 import * as instrument from '../../lib/instrument'
 import { getJoinedDocumentIds } from '../../lib/joinedDocuments'
@@ -24,6 +24,7 @@ import { attachCard, wantsCard } from '../../modules/social-card'
 import type {
   CreateDocumentInput,
   DocumentQueryInput,
+  DocumentTitlesQueryInput,
   SetDocumentFavoriteInput,
   TrashPurgeInput,
   TrashRestoreInput,
@@ -47,6 +48,7 @@ export interface DocumentsControllerDeps {
 }
 
 export interface DocumentsHandlers {
+  getDocumentTitles: DocumentHandler
   getDocumentBySlug: DocumentHandler
   listDocuments: DocumentHandler
   createDocument: DocumentHandler
@@ -101,6 +103,22 @@ const privateGateResponse = (c: AppContext, access: 'sign-in-required' | 'denied
 // stays out of the 5xx Sentry path, mirroring the private-gate/list-owner checks.
 const forbiddenResponse = (c: AppContext) =>
   fail(c, 403, 'FORBIDDEN', 'Only the owner can modify this document')
+
+export const getDocumentTitles = async (c: AppContext): Promise<Response> => {
+  const prisma = c.get('prisma')
+  const { ids } = getValidQuery<DocumentTitlesQueryInput>(c)
+  // requireUser guarantees userId (401 upstream on a missing or invalid token).
+  const requesterId = c.get('userId') as string
+  const isAnonymous = c.get('user')?.is_anonymous === true
+
+  try {
+    const titles = await documentsService.getDocumentTitles(prisma, ids, requesterId, isAnonymous)
+    c.header('Cache-Control', 'private, no-store')
+    return ok(c, titles)
+  } catch (error) {
+    return handleError(c, error, { count: ids.length })
+  }
+}
 
 export const getDocumentBySlug = async (c: AppContext): Promise<Response> => {
   const prisma = c.get('prisma')
@@ -588,6 +606,7 @@ export const uploadMedia = async (c: AppContext): Promise<Response> => {
 }
 
 export const createDocumentsController = (deps: DocumentsControllerDeps): DocumentsHandlers => ({
+  getDocumentTitles,
   getDocumentBySlug,
   listDocuments,
   createDocument: buildCreateDocument(deps),

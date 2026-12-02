@@ -1,3 +1,7 @@
+import { createSingleFlight } from '../../../lib/singleFlight'
+
+export { createSingleFlight }
+
 /** Bytes by key, least recently used out first. A key holds a server-computed version, so it never goes stale. */
 export const createPngCache = (maxBytes: number) => {
   const entries = new Map<string, Uint8Array<ArrayBuffer>>()
@@ -47,18 +51,6 @@ export const createRenderSlot = (queueLimit: number) => {
       if (next) next()
       else busy = false
     }
-  }
-}
-
-/** Concurrent calls for one key share one promise. Nothing is kept after it settles. */
-export const createSingleFlight = <T>() => {
-  const pending = new Map<string, Promise<T>>()
-  return (key: string, load: () => Promise<T>): Promise<T> => {
-    const existing = pending.get(key)
-    if (existing) return existing
-    const started = load().finally(() => pending.delete(key))
-    pending.set(key, started)
-    return started
   }
 }
 

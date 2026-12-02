@@ -1,7 +1,9 @@
 import {
   createDocumentSchema,
+  DOCUMENT_TITLES_MAX_IDS,
   documentIdField,
   documentQuerySchema,
+  documentTitlesQuerySchema,
   setDocumentFavoriteSchema,
   trashPurgeSchema,
   trashRestoreSchema,
@@ -143,6 +145,36 @@ export const documentsPaths: OpenApiPaths = {
         '409': { $ref: '#/components/responses/Conflict' },
         '413': { $ref: '#/components/responses/PayloadTooLarge' },
         '422': { $ref: '#/components/responses/UnprocessableEntity' },
+        '429': rateLimitedRef,
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+      }
+    }
+  },
+  '/api/documents/titles': {
+    get: {
+      operationId: 'getDocumentTitles',
+      summary: 'Batch fetch document titles by id',
+      description: `Returns a map of \`documentId\` to \`{ title, slug }\` for up to ${DOCUMENT_TITLES_MAX_IDS} live documents. Returns public documents and private documents owned by the caller. Omits missing, soft-deleted, and other users' private documents without failing. Sends \`Cache-Control: private, no-store\`.`,
+      tags,
+      security: requireUserSecurity,
+      parameters: toParameters(documentTitlesQuerySchema, 'query', {
+        ids: `Comma-separated document IDs (1–${DOCUMENT_TITLES_MAX_IDS} unique values, deduplicated).`
+      }),
+      responses: {
+        '200': okEnvelope('Map of documentId to title and slug.', {
+          type: 'object',
+          additionalProperties: {
+            type: 'object',
+            properties: {
+              title: { type: ['string', 'null'] },
+              slug: { type: 'string' }
+            },
+            required: ['title', 'slug']
+          }
+        }),
+        '400': { $ref: '#/components/responses/ValidationError' },
+        '401': { $ref: '#/components/responses/Unauthorized' },
+        '403': { $ref: '#/components/responses/Forbidden' },
         '429': rateLimitedRef,
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
       }

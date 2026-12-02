@@ -1,25 +1,32 @@
-import type { RedisClient } from '../../types'
-import type { DigestGrouping } from './digestDocuments'
+/**
+ * Redis-backed runtime digest settings. Kept separate from pure `digest.ts`
+ * so digest shaping/grouping stays zero-infra.
+ */
 
-const KEY = 'email:digest-grouping'
+import type { RedisClient } from '../../types'
+import {
+  DEFAULT_DIGEST_MAX_KB,
+  DIGEST_MAX_KB_MAX,
+  DIGEST_MAX_KB_MIN,
+  type DigestGrouping
+} from './digest'
+
+const GROUPING_KEY = 'email:digest-grouping'
 const MAX_KB_KEY = 'email:digest-max-kb'
 
-export const DEFAULT_DIGEST_MAX_KB = 90
-export const DIGEST_MAX_KB_MIN = 10
-export const DIGEST_MAX_KB_MAX = 102
-
-/** Missing Redis or an unknown value stays on one mail per document. */
+/** Missing Redis or an unknown value stays on adaptive `'auto'` grouping. */
 export async function readDigestGrouping(redis: RedisClient | null): Promise<DigestGrouping> {
-  if (!redis) return 'document'
+  if (!redis) return 'auto'
   try {
-    const value = await redis.get(KEY)
-    return value === 'aggregate' ? 'aggregate' : 'document'
+    const value = await redis.get(GROUPING_KEY)
+    if (value === 'document' || value === 'aggregate' || value === 'auto') return value
+    return 'auto'
   } catch {
-    return 'document'
+    return 'auto'
   }
 }
 
-/** A missing or unreadable value stays at 90KB, under Gmail's clip. */
+/** A missing or unreadable value stays at 90 KB, under Gmail's clip threshold. */
 export async function readDigestMaxKb(redis: RedisClient | null): Promise<number> {
   if (!redis) return DEFAULT_DIGEST_MAX_KB
   try {
@@ -41,5 +48,5 @@ export async function writeDigestGrouping(
   redis: RedisClient,
   grouping: DigestGrouping
 ): Promise<void> {
-  await redis.set(KEY, grouping)
+  await redis.set(GROUPING_KEY, grouping)
 }

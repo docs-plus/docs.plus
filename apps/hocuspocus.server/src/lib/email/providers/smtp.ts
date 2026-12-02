@@ -47,7 +47,7 @@ export function createSmtpProvider(cfg: SmtpConfig): EmailProvider {
     ...(cfg.auth ? { auth: cfg.auth } : {}),
     connectionTimeout: 10_000,
     greetingTimeout: 10_000,
-    socketTimeout: 30_000,
+    socketTimeout: 15_000,
     pool: true,
     maxConnections: 5,
     maxMessages: 100,

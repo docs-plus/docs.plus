@@ -8,14 +8,16 @@ const unavailable = () =>
   new AppError('Document access could not be saved', 503, 'SERVICE_UNAVAILABLE')
 
 /**
- * Copies a document's Private flag and owner into Supabase `public.document_access`,
- * which gates chat (#396). Throws 503 on a missing client or a failed write. A lost
- * write leaves a Private document's chat open, so the caller must see it and retry.
+ * Copies a document's Private flag, owner, and Trash state into Supabase
+ * `public.document_access`, which gates chat (#396, #856). Throws 503 on a missing
+ * client or a failed write. A lost write leaves a Private or trashed document's chat
+ * open, so the caller must see it and retry.
  */
 export const writeDocumentAccessMirror = async (params: {
   documentId: string
   isPrivate: boolean
   ownerId: string | null
+  isDeleted: boolean
 }): Promise<void> => {
   const client = getServiceRoleClient()
   if (!client) {
@@ -28,6 +30,7 @@ export const writeDocumentAccessMirror = async (params: {
       document_id: params.documentId,
       is_private: params.isPrivate,
       owner_id: params.ownerId,
+      is_deleted: params.isDeleted,
       updated_at: new Date().toISOString()
     },
     { onConflict: 'document_id' }

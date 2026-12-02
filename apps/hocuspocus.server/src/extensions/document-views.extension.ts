@@ -8,8 +8,11 @@ import { isbot } from 'isbot'
 
 import { logger } from '../lib/logger'
 import { getServiceRoleClient } from '../lib/supabase'
+import { drainTrackedPromises } from './document-occupancy.extension'
 
 const viewLogger = logger.child({ service: 'document-views' })
+
+const DURATION_DRAIN_TIMEOUT_MS = 3_000
 
 interface ViewContext {
   viewId?: string
@@ -68,6 +71,8 @@ const normalizeDevice = (d?: string): 'desktop' | 'mobile' | 'tablet' => {
 }
 
 export class DocumentViewsExtension implements Extension {
+  private readonly pendingDurations = new Set<Promise<void>>()
+
   // `connected` runs after onAuthenticate, so context.user is populated;
   // onConnect runs pre-auth and would record every view as a guest.
   async connected({ context, requestHeaders, documentName, socketId }: connectedPayload) {
@@ -102,8 +107,24 @@ export class DocumentViewsExtension implements Extension {
     delete context.viewContext
     if (!ctx.viewId) return
 
-    // Fire-and-forget so teardown never blocks on the duration write.
-    void updateDuration(ctx.viewId, Date.now() - ctx.connectedAt)
+    // Track detached duration writes so SIGTERM drains them cleanly within 3 s.
+    let tracked: Promise<void>
+    tracked = updateDuration(ctx.viewId, Date.now() - ctx.connectedAt)
+      .catch(() => {})
+      .finally(() => {
+        this.pendingDurations.delete(tracked)
+      })
+    this.pendingDurations.add(tracked)
+  }
+
+  async onDestroy() {
+    const drained = await drainTrackedPromises(this.pendingDurations, DURATION_DRAIN_TIMEOUT_MS)
+    if (!drained) {
+      viewLogger.warn(
+        { remaining: this.pendingDurations.size, timeoutMs: DURATION_DRAIN_TIMEOUT_MS },
+        'Timed out draining document view duration updates on shutdown'
+      )
+    }
   }
 }
 

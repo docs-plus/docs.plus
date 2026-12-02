@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto'
 
+import { renderTestEmail } from '@docs.plus/email-templates'
 import type { Handler } from 'hono'
 import type { Logger } from 'pino'
 
 import { setAdminAuditMeta } from '../../../api/middleware/adminAuth'
 import { fail, ok } from '../../../http/envelope'
-import { inlineIdempotencyKey } from '../../../lib/email/jobIdentity'
+import { inlineIdempotencyKey } from '../../../lib/email/delivery'
 import {
   EMAIL_CHECK_TIMEOUT_MS,
   type EmailMessage,
@@ -13,6 +14,8 @@ import {
   EmailSendError
 } from '../../../lib/email/providers/types'
 import { maskEmail } from '../../../lib/maskEmail'
+import { createSingleFlight } from '../../../lib/singleFlight'
+import { TIMED_OUT, withinTimeout } from '../../../lib/withinTimeout'
 import { toEmailSetupView } from '../domain/toEmailSetupView'
 import type {
   EmailBounceRow,
@@ -32,17 +35,11 @@ const checkConnection = async (
   provider: EmailProvider | null
 ): Promise<EmailSetupExtras['connection']> => {
   if (!provider) return 'skipped'
-  let timer: ReturnType<typeof setTimeout> | undefined
-  try {
-    return await Promise.race([
-      provider.checkConnection({ signal: AbortSignal.timeout(EMAIL_CHECK_TIMEOUT_MS) }),
-      new Promise<'timeout'>((resolve) => {
-        timer = setTimeout(() => resolve('timeout'), EMAIL_CHECK_TIMEOUT_MS)
-      })
-    ])
-  } finally {
-    clearTimeout(timer)
-  }
+  const outcome = await withinTimeout(
+    provider.checkConnection({ signal: AbortSignal.timeout(EMAIL_CHECK_TIMEOUT_MS) }),
+    EMAIL_CHECK_TIMEOUT_MS
+  )
+  return outcome === TIMED_OUT ? 'timeout' : outcome
 }
 
 const settled = <T>(result: PromiseSettledResult<T>, logger: Logger, what: string): T | null => {
@@ -55,6 +52,7 @@ const CONNECTION_CACHE_TTL_MS = 60_000
 
 export const createGetSetup = (deps: ControllerDeps): Handler => {
   let cachedConnection: { value: EmailSetupExtras['connection']; expiresAt: number } | null = null
+  const probeFlight = createSingleFlight<EmailSetupExtras['connection']>()
 
   return async (c) => {
     const forceProbe = c.req.query('probe') === '1'
@@ -62,7 +60,8 @@ export const createGetSetup = (deps: ControllerDeps): Handler => {
     const connectionPromise =
       !forceProbe && cachedConnection && cachedConnection.expiresAt > now
         ? Promise.resolve(cachedConnection.value)
-        : checkConnection(deps.getEmailProvider()).then((value) => {
+        : probeFlight('connection', async () => {
+            const value = await checkConnection(deps.getEmailProvider())
             cachedConnection = { value, expiresAt: Date.now() + CONNECTION_CACHE_TTL_MS }
             return value
           })
@@ -95,7 +94,7 @@ const testMessage = (from: string, to: string): EmailMessage => ({
   to: [to],
   subject: 'docs.plus test email',
   text: 'This test email came from the admin Email setup page. Email delivery works.',
-  html: '<p>This test email came from the admin Email setup page. Email delivery works.</p>',
+  html: renderTestEmail(),
   tags: { email_type: 'test' }
 })
 

@@ -5,6 +5,7 @@ import { MACHINE_VERSION_TRIGGERS } from '../types/versionTrigger'
 import { lockDocumentStore } from './lockDocumentStore'
 import type { StoreJobPhase } from './metrics'
 import { stripSnapshotMetadata } from './snapshotMetadata'
+import { toBufferView, toUint8ArrayView } from './ydoc'
 
 export interface PersistSnapshotHead {
   id: number
@@ -147,7 +148,7 @@ export const persistSnapshot = async (
 
         const mergeStarted = performance.now()
         const versionData = head
-          ? stripSnapshotMetadata(Y.mergeUpdates([new Uint8Array(head.data), input.incoming]))
+          ? stripSnapshotMetadata(Y.mergeUpdates([toUint8ArrayView(head.data), input.incoming]))
           : stripSnapshotMetadata(input.incoming)
         addPhase('merge_strip', mergeStarted)
 
@@ -165,7 +166,7 @@ export const persistSnapshot = async (
           return {
             outcome: 'unchanged' as const,
             version: head.version,
-            versionData: Buffer.from(head.data),
+            versionData: toBufferView(head.data),
             previousBytes: head.data.byteLength,
             isFirst: false
           }

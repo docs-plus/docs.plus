@@ -143,7 +143,8 @@ export const createDocumentWithContent = async (
       await writeAccessMirror({
         documentId,
         isPrivate: true,
-        ownerId: params.ownerId ?? null
+        ownerId: params.ownerId ?? null,
+        isDeleted: false
       })
     }
 

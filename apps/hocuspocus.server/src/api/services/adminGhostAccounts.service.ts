@@ -9,6 +9,7 @@ import { getSupabaseClient } from '../utils/supabase'
 
 // Must match the bucket that packages/supabase/scripts/12-buckets.sql creates.
 const AVATAR_BUCKET = 'user_avatars'
+const ERASED_RECIPIENT = '<erased>'
 
 export type GhostType =
   | 'unconfirmed_magic_link'
@@ -81,11 +82,13 @@ async function ghostDeleteRefusal(
   store: AccountStore,
   userId: string,
   policy: ErasurePolicy
-): Promise<string | null> {
+): Promise<{ user: AuthUser } | { reason: string }> {
   const user = await store.readAuthUser(userId)
-  if (!user) return 'User not found'
-  if (policy === 'ghost' && !classifyGhost(user, 0)) return 'User is no longer a ghost account'
-  return (await store.isAdmin(userId)) ? 'User is an admin' : null
+  if (!user) return { reason: 'User not found' }
+  if (policy === 'ghost' && !classifyGhost(user, 0)) {
+    return { reason: 'User is no longer a ghost account' }
+  }
+  return (await store.isAdmin(userId)) ? { reason: 'User is an admin' } : { user }
 }
 
 export interface GhostListParams {
@@ -244,6 +247,22 @@ async function removeAvatarObjects(client: AdminClient, userId: string): Promise
   if (removed.error) throw removed.error
 }
 
+export interface ErasureTarget {
+  id: string
+  email: string | null
+}
+
+const deleteFavoritesForUser = (prisma: PrismaClient, userId: string) =>
+  prisma.documentFavorite.deleteMany({ where: { userId } })
+
+const scrubSentEmailLogs = (prisma: PrismaClient, email: string | null) =>
+  email
+    ? prisma.emailSentLog.updateMany({
+        where: { recipient: { equals: email, mode: 'insensitive' } },
+        data: { recipient: ERASED_RECIPIENT }
+      })
+    : Promise.resolve({ count: 0 })
+
 export type SoftDeleteOutcome =
   | { id: string; status: 'ok' }
   | { id: string; status: 'failed'; error: string }
@@ -251,11 +270,12 @@ export type SoftDeleteOutcome =
 
 async function softDeleteUsers(
   client: AdminClient,
-  userIds: string[]
+  prisma: PrismaClient,
+  targets: ErasureTarget[]
 ): Promise<SoftDeleteOutcome[]> {
   const now = new Date().toISOString()
   return Promise.all(
-    userIds.map(async (id) => {
+    targets.map(async ({ id, email }) => {
       const stamp = await client
         .from('users')
         .update({ deleted_at: now })
@@ -276,12 +296,20 @@ async function softDeleteUsers(
         .eq('id', id)
       if (error) return { id, status: 'failed', error: error.message }
 
-      const [avatars, ban, pushRows, queuedEmail] = await Promise.allSettled([
-        removeAvatarObjects(client, id),
-        client.auth.admin.updateUserById(id, { ban_duration: '876600h' }),
-        client.from('push_subscriptions').delete().eq('user_id', id),
-        client.from('email_queue').delete().eq('user_id', id).eq('status', 'pending')
-      ])
+      const [avatars, ban, pushRows, queuedEmail, memberships, favorites, sentEmailLogs] =
+        await Promise.allSettled([
+          removeAvatarObjects(client, id),
+          client.auth.admin.updateUserById(id, { ban_duration: '876600h' }),
+          client.from('push_subscriptions').delete().eq('user_id', id),
+          client.from('email_queue').delete().eq('user_id', id).eq('status', 'pending'),
+          client
+            .from('workspace_members')
+            .update({ left_at: now })
+            .eq('member_id', id)
+            .is('left_at', null),
+          deleteFavoritesForUser(prisma, id),
+          scrubSentEmailLogs(prisma, email)
+        ])
       const steps: string[] = []
       if (avatars.status === 'rejected') {
         adminLogger.error({ err: avatars.reason, userId: id }, 'Failed to remove avatar objects')
@@ -302,6 +330,29 @@ async function softDeleteUsers(
       if (emailError) {
         adminLogger.error({ err: emailError, userId: id }, 'Failed to remove queued email')
         steps.push('queued email removal')
+      }
+      const membershipError =
+        memberships.status === 'rejected' ? memberships.reason : memberships.value.error
+      if (membershipError) {
+        adminLogger.error(
+          { err: membershipError, userId: id },
+          'Failed to mark workspace memberships left'
+        )
+        steps.push('workspace membership cleanup')
+      }
+      if (favorites.status === 'rejected') {
+        adminLogger.error(
+          { err: favorites.reason, userId: id },
+          'Failed to remove document favorites'
+        )
+        steps.push('favorite removal')
+      }
+      if (sentEmailLogs.status === 'rejected') {
+        adminLogger.error(
+          { err: sentEmailLogs.reason, userId: id },
+          'Failed to scrub sent email logs'
+        )
+        steps.push('sent email log scrub')
       }
       return steps.length > 0 ? { id, status: 'incomplete', steps } : { id, status: 'ok' }
     })
@@ -327,8 +378,8 @@ export interface AccountStore {
   isAdmin(id: string): Promise<boolean>
   readImpact(id: string): Promise<GhostDeletionImpact>
   ownedDocumentCounts(ids: string[]): Promise<Map<string, number>>
-  softDelete(ids: string[]): Promise<SoftDeleteOutcome[]>
-  hardDelete(id: string): Promise<void>
+  softDelete(targets: ErasureTarget[]): Promise<SoftDeleteOutcome[]>
+  hardDelete(target: ErasureTarget): Promise<void>
 }
 
 export function supabaseAccountStore(client: AdminClient, prisma: PrismaClient): AccountStore {
@@ -355,13 +406,15 @@ export function supabaseAccountStore(client: AdminClient, prisma: PrismaClient):
     async ownedDocumentCounts(ids) {
       const rows = await prisma.documentMetadata.groupBy({
         by: ['ownerId'],
-        where: { ownerId: { in: ids }, deletedAt: null },
+        where: { ownerId: { in: ids } },
         _count: { _all: true }
       })
       return new Map(rows.flatMap((row) => (row.ownerId ? [[row.ownerId, row._count._all]] : [])))
     },
-    softDelete: (ids) => softDeleteUsers(client, ids),
-    async hardDelete(id) {
+    softDelete: (targets) => softDeleteUsers(client, prisma, targets),
+    async hardDelete({ id, email }) {
+      await deleteFavoritesForUser(prisma, id)
+      await scrubSentEmailLogs(prisma, email)
       const { error } = await client.auth.admin.deleteUser(id)
       if (error) throw new Error(error.message)
     }
@@ -385,14 +438,17 @@ export async function eraseAccounts(
 ): Promise<ErasureOutcome[]> {
   const ids = rawIds.map((id) => id.toLowerCase())
   const outcomes: ErasureOutcome[] = []
-  const admitted: { id: string; impact?: GhostDeletionImpact }[] = []
+  const admitted: { id: string; email: string | null; impact?: GhostDeletionImpact }[] = []
 
   const checks = await Promise.all(
     ids.map(async (id): Promise<ErasureOutcome | (typeof admitted)[number]> => {
       try {
-        const reason = await ghostDeleteRefusal(store, id, policy)
-        if (reason) return { id, status: 'refused', reason }
-        return policy === 'ghost' ? { id, impact: await store.readImpact(id) } : { id }
+        const gate = await ghostDeleteRefusal(store, id, policy)
+        if ('reason' in gate) return { id, status: 'refused', reason: gate.reason }
+        const email = gate.user.email?.trim() || null
+        return policy === 'ghost'
+          ? { id, email, impact: await store.readImpact(id) }
+          : { id, email }
       } catch (error) {
         return { id, status: 'failed', error }
       }
@@ -408,26 +464,27 @@ export async function eraseAccounts(
       ? await store.ownedDocumentCounts(ids)
       : new Map<string, number>()
 
-  const soft: { id: string; reason?: string }[] = []
-  const hard: string[] = []
-  for (const { id, impact } of admitted) {
+  const soft: { target: ErasureTarget; reason?: string }[] = []
+  const hard: ErasureTarget[] = []
+  for (const { id, email, impact } of admitted) {
+    const target: ErasureTarget = { id, email }
     const documents = owned.get(id) ?? 0
-    if (policy === 'owner_request') soft.push({ id })
+    if (policy === 'owner_request') soft.push({ target })
     else if (documents > 0)
       soft.push({
-        id,
+        target,
         reason: `User owns ${documents} document(s) — soft-deleted + banned so they keep an owner`
       })
     else if (impact?.has_blocking_messages)
       soft.push({
-        id,
+        target,
         reason: `User has ${impact.message_count} messages — soft-deleted + banned to preserve history`
       })
-    else hard.push(id)
+    else hard.push(target)
   }
 
   if (soft.length > 0) {
-    const results = await store.softDelete(soft.map((s) => s.id))
+    const results = await store.softDelete(soft.map((s) => s.target))
     results.forEach((r, i) => {
       if (r.status === 'ok')
         outcomes.push({ id: r.id, status: 'soft_deleted', reason: soft[i].reason })
@@ -437,12 +494,12 @@ export async function eraseAccounts(
     })
   }
 
-  for (const id of hard) {
+  for (const target of hard) {
     try {
-      await store.hardDelete(id)
-      outcomes.push({ id, status: 'hard_deleted' })
+      await store.hardDelete(target)
+      outcomes.push({ id: target.id, status: 'hard_deleted' })
     } catch (error) {
-      outcomes.push({ id, status: 'failed', error })
+      outcomes.push({ id: target.id, status: 'failed', error })
     }
   }
   return outcomes

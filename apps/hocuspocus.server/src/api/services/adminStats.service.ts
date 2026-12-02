@@ -452,7 +452,8 @@ export async function updateDocumentFlags(
       await writeDocumentAccessMirror({
         documentId: existing.documentId,
         isPrivate: true,
-        ownerId: existing.ownerId
+        ownerId: existing.ownerId,
+        isDeleted: false
       })
     } catch (err) {
       adminLogger.error({ err, documentId: existing.documentId }, 'Access mirror write failed')
@@ -486,7 +487,8 @@ export async function updateDocumentFlags(
       await writeDocumentAccessMirror({
         documentId: existing.documentId,
         isPrivate: false,
-        ownerId: existing.ownerId
+        ownerId: existing.ownerId,
+        isDeleted: false
       })
     } catch (err) {
       adminLogger.error({ err, documentId: existing.documentId }, 'Access mirror write failed')

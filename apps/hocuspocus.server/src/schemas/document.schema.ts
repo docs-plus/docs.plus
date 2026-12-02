@@ -68,6 +68,28 @@ export const userIdQuerySchema = z.object({
   userId: z.string().optional()
 })
 
+export const DOCUMENT_TITLES_MAX_IDS = 50
+
+export const documentTitlesQuerySchema = z.object({
+  ids: z
+    .string()
+    .min(1, 'At least one document ID is required')
+    .transform((raw) => [
+      ...new Set(
+        raw
+          .split(',')
+          .map((id) => id.trim())
+          .filter((id) => id.length > 0)
+      )
+    ])
+    .pipe(
+      z
+        .array(documentIdField)
+        .min(1, 'At least one document ID is required')
+        .max(DOCUMENT_TITLES_MAX_IDS, `At most ${DOCUMENT_TITLES_MAX_IDS} document IDs are allowed`)
+    )
+})
+
 // Bulk Trash purge — omit `ids` to empty the whole trash; pass ids to purge a
 // selection. The `ids` path is capped at 500. The empty-all path is bounded only
 // by the owner's own trash size, small in practice because the 30-day reaper caps
@@ -88,6 +110,7 @@ export const setDocumentFavoriteSchema = z.object({
 export type CreateDocumentInput = z.infer<typeof createDocumentSchema>
 export type UpdateDocumentMetadataInput = z.infer<typeof updateDocumentMetadataSchema>
 export type DocumentQueryInput = z.infer<typeof documentQuerySchema>
+export type DocumentTitlesQueryInput = z.infer<typeof documentTitlesQuerySchema>
 export type TrashPurgeInput = z.infer<typeof trashPurgeSchema>
 export type TrashRestoreInput = z.infer<typeof trashRestoreSchema>
 export type SetDocumentFavoriteInput = z.infer<typeof setDocumentFavoriteSchema>
