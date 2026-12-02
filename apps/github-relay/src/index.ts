@@ -12,7 +12,9 @@ import { createRelayHandler, MAX_BODY_BYTES } from './server.ts'
 import { SqliteStore } from './store/sqliteStore.ts'
 import type { ChannelHealthSnapshot } from './types.ts'
 
-const PERMISSION_RECHECK_INTERVAL_MS = 10 * 60_000
+const PERMISSION_RECHECK_HEALTHY_MS = 10 * 60_000
+// Re-log failures well inside Loki's 10m alert window so Grafana does not flap Resolved/Firing.
+const PERMISSION_RECHECK_FAILED_MS = 4 * 60_000
 
 async function main(): Promise<void> {
   const config = loadConfig()
@@ -34,10 +36,11 @@ async function main(): Promise<void> {
   const refreshChannelPermissions = async (logOk: boolean): Promise<void> => {
     if (checkingPermissions) return
     checkingPermissions = true
+    lastPermissionCheckMs = Date.now()
+    const wasDenied = channelHealth.hasDenied
     try {
       const results = await checkDiscordChannelPermissions(config.discordBotToken, config.channels)
       channelHealth = buildChannelHealthSnapshot(results)
-      lastPermissionCheckMs = Date.now()
 
       const denied = results.filter((r) => r.status === 'denied')
       const transient = results.filter((r) => r.status === 'error')
@@ -51,7 +54,7 @@ async function main(): Promise<void> {
           `[github-relay] Channel permission check transient error: ${formatPermissionCheckLine(err)}`
         )
       }
-      if (logOk && channelHealth.ok) {
+      if ((logOk || wasDenied) && channelHealth.ok) {
         console.log(
           `[github-relay] Channel permissions verified (${results.map(formatPermissionCheckLine).join('; ')})`
         )
@@ -86,7 +89,10 @@ async function main(): Promise<void> {
     const utcDay = now.getUTCDay()
     const utcHour = now.getUTCHours()
 
-    if (Date.now() - lastPermissionCheckMs >= PERMISSION_RECHECK_INTERVAL_MS) {
+    const recheckIntervalMs = channelHealth.ok
+      ? PERMISSION_RECHECK_HEALTHY_MS
+      : PERMISSION_RECHECK_FAILED_MS
+    if (Date.now() - lastPermissionCheckMs >= recheckIntervalMs) {
       void refreshChannelPermissions(false)
     }
 

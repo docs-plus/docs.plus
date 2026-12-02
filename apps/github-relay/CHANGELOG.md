@@ -21,6 +21,7 @@ This app is private and ships inside docs.plus, so each heading names the docs.p
 
 ### Fixed
 
+- Recheck denied Discord channels every 4 minutes and stamp the timer before the request. Staying inside Loki's 10-minute window stops `incident-github-relay-delivery` from flapping every 11 minutes.
 - Convert GitHub Markdown pipe tables in release notes into Discord bullet lists instead of raw `|` lines. Preserve `<br>` inside table cells and inline code tags during HTML stripping.
 - Link product release cards to `CHANGELOG.md` and resolve real `Compare Diff` URLs from the release body or previous matching tag. Omit the button when no previous tag exists instead of duplicating the release tag URL.
 - Release stored `X-GitHub-Delivery` IDs when a queued job drops, so manual GitHub redelivery succeeds after fixing the cause.
