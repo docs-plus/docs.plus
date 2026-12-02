@@ -2,6 +2,7 @@ import {
   autoUpdate,
   flip,
   FloatingFocusManager,
+  FloatingList,
   FloatingPortal,
   offset,
   shift,
@@ -9,6 +10,7 @@ import {
   useDismiss,
   useFloating,
   useInteractions,
+  useListItem,
   useListNavigation,
   useRole
 } from '@floating-ui/react'
@@ -35,7 +37,6 @@ interface ActionsDropdownProps {
   onTogglePrivate: () => void
   onToggleReadOnly: () => void
   onDelete: () => void
-  isUpdating: boolean
 }
 
 export function ActionsDropdown({
@@ -43,21 +44,19 @@ export function ActionsDropdown({
   onInspect,
   onTogglePrivate,
   onToggleReadOnly,
-  onDelete,
-  isUpdating
+  onDelete
 }: ActionsDropdownProps) {
   const [isOpen, setIsOpen] = useState(false)
   const [activeIndex, setActiveIndex] = useState<number | null>(null)
-  const listRef = useRef<Array<HTMLButtonElement | null>>([])
+  const listRef = useRef<Array<HTMLElement | null>>([])
 
-  const open = isOpen && !isUpdating
   const isTrashed = doc.deletedAt !== null
   const isOwnerless = doc.ownerId === null
   const canLock = !isTrashed && !isOwnerless
   const labelTitle = doc.title || doc.docId
 
   const { refs, floatingStyles, context } = useFloating({
-    open,
+    open: isOpen,
     onOpenChange: setIsOpen,
     placement: 'bottom-end',
     strategy: 'fixed',
@@ -65,7 +64,7 @@ export function ActionsDropdown({
     middleware: [offset(4), flip({ padding: 8 }), shift({ padding: 8 })]
   })
 
-  const click = useClick(context, { enabled: !isUpdating })
+  const click = useClick(context)
   const dismiss = useDismiss(context)
   const role = useRole(context, { role: 'menu' })
   const listNavigation = useListNavigation(context, {
@@ -90,91 +89,76 @@ export function ActionsDropdown({
     fn()
   }
 
-  let idx = 0
-
   return (
     <div onClick={(e) => e.stopPropagation()}>
       <button
         ref={refs.setReference}
         type="button"
         className="btn btn-ghost btn-sm btn-square"
-        disabled={isUpdating}
         aria-label={`Actions for ${labelTitle}`}
         {...getReferenceProps()}>
-        {isUpdating ? (
-          <span className="loading loading-spinner loading-xs" />
-        ) : (
-          <LuEllipsisVertical className="h-4 w-4" aria-hidden />
-        )}
+        <LuEllipsisVertical className="h-4 w-4" aria-hidden />
       </button>
 
-      {open && (
+      {isOpen && (
         <FloatingPortal>
-          <FloatingFocusManager context={context} modal={false}>
+          <FloatingFocusManager context={context} modal={false} initialFocus={refs.floating}>
             <ul
               ref={refs.setFloating}
               style={floatingStyles}
               className="bg-base-100 border-base-300 rounded-box z-50 m-0 flex w-56 list-none flex-col border p-1.5 shadow-[var(--shadow-overlay)] outline-none"
               {...getFloatingProps()}>
-              <MenuRow
-                ref={(el) => {
-                  listRef.current[0] = el
-                }}
-                icon={LuInfo}
-                onClick={act(onInspect)}
-                itemProps={getItemProps()}>
-                Inspect pad
-              </MenuRow>
-              {!isTrashed && (
+              <FloatingList elementsRef={listRef}>
                 <MenuRow
-                  ref={(el) => {
-                    listRef.current[++idx] = el
-                  }}
-                  icon={LuExternalLink}
-                  onClick={act(openDocument)}
-                  itemProps={getItemProps()}>
-                  Open pad
+                  icon={LuInfo}
+                  activeIndex={activeIndex}
+                  getItemProps={getItemProps}
+                  onClick={act(onInspect)}>
+                  Inspect pad
                 </MenuRow>
-              )}
-              <MenuDivider />
-              <MenuRow
-                ref={(el) => {
-                  listRef.current[++idx] = el
-                }}
-                icon={doc.isPrivate ? LuLockOpen : LuLock}
-                disabled={!doc.isPrivate && !canLock}
-                onClick={act(onTogglePrivate)}
-                itemProps={getItemProps()}>
-                {doc.isPrivate ? 'Make public' : 'Set invite only'}
-              </MenuRow>
-              <MenuRow
-                ref={(el) => {
-                  listRef.current[++idx] = el
-                }}
-                icon={doc.readOnly ? LuEyeOff : LuEye}
-                disabled={(!doc.readOnly && !canLock) || doc.isPrivate}
-                onClick={act(onToggleReadOnly)}
-                itemProps={getItemProps()}>
-                {doc.readOnly ? 'Allow editing' : 'Set read-only'}
-              </MenuRow>
-              {!canLock && (
-                <li className="text-base-content/55 px-2.5 py-1 text-xs">
-                  {isTrashed
-                    ? 'Trashed pads cannot change access.'
-                    : 'Assign an owner before locking.'}
-                </li>
-              )}
-              <MenuDivider />
-              <MenuRow
-                ref={(el) => {
-                  listRef.current[++idx] = el
-                }}
-                icon={LuTrash2}
-                danger
-                onClick={act(onDelete)}
-                itemProps={getItemProps()}>
-                Purge permanently
-              </MenuRow>
+                {!isTrashed && (
+                  <MenuRow
+                    icon={LuExternalLink}
+                    activeIndex={activeIndex}
+                    getItemProps={getItemProps}
+                    onClick={act(openDocument)}>
+                    Open pad
+                  </MenuRow>
+                )}
+                <MenuDivider />
+                <MenuRow
+                  icon={doc.isPrivate ? LuLockOpen : LuLock}
+                  activeIndex={activeIndex}
+                  getItemProps={getItemProps}
+                  disabled={isTrashed || (!doc.isPrivate && isOwnerless)}
+                  onClick={act(onTogglePrivate)}>
+                  {doc.isPrivate ? 'Make public' : 'Set invite only'}
+                </MenuRow>
+                <MenuRow
+                  icon={doc.readOnly ? LuEyeOff : LuEye}
+                  activeIndex={activeIndex}
+                  getItemProps={getItemProps}
+                  disabled={isTrashed || doc.isPrivate || (!doc.readOnly && isOwnerless)}
+                  onClick={act(onToggleReadOnly)}>
+                  {doc.readOnly ? 'Allow editing' : 'Set read-only'}
+                </MenuRow>
+                {!canLock && (
+                  <li className="text-base-content/55 px-2.5 py-1 text-xs">
+                    {isTrashed
+                      ? 'Trashed pads cannot change access.'
+                      : 'Assign an owner before locking.'}
+                  </li>
+                )}
+                <MenuDivider />
+                <MenuRow
+                  icon={LuTrash2}
+                  activeIndex={activeIndex}
+                  getItemProps={getItemProps}
+                  danger
+                  onClick={act(onDelete)}>
+                  Purge permanently
+                </MenuRow>
+              </FloatingList>
             </ul>
           </FloatingFocusManager>
         </FloatingPortal>
@@ -184,24 +168,26 @@ export function ActionsDropdown({
 }
 
 interface MenuRowProps {
-  ref?: React.Ref<HTMLButtonElement>
   icon: IconType
   onClick: () => void
+  activeIndex: number | null
+  getItemProps: ReturnType<typeof useInteractions>['getItemProps']
   danger?: boolean
   disabled?: boolean
-  itemProps: Record<string, unknown>
   children: ReactNode
 }
 
 function MenuRow({
-  ref,
   icon: Icon,
   onClick,
+  activeIndex,
+  getItemProps,
   danger = false,
   disabled = false,
-  itemProps,
   children
 }: MenuRowProps) {
+  const { ref, index } = useListItem()
+
   return (
     <li role="none">
       <button
@@ -209,12 +195,12 @@ function MenuRow({
         type="button"
         role="menuitem"
         disabled={disabled}
-        onClick={onClick}
+        tabIndex={activeIndex === index ? 0 : -1}
         className={clsx(
-          'rounded-field hover:bg-base-200 focus-visible:bg-base-200 focus-visible:ring-primary active:bg-base-300 flex w-full cursor-pointer items-center gap-2.5 px-2.5 py-2 text-left text-sm font-medium transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-inset disabled:cursor-not-allowed disabled:opacity-45',
+          'rounded-field focus-visible:bg-base-200 focus-visible:ring-primary enabled:hover:bg-base-200 enabled:active:bg-base-300 flex w-full cursor-pointer items-center gap-2.5 px-2.5 py-2 text-left text-sm font-medium transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-inset disabled:cursor-not-allowed disabled:opacity-45',
           danger && 'text-[var(--error-ink)]'
         )}
-        {...itemProps}>
+        {...getItemProps({ onClick })}>
         <Icon className={clsx('h-4 w-4 shrink-0', !danger && 'opacity-70')} aria-hidden />
         {children}
       </button>

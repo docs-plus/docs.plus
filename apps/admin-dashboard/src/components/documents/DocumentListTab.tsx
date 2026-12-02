@@ -172,7 +172,6 @@ export function DocumentListTab({ status }: DocumentListTabProps) {
         render: (doc) => (
           <ActionsDropdown
             doc={doc}
-            isUpdating={false}
             onInspect={() => patchQuery({ inspect: doc.docId }, 'push')}
             onTogglePrivate={() => setFlagDialog({ doc: toTarget(doc), field: 'isPrivate' })}
             onToggleReadOnly={() => setFlagDialog({ doc: toTarget(doc), field: 'readOnly' })}
