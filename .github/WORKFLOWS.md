@@ -144,7 +144,7 @@ A new push cancels the older run in its group, and a push run diffs only its own
 
 - Composite actions: `actions/setup-bun/action.yml`, `actions/setup-cypress/action.yml`, `actions/build-extensions/action.yml`
 - Cache rule for `setup-bun` and `setup-cypress`: pull requests restore only. Other events save once per key. The `--ignore-scripts` install never saves.
-- `setup-bun` pins the Bun version for CI. Bump it by hand. The Docker images stay on `oven/bun:1-slim`. After the build, `🥟 Compare image Bun with CI Bun` writes both versions to the run summary and warns when they differ. It never fails a deploy. When it warns, bump `setup-bun` and `lockstep-guard.yml` together (#650).
+- `setup-bun` pins the Bun version for CI. Bump it by hand. The Docker images pin `oven/bun:1-slim@sha256:...`, updated by Dependabot. After the build, `🥟 Compare image Bun with CI Bun` writes both versions to the run summary and warns when they differ. It never fails a deploy. When it warns, bump `setup-bun` and `lockstep-guard.yml` together (#650).
 - Trigger tokenizer: `.github/scripts/parse-build-trigger.sh`
 - Change-scope classifier: `.github/scripts/detect-change-scopes.sh` (test: `detect-change-scopes.test.sh`)
 - Cancelled-push check: `.github/scripts/detect-cancel-gap.sh` (test: `detect-cancel-gap.test.sh`)

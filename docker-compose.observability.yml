@@ -5,7 +5,7 @@ services:
   # every GET under /containers, including inspect (Env) and file archives. So it
   # stays off docsplus-network.
   docker-socket-proxy:
-    image: tecnativa/docker-socket-proxy:v0.5.0
+    image: tecnativa/docker-socket-proxy:v0.5.0@sha256:1f5038b54f06c3e18422902cf00ba21803d1c97805aae032e5e6673d532d3459
     container_name: docsplus-docker-socket-proxy
     restart: unless-stopped
     environment:
@@ -24,7 +24,7 @@ services:
     deploy: { resources: { limits: { memory: 64M } } }
 
   loki:
-    image: grafana/loki:3.7.3
+    image: grafana/loki:3.7.3@sha256:70b9f699fc9bb868b62f1cfd4f787dfa50242f1fd92e6089787d5d7daea75fe8
     container_name: docsplus-loki
     restart: unless-stopped
     command: -config.file=/etc/loki/config.yml
@@ -41,7 +41,7 @@ services:
     deploy: { resources: { limits: { cpus: '1.0', memory: 768M } } }
 
   alloy:
-    image: grafana/alloy:v1.17.0
+    image: grafana/alloy:v1.17.0@sha256:41c41849989b7e054ccbadc17938ee1e5592fe26bfbc56ef3ffc109c0b0b2739
     container_name: docsplus-alloy
     restart: unless-stopped
     # Our command replaces the image default, so name the volume path. Without it the
@@ -59,7 +59,7 @@ services:
     deploy: { resources: { limits: { memory: 512M } } }
 
   prometheus:
-    image: prom/prometheus:v3.12.0
+    image: prom/prometheus:v3.12.0@sha256:69f5241418838263316593f7274a304b095c40bcf22e57272865da91bd60a8ac
     container_name: docsplus-prometheus
     restart: unless-stopped
     # Retention lives in prometheus.yml (storage.tsdb), not in flags (#749).
@@ -76,7 +76,7 @@ services:
     deploy: { resources: { limits: { cpus: '1.0', memory: 1536M } } }
 
   cadvisor:
-    image: gcr.io/cadvisor/cadvisor:v0.55.1
+    image: gcr.io/cadvisor/cadvisor:v0.55.1@sha256:3de2bd5203120b866d74a9b283b2ffb8ec382fbf9dc321814700c6ea6f44ec57
     container_name: docsplus-cadvisor
     restart: unless-stopped
     command:
@@ -101,7 +101,7 @@ services:
     deploy: { resources: { limits: { memory: 256M } } }
 
   node-exporter:
-    image: prom/node-exporter:v1.11.1
+    image: prom/node-exporter:v1.11.1@sha256:e9cff4fc67b1818f8c97adb115b9f12c9a54b533de86765d4a0effc01b357205
     container_name: docsplus-node-exporter
     restart: unless-stopped
     command:
@@ -116,7 +116,7 @@ services:
     deploy: { resources: { limits: { memory: 64M } } }
 
   grafana:
-    image: grafana/grafana:13.1.0
+    image: grafana/grafana:13.1.0@sha256:121a7a9ece6dc10b969f1f96eed64b4f07dfac0d0b8abc070f7cb83bbde86f63
     container_name: docsplus-grafana
     restart: unless-stopped
     environment:
@@ -154,7 +154,7 @@ services:
     deploy: { resources: { limits: { cpus: '1.0', memory: 1.5G } } }
 
   glitchtip-postgres:
-    image: postgres:17.10-alpine3.23
+    image: postgres:17.10-alpine3.23@sha256:8189a1f6e40904781fc9e2612687877791d21679866db58b1de996b31fc312e4
     container_name: docsplus-glitchtip-postgres
     restart: unless-stopped
     environment:
@@ -173,7 +173,7 @@ services:
     deploy: { resources: { limits: { cpus: '0.5', memory: 256M } } }
 
   glitchtip-redis:
-    image: redis:7.4.9-alpine
+    image: redis:7.4.9-alpine@sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99
     container_name: docsplus-glitchtip-redis
     restart: unless-stopped
     # noeviction is correct for a Celery broker (LRU would drop queued tasks); 256mb gives
@@ -193,7 +193,7 @@ services:
   # exist"). Gating web+worker on this completing makes every fresh deploy clean. Defines
   # the shared env anchor (must be the first GlitchTip service that uses it).
   glitchtip-migrate:
-    image: glitchtip/glitchtip:6.2.0
+    image: glitchtip/glitchtip:6.2.0@sha256:a1208e3c696b9d96d20f44026f73b8a15af863a9aa149a603ff3bda8600d259c
     container_name: docsplus-glitchtip-migrate
     command: ./manage.py migrate --noinput
     restart: 'no'
@@ -215,7 +215,7 @@ services:
     logging: { driver: json-file, options: { max-size: '20m', max-file: '3' } }
 
   glitchtip-web:
-    image: glitchtip/glitchtip:6.2.0
+    image: glitchtip/glitchtip:6.2.0@sha256:a1208e3c696b9d96d20f44026f73b8a15af863a9aa149a603ff3bda8600d259c
     container_name: docsplus-glitchtip-web
     restart: unless-stopped
     environment: *glitchtip-env
@@ -252,7 +252,7 @@ services:
     deploy: { resources: { limits: { cpus: '1.0', memory: 384M } } }
 
   glitchtip-worker:
-    image: glitchtip/glitchtip:6.2.0
+    image: glitchtip/glitchtip:6.2.0@sha256:a1208e3c696b9d96d20f44026f73b8a15af863a9aa149a603ff3bda8600d259c
     container_name: docsplus-glitchtip-worker
     restart: unless-stopped
     command: ./bin/run-celery-with-beat.sh
@@ -268,7 +268,7 @@ services:
     deploy: { resources: { limits: { cpus: '1.0', memory: 384M } } }
 
   redis-exporter:
-    image: oliver006/redis_exporter:v1.73.0
+    image: oliver006/redis_exporter:v1.73.0@sha256:1a8f5e48b2af0fb02d182be3ddd623e7e39881b6464bdb5bf843b1f6d45ed050
     container_name: docsplus-redis-exporter
     restart: unless-stopped
     environment:
@@ -279,7 +279,7 @@ services:
     deploy: { resources: { limits: { memory: 32M } } }
 
   postgres-exporter:
-    image: quay.io/prometheuscommunity/postgres-exporter:v0.17.0
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.17.0@sha256:f8381eb4326afd254efcdc2ef127cd16a0a8cd68c32c4a6bf1629a4f3dd71c0a
     container_name: docsplus-postgres-exporter
     restart: unless-stopped
     # The wal collector calls pg_ls_waldir, which needs pg_monitor. The read-only login has
@@ -295,7 +295,7 @@ services:
 
   # Probes the public HTTPS endpoints so DNS, Traefik routing, and TLS are all exercised.
   blackbox-exporter:
-    image: prom/blackbox-exporter:v0.28.0
+    image: prom/blackbox-exporter:v0.28.0@sha256:e753ff9f3fc458d02cca5eddab5a77e1c175eee484a8925ac7d524f04366c2fc
     container_name: docsplus-blackbox-exporter
     restart: unless-stopped
     volumes:

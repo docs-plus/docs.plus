@@ -28,7 +28,7 @@ services:
   # PostgreSQL Database (Shared by Hocuspocus)
   # ---------------------------------------------------------------------------
   postgres:
-    image: postgres:17-alpine
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
     container_name: docsy-postgres-dev
     restart: unless-stopped
     environment:
@@ -53,7 +53,7 @@ services:
   # Redis Cache & Pub/Sub (Shared by Hocuspocus)
   # ---------------------------------------------------------------------------
   redis:
-    image: redis:alpine
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     container_name: docsy-redis-dev
     restart: unless-stopped
     command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy noeviction

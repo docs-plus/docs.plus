@@ -13,8 +13,8 @@
 # ============================================================================
 # Stage 1: Base - Common setup
 # ============================================================================
-# Use latest Bun 1.x (floating tag); same tag across all Dockerfiles for cohesion
-FROM oven/bun:1-slim AS base
+# Pin Bun 1-slim by multi-arch digest; Dependabot updates all Dockerfiles together.
+FROM oven/bun:1-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS base
 
 # Install system dependencies (Debian slim; build tools for potential native deps)
 RUN rm -rf /var/lib/apt/lists/* && \
@@ -242,7 +242,7 @@ RUN --mount=type=cache,target=/app/apps/webapp/.next/cache \
 # only groupadd, useradd, rm, find and bun, all in oven/bun:1-slim, which also
 # ships ca-certificates. apps/admin-dashboard runs the same Next standalone shape
 # on the plain tag already.
-FROM oven/bun:1-slim AS runner
+FROM oven/bun:1-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS runner
 
 WORKDIR /app
 

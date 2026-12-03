@@ -792,8 +792,8 @@ jobs:
           fi
           echo "✅ Images built"
 
-      # The base image floats on oven/bun:1-slim and CI pins a version, so they
-      # drift apart on each Bun release (#650). Warn only; never fail a deploy.
+      # Dockerfiles pin oven/bun:1-slim by multi-arch digest while CI pins Bun in setup-bun.
+      # Warn if they drift apart (#650); never fail a deploy.
       - name: 🥟 Compare image Bun with CI Bun
         continue-on-error: true
         run: |

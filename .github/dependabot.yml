@@ -60,3 +60,42 @@ updates:
         update-types: ['version-update:semver-major']
       - dependency-name: '@babel/*'
         update-types: ['version-update:semver-major']
+
+  # Keep all four Dockerfiles pinned to one oven/bun:1-slim multi-arch digest.
+  - package-ecosystem: 'docker'
+    directories:
+      - '/apps/webapp/docker'
+      - '/apps/admin-dashboard/docker'
+      - '/apps/hocuspocus.server/docker'
+      - '/apps/github-relay'
+    schedule:
+      interval: 'monthly'
+    commit-message:
+      prefix: 'chore(deps)'
+    open-pull-requests-limit: 5
+    groups:
+      bun-base-image:
+        patterns:
+          - 'oven/bun'
+    ignore:
+      - dependency-name: 'oven/bun'
+        update-types: ['version-update:semver-major']
+
+  # Keep root Compose service image digests fresh; ignore DB major bumps.
+  - package-ecosystem: 'docker-compose'
+    directory: '/'
+    schedule:
+      interval: 'monthly'
+    commit-message:
+      prefix: 'chore(deps)'
+    open-pull-requests-limit: 5
+    groups:
+      compose-images:
+        update-types:
+          - 'minor'
+          - 'patch'
+    ignore:
+      - dependency-name: 'postgres'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'redis'
+        update-types: ['version-update:semver-major']

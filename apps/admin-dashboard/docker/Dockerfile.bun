@@ -6,7 +6,7 @@
 # the lockfile is repo-root bun.lock. Workspace package.json stubs match hocuspocus.docker.
 # =============================================================================
 
-FROM oven/bun:1-slim AS deps
+FROM oven/bun:1-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS deps
 
 WORKDIR /app
 
@@ -44,7 +44,7 @@ COPY packages/supabase/package.json ./packages/supabase/
 # -----------------------------------------------------------------------------
 # Build
 # -----------------------------------------------------------------------------
-FROM oven/bun:1-slim AS builder
+FROM oven/bun:1-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS builder
 
 RUN rm -rf /var/lib/apt/lists/* && \
     apt-get update && apt-get install -y --no-install-recommends ca-certificates nodejs && \
@@ -102,7 +102,7 @@ RUN bun run build:ci
 # -----------------------------------------------------------------------------
 # Runner (Production)
 # -----------------------------------------------------------------------------
-FROM oven/bun:1-slim AS runner
+FROM oven/bun:1-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS runner
 
 RUN rm -rf /var/lib/apt/lists/* && \
     apt-get update && apt-get install -y --no-install-recommends ca-certificates && \

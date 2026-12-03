@@ -3,7 +3,7 @@
 # Build context: monorepo root (.). Copies only what this backend needs.
 # =============================================================================
 
-FROM oven/bun:1-slim AS base
+FROM oven/bun:1-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS base
 WORKDIR /app
 
 ARG DATABASE_URL
@@ -70,7 +70,7 @@ RUN cd apps/hocuspocus.server && bunx prisma@7.10.1 generate
 # -----------------------------------------------------------------------------
 # Production: same layout, fresh install in stage (no root node_modules copy)
 # -----------------------------------------------------------------------------
-FROM oven/bun:1-slim AS production
+FROM oven/bun:1-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS production
 WORKDIR /app
 
 RUN rm -rf /var/lib/apt/lists/* && \
