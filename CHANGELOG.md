@@ -103,7 +103,7 @@ This file is the product changelog. Every app, package and extension keeps its o
   `512M` memory cap, fail-fast `/app/extra/healthcheck` CI gate, and WAL-safe online SQLite
   backups in `scripts/ops/backup-prod.sh` ([#748](https://github.com/docs-plus/docs.plus/issues/748)).
 - Unifies immediate, admin, and Supabase auth emails onto the `#eef1f6` pad-frame header with dark mode, 375 px mobile layout, Outlook wrappers, and RTL support. Adds adaptive `'auto'` digest grouping (`1–2` docs per-doc, `3+` combined), `<= 9`-render binary-search HTML fitting, and 15-minute `Undo` on unsubscribe. Detail: `packages/email-templates/CHANGELOG.md`, `packages/supabase/CHANGELOG.md` ([#860](https://github.com/docs-plus/docs.plus/issues/860)).
-- Removes the Push BullMQ queue hop so Web Push sends directly from `pgmq`. Consolidates email internals into four deep modules and replaces fragmented webapp notification stores with `privateTopicHub`, `notificationClient`, `pushDevice`, and `resetPadChatState`. Detail: `apps/hocuspocus.server/CHANGELOG.md`, `apps/webapp/CHANGELOG.md` ([#859](https://github.com/docs-plus/docs.plus/issues/859), [#861](https://github.com/docs-plus/docs.plus/issues/861)).
+- Removes the Push BullMQ queue hop so Web Push sends directly from `pgmq`. Consolidates email internals into focused modules with no worker import leak into `rest-api`, and replaces fragmented webapp notification stores with `privateTopicHub`, `notificationClient`, `pushDevice`, `crossTabSync`, and `resetPadChatState`. Detail: `apps/hocuspocus.server/CHANGELOG.md`, `apps/webapp/CHANGELOG.md` ([#859](https://github.com/docs-plus/docs.plus/issues/859), [#861](https://github.com/docs-plus/docs.plus/issues/861)).
 - Consolidates `messages` insert triggers into one ordered trigger with `PUBLIC`-only `@mention` enrolment, 5-minute reaction dedupe, and coalesced `BULK_READ` broadcasts. Detail: `packages/supabase/CHANGELOG.md` ([#858](https://github.com/docs-plus/docs.plus/issues/858)).
 
 ### Fixed
@@ -257,7 +257,7 @@ This file is the product changelog. Every app, package and extension keeps its o
   to benchmark pad sync-chip timing over a delayed WebSocket proxy and verify content safety
   checks ([#835](https://github.com/docs-plus/docs.plus/issues/835)).
 - Extracts private zero-build `@docs.plus/doc-diff` (`packages/doc-diff`). Wires its tests into `scripts/check-ci.ts` and `.github/scripts/detect-change-scopes.sh`, and copies it into the webapp, backend, and admin Dockerfiles. Detail: `packages/doc-diff/CHANGELOG.md` ([#864](https://github.com/docs-plus/docs.plus/issues/864), [#865](https://github.com/docs-plus/docs.plus/issues/865)).
-- Adds the `worker-email-complaint-rate-high` (`> 0.10%` 7d) Grafana alert and switches the push failure query to `pgmq_messages_total{queue="push",status="failed"}` in `scripts/observability/grafana/provisioning/alerting/rules-workers.yml` ([#859](https://github.com/docs-plus/docs.plus/issues/859), [#866](https://github.com/docs-plus/docs.plus/issues/866)).
+- Adds the volume-guarded `worker-email-complaint-rate-high` (`> 0.10%` 7d) Grafana alert, switches `worker-notification-job-failures` to `for: 0s` across both `push` and `email` `pgmq` queues, and links every worker alert to `docs/RUNBOOK-backend.md` in `scripts/observability/grafana/provisioning/alerting/rules-workers.yml` ([#859](https://github.com/docs-plus/docs.plus/issues/859), [#866](https://github.com/docs-plus/docs.plus/issues/866)).
 - Adds `apps/hocuspocus.server/scripts/backfill-follow-state.ts` (dry-run by default) to promote existing owners and editors into 3-state `'following'` without touching passive visitors or sticky mutes ([#863](https://github.com/docs-plus/docs.plus/issues/863)).
 
 ### Migration
@@ -266,7 +266,7 @@ This file is the product changelog. Every app, package and extension keeps its o
   live before Next.js content negotiation serves `Accept: text/markdown`
   ([#822](https://github.com/docs-plus/docs.plus/issues/822)). See
   [`apps/hocuspocus.server/CHANGELOG.md`](apps/hocuspocus.server/CHANGELOG.md#migration).
-- Follow the `v2.3.9` rollout order in [`apps/hocuspocus.server/CHANGELOG.md`](apps/hocuspocus.server/CHANGELOG.md#migration). It covers legal pages, `BULK_READ`, Push BullMQ drain, eight Supabase migrations, both backfills, three Prisma migrations, and service rollout ([#856](https://github.com/docs-plus/docs.plus/issues/856)–[#866](https://github.com/docs-plus/docs.plus/issues/866)).
+- Follow the `v2.3.9` rollout order in [`apps/hocuspocus.server/CHANGELOG.md`](apps/hocuspocus.server/CHANGELOG.md#migration). It covers legal pages, `BULK_READ`, Push BullMQ drain, eight Supabase migrations, hosted Supabase Auth email templates, both backfills, three Prisma migrations, and `(build): back front observability` rollout ([#856](https://github.com/docs-plus/docs.plus/issues/856)–[#866](https://github.com/docs-plus/docs.plus/issues/866)).
 
 ## [2.3.7] — 2026-11-30
 
