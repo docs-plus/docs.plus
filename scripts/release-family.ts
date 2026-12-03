@@ -183,18 +183,23 @@ function checkLockstep(packages: PackageInfo[]): PreflightResult {
   }
 }
 
+function hasChangelogHeading(content: string, targetVersion: string): boolean {
+  const prefix = `## [${targetVersion}]`
+  return content.split(/\r?\n/).some((line) => line.startsWith(prefix))
+}
+
 function checkChangelogEntries(packages: PackageInfo[], targetVersion: string): PreflightResult {
   const errors: string[] = []
-  const escapedVersion = targetVersion.replace(/\./g, '\\.')
-  const headerRe = new RegExp(`^## \\[${escapedVersion}\\]`, 'm')
   for (const pkg of packages) {
     const changelogPath = join(pkg.packagePath, 'CHANGELOG.md')
-    if (!existsSync(changelogPath)) {
+    let content: string
+    try {
+      content = readFileSync(changelogPath, 'utf8')
+    } catch {
       errors.push(`${pkg.fullName}: CHANGELOG.md not found`)
       continue
     }
-    const content = readFileSync(changelogPath, 'utf8')
-    if (!headerRe.test(content)) {
+    if (!hasChangelogHeading(content, targetVersion)) {
       errors.push(`${pkg.fullName}: CHANGELOG.md missing "## [${targetVersion}]" entry`)
     } else {
       ok(`CHANGELOG entry present: ${pkg.fullName}`)
@@ -388,8 +393,6 @@ function checkNoopIntentionality(
 function generateNoopChangelogEntries(packages: PackageInfo[], targetVersion: string): void {
   section('Generating no-op CHANGELOG entries')
   const today = new Date().toISOString().slice(0, 10)
-  const escapedVersion = targetVersion.replace(/\./g, '\\.')
-  const headerRe = new RegExp(`^## \\[${escapedVersion}\\]`, 'm')
   const noops = findNoopPackages(packages, targetVersion)
   if (noops.length === 0) {
     info('No no-op packages detected (or all are missing prior tags / never published).')
@@ -397,12 +400,14 @@ function generateNoopChangelogEntries(packages: PackageInfo[], targetVersion: st
   }
   for (const pkg of noops) {
     const changelogPath = join(pkg.packagePath, 'CHANGELOG.md')
-    if (!existsSync(changelogPath)) {
+    let content: string
+    try {
+      content = readFileSync(changelogPath, 'utf8')
+    } catch {
       warn(`${pkg.fullName}: CHANGELOG.md not found, skipping`)
       continue
     }
-    const content = readFileSync(changelogPath, 'utf8')
-    if (headerRe.test(content)) {
+    if (hasChangelogHeading(content, targetVersion)) {
       info(`${pkg.fullName}: entry for ${targetVersion} already present, skipping`)
       continue
     }
