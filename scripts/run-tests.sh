@@ -23,10 +23,11 @@ BASE_URL="${BASE_URL:-http://localhost:3001}"
 CYPRESS_PARALLEL="${CYPRESS_PARALLEL:-4}"
 
 # Clean-room suites own unique ports (5173-5178), so they can run side by side.
-# Measured 2026-08-27 on Bun 1.4.0 with dist built: 209s serial, 89s parallel.
-# Each suite writes its own log and they merge in gate order, so $REPORT stays
-# parseable. Set EXTENSION_PARALLEL=0 to read output live while debugging one.
+# Cap concurrent Electron browsers (default 3) and launch longest suites first so
+# parallel runs stay fast without macOS profile-lock timeouts. Set
+# EXTENSION_PARALLEL=0 (or EXTENSION_CONCURRENCY=1) for live serial output.
 EXTENSION_PARALLEL="${EXTENSION_PARALLEL:-1}"
+EXTENSION_CONCURRENCY="${EXTENSION_CONCURRENCY:-3}"
 
 RUN_EXTENSION_GATES=false
 RUN_WEBAPP_UNIT=false
@@ -160,29 +161,110 @@ if $RUN_EXTENSION_GATES; then
   if ! GATE_LIST=$(bun "$ROOT_DIR/scripts/publishable-extensions.ts" "${ONLY_ARGS[@]}" --gates); then
     EXTENSION_GATES_EXIT=1
     echo -e "${RED}Could not resolve the extension gate list (EXT_ONLY='${EXT_ONLY:-}').${NC}"
-  elif [ "$EXTENSION_PARALLEL" = "1" ] && [ "$(grep -c . <<< "$GATE_LIST")" -gt 1 ]; then
+  elif [ "$EXTENSION_PARALLEL" = "1" ] && [ "$EXTENSION_CONCURRENCY" -gt 1 ] && [ "$(grep -c . <<< "$GATE_LIST")" -gt 1 ]; then
     # One gate has nothing to overlap, and buffering would cost CI its live log.
     # Prod runs one extension per matrix job (EXT_ONLY), so those keep streaming.
     EXT_LOGS_DIR="$REPORT_DIR/.ext-logs-${TIMESTAMP}"
     mkdir -p "$EXT_LOGS_DIR"
-    EXT_LABELS=(); EXT_PIDS=(); EXT_LOGS=()
+    EXT_RELS=(); EXT_UNITS=(); EXT_LABELS=(); EXT_LOGS=()
+    EXT_PIDS=(); EXT_EXITS=(); EXT_STARTS=()
 
     while IFS=$'\t' read -r ext_rel has_unit label; do
-      ext_log="$EXT_LOGS_DIR/${label##*/}.log"
-      ( cd "$ROOT_DIR/$ext_rel" && extension_gate_cmd "$has_unit" ) > "$ext_log" 2>&1 &
-      EXT_PIDS+=("$!"); EXT_LABELS+=("$label"); EXT_LOGS+=("$ext_log")
-      echo -e "${DIM}  → ${label} started${NC}"
+      EXT_RELS+=("$ext_rel")
+      EXT_UNITS+=("$has_unit")
+      EXT_LABELS+=("$label")
+      EXT_LOGS+=("$EXT_LOGS_DIR/${label##*/}.log")
+      EXT_PIDS+=("")
+      EXT_EXITS+=("-")
+      EXT_STARTS+=(0)
     done <<< "$GATE_LIST"
 
-    # Reaped in gate order, so the report reads the same as a serial run.
-    for i in "${!EXT_PIDS[@]}"; do
-      if wait "${EXT_PIDS[$i]}"; then
-        echo -e "${GREEN}  ✔ ${EXT_LABELS[$i]}${NC}"
-      else
-        EXTENSION_GATES_EXIT=1
-        echo -e "${RED}  ✖ ${EXT_LABELS[$i]} release gate failed.${NC}"
+    # Longest-first launch order keeps the 38-spec hypermultimedia suite on the
+    # critical path while short suites backfill freed slots. Logs still merge in
+    # canonical gate order below.
+    EXT_LAUNCH_ORDER=()
+    for heavy in "extensions/extension-hypermultimedia" "extensions/extension-hyperlink" "extensions/extension-mermaid"; do
+      for idx in "${!EXT_RELS[@]}"; do
+        [ "${EXT_RELS[$idx]}" = "$heavy" ] && EXT_LAUNCH_ORDER+=("$idx")
+      done
+    done
+    for idx in "${!EXT_RELS[@]}"; do
+      case "${EXT_RELS[$idx]}" in
+        extensions/extension-hypermultimedia|extensions/extension-hyperlink|extensions/extension-mermaid) ;;
+        *) EXT_LAUNCH_ORDER+=("$idx") ;;
+      esac
+    done
+
+    cleanup_ext_workers() {
+      for pid in "${EXT_PIDS[@]}"; do
+        if [ -n "$pid" ]; then
+          pkill -TERM -P "$pid" 2>/dev/null || true
+          kill -TERM "$pid" 2>/dev/null || true
+        fi
+      done
+    }
+    trap 'cleanup_ext_workers; exit 130' INT
+    trap 'cleanup_ext_workers; exit 143' TERM
+
+    EXT_NEXT=0
+    EXT_RUNNING=0
+    EXT_TOTAL="${#EXT_LAUNCH_ORDER[@]}"
+    EXT_DONE=0
+    EXT_WALL_START=$(date +%s)
+    EXT_LAST_HEARTBEAT=$EXT_WALL_START
+
+    echo -e "  ${DIM}Concurrency: ${EXTENSION_CONCURRENCY} (${EXT_TOTAL} suites, longest-first)${NC}"
+
+    while [ "$EXT_DONE" -lt "$EXT_TOTAL" ]; do
+      while [ "$EXT_RUNNING" -lt "$EXTENSION_CONCURRENCY" ] && [ "$EXT_NEXT" -lt "$EXT_TOTAL" ]; do
+        idx="${EXT_LAUNCH_ORDER[$EXT_NEXT]}"
+        EXT_NEXT=$((EXT_NEXT + 1))
+        EXT_STARTS[$idx]=$(date +%s)
+        # IGNORE_CHROME_PREFERENCES avoids parallel Electron preference-lock races.
+        ( cd "$ROOT_DIR/${EXT_RELS[$idx]}" && IGNORE_CHROME_PREFERENCES=1 extension_gate_cmd "${EXT_UNITS[$idx]}" ) > "${EXT_LOGS[$idx]}" 2>&1 &
+        EXT_PIDS[$idx]="$!"
+        EXT_RUNNING=$((EXT_RUNNING + 1))
+        echo -e "${DIM}  → ${EXT_LABELS[$idx]} started${NC}"
+        # Short stagger prevents simultaneous Electron GPU/IPC startup spikes.
+        [ "$EXT_RUNNING" -lt "$EXTENSION_CONCURRENCY" ] && [ "$EXT_NEXT" -lt "$EXT_TOTAL" ] && sleep 2
+      done
+
+      sleep 2
+      ACTIVE_LINE=""
+      for idx in "${!EXT_PIDS[@]}"; do
+        pid="${EXT_PIDS[$idx]}"
+        [ -z "$pid" ] || [ "${EXT_EXITS[$idx]}" != "-" ] && continue
+        if ! kill -0 "$pid" 2>/dev/null; then
+          wait "$pid" 2>/dev/null
+          EXT_EXITS[$idx]=$?
+          EXT_RUNNING=$((EXT_RUNNING - 1))
+          EXT_DONE=$((EXT_DONE + 1))
+          ext_dur=$(( $(date +%s) - EXT_STARTS[idx] ))
+          if [ "${EXT_EXITS[$idx]}" -eq 0 ]; then
+            echo -e "${GREEN}  ✔ ${EXT_LABELS[$idx]}${NC} ${DIM}(${ext_dur}s)${NC}"
+          else
+            EXTENSION_GATES_EXIT=1
+            echo -e "${RED}  ✖ ${EXT_LABELS[$idx]} release gate failed${NC} ${DIM}(${ext_dur}s)${NC}"
+          fi
+        else
+          short_name="${EXT_RELS[$idx]#extensions/extension-}"
+          last_spec=$(grep -oE '[^ /]+\.cy\.ts' "${EXT_LOGS[$idx]}" 2>/dev/null | tail -1 || true)
+          ACTIVE_LINE="${ACTIVE_LINE}${short_name}${last_spec:+:$last_spec}  "
+        fi
+      done
+
+      now=$(date +%s)
+      if [ "$EXT_RUNNING" -gt 0 ] && [ $((now - EXT_LAST_HEARTBEAT)) -ge 15 ]; then
+        EXT_LAST_HEARTBEAT=$now
+        echo -e "  ${YELLOW}⏳ ${EXT_RUNNING} running ($((now - EXT_WALL_START))s): ${ACTIVE_LINE}${NC}"
       fi
-      cat "${EXT_LOGS[$i]}" >> "$REPORT"
+    done
+
+    trap - INT TERM
+
+    # Merge logs in canonical gate order so $REPORT stays consistent with serial runs.
+    for idx in "${!EXT_LOGS[@]}"; do
+      cat "${EXT_LOGS[$idx]}" >> "$REPORT"
     done
     echo -e "  ${DIM}Extension logs: ${EXT_LOGS_DIR}/${NC}"
   else
