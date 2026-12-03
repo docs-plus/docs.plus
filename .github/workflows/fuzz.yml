@@ -1,0 +1,43 @@
+name: Weekly Fuzz
+
+on:
+  schedule:
+    - cron: '43 2 * * 0'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    name: Property fuzzing
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: ./.github/actions/setup-bun
+        with:
+          ignore-scripts: 'true'
+
+      - name: Run parser fuzz suites
+        env:
+          FUZZ_RUNS: '5000'
+        run: |
+          bun test \
+            ./apps/hocuspocus.server/src/lib/__tests__/ssrf.fuzz.test.ts \
+            ./apps/hocuspocus.server/src/modules/link-metadata/__tests__/unit/parser.fuzz.test.ts \
+            ./apps/hocuspocus.server/src/modules/document-conversion/__tests__/unit/import.fuzz.test.ts \
+            ./packages/pad-url/src/padUrlCore.fuzz.test.ts \
+            ./extensions/extension-hyperlink/src/utils/__tests__/urlGate.fuzz.test.ts \
+            ./extensions/extension-hypermultimedia/src/utils/__tests__/mediaUrl.fuzz.test.ts
