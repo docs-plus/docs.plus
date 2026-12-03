@@ -93,12 +93,13 @@ describe('isSafeUrl', () => {
     expect(isSafeUrl('http://198.20.0.1')).toBe(true) // outside
   })
 
-  test('blocks multicast 224.0.0.0/4 and limited broadcast', () => {
+  test('blocks multicast 224.0.0.0/4, reserved 240.0.0.0/4, and broadcast', () => {
     expect(isSafeUrl('http://224.0.0.1')).toBe(false)
     expect(isSafeUrl('http://239.255.255.255')).toBe(false)
     expect(isSafeUrl('http://255.255.255.255')).toBe(false)
     expect(isSafeUrl('http://223.255.255.255')).toBe(true) // just below multicast
-    expect(isSafeUrl('http://240.0.0.1')).toBe(true) // reserved 240/4 — not blocked here
+    expect(isSafeUrl('http://240.0.0.1')).toBe(false)
+    expect(isSafeUrl('http://192.0.0.1')).toBe(false)
   })
 
   test('blocks IPv6 multicast ff00::/8 and the unspecified address ::', () => {

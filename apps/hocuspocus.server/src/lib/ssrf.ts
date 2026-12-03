@@ -1,63 +1,133 @@
 import { lookup } from 'node:dns/promises'
 
-const PRIVATE_172_RANGE_RE = /^172\.(1[6-9]|2\d|3[01])\./
-const CGNAT_RANGE_RE = /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./
-const BENCHMARK_RANGE_RE = /^198\.(1[89])\./
-const MULTICAST_RANGE_RE = /^(22[4-9]|23\d)\./
-const IPV6_LINK_LOCAL_RE = /^fe[89ab]/
+const IPV4_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/
+const HEX_GROUP_RE = /^[0-9a-f]{1,4}$/
 
 const unbracket = (host: string): string =>
   host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host
 
-/**
- * Unwrap IPv4-in-IPv6 hosts (`::ffff:127.0.0.1`, `::ffff:7f00:1`) back to
- * dotted-quad so the IPv4 rules below catch them; anything else passes through.
- */
-const stripIpv4Mapped = (host: string): string => {
-  const m = host.match(/^::ffff:([0-9a-f:.]+)$/i)
-  if (!m) return host
-  const inner = m[1]
-  if (/^\d+\.\d+\.\d+\.\d+$/.test(inner)) return inner
-  const hex = inner.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i)
-  if (hex) {
-    const a = parseInt(hex[1], 16)
-    const b = parseInt(hex[2], 16)
-    return `${a >> 8}.${a & 0xff}.${b >> 8}.${b & 0xff}`
-  }
-  return host
+const normalizeHost = (hostname: string): string =>
+  unbracket(hostname.toLowerCase().replace(/\.+$/, ''))
+
+const parseIpv4 = (host: string): [number, number, number, number] | null => {
+  const m = host.match(IPV4_RE)
+  if (!m) return null
+  const a = Number(m[1])
+  const b = Number(m[2])
+  const c = Number(m[3])
+  const d = Number(m[4])
+  if (a > 255 || b > 255 || c > 255 || d > 255) return null
+  return [a, b, c, d]
 }
 
-/** Ranges no outbound request may reach, over a bare address with no brackets. */
-const isPrivateAddress = (address: string): boolean => {
-  const host = stripIpv4Mapped(address.toLowerCase())
+/** Checks RFC 6890 non-global IPv4 ranges. */
+const isPrivateIpv4 = ([a, b, c]: [number, number, number, number]): boolean => {
+  if (a === 0 || a === 10 || a === 127) return true
+  if (a === 100 && b >= 64 && b <= 127) return true
+  if (a === 169 && b === 254) return true
+  if (a === 172 && b >= 16 && b <= 31) return true
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true
+  if (a === 192 && b === 88 && c === 99) return true
+  if (a === 192 && b === 168) return true
+  if (a === 198 && (b === 18 || b === 19)) return true
+  if (a === 198 && b === 51 && c === 100) return true
+  if (a === 203 && b === 0 && c === 113) return true
+  if (a >= 224) return true
+  return false
+}
 
-  if (host === '::1' || host === '::') return true
-  if (host.startsWith('fc') || host.startsWith('fd')) return true
-  if (IPV6_LINK_LOCAL_RE.test(host)) return true
-  if (host.startsWith('ff')) return true
+/** Parses an IPv6 literal (with optional zone ID or embedded IPv4) into 8 groups. */
+const parseIpv6 = (raw: string): Uint16Array | null => {
+  const addr = raw.split('%')[0]
+  const halves = addr.split('::')
+  if (halves.length > 2) return null
 
-  if (host.startsWith('127.')) return true
-  if (host.startsWith('10.')) return true
-  if (host.startsWith('192.168.')) return true
-  if (PRIVATE_172_RANGE_RE.test(host)) return true
-  if (host.startsWith('169.254.')) return true
-  if (host.startsWith('0.')) return true
-  if (CGNAT_RANGE_RE.test(host)) return true
-  if (BENCHMARK_RANGE_RE.test(host)) return true
-  if (MULTICAST_RANGE_RE.test(host)) return true
-  if (host === '255.255.255.255') return true
+  const parsePart = (part: string, allowIpv4: boolean): number[] | null => {
+    if (!part) return []
+    const tokens = part.split(':')
+    const out: number[] = []
+    for (let i = 0; i < tokens.length; i += 1) {
+      const token = tokens[i]
+      if (allowIpv4 && i === tokens.length - 1 && token.includes('.')) {
+        const v4 = parseIpv4(token)
+        if (!v4) return null
+        out.push((v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3])
+      } else if (HEX_GROUP_RE.test(token)) {
+        out.push(parseInt(token, 16))
+      } else {
+        return null
+      }
+    }
+    return out
+  }
+
+  const head = parsePart(halves[0], halves.length === 1)
+  if (!head) return null
+  if (halves.length === 1) return head.length === 8 ? Uint16Array.from(head) : null
+
+  const tail = parsePart(halves[1], true)
+  if (!tail || head.length + tail.length > 7) return null
+
+  const groups = new Uint16Array(8)
+  groups.set(head, 0)
+  groups.set(tail, 8 - tail.length)
+  return groups
+}
+
+/** Checks RFC 6890 non-global IPv6 prefixes; fails closed on malformed IPv6. */
+const isPrivateIpv6 = (host: string): boolean => {
+  const g = parseIpv6(host)
+  if (!g) return true
+
+  // ::/96 covers ::, ::1, and deprecated IPv4-compatible ::0.0.0.0/96.
+  if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0) {
+    if (g[5] === 0) return true
+    if (g[5] === 0xffff) {
+      return isPrivateIpv4([g[6] >> 8, g[6] & 0xff, g[7] >> 8, g[7] & 0xff])
+    }
+  }
+  // ::ffff:0:0:0/96 (IPv4-translated RFC 2765).
+  if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0xffff && g[5] === 0) {
+    return true
+  }
+  // 64:ff9b::/96 and 64:ff9b:1::/48 (NAT64).
+  if (
+    g[0] === 0x0064 &&
+    g[1] === 0xff9b &&
+    ((g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) || g[2] === 1)
+  ) {
+    return true
+  }
+  // 100::/64 (discard-only).
+  if (g[0] === 0x0100 && g[1] === 0 && g[2] === 0 && g[3] === 0) return true
+  // 2001::/32 (Teredo), 2001:2::/48 (benchmark), 2001:10::/28, 2001:20::/28, 2001:db8::/32.
+  if (g[0] === 0x2001) {
+    if (g[1] === 0 || g[1] === 0x0db8) return true
+    if (g[1] === 0x0002 && g[2] === 0) return true
+    if ((g[1] & 0xfff0) === 0x0010 || (g[1] & 0xfff0) === 0x0020) return true
+  }
+  // 2002::/16 (6to4), fc00::/7 (ULA), fe80::/10 (link-local), fec0::/10 (site-local), ff00::/8.
+  if (g[0] === 0x2002) return true
+  if ((g[0] & 0xfe00) === 0xfc00) return true
+  if ((g[0] & 0xffc0) === 0xfe80 || (g[0] & 0xffc0) === 0xfec0) return true
+  if ((g[0] & 0xff00) === 0xff00) return true
 
   return false
 }
 
-const isIpLiteral = (host: string): boolean =>
-  host.includes(':') || /^\d{1,3}(\.\d{1,3}){3}$/.test(host)
+/** Ranges no outbound request may reach, over a bare address with no brackets. */
+const isPrivateAddress = (address: string): boolean => {
+  const host = address.toLowerCase()
+  if (host.includes(':')) return isPrivateIpv6(host)
+  const v4 = parseIpv4(host)
+  return v4 ? isPrivateIpv4(v4) : true
+}
+
+const isIpLiteral = (host: string): boolean => host.includes(':') || IPV4_RE.test(host)
 
 /**
- * A hostname-string check. It rejects the address ranges above plus every
- * single-label name, which is the shape a container or LAN host takes. A
- * registered name whose DNS points somewhere private still passes here, so
- * callers that actually connect must pair this with `resolvesToPublicAddress`.
+ * Checks the URL hostname and blocks private IP ranges and single-label names.
+ * Callers that connect must pair this with `resolvesToPublicAddress`.
  */
 export const isSafeUrl = (rawUrl: string): boolean => {
   let parsed: URL
@@ -69,10 +139,10 @@ export const isSafeUrl = (rawUrl: string): boolean => {
 
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
 
-  const host = unbracket(parsed.hostname.toLowerCase().replace(/\.$/, ''))
+  const host = normalizeHost(parsed.hostname)
   if (!host) return false
 
-  if (host === 'localhost') return false
+  if (host === 'localhost' || host.endsWith('.localhost')) return false
   if (host.endsWith('.local') || host.endsWith('.internal')) return false
   if (isIpLiteral(host)) return !isPrivateAddress(host)
 
@@ -111,7 +181,7 @@ export const resolvesToPublicAddress = async (
 ): Promise<boolean> => {
   let host: string
   try {
-    host = unbracket(new URL(rawUrl).hostname.toLowerCase().replace(/\.$/, ''))
+    host = normalizeHost(new URL(rawUrl).hostname)
   } catch {
     return false
   }
