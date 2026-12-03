@@ -470,11 +470,11 @@ After a run you get an aggregated report with per-worker stats, timing breakdown
 
 ### Before You Add a Test
 
-Default: do not add a test. Add one only in these three cases.
+Major new features with parsing, security boundaries, branching, or regression risk require tests. Skip speculative tests for simple glue code. Add a test when any of these three apply:
 
 1. A maintainer asks for it.
-2. The change pins a regression that shipped or was reported.
-3. The failure mode is a real branching, ordering, race, parsing or projection bug.
+2. The change fixes a bug or security issue that shipped or was reported.
+3. The change adds or modifies parsing, security gates, branching, ordering, race handling, or projections.
 
 Name that failure mode in one sentence in your pull request. If you cannot name it, leave the test out.
 
