@@ -15,22 +15,21 @@ export const isAudioUrl = (url: string): boolean => audioUrlRegex.test(url)
 // other opens a hole in the twin, so preflight diffs them byte-for-byte.
 const DANGEROUS_SCHEME_RE = /^\s*(javascript|data|vbscript|file|blob):/i
 
-/** Inline image payloads, the one `data:` form a media node accepts. SVG is excluded — it carries script. */
-const INLINE_IMAGE_DATA_RE = /^data:image\/(?!svg\+xml)/i
+/** Inline raster images only; SVG is excluded because it carries script. */
+const INLINE_IMAGE_DATA_RE =
+  /^data:image\/(png|jpeg|jpg|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)[;,]/i
 
 /**
- * Scheme gate for every stored media `src`. Embed builders refuse to render a bad
- * URL, but the raw value still lands in the collaborative document and `window.open`.
- * `allowInlineImage` opts a path into base64 images; `Image.allowBase64` still decides.
+ * Scheme gate for stored media `src`. Strips C0 controls before matching so
+ * embedded tabs or newlines cannot smuggle SVG or script schemes.
  */
 export const isSafeMediaSrc = (
   src: string | null | undefined,
   { allowInlineImage = false }: { allowInlineImage?: boolean } = {}
 ): src is string => {
   if (typeof src !== 'string' || src.length === 0) return false
-  if (allowInlineImage && INLINE_IMAGE_DATA_RE.test(src)) return true
-  // Test a control-stripped copy. The URL parser drops ASCII tab/LF/CR.
-  // So `java\tscript:` would otherwise smuggle a dangerous scheme past the regex.
   // eslint-disable-next-line no-control-regex -- matching C0 controls is the point
-  return !DANGEROUS_SCHEME_RE.test(src.replace(/[\u0000-\u0020]+/g, ''))
+  const cleaned = src.replace(/[\u0000-\u0020]+/g, '')
+  if (allowInlineImage && INLINE_IMAGE_DATA_RE.test(cleaned)) return true
+  return !DANGEROUS_SCHEME_RE.test(cleaned)
 }

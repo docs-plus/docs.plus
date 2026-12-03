@@ -111,7 +111,7 @@ export function createURLDecisions(options: URLDecisionsOptions = {}): URLDecisi
     forWrite(input, opts) {
       if (input.kind === 'href') {
         const trimmed = input.href.trim()
-        if (!trimmed) return []
+        if (!trimmed || !isSafeHref(trimmed)) return []
         const href = normalizeHref(trimmed, defaultProtocol)
         // Explicit-href path: full gate stack MINUS `shouldAutoLink` —
         // explicit writes are user intent, not autolink.
