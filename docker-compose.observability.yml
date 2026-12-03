@@ -193,7 +193,7 @@ services:
   # exist"). Gating web+worker on this completing makes every fresh deploy clean. Defines
   # the shared env anchor (must be the first GlitchTip service that uses it).
   glitchtip-migrate:
-    image: glitchtip/glitchtip:6.2.0@sha256:a1208e3c696b9d96d20f44026f73b8a15af863a9aa149a603ff3bda8600d259c
+    image: glitchtip/glitchtip:7.0.0@sha256:c245745b4179667da3aebd73fb8d4f1fd918f7d68ba07d1fd73ea688933b6e01
     container_name: docsplus-glitchtip-migrate
     command: ./manage.py migrate --noinput
     restart: 'no'
@@ -215,7 +215,7 @@ services:
     logging: { driver: json-file, options: { max-size: '20m', max-file: '3' } }
 
   glitchtip-web:
-    image: glitchtip/glitchtip:6.2.0@sha256:a1208e3c696b9d96d20f44026f73b8a15af863a9aa149a603ff3bda8600d259c
+    image: glitchtip/glitchtip:7.0.0@sha256:c245745b4179667da3aebd73fb8d4f1fd918f7d68ba07d1fd73ea688933b6e01
     container_name: docsplus-glitchtip-web
     restart: unless-stopped
     environment: *glitchtip-env
@@ -252,7 +252,7 @@ services:
     deploy: { resources: { limits: { cpus: '1.0', memory: 384M } } }
 
   glitchtip-worker:
-    image: glitchtip/glitchtip:6.2.0@sha256:a1208e3c696b9d96d20f44026f73b8a15af863a9aa149a603ff3bda8600d259c
+    image: glitchtip/glitchtip:7.0.0@sha256:c245745b4179667da3aebd73fb8d4f1fd918f7d68ba07d1fd73ea688933b6e01
     container_name: docsplus-glitchtip-worker
     restart: unless-stopped
     command: ./bin/run-celery-with-beat.sh
