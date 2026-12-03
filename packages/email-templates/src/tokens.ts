@@ -3,7 +3,11 @@
 const DEFAULT_APP_URL = 'https://docs.plus'
 
 function normalizeAppUrl(value?: string): string {
-  return value?.trim().replace(/\/+$/, '') ?? ''
+  if (!value) return ''
+  const trimmed = value.trim()
+  let end = trimmed.length
+  while (end > 0 && trimmed.charCodeAt(end - 1) === 47) end -= 1
+  return trimmed.slice(0, end)
 }
 
 export const APP_NAME = 'docs.plus'
