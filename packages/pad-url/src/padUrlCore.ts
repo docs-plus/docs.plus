@@ -89,18 +89,32 @@ const stripChat = (url: URL, closedHeadingId: string | null): void => {
 /** `URL` needs a base to parse against; the path form reads none of it. */
 const PATH_BASE = 'http://pad.invalid'
 
+const tryUrl = (href: string, base?: string): URL | null => {
+  try {
+    return new URL(href, base)
+  } catch {
+    return null
+  }
+}
+
 function format(target: PadTarget, ctx: PadLinkContext, form: 'absolute' | 'path' = 'absolute') {
-  const slug = (target.kind === 'document' ? target.slug : undefined) ?? ctx.slug
-  const url = new URL(slug ? `/${slug}` : '/', ctx.origin ?? PATH_BASE)
+  const rawSlug = (target.kind === 'document' ? target.slug : undefined) ?? ctx.slug
+  // eslint-disable-next-line no-control-regex -- strip C0 controls and leading slashes before setting pathname
+  const slug = rawSlug?.replace(/^[\u0000-\u0020/\\]+/, '') ?? ''
+  const originUrl = ctx.origin ? tryUrl('/', ctx.origin) : null
+  const url = originUrl ?? new URL('/', PATH_BASE)
+  if (slug) url.pathname = `/${slug}`
   if (slug && target.kind === 'heading') setHeading(url, target.headingId, ctx.trailOf)
   if (slug && target.kind === 'chat') {
     setParams(url, { chatroom: target.linkId, msg_id: target.messageId })
   }
-  return form === 'path' || !ctx.origin ? pathOf(url) : url.href
+  return form === 'path' || !originUrl ? pathOf(url) : url.href
 }
 
 function plan(change: PadChange, ctx: PadUrlContext): PadWrite | null {
-  const url = new URL(ctx.live, ctx.origin)
+  const originUrl = tryUrl('/', ctx.origin)
+  const url = originUrl ? tryUrl(ctx.live, originUrl.origin) : null
+  if (!originUrl || !url || url.origin !== originUrl.origin) return null
   const slug = slugOf(url.pathname)
   if (!slug) return null
   const before = pathOf(url)
@@ -113,7 +127,9 @@ function plan(change: PadChange, ctx: PadUrlContext): PadWrite | null {
       break
     case 'focus': {
       if (!change.term.trim()) return null
-      const to = new URL(`/${slug}`, ctx.origin)
+      const to = tryUrl('/', ctx.origin)
+      if (!to) return null
+      to.pathname = `/${slug}`
       setTerms(to, [change.term])
       setParams(to, { id: change.headingId })
       return { to: pathOf(to), writer }
@@ -143,7 +159,8 @@ function plan(change: PadChange, ctx: PadUrlContext): PadWrite | null {
       break
     case 'filterOpen': {
       // A stored filter link keeps the reader's mode when it names none.
-      const to = new URL(change.href, ctx.origin)
+      const to = tryUrl(change.href, originUrl.origin)
+      if (!to || to.origin !== originUrl.origin) return null
       const liveMode = modeOf(url)
       if (liveMode && !to.searchParams.has('mode')) setParams(to, { mode: liveMode })
       setTerms(to, termsOf(to))
