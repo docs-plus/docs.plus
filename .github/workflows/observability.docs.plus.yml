@@ -192,8 +192,8 @@ jobs:
           # GlitchTip cold-boots + migrates and ships no wget/curl (only python3) — poll up to ~90s.
           ok=0
           for _i in $(seq 1 18); do
-            if docker compose -f "${COMPOSE_FILE}" --env-file "${ENV_FILE}" exec -T glitchtip-web \
-                 python3 -c 'import urllib.request,sys; sys.exit(0 if urllib.request.urlopen("http://localhost:8080/_health/").status==200 else 1)' 2>/dev/null; then
+            if printf '%s\n' 'import urllib.request,sys; sys.exit(0 if urllib.request.urlopen("http://localhost:8080/_health/").status==200 else 1)' \
+                 | docker compose -f "${COMPOSE_FILE}" --env-file "${ENV_FILE}" exec -T glitchtip-web python3 - 2>/dev/null; then
               ok=1; echo "✅ glitchtip healthy"; break
             fi
             sleep 5

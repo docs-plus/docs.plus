@@ -714,7 +714,11 @@ cmd_node() {
   step "Node now"
   info "/usr/bin/node: $(/usr/bin/node --version 2>/dev/null || echo none), package: $(dpkg-query -W -f='${Version}' nodejs 2>/dev/null || echo none)"
   info "/usr/local/bin/node: $(/usr/local/bin/node --version 2>/dev/null || echo none) (it comes first in PATH)"
-  local lts; lts=$(curl -fsS https://nodejs.org/dist/index.json | python3 -c 'import json,sys; print(next(r["version"] for r in json.load(sys.stdin) if r["lts"]))' || true)
+  local lts_json lts=""
+  lts_json=$(curl -fsS https://nodejs.org/dist/index.json || true)
+  if [ -n "$lts_json" ]; then
+    lts=$(printf '%s' "$lts_json" | python3 -c 'import json,sys; print(next(r["version"] for r in json.load(sys.stdin) if r["lts"]))' || true)
+  fi
   info "newest Node LTS: ${lts:-unknown}"
   [ -z "$lts" ] || [ "${lts%%.*}" = "v$NODE_MAJOR" ] || info "a newer LTS line exists: set NODE_MAJOR=${lts%%.*} in this script"
   step "the NodeSource source for node_$NODE_MAJOR.x"
@@ -766,8 +770,15 @@ cmd_pm2_boot() {
   pid=$(pm2_daemon); [ -n "$pid" ] || die "no PM2 daemon runs for $USER" "if nothing needs PM2, run 'sudo systemctl disable $PM2_UNIT'"
   old=$(pm2_version_of "$pid"); [ -n "$old" ] || die "could not read the daemon's PM2 version"
   info "daemon: PM2 $old on $(readlink "/proc/$pid/exe")"
-  want=${PM2_VERSION:-$(curl -fsS https://registry.npmjs.org/pm2/latest | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')}
+  if [ -n "${PM2_VERSION:-}" ]; then
+    want=$PM2_VERSION
+  else
+    local pm2_json
+    pm2_json=$(curl -fsS https://registry.npmjs.org/pm2/latest || true)
+    want=$([ -n "$pm2_json" ] && printf '%s' "$pm2_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])' || true)
+  fi
   [ -n "$want" ] || die "could not read the newest PM2 version" "set PM2_VERSION=<version> and run again"
+  [[ "$want" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "unexpected PM2 version: $want" "set PM2_VERSION=<major.minor.patch> and run again"
   info "target: PM2 $want on bun $("$BUN" --version)"
   step "install pm2@$want with bun"
   "$BUN" add -g "pm2@$want"
