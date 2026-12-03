@@ -8,10 +8,10 @@ Toolbar panels (bookmarks, notifications) share the panel shell but split persis
 
 ## Feed modules (per panel)
 
-| Panel         | Feed hook                                         | Store home                    | Initial load policy                                         |
-| ------------- | ------------------------------------------------- | ----------------------------- | ----------------------------------------------------------- |
-| Bookmarks     | `bookmarkPanel/feed/useBookmarkPanelFeed`         | `useChatStore` bookmark slice | Stats RPC + first page per tab in parallel                  |
-| Notifications | `notificationPanel/feed/useNotificationPanelFeed` | `useStore` notification slice | Summary seeds Unread/Mentions; Read lazy on first tab visit |
+| Panel         | Feed hook                                         | State home                                       | Initial load policy                                                    |
+| ------------- | ------------------------------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------- |
+| Bookmarks     | `bookmarkPanel/feed/useBookmarkPanelFeed`         | `useChatStore` bookmark slice                    | Stats RPC + first page per tab in parallel                             |
+| Notifications | `notificationPanel/feed/useNotificationPanelFeed` | TanStack Query via `services/notificationClient` | Summary + scoped infinite query (`This doc \| All docs`) per tab visit |
 
 Tab→RPC mapping for bookmarks lives in `bookmarkPanel/utils/bookmarkTabQuery.ts` (consumed only by the feed module).
 
@@ -20,15 +20,15 @@ Tab→RPC mapping for bookmarks lives in `bookmarkPanel/utils/bookmarkTabQuery.t
 `hooks/useFeedItemExit` owns timer + reduced-motion exit. Panel action hooks supply domain `onStart` / `onComplete`:
 
 - Bookmarks: `useBookmarkPanelActions` → `commitBookmark*` store intents
-- Notifications: `useMarkNotificationAsRead` → decrement + `readDedupe`, then remove from list
+- Notifications: `useMarkNotificationRead` / `useMarkNotificationUnread` (`services/notificationClient.ts`) → optimistic badge/feed patch + expiry dedupe, then remove from list
 
 ## Bookmark mutations (intent-shaped store)
 
 `useChatStore` bookmark slice exposes `commitBookmarkRemoved`, `commitBookmarkMarkedRead`, `commitBookmarkArchived`, `commitBookmarkRestored` — each updates in-memory lists and tab badge counts (±1 vs server stats, not loaded list length).
 
-## Notification read dedupe
+## Notification state & read dedupe
 
-`notificationPanel/feed/readDedupe.ts` — ephemeral Set coordinating panel-initiated reads with `useNotificationCount` realtime decrements. Not Zustand state; not exported from `@stores`.
+`services/notificationClient.ts` (backed by `services/notifications/keys.ts`, `services/notifications/cache.ts`, `services/notifications/realtime.ts`, and `utils/crossTabSync.ts`) owns notification queries, optimistic read/unread/mark-all mutations, ephemeral read-dedupe tracking across Realtime and polling events, and `BULK_READ` reconciliation. The legacy Zustand notification slice, `readDedupe.ts`, and `useNotificationCount.ts` are removed.
 
 ## Do not unify
 
