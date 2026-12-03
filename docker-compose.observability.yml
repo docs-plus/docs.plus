@@ -173,7 +173,7 @@ services:
     deploy: { resources: { limits: { cpus: '0.5', memory: 256M } } }
 
   glitchtip-redis:
-    image: redis:7.4.9-alpine@sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     container_name: docsplus-glitchtip-redis
     restart: unless-stopped
     # noeviction is correct for a Celery broker (LRU would drop queued tasks); 256mb gives
