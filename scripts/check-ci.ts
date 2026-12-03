@@ -58,12 +58,21 @@ type Verdict = 'pass' | 'fail' | 'skip'
 type Gate = { name: string; verdict: Verdict; note?: string }
 
 const gates: Gate[] = []
+const wallStart = performance.now()
+
+function fmtSecs(ms: number): string {
+  return `${(ms / 1000).toFixed(1)}s`
+}
+
+function formatGateLine(name: string, verdict: Verdict, note?: string): string {
+  const pad = name.length >= 28 ? `${name}  ` : name.padEnd(28)
+  const extra = note ? `  ${note}` : ''
+  return `${pad}${verdict}${extra}`
+}
 
 function record(name: string, verdict: Verdict, note?: string): void {
   gates.push({ name, verdict, note })
-  const pad = name.padEnd(28)
-  const extra = note ? `  ${note}` : ''
-  console.log(`${pad}${verdict}${extra}`)
+  console.log(formatGateLine(name, verdict, note))
 }
 
 async function gitLines(args: string[]): Promise<string[]> {
@@ -102,28 +111,122 @@ function discardNextBuild(appDir: string): void {
   rmSync(dest, { recursive: true, force: true })
 }
 
-async function run(
-  cmd: string[],
-  opts?: { cwd?: string; env?: Record<string, string> }
-): Promise<number> {
+type RunOpts = { cwd?: string; env?: Record<string, string>; stdin?: Blob }
+
+async function run(cmd: string[], opts?: RunOpts): Promise<number> {
   const proc = Bun.spawn(cmd, {
     cwd: opts?.cwd ?? ROOT,
     env: { ...process.env, ...opts?.env },
+    stdin: opts?.stdin,
     stdout: 'inherit',
     stderr: 'inherit'
   })
   return proc.exited
 }
 
-async function runGate(
-  name: string,
-  cmd: string[],
-  opts?: { cwd?: string; env?: Record<string, string> }
-): Promise<boolean> {
+async function runGate(name: string, cmd: string[], opts?: RunOpts): Promise<boolean> {
+  const t0 = performance.now()
   console.log(`\n── ${name}`)
   const code = await run(cmd, opts)
-  record(name, code === 0 ? 'pass' : 'fail')
+  record(name, code === 0 ? 'pass' : 'fail', fmtSecs(performance.now() - t0))
   return code === 0
+}
+
+/** Runs a gate with captured output for parallel waves; prints logs on failure. */
+async function runParallelGate(
+  name: string,
+  cmd: string[],
+  opts?: RunOpts & { note?: string; startedAt?: number }
+): Promise<boolean> {
+  const t0 = opts?.startedAt ?? performance.now()
+  const proc = Bun.spawn(cmd, {
+    cwd: opts?.cwd ?? ROOT,
+    env: { ...process.env, ...opts?.env },
+    stdin: opts?.stdin,
+    stdout: 'pipe',
+    stderr: 'pipe'
+  })
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited
+  ])
+  const dur = fmtSecs(performance.now() - t0)
+  const note = opts?.note ? `${dur} — ${opts.note}` : dur
+  record(name, code === 0 ? 'pass' : 'fail', note)
+  if (code !== 0) {
+    console.log(`\n── ${name} (output)`)
+    if (stdout.trim()) process.stdout.write(stdout)
+    if (stderr.trim()) process.stderr.write(stderr)
+  }
+  return code === 0
+}
+
+async function runFormatGate(): Promise<boolean> {
+  const startedAt = performance.now()
+  const listed = await $`git ls-files -z`.cwd(ROOT).quiet().nothrow()
+  if (listed.exitCode !== 0) {
+    record('format', 'fail', 'git ls-files failed')
+    return false
+  }
+  const files = listed.stdout
+    .toString()
+    .split('\0')
+    .filter((file) => {
+      if (!file) return false
+      try {
+        return !lstatSync(resolve(ROOT, file)).isSymbolicLink()
+      } catch {
+        return false
+      }
+    })
+    .join('\0')
+  // bun fmt reads the Prettier config and sorts Tailwind classes itself (#655).
+  // --no-script keeps a future `fmt` script from replacing the formatter.
+  return await runParallelGate(
+    'format',
+    [
+      'xargs',
+      '-0',
+      'bun',
+      'fmt',
+      '--check',
+      '--ignore-unknown',
+      '--ignore-path',
+      resolve(ROOT, '.prettierignore'),
+      '--no-script',
+      '--'
+    ],
+    {
+      stdin: new Blob([`${files}\0`]),
+      note: 'tracked files + .prettierignore',
+      startedAt
+    }
+  )
+}
+
+async function runSecurityGate(): Promise<boolean> {
+  const startedAt = performance.now()
+  const auditJson = resolve(tmpdir(), `docsplus-audit-${process.pid}.json`)
+  try {
+    const auditCapture = Bun.spawn(['bun', 'audit', '--json'], {
+      cwd: ROOT,
+      stdout: Bun.file(auditJson),
+      stderr: 'ignore'
+    })
+    await auditCapture.exited
+    return await runParallelGate(
+      'security',
+      ['bun', '.github/scripts/audit-gate.ts', auditJson, '.github/audit-allowlist.json'],
+      { note: 'fails on high', startedAt }
+    )
+  } finally {
+    try {
+      unlinkSync(auditJson)
+    } catch {
+      // temp file may already be gone
+    }
+  }
 }
 
 const subject = (await gitLines(['log', '-1', '--format=%s']))[0] ?? ''
@@ -144,101 +247,23 @@ console.log('')
 
 let failed = false
 
-if (
-  !(await runGate('script tests', [
+console.log('── static, lint, format, security (parallel)')
+const staticResults = await Promise.all([
+  runParallelGate('script tests', [
     'bun',
     'test',
     'scripts/check-next-server.test.ts',
     'scripts/run-tests.test.ts'
-  ]))
-) {
-  failed = true
-}
-if (!(await runGate('supabase parity', ['bun', 'packages/supabase/check-functions-parity.ts']))) {
-  failed = true
-}
-if (!(await runGate('supabase grants', ['bun', 'packages/supabase/check-grant-allowlists.ts']))) {
-  failed = true
-}
-if (!(await runGate('supabase seed', ['bun', 'packages/supabase/generate-seed.ts', '--check']))) {
-  failed = true
-}
-if (!(await runGate('lint', ['bun', 'run', 'lint']))) failed = true
-if (!(await runGate('lint:styles', ['bun', 'run', 'lint:styles']))) failed = true
-
-console.log('\n── format (tracked files, project .prettierignore)')
-const listed = await $`git ls-files -z`.cwd(ROOT).nothrow()
-if (listed.exitCode !== 0) {
-  record('format', 'fail', 'git ls-files failed')
-  failed = true
-} else {
-  const files = listed.stdout
-    .toString()
-    .split('\0')
-    .filter((file) => {
-      if (!file) return false
-      try {
-        return !lstatSync(resolve(ROOT, file)).isSymbolicLink()
-      } catch {
-        return false
-      }
-    })
-    .join('\0')
-  // bun fmt reads the Prettier config and sorts Tailwind classes itself (#655).
-  // --no-script keeps a future `fmt` script from replacing the formatter.
-  const fmt = Bun.spawn(
-    [
-      'xargs',
-      '-0',
-      'bun',
-      'fmt',
-      '--check',
-      '--ignore-unknown',
-      '--ignore-path',
-      resolve(ROOT, '.prettierignore'),
-      '--no-script',
-      '--'
-    ],
-    {
-      cwd: ROOT,
-      stdin: new Blob([`${files}\0`]),
-      stdout: 'inherit',
-      stderr: 'inherit'
-    }
-  )
-  const code = await fmt.exited
-  record(
-    'format',
-    code === 0 ? 'pass' : 'fail',
-    'tracked files + project .prettierignore — untracked REPORT/PROPOSAL files are not in a CI checkout'
-  )
-  if (code !== 0) failed = true
-}
-
-console.log('\n── security (bun audit, fails on high)')
-const auditJson = resolve(tmpdir(), `docsplus-audit-${process.pid}.json`)
-try {
-  const auditCapture = Bun.spawn(['bun', 'audit', '--json'], {
-    cwd: ROOT,
-    stdout: Bun.file(auditJson),
-    stderr: 'ignore'
-  })
-  await auditCapture.exited
-  const auditCode = await run([
-    'bun',
-    '.github/scripts/audit-gate.ts',
-    auditJson,
-    '.github/audit-allowlist.json'
-  ])
-  record('security', auditCode === 0 ? 'pass' : 'fail', 'fails on high')
-  if (auditCode !== 0) failed = true
-} finally {
-  try {
-    unlinkSync(auditJson)
-  } catch {
-    // temp file may already be gone
-  }
-}
+  ]),
+  runParallelGate('supabase parity', ['bun', 'packages/supabase/check-functions-parity.ts']),
+  runParallelGate('supabase grants', ['bun', 'packages/supabase/check-grant-allowlists.ts']),
+  runParallelGate('supabase seed', ['bun', 'packages/supabase/generate-seed.ts', '--check']),
+  runParallelGate('lint', ['bun', 'run', 'lint']),
+  runParallelGate('lint:styles', ['bun', 'run', 'lint:styles']),
+  runFormatGate(),
+  runSecurityGate()
+])
+if (staticResults.some((ok) => !ok)) failed = true
 
 const distMissing = PUBLISHABLE_EXTENSION_DIRS.filter(
   (dir) => !existsSync(resolve(ROOT, 'extensions', dir, 'dist/index.js'))
@@ -247,52 +272,32 @@ if (distMissing.length > 0) {
   if (!(await runGate('extension dist', ['bash', 'scripts/build-extensions.sh']))) failed = true
 }
 
-if (!(await runGate('typecheck', ['bun', 'run', 'typecheck']))) failed = true
-
-// The digest snapshot lives here and nothing else runs it, so a template
-// whitespace change reached a commit once. Footer links read APP_URL at
-// import; root .env.local is localhost and must not reach this suite.
-if (
-  !(await runGate(
+console.log('\n── typecheck and unit suites (parallel)')
+const unitResults = await Promise.all([
+  runParallelGate('typecheck', ['bun', 'run', 'typecheck']),
+  // The digest snapshot lives here and nothing else runs it, so a template
+  // whitespace change reached a commit once. Footer links read APP_URL at
+  // import; root .env.local is localhost and must not reach this suite.
+  runParallelGate(
     'email templates',
     ['bun', 'run', '--filter', '@docs.plus/email-templates', 'test'],
-    { env: { APP_URL: 'https://docs.plus', NEXT_PUBLIC_APP_URL: 'https://docs.plus' } }
-  ))
-) {
-  failed = true
-}
-
-// The pad link format the webapp and the server both build from.
-if (!(await runGate('pad url', ['bun', 'run', '--filter', '@docs.plus/pad-url', 'test']))) {
-  failed = true
-}
-
-// Shared ProseMirror canonicalization, block-sharded diffing, and Yjs authorship.
-if (!(await runGate('doc diff', ['bun', 'run', '--filter', '@docs.plus/doc-diff', 'test']))) {
-  failed = true
-}
-
-if (
-  !(await runGate('github relay', ['bun', 'run', '--filter', '@docs.plus/github-relay', 'test']))
-) {
-  failed = true
-}
-
-if (
-  !(await runGate('webapp Jest', ['bun', 'run', '--filter', '@docs.plus/webapp', 'test'], {
+    {
+      env: { APP_URL: 'https://docs.plus', NEXT_PUBLIC_APP_URL: 'https://docs.plus' }
+    }
+  ),
+  // The pad link format the webapp and the server both build from.
+  runParallelGate('pad url', ['bun', 'run', '--filter', '@docs.plus/pad-url', 'test']),
+  // Shared ProseMirror canonicalization, block-sharded diffing, and Yjs authorship.
+  runParallelGate('doc diff', ['bun', 'run', '--filter', '@docs.plus/doc-diff', 'test']),
+  runParallelGate('github relay', ['bun', 'run', '--filter', '@docs.plus/github-relay', 'test']),
+  runParallelGate('webapp Jest', ['bun', 'run', '--filter', '@docs.plus/webapp', 'test'], {
     env: SUPABASE_STUB
-  }))
-) {
-  failed = true
-}
-
-if (
-  !(await runGate('backend tests', ['bun', 'run', 'test'], {
+  }),
+  runParallelGate('backend tests', ['bun', 'run', 'test'], {
     cwd: resolve(ROOT, 'apps/hocuspocus.server')
-  }))
-) {
-  failed = true
-}
+  })
+])
+if (unitResults.some((ok) => !ok)) failed = true
 
 if (failed) {
   record('extension Cypress', 'skip', 'quality or unit gates failed')
@@ -329,28 +334,50 @@ if (failed) {
 
 if (destBlock) {
   record('webapp build:ci', 'skip', destBlock)
+  if (failed) {
+    record('admin build:ci', 'skip', 'earlier gate failed')
+  } else {
+    try {
+      const adminOk = await runParallelGate(
+        'admin build:ci',
+        ['bun', 'run', '--filter', '@docs.plus/admin-dashboard', 'build:ci'],
+        { env: BUILD_CI_ENV }
+      )
+      if (!adminOk) failed = true
+    } finally {
+      discardNextBuild('apps/admin-dashboard')
+    }
+  }
 } else if (failed) {
   record('webapp build:ci', 'skip', 'earlier gate failed')
-} else {
-  const webappOk = await runGate(
-    'webapp build:ci',
-    ['bun', 'run', '--filter', '@docs.plus/webapp', 'build:ci'],
-    { env: BUILD_CI_ENV }
-  )
-  discardNextBuild('apps/webapp')
-  if (!webappOk) failed = true
-}
-
-if (failed) {
   record('admin build:ci', 'skip', 'earlier gate failed')
 } else {
-  const adminOk = await runGate(
-    'admin build:ci',
-    ['bun', 'run', '--filter', '@docs.plus/admin-dashboard', 'build:ci'],
-    { env: BUILD_CI_ENV }
-  )
-  discardNextBuild('apps/admin-dashboard')
-  if (!adminOk) failed = true
+  console.log('\n── Next build:ci (parallel)')
+  const [webappOk, adminOk] = await Promise.all([
+    (async () => {
+      try {
+        return await runParallelGate(
+          'webapp build:ci',
+          ['bun', 'run', '--filter', '@docs.plus/webapp', 'build:ci'],
+          { env: BUILD_CI_ENV }
+        )
+      } finally {
+        discardNextBuild('apps/webapp')
+      }
+    })(),
+    (async () => {
+      try {
+        return await runParallelGate(
+          'admin build:ci',
+          ['bun', 'run', '--filter', '@docs.plus/admin-dashboard', 'build:ci'],
+          { env: BUILD_CI_ENV }
+        )
+      } finally {
+        discardNextBuild('apps/admin-dashboard')
+      }
+    })()
+  ])
+  if (!webappOk || !adminOk) failed = true
 }
 
 record(
@@ -367,11 +394,9 @@ record(
 )
 
 console.log('')
-console.log('── verdict')
+console.log(`── verdict (${fmtSecs(performance.now() - wallStart)} total)`)
 for (const gate of gates) {
-  const pad = gate.name.padEnd(28)
-  const extra = gate.note ? `  ${gate.note}` : ''
-  console.log(`${pad}${gate.verdict}${extra}`)
+  console.log(formatGateLine(gate.name, gate.verdict, gate.note))
 }
 console.log('')
 if (failed) {
