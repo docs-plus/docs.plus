@@ -108,16 +108,16 @@
     "@testing-library/react": "^16.3.3",
     "@types/dompurify": "^3.2.0",
     "@types/google-one-tap": "^1.2.7",
-    "@types/lodash": "^4.17.27",
+    "@types/lodash": "^4.17.28",
     "@types/node": "^26.6.6",
     "@types/pubsub-js": "^1.8.6",
-    "@types/react": "^19.3.0",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "babel-loader": "^10.1.1",
     "babel-plugin-istanbul": "^8.0.2",
     "cypress": "^16.3.0",
     "cypress-real-events": "^1.15.1",
-    "cypress-split": "^1.25.0",
+    "cypress-split": "^1.25.4",
     "eslint": "catalog:",
     "eslint-config-next": "^16.4.6",
     "eslint-plugin-tailwindcss": "^4.4.0",
@@ -126,6 +126,6 @@
     "postcss": "^8.5.33",
     "prettier": "catalog:",
     "prettier-plugin-tailwindcss": "catalog:",
-    "sharp": "^0.35.5"
+    "sharp": "^0.35.6"
   }
 }
