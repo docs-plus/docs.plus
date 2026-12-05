@@ -63,7 +63,7 @@ Sign in with Google or an email link when you need more. You need an account to 
 
 ### Use it from your AI app
 
-Connect Claude, ChatGPT, Claude Code, Codex, Cursor, VS Code or any app that supports remote MCP. The app signs in as you, and it reads only the documents and chatrooms you can open. It can create documents, but it edits and posts chat only in documents you own. It never edits or removes an existing heading, and it never removes media. History marks each version an AI app wrote. [Set up your AI app](https://docs.plus/mcp) · [How to connect](docs/mcp/README.md)
+Connect Claude, ChatGPT, Claude Code, Codex, Cursor, VS Code or any app that supports remote MCP. The app signs in as you, and it reads only the documents and chatrooms you can open. It can create public or **Invite only** documents, and it edits and posts chat only in documents you own. It never edits or removes an existing heading, and it never removes media. History marks each version an AI app wrote. Public document URLs also answer with plain Markdown when a tool sends `Accept: text/markdown`, and `/llms.txt` summarizes docs.plus for AI tools. [Set up your AI app](https://docs.plus/mcp) · [How to connect](docs/mcp/README.md)
 
 ### Also inside
 

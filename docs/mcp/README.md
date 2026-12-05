@@ -23,7 +23,7 @@ This is the easiest way. One docs.plus page gives the steps for each AI app.
    - Claude: **Returns you to claude.ai**. ChatGPT: **Returns you to chatgpt.com**.
    - Claude Code: `http://localhost:<port>`. Codex: `http://127.0.0.1:<port>`. The `<port>` is a number the app picks.
    - VS Code: `http://127.0.0.1:33418` or `https://vscode.dev`.
-   - Cursor: **Returns you to www.cursor.com**.
+   - Cursor: an app on this computer (**On this computer**).
    - Other AI apps do not document their address yet. Allow only if you started the connection in that app yourself.
 
 The tab opens with a short note on what the docs.plus MCP server lets an AI app do, and a **Setup guide** link to this page. Next to the title, **Online** means your browser reached the MCP server. **Unreachable** means it did not; the page checks again every 30 seconds. The terminal agents sit in the same card, under the note. The **MCP server URL** and its **Copy** button are in the **Other** tab, and also in ChatGPT step 2. On a phone, **Add an AI app** shows no tabs, only the MCP server URL, and the terminal agents are hidden. Add apps from docs.plus on a computer. Claude added on the web or in Claude Desktop then works in the Claude phone app too.
@@ -192,8 +192,8 @@ The docs.plus page asks, for example, **Allow Claude to use your docs.plus accou
 
 Any app can register itself with docs.plus under any name, so the name alone proves nothing. docs.plus checks the address the app returns you to instead. Only the real site can receive a sign-in sent to its address. The page shows one of three cases.
 
-- **Claude, ChatGPT or Cursor.** The page names the app and says **Returns you to claude.ai**, **Returns you to chatgpt.com** or **Returns you to www.cursor.com**.
-- **An app on your computer**, such as Claude Code. The page shows an address like `http://localhost:<port>`. Any program on your computer can use that address, so allow it only if you just started the app.
+- **Claude or ChatGPT.** The page names the app and says **Returns you to claude.ai** or **Returns you to chatgpt.com**.
+- **An app on your computer**, such as Claude Code or Cursor. The page shows an address like `http://localhost:<port>` or **On this computer**. Any program on your computer can use a local address, so allow it only if you just started the app.
 - **Any other app.** The page puts the name in quotes and shows a warning with the address. Allow it only if you trust that address.
 
 Each Connect section above says which address to expect. If the address is not the one you expect, choose **Cancel**.
@@ -205,7 +205,7 @@ You ask in your own words. To point at one document, paste its link or give its 
 | Tool                 | What it does                                                                | You could ask                                                          |
 | -------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
 | `find_documents`     | Lists or finds your documents, or searches public ones, by title            | "Find my docs.plus document called Launch plan."                       |
-| `create_document`    | Makes a new document that you own                                           | "Create a docs.plus document called Trip plan and write an outline."   |
+| `create_document`    | Makes a new public or **Invite only** document that you own                 | "Create a docs.plus document called Trip plan and write an outline."   |
 | `get_outline`        | Shows the headings of a document                                            | "Show me the TOC of my launch plan."                                   |
 | `read_document`      | Reads a whole document, or one section                                      | "Summarize the Budget section."                                        |
 | `append_to_document` | Adds text at the end of a document you own                                  | "Add a Next steps section at the end."                                 |
@@ -223,7 +223,7 @@ You ask in your own words. To point at one document, paste its link or give its 
 
 - It reads only documents you can open in docs.plus yourself. A private document opens for its owner only.
 - It writes and posts in chat only in documents you own. It refuses any other document, even a public one you can edit.
-- It can create a new document. You own it. Like any new docs.plus document, it is public: other people can find it by title, open it and edit it. Make it private in docs.plus if you need to.
+- It can create a new document. You own it. By default it is public (other people can find it by title, open it and edit it), or the AI app can create it as **Invite only** directly with `private: true`. You can also change access later in docs.plus.
 - It edits only the spot it names. It reads the section first, then changes words inside one paragraph, adds, replaces or removes whole paragraphs at one numbered position, or moves one block inside the section.
 - It can write the text of a whole section again. Every picture, video and file in that section stays as it is; the AI app only chooses where each one stands.
 - It never changes a heading. So the chat and the links on that heading stay in place.
@@ -232,7 +232,7 @@ You ask in your own words. To point at one document, paste its link or give its 
 - If someone changed a section after the AI app read it, the edit is refused. The AI app must read the section again first.
 - A chat post can notify room members who follow every message and are away. The post has every `@` removed, so it never sends a mention or `@everyone` notification.
 - It can see your name, profile picture and email address. It never gets a phone number.
-- Pictures, videos and other media show as a placeholder such as `[image]`. The AI app never gets a media link.
+- Pictures, videos and other media show as a placeholder such as `[image]`, `[image: <alt>]`, `[upload in progress]` or `[file]`. The AI app never gets a media link.
 - Text the AI app reads leaves docs.plus. The AI app's provider handles it under its own terms. docs.plus does not control that.
 
 ## Disconnect
@@ -252,8 +252,8 @@ When a tool fails, docs.plus sends the AI app a message. The AI app may show it 
 | What you see                                                                                                                                          | What to do                                                                                                                                       |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `slug: "…" belongs to another person.`                                                                                                                | Make the change in docs.plus yourself. The AI app writes only in documents you own.                                                              |
-| `slug: "…" is private. Only its owner can open it.`                                                                                                   | Only the owner can open it. The owner can make it public in docs.plus.                                                                           |
-| `slug: no document "…" is open to you.`                                                                                                               | Paste the document link. The document may be deleted, or the title may not match.                                                                |
+| `slug: "…" has no owner. A connected app can write and post only in documents you own. Make a copy in docs.plus, or make this change there.`          | Open the document in docs.plus and click **Duplicate** to make your own copy, or edit it in docs.plus directly.                                  |
+| `slug: no document "…" is open to you.`                                                                                                               | Paste the document link. The document may be private, deleted, or the title may not match.                                                       |
 | `section_id: no chat room "…" in this document yet.`                                                                                                  | Open that heading's chat in docs.plus once, then ask again.                                                                                      |
 | `remove_blocks: block(s) … hold a picture, video or file`                                                                                             | The AI app tried to remove media. Change those blocks in docs.plus yourself, or ask it to leave them.                                            |
 | `old_text: it appears … times` or `old_text: it is not in this section`                                                                               | Ask again. The AI app should read the section again and quote more nearby words.                                                                 |

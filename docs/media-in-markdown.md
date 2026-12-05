@@ -18,7 +18,7 @@ Use standard Markdown image syntax:
 ![A red bicycle](https://example.com/bicycle.png)
 ```
 
-The text in the brackets is the alt text. A screen reader reads it.
+The text in the brackets is the alt text. A screen reader reads it. In a pad you can edit, hover any picture and open `⋯` More actions › **Alt text** to add, edit, or clear it without reloading.
 
 ## Write a player
 

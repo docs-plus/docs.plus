@@ -13,7 +13,7 @@ git clone https://github.com/docs-plus/docs.plus.git
 cd docs.plus
 ```
 
-The clone starts on `main`, which can hold changes that no release has yet. Install from the newest release tag instead. At the time of writing, that tag is `v2.3.7`.
+The clone starts on `main`, which can hold changes that no release has yet. Install from the newest release tag instead. At the time of writing, that tag is `v2.3.8`.
 
 At the root of the clone, list the tags, newest first, and check out the newest tag:
 
@@ -109,19 +109,20 @@ You need three hosts. The editor host is `<APP_HOST>`. The backend host is `<API
 
 Traefik answers the HTTP challenge, so ports 80 and 443 must be reachable from the internet before you start.
 
-Then edit the hard-coded hostname lines in `docker-compose.prod.yml`. Search for `Host(`. There are seven in the compose file:
+Then edit the hard-coded hostname lines in `docker-compose.prod.yml`. Search for `Host(`. There are eight in the compose file:
 
 | Line | Currently                                                        | Serves                   | Replace with   |
 | ---- | ---------------------------------------------------------------- | ------------------------ | -------------- |
 | 228  | `prodback.docs.plus` and `/api`                                  | The REST API             | `<API_HOST>`   |
-| 234  | `prodback.docs.plus` and `/health`                               | Health checks            | `<API_HOST>`   |
-| 240  | `prodback.docs.plus` and `/.well-known/oauth-protected-resource` | MCP sign-in metadata     | `<API_HOST>`   |
-| 247  | `prodback.docs.plus` and `/api/mcp`                              | The MCP server           | `<API_HOST>`   |
-| 356  | `prodback.docs.plus` and `/websocket`                            | The collaboration socket | `<API_HOST>`   |
-| 563  | `docs.plus` and one alias                                        | The editor               | `<APP_HOST>`   |
-| 639  | `admin.docs.plus`                                                | The admin dashboard      | `<ADMIN_HOST>` |
+| 235  | `prodback.docs.plus` and `/api/admin`                            | The admin API            | `<API_HOST>`   |
+| 241  | `prodback.docs.plus` and `/health`                               | Health checks            | `<API_HOST>`   |
+| 247  | `prodback.docs.plus` and `/.well-known/oauth-protected-resource` | MCP sign-in metadata     | `<API_HOST>`   |
+| 254  | `prodback.docs.plus` and `/api/mcp`                              | The MCP server           | `<API_HOST>`   |
+| 363  | `prodback.docs.plus` and `/websocket`                            | The collaboration socket | `<API_HOST>`   |
+| 570  | `docs.plus` and one alias                                        | The editor               | `<APP_HOST>`   |
+| 652  | `admin.docs.plus`                                                | The admin dashboard      | `<ADMIN_HOST>` |
 
-On line 563, replace the whole rule with one ``Host(`<APP_HOST>`)``, and delete the `new.docs.plus` alias. Traefik asks for one certificate that covers every host in a rule, so a host you do not own makes that request fail.
+On line 570, replace the whole rule with one ``Host(`<APP_HOST>`)``, and delete the `new.docs.plus` alias. Traefik asks for one certificate that covers every host in a rule, so a host you do not own makes that request fail.
 
 No environment variable covers these, so skipping this step means nothing routes.
 

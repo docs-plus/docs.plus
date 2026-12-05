@@ -1039,7 +1039,7 @@ The unpacked cap is the same for the owner. The `word/*.xml` parts together may 
 - `WORD_PART_TOO_LARGE`: the `word/*.xml` parts of a `.docx`, such as the body text and the footnotes, together unpack past 2.5 MiB (`MAX_IMPORT_WORD_PARTS_BYTES`). It is refused before the converter opens it, because the converter holds each part in memory as one string.
 - `WORD_TOO_MANY_TAGS`: the `word/*.xml` parts of a `.docx` together hold more than 14 500 paragraph and run start tags, local name `p` or `r` under any prefix (`MAX_IMPORT_WORD_TAGS`). It is refused before the converter opens it, because bytes alone do not bound the converter's memory.
 - `TOO_MANY_NODES`: the converted result holds more than 50 000 nodes (`MAX_CONTENT_NODES`), the cap on every content write.
-- `TOO_DEEP`: the converted result nests deeper than 100 levels (`MAX_CONTENT_DEPTH`), the same cap as every content write.
+- `TOO_DEEP`: the converted result nests deeper than 100 levels (`MAX_CONTENT_DEPTH`), or Markdown input syntax nests deeper than 32 levels (`MAX_MARKDOWN_NESTING = 32`, skipping fenced code blocks).
 - `TOO_LARGE_TO_OPEN`: the result encodes to more than 12 MiB of Yjs state. A browser applies the replace as one update, and a socket message over 16 MiB (`MAX_WS_MESSAGE_BYTES`) is refused, so the document could not load. The 4 MiB margin covers the replaced document's delete set.
 - `TOO_MANY_IMAGES`: the `.docx` holds more than 512 images (`MAX_IMPORT_IMAGES`). The server counts each image the converter reads, and uploads none past the cap.
 
@@ -1106,7 +1106,7 @@ An empty `warnings` array does not prove that nothing was lost. The converter dr
 | `404`  | `NOT_FOUND`              | No metadata row, or the document is soft-deleted                                                                                        |
 | `413`  | `PAYLOAD_TOO_LARGE`      | Upload over the caller's cap (40 MiB owner, 10 MiB anyone else), a `.docx` that unpacks past 40 MiB, or Markdown over 65 536 characters |
 | `413`  | `TOO_MANY_NODES`         | Import result over 50 000 nodes                                                                                                         |
-| `413`  | `TOO_DEEP`               | Import result nested deeper than 100 levels                                                                                             |
+| `413`  | `TOO_DEEP`               | Import result nested deeper than 100 levels, or Markdown syntax nested deeper than 32 levels                                            |
 | `413`  | `TOO_LARGE_TO_OPEN`      | Import result over 12 MiB of encoded Yjs state                                                                                          |
 | `413`  | `WORD_PART_TOO_LARGE`    | A `.docx` whose `word/*.xml` parts together unpack past 2.5 MiB                                                                         |
 | `413`  | `WORD_TOO_MANY_TAGS`     | A `.docx` whose `word/*.xml` parts together hold more than 14 500 paragraph and run tags                                                |

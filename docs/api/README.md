@@ -18,7 +18,7 @@ On a deployed server, the base URL is your [`PUBLIC_RESTAPI_URL`](../../apps/hoc
 
 ## Machine-readable spec
 
-The REST surface, except `/api/mcp` and `/api/connected-apps/redirects`, is published as OpenAPI 3.1 at `GET /openapi.json`. A browsable page is at `GET /docs`. Request schemas are generated from the live validation schemas, so they cannot drift from what the server accepts. For the two routes the spec leaves out, see [MCP connector reference](../mcp/reference.md).
+The REST surface, except `/api/mcp`, `/api/connected-apps/redirects`, and `/api/connected-apps/clients/:clientId/redirects`, is published as OpenAPI 3.1 at `GET /openapi.json`. A browsable page is at `GET /docs`. Request schemas are generated from the live validation schemas, so they cannot drift from what the server accepts. For the routes the spec leaves out, see [MCP connector reference](../mcp/reference.md).
 
 Locally, with the stack running, fetch the spec from any directory:
 
@@ -102,13 +102,14 @@ A `422` on a content write usually means a contract rule, not a malformed body. 
 
 ## Rate limiting
 
-Five limiters cover every request except `/health`, `/health/*` and a verified `/api/mcp` call.
+Five shared IP limiters cover most requests except `/health`, `/health/*` and a verified `/api/mcp` call, alongside three route-specific limiters added for Markdown reads, duplication, and redirect lookups.
 
 - The global limit is [`RATE_LIMIT_MAX`](../../apps/hocuspocus.server/ENV.md#security) requests per 15 minutes, and the code default is `100`. Your server may set another value, so read `X-RateLimit-Limit` rather than assume 100.
 - Public media reads have their own budget, ten times the global one. It covers every `GET` under `/api/plugins/hypermultimedia/`.
 - Favicons have their own budget, ten times the global one. It covers every request to `/api/metadata/icon`.
 - Link previews have their own budget, ten times the global one. It covers every request to `/api/metadata`, `/api/metadata/image` and `/api/metadata/archive`.
 - The social card has its own budget, four times the global one. It covers every request to `/api/documents/:documentId/card.png`, so crawlers never spend a reader's budget.
+- Dedicated route limiters cover `GET /api/documents/:slug/markdown` (`60` requests per minute per IP), `POST /api/documents/:documentId/duplicate` (`10` requests per 15 minutes per user), and `GET /api/connected-apps/clients/:clientId/redirects` (`30` requests per minute per user).
 - Every other route spends from the global budget, and that includes the upload `POST` on the same media path.
 - An `/api/mcp` call with an accepted OAuth token spends no global budget. Its tool calls spend a per-person budget instead (see the [MCP reference](../mcp/reference.md)). A request without an accepted token still spends it. When an address has no budget left, every `/api/mcp` call from it gets a `429`, an accepted one too.
 - The media, favicon, link-preview and card multipliers are fixed in the source. No environment variable changes them.
