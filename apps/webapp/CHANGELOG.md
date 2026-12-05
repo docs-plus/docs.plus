@@ -18,17 +18,6 @@ plus the house order in [`RELEASE_POLICY.md`](../../RELEASE_POLICY.md).
 
 ### Added
 
-- `GET /llms.txt` serves `200 text/plain; charset=utf-8`, Command jump (`⌘⇧K` / `Ctrl+Shift+K`)
-  adds **Connect AI app (MCP)** pointing to `/mcp`, and `'llms.txt'` is reserved in
-  `@docs.plus/pad-url` ([#821](https://github.com/docs-plus/docs.plus/issues/821)).
-- Signed-in users can duplicate any readable public or Open document from `DocumentRowMenu` (⋮) and
-  `ImportExportSection` / `DocumentSettingsPanel` (`Open in new tab` toast action; visitor click
-  opens the inline sign-in dialog) ([#820](https://github.com/docs-plus/docs.plus/issues/820)).
-- Public pad pages (`/[...slugs]`) negotiate `Accept: text/markdown` in SSR
-  (`documentServerSideProps.ts` -> `GET /api/documents/:slug/markdown`) with `Vary: Accept`,
-  `X-Robots-Tag: noindex, nofollow`, `Cache-Control: no-store`, and Workbox `NetworkOnly` cache
-  isolation (never matching `*/*` or creating drafts)
-  ([#822](https://github.com/docs-plus/docs.plus/issues/822)).
 - Adds a compact zero-WebSocket Home notification bell (`HomePage`) and account-wide PWA `navigator.setAppBadge` counts. Adds calm split badges (`NotificationBellBadge`: direct count vs passive dot) and Home document unread dots. Unifies desktop and mobile into one `NotificationPanel` with `This doc | All docs`, an unread filter, and **Mark as unread** ([#862](https://github.com/docs-plus/docs.plus/issues/862)).
 - Adds `AppLiveAnnouncer` plus WAI-ARIA roles, accessible labels, and keyboard navigation across the notification bell, panel, and settings tabs ([#862](https://github.com/docs-plus/docs.plus/issues/862)).
 - Adds `#history?compare=since` deep-link support, `HistoryCompareStepper`, shared `HistoryCompareBanner`, and a virtualized mobile `HistoryCompareSheet` ([#864](https://github.com/docs-plus/docs.plus/issues/864)).
@@ -42,47 +31,13 @@ plus the house order in [`RELEASE_POLICY.md`](../../RELEASE_POLICY.md).
 
 ### Changed
 
-- `mediaToolbarLucide.ts` maps the new `alt-text` toolbar icon key to `LuFileText`
-  ([#798](https://github.com/docs-plus/docs.plus/issues/798)).
-- `conversionErrors.ts` now maps HTTP `503` to `"This document is busy. Try again in a few
-seconds."` when a large snapshot decode times out waiting for the `rest-api` decode slot
-  ([#754](https://github.com/docs-plus/docs.plus/issues/754)).
 - The app now says TOC, not "outline", for the heading list. An empty TOC reads "Add headings to
   build a TOC.", and the install screenshot label reads "Find any section from the TOC".
-- The pad and the chat composer load `HyperlinkBase`, so they no longer ship the extension's
-  built-in link forms. First-load JS drops 2 kB on `/`, the pad route and `_app` (local `build:ci`)
-  ([#775](https://github.com/docs-plus/docs.plus/issues/775)).
-- Enter inside a link keeps both halves linked to the old address
-  ([#778](https://github.com/docs-plus/docs.plus/issues/778)).
-- Pasting a long text and select-all formatting take less work, because autolink finds the changed
-  text in one pass ([#773](https://github.com/docs-plus/docs.plus/issues/773)).
 - The Replace with a file card shows the caps that apply to you, and checks the file before upload.
   The owner may send a Word file of up to 40 MB; everyone else 10 MB. Sharing a file into the
   installed app uses the owner caps ([#722](https://github.com/docs-plus/docs.plus/issues/722)).
 - In the pad, bold, italic, strike, highlight and links can sit on inline code. Inline code still
   turns an old `code` span into inline code ([#721](https://github.com/docs-plus/docs.plus/issues/721)).
-- `/oauth/consent` evaluates every registered redirect URI through `appTrust.ts`, downgrades
-  Cursor to `"On this computer"` (`local`), and names Invite only defaults clearly on consent
-  ([#810](https://github.com/docs-plus/docs.plus/issues/810),
-  [#815](https://github.com/docs-plus/docs.plus/issues/815)).
-- `useYdocAndProvider` waits for `IndexeddbPersistence` hydration via `waitForLocalMirror`
-  (`IDB_HYDRATION_CAP_MS = 1_000`, non-blocking if IndexedDB is missing or throws) before
-  constructing `HocuspocusProvider`. In local standalone production benchmarks (`n = 5`, Chromium):
-  reopen upload fell from `3,586,018 B` to `0 B` (`none`; total socket sent `3,586,811 B ->
-746 B`, `99 %` less) and download from `3,586,297 B` to `247 B` (`99 %` less) on a `3.59 MB`
-  pad; on a `12.57 MB` pad, upload fell from `12,571,376 B` to `0 B` (`none`; total sent
-  `12,572,169 B -> 746 B`, `99 %` less) and download from `12,571,655 B` to `247 B` (`99 %`
-  less); first-visit sync held (`779 ms -> 774 ms`, `0 %` less time; `2,362 ms -> 2,300 ms`, `2 %`
-  less time); and `1009` closes on a `17.48 MB` local copy fell from `1` to `none` with
-  `4,909,298 B` offline-diff sent (`82 %` less than `27,329,047 B`)
-  ([#740](https://github.com/docs-plus/docs.plus/issues/740)).
-- The pad editor, Pad title, toolbar, and Block style `Select` control expose complete accessible
-  names and ARIA roles (`aria-activedescendant` on the trigger, `tabIndex={-1}` on portaled
-  options, and per-view HeadingActions selection/hover lifecycle cleanup)
-  ([#819](https://github.com/docs-plus/docs.plus/issues/819)).
-- Upgraded `@tiptap/*` to `3.33.1` and `@tiptap/y-tiptap` to `^3.3.0`, and dropped
-  `patches/@tiptap%2Fy-tiptap@3.0.10.patch`. Added `captureMessageOnce('onContentError', ...)` in
-  `TipTap.tsx` ([#701](https://github.com/docs-plus/docs.plus/issues/701)).
 - Replaces `stores/notification.ts`, `readDedupe.ts`, `hooks/useNotificationCount.ts`, and `NOTIFICATION_STATE_CHANGED` PubSub with four deep modules: `privateTopicHub`, `notificationClient` (backed by `services/notifications/{keys,cache,realtime}.ts` and `utils/crossTabSync.ts`), `pushDevice` (`services/pushDevice.ts` + pure `utils/push-notifications.ts`), and `resetPadChatState` ([#861](https://github.com/docs-plus/docs.plus/issues/861)).
 - Switches History Compare and block authorship to shared `@docs.plus/doc-diff` with a bounded 16 MB `historyDecodeCache` ([#864](https://github.com/docs-plus/docs.plus/issues/864)).
 - Loads `BottomSheet` bodies lazily through `next/dynamic` with `ChunkLoadFallback`. Raises `<Toaster>` `zIndex` to `110` above `ChatMediaGallery` and batches cross-document title lookups through `GET /api/documents/titles` ([#861](https://github.com/docs-plus/docs.plus/issues/861), [#862](https://github.com/docs-plus/docs.plus/issues/862)).
@@ -91,39 +46,6 @@ seconds."` when a large snapshot decode times out waiting for the `rest-api` dec
 
 ### Fixed
 
-- Bold, italic, strike, underline or code on part of a link keeps the whole link, in the pad and in
-  chat ([#770](https://github.com/docs-plus/docs.plus/issues/770)).
-- A link keeps its own address when you type a space or format next to it, even when its text looks
-  like another address ([#772](https://github.com/docs-plus/docs.plus/issues/772)).
-- A link you remove stays removed while others edit the pad. Other people's editors no longer link
-  text they did not type ([#771](https://github.com/docs-plus/docs.plus/issues/771)).
-- Moving between pads no longer keeps every pad you left in memory. Each pad editor now gets its
-  own Markdown parser, so a closed pad's document, connection and offline copy can be freed. After
-  20 pad switches in a local production build (2 runs), live documents fall from 21 to 2: the open pad and
-  one older editor that other code still holds. Command jump no longer keeps one of them
-  ([#781](https://github.com/docs-plus/docs.plus/issues/781)).
-- Moving between pads no longer keeps the last older pad in memory either. The listener that
-  mirrors the server's edit permission was built in a render that still held the previous pad's
-  editor; it is now rebuilt when the editor changes. After 20 pad switches, live documents fall
-  from 2 to 1 (50 % fewer), in dev and in a local production build (2 runs each)
-  ([#782](https://github.com/docs-plus/docs.plus/issues/782)).
-- Dictation, an IME phrase or a text replacement that inserts a URL in the middle of a phrase now
-  links it, as typed words do ([#780](https://github.com/docs-plus/docs.plus/issues/780)).
-- The pad sync status chip (`CollabSession` + `useYdocAndProvider`) is driven by provider
-  `unsyncedChanges` with a `300 ms` settle hold, read-only and clean-IDB reload drain guards, and
-  `offline`/`error`/`unauthenticated` precedence. Under a `1,000 ms` one-way WebSocket delay
-  (`n = 5`, standalone local production build): premature `"synced"` before `SyncStatus(true)`
-  fell from `5 of 5` to `0 of 5` (`100 %` fewer), `keystroke-to-synced` minus
-  `keystroke-to-SyncStatus(true)` moved from `-1,702 ms` to `+302 ms`, `Sync/Update` (`100`) and
-  total WebSocket frames (`500`) stayed unchanged, and clean-IDB reload settles directly on
-  `"All changes saved"` ([#835](https://github.com/docs-plus/docs.plus/issues/835)).
-- Fixed Markdown paste live-pad freeze, dead pasted links, and table/task/multi-heading
-  detection (`markdownPastePlugin.ts` + shared `sanitizeJsonContent` in `sanitizeContent.ts`)
-  ([#817](https://github.com/docs-plus/docs.plus/issues/817)).
-- Typing a closing ` ``` ` or `~~~` fence at the end of a code block and pressing `Enter`
-  exits into a new paragraph (`code-block-lowlight.ts`), opening fences accept tags such as `c++`
-  and `c#`, and `useNewDocumentTip` skips scheduling when `navigator.webdriver` is true
-  ([#818](https://github.com/docs-plus/docs.plus/issues/818)).
 - Chat `HTMLBody` strips `.hyperlink-icon` spans from the copied `text/html` clipboard fragment
   while preserving wrapping `<a>` elements on single-link selections and leaving plain text and
   visible DOM unchanged (`stripLinkIconsOnCopy`)
@@ -162,14 +84,112 @@ seconds."` when a large snapshot decode times out waiting for the `rest-api` dec
 
 ### Internal
 
+- `docker/Dockerfile.bun` copies `apps/github-relay/package.json` so `bun install --frozen-lockfile` resolves the workspace member.
+- `docker/Dockerfile.bun` copies `packages/doc-diff` into the webapp builder so Next.js transpiles `@docs.plus/doc-diff` ([#864](https://github.com/docs-plus/docs.plus/issues/864)).
+
+## [2.3.8] — 2026-12-05
+
+### Highlights
+
+- **Local-first pad reopen cuts socket traffic by 99 %.** Waiting for IndexedDB hydration before connecting `HocuspocusProvider` cut reopen bytes on a `3.59 MB` pad from `3,586,811 B` sent / `3,586,297 B` received to `746 B` / `247 B` (`99 %` fewer, local production build, `n = 5`) and dropped WebSocket `1009` closes on a `17.48 MB` pad from `1` to `none` ([#740](https://github.com/docs-plus/docs.plus/issues/740)).
+- **Honest sync chip and leak-free pad switching.** Driving the sync status chip from provider `unsyncedChanges` dropped premature `"Synced"` flashes from `5 of 5` to `0 of 5` under `1,000 ms` delay ([#835](https://github.com/docs-plus/docs.plus/issues/835)). Closing closed-pad document and editor retention cut live documents after 20 pad switches from `21` to `1` (`95 %` fewer, local production build) ([#781](https://github.com/docs-plus/docs.plus/issues/781), [#782](https://github.com/docs-plus/docs.plus/issues/782)).
+- **Duplicate any public page, edit image alt text, and connect AI tools.** Added **Alt text** in the image toolbar `⋯` menu ([#798](https://github.com/docs-plus/docs.plus/issues/798)), **Duplicate** on readable public and Open pads ([#820](https://github.com/docs-plus/docs.plus/issues/820)), `/llms.txt` plus **Connect AI app (MCP)** in Command jump ([#821](https://github.com/docs-plus/docs.plus/issues/821)), and `Accept: text/markdown` on public pad URLs ([#822](https://github.com/docs-plus/docs.plus/issues/822)).
+
+### Added
+
+- `GET /llms.txt` serves `200 text/plain; charset=utf-8`, Command jump (`⌘+⇧+K` / `Ctrl+Shift+K`)
+  adds **Connect AI app (MCP)** pointing to `/mcp`, and `'llms.txt'` is reserved in
+  `@docs.plus/pad-url` ([#821](https://github.com/docs-plus/docs.plus/issues/821)).
+- Signed-in users can duplicate any readable public or Open document from `DocumentRowMenu` (⋮) and
+  `ImportExportSection` / `DocumentSettingsPanel` (`Open in new tab` toast action; visitor click
+  opens the inline sign-in dialog) ([#820](https://github.com/docs-plus/docs.plus/issues/820)).
+- Public pad pages (`/[...slugs]`) negotiate `Accept: text/markdown` in SSR
+  (`documentServerSideProps.ts` -> `GET /api/documents/:slug/markdown`) with `Vary: Accept`,
+  `X-Robots-Tag: noindex, nofollow`, `Cache-Control: no-store`, and Workbox `NetworkOnly` cache
+  isolation (never matching `*/*` or creating drafts)
+  ([#822](https://github.com/docs-plus/docs.plus/issues/822)).
+
+### Changed
+
+- `mediaToolbarLucide.ts` maps the new `alt-text` toolbar icon key to `LuFileText`
+  ([#798](https://github.com/docs-plus/docs.plus/issues/798)).
+- `conversionErrors.ts` now maps HTTP `503` to `"This document is busy. Try again in a few
+seconds."` when a large snapshot decode times out waiting for the `rest-api` decode slot
+  ([#754](https://github.com/docs-plus/docs.plus/issues/754)).
+- The pad and the chat composer load `HyperlinkBase`, so they no longer ship the extension's
+  built-in link forms. First-load JS drops 2 kB on `/`, the pad route and `_app` (local `build:ci`)
+  ([#775](https://github.com/docs-plus/docs.plus/issues/775)).
+- Enter inside a link keeps both halves linked to the old address
+  ([#778](https://github.com/docs-plus/docs.plus/issues/778)).
+- Pasting a long text and select-all formatting take less work, because autolink finds the changed
+  text in one pass ([#773](https://github.com/docs-plus/docs.plus/issues/773)).
+- `/oauth/consent` evaluates every registered redirect URI through `appTrust.ts`, downgrades
+  Cursor to `"On this computer"` (`local`), and names Invite only defaults clearly on consent
+  ([#810](https://github.com/docs-plus/docs.plus/issues/810),
+  [#815](https://github.com/docs-plus/docs.plus/issues/815)).
+- `useYdocAndProvider` waits for `IndexeddbPersistence` hydration via `waitForLocalMirror`
+  (`IDB_HYDRATION_CAP_MS = 1_000`, non-blocking if IndexedDB is missing or throws) before
+  constructing `HocuspocusProvider`. In local standalone production benchmarks (`n = 5`, Chromium):
+  reopen upload fell from `3,586,018 B` to `0 B` (`none`; total socket sent `3,586,811 B ->
+746 B`, `99 %` less) and download from `3,586,297 B` to `247 B` (`99 %` less) on a `3.59 MB`
+  pad; on a `12.57 MB` pad, upload fell from `12,571,376 B` to `0 B` (`none`; total sent
+  `12,572,169 B -> 746 B`, `99 %` less) and download from `12,571,655 B` to `247 B` (`99 %`
+  less); first-visit sync held (`779 ms -> 774 ms`, `0 %` less time; `2,362 ms -> 2,300 ms`, `2 %`
+  less time); and `1009` closes on a `17.48 MB` local copy fell from `1` to `none` with
+  `4,909,298 B` offline-diff sent (`82 %` less than `27,329,047 B`)
+  ([#740](https://github.com/docs-plus/docs.plus/issues/740)).
+- The pad editor, Pad title, toolbar, and Block style `Select` control expose complete accessible
+  names and ARIA roles (`aria-activedescendant` on the trigger, `tabIndex={-1}` on portaled
+  options, and per-view HeadingActions selection/hover lifecycle cleanup)
+  ([#819](https://github.com/docs-plus/docs.plus/issues/819)).
+- Upgraded `@tiptap/*` to `3.33.1` and `@tiptap/y-tiptap` to `^3.3.0`, and dropped
+  `patches/@tiptap%2Fy-tiptap@3.0.10.patch`. Added `captureMessageOnce('onContentError', ...)` in
+  `TipTap.tsx` ([#701](https://github.com/docs-plus/docs.plus/issues/701)).
+
+### Fixed
+
+- Bold, italic, strike, underline or code on part of a link keeps the whole link, in the pad and in
+  chat ([#770](https://github.com/docs-plus/docs.plus/issues/770)).
+- A link keeps its own address when you type a space or format next to it, even when its text looks
+  like another address ([#772](https://github.com/docs-plus/docs.plus/issues/772)).
+- A link you remove stays removed while others edit the pad. Other people's editors no longer link
+  text they did not type ([#771](https://github.com/docs-plus/docs.plus/issues/771)).
+- Moving between pads no longer keeps every pad you left in memory. Each pad editor now gets its
+  own Markdown parser, so a closed pad's document, connection and offline copy can be freed. After
+  20 pad switches in a local production build (2 runs), live documents fall from 21 to 2: the open pad and
+  one older editor that other code still holds. Command jump no longer keeps one of them
+  ([#781](https://github.com/docs-plus/docs.plus/issues/781)).
+- Moving between pads no longer keeps the last older pad in memory either. The listener that
+  mirrors the server's edit permission was built in a render that still held the previous pad's
+  editor; it is now rebuilt when the editor changes. After 20 pad switches, live documents fall
+  from 2 to 1 (50 % fewer), in dev and in a local production build (2 runs each)
+  ([#782](https://github.com/docs-plus/docs.plus/issues/782)).
+- Dictation, an IME phrase or a text replacement that inserts a URL in the middle of a phrase now
+  links it, as typed words do ([#780](https://github.com/docs-plus/docs.plus/issues/780)).
+- The pad sync status chip (`CollabSession` + `useYdocAndProvider`) is driven by provider
+  `unsyncedChanges` with a `300 ms` settle hold, read-only and clean-IDB reload drain guards, and
+  `offline`/`error`/`unauthenticated` precedence. Under a `1,000 ms` one-way WebSocket delay
+  (`n = 5`, standalone local production build): premature `"synced"` before `SyncStatus(true)`
+  fell from `5 of 5` to `0 of 5` (`100 %` fewer), `keystroke-to-synced` minus
+  `keystroke-to-SyncStatus(true)` moved from `-1,702 ms` to `+302 ms`, `Sync/Update` (`100`) and
+  total WebSocket frames (`500`) stayed unchanged, and clean-IDB reload settles directly on
+  `"All changes saved"` ([#835](https://github.com/docs-plus/docs.plus/issues/835)).
+- Fixed Markdown paste live-pad freeze, dead pasted links, and table/task/multi-heading
+  detection (`markdownPastePlugin.ts` + shared `sanitizeJsonContent` in `sanitizeContent.ts`)
+  ([#817](https://github.com/docs-plus/docs.plus/issues/817)).
+- Typing a closing ` ``` ` or `~~~` fence at the end of a code block and pressing `Enter`
+  exits into a new paragraph (`code-block-lowlight.ts`), opening fences accept tags such as `c++`
+  and `c#`, and `useNewDocumentTip` skips scheduling when `navigator.webdriver` is true
+  ([#818](https://github.com/docs-plus/docs.plus/issues/818)).
+
+### Internal
+
 - `src/utils/logger.ts` now emits single-line Pino-compatible JSON (`level`: `20`/`30`/`40`/`50`,
   `time`, `msg`, cycle-safe serialized `Error`/context fields, and non-overwritable core keys) on
   the server in non-development environments so Alloy extracts `level` labels for Loki and
   `incident-error-surge`, aligned `logger.structured()` to numeric Pino levels, and routed
   fallback logs in `src/utils/observability.ts` and `src/utils/supabase/error-handler.ts` through
   `logger` (`src/utils/logger.test.ts`) ([#711](https://github.com/docs-plus/docs.plus/issues/711)).
-- `docker/Dockerfile.bun` copies `apps/github-relay/package.json` so `bun install --frozen-lockfile` resolves the workspace member.
-- `docker/Dockerfile.bun` copies `packages/doc-diff` into the webapp builder so Next.js transpiles `@docs.plus/doc-diff` ([#864](https://github.com/docs-plus/docs.plus/issues/864)).
 - Added `apps/webapp/scripts/bench-pad-fill.ts` to time cold `/demo` fills and sum collab
   WebSocket bytes via CDP ([#738](https://github.com/docs-plus/docs.plus/issues/738)).
 

@@ -12,19 +12,6 @@ This file is the product changelog. Every app, package and extension keeps its o
 
 ### Added
 
-- Images now include an **Alt text** action in the media toolbar's `⋯` More actions menu to edit
-  or clear a picture's description in one undoable step, syncing the live `<img>` DOM and Markdown
-  export ([#798](https://github.com/docs-plus/docs.plus/issues/798)).
-- Anyone signed in can now duplicate any readable public or Open document into their own copy
-  ([#820](https://github.com/docs-plus/docs.plus/issues/820)).
-- AI coding agents and crawlers get `/llms.txt` (`200 text/plain; charset=utf-8`), and Command
-  jump (`⌘⇧K` / `Ctrl+Shift+K`) adds a **Connect AI app (MCP)** link to `/mcp`
-  ([#821](https://github.com/docs-plus/docs.plus/issues/821)).
-- Public pad URLs now answer with raw Markdown when a client asks for `Accept: text/markdown`
-  (without creating drafts or leaking Private documents)
-  ([#822](https://github.com/docs-plus/docs.plus/issues/822)).
-- Connected AI apps can now create **Invite only** documents directly through `create_document`
-  with `private: true` ([#815](https://github.com/docs-plus/docs.plus/issues/815)).
 - Two new MCP tools for AI apps. `move_block` moves one block inside a section, so a picture can
   change places with its caption and settings intact ([#720](https://github.com/docs-plus/docs.plus/issues/720)). `rewrite_section` writes a whole
   section body again from Markdown and keeps every picture, video and file in it. The Markdown
@@ -36,7 +23,7 @@ This file is the product changelog. Every app, package and extension keeps its o
 - Adds a quiet **Follow updates** row in `Document settings`, 3-state participation-based Follow (`none` / `following` / `muted`), new-account default-on email with 15-minute mention/reply fallback, and updated Privacy and Terms disclosures. Legacy accounts keep their opt-out state. Detail: `apps/webapp/CHANGELOG.md`, `packages/supabase/CHANGELOG.md` ([#863](https://github.com/docs-plus/docs.plus/issues/863)).
 - Adds 7-day deliverability and engagement health tiles (`DeliveryHealthCard`), Email DLQ Replay/Discard, bounce Unsuppress, and failure-summary cards in the admin dashboard. Detail: `apps/admin-dashboard/CHANGELOG.md`, `apps/hocuspocus.server/CHANGELOG.md` ([#859](https://github.com/docs-plus/docs.plus/issues/859), [#866](https://github.com/docs-plus/docs.plus/issues/866)).
 - Adds desktop Right Dock and Full Chat Mode beside Bottom Dock. Switching layouts keeps drafts, uploads, voice notes, and media embeds mounted. Detail: `apps/webapp/CHANGELOG.md` ([#869](https://github.com/docs-plus/docs.plus/issues/869), [#870](https://github.com/docs-plus/docs.plus/issues/870), [#872](https://github.com/docs-plus/docs.plus/issues/872), [#875](https://github.com/docs-plus/docs.plus/issues/875)).
-- Turns Wide TOC into a channel sidebar in Full Chat Mode with folded unread dots, **Next unread**, and **Mark as read**. Adds **Peek section**, live section-editing presence, Command jump (`⌘⇧K`) **Channels**, composer `⌘K` heading links, and keyboard panel resizing. Detail: `apps/webapp/CHANGELOG.md` ([#873](https://github.com/docs-plus/docs.plus/issues/873), [#874](https://github.com/docs-plus/docs.plus/issues/874), [#875](https://github.com/docs-plus/docs.plus/issues/875)).
+- Turns Wide TOC into a channel sidebar in Full Chat Mode with folded unread dots, **Next unread**, and **Mark as read**. Adds **Peek section**, live section-editing presence, Command jump (`⌘+⇧+K`) **Channels**, composer `⌘K` heading links, and keyboard panel resizing. Detail: `apps/webapp/CHANGELOG.md` ([#873](https://github.com/docs-plus/docs.plus/issues/873), [#874](https://github.com/docs-plus/docs.plus/issues/874), [#875](https://github.com/docs-plus/docs.plus/issues/875)).
 
 ### Changed
 
@@ -47,58 +34,11 @@ This file is the product changelog. Every app, package and extension keeps its o
   scans, Yjs stale decodes, and partial client CSV exports. Detail:
   `apps/admin-dashboard/CHANGELOG.md`, `apps/hocuspocus.server/CHANGELOG.md`, and
   `packages/supabase/CHANGELOG.md`.
-- `rest-api` now runs one large snapshot decode (`>= 4 MiB`) at a time across export, duplicate,
-  content read, version read, version diff, and MCP cold read, and raises its memory limit from
-  `512M` to `768M`. A second large read waits up to `10 s` and returns `503` (`Retry-After: 10`)
-  if the slot stays busy; the pad shows `"This document is busy. Try again in a few seconds."`.
-  Detail: `apps/hocuspocus.server/CHANGELOG.md`
-  ([#754](https://github.com/docs-plus/docs.plus/issues/754)).
 - Bold, italic, strike, highlight and links can now sit on inline code, as in Notion. Before,
   Markdown import dropped the bold from ``**`x`**`` and the MCP refused the write ([#721](https://github.com/docs-plus/docs.plus/issues/721)).
 - Replace with a file now has a cap per person. The document owner may upload a Word file of up to
   40 MB; everyone else keeps 10 MB. Markdown stays at 65,536 characters for everyone, because a
   bench showed larger Markdown blocks the server ([#722](https://github.com/docs-plus/docs.plus/issues/722)).
-- Link previews hold up under heavy load. On one server at 1 CPU and 512 MiB in a lab test: a
-  flood of link previews no longer crashes it, images use 28.5–36.8 % less memory at 100 per
-  second, a frozen cache answers in 96.8–96.9 % less time, and 500 requests for one new link make
-  1 fetch instead of 64. A preview for a site that never answers now gives up after 3 s instead
-  of 8 s, so beside 20 such links per second, good links no longer lose their preview (60 % did
-  before). Detail: `apps/hocuspocus.server/CHANGELOG.md`
-  ([#786](https://github.com/docs-plus/docs.plus/issues/786),
-  [#787](https://github.com/docs-plus/docs.plus/issues/787),
-  [#789](https://github.com/docs-plus/docs.plus/issues/789),
-  [#790](https://github.com/docs-plus/docs.plus/issues/790),
-  [#791](https://github.com/docs-plus/docs.plus/issues/791)).
-- The OAuth consent page now evaluates every registered redirect URI (weakest trust wins), marks
-  Cursor as `"On this computer"` (`local`), and limits client redirect lookups
-  ([#810](https://github.com/docs-plus/docs.plus/issues/810)).
-- The pad sync status chip now waits for server confirmation via `unsyncedChanges` instead of
-  claiming `"Synced"` on local transmit alone. Under a `1,000 ms` one-way WebSocket delay
-  (`n = 5`), premature `"synced"` fell from `5 of 5` to `0 of 5` (100 % fewer). Detail:
-  `apps/webapp/CHANGELOG.md` ([#835](https://github.com/docs-plus/docs.plus/issues/835)).
-- The pad collaboration client now waits for the local IndexedDB mirror to hydrate
-  (`waitForLocalMirror`, capped at `1,000 ms`, non-blocking when IndexedDB is missing or throws)
-  before constructing `HocuspocusProvider`. On reopen (`n = 5`, local production build): for a
-  `3.59 MB` pad, socket sent bytes fell from `3,586,811 B` to `746 B` (`99 %` less) and received
-  bytes fell from `3,586,297 B` to `247 B` (`99 %` less); for a `12.57 MB` pad, sent bytes fell
-  from `12,572,169 B` to `746 B` (`99 %` less) and received bytes fell from `12,571,655 B` to
-  `247 B` (`99 %` less); `1009` closes on a `17.48 MB` local copy fell from `1` to `none`. Detail:
-  `apps/webapp/CHANGELOG.md` ([#740](https://github.com/docs-plus/docs.plus/issues/740)).
-- MCP live reads and writes now route directly to the collaboration replica holding the open room
-  through a Redis room-owner registry, eliminating stale `rev` conflicts across replicas. Detail:
-  `apps/hocuspocus.server/CHANGELOG.md` ([#816](https://github.com/docs-plus/docs.plus/issues/816)).
-- Upgraded all `@tiptap/*` packages to `3.33.1` and `@tiptap/y-tiptap` to `^3.3.0`, and removed
-  the local `3.0.10` patch. Added one-shot `onContentError` GlitchTip reporting so schema-invalid
-  documents cannot fail silently. Detail: `apps/webapp/CHANGELOG.md`
-  ([#701](https://github.com/docs-plus/docs.plus/issues/701)).
-- Server snapshot persistence now clears legacy `@tiptap/y-tiptap` `3.0.10` position-migration
-  maps in place without rebuilding document history. State vectors stay equal and stored heads
-  shrink: a synthetic `12.55 MB` seed drops to `297,365 B` (`97 %` less). In production pass 1,
-  the backfill cleared `125` heads (`15,568,003 B` to `4,183,427 B`, `73 %` less, `0` refused).
-  Opening `/demo` (`n = 10`, production) dropped from `2,645,182 B` to `298,505 B` on the collab
-  socket (`88 %` fewer bytes) and from `4,135.5 ms` to `2,852 ms` to fill (`31 %` less time).
-  Detail: `apps/hocuspocus.server/CHANGELOG.md`
-  ([#738](https://github.com/docs-plus/docs.plus/issues/738)).
 - Upgraded Uptime Kuma to `louislam/uptime-kuma:2.5.12-slim-rootless` (pinned by digest) in a
   dedicated `docker-compose.uptime-kuma.yml` stack behind Traefik (`status.docs.plus`), with a
   dedicated `/socket.io` router, case-insensitive `/metrics` block, `cap_drop: [ALL]`,
@@ -110,36 +50,6 @@ This file is the product changelog. Every app, package and extension keeps its o
 
 ### Fixed
 
-- Markdown paste no longer freezes a live pad on deep input, keeps pasted links on `hyperlink`,
-  and reliably detects tables, task lists, and multi-heading pastes
-  ([#817](https://github.com/docs-plus/docs.plus/issues/817)).
-- Typing a closing ` ``` ` or `~~~` fence and pressing `Enter` exits code blocks cleanly,
-  opening fences accept tags like `c++` and `c#`, and WebDriver browser sessions suppress the
-  new-pad pro-tip toast ([#818](https://github.com/docs-plus/docs.plus/issues/818)).
-- The pad editor, Pad title, toolbar, and Block style control now expose complete accessible
-  names and ARIA roles ([#819](https://github.com/docs-plus/docs.plus/issues/819)).
-- MCP read media markers (`[image]`, `[file]`), access error accuracy, protocol metadata, and
-  edit-tool guards in `replace_text`, `append_to_document`, and `rewrite_section` are fixed
-  ([#813](https://github.com/docs-plus/docs.plus/issues/813),
-  [#814](https://github.com/docs-plus/docs.plus/issues/814)).
-- Links behave: formatting part of a link keeps the whole link, a link keeps its own address when
-  you type next to it, a removed link stays removed while others edit, Enter inside a link gives
-  two linked halves that one undo joins again, and a dictated phrase links a URL in its middle.
-  Detail: `extensions/extension-hyperlink/CHANGELOG.md`
-  ([#770](https://github.com/docs-plus/docs.plus/issues/770),
-  [#771](https://github.com/docs-plus/docs.plus/issues/771),
-  [#772](https://github.com/docs-plus/docs.plus/issues/772),
-  [#778](https://github.com/docs-plus/docs.plus/issues/778),
-  [#780](https://github.com/docs-plus/docs.plus/issues/780)).
-- Moving between pads no longer keeps the pads you left in memory. After 20 pad switches, live
-  documents fall from 21 to 1 (95 % fewer), in a local production build
-  ([#781](https://github.com/docs-plus/docs.plus/issues/781),
-  [#782](https://github.com/docs-plus/docs.plus/issues/782)).
-- GlitchTip web and worker containers now share a named `glitchtip-uploads` volume at
-  `/code/uploads`. Uploaded webapp sourcemaps persist across restarts, assemble into
-  `sourcecode_debugsymbolbundle` (`0` to `110` bundles), and symbolicate live production client
-  events back to original `src/` paths and source lines
-  ([#841](https://github.com/docs-plus/docs.plus/issues/841)).
 - Copying chat messages to another app no longer includes decorative link icons, and copying a
   single chat link preserves its `<a href>` link target
   ([#697](https://github.com/docs-plus/docs.plus/issues/697)).
@@ -169,9 +79,6 @@ This file is the product changelog. Every app, package and extension keeps its o
 - Fixes TOC **Open chat** heading scroll, cold `#402` channel deep-link scroll, narrow-viewport `tocWidth` overwrites, Tick rail hover blocking chat shortcuts, desktop `Find` staying open behind Full Chat Mode, page-2 `'Untitled document'` title flicker in Notifications, `invitation` bell badge salience, double Yjs decodes on the History Authors tab, and unguarded `DocumentGridPreview` retry overwrites while cutting Change digest double renders and batching notification delivery queries. Detail: `apps/webapp/CHANGELOG.md`, `apps/hocuspocus.server/CHANGELOG.md`, `packages/doc-diff/CHANGELOG.md`, and `packages/email-templates/CHANGELOG.md` ([#875](https://github.com/docs-plus/docs.plus/issues/875), [#877](https://github.com/docs-plus/docs.plus/issues/877)).
 - The MCP connector no longer advertises `tools.listChanged`, matching its fixed tool set. Detail:
   `apps/hocuspocus.server/CHANGELOG.md` ([#460](https://github.com/docs-plus/docs.plus/issues/460)).
-- The admin Documents row-actions menu now renders in a Floating UI portal so it is never clipped
-  by the table's horizontal scroll box, even on single-row search results. Detail:
-  `apps/admin-dashboard/CHANGELOG.md` ([#849](https://github.com/docs-plus/docs.plus/issues/849)).
 - Preserves target `#hash` fragments across sign-in via `next_hash`, closes Service Worker, Realtime, and timer leaks, fixes six `Y.Doc` leaks, and adds a **Re-enable email** flow for bounced accounts. Detail: `apps/webapp/CHANGELOG.md`, `apps/hocuspocus.server/CHANGELOG.md` ([#857](https://github.com/docs-plus/docs.plus/issues/857), [#859](https://github.com/docs-plus/docs.plus/issues/859), [#861](https://github.com/docs-plus/docs.plus/issues/861)).
 - Change digest emails and History Compare now show clear diffs when you replace or update images, videos, embeds, Mermaid diagrams, checklists, dividers, or custom extension blocks instead of blank sections. Detail: `apps/hocuspocus.server/CHANGELOG.md`, `apps/webapp/CHANGELOG.md`, `packages/doc-diff/CHANGELOG.md` ([#864](https://github.com/docs-plus/docs.plus/issues/864)).
 
@@ -186,11 +93,6 @@ This file is the product changelog. Every app, package and extension keeps its o
 - Every import is now refused when it holds more than 50,000 nodes, nests deeper than 100
   levels, or when its saved state would pass 12 MiB. A larger document could not open in a browser
   ([#722](https://github.com/docs-plus/docs.plus/issues/722)).
-- The MCP HTTP transport now limits JSON-RPC batch amplification, bounds open SSE streams,
-  closes rate-limit bypasses, and bounds Markdown nesting depth (`MAX_MARKDOWN_NESTING = 32`)
-  and AST size before recursive walks
-  ([#811](https://github.com/docs-plus/docs.plus/issues/811),
-  [#812](https://github.com/docs-plus/docs.plus/issues/812)).
 - Added automated CodeQL (`javascript-typescript` and GitHub `actions`, `security-extended`) and
   OpenSSF Scorecard (`publish_results: true`) workflows on GitHub-hosted runners, hardened all
   three legacy Discord workflows with top-level `permissions: {}` and safe env-var shell reads,
@@ -230,16 +132,12 @@ This file is the product changelog. Every app, package and extension keeps its o
 - Hardened `apps/github-relay` after a `#releases` permission denial (`HTTP 403`) dropped the `v2.3.7` Discord post. Added startup and periodic Discord channel permission checks on internal `GET /health`, every 10 minutes while healthy and every 4 minutes while unhealthy. Stamping the timer before each request keeps failures inside Loki's 10-minute window and stops `incident-github-relay-delivery` from flapping. Gated `CI/CD GitHub Relay` deploys on permission denials, added the Loki alert (`scripts/observability/grafana/provisioning/alerting/rules-app-logs.yml`), and cleared `X-GitHub-Delivery` IDs on dropped jobs for redelivery. Converted release Markdown tables into Discord bullet lists, linked `CHANGELOG.md` and real `Compare Diff` URLs, and capped button URLs at 512 characters. Detail: [`apps/github-relay/CHANGELOG.md`](apps/github-relay/CHANGELOG.md) and [`.github/WORKFLOWS.md`](.github/WORKFLOWS.md).
 - Updated `scripts/check-next-server.ts` to skip shell `-c` wrapper processes so unrelated
   worktree shell commands containing `next dev` redirections do not fail the pre-push guard.
-- Webapp server logs in production now write single-line Pino JSON (`level` `20`/`30`/`40`/`50`,
-  `time`, `msg`, and cycle-safe serialized errors/context) so Alloy extracts `level="50"` for
-  Loki and Grafana alerts without changing browser or local dev logs. Detail:
-  `apps/webapp/CHANGELOG.md` ([#711](https://github.com/docs-plus/docs.plus/issues/711)).
 - Upgraded the `release-product` skill (`.agents/skills/release-product/SKILL.md`), refactored
   `.claude/workflows/release-product.js` into three sequential stages (`Prep` → `release-note` and
   `COVERAGE.md` → `demo-page` and `banner-brief`), and added
   `.agents/skills/release-product/scripts/check-release.ts` to verify release versions, banners,
-  `note-coverage.ts`, `docs/DEMO.md` benchmark parity and filter-link collisions, prose hygiene,
-  and `git merge-base` shipping-release credit before handover.
+  `note-coverage.ts`, multi-group `docs/DEMO.md` benchmark parity and filter-link collisions, prose
+  hygiene, and `git merge-base` shipping-release credit before handover.
 - Shared the extension byte-budget bench runner under `scripts/lib/extension-bench/`, added PR CI
   checks for `@docs.plus/extension-hypermultimedia` and `@docs.plus/extension-mermaid` alongside
   `@docs.plus/extension-hyperlink`, and deferred `helperOnlyGz` limits on the two new benches
@@ -260,20 +158,213 @@ This file is the product changelog. Every app, package and extension keeps its o
 - The image build step samples host load every 5 s and prints an "Image build calls" summary.
   The first sample took 517 s: 83 s backend, 433 s front
   ([#567](https://github.com/docs-plus/docs.plus/issues/567)).
-- Added `scripts/bench-sync-chip.ts`, `scripts/check-sync-chip.ts`, and `scripts/proxy-ws-delay.ts`
-  to benchmark pad sync-chip timing over a delayed WebSocket proxy and verify content safety
-  checks ([#835](https://github.com/docs-plus/docs.plus/issues/835)).
 - Extracts private zero-build `@docs.plus/doc-diff` (`packages/doc-diff`). Wires its tests into `scripts/check-ci.ts` and `.github/scripts/detect-change-scopes.sh`, and copies it into the webapp, backend, and admin Dockerfiles. Detail: `packages/doc-diff/CHANGELOG.md` ([#864](https://github.com/docs-plus/docs.plus/issues/864), [#865](https://github.com/docs-plus/docs.plus/issues/865)).
 - Adds the volume-guarded `worker-email-complaint-rate-high` (`> 0.10%` 7d) Grafana alert, switches `worker-notification-job-failures` to `for: 0s` across both `push` and `email` `pgmq` queues, and links every worker alert to `docs/RUNBOOK-backend.md` in `scripts/observability/grafana/provisioning/alerting/rules-workers.yml` ([#859](https://github.com/docs-plus/docs.plus/issues/859), [#866](https://github.com/docs-plus/docs.plus/issues/866)).
 - Adds `apps/hocuspocus.server/scripts/backfill-follow-state.ts` (dry-run by default) to promote existing owners and editors into 3-state `'following'` without touching passive visitors or sticky mutes ([#863](https://github.com/docs-plus/docs.plus/issues/863)).
 
 ### Migration
 
-- Deploy `apps/hocuspocus.server` before `apps/webapp` so `GET /api/documents/:slug/markdown` is
-  live before Next.js content negotiation serves `Accept: text/markdown`
-  ([#822](https://github.com/docs-plus/docs.plus/issues/822)). See
-  [`apps/hocuspocus.server/CHANGELOG.md`](apps/hocuspocus.server/CHANGELOG.md#migration).
 - Follow the `v2.3.9` rollout order in [`apps/hocuspocus.server/CHANGELOG.md`](apps/hocuspocus.server/CHANGELOG.md#migration). It covers legal pages, `BULK_READ`, Push BullMQ drain, eight Supabase migrations, hosted Supabase Auth email templates, both backfills, three Prisma migrations, and `(build): back front observability` rollout ([#856](https://github.com/docs-plus/docs.plus/issues/856)–[#866](https://github.com/docs-plus/docs.plus/issues/866)).
+
+## [2.3.8] — 2026-12-05
+
+### Highlights
+
+- **Faster opens and 56 % smaller live collab database.** Clearing legacy `y-tiptap` position-migration maps in place cut `/demo` download size on the collaboration socket by `88 %` (`2,645,182 B` to `298,505 B`), cut `/demo` fill time by `31 %` (`4,135.5 ms` to `2,852 ms`), cut server pad load `p50` by `83 %` (`0.0714 s` to `0.0119 s`) and `p95` by `95 %` (`1.9614 s` to `0.0856 s`), cut WebSocket stall-hours by `91 %` (`57` to `5`, `0` in the last 6 days), and shrank stored pad heads in our live collab database by `56 %` (`41,337,505 B` to `17,904,331 B`) ([#738](https://github.com/docs-plus/docs.plus/issues/738), [#701](https://github.com/docs-plus/docs.plus/issues/701)).
+- **Local-first reopen, honest sync chip, and zero leaked tabs.** Reopening a cached pad hydrates from IndexedDB first, cutting socket traffic by `99 %` (`3,586,811 B` to `746 B` sent on a `3.59 MB` pad, `n = 5`, local production build on one laptop) and dropping `1009` disconnects to `none` on a `17,479,621 B` (`16.67 MiB`, over the `16 MiB` frame limit) pad (`n = 1`, `60 s` observation, local production build on one laptop) ([#740](https://github.com/docs-plus/docs.plus/issues/740)). The sync chip waits for server confirmation (`5 of 5` premature `"Synced"` flashes down to `none` under a `1,000 ms` one-way delay, `n = 5`, local production build on one laptop) ([#835](https://github.com/docs-plus/docs.plus/issues/835)), and switching pads 20 times now keeps `1` live document in memory instead of `21` (`95 %` fewer, `2` runs each, local production build on one laptop) ([#781](https://github.com/docs-plus/docs.plus/issues/781), [#782](https://github.com/docs-plus/docs.plus/issues/782)).
+- **Duplicate any public document, edit picture alt text, and connect AI tools.** Signed-in people can now duplicate any readable public or Open page into their own editable copy ([#820](https://github.com/docs-plus/docs.plus/issues/820)), edit image **Alt text** from the picture toolbar `⋯` menu ([#798](https://github.com/docs-plus/docs.plus/issues/798)), open `/llms.txt` or **Connect AI app (MCP)** from Command jump (`⌘+⇧+K`) ([#821](https://github.com/docs-plus/docs.plus/issues/821)), fetch raw Markdown on public pages with `Accept: text/markdown` ([#822](https://github.com/docs-plus/docs.plus/issues/822)), and create **Invite only** pads directly from connected AI apps ([#815](https://github.com/docs-plus/docs.plus/issues/815)).
+- **Link previews hold up under load, and extensions stay sharp.** In the `1 CPU / 512 MiB` lab test on one laptop, link previews cut burst fetches by `98 %` (`64` to `1`, `3` runs each), cut frozen-cache latency by `96 %` (`3` runs before / `2` after, IP rate limit off), stopped `60 %` good-link loss beside `20` unresponsive sites/s under the new `64`-slot cap (`0 of 2,000`, `3` runs before / `2` after), and cut length-declared image memory by `28–36 %` with zero OOMs (`3` runs each) ([#786](https://github.com/docs-plus/docs.plus/issues/786)–[#791](https://github.com/docs-plus/docs.plus/issues/791)). Extensions remain at `2.3.0` on npm (holding the next family publish for `2.4.0`), while docs.plus runs the new `@docs.plus/extension-hyperlink` (`HyperlinkBase`, single-pass autolink, tree-shaking, 5 link-editing fixes; [#769](https://github.com/docs-plus/docs.plus/issues/769)–[#778](https://github.com/docs-plus/docs.plus/issues/778), [#780](https://github.com/docs-plus/docs.plus/issues/780)) and `@docs.plus/extension-hypermultimedia` (**Alt text**; [#798](https://github.com/docs-plus/docs.plus/issues/798)) improvements from source.
+- **Tighter MCP, OAuth, and parser security.** OAuth consent now judges every registered redirect URI ([#810](https://github.com/docs-plus/docs.plus/issues/810)), `/api/mcp` rejects JSON-RPC batch arrays and closes unused subscription streams ([#811](https://github.com/docs-plus/docs.plus/issues/811)), Private-document slug existence is hidden on MCP errors ([#814](https://github.com/docs-plus/docs.plus/issues/814)), Markdown parsing bounds nesting depth at `32` levels ([#812](https://github.com/docs-plus/docs.plus/issues/812)), and `rest-api` serializes large snapshot decodes (`>= 4 MiB`) behind a `768M` cap (`821.8` to `769.4 MiB`, `6 %` less peak memory on concurrent local `.docx` exports, `n = 5`) ([#754](https://github.com/docs-plus/docs.plus/issues/754)).
+
+### Migration
+
+There are **no Supabase or Prisma database migrations** in 2.3.8. Deploy `apps/hocuspocus.server` before `apps/webapp` so `GET /api/documents/:slug/markdown` is live before Next.js content negotiation serves `Accept: text/markdown` ([#822](https://github.com/docs-plus/docs.plus/issues/822)), and raise `rest-api` from `512M` to `768M` ([#754](https://github.com/docs-plus/docs.plus/issues/754)). Follow the full checklist in [`apps/hocuspocus.server/CHANGELOG.md`](apps/hocuspocus.server/CHANGELOG.md#238--2026-12-05).
+
+### Added
+
+- Images now include an **Alt text** action in the media toolbar's `⋯` More actions menu to edit
+  or clear a picture's description in one undoable step, syncing the live `<img>` DOM and Markdown
+  export ([#798](https://github.com/docs-plus/docs.plus/issues/798)).
+- Anyone signed in can now duplicate any readable public or Open document into their own copy
+  ([#820](https://github.com/docs-plus/docs.plus/issues/820)).
+- AI coding agents and crawlers get `/llms.txt` (`200 text/plain; charset=utf-8`), and Command
+  jump (`⌘+⇧+K` / `Ctrl+Shift+K`) adds a **Connect AI app (MCP)** link to `/mcp`
+  ([#821](https://github.com/docs-plus/docs.plus/issues/821)).
+- Public pad URLs now answer with raw Markdown when a client asks for `Accept: text/markdown`
+  (without creating drafts or leaking Private documents)
+  ([#822](https://github.com/docs-plus/docs.plus/issues/822)).
+- Connected AI apps can now create **Invite only** documents directly through `create_document`
+  with `private: true` ([#815](https://github.com/docs-plus/docs.plus/issues/815)).
+
+### Changed
+
+- Server snapshot persistence now clears legacy `@tiptap/y-tiptap` `3.0.10` position-migration
+  maps in place without rebuilding document history. State vectors stay equal and stored heads
+  shrink: a synthetic `12,551,504 B` (`12.55 MB`) seed drops to `297,365 B` (`97 %` less). In production pass 1,
+  the backfill cleared `125` heads (`15,568,003 B` to `4,183,427 B`, `73 %` less, `0` refused),
+  and total stored heads fell from `41,337,505 B` (`1,085` heads) to `17,904,331 B` (`1,118`
+  heads, `56 %` less; `0` marked left). Opening `/demo` (`n = 10`, production) dropped from
+  `2,645,182 B` to `298,505 B` on the collab socket (`88 %` fewer bytes) and from `4,135.5 ms` to
+  `2,852 ms` to fill (`31 %` less time); 7-day server room load `p50` fell `0.0714 s` to `0.0119 s`
+  (`83 %` less time), `p95` fell `1.9614 s` to `0.0856 s` (`95 %` less time), and WS stall-hours
+  fell from `57` to `5` (`91 %` fewer; `0` alerts). Detail: `apps/hocuspocus.server/CHANGELOG.md`
+  ([#738](https://github.com/docs-plus/docs.plus/issues/738)).
+- Upgraded all `@tiptap/*` packages to `3.33.1` and `@tiptap/y-tiptap` to `^3.3.0`, and removed
+  the local `3.0.10` patch. Added one-shot `onContentError` GlitchTip reporting so schema-invalid
+  documents cannot fail silently. Detail: `apps/webapp/CHANGELOG.md`
+  ([#701](https://github.com/docs-plus/docs.plus/issues/701)).
+- The pad collaboration client now waits for the local IndexedDB mirror to hydrate
+  (`waitForLocalMirror`, capped at `1,000 ms`, non-blocking when IndexedDB is missing or throws)
+  before constructing `HocuspocusProvider`. On reopen (`n = 5`, local production build on one
+  laptop): for a `3.59 MB` pad, socket sent bytes fell from `3,586,811 B` to `746 B` (`99 %` less)
+  and received bytes fell from `3,586,297 B` to `247 B` (`99 %` less); for a `12.57 MB` pad, sent
+  bytes fell from `12,572,169 B` to `746 B` (`99 %` less) and received bytes fell from
+  `12,571,655 B` to `247 B` (`99 %` less). On a `17,479,621 B` (`16.67 MiB`, over the `16 MiB`
+  frame limit) local copy (`n = 1`, `60 s` observation, local production build on one laptop),
+  `1009` closes fell from `1` to `none` (`82 %` fewer bytes sent). Detail:
+  `apps/webapp/CHANGELOG.md` ([#740](https://github.com/docs-plus/docs.plus/issues/740)).
+- The pad sync status chip now waits for server confirmation via `unsyncedChanges` instead of
+  claiming `"Synced"` on local transmit alone. Under a `1,000 ms` one-way WebSocket delay
+  (`n = 5`, local production build on one laptop), premature `"synced"` fell from `5 of 5` to
+  `0 of 5` (`none`). Detail: `apps/webapp/CHANGELOG.md`
+  ([#835](https://github.com/docs-plus/docs.plus/issues/835)).
+- Link previews hold up under heavy load. On one server at 1 CPU and 512 MiB in a lab test on one
+  laptop: a flood of link previews no longer crashes it, length-declared images use `28–36 %` less
+  memory (`503–511.4 MiB` to `323.2–359.7 MiB`) at 100 per second (`0/3` OOMs at `200/s`, `3` runs
+  each), a frozen cache answers in `96 %` less time (`10,044.88–10,076.01 ms` to `315.75–316.58 ms`,
+  `3` runs before / `2` after, IP rate limit off), and 500 requests for one new link make `1` fetch
+  instead of `64` (`98 %` fewer, `3` runs each). Under the new `64`-slot cap, a preview for a site
+  that never answers now gives up after `3 s` instead of `8 s`, so beside 20 such links per second,
+  good links no longer lose their preview (`0 of 2,000` vs `1,208–1,210 of 2,000`, `3` runs before /
+  `2` after). Detail:
+  `apps/hocuspocus.server/CHANGELOG.md`
+  ([#786](https://github.com/docs-plus/docs.plus/issues/786),
+  [#787](https://github.com/docs-plus/docs.plus/issues/787),
+  [#789](https://github.com/docs-plus/docs.plus/issues/789),
+  [#790](https://github.com/docs-plus/docs.plus/issues/790),
+  [#791](https://github.com/docs-plus/docs.plus/issues/791)).
+- `rest-api` now runs one large snapshot decode (`>= 4 MiB`) at a time across export, duplicate,
+  content read, version read, version diff, and MCP cold read, and raises its memory limit from
+  `512M` to `768M`. A second large read waits up to `10 s` and returns `503` (`Retry-After: 10`)
+  if the slot stays busy; exports show `"This document is busy. Try again in a few seconds."` and
+  duplicate shows `"The server is busy right now. Try again in 10 seconds."`. In local `n = 5`
+  concurrent `12.55 MB` `.docx` exports on one laptop, peak RSS dropped from `821.8 MiB` to
+  `769.4 MiB` (`6 %` less); over 7 days on our live site, peak RSS stayed below baseline
+  (`318,136,320 B` vs `356,745,216 B`, `0` restarts, `0` large-decode fires). Detail:
+  `apps/hocuspocus.server/CHANGELOG.md`
+  ([#754](https://github.com/docs-plus/docs.plus/issues/754)).
+- MCP live reads and writes now route directly to the collaboration replica holding the open room
+  through a Redis room-owner registry, eliminating stale `rev` conflicts across replicas. Detail:
+  `apps/hocuspocus.server/CHANGELOG.md` ([#816](https://github.com/docs-plus/docs.plus/issues/816)).
+- The OAuth consent page now evaluates every registered redirect URI (weakest trust wins), marks
+  Cursor as `"On this computer"` (`local`), and limits client redirect lookups
+  ([#810](https://github.com/docs-plus/docs.plus/issues/810)).
+- Extension improvements running in docs.plus (npm lockstep publish held for `2.4.0`):
+  `@docs.plus/extension-hyperlink` adds `HyperlinkBase` (`-6,623 B` min / `-1,982 B` gz vs prior
+  `Hyperlink`, `-6,873 B` min / `-2,086 B` gz vs HEAD `Hyperlink` on a StarterKit app via esbuild
+  on one laptop; `-2 kB` first-load JS in docs.plus, local `build:ci`), single-pass autolink
+  (`43–48 %` less paste time, `17–24 %` less select-all Bold time in the 2,000-line extension
+  benchmark, `6` sessions in headless Chrome on one laptop — not a full pad), tree-shakeable ESM
+  helpers (`normalizeHref` `121,842 B` to `9,861 B` gz, `91 %` smaller; `368,244 B` to `19,997 B`
+  min, `94 %` smaller, esbuild on one laptop), and typed special-URL rows. Detail:
+  `extensions/extension-hyperlink/CHANGELOG.md`, `packages/floating-popover/CHANGELOG.md`
+  ([#769](https://github.com/docs-plus/docs.plus/issues/769),
+  [#773](https://github.com/docs-plus/docs.plus/issues/773),
+  [#774](https://github.com/docs-plus/docs.plus/issues/774),
+  [#775](https://github.com/docs-plus/docs.plus/issues/775),
+  [#776](https://github.com/docs-plus/docs.plus/issues/776)).
+
+### Fixed
+
+- Markdown paste no longer freezes a live pad on deep input, keeps pasted links on `hyperlink`,
+  and reliably detects tables, task lists, and multi-heading pastes
+  ([#817](https://github.com/docs-plus/docs.plus/issues/817)).
+- Typing a closing ` ``` ` or `~~~` fence and pressing `Enter` exits code blocks cleanly,
+  opening fences accept tags like `c++` and `c#`, and WebDriver browser sessions suppress the
+  new-pad pro-tip toast ([#818](https://github.com/docs-plus/docs.plus/issues/818)).
+- The pad editor, Pad title, toolbar, and Block style control now expose complete accessible
+  names and ARIA roles ([#819](https://github.com/docs-plus/docs.plus/issues/819)).
+- MCP read media markers (`[image: <alt>]`, `[upload in progress]`, `[file]`), Open-document
+  refusals, `move_block` annotations, write-tool `outputSchema`, MCP CORS headers, and edit-tool
+  guards in `replace_text`, `append_to_document`, and `rewrite_section` are fixed
+  ([#813](https://github.com/docs-plus/docs.plus/issues/813),
+  [#814](https://github.com/docs-plus/docs.plus/issues/814)).
+- Links behave: formatting part of a link keeps the whole link (in both the pad and chat composer),
+  a link keeps its own address when you type next to it, a removed link stays removed while others
+  edit, Enter inside a link gives two linked halves that one undo joins again, and a dictated
+  phrase links a URL in its middle.
+  Detail: `extensions/extension-hyperlink/CHANGELOG.md`
+  ([#770](https://github.com/docs-plus/docs.plus/issues/770),
+  [#771](https://github.com/docs-plus/docs.plus/issues/771),
+  [#772](https://github.com/docs-plus/docs.plus/issues/772),
+  [#778](https://github.com/docs-plus/docs.plus/issues/778),
+  [#780](https://github.com/docs-plus/docs.plus/issues/780)).
+- Moving between pads no longer keeps the pads you left in memory. After 20 pad switches, live
+  documents fall from 21 to 1 (`95 %` fewer, `2` runs each), in a local production build on one
+  laptop
+  ([#781](https://github.com/docs-plus/docs.plus/issues/781),
+  [#782](https://github.com/docs-plus/docs.plus/issues/782)).
+- GlitchTip web and worker containers now share a named `glitchtip-uploads` volume at
+  `/code/uploads`. Uploaded webapp sourcemaps persist across restarts, assemble into
+  `sourcecode_debugsymbolbundle` (`0` to `110` bundles), and symbolicate live production client
+  events back to original `src/` paths and source lines
+  ([#841](https://github.com/docs-plus/docs.plus/issues/841)).
+- The admin Documents row-actions menu now renders in a Floating UI portal so it is never clipped
+  by the table's horizontal scroll box, even on single-row search results. Detail:
+  `apps/admin-dashboard/CHANGELOG.md` ([#849](https://github.com/docs-plus/docs.plus/issues/849)).
+- Creating a document with initial content now selects only public metadata columns, fixing
+  `BigInt` JSON serialization on `POST /api/documents`. Detail:
+  `apps/hocuspocus.server/CHANGELOG.md` ([#855](https://github.com/docs-plus/docs.plus/issues/855)).
+
+### Security
+
+- The MCP HTTP transport now rejects JSON-RPC batch arrays, disables unused live-subscription
+  streams, closes rate-limit bypasses, closes the Private-document slug existence oracle on MCP
+  access errors, and bounds Markdown nesting depth (`MAX_MARKDOWN_NESTING = 32`) and AST size
+  before recursive walks
+  ([#811](https://github.com/docs-plus/docs.plus/issues/811),
+  [#812](https://github.com/docs-plus/docs.plus/issues/812),
+  [#814](https://github.com/docs-plus/docs.plus/issues/814)).
+
+### Documentation
+
+- Synced public docs and the demo page for `2.3.8`: added `## docs.plus 2.3.8` (with `d26`–`d29`
+  illustrations, grouped benchmark tables, and a Mermaid AI/Markdown flow) and fixed four body
+  truth-drift items in `docs/DEMO.md`; refreshed `.github/assets/star-demo-{light,dark}.webp`
+  (`100` stars); updated `README.md`, `docs/media-in-markdown.md`, `docs/mcp/{README,reference}.md`,
+  `apps/hocuspocus.server/API.md`, `docs/api/{README,authentication}.md`, and
+  `docs/self-hosting/{README,install}.md` (Cursor `"On this computer"`, Invite only create,
+  `[image: <alt>]`, `has no owner`, `32`-level nesting cap, `400`/`404`/`415` MCP transport
+  errors, dedicated rate limiters, `14 GB` RAM, and eight Traefik host rules)
+  ([#798](https://github.com/docs-plus/docs.plus/issues/798),
+  [#810](https://github.com/docs-plus/docs.plus/issues/810)–[#812](https://github.com/docs-plus/docs.plus/issues/812),
+  [#814](https://github.com/docs-plus/docs.plus/issues/814),
+  [#815](https://github.com/docs-plus/docs.plus/issues/815),
+  [#820](https://github.com/docs-plus/docs.plus/issues/820)–[#822](https://github.com/docs-plus/docs.plus/issues/822)).
+
+### Internal
+
+- Webapp server logs in production now write single-line Pino JSON (`level` `20`/`30`/`40`/`50`,
+  `time`, `msg`, and cycle-safe serialized errors/context) so Alloy extracts `level="50"` for
+  Loki and Grafana alerts without changing browser or local dev logs. Detail:
+  `apps/webapp/CHANGELOG.md` ([#711](https://github.com/docs-plus/docs.plus/issues/711)).
+- Bounded extension Cypress browser concurrency (`EXTENSION_CONCURRENCY=3`, 2 s stagger,
+  longest-first scheduling, 15 s heartbeats) and parallelized independent `scripts/check-ci.ts`
+  gates across four stages, cutting full local `check:ci` from `354.6 s` to `176.3 s` (`50 %` less
+  time) and all six extension Cypress suites from `253.0 s` (with `> 15 m` hangs) to `89.2 s`
+  (`64 %` less time, `0` hangs) on one macOS laptop
+  ([#868](https://github.com/docs-plus/docs.plus/issues/868)).
+- Added `scripts/bench-sync-chip.ts`, `scripts/check-sync-chip.ts`, and `scripts/proxy-ws-delay.ts`
+  to benchmark pad sync-chip timing over a delayed WebSocket proxy and verify content safety
+  checks ([#835](https://github.com/docs-plus/docs.plus/issues/835)).
+- Raised `realtime-ws-loaded-bytes` Grafana threshold from `30e6 B` to `50e6 B` from observed
+  production RSS slope ([#842](https://github.com/docs-plus/docs.plus/issues/842)), added
+  link-metadata metrics and `1 CPU / 512 MiB` lab benchmark suites
+  ([#792](https://github.com/docs-plus/docs.plus/issues/792),
+  [#793](https://github.com/docs-plus/docs.plus/issues/793)), accepted the measured image-stream
+  outbound-fetch ruling ([#788](https://github.com/docs-plus/docs.plus/issues/788)), and closed
+  link-icon viewport lazy-loading as measured with no code change
+  ([#777](https://github.com/docs-plus/docs.plus/issues/777)).
 
 ## [2.3.7] — 2026-11-30
 

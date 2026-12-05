@@ -40,11 +40,6 @@ This app is private and ships inside docs.plus, so each heading names the docs.p
 
 ### Fixed
 
-- `ActionsDropdown` now renders through `@floating-ui/react` (`FloatingPortal`, `strategy: 'fixed'`,
-  `flip`, `shift`, `useClick`, `useDismiss`, `useRole`) so the Documents table's `overflow-x-auto`
-  wrapper no longer clips the row-actions menu on the last row or single-row searches, while
-  adding `Escape` dismissal and removing per-row document `mousedown` listeners
-  ([#849](https://github.com/docs-plus/docs.plus/issues/849)).
 - Uses category-specific badges (`pushCategoryBadge`) in failed push tables, aligns `DeliveryHealthCard` complaint-rate tone with rounded percentages, and splits `DeliveryFailuresTab` (`PushFailuresSection`, `EmailBouncesSection`, `EmailDlqSection`) and `DeliveryConfigTab` (`EmailSetupCard`, `DigestSettingsCard`) into focused components ([#859](https://github.com/docs-plus/docs.plus/issues/859), [#866](https://github.com/docs-plus/docs.plus/issues/866)).
 
 ### Removed
@@ -65,6 +60,16 @@ This app is private and ships inside docs.plus, so each heading names the docs.p
 
 - `docker/Dockerfile.bun` copies `apps/github-relay/package.json` so `bun install --frozen-lockfile` resolves the workspace member.
 - `docker/Dockerfile.bun` copies `packages/doc-diff/package.json` so `bun install --frozen-lockfile` resolves `@docs.plus/doc-diff` ([#864](https://github.com/docs-plus/docs.plus/issues/864)).
+
+## [2.3.8] — 2026-12-05
+
+### Fixed
+
+- `ActionsDropdown` now renders through `@floating-ui/react` (`FloatingPortal`, `strategy: 'fixed'`,
+  `flip`, `shift`, `useClick`, `useDismiss`, `useRole`) so the Documents table's `overflow-x-auto`
+  wrapper no longer clips the row-actions menu on the last row or single-row searches, while
+  adding `Escape` dismissal and removing per-row document `mousedown` listeners
+  ([#849](https://github.com/docs-plus/docs.plus/issues/849)).
 
 ## [2.3.7] — 2026-11-30
 

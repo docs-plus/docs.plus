@@ -4,6 +4,10 @@ All notable changes to `@docs.plus/extension-indent` are documented here. The fo
 
 ## [Unreleased]
 
+### Changed
+
+- Raised `@tiptap/core` and `@tiptap/pm` peer dependency floors from `^3.32.2` to `^3.33.1` via the workspace catalog ([#701](https://github.com/docs-plus/docs.plus/issues/701)).
+
 ### Fixed
 
 - `Tab` and `Shift-Tab` inside nested mixed lists (for example a `taskItem` inside a `listItem`,

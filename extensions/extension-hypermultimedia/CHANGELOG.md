@@ -30,6 +30,11 @@ historical Conventional Commits format. The project adheres to
   `HyperImagePastePlugin` through `isSafeMediaSrc`, and escaped backslashes alongside brackets
   when serializing image alt text to Markdown.
 
+### Changed
+
+- Raised `@tiptap/core` and `@tiptap/pm` peer dependency floors from `^3.32.2` to `^3.33.1` via the
+  workspace catalog ([#701](https://github.com/docs-plus/docs.plus/issues/701)).
+
 ### Internal
 
 - Added a gzip byte-budget bench (`scripts/bench/`) wired into PR CI (`starterKitAppGz`:

@@ -10,6 +10,8 @@ This package is private and ships inside docs.plus, so each heading names the do
 
 ## [Unreleased]
 
+## [2.3.8] — 2026-12-05
+
 ### Added
 
 - `'llms.txt'` is added to `RESERVED_SLUGS` so new pads cannot claim `/llms.txt`

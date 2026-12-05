@@ -4,6 +4,10 @@ All notable changes to `@docs.plus/extension-placeholder` are documented here. T
 
 ## [Unreleased]
 
+### Changed
+
+- Raised `@tiptap/core` and `@tiptap/pm` peer dependency floors from `^3.32.2` to `^3.33.1` via the workspace catalog ([#701](https://github.com/docs-plus/docs.plus/issues/701)).
+
 ### Internal
 
 - `typecheck` runs `bun check --no-script`, not `tsc --noEmit`

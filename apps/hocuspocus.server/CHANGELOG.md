@@ -27,36 +27,9 @@ This file is the operator and API changelog. The pad product lives in the [root 
 - Added `ADMIN_ALLOWED_ORIGINS` env validation (`src/config/env.schema.ts`, default
   `https://admin.docs.plus`), structured `event: 'admin.audit'` Loki logging on every mutating
   admin route, and `createFailClosedAdminLimiter` (`src/api/middleware/adminAuth.ts`).
-- `large_decode_total{route, outcome}` counts large snapshot decodes (`>= 4 MiB`) in `rest-api`
-  across `export`, `import`, `duplicate`, `content-read`, `version-read`, `version-diff`, and
-  `mcp-cold-read` with outcomes `run`, `waited`, and `refused`
-  ([#754](https://github.com/docs-plus/docs.plus/issues/754)).
-- `GET /api/documents/:slug/markdown` serves raw `text/markdown; charset=utf-8` for readable
-  public documents (`Vary: Accept`, `X-Robots-Tag: noindex, nofollow`, `Cache-Control: no-store`).
-  It never creates drafts, fails closed with `404` on missing, trashed, Private, or unpersisted
-  documents, rejects heads over `1 MiB` (`413`) before decode, coalesces hot reads with
-  `createSingleFlight`, and applies a dedicated per-IP `doc-markdown` limit (`60 / 60 s`)
-  ([#822](https://github.com/docs-plus/docs.plus/issues/822)).
-- `create_document` accepts `private: true` to create an **Invite only** document atomically
-  through `createDocumentWithContent` (`writeDocumentAccessMirror` fail-closed before commit)
-  ([#815](https://github.com/docs-plus/docs.plus/issues/815)).
-- Redis room-owner registry (`modules/document-content/infra/roomRegistry.ts`,
-  `ws:room-owners:<documentId>`) tracks live Hocuspocus room owners with periodic TTL heartbeat,
-  SSRF-validated bare `http(s)` internal origins, and read-only `zrevrangebyscore` lookup so
-  `contentClient.read()` and `contentClient.apply()` route directly to the replica holding the
-  open room without a `SyncStep2` sleep barrier or changes to `liveWrite`'s per-process lock
-  ([#816](https://github.com/docs-plus/docs.plus/issues/816)).
 - MCP `move_block` and `rewrite_section`, with their own hop modes `move` and `rewrite`. Both check
   ownership and the section `rev`. `rewrite_section` clones every kept media node into place and
   never re-creates media from Markdown ([#719](https://github.com/docs-plus/docs.plus/issues/719)), ([#720](https://github.com/docs-plus/docs.plus/issues/720)).
-- Link-metadata metrics ([#792](https://github.com/docs-plus/docs.plus/issues/792)):
-  `link_metadata_shed_total`, `link_metadata_cache_timeouts_total{op}`,
-  `link_metadata_joins_total`, `link_metadata_image_busy_total`,
-  `link_metadata_stage_seconds{stage, outcome}` and `link_metadata_parse_seconds{pass}`. A shed
-  answer looks like a real miss on the wire, so only these counters tell them apart. A new row on
-  the App Performance dashboard shows them. On a CPU-bound bench at 16 in flight, answers per second
-  read 4282.67-4998.47 with the metrics and 4288.2-4974.07 without (3 sessions each), so their cost
-  is below what the bench can see.
 - Adds three Prisma migrations: `20261202150000_v239_sent_log_indexes_and_statement_size_trigger` (`sentAt` indexes on `EmailSentLog` and `PushSentLog` plus `FOR EACH STATEMENT` size-counter triggers), `20261202180000_v239_documents_anchor_index` (single-statement `CREATE INDEX CONCURRENTLY` on `Documents (documentId, createdAt DESC, version DESC)`), and `20261202180100_v239_documents_section_prints` (lz4-compressed `Documents.sectionPrints` JSONB column, `fillfactor = 85`) ([#859](https://github.com/docs-plus/docs.plus/issues/859), [#865](https://github.com/docs-plus/docs.plus/issues/865)).
 - Adds `GET /api/documents/titles` (1–50 batched `documentId` lookup) and `POST /api/metrics/push-outcome` (count-only prompt telemetry). Adds admin remediation routes `POST /api/admin/audit/notifications/dlq/email/:jobId/replay`, `/discard`, and `POST /api/admin/audit/notifications/users/:id/unsuppress-email` ([#859](https://github.com/docs-plus/docs.plus/issues/859), [#862](https://github.com/docs-plus/docs.plus/issues/862), [#866](https://github.com/docs-plus/docs.plus/issues/866)).
 - Adds `adminDeliveryHealth.service.ts` (60 s cached 7-day deliverability and bell read-rate aggregates) and Prometheus counters `email_bounces_total`, `email_unsubscribe_actions_total`, and `push_prompt_outcomes_total` ([#866](https://github.com/docs-plus/docs.plus/issues/866)).
@@ -76,6 +49,146 @@ This file is the operator and API changelog. The pad product lives in the [root 
   `createSingleFlight`, reused shared BullMQ DLQ queue singletons instead of opening per-request
   Redis connections, and cached `GET /api/admin/email/setup` live provider checks for 60 s
   (`?probe=1` forces a live probe).
+- `POST /api/documents/:docId/import` caps a Word upload by caller: 40 MiB for the owner and
+  10 MiB for everyone else. The unpacked text stays capped at 40 MiB for both. The route's body
+  limit follows the owner cap. `MAX_MARKDOWN_CHARS` stays 64 KiB
+  ([#722](https://github.com/docs-plus/docs.plus/issues/722)).
+- Markdown export keeps bold, italic, strike and highlight outside the backticks of inline code, so
+  a round trip keeps them ([#721](https://github.com/docs-plus/docs.plus/issues/721)).
+- Removes the Push BullMQ queue hop (`lib/push/queue.ts`, `lib/push/service.ts`) and shallow wrappers (`lib/gateway.ts`, `lib/email/service.ts`). `lib/push/pgmqConsumer.ts` sends Web Push directly using bounded `fetch` (`AbortController` plus 4 KiB cap), `PushSentLog` dedupe, and `read_ct <= 3` ([#856](https://github.com/docs-plus/docs.plus/issues/856), [#859](https://github.com/docs-plus/docs.plus/issues/859)).
+- Consolidates 19 legacy `src/lib/email/` files into focused modules (`delivery.ts`, `digest.ts`, `dlq.ts`, `newDocumentEmail.ts`, `pgmqConsumer.ts`, `queue.ts`, `settings.ts`) and removes `./pgmqConsumer` from barrel exports so `rest-api` never bundles worker consumers. Lazy-initializes `EmailQueue`, caps SMTP timeouts at 15 s, resolves digest heading labels from `cardData.outline` without decoding Yjs, and adds silent adaptive `'auto'` digest grouping (`1–2` per-doc, `3+` combined) plus `unfollow_doc`, `weekly`, and 15-minute `undo` tokens ([#857](https://github.com/docs-plus/docs.plus/issues/857), [#859](https://github.com/docs-plus/docs.plus/issues/859), [#860](https://github.com/docs-plus/docs.plus/issues/860)).
+- Updates `contentChangeFanout.ts` to pass split `p_editor_ids` (promotes `'none' -> 'following'`) and `p_occupant_ids` (suppresses only) to the 6-arg `notify_document_content_change` RPC. Switches `document-changes` to shared `@docs.plus/doc-diff` ([#863](https://github.com/docs-plus/docs.plus/issues/863), [#864](https://github.com/docs-plus/docs.plus/issues/864)).
+- Adds `maxReadCount`, 180 s visibility timeout, batched `.in()` settles, and `acquireLargeDecode` around digest snapshot reads in `pgmqConsumer.ts`. Sequences SIGTERM drains (including `Last left` flushes) and tracks every Redis socket ([#859](https://github.com/docs-plus/docs.plus/issues/859), [#864](https://github.com/docs-plus/docs.plus/issues/864)).
+- Makes `configureVapid()` tri-state (`ready` / `off` / `invalid`), passes runtime `appUrl` into `@docs.plus/email-templates`, bounds `POST /api/email/validate` MX lookups to 2 s with rate limiting, and collapses WebSocket `onAuthenticate` into one metadata query ([#857](https://github.com/docs-plus/docs.plus/issues/857), [#865](https://github.com/docs-plus/docs.plus/issues/865)).
+
+### Fixed
+
+- `updateDocumentFlags` (`src/api/services/documents.service.ts`) now clears `readOnly: false`
+  atomically when turning `isPrivate: true` without bumping `updatedAt`.
+- `bulkDeleteStale` (`src/api/services/adminStaleDocuments.service.ts`) enforces a 7-day floor on
+  `minAgeDays` and re-verifies live view stats in chunks via `get_document_view_stats_batch`
+  before purging ([#578](https://github.com/docs-plus/docs.plus/issues/578)).
+- Hardened server shutdown, search, conversion, MCP, and link-metadata boundaries:
+  - Moved `mcpModule.close()` after `server.stop()` drain and made `shutdown()` idempotent in both
+    `src/index.ts` and `src/hocuspocus.server.ts`.
+  - Removed double `decodeURIComponent` in `documentSearch.service.ts` (avoiding `500` on `%`) and
+    returned empty results on punctuation-only queries.
+  - Returned `422` for corrupt DEFLATE streams in `zipInflateSize.ts`, blocked anonymous ownership
+    on `PUT /api/documents/:docId`, gated `GET /:documentId/export` behind `acquireLargeDecode`,
+    and reused `withinTimeout` with DNS failure backoff in `roomRegistry.ts`.
+  - Added `requireNonAnonymousUser` and per-user rate limiting to
+    `GET /api/connected-apps/redirects`, aborted unconsumed oEmbed streams in `finally`, and
+    capped `readHead.ts` `readTail` buffers to `limit`.
+- `createServerFactory` now passes `capabilities: { tools: { listChanged: false } }` to `McpServer`,
+  matching the fixed tool set and stopping clients from opening unused `subscriptions/listen`
+  streams ([#460](https://github.com/docs-plus/docs.plus/issues/460)).
+- Syncs `document_access.is_deleted` fail-closed across delete, restore, and `scripts/backfill-document-access.ts`. Scrubs `EmailSentLog` in `eraseAccounts` via `{ id, email }` and passes `document_id` on `NotificationEmailRequest` ([#856](https://github.com/docs-plus/docs.plus/issues/856)).
+- Closes six `Y.Doc` leaks across worker and REST paths via `withYdoc` and drops the redundant hourly drift pass in `retention.ts` ([#859](https://github.com/docs-plus/docs.plus/issues/859)).
+- Fixes empty Change digest diffs when editing media, embeds, Mermaid diagrams, dividers, task checkboxes, code languages, legacy PascalCase media, or unknown extension nodes (`compareDocs.ts` and decomposed `diffSections.ts` / `diffSchema.ts` / `extractReadableText.ts` / `classifyChanges.ts` / `buildChangeRuns.ts`). Unknown nodes fall back to diff-only nodes instead of throwing, and in-place replacements render readable HTML and plain-text diff runs ([#864](https://github.com/docs-plus/docs.plus/issues/864)).
+- Fixes SMTP bounce counter increments (`emailBouncesTotal` inside `recordEmailBounce`, seeded at startup), logs failed PostgREST writes and guards malformed `push_credentials` in `lib/push/sender.ts`, settles stripped aggregate-digest rows as `'skipped'` via `queue_ids_by_doc`, drains in-flight DLQ moves during `closeEmailQueue`, makes new-document rate limiting atomic in Redis Lua (`lib/email/newDocumentEmail.ts`), and eliminates per-message PGMQ batch N+1 lookups via `cachedInBatch` ([#857](https://github.com/docs-plus/docs.plus/issues/857), [#859](https://github.com/docs-plus/docs.plus/issues/859), [#866](https://github.com/docs-plus/docs.plus/issues/866)).
+
+### Security
+
+- Hardened `/api/admin/*` (`src/api/middleware/adminAuth.ts`, `src/lib/jwtClaims.ts`,
+  `src/lib/auth.ts`, `docker-compose.prod.yml`): reject expired JWTs immediately with
+  `isJwtExpired`, verify tokens live (`bypassCache: true`) so revoked admins lose access at once,
+  enforce `ADMIN_ALLOWED_ORIGINS` in production, isolate admin routes onto per-admin Redis rate
+  limiters (`300 / 15 min` reads, `60 / 15 min` fail-closed mutations in production, `5 / 15 min`
+  fail-closed ghost confirmation resend), log structured `event: 'admin.audit'` lines for Loki,
+  and mount a dedicated Traefik `rest-api-admin` router without `retry@file` (plus
+  `ADMIN_TRAEFIK_MIDDLEWARES` for optional IP/VPN allowlists on the dashboard).
+- The import route refuses a result over `MAX_CONTENT_NODES` (`TOO_MANY_NODES`), deeper than
+  `MAX_CONTENT_DEPTH` (`TOO_DEEP`), or whose Yjs state would pass `MAX_WS_MESSAGE_BYTES` less 4 MiB
+  (`TOO_LARGE_TO_OPEN`). A larger document could not open in a browser.
+  `scripts/bench-import.ts` holds the adversarial bench
+  ([#722](https://github.com/docs-plus/docs.plus/issues/722)).
+- Requires `EMAIL_UNSUBSCRIBE_SECRET` in production when email is active and adds constant-time `EMAIL_UNSUBSCRIBE_SECRET_PREVIOUS` rotation. Treats spam complaints identically to hard bounces for auto-suppression ([#857](https://github.com/docs-plus/docs.plus/issues/857)).
+
+### Removed
+
+- Removed dead admin analytics endpoints (`/stats/retention`, `/stats/dau-trend`,
+  `/stats/activity-heatmap`, `/stats/top-active-documents`, `/stats/communication`,
+  `/stats/notification-reach`, `/stats/views/batch-trends`), replaced `POST /users/:id/toggle-admin`
+  with idempotent `PUT /users/:id/admin`, replaced `POST /audit/ghost-accounts/resend-confirmation`
+  with `POST /audit/ghost-accounts/:id/resend-confirmation`, and removed `/documents/stats`,
+  `/documents/:slug/views`, `/documents/:slug/preview`, `/users/document-counts`, and
+  `/audit/media-storage/summary` in favor of the domain endpoints.
+
+### Internal
+
+- `docker/Dockerfile.bun` copies `apps/github-relay/package.json` so `bun install --frozen-lockfile` resolves the workspace member.
+- `docker/Dockerfile.bun` copies `packages/doc-diff` so backend images resolve `@docs.plus/doc-diff` ([#864](https://github.com/docs-plus/docs.plus/issues/864)).
+- Adds an idempotent local review seeder (`make seed-local`, workspace script `seed`, `scripts/seed-review-document.ts`, and `scripts/seed-review/*`) gated by seven local-only environment checks (`PERSIST_TO_LOCAL_STORAGE=true`, loopback Postgres/Supabase/Redis/Web URLs, Supabase CLI local secret/JWT issuer check, and `local|review|seed` slug prefix). Purges prior seed data through `purgeDocumentFootprint` before minting a fresh `documentId` with six schema-validated multi-client Yjs versions (`sectionPrints`, `changeSummary`, `DocumentClientAuthor` including an anonymous contributor, `DocumentFavorite`, `cardData`, grid `preview`), 15 chat channels, uploaded local media (3-photo mosaic, playable 40-bar WAV voice note, `.md` checklist), text and media comment anchors, pins, three-state bookmarks, all six notification bell categories, and `#token_hash=` local magic links ([#877](https://github.com/docs-plus/docs.plus/issues/877)).
+- `scripts/probe-ws-frame-repeat.ts` checks whether the WebSocket server repeats large frames, with
+  permessage-deflate off and on. On Bun 1.4.4 arm64, wire bytes matched sent bytes in all 30 runs.
+  Bun 1.4.3, the control, repeated frames at 4 MiB in 5 of 5 runs. The amd64 run is still owed
+  ([#602](https://github.com/docs-plus/docs.plus/issues/602)).
+
+### Migration
+
+- Push Supabase migration `20261201120000_admin_dashboard_integrity_and_scale.sql` and run Prisma
+  migration `20261201120000_admin_document_size_and_indexes` before deploying `@docs.plus/hocuspocus`
+  and `@docs.plus/admin-dashboard`. Self-hosters must set `ADMIN_ALLOWED_ORIGINS=https://<ADMIN_HOST>`
+  in `.env.production` (defaults to `https://admin.docs.plus`).
+- **`v2.3.9` notifications & email rollout (`#856`–`#866`) — follow this exact deploy order:**
+  1. **Webapp legal pages & `BULK_READ` first (or together with SQL):** Deploy `@docs.plus/webapp` with the `BULK_READ` listener (`#858`) and updated `privacy.tsx`, `terms.tsx`, and sign-in notice (`#863`) before applying `20261202140000` and `20261202190000`.
+  2. **Drain Push BullMQ before cutover:** Drain any queued jobs in Redis `push-notifications` before deploying the `hocuspocus-worker` and `rest-api` builds that remove Push BullMQ (`#859`).
+  3. **Supabase SQL, Auth templates & grants check:** Push `20261202120000` through `20261202190000` in timestamp order (`bunx supabase db push --linked`), run `packages/supabase/scripts/check-grants.sql` read-only against production, and sync `packages/supabase/templates/{confirm-signup,magic-link,change-email-address}.html` in hosted Supabase Auth settings.
+  4. **Backfills:** Run `bun scripts/backfill-document-access.ts` (dry run, then `--apply`) after `20261202120000` (`#856`). Run `bun scripts/backfill-follow-state.ts` (dry run, then `--apply`) after `20261202190000` (`#863`) so existing owners and editors become `'following'` while passive visitors stay `'none'`.
+  5. **Prisma migrations:** Run `bunx prisma migrate deploy` for `20261202150000`, `20261202180000` (single-statement `CREATE INDEX CONCURRENTLY`, runs outside a transaction), and `20261202180100` (`sectionPrints`).
+  6. **Services & alerts:** Deploy `hocuspocus-worker` -> `hocuspocus-server` -> `rest-api` -> `webapp` -> `admin-dashboard` and reload Grafana alerting rules (`rules-workers.yml`) together with `(build): back front observability` so `apps/webapp/public/email/bell.png`, email templates, and worker alerts land in step.
+  7. **Environment:** Confirm `EMAIL_UNSUBSCRIBE_SECRET` is set in production whenever email is active. Optional: `EMAIL_UNSUBSCRIBE_SECRET_PREVIOUS`, `EMAIL_REPLY_TO`, and `DOC_SECTION_CHANGE_LINE` (default `true`).
+
+## [2.3.8] — 2026-12-05
+
+### Highlights
+
+- **In-place migration-map stripping cut pad sizes, load times, and server stalls.** Clearing legacy `y-tiptap` position-migration maps shrank all stored production heads by `56 %` (`41,337,505 B` to `17,904,331 B`, `73 %` across `125` cleared heads), cut `/demo` collab socket bytes by `88 %` (`2,645,182 B` to `298,505 B`), cut server room load `p50` by `83 %` (`0.0714 s` to `0.0119 s`) and `p95` by `95 %` (`1.9614 s` to `0.0856 s`), and cut WebSocket stall-hours by `91 %` (`57` to `5`, `0` in the last 6 days) ([#738](https://github.com/docs-plus/docs.plus/issues/738)).
+- **Link previews hold up under load.** On the `1 CPU / 512 MiB` lab bench: `500` concurrent requests for one link now make `1` upstream fetch instead of `64` (`98 %` fewer), frozen-cache latency dropped `96 %` (`10,044.88–10,076.01 ms` to `315.75–316.58 ms`), good-link loss beside `20` hanging hosts/s dropped from `1,208–1,210 of 2,000` to `none`, and streamed image memory dropped `28–36 %` at `100/s` with `0/3` OOMs at `200/s` ([#786](https://github.com/docs-plus/docs.plus/issues/786)–[#791](https://github.com/docs-plus/docs.plus/issues/791)).
+- **Public Markdown, Duplicate, Invite-only AI create, and hardened MCP.** Added `GET /api/documents/:slug/markdown` ([#822](https://github.com/docs-plus/docs.plus/issues/822)), public/Open document duplication ([#820](https://github.com/docs-plus/docs.plus/issues/820)), `create_document({ private: true })` ([#815](https://github.com/docs-plus/docs.plus/issues/815)), Redis room-owner MCP routing ([#816](https://github.com/docs-plus/docs.plus/issues/816)), large-decode serialization ([#754](https://github.com/docs-plus/docs.plus/issues/754)), and MCP batch/SSE/nesting defenses ([#811](https://github.com/docs-plus/docs.plus/issues/811), [#812](https://github.com/docs-plus/docs.plus/issues/812)).
+
+### Migration
+
+There are **no Supabase database migrations** and **no Prisma schema migrations** in 2.3.8.
+
+1. **Deploy backend before webapp (`#822`):** Deploy `apps/hocuspocus.server` before `apps/webapp` so `GET /api/documents/:slug/markdown` is live before Next.js content negotiation forwards `Accept: text/markdown` requests ([#822](https://github.com/docs-plus/docs.plus/issues/822)).
+2. **Raise `rest-api` memory limit (`#754`):** Raise `rest-api` from `512M` to `768M` in `docker-compose.prod.yml` and update the `incident-rss-peak` `rest-api` threshold to `644245094 B` (`80 %` of `768 MiB`) ([#754](https://github.com/docs-plus/docs.plus/issues/754)).
+3. **Optional multi-replica room routing (`#816`):** Optional `HOCUSPOCUS_INTERNAL_ADVERTISE_URL` and `HOCUSPOCUS_INTERNAL_PEERS` (with validated `HOCUSPOCUS_INTERNAL_URL`) configure multi-replica Redis room-owner routing; single-replica and Compose multi-A setups work with defaults ([#816](https://github.com/docs-plus/docs.plus/issues/816)).
+4. **Optional observability updates (`#841`, `#842`):** Share the `glitchtip-uploads` volume between GlitchTip web and worker, recreate both `glitchtip-web` and `glitchtip-worker` after pulling `docker-compose.observability.yml`, and set `SENTRY_AUTH_TOKEN` and `SENTRY_URL` (plus `SENTRY_ORG` / `SENTRY_PROJECT` if non-default) for sourcemap symbolication ([#841](https://github.com/docs-plus/docs.plus/issues/841)). Raise `realtime-ws-loaded-bytes` in `rules-realtime.yml` from `30e6 B` to `50e6 B` ([#842](https://github.com/docs-plus/docs.plus/issues/842)).
+5. **Optional pre-`y-tiptap 3.3.0` DB backfill (`#738`):** If upgrading an existing database with legacy `__tiptap_position_migrations:*` entries, run `bun apps/hocuspocus.server/scripts/backfill-clear-migration-maps.ts` from the repository root (dry run first, then `--apply`), verify for 7 days, and drop `"_backfill_738_backup"` ([#738](https://github.com/docs-plus/docs.plus/issues/738)).
+
+### Added
+
+- `large_decode_total{route, outcome}` counts large snapshot decodes (`>= 4 MiB`) in `rest-api`
+  across `export`, `import`, `duplicate`, `content-read`, `version-read`, `version-diff`, and
+  `mcp-cold-read` with outcomes `run`, `waited`, and `refused`
+  ([#754](https://github.com/docs-plus/docs.plus/issues/754)).
+- `GET /api/documents/:slug/markdown` serves raw `text/markdown; charset=utf-8` for readable
+  public documents (`Vary: Accept`, `X-Robots-Tag: noindex, nofollow`, `Cache-Control: no-store`).
+  It never creates drafts, fails closed with `404` on missing, trashed, Private, or unpersisted
+  documents, rejects heads over `1 MiB` (`413`) before decode, coalesces hot reads with
+  `createSingleFlight`, and applies a dedicated per-IP `doc-markdown` limit (`60 / 60 s`)
+  ([#822](https://github.com/docs-plus/docs.plus/issues/822)).
+- `create_document` accepts `private: true` to create an **Invite only** document atomically
+  through `createDocumentWithContent` (`writeDocumentAccessMirror` fail-closed before commit)
+  ([#815](https://github.com/docs-plus/docs.plus/issues/815)).
+- Redis room-owner registry (`modules/document-content/infra/roomRegistry.ts`,
+  `ws:room-owners:<documentId>`) tracks live Hocuspocus room owners with periodic TTL heartbeat,
+  SSRF-validated bare `http(s)` internal origins, and read-only `zrevrangebyscore` lookup so
+  `contentClient.read()` and `contentClient.apply()` route directly to the replica holding the
+  open room without a `SyncStep2` sleep barrier or changes to `liveWrite`'s per-process lock
+  ([#816](https://github.com/docs-plus/docs.plus/issues/816)).
+- Link-metadata metrics ([#792](https://github.com/docs-plus/docs.plus/issues/792)):
+  `link_metadata_shed_total`, `link_metadata_cache_timeouts_total{op}`,
+  `link_metadata_joins_total`, `link_metadata_image_busy_total`,
+  `link_metadata_stage_seconds{stage, outcome}` and `link_metadata_parse_seconds{pass}`. A shed
+  answer looks like a real miss on the wire, so only these counters tell them apart. A new row on
+  the App Performance dashboard shows them. On a CPU-bound bench at 16 in flight, answers per second
+  read 4282.67-4998.47 with the metrics and 4288.2-4974.07 without (3 sessions each), so their cost
+  is below what the bench can see.
+
+### Changed
+
 - `rest-api` now gates every snapshot decode at or above `4 MiB` through `acquireLargeDecode`
   (one slot at a time, `10 s` FIFO wait, `503 SERVICE_UNAVAILABLE` with `Retry-After: 10` on
   timeout) across `export`, `duplicate`, `content-read`, `version-read`, `version-diff` (using
@@ -84,13 +197,10 @@ This file is the operator and API changelog. The pad product lives in the [root 
   of `768 MiB` (`644245094 B`). In local `n = 5` benchmarks on a `12.55 MB` snapshot, two
   concurrent `docx` exports serialized (`run: 1, waited: 1` on `5 of 5` runs) and dropped peak
   RSS from `821.8 MiB` to `769.4 MiB` (`-52.4 MiB`; `md` dropped `700.2 -> 672.4 MiB`,
-  `-27.8 MiB`) ([#754](https://github.com/docs-plus/docs.plus/issues/754)).
-- `POST /api/documents/:docId/import` caps a Word upload by caller: 40 MiB for the owner and
-  10 MiB for everyone else. The unpacked text stays capped at 40 MiB for both. The route's body
-  limit follows the owner cap. `MAX_MARKDOWN_CHARS` stays 64 KiB
-  ([#722](https://github.com/docs-plus/docs.plus/issues/722)).
-- Markdown export keeps bold, italic, strike and highlight outside the backticks of inline code, so
-  a round trip keeps them ([#721](https://github.com/docs-plus/docs.plus/issues/721)).
+  `-27.8 MiB`). Over 7 days in production (`2026-11-28` to `2026-12-05`), `large_decode_total`
+  recorded `0` fires (guard check: `rest-api` 7-day peak RSS stayed below its `356,745,216 B`
+  baseline at `318,136,320 B`, and restarts stayed at `0`)
+  ([#754](https://github.com/docs-plus/docs.plus/issues/754)).
 - `GET /api/metadata/image` streams an image that declares its `Content-Length` (2 MiB at most)
   after the sniff, instead of reading it whole first. An image with no declared length is still
   read whole, at most 32 at once. Past that the route answers `204` with `Cache-Control: no-store`.
@@ -126,13 +236,17 @@ This file is the operator and API changelog. The pad product lives in the [root 
   hostile pages at 64 in flight got 3180-3534 answers in 15 s, against 962-1050, with p95
   317.3-345.83 ms against 969.59-1182.4 ms. `memory.peak` stayed at 470.1-493.9 MiB; before, it
   reached 503.1-512 MiB. The memory floor of a 1 MiB head did not move. Normal pages lost about
-  2 % of throughput (3 sessions each).
+  2 % of throughput (3 sessions each)
+  ([#787](https://github.com/docs-plus/docs.plus/issues/787),
+  [#793](https://github.com/docs-plus/docs.plus/issues/793)).
 - The html stage finds the head end by searching the raw bytes, not a lower-case string copy of
   each chunk. That copy cost 2 to 3 MiB per 1 MiB head. All 190 saved corpus results stayed
   byte-identical. On the lab bench at 16 in flight, a 1 MiB head with few tags got 12219-13391
   answers in 15 s, against 6760-7418, and its `memory.peak` stayed at 400.7-417.3 MiB; before, it
   reached 433.6-512 MiB. The full hostile mix at 64 in flight got 4637-4752 answers, against
-  3486-3556, with p95 247.6-261.93 ms against 319.26-326.91 ms (3 sessions each).
+  3486-3556, with p95 247.6-261.93 ms against 319.26-326.91 ms (3 sessions each)
+  ([#787](https://github.com/docs-plus/docs.plus/issues/787),
+  [#793](https://github.com/docs-plus/docs.plus/issues/793)).
 - The html stage gives up when a page has sent no response headers after 3 s, redirects
   included. It waited for the 8 s stage timer before, so a hanging host held a cold-work slot
   for 8 s. On the lab bench, beside 20 hanging links per second, 0 of 2000 good links got a
@@ -161,70 +275,45 @@ This file is the operator and API changelog. The pad product lives in the [root 
   dry-run mode by default. With `--apply`, it skips live rooms via Redis `PUBSUB NUMSUB`, takes
   the `lockDocumentStore` advisory lock, and checks ProseMirror JSON. It saves per-row
   `_backfill_738_backup` undo rows for `--restore <rowId>`. Production pass 1 cleared `125` heads
-  (`15,568,003 B` to `4,183,427 B`, `73 %` less, `5` active rooms skipped, `0` refused)
+  (`15,568,003 B` to `4,183,427 B`, `73 %` less, `5` active rooms skipped, `0` refused). After
+  7 days in production (`2026-11-27` to `2026-12-04`, Read 1 = Read 2), total stored heads fell
+  from `41,337,505 B` (`1,085` heads) to `17,904,331 B` (`1,118` heads, `56 %` less; `0` marked
+  heads left), room load `p50` fell from `0.0714 s` to `0.0119 s` (`83 %` less time), `p95` fell
+  from `1.9614 s` to `0.0856 s` (`95 %` less time), and WS stall-hours `> 1 s` fell from `57`
+  (`3` SLO alerts) to `5` (`91 %` fewer; `0` in the last 6 days, `0` alerts)
   ([#738](https://github.com/docs-plus/docs.plus/issues/738)).
 - Raised the `realtime-ws-loaded-bytes` Grafana warning threshold from `30e6 B` to `50e6 B` in
   `rules-realtime.yml`. Production Prometheus reads over 7 and 14 days showed steady resident RSS
   growing at `5.05x` median (`10.75x` p95, `14.25x` load-spike tail). That stays below the `23.1x`
   cold load peak, and the 14-day backtest recorded `0` fires
   ([#842](https://github.com/docs-plus/docs.plus/issues/842)).
-- Removes the Push BullMQ queue hop (`lib/push/queue.ts`, `lib/push/service.ts`) and shallow wrappers (`lib/gateway.ts`, `lib/email/service.ts`). `lib/push/pgmqConsumer.ts` sends Web Push directly using bounded `fetch` (`AbortController` plus 4 KiB cap), `PushSentLog` dedupe, and `read_ct <= 3` ([#856](https://github.com/docs-plus/docs.plus/issues/856), [#859](https://github.com/docs-plus/docs.plus/issues/859)).
-- Consolidates 19 legacy `src/lib/email/` files into focused modules (`delivery.ts`, `digest.ts`, `dlq.ts`, `newDocumentEmail.ts`, `pgmqConsumer.ts`, `queue.ts`, `settings.ts`) and removes `./pgmqConsumer` from barrel exports so `rest-api` never bundles worker consumers. Lazy-initializes `EmailQueue`, caps SMTP timeouts at 15 s, resolves digest heading labels from `cardData.outline` without decoding Yjs, and adds silent adaptive `'auto'` digest grouping (`1–2` per-doc, `3+` combined) plus `unfollow_doc`, `weekly`, and 15-minute `undo` tokens ([#857](https://github.com/docs-plus/docs.plus/issues/857), [#859](https://github.com/docs-plus/docs.plus/issues/859), [#860](https://github.com/docs-plus/docs.plus/issues/860)).
-- Updates `contentChangeFanout.ts` to pass split `p_editor_ids` (promotes `'none' -> 'following'`) and `p_occupant_ids` (suppresses only) to the 6-arg `notify_document_content_change` RPC. Switches `document-changes` to shared `@docs.plus/doc-diff` ([#863](https://github.com/docs-plus/docs.plus/issues/863), [#864](https://github.com/docs-plus/docs.plus/issues/864)).
-- Adds `maxReadCount`, 180 s visibility timeout, batched `.in()` settles, and `acquireLargeDecode` around digest snapshot reads in `pgmqConsumer.ts`. Sequences SIGTERM drains (including `Last left` flushes) and tracks every Redis socket ([#859](https://github.com/docs-plus/docs.plus/issues/859), [#864](https://github.com/docs-plus/docs.plus/issues/864)).
-- Makes `configureVapid()` tri-state (`ready` / `off` / `invalid`), passes runtime `appUrl` into `@docs.plus/email-templates`, bounds `POST /api/email/validate` MX lookups to 2 s with rate limiting, and collapses WebSocket `onAuthenticate` into one metadata query ([#857](https://github.com/docs-plus/docs.plus/issues/857), [#865](https://github.com/docs-plus/docs.plus/issues/865)).
+
+- Upgraded workspace catalog `@tiptap/*` server dependencies (`@tiptap/core`, `@tiptap/pm`,
+  `@tiptap/markdown`, `@tiptap/starter-kit`, etc.) from `3.32.2` to `3.33.1`
+  ([#701](https://github.com/docs-plus/docs.plus/issues/701)).
 
 ### Fixed
 
-- `updateDocumentFlags` (`src/api/services/documents.service.ts`) now clears `readOnly: false`
-  atomically when turning `isPrivate: true` without bumping `updatedAt`.
-- `bulkDeleteStale` (`src/api/services/adminStaleDocuments.service.ts`) enforces a 7-day floor on
-  `minAgeDays` and re-verifies live view stats in chunks via `get_document_view_stats_batch`
-  before purging ([#578](https://github.com/docs-plus/docs.plus/issues/578)).
-- Fixed MCP read media markers (`[image]`, `[file]`), fail-closed access error accuracy, and
-  protocol metadata (`icons`, `websiteUrl`, `description`, tool annotations), and fixed
-  `replace_text`, `append_to_document`, `rewrite_section`, and heading-guard bugs in
-  `applyContentToDoc.ts` and `sections.ts`
+- Fixed MCP read media markers (`[image: <alt>]`, `[upload in progress]`, `[file]`), closed the
+  Private-document existence oracle on access errors, added clearer Open-document refusals, updated
+  `move_block` (`destructiveHint: false`), registered `outputSchema` on all 7 write tools, made
+  `Bearer` parsing case-insensitive, exposed MCP CORS headers, added startup validation for
+  `MCP_AUTH_ISSUER` / `PUBLIC_RESTAPI_URL`, and fixed `replace_text`, `append_to_document`,
+  `rewrite_section`, and heading-guard bugs in `applyContentToDoc.ts` and `sections.ts`
   ([#813](https://github.com/docs-plus/docs.plus/issues/813),
   [#814](https://github.com/docs-plus/docs.plus/issues/814)).
-- Hardened server shutdown, search, conversion, MCP, and link-metadata boundaries:
-  - Moved `mcpModule.close()` after `server.stop()` drain and made `shutdown()` idempotent in both
-    `src/index.ts` and `src/hocuspocus.server.ts`.
-  - Removed double `decodeURIComponent` in `documentSearch.service.ts` (avoiding `500` on `%`) and
-    returned empty results on punctuation-only queries.
-  - Returned `422` for corrupt DEFLATE streams in `zipInflateSize.ts`, blocked anonymous ownership
-    on `PUT /api/documents/:docId`, gated `GET /:documentId/export` behind `acquireLargeDecode`,
-    and reused `withinTimeout` with DNS failure backoff in `roomRegistry.ts`.
-  - Added `requireNonAnonymousUser` and per-user rate limiting to
-    `GET /api/connected-apps/redirects`, aborted unconsumed oEmbed streams in `finally`, and
-    capped `readHead.ts` `readTail` buffers to `limit`.
-- `createServerFactory` now passes `capabilities: { tools: { listChanged: false } }` to `McpServer`,
-  matching the fixed tool set and stopping clients from opening unused `subscriptions/listen`
-  streams ([#460](https://github.com/docs-plus/docs.plus/issues/460)).
-- Syncs `document_access.is_deleted` fail-closed across delete, restore, and `scripts/backfill-document-access.ts`. Scrubs `EmailSentLog` in `eraseAccounts` via `{ id, email }` and passes `document_id` on `NotificationEmailRequest` ([#856](https://github.com/docs-plus/docs.plus/issues/856)).
-- Closes six `Y.Doc` leaks across worker and REST paths via `withYdoc` and drops the redundant hourly drift pass in `retention.ts` ([#859](https://github.com/docs-plus/docs.plus/issues/859)).
-- Fixes empty Change digest diffs when editing media, embeds, Mermaid diagrams, dividers, task checkboxes, code languages, legacy PascalCase media, or unknown extension nodes (`compareDocs.ts` and decomposed `diffSections.ts` / `diffSchema.ts` / `extractReadableText.ts` / `classifyChanges.ts` / `buildChangeRuns.ts`). Unknown nodes fall back to diff-only nodes instead of throwing, and in-place replacements render readable HTML and plain-text diff runs ([#864](https://github.com/docs-plus/docs.plus/issues/864)).
-- Fixes SMTP bounce counter increments (`emailBouncesTotal` inside `recordEmailBounce`, seeded at startup), logs failed PostgREST writes and guards malformed `push_credentials` in `lib/push/sender.ts`, settles stripped aggregate-digest rows as `'skipped'` via `queue_ids_by_doc`, drains in-flight DLQ moves during `closeEmailQueue`, makes new-document rate limiting atomic in Redis Lua (`lib/email/newDocumentEmail.ts`), and eliminates per-message PGMQ batch N+1 lookups via `cachedInBatch` ([#857](https://github.com/docs-plus/docs.plus/issues/857), [#859](https://github.com/docs-plus/docs.plus/issues/859), [#866](https://github.com/docs-plus/docs.plus/issues/866)).
+- `createDocumentWithContent` now selects `PUBLIC_METADATA_SELECT` (`lib/documentMetadataSelect.ts`),
+  fixing `BigInt` JSON serialization on `POST /api/documents` and preventing internal columns from
+  leaking into API responses ([#855](https://github.com/docs-plus/docs.plus/issues/855)).
 
 ### Security
 
-- Hardened `/api/admin/*` (`src/api/middleware/adminAuth.ts`, `src/lib/jwtClaims.ts`,
-  `src/lib/auth.ts`, `docker-compose.prod.yml`): reject expired JWTs immediately with
-  `isJwtExpired`, verify tokens live (`bypassCache: true`) so revoked admins lose access at once,
-  enforce `ADMIN_ALLOWED_ORIGINS` in production, isolate admin routes onto per-admin Redis rate
-  limiters (`300 / 15 min` reads, `60 / 15 min` fail-closed mutations in production, `5 / 15 min`
-  fail-closed ghost confirmation resend), log structured `event: 'admin.audit'` lines for Loki,
-  and mount a dedicated Traefik `rest-api-admin` router without `retry@file` (plus
-  `ADMIN_TRAEFIK_MIDDLEWARES` for optional IP/VPN allowlists on the dashboard).
 - The oEmbed stage reads its answer through `readApiJson`, capped at 64 KiB. It read a body of any
   size before ([#786](https://github.com/docs-plus/docs.plus/issues/786)).
-- The import route refuses a result over `MAX_CONTENT_NODES` (`TOO_MANY_NODES`), deeper than
-  `MAX_CONTENT_DEPTH` (`TOO_DEEP`), or whose Yjs state would pass `MAX_WS_MESSAGE_BYTES` less 4 MiB
-  (`TOO_LARGE_TO_OPEN`). A larger document could not open in a browser.
-  `scripts/bench-import.ts` holds the adversarial bench
-  ([#722](https://github.com/docs-plus/docs.plus/issues/722)).
-- Hardened `/api/mcp` HTTP transport against batch amplification, bounded open SSE streams, and
-  enforced `mcpRateLimit` + per-caller budgets (`mcp-req` 300/min, `mcp-sub` 60/min)
+- Hardened `/api/mcp` HTTP transport: rejects JSON-RPC batch arrays (`400 -32600`), disables
+  `subscriptions/listen` (`maxSubscriptions: 0`, `404 -32601`), rejects non-JSON `POST` (`415`) and
+  invalid JSON (`400 -32700`), and enforces `mcpRateLimit` + per-caller budgets (`mcp-req` 300/min,
+  `mcp-sub` 60/min)
   ([#811](https://github.com/docs-plus/docs.plus/issues/811)).
 - Added O(n) single-pass fence-aware Markdown nesting scanner (`MAX_MARKDOWN_NESTING = 32` +
   `RangeError` fallback -> `MarkdownTooDeepError` / `413 TOO_DEEP`), iterative AST walks in
@@ -234,54 +323,15 @@ This file is the operator and API changelog. The pad product lives in the [root 
   multi-A or `HOCUSPOCUS_INTERNAL_PEERS`, decoding WHATWG IPv4-mapped IPv6 addresses to block
   loopback, link-local (`169.254.169.254`), and multicast peer SSRF
   ([#816](https://github.com/docs-plus/docs.plus/issues/816)).
-- Requires `EMAIL_UNSUBSCRIBE_SECRET` in production when email is active and adds constant-time `EMAIL_UNSUBSCRIBE_SECRET_PREVIOUS` rotation. Treats spam complaints identically to hard bounces for auto-suppression ([#857](https://github.com/docs-plus/docs.plus/issues/857)).
-
-### Removed
-
-- Removed dead admin analytics endpoints (`/stats/retention`, `/stats/dau-trend`,
-  `/stats/activity-heatmap`, `/stats/top-active-documents`, `/stats/communication`,
-  `/stats/notification-reach`, `/stats/views/batch-trends`), replaced `POST /users/:id/toggle-admin`
-  with idempotent `PUT /users/:id/admin`, replaced `POST /audit/ghost-accounts/resend-confirmation`
-  with `POST /audit/ghost-accounts/:id/resend-confirmation`, and removed `/documents/stats`,
-  `/documents/:slug/views`, `/documents/:slug/preview`, `/users/document-counts`, and
-  `/audit/media-storage/summary` in favor of the domain endpoints.
 
 ### Internal
 
-- `docker/Dockerfile.bun` copies `apps/github-relay/package.json` so `bun install --frozen-lockfile` resolves the workspace member.
-- `docker/Dockerfile.bun` copies `packages/doc-diff` so backend images resolve `@docs.plus/doc-diff` ([#864](https://github.com/docs-plus/docs.plus/issues/864)).
-- Adds an idempotent local review seeder (`make seed-local`, workspace script `seed`, `scripts/seed-review-document.ts`, and `scripts/seed-review/*`) gated by seven local-only environment checks (`PERSIST_TO_LOCAL_STORAGE=true`, loopback Postgres/Supabase/Redis/Web URLs, Supabase CLI local secret/JWT issuer check, and `local|review|seed` slug prefix). Purges prior seed data through `purgeDocumentFootprint` before minting a fresh `documentId` with six schema-validated multi-client Yjs versions (`sectionPrints`, `changeSummary`, `DocumentClientAuthor` including an anonymous contributor, `DocumentFavorite`, `cardData`, grid `preview`), 15 chat channels, uploaded local media (3-photo mosaic, playable 40-bar WAV voice note, `.md` checklist), text and media comment anchors, pins, three-state bookmarks, all six notification bell categories, and `#token_hash=` local magic links ([#877](https://github.com/docs-plus/docs.plus/issues/877)).
 - `scripts/bench-link-tolerance/` measures how much load the link-metadata routes take, against a
   fake origin on loopback, with no traffic off the machine. At the production limits (one replica,
   1 CPU, 512M), on one laptop, before #786 the image relay ran out of memory first. REST held
   50/s of 2 MiB images from a 2.5 s origin, and was OOM-killed at 100/s or 200/s. The module
-  `BENCHMARK.md` holds the numbers.
-- `scripts/probe-ws-frame-repeat.ts` checks whether the WebSocket server repeats large frames, with
-  permessage-deflate off and on. On Bun 1.4.4 arm64, wire bytes matched sent bytes in all 30 runs.
-  Bun 1.4.3, the control, repeated frames at 4 MiB in 5 of 5 runs. The amd64 run is still owed
-  ([#602](https://github.com/docs-plus/docs.plus/issues/602)).
-
-### Migration
-
-- Push Supabase migration `20261201120000_admin_dashboard_integrity_and_scale.sql` and run Prisma
-  migration `20261201120000_admin_document_size_and_indexes` before deploying `@docs.plus/hocuspocus`
-  and `@docs.plus/admin-dashboard`. Self-hosters must set `ADMIN_ALLOWED_ORIGINS=https://<ADMIN_HOST>`
-  in `.env.production` (defaults to `https://admin.docs.plus`).
-- Deploy `apps/hocuspocus.server` before `apps/webapp` so `GET /api/documents/:slug/markdown` is
-  available before Next.js content negotiation forwards `Accept: text/markdown` requests
-  ([#822](https://github.com/docs-plus/docs.plus/issues/822)).
-- Optional `HOCUSPOCUS_INTERNAL_ADVERTISE_URL` and `HOCUSPOCUS_INTERNAL_PEERS` (with validated
-  `HOCUSPOCUS_INTERNAL_URL`) configure multi-replica Redis room-owner routing; single-replica and
-  Compose multi-A setups work with defaults
-  ([#816](https://github.com/docs-plus/docs.plus/issues/816)).
-- **`v2.3.9` notifications & email rollout (`#856`–`#866`) — follow this exact deploy order:**
-  1. **Webapp legal pages & `BULK_READ` first (or together with SQL):** Deploy `@docs.plus/webapp` with the `BULK_READ` listener (`#858`) and updated `privacy.tsx`, `terms.tsx`, and sign-in notice (`#863`) before applying `20261202140000` and `20261202190000`.
-  2. **Drain Push BullMQ before cutover:** Drain any queued jobs in Redis `push-notifications` before deploying the `hocuspocus-worker` and `rest-api` builds that remove Push BullMQ (`#859`).
-  3. **Supabase SQL, Auth templates & grants check:** Push `20261202120000` through `20261202190000` in timestamp order (`bunx supabase db push --linked`), run `packages/supabase/scripts/check-grants.sql` read-only against production, and sync `packages/supabase/templates/{confirm-signup,magic-link,change-email-address}.html` in hosted Supabase Auth settings.
-  4. **Backfills:** Run `bun scripts/backfill-document-access.ts` (dry run, then `--apply`) after `20261202120000` (`#856`). Run `bun scripts/backfill-follow-state.ts` (dry run, then `--apply`) after `20261202190000` (`#863`) so existing owners and editors become `'following'` while passive visitors stay `'none'`.
-  5. **Prisma migrations:** Run `bunx prisma migrate deploy` for `20261202150000`, `20261202180000` (single-statement `CREATE INDEX CONCURRENTLY`, runs outside a transaction), and `20261202180100` (`sectionPrints`).
-  6. **Services & alerts:** Deploy `hocuspocus-worker` -> `hocuspocus-server` -> `rest-api` -> `webapp` -> `admin-dashboard` and reload Grafana alerting rules (`rules-workers.yml`) together with `(build): back front observability` so `apps/webapp/public/email/bell.png`, email templates, and worker alerts land in step.
-  7. **Environment:** Confirm `EMAIL_UNSUBSCRIBE_SECRET` is set in production whenever email is active. Optional: `EMAIL_UNSUBSCRIBE_SECRET_PREVIOUS`, `EMAIL_REPLY_TO`, and `DOC_SECTION_CHANGE_LINE` (default `true`).
+  `BENCHMARK.md` holds the numbers ([#793](https://github.com/docs-plus/docs.plus/issues/793),
+  [#788](https://github.com/docs-plus/docs.plus/issues/788)).
 
 ## [2.3.7] — 2026-11-30
 

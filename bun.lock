@@ -90,7 +90,7 @@
     },
     "apps/hocuspocus.server": {
       "name": "@docs.plus/hocuspocus",
-      "version": "2.3.7",
+      "version": "2.3.8",
       "dependencies": {
         "@docs.plus/doc-diff": "workspace:*",
         "@docs.plus/email-templates": "workspace:*",
@@ -154,7 +154,7 @@
     },
     "apps/webapp": {
       "name": "@docs.plus/webapp",
-      "version": "2.3.7",
+      "version": "2.3.8",
       "dependencies": {
         "@dicebear/core": "^10.7.0",
         "@dicebear/styles": "^10.6.0",
