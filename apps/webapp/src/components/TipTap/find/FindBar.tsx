@@ -3,6 +3,8 @@ import { popoverPanelClassName } from '@components/ui/Popover'
 import TextInput from '@components/ui/TextInput'
 import { useEntryExitTransition } from '@hooks/useEntryExitTransition'
 import { Icons } from '@icons'
+import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
+import { padOverlays } from '@services/padOverlays'
 import { useChatStore } from '@stores'
 import type { Editor, EditorEvents } from '@tiptap/core'
 import { MOTION_OVERLAY_OUT_MS } from '@utils/motion'
@@ -15,7 +17,6 @@ import { flushSync } from 'react-dom'
 import { CARET_FIND_HIT_CAP, caretFindPluginKey } from '../extensions/caret-find'
 import ToolbarButton from '../toolbar/ToolbarButton'
 import ToolbarDivider from '../toolbar/ToolbarDivider'
-import { canOpenFind } from './canOpenFind'
 
 type FindStatus = { open: boolean; query: string; count: number; current: number; capped: boolean }
 
@@ -95,7 +96,9 @@ const FindBar = ({ editor, variant }: { editor: Editor; variant: 'desktop' | 'mo
   const inputRef = useRef<HTMLInputElement>(null)
   const returnFocusRef = useRef<HTMLElement | null>(null)
   const isDesktop = variant === 'desktop'
-  const yieldsToChat = !canOpenFind(!isDesktop, useChatStore(selectPadOwnsKeyboard))
+  const isDesktopFullChat = useDesktopPadGeometry((g) => g.effectiveLayout === 'full')
+  const mobilePadOwnsKeyboard = useChatStore(selectPadOwnsKeyboard)
+  const yieldsToChat = isDesktop ? isDesktopFullChat : !mobilePadOwnsKeyboard
   const { mounted, shown, show, hide, nodeRef } = useEntryExitTransition({
     durationMs: MOTION_OVERLAY_OUT_MS
   })
@@ -165,9 +168,7 @@ const FindBar = ({ editor, variant }: { editor: Editor; variant: 'desktop' | 'mo
     const onKeyDownCapture = (event: KeyboardEvent) => {
       if (editor.isDestroyed) return
       if (isModShortcut(event, 'f')) {
-        // A modal dialog marks the pad aria-hidden; leave the key alone then.
-        if (editor.view.dom.closest('[aria-hidden="true"], [inert]')) return
-        if (!canOpenFind(!isDesktop, selectPadOwnsKeyboard(useChatStore.getState()))) return
+        if (!padOverlays.canRun('pad-find')) return
         event.preventDefault()
         if (event.repeat) return
         sendQuery.flush()
@@ -185,7 +186,7 @@ const FindBar = ({ editor, variant }: { editor: Editor; variant: 'desktop' | 'mo
 
     window.addEventListener('keydown', onKeyDownCapture, true)
     return () => window.removeEventListener('keydown', onKeyDownCapture, true)
-  }, [editor, isDesktop, nodeRef, sendQuery, step])
+  }, [editor, nodeRef, sendQuery, step])
 
   // Every close path, the editor's Escape included. A late query would dispatch an empty
   // transaction. A stale opener would take focus on the next close.

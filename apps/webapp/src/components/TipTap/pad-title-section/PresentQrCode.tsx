@@ -3,6 +3,7 @@ import Button from '@components/ui/Button'
 import CloseButton from '@components/ui/CloseButton'
 import { QrVeil } from '@components/ui/QrVeil'
 import { Icons } from '@icons'
+import { usePadOverlay } from '@services/padOverlays'
 import { isLightTheme, useThemeStore } from '@stores'
 import dynamic from 'next/dynamic'
 import { type KeyboardEvent, type MouseEvent, useEffect, useRef, useState } from 'react'
@@ -34,6 +35,9 @@ export function PresentQrCode({ value, title }: PresentQrCodeProps) {
   const displayUrl = value.replace(/^https?:\/\//, '')
   const appIsLight = useThemeStore((state) => isLightTheme(state.resolvedTheme))
   const [isDark, setIsDark] = useState(!appIsLight)
+  const [isOpen, setIsOpen] = useState(false)
+
+  usePadOverlay(isOpen, { layer: 'modal' })
 
   useEffect(() => {
     const dialog = dialogRef.current
@@ -49,6 +53,7 @@ export function PresentQrCode({ value, title }: PresentQrCodeProps) {
   }, [])
 
   const open = () => {
+    setIsOpen(true)
     dialogRef.current?.showModal()
     stageRef.current?.requestFullscreen?.().catch(() => {})
   }
@@ -57,6 +62,7 @@ export function PresentQrCode({ value, title }: PresentQrCodeProps) {
 
   // Leaving full screen drops focus to <body>, so restore it after the exit settles.
   const handleClosed = () => {
+    setIsOpen(false)
     const restoreFocus = () => triggerRef.current?.focus()
     if (document.fullscreenElement) document.exitFullscreen().then(restoreFocus, restoreFocus)
     else restoreFocus()

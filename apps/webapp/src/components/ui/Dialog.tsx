@@ -9,6 +9,7 @@ import {
   useRole,
   useTransitionStyles
 } from '@floating-ui/react'
+import { usePadOverlay } from '@services/overlayRegistry'
 import { MOTION_DIALOG_IN_MS, MOTION_DIALOG_OUT_MS, prefersReducedMotion } from '@utils/motion'
 import { twMerge } from '@utils/twMerge'
 import * as React from 'react'
@@ -36,6 +37,8 @@ function useModal({ open, onOpenChange }: ModalProps) {
   const dismiss = useDismiss(context, { outsidePressEvent: 'mousedown' })
   const role = useRole(context, { role: modalRole })
   const interactions = useInteractions([dismiss, role])
+
+  usePadOverlay(open, { layer: 'modal' })
 
   return React.useMemo(
     () => ({

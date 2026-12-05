@@ -17,6 +17,7 @@ import {
   useTransitionStyles
 } from '@floating-ui/react'
 import { Icons } from '@icons'
+import { usePadOverlay } from '@services/overlayRegistry'
 import { useChatStore } from '@stores'
 import {
   MOTION_DIALOG_IN_MS,
@@ -77,6 +78,8 @@ export function ChatMediaGallery() {
   const dismiss = useDismiss(context, { outsidePressEvent: 'pointerdown', escapeKey: false })
   const role = useRole(context, { role: 'dialog' })
   const { getFloatingProps } = useInteractions([dismiss, role])
+
+  usePadOverlay(isOpen, { layer: 'modal' })
 
   const { isMounted, styles: backdropStyles } = useTransitionStyles(context, {
     duration: reduced ? 0 : { open: MOTION_DIALOG_IN_MS, close: MOTION_DIALOG_OUT_MS },

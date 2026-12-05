@@ -1,3 +1,5 @@
+import { overlayRegistry } from '@services/overlayRegistry'
+import { useChatStore } from '@stores'
 import type { Editor } from '@tiptap/core'
 import type { Database } from '@types'
 
@@ -19,7 +21,24 @@ export const MENTION_SUGGESTION_POPUP_SELECTOR = '.mention-suggestion-popup'
 
 let mentionPopupOpen = false
 let mentionPickerActive = false
+let unregisterMentionOverlay: (() => void) | null = null
 const mentionPopupListeners = new Set<() => void>()
+
+function syncMentionOverlay(active: boolean): void {
+  if (active) {
+    if (!unregisterMentionOverlay) {
+      unregisterMentionOverlay = overlayRegistry.register({
+        layer: 'popover',
+        dismissOnLayoutSwitch: true,
+        dismiss: () =>
+          dismissComposerMentionSuggestion(useChatStore.getState().chatRoom.editorInstance)
+      })
+    }
+  } else {
+    unregisterMentionOverlay?.()
+    unregisterMentionOverlay = null
+  }
+}
 
 function notifyMentionPopupListeners(): void {
   mentionPopupListeners.forEach((listener) => listener())
@@ -34,6 +53,7 @@ export function setMentionPopupOpen(open: boolean): void {
 /** Sync toolbar active state when Floating UI hides the popup without tearing down. */
 export function syncMentionPickerActive(): void {
   const active = isMentionSuggestionPopupVisible()
+  syncMentionOverlay(active)
   if (mentionPickerActive === active) return
   mentionPickerActive = active
   notifyMentionPopupListeners()

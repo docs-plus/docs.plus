@@ -182,6 +182,7 @@ export function PWAInstallPrompt({ className }: PWAInstallPromptProps) {
     <div
       ref={nodeRef}
       role="dialog"
+      data-non-modal-prompt="true"
       aria-labelledby={TITLE_ID}
       aria-describedby={DESC_ID}
       className={twMerge(

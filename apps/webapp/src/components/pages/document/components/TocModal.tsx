@@ -1,7 +1,6 @@
 import { selectPadOwnsKeyboard } from '@components/chatroom/utils/selectPadOwnsKeyboard'
 import { SheetFooter } from '@components/SheetFooter'
 import TableOfContentsLoader from '@components/skeleton/TableOfContentsLoader'
-import { canOpenFind } from '@components/TipTap/find/canOpenFind'
 import { indicatorDotClassName } from '@components/TipTap/toolbar/indicatorDot'
 import { TocHeader, TocMobile } from '@components/toc'
 import Button from '@components/ui/Button'
@@ -59,7 +58,7 @@ const TocModal = () => {
   const providerSyncing = useStore((state) => state.settings.editor.providerSyncing)
   const hasEditor = useStore((state) => Boolean(state.settings.editor.instance))
   // The drawer mounts only in MobileLayout, so this is always the phone rule.
-  const findAllowed = canOpenFind(true, useChatStore(selectPadOwnsKeyboard))
+  const findAllowed = useChatStore(selectPadOwnsKeyboard)
   const inProgressBookmarks = useChatStore(selectInProgressBookmarkCount)
 
   const hasActiveFilters = useStore(

@@ -18,6 +18,7 @@ import {
   useRole,
   useTypeahead
 } from '@floating-ui/react'
+import { usePadOverlay } from '@services/overlayRegistry'
 import { twMerge } from '@utils/twMerge'
 import {
   createContext,
@@ -324,6 +325,12 @@ export function ContextMenu({
   const dismiss = useDismiss(context)
   const { getFloatingProps, setActiveIndex, listProps } = useMenuList(context, setIsOpen, [dismiss])
 
+  usePadOverlay(isOpen, {
+    layer: 'menu',
+    dismissOnLayoutSwitch: true,
+    dismiss: () => setIsOpen(false)
+  })
+
   const onMouseUp = useEffectEvent((e: MouseEvent) => {
     if (!isOpen || !allowMouseUpCloseRef.current) return
     // A mouseup inside the menu belongs to a row click.
@@ -390,6 +397,7 @@ export function ContextMenu({
     }
 
     function clearSwallow(e: Event) {
+      if (!swallowKeyContextMenu) return
       if (e instanceof KeyboardEvent && isMenuKey(e)) return
       swallowKeyContextMenu = false
     }

@@ -14,6 +14,7 @@ import {
   useInteractions,
   useRole
 } from '@floating-ui/react'
+import { usePadOverlay } from '@services/overlayRegistry'
 import { twMerge } from '@utils/twMerge'
 import debounce from 'lodash/debounce'
 import {
@@ -42,6 +43,9 @@ class HoverMenuManager {
 
   unregister(id: string) {
     this.menus.delete(id)
+    if (this.currentOpenMenu === id) {
+      this.currentOpenMenu = null
+    }
   }
 
   open(id: string) {
@@ -289,9 +293,20 @@ function useHoverMenu({
     return () => observer.disconnect()
   }, [scrollParent, data.refs.reference])
 
+  const effectiveOpen = open && !disabled && !scrollLocked && isInViewport
+
+  usePadOverlay(effectiveOpen, {
+    layer: 'menu',
+    dismissOnLayoutSwitch: true,
+    dismiss: () => {
+      hoverMenuManager.close(menuId.current)
+      setOpen(false)
+    }
+  })
+
   return useMemo(
     () => ({
-      open: open && !disabled && !scrollLocked && isInViewport,
+      open: effectiveOpen,
       setOpen,
       openDropdownCount,
       incrementDropdownCount,
@@ -300,16 +315,13 @@ function useHoverMenu({
       ...data
     }),
     [
-      open,
+      effectiveOpen,
       setOpen,
       openDropdownCount,
       incrementDropdownCount,
       decrementDropdownCount,
       interactions,
-      data,
-      disabled,
-      scrollLocked,
-      isInViewport
+      data
     ]
   )
 }

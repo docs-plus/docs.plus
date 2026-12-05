@@ -12,6 +12,7 @@ import {
   useFloating,
   type useInteractions
 } from '@floating-ui/react'
+import { usePadOverlay } from '@services/overlayRegistry'
 import { twMerge } from '@utils/twMerge'
 import { type ReactNode, useCallback, useEffect, useState } from 'react'
 
@@ -71,6 +72,12 @@ export function DropdownMenu({
   useEffect(() => {
     if (disabled && open) setOpen(false)
   }, [disabled, open, setOpen])
+
+  usePadOverlay(open, {
+    layer: 'menu',
+    dismissOnLayoutSwitch: true,
+    dismiss: () => setOpen(false)
+  })
 
   const { refs, floatingStyles, context } = useFloating({
     placement,

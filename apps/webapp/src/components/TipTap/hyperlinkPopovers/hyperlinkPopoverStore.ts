@@ -1,4 +1,5 @@
 import { getDefaultController } from '@docs.plus/extension-hyperlink'
+import { overlayRegistry } from '@services/overlayRegistry'
 import { useSyncExternalStore } from 'react'
 
 import type { ActivePopover } from './types'
@@ -39,7 +40,25 @@ const SUBSCRIPTION_FLAG = '__hyperlinkControllerSubscribed'
 const g = globalThis as Record<string, unknown>
 if (!g[SUBSCRIPTION_FLAG]) {
   g[SUBSCRIPTION_FLAG] = true
-  getDefaultController().subscribe((state) => {
+  let unregisterOverlay: (() => void) | null = null
+  const syncOverlay = (mounted: boolean) => {
+    if (mounted) {
+      if (!unregisterOverlay) {
+        unregisterOverlay = overlayRegistry.register({
+          layer: 'popover',
+          dismissOnLayoutSwitch: true,
+          dismiss: () => getDefaultController().close()
+        })
+      }
+    } else {
+      unregisterOverlay?.()
+      unregisterOverlay = null
+    }
+  }
+  const controller = getDefaultController()
+  syncOverlay(controller.getState().kind === 'mounted')
+  controller.subscribe((state) => {
+    syncOverlay(state.kind === 'mounted')
     if (!active) return
     if (state.kind === 'idle' || !state.element.contains(active.host)) setActivePopover(null)
   })

@@ -14,6 +14,7 @@ import {
   useMergeRefs,
   useRole
 } from '@floating-ui/react'
+import { usePadOverlay } from '@services/overlayRegistry'
 import * as React from 'react'
 
 import { useOverlayTransition } from './useOverlayTransition'
@@ -83,6 +84,12 @@ export function usePopover({
 
   const interactions = useInteractions([click, dismiss, role])
 
+  usePadOverlay(open, {
+    layer: 'popover',
+    dismissOnLayoutSwitch: true,
+    dismiss: () => setOpen(false)
+  })
+
   return React.useMemo(
     () => ({
       open,
@@ -99,12 +106,7 @@ export function usePopover({
   )
 }
 
-type ContextType =
-  | (ReturnType<typeof usePopover> & {
-      setLabelId: React.Dispatch<React.SetStateAction<string | undefined>>
-      setDescriptionId: React.Dispatch<React.SetStateAction<string | undefined>>
-    })
-  | null
+type ContextType = ReturnType<typeof usePopover> | null
 
 const PopoverContext = React.createContext<ContextType>(null)
 
@@ -127,13 +129,17 @@ export const usePopoverContext = () => {
   return context
 }
 
-export const usePopoverState = () => {
+export const usePopoverState = (): {
+  isOpen: boolean
+  setOpen: (open: boolean) => void
+  close: () => void
+} => {
   const context = React.useContext(PopoverContext)
 
   if (context == null) {
     return {
       isOpen: false,
-      setOpen: (() => {}) as React.Dispatch<React.SetStateAction<boolean>>,
+      setOpen: () => {},
       close: () => {}
     }
   }
@@ -161,30 +167,35 @@ interface PopoverTriggerProps {
   asChild?: boolean
 }
 
+type ElementWithOptionalRef = React.ReactElement<{ ref?: React.Ref<HTMLElement> }> & {
+  ref?: React.Ref<HTMLElement>
+}
+
+// React 19: ref is a regular prop — read from both locations for cross-version safety.
+function getElementRef(node: React.ReactNode): React.Ref<HTMLElement> | null {
+  if (!React.isValidElement(node)) return null
+  const el = node as ElementWithOptionalRef
+  return el.props?.ref ?? el.ref ?? null
+}
+
 export const PopoverTrigger = React.forwardRef<
   HTMLElement,
   React.HTMLProps<HTMLElement> & PopoverTriggerProps
 >(function PopoverTrigger({ children, asChild = false, ...props }, propRef) {
   const context = usePopoverContext()
-  // React 19: ref is a regular prop — read from both locations
-  const childrenRef = (children as any)?.props?.ref ?? (children as any)?.ref ?? null
-  const ref = useMergeRefs([
-    context.refs.setReference,
-    propRef,
-    childrenRef
-  ]) as React.Ref<HTMLButtonElement>
+  const childrenRef = getElementRef(children)
+  const ref = useMergeRefs<HTMLElement>([context.refs.setReference, propRef, childrenRef])
 
-  if (asChild && React.isValidElement(children)) {
-    const { ref: _, ...childPropsWithoutRef } = (children as React.ReactElement<any>).props ?? {}
-    return React.cloneElement(
-      children,
-      context.getReferenceProps({
+  if (asChild && React.isValidElement<Record<string, unknown>>(children)) {
+    const { ref: _childRef, ...childPropsWithoutRef } = children.props ?? {}
+    return React.cloneElement(children, {
+      ...context.getReferenceProps({
         ...props,
-        ...childPropsWithoutRef,
-        ref,
-        'data-state': context.open ? 'open' : 'closed'
-      })
-    )
+        ...childPropsWithoutRef
+      }),
+      'data-state': context.open ? 'open' : 'closed',
+      ref
+    })
   }
 
   return (
@@ -209,7 +220,7 @@ export const popoverPanelClassName =
 export const PopoverContent = React.forwardRef<HTMLDivElement, React.HTMLProps<HTMLDivElement>>(
   function PopoverContent({ style, ...props }, propRef) {
     const { context: floatingContext, ...context } = usePopoverContext()
-    const ref = useMergeRefs([context.refs.setFloating, propRef]) as React.Ref<HTMLDivElement>
+    const ref = useMergeRefs<HTMLDivElement>([context.refs.setFloating, propRef])
     const { isMounted, styles: transitionStyles } = useOverlayTransition(floatingContext)
     const getInsideElements = React.useContext(PopoverInsideElementsContext)
 

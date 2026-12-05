@@ -1,5 +1,6 @@
 import CloseButton from '@components/ui/CloseButton'
 import { modalBackdropClassName, modalPanelFrameClassName } from '@components/ui/Dialog'
+import { usePadOverlay } from '@services/padOverlays'
 import { MOTION_DIALOG_IN_MS, MOTION_DIALOG_OUT_MS } from '@utils/motion'
 import { syncVisualViewportToCssVars } from '@utils/visualViewportCss'
 import { motion, useIsPresent } from 'motion/react'
@@ -25,6 +26,8 @@ export function ComposerLinkModalShell({ children, title, onClose, size = 'sm' }
   const titleId = useId()
   const cardRef = useRef<HTMLDivElement>(null)
   const isPresent = useIsPresent()
+
+  usePadOverlay(isPresent, { layer: 'modal' })
 
   useLayoutEffect(() => {
     syncVisualViewportToCssVars()

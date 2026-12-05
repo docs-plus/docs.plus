@@ -1,4 +1,5 @@
 import { EmojiPanel } from '@components/chatroom/components/EmojiPanel'
+import { usePadOverlay } from '@services/padOverlays'
 import { useChatStore } from '@stores'
 import { PANEL_TWEEN } from '@utils/motion'
 import { AnimatePresence, motion, type PanInfo } from 'motion/react'
@@ -43,6 +44,12 @@ export const ComposerEmojiPanel = () => {
   const peekHeightPx = useComposerEmojiPanelStore((s) => s.peekHeightPx)
   const panelRef = useRef<HTMLDivElement>(null)
   const hostHeight = useHostHeight(isOpen, panelRef)
+
+  usePadOverlay(isOpen, {
+    layer: 'popover',
+    dismissOnLayoutSwitch: true,
+    dismiss: () => useComposerEmojiPanelStore.getState().close()
+  })
 
   // Before the first measurement the host height is 0; fall back to the cap so the
   // panel never opens at zero and then jumps.

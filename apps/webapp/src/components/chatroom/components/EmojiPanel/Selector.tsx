@@ -1,4 +1,5 @@
 import { useCloseOnResize } from '@hooks/useCloseOnResize'
+import { usePadOverlay } from '@services/overlayRegistry'
 import { useChatStore } from '@stores'
 import { useCallback } from 'react'
 import { createPortal } from 'react-dom'
@@ -25,6 +26,12 @@ export const EmojiSelector = () => {
   )
 
   useCloseOnResize()
+
+  usePadOverlay(desktopOpen, {
+    layer: 'popover',
+    dismissOnLayoutSwitch: true,
+    dismiss: () => useChatStore.getState().closeEmojiPicker()
+  })
 
   if (variant === 'desktop') {
     // Visibility swap is delayed on hide so the 80ms exit fade stays visible;
