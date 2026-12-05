@@ -228,12 +228,14 @@ if (!demoMd) {
         } else {
           const nextH2 = note.indexOf('\n## ', noteTableIdx + 1)
           const notePerf = note.slice(noteTableIdx, nextH2 < 0 ? undefined : nextH2)
+          const isTableDataRow = (m: RegExpMatchArray) =>
+            !/^\s*-+\s*$/.test(m[2]) && !/^\s*Before\s*$/i.test(m[2])
           const noteRows = [
             ...notePerf.matchAll(/^\|([^|\n]+)\|([^|\n]+)\|([^|\n]+)\|([^|\n]+)\|([^|\n]+)\|$/gm)
-          ].slice(2) // skip header & separator
+          ].filter(isTableDataRow)
           const demoRows = [
             ...sec.matchAll(/^\|([^|\n]+)\|([^|\n]+)\|([^|\n]+)\|([^|\n]+)\|([^|\n]+)\|$/gm)
-          ].slice(2)
+          ].filter(isTableDataRow)
 
           if (demoRows.length < noteRows.length) {
             errors.push(
