@@ -61,7 +61,7 @@
     "@prisma/client": "7.10.1",
     "@sentry/bun": "^11.14.0",
     "@supabase/supabase-js": "catalog:",
-    "@takumi-rs/core": "2.20.0",
+    "@takumi-rs/core": "2.22.1",
     "@takumi-rs/helpers": "2.20.0",
     "@tiptap/core": "catalog:",
     "@tiptap/extension-heading": "catalog:",
