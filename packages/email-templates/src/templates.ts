@@ -4,6 +4,7 @@
  * and its plural rule are resolved once instead of once per surface.
  */
 
+import { type DigestFitParams, fitDigestDocumentsCore } from './digestFit'
 import { type DigestBlock, walkDigest } from './digestWalk'
 import { getEmailSubject, renderDigestEmail } from './engine'
 import {
@@ -230,15 +231,15 @@ export function buildDigestPreheader(documents: ReadonlyArray<DigestDocument>): 
   return truncate(highlights.join(' · '), 120)
 }
 
-export interface DigestFitParams {
-  recipientName: string
-  frequency: DigestFrequency
-  documents: DigestDocument[]
-  /** The window's end, so the "ago" phrase matches on both surfaces. */
-  periodEnd: string
-  footer?: EmailFooter
-  appUrl?: string
-  year?: number
+export type { DigestFitParams }
+
+export interface BuildDigestParams extends DigestFitParams {
+  /**
+   * When set, shrinks digest HTML within `maxBytes` (12% QP headroom, <=9 renders)
+   * and reuses the winning `PreparedDigest` directly — 1 render on happy path, 0 trailing re-render.
+   * Omit for legacy pre-deploy jobs already fitted before enqueue.
+   */
+  maxBytes?: number
 }
 
 export interface DigestEmail {
@@ -247,12 +248,14 @@ export interface DigestEmail {
   text: string
 }
 
-/** Package-internal HTML-only pipeline shared by `buildDigestEmail` and `digestFit`. */
-export function prepareDigest(params: DigestFitParams): {
+export interface PreparedDigest {
   subject: string
   blocks: DigestBlock[]
   html: string
-} {
+}
+
+/** Package-internal HTML-only pipeline shared by `buildDigestEmail` and `fitDigestDocuments`. */
+export function prepareDigest(params: DigestFitParams): PreparedDigest {
   const subject = buildDigestSubject(params.documents, params.frequency)
   const preheader = buildDigestPreheader(params.documents)
   const blocks = walkDigest({
@@ -274,12 +277,29 @@ export function prepareDigest(params: DigestFitParams): {
 }
 
 /**
+ * Shrink a digest until the HTML fits (reserving 12% quoted-printable headroom)
+ * in at most 9 HTML-only renders. Oldest chats go first, then passage cuts.
+ * A heading that changed is never removed.
+ */
+export function fitDigestDocuments(params: DigestFitParams, maxBytes: number): DigestDocument[] {
+  return fitDigestDocumentsCore(params, maxBytes, (documents) =>
+    prepareDigest({ ...params, documents })
+  ).documents
+}
+
+/**
  * The one entry point for a digest. The item count and its plural rule resolve
  * here, so the subject and the two bodies cannot disagree about how much the
  * mail carries, and no caller copies the payload field by field.
  */
-export function buildDigestEmail(params: DigestFitParams): DigestEmail {
-  const { subject, blocks, html } = prepareDigest(params)
+export function buildDigestEmail(params: BuildDigestParams): DigestEmail {
+  const { maxBytes, ...fitParams } = params
+  const { subject, blocks, html } =
+    maxBytes !== undefined && Number.isFinite(maxBytes) && maxBytes > 0
+      ? fitDigestDocumentsCore(fitParams, maxBytes, (documents) =>
+          prepareDigest({ ...fitParams, documents })
+        ).prepared
+      : prepareDigest(fitParams)
   return {
     subject,
     html,

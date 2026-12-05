@@ -22,6 +22,7 @@ This package is private and ships inside docs.plus, so each heading names the do
 - Replaces legacy blue banners in `notification.eta` and `new-document.eta` with the unified `#eef1f6` pad-frame header in `base.eta` ([#860](https://github.com/docs-plus/docs.plus/issues/860)).
 - Updates aggregate digest headers, per-document unread badges (`docUnreadCount`), and the plain-text legal footer (`LEGAL_REASON`, `LEGAL_OPERATOR`, `LEGAL_POSTAL_ADDRESS`) ([#860](https://github.com/docs-plus/docs.plus/issues/860)).
 - Replaces linear trimming in `fitDigestDocuments` with deterministic binary search capped at `DIGEST_FIT_MAX_RENDERS = 9` renders using shared `prepareDigest` without per-probe `structuredClone`. Reserves `DIGEST_QP_HEADROOM_RATIO = 0.88` headroom so quoted-printable mail stays under Gmail's 102 KB clip ([#860](https://github.com/docs-plus/docs.plus/issues/860)).
+- Accepts optional `maxBytes` directly in `buildDigestEmail`, retaining the fitted `PreparedDigest` so callers render Change digest HTML once at send time with zero trailing re-render.
 
 ### Fixed
 

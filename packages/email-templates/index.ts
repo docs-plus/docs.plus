@@ -6,8 +6,7 @@
 export {
   DIGEST_FIT_MAX_RENDERS,
   DIGEST_QP_HEADROOM_RATIO,
-  type DigestFitParams,
-  fitDigestDocuments
+  type DigestFitParams
 } from './src/digestFit'
 export {
   buildListUnsubscribeHeaders,
@@ -19,12 +18,13 @@ export {
   renderUnsubscribePage
 } from './src/engine'
 export type { EmailFooter } from './src/helpers'
-export type { DigestEmail } from './src/templates'
+export type { BuildDigestParams, DigestEmail } from './src/templates'
 export {
   buildDigestEmail,
   buildDigestSubject,
   buildNewDocumentEmailText,
-  buildNotificationEmailText
+  buildNotificationEmailText,
+  fitDigestDocuments
 } from './src/templates'
 export {
   APP_NAME,

@@ -1365,10 +1365,17 @@ describe('safety, formatting, aggregate walk, and O(log N) digest fit', () => {
     }
     const fittedSections = fitDigestDocumentsCore(sectionParams, capBytes, (docs) => {
       sectionRenders++
-      return prepareDigest({ ...sectionParams, documents: docs }).html
+      return prepareDigest({ ...sectionParams, documents: docs })
     })
-    const sectionOut = buildDigestEmail({ ...sectionParams, documents: fittedSections })
+    const sectionOut = buildDigestEmail({ ...sectionParams, maxBytes: capBytes })
+    const sectionParity = buildDigestEmail({
+      ...sectionParams,
+      documents: fittedSections.documents
+    })
     expect(sectionRenders).toBeLessThanOrEqual(DIGEST_FIT_MAX_RENDERS)
+    expect(fittedSections.prepared.html).toBe(sectionOut.html)
+    expect(fittedSections.prepared.subject).toBe(sectionOut.subject)
+    expect(sectionOut).toEqual(sectionParity)
     expect(Buffer.byteLength(sectionOut.html, 'utf8')).toBeLessThanOrEqual(effectiveCap)
     // Every changed heading survives
     for (let i = 1; i <= 20; i++) {
@@ -1408,11 +1415,38 @@ describe('safety, formatting, aggregate walk, and O(log N) digest fit', () => {
     }
     const fittedChannels = fitDigestDocumentsCore(channelParams, capBytes, (docs) => {
       channelRenders++
-      return prepareDigest({ ...channelParams, documents: docs }).html
+      return prepareDigest({ ...channelParams, documents: docs })
     })
-    const channelOut = buildDigestEmail({ ...channelParams, documents: fittedChannels })
+    const channelOut = buildDigestEmail({ ...channelParams, maxBytes: capBytes })
+    const channelParity = buildDigestEmail({
+      ...channelParams,
+      documents: fittedChannels.documents
+    })
     expect(channelRenders).toBeLessThanOrEqual(DIGEST_FIT_MAX_RENDERS)
+    expect(fittedChannels.prepared.html).toBe(channelOut.html)
+    expect(channelOut).toEqual(channelParity)
     expect(Buffer.byteLength(channelOut.html, 'utf8')).toBeLessThanOrEqual(effectiveCap)
+
+    // 3. Within-budget digest runs exactly 1 render; un-fittable 1-byte cap stays <= 9 renders with 0 trailing re-render.
+    let smallRenders = 0
+    const fittedSmall = fitDigestDocumentsCore(DIGEST_PARAMS, capBytes, (docs) => {
+      smallRenders++
+      return prepareDigest({ ...DIGEST_PARAMS, documents: docs })
+    })
+    expect(smallRenders).toBe(1)
+    expect(buildDigestEmail({ ...DIGEST_PARAMS, maxBytes: capBytes }).html).toBe(
+      fittedSmall.prepared.html
+    )
+
+    let unfittableRenders = 0
+    const fittedUnfittable = fitDigestDocumentsCore(channelParams, 1, (docs) => {
+      unfittableRenders++
+      return prepareDigest({ ...channelParams, documents: docs })
+    })
+    expect(unfittableRenders).toBeLessThanOrEqual(DIGEST_FIT_MAX_RENDERS)
+    expect(buildDigestEmail({ ...channelParams, maxBytes: 1 }).html).toBe(
+      fittedUnfittable.prepared.html
+    )
   })
 
   it('supports Pad title in getEmailSubject, explicit year override, and unsubscribe.eta noindex/dark well/undo form', () => {

@@ -1,8 +1,21 @@
-import { DIGEST_CHANNEL_LINES } from './helpers'
-import { type DigestFitParams, prepareDigest } from './templates'
-import type { DigestChangeRun, DigestDocument } from './types'
+import { DIGEST_CHANNEL_LINES, type EmailFooter } from './helpers'
+import type { DigestChangeRun, DigestDocument, DigestFrequency } from './types'
 
-export type { DigestFitParams }
+export interface DigestFitParams {
+  recipientName: string
+  frequency: DigestFrequency
+  documents: DigestDocument[]
+  /** The window's end, so the "ago" phrase matches on both surfaces. */
+  periodEnd: string
+  footer?: EmailFooter
+  appUrl?: string
+  year?: number
+}
+
+export interface FitDigestResult<TPrepared extends { html: string }> {
+  documents: DigestDocument[]
+  prepared: TPrepared
+}
 
 /** Reserve 12% quoted-printable expansion headroom so wire HTML stays under Gmail's 102 KB clip. */
 export const DIGEST_QP_HEADROOM_RATIO = 0.88
@@ -61,10 +74,19 @@ function firstSentence(runs: readonly DigestChangeRun[]): DigestChangeRun[] {
   return kept
 }
 
+function parseTimestampMs(raw: string): number {
+  const ms = Date.parse(raw)
+  return Number.isNaN(ms) ? Number.NEGATIVE_INFINITY : ms
+}
+
+function compareAtMs(a: number, b: number): number {
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
 type RemovalStep =
-  | { kind: 'section-chat'; doc: number; section: number; chat: number; at: string }
+  | { kind: 'section-chat'; doc: number; section: number; chat: number; atMs: number }
   | { kind: 'channel-overflow'; doc: number; channel: number }
-  | { kind: 'channel-notice'; doc: number; channel: number; notice: number; at: string }
+  | { kind: 'channel-notice'; doc: number; channel: number; notice: number; atMs: number }
   | { kind: 'passage'; doc: number; section: number; shortRuns: DigestChangeRun[] }
 
 /**
@@ -96,7 +118,7 @@ function buildRemovalSchedule(documents: readonly DigestDocument[]): RemovalStep
                 doc: docIndex,
                 section: sectionIndex,
                 chat: chatIndex,
-                at
+                atMs: parseTimestampMs(at)
               })
             }
           }
@@ -124,7 +146,7 @@ function buildRemovalSchedule(documents: readonly DigestDocument[]): RemovalStep
           doc: docIndex,
           channel: channelIndex,
           notice: noticeIndex,
-          at
+          atMs: parseTimestampMs(at)
         })
       }
     }
@@ -132,17 +154,11 @@ function buildRemovalSchedule(documents: readonly DigestDocument[]): RemovalStep
 
   sectionChats.sort(
     (a, b) =>
-      (a.at < b.at ? -1 : a.at > b.at ? 1 : 0) ||
-      a.doc - b.doc ||
-      a.section - b.section ||
-      a.chat - b.chat
+      compareAtMs(a.atMs, b.atMs) || a.doc - b.doc || a.section - b.section || a.chat - b.chat
   )
   channelNotices.sort(
     (a, b) =>
-      (a.at < b.at ? -1 : a.at > b.at ? 1 : 0) ||
-      a.doc - b.doc ||
-      a.channel - b.channel ||
-      a.notice - b.notice
+      compareAtMs(a.atMs, b.atMs) || a.doc - b.doc || a.channel - b.channel || a.notice - b.notice
   )
 
   return [...sectionChats, ...channelOverflows, ...channelNotices, ...passages]
@@ -223,49 +239,53 @@ function applySchedule(
   })
 }
 
-/** Package-internal seam allowing tests to assert exact HTML-only render counts. */
-export function fitDigestDocumentsCore(
+/**
+ * Package-internal seam retaining the winning prepared digest `{ html, ... }`
+ * from render #1 or binary search so callers never run a trailing re-render.
+ */
+export function fitDigestDocumentsCore<TPrepared extends { html: string }>(
   params: DigestFitParams,
   maxBytes: number,
-  renderHtml: (documents: DigestDocument[]) => string
-): DigestDocument[] {
+  render: (documents: DigestDocument[]) => TPrepared
+): FitDigestResult<TPrepared> {
   const effectiveBudget = Math.floor(maxBytes * DIGEST_QP_HEADROOM_RATIO)
-  if (Buffer.byteLength(renderHtml(params.documents), 'utf8') <= effectiveBudget) {
-    return [...params.documents]
+  const initialDocs = [...params.documents]
+  const initialPrepared = render(initialDocs)
+  if (Buffer.byteLength(initialPrepared.html, 'utf8') <= effectiveBudget) {
+    return { documents: initialDocs, prepared: initialPrepared }
   }
 
   const schedule = buildRemovalSchedule(params.documents)
-  if (schedule.length === 0) return [...params.documents]
+  if (schedule.length === 0) {
+    return { documents: initialDocs, prepared: initialPrepared }
+  }
 
   let lo = 1
   let hi = schedule.length
-  let bestFit: number | null = null
+  let bestFit: FitDigestResult<TPrepared> | null = null
+  let fullSchedule: FitDigestResult<TPrepared> | null = null
   let renders = 1
 
   while (lo <= hi && renders < DIGEST_FIT_MAX_RENDERS) {
-    const mid = Math.floor((lo + hi) / 2)
+    // If the final render budget arrives with no fitting probe yet, evaluate `schedule.length`
+    // directly so even un-fittable schedules stay <= DIGEST_FIT_MAX_RENDERS with 0 trailing render.
+    const mid =
+      bestFit === null && renders === DIGEST_FIT_MAX_RENDERS - 1
+        ? schedule.length
+        : Math.floor((lo + hi) / 2)
     const candidate = applySchedule(params.documents, schedule, mid)
     renders++
-    if (Buffer.byteLength(renderHtml(candidate), 'utf8') <= effectiveBudget) {
-      bestFit = mid
+    const prepared = render(candidate)
+    const result: FitDigestResult<TPrepared> = { documents: candidate, prepared }
+    if (mid === schedule.length) fullSchedule = result
+
+    if (Buffer.byteLength(prepared.html, 'utf8') <= effectiveBudget) {
+      bestFit = result
       hi = mid - 1
     } else {
       lo = mid + 1
     }
   }
 
-  return applySchedule(params.documents, schedule, bestFit ?? schedule.length)
-}
-
-/**
- * Shrink a digest until the HTML fits (reserving 12% quoted-printable headroom)
- * in at most 9 HTML-only renders. Oldest chats go first, then passage cuts.
- * A heading that changed is never removed.
- */
-export function fitDigestDocuments(params: DigestFitParams, maxBytes: number): DigestDocument[] {
-  return fitDigestDocumentsCore(
-    params,
-    maxBytes,
-    (documents) => prepareDigest({ ...params, documents }).html
-  )
+  return bestFit ?? fullSchedule!
 }
