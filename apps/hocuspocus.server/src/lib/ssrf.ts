@@ -2,6 +2,7 @@ import { lookup } from 'node:dns/promises'
 
 const IPV4_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/
 const HEX_GROUP_RE = /^[0-9a-f]{1,4}$/
+const DEFAULT_DNS_CACHE_MAX_ENTRIES = 500
 
 const unbracket = (host: string): string =>
   host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host
@@ -125,6 +126,14 @@ const isPrivateAddress = (address: string): boolean => {
 
 const isIpLiteral = (host: string): boolean => host.includes(':') || IPV4_RE.test(host)
 
+const isDisallowedHostname = (host: string): boolean =>
+  !host ||
+  host === 'localhost' ||
+  host.endsWith('.localhost') ||
+  host.endsWith('.local') ||
+  host.endsWith('.internal') ||
+  !host.includes('.')
+
 /**
  * Checks the URL hostname and blocks private IP ranges and single-label names.
  * Callers that connect must pair this with `resolvesToPublicAddress`.
@@ -142,14 +151,12 @@ export const isSafeUrl = (rawUrl: string): boolean => {
   const host = normalizeHost(parsed.hostname)
   if (!host) return false
 
-  if (host === 'localhost' || host.endsWith('.localhost')) return false
-  if (host.endsWith('.local') || host.endsWith('.internal')) return false
   if (isIpLiteral(host)) return !isPrivateAddress(host)
 
   // Every backend and observability container shares one Docker network, so
   // `redis` or `docsplus-grafana` resolves from here while matching no range
   // rule above. A public link never has a single-label host.
-  return host.includes('.')
+  return !isDisallowedHostname(host)
 }
 
 /** `lookup` takes no signal, so a stage timeout could not cut a slow resolver short. */
@@ -170,33 +177,134 @@ const rejectOnAbort = <T>(promise: Promise<T>, signal: AbortSignal): Promise<T> 
   })
 }
 
-/**
- * Resolve the host and allow it only if every answer is public. This is what
- * stops an ordinary registered domain pointing at 127.0.0.1. It is not a
- * rebinding defence, since `fetch` resolves again on its own — risk accepted.
- */
-export const resolvesToPublicAddress = async (
+export type DnsAddressLookup = (host: string) => Promise<ReadonlyArray<{ address: string }>>
+
+export interface PublicAddressResolverOptions {
+  /** Positive-only cache TTL in ms. `0` disables caching (default for `resolvesToPublicAddress` / `safeFetch`). */
+  ttlMs?: number
+  /** Bounded O(1) LRU cap. Default `500`. */
+  maxEntries?: number
+  /** Injectable OS DNS adapter (default: `node:dns/promises` `lookup(host, { all: true })`). */
+  lookup?: DnsAddressLookup
+  /** Injectable clock for deterministic TTL tests. */
+  now?: () => number
+}
+
+export type PublicAddressResolver = (
   rawUrl: string,
   signal?: AbortSignal | null
-): Promise<boolean> => {
-  let host: string
-  try {
-    host = normalizeHost(new URL(rawUrl).hostname)
-  } catch {
-    return false
+) => Promise<boolean>
+
+const defaultDnsLookup: DnsAddressLookup = (host) => lookup(host, { all: true })
+
+/**
+ * Creates a public-address DNS resolver with optional positive-only bounded LRU caching
+ * and per-caller `AbortSignal` single-flight isolation.
+ *
+ * Security invariants:
+ * 1. Canonical hostname normalization (unbracket, lowercase, strip trailing dots) + sync blocklist before cache/DNS.
+ * 2. IP literals return `!isPrivateAddress(host)` synchronously and never enter the cache.
+ * 3. Positive-only cache: caches `true` ONLY when `answers.length > 0` and every answer is RFC 6890 global.
+ *    Never caches `false`, mixed/private/empty answers, DNS errors, or caller aborts.
+ * 4. Full dual-stack RFC 6890 non-global IPv4/IPv6 check.
+ * 5. Single-flight deduplicates ONLY the raw `lookup(host)` promise; each caller races its own `AbortSignal`.
+ * 6. Bounded O(1) LRU (`delete` + `set` recency refresh; evicts oldest key at `maxEntries`).
+ */
+export function createPublicAddressResolver(
+  options: PublicAddressResolverOptions = {}
+): PublicAddressResolver {
+  const ttlMs = Math.max(0, options.ttlMs ?? 0)
+  const maxEntries = Math.max(0, options.maxEntries ?? DEFAULT_DNS_CACHE_MAX_ENTRIES)
+  const dnsLookup = options.lookup ?? defaultDnsLookup
+  const now = options.now ?? Date.now
+  const cacheEnabled = ttlMs > 0 && maxEntries > 0
+
+  const positiveCache = new Map<string, number>()
+  const inFlight = new Map<string, Promise<ReadonlyArray<{ address: string }>>>()
+
+  const startLookup = (host: string): Promise<ReadonlyArray<{ address: string }>> => {
+    try {
+      return Promise.resolve(dnsLookup(host))
+    } catch (err) {
+      return Promise.reject(err)
+    }
   }
 
-  if (isIpLiteral(host)) return !isPrivateAddress(host)
+  return async (rawUrl: string, signal?: AbortSignal | null): Promise<boolean> => {
+    let host: string
+    try {
+      host = normalizeHost(new URL(rawUrl).hostname)
+    } catch {
+      return false
+    }
 
-  try {
-    const resolving = lookup(host, { all: true })
-    const answers = await (signal ? rejectOnAbort(resolving, signal) : resolving)
-    return answers.length > 0 && answers.every(({ address }) => !isPrivateAddress(address))
-  } catch {
-    // Fail closed. A resolver error is not proof the name is public, and
-    // EAI_AGAIN is transient by definition, so trusting it admits under load the
-    // exact fetch this check exists to refuse. The cost is that a DNS blip also
-    // refuses a public host; every caller treats that as an ordinary miss.
-    return false
+    if (!host) return false
+    if (isIpLiteral(host)) return !isPrivateAddress(host)
+    if (isDisallowedHostname(host)) return false
+
+    if (cacheEnabled) {
+      const expiresAt = positiveCache.get(host)
+      if (expiresAt !== undefined) {
+        if (expiresAt > now()) {
+          positiveCache.delete(host)
+          positiveCache.set(host, expiresAt)
+          return true
+        }
+        positiveCache.delete(host)
+      }
+    }
+
+    if (signal?.aborted) return false
+
+    try {
+      let resolving: Promise<ReadonlyArray<{ address: string }>>
+      if (cacheEnabled) {
+        const existing = inFlight.get(host)
+        if (existing) {
+          resolving = existing
+        } else {
+          resolving = startLookup(host)
+          inFlight.set(host, resolving)
+          const clearFlight = () => {
+            if (inFlight.get(host) === resolving) inFlight.delete(host)
+          }
+          // `.then(fn, fn)` clears `inFlight` and silences any rejection on the side-chain
+          // without creating a second unhandled promise (unlike `.finally(...)`).
+          resolving.then(clearFlight, clearFlight)
+        }
+      } else {
+        resolving = startLookup(host)
+      }
+
+      const answers = await (signal ? rejectOnAbort(resolving, signal) : resolving)
+      const allPublic =
+        answers.length > 0 && answers.every(({ address }) => !isPrivateAddress(address))
+
+      if (allPublic && cacheEnabled) {
+        positiveCache.delete(host)
+        while (positiveCache.size >= maxEntries) {
+          const oldest = positiveCache.keys().next().value
+          if (oldest === undefined) break
+          positiveCache.delete(oldest)
+        }
+        positiveCache.set(host, now() + ttlMs)
+      }
+
+      return allPublic
+    } catch {
+      // Fail closed. A resolver error is not proof the name is public, and
+      // EAI_AGAIN is transient by definition, so trusting it admits under load the
+      // exact fetch this check exists to refuse. The cost is that a DNS blip also
+      // refuses a public host; every caller treats that as an ordinary miss.
+      return false
+    }
   }
 }
+
+/**
+ * Uncached default (`ttlMs: 0`) for `safeFetch` / `link-metadata` where plain HTTP,
+ * redirects, and reflected content make any DNS caching unsafe.
+ */
+export const resolvesToPublicAddress: PublicAddressResolver = createPublicAddressResolver({
+  ttlMs: 0
+})
