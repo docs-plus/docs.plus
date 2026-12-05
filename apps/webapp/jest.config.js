@@ -31,6 +31,7 @@ const customJestConfig = {
     '^@pages/(.*)$': '<rootDir>/src/components/pages/$1',
     '^@utils/(.*)$': '<rootDir>/src/utils/$1',
     '^@hooks/(.*)$': '<rootDir>/src/hooks/$1',
+    '^@services/(.*)$': '<rootDir>/src/services/$1',
     '^@stores$': '<rootDir>/src/stores/index.ts',
     '^@types$': '<rootDir>/src/types/index.ts',
     '^@api$': '<rootDir>/src/api/index.ts',

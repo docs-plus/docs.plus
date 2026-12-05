@@ -16,7 +16,7 @@
 // can't tint unrelated app menus. Opaque mix (not transparent); themes swap both tokens.
 .toc__list.menu {
   --menu-active-bg: color-mix(in oklch, var(--color-primary) 14%, var(--pad-well));
-  --menu-active-fg: var(--color-primary);
+  --menu-active-fg: var(--primary-ink);
 }
 
 // Vendor motion overrides — fragile by nature (selector-level patches over

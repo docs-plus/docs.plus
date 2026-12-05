@@ -21,3 +21,18 @@ export const canEditDocumentMetadata = (
   profileId?: string | null
 ): boolean =>
   metadata?.documentId != null && (!metadata.ownerId || isDocumentOwner(metadata, profileId))
+
+export function isDocumentAccessReadOnly(
+  settings: {
+    authorizedScope?: string | null
+    metadata?: (DocumentOwnerFields & { readOnly?: boolean | null }) | null
+  },
+  profileId?: string | null
+): boolean {
+  if (settings.authorizedScope === 'readonly') return true
+
+  const metadata = settings.metadata
+  return (
+    metadata?.readOnly === true && metadata.ownerId != null && !isDocumentOwner(metadata, profileId)
+  )
+}

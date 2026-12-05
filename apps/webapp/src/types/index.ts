@@ -9,7 +9,12 @@ export type { Database } from './supabase'
 export * from './supabase'
 export * from './tiptap'
 export * from './toc'
-export type { ChatPaneMode, PanelSurfaceVariant } from './ui'
+export type {
+  ChatPaneMode,
+  DesktopChatDockSide,
+  DesktopChatLayout,
+  PanelSurfaceVariant
+} from './ui'
 export type {
   FilterMode,
   PadChange,

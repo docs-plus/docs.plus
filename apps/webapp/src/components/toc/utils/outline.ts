@@ -1,4 +1,4 @@
-import { computeSection } from '@components/TipTap/extensions/shared'
+import { computeSection } from '@components/TipTap/extensions/shared/compute-section'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import type { TocOutlineNode } from '@types'
 import { TIPTAP_NODES } from '@types'

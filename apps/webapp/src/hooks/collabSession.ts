@@ -1,7 +1,9 @@
 import type { ProviderStatus } from '@types'
-import { type DocumentOwnerFields, isDocumentOwner } from '@utils/isDocumentOwner'
+import { isDocumentAccessReadOnly } from '@utils/isDocumentOwner'
 import { isProviderDisconnected } from '@utils/providerCollabStatus'
 import * as Y from 'yjs'
+
+export { isDocumentAccessReadOnly }
 
 const MESSAGE_TYPE_SYNC = 0
 const SYNC_STEP_1 = 0
@@ -113,21 +115,6 @@ export function resolveSettledStatus({
     return { status: 'saving', keepPendingLocalEdits: true }
   }
   return { status: fallbackIfPendingFlushed, keepPendingLocalEdits: false }
-}
-
-export function isDocumentAccessReadOnly(
-  settings: {
-    authorizedScope?: string | null
-    metadata?: (DocumentOwnerFields & { readOnly?: boolean | null }) | null
-  },
-  profileId?: string | null
-): boolean {
-  if (settings.authorizedScope === 'readonly') return true
-
-  const metadata = settings.metadata
-  return (
-    metadata?.readOnly === true && metadata.ownerId != null && !isDocumentOwner(metadata, profileId)
-  )
 }
 
 function isArrayBuffer(raw: unknown): raw is ArrayBuffer {

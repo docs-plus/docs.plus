@@ -73,6 +73,10 @@ export function getDevicePlatform(): DevicePlatform {
 const IS_APPLE =
   typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.userAgent)
 
+export function isApplePlatform(): boolean {
+  return IS_APPLE
+}
+
 /**
  * Mod+`key` (lowercase letter) with exactly the given Shift state and no Alt.
  * A Latin `event.key` wins, so Dvorak Mod-u stays underline; `code` only covers non-Latin layouts.
@@ -88,4 +92,18 @@ export function isModShortcut(
   const pressed = event.key ?? ''
   if (/^[a-z]$/i.test(pressed)) return pressed.toLowerCase() === key
   return event.code === `Key${key.toUpperCase()}`
+}
+
+/**
+ * Physical-key `event.code` Mod shortcut (e.g. `'Period'`, `'Enter'`) safe across
+ * international / non-US layouts where `event.key` varies with Shift or keyboard map.
+ */
+export function isModCodeShortcut(
+  event: KeyboardEvent,
+  code: string,
+  { shift = false }: { shift?: boolean } = {}
+): boolean {
+  if (event.isComposing || event.altKey || event.shiftKey !== shift) return false
+  const mod = IS_APPLE ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
+  return mod && event.code === code
 }

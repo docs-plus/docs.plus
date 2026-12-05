@@ -1,6 +1,5 @@
 import { authStore, useStore, type Workspace } from '@stores'
-
-import { isDocumentAccessReadOnly } from './collabSession'
+import { isDocumentAccessReadOnly } from '@utils/isDocumentOwner'
 
 /**
  * Durable editing lock: content-fork freeze, mirrored WS `authorizedScope`,
@@ -12,6 +11,12 @@ export const selectDocumentEditingLocked = (settings: Workspace, profileId?: str
 
 export const isDocumentEditingLocked = (): boolean =>
   selectDocumentEditingLocked(useStore.getState().settings, authStore.getState().profile?.id)
+
+/**
+ * Whether the desktop pad editor is allowed to return to editable mode (e.g. after a
+ * sash drag). Single gate for Axis 1 (durable editing lock) and future Axis 2 (Viewing mode).
+ */
+export const canDesktopEditorBeEditable = (): boolean => !isDocumentEditingLocked()
 
 /**
  * Whether the current user can post comments on the open document.

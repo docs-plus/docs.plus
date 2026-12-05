@@ -1,4 +1,4 @@
-import { Editor } from '@tiptap/react'
+import type { Editor } from '@tiptap/react'
 import type { ProviderStatus } from '@types'
 import type { DocumentMetadata } from '@utils/fetchDocument'
 import { immer } from 'zustand/middleware/immer'

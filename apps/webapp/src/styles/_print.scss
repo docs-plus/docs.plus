@@ -60,6 +60,11 @@
   .pad .editor {
     background-color: #fff;
   }
+
+  // Full Chat Mode hides `.padPane` on screen via `not-print:invisible`; force visible on paper.
+  .padPane {
+    visibility: visible !important;
+  }
   .editor > div {
     width: 100% !important;
     max-width: 100% !important;

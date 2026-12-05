@@ -16,7 +16,7 @@ export type ComposerMessageMemory = Pick<
 >
 
 export type TChannelSettings = {
-  name: any
+  name?: string
   channelId?: string | null
   channelInfo?: any
   isUserChannelMember?: boolean

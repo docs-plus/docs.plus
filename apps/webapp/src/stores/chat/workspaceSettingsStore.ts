@@ -26,8 +26,7 @@ const useWorkspaceSettingsStore = immer<IWorkspaceSettingsStore>((set) => {
     message: TChannelSettings[K]
   ) => {
     set((state) => {
-      const channelSettings =
-        state.workspaceSettings.channels.get(channelId) ?? ({} as TChannelSettings)
+      const channelSettings = state.workspaceSettings.channels.get(channelId) ?? {}
       // One memory slot at a time — clear the others first.
       channelSettings.replyMessageMemory = null
       channelSettings.editMessageMemory = null
@@ -44,8 +43,7 @@ const useWorkspaceSettingsStore = immer<IWorkspaceSettingsStore>((set) => {
 
     setWorkspaceChannelSetting: (channelId, key, value) => {
       set((state) => {
-        const channelSettings =
-          state.workspaceSettings.channels.get(channelId) ?? ({} as TChannelSettings)
+        const channelSettings = state.workspaceSettings.channels.get(channelId) ?? {}
         channelSettings[key] = value
         state.workspaceSettings.channels.set(channelId, channelSettings)
       })
