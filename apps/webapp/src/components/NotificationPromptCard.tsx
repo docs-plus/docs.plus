@@ -8,7 +8,7 @@ import * as toast from '@components/toast'
 import Button from '@components/ui/Button'
 import { useEntryExitTransition } from '@hooks/useEntryExitTransition'
 import { usePlatformDetection } from '@hooks/usePlatformDetection'
-import { usePushNotifications } from '@hooks/usePushNotifications'
+import { pushDevice } from '@services/pushDevice'
 import { useAuthStore } from '@stores'
 import { getPermissionStatus } from '@utils/push-notifications'
 import { twMerge } from '@utils/twMerge'
@@ -23,8 +23,6 @@ const SNOOZE_DURATION_MS = 24 * 60 * 60 * 1000
 const CLOSE_COOLDOWN_MS = 14 * 24 * 60 * 60 * 1000
 const MAX_PROMPT_COUNT = 3
 const SHOW_DELAY_MS = 2_000
-
-const SHOW_PROMPT_EVENT = 'show-notification-prompt'
 
 const TITLE_ID = 'notification-prompt-title'
 const DESC_ID = 'notification-prompt-desc'
@@ -45,13 +43,6 @@ function safeSetStorage(key: string, value: string): void {
   }
 }
 
-/** Call after the user performs a valuable action, so the ask lands on an invested user. */
-export function showNotificationPrompt() {
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent(SHOW_PROMPT_EVENT))
-  }
-}
-
 interface NotificationPromptCardProps {
   className?: string
 }
@@ -60,12 +51,12 @@ export function NotificationPromptCard({ className }: NotificationPromptCardProp
   const { mounted, shown, show, hide: hideCard, nodeRef } = useEntryExitTransition()
   const [showIOSSteps, setShowIOSSteps] = useState(false)
   const profile = useAuthStore((state) => state.profile)
-  const { isSubscribed, subscribe, getLastError } = usePushNotifications()
   const { platform, isPWAInstalled, iosSupportsWebPush } = usePlatformDetection()
 
   const isIOSBrowser = platform === 'ios' && !isPWAInstalled
   const mountedRef = useRef(mounted)
   const showTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const probingRef = useRef(false)
 
   useEffect(() => {
     mountedRef.current = mounted
@@ -78,12 +69,16 @@ export function NotificationPromptCard({ className }: NotificationPromptCardProp
     }
   }, [])
 
-  const isEligible = useCallback((): boolean => {
+  /** Synchronous pre-checks before any Service Worker / PushManager probe. */
+  const passesSyncGates = useCallback((): boolean => {
     if (!profile) return false
-    if (isSubscribed) return false
 
     if (platform === 'ios') {
       if (!iosSupportsWebPush) return false
+      if (isPWAInstalled) {
+        const perm = getPermissionStatus()
+        if (perm === 'denied' || perm === 'unsupported') return false
+      }
     } else if (getPermissionStatus() !== 'default') {
       return false
     }
@@ -97,7 +92,7 @@ export function NotificationPromptCard({ className }: NotificationPromptCardProp
     if (count >= MAX_PROMPT_COUNT) return false
 
     return true
-  }, [profile, isSubscribed, platform, iosSupportsWebPush])
+  }, [profile, platform, isPWAInstalled, iosSupportsWebPush])
 
   const hide = useCallback(
     (mode: 'permanent' | 'close-cooldown' | 'later' | 'plain' = 'plain') => {
@@ -114,6 +109,14 @@ export function NotificationPromptCard({ className }: NotificationPromptCardProp
     },
     [clearPendingShowTimer, hideCard]
   )
+
+  // Mounted only when `documentShell && isSignedIn`: keeps 24h background refresh (sync-gated
+  // before `awaitServiceWorkerReady()`) and `PUSH_SUBSCRIPTION_CHANGED` listener active without
+  // subscribing this card to push-store snapshots.
+  useEffect(() => {
+    if (!profile?.id) return
+    return pushDevice.attachBackground(profile.id)
+  }, [profile?.id])
 
   // Reset the iOS drill-in view only after the exit transition unmounts the card.
   useEffect(() => {
@@ -143,12 +146,12 @@ export function NotificationPromptCard({ className }: NotificationPromptCardProp
 
     // Call subscribe() synchronously inside the click handler BEFORE hiding so Safari
     // preserves user activation for Notification.requestPermission().
-    const subscribePromise = subscribe()
+    const subscribePromise = pushDevice.subscribe()
     hide('plain')
 
     const result = await subscribePromise
 
-    switch (result) {
+    switch (result.status) {
       case 'success':
         toast.Success("Notifications enabled! You'll never miss a reply.")
         safeSetStorage(STORAGE_KEY, 'permanent')
@@ -160,7 +163,7 @@ export function NotificationPromptCard({ className }: NotificationPromptCardProp
       case 'dismissed':
         break
       case 'error':
-        toast.Error(getLastError() || 'Failed to enable notifications.')
+        toast.Error(result.error || 'Failed to enable notifications.')
         break
     }
   }
@@ -170,26 +173,49 @@ export function NotificationPromptCard({ className }: NotificationPromptCardProp
   const handleClose = () => hide('close-cooldown')
 
   useEffect(() => {
-    const handler = () => {
-      // Dedupe burst triggers: never stack timers or burn prompt count before display.
-      if (mountedRef.current || showTimerRef.current !== null) return
-      if (!isEligible()) return
+    let active = true
 
+    const scheduleShow = () => {
+      if (!active || mountedRef.current || showTimerRef.current !== null) return
       showTimerRef.current = setTimeout(() => {
         showTimerRef.current = null
-        if (mountedRef.current || !isEligible()) return
+        if (!active || mountedRef.current || !passesSyncGates()) return
         const count = parseInt(safeGetStorage(PROMPT_COUNT_KEY) || '0', 10)
         safeSetStorage(PROMPT_COUNT_KEY, String(count + 1))
         show()
       }, SHOW_DELAY_MS)
     }
 
-    window.addEventListener(SHOW_PROMPT_EVENT, handler)
+    const unsubscribe = pushDevice.onPrompt(() => {
+      // Dedupe burst triggers: never stack timers or burn prompt count before display.
+      if (mountedRef.current || showTimerRef.current !== null || probingRef.current) return
+      if (!passesSyncGates()) return
+
+      // Lazy probe ONLY for iOS installed PWA where permission is already granted.
+      if (platform === 'ios' && isPWAInstalled && getPermissionStatus() === 'granted') {
+        probingRef.current = true
+        void pushDevice
+          .probeSubscribed(profile?.id)
+          .then((subscribed) => {
+            if (!active || subscribed || !passesSyncGates()) return
+            scheduleShow()
+          })
+          .finally(() => {
+            probingRef.current = false
+          })
+        return
+      }
+
+      scheduleShow()
+    })
+
     return () => {
-      window.removeEventListener(SHOW_PROMPT_EVENT, handler)
+      active = false
+      probingRef.current = false
+      unsubscribe()
       clearPendingShowTimer()
     }
-  }, [isEligible, show, clearPendingShowTimer])
+  }, [passesSyncGates, platform, isPWAInstalled, profile?.id, show, clearPendingShowTimer])
 
   if (!mounted) return null
 
@@ -197,6 +223,7 @@ export function NotificationPromptCard({ className }: NotificationPromptCardProp
     <div
       ref={nodeRef}
       role="dialog"
+      data-non-modal-prompt="true"
       aria-labelledby={TITLE_ID}
       aria-describedby={DESC_ID}
       className={twMerge(

@@ -1,5 +1,3 @@
-import { supabaseClient } from '@utils/supabase'
-
 import { getDevicePlatform } from './platform'
 
 const VAPID_PUBLIC_KEY = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY
@@ -62,31 +60,26 @@ function getDeviceId(): string {
   }
 }
 
+const BROWSER_MATCHERS: readonly (readonly [matches: (ua: string) => boolean, label: string])[] = [
+  [(ua) => ua.includes('Chrome') && !ua.includes('Edg'), 'Chrome'],
+  [(ua) => ua.includes('Firefox'), 'Firefox'],
+  [(ua) => ua.includes('Safari') && !ua.includes('Chrome'), 'Safari'],
+  [(ua) => ua.includes('Edg'), 'Edge']
+]
+
+const PLATFORM_MATCHERS: readonly (readonly [token: string, label: string])[] = [
+  ['Mac', 'Mac'],
+  ['Windows', 'Windows'],
+  ['Linux', 'Linux'],
+  ['iPhone', 'iPhone'],
+  ['iPad', 'iPad'],
+  ['Android', 'Android']
+]
+
 function getDeviceName(): string {
   const ua = navigator.userAgent
-  const browser =
-    ua.includes('Chrome') && !ua.includes('Edg')
-      ? 'Chrome'
-      : ua.includes('Firefox')
-        ? 'Firefox'
-        : ua.includes('Safari') && !ua.includes('Chrome')
-          ? 'Safari'
-          : ua.includes('Edg')
-            ? 'Edge'
-            : 'Browser'
-  const platform = ua.includes('Mac')
-    ? 'Mac'
-    : ua.includes('Windows')
-      ? 'Windows'
-      : ua.includes('Linux')
-        ? 'Linux'
-        : ua.includes('iPhone')
-          ? 'iPhone'
-          : ua.includes('iPad')
-            ? 'iPad'
-            : ua.includes('Android')
-              ? 'Android'
-              : 'Unknown'
+  const browser = BROWSER_MATCHERS.find(([matches]) => matches(ua))?.[1] ?? 'Browser'
+  const platform = PLATFORM_MATCHERS.find(([token]) => ua.includes(token))?.[1] ?? 'Unknown'
   return `${browser} on ${platform}`
 }
 
@@ -266,6 +259,7 @@ async function saveSubscriptionToDatabase(
   subscription: PushSubscription,
   userId?: string | null
 ): Promise<void> {
+  const { supabaseClient } = await import('@utils/supabase')
   const { error } = await supabaseClient.rpc('register_push_subscription', {
     p_device_id: getDeviceId(),
     p_device_name: getDeviceName(),
@@ -388,15 +382,22 @@ export async function registerPushSubscription(userId?: string | null): Promise<
   return getDeviceId()
 }
 
-let refreshInFlight: Promise<boolean> | null = null
+const refreshInFlight = new Map<string, Promise<boolean>>()
+
+export function clearPushRefreshInFlight(userId?: string | null): void {
+  if (userId) refreshInFlight.delete(userId)
+  else refreshInFlight.clear()
+}
 
 /**
  * Unregisters push in DB first (while the session is still valid on sign-out),
  * then unsubscribes locally and clears the per-user opt-in timestamp.
  */
 export async function unregisterPushSubscription(userId?: string | null): Promise<boolean> {
-  await refreshInFlight
+  const pending = userId ? refreshInFlight.get(userId) : undefined
+  if (pending) await pending
   try {
+    const { supabaseClient } = await import('@utils/supabase')
     const { data, error } = await supabaseClient.rpc('unregister_push_subscription', {
       p_device_id: getDeviceId()
     })
@@ -426,10 +427,13 @@ export async function closeChannelOSNotifications(channelId: string): Promise<vo
     if (!registration || typeof registration.getNotifications !== 'function') return
     const notifications = await registration.getNotifications()
     for (const notification of notifications) {
-      const data = notification.data as { channel_id?: string; url?: string } | undefined
+      const rawData: unknown = notification.data
+      if (!rawData || typeof rawData !== 'object') continue
+      const channelProp = 'channel_id' in rawData ? rawData.channel_id : undefined
+      const urlProp = 'url' in rawData ? rawData.url : undefined
       if (
-        data?.channel_id === channelId ||
-        (typeof data?.url === 'string' && data.url.includes(`chatroom=${channelId}`))
+        channelProp === channelId ||
+        (typeof urlProp === 'string' && urlProp.includes(`chatroom=${channelId}`))
       ) {
         notification.close()
       }
@@ -442,17 +446,40 @@ export async function closeChannelOSNotifications(channelId: string): Promise<vo
 /**
  * Load-path refresh: re-saves a live subscription daily, restores a lost one, and replaces
  * an outdated VAPID key. Returns whether an active browser subscription exists afterwards.
+ *
+ * Background checks (`probeSubscription: false`) gate synchronously on permission + opt-in
+ * timestamp before touching `navigator.serviceWorker.ready`. Settings passes
+ * `{ probeSubscription: true }` so its switch always verifies the live browser `PushSubscription`.
  */
-export function refreshSubscriptionIfNeeded(userId?: string | null): Promise<boolean> {
-  refreshInFlight ??= runRefresh(userId).finally(() => {
-    refreshInFlight = null
+export function refreshSubscriptionIfNeeded(
+  userId?: string | null,
+  options?: { probeSubscription?: boolean }
+): Promise<boolean> {
+  const probeSubscription = options?.probeSubscription ?? false
+  if (!userId || !isPushSupported() || Notification.permission !== 'granted') {
+    return Promise.resolve(false)
+  }
+
+  const existingInFlight = refreshInFlight.get(userId)
+  if (existingInFlight) return existingInFlight
+
+  if (!probeSubscription) {
+    const savedAt = readSubscriptionTimestamp(userId)
+    if (savedAt === null) return Promise.resolve(false)
+    if (VAPID_PUBLIC_KEY && Date.now() - savedAt < RESAVE_INTERVAL_MS) {
+      return Promise.resolve(true)
+    }
+  }
+
+  let promise!: Promise<boolean>
+  promise = runRefresh(userId, probeSubscription).finally(() => {
+    if (refreshInFlight.get(userId) === promise) refreshInFlight.delete(userId)
   })
-  return refreshInFlight
+  refreshInFlight.set(userId, promise)
+  return promise
 }
 
-async function runRefresh(userId?: string | null): Promise<boolean> {
-  if (!userId || !isPushSupported() || Notification.permission !== 'granted') return false
-
+async function runRefresh(userId: string, probeSubscription: boolean): Promise<boolean> {
   let existing: PushSubscription | null = null
   try {
     const registration = await awaitServiceWorkerReady(PUSH_INIT_TIMEOUT_MS)
@@ -460,7 +487,9 @@ async function runRefresh(userId?: string | null): Promise<boolean> {
     const savedAt = readSubscriptionTimestamp(userId)
 
     // No stamp for this user: never opted in here, or turned push off.
-    if (savedAt === null || !VAPID_PUBLIC_KEY) return existing !== null
+    if (savedAt === null || !VAPID_PUBLIC_KEY) {
+      return probeSubscription ? existing !== null : false
+    }
     if (
       existing &&
       hasCurrentKey(existing, VAPID_PUBLIC_KEY) &&
@@ -492,7 +521,7 @@ export function onPermissionChange(
   }
 
   navigator.permissions
-    .query({ name: 'notifications' as PermissionName })
+    .query({ name: 'notifications' })
     .then((permStatus) => {
       if (disposed) return
       status = permStatus

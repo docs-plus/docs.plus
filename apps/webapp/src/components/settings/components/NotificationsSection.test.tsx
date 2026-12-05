@@ -58,16 +58,16 @@ jest.mock('@hooks/usePlatformDetection', () => ({
   })
 }))
 
-jest.mock('@hooks/usePushNotifications', () => ({
-  usePushNotifications: () => ({
+jest.mock('@services/pushDevice', () => ({
+  usePushDevice: () => ({
     isSupported: true,
     permission: 'granted',
     isSubscribed: true,
     isLoading: false,
+    isChecking: false,
     error: null,
     errorCode: null,
     isRecoverable: false,
-    getLastError: () => null,
     subscribe: jest.fn(),
     unsubscribe: jest.fn()
   })

@@ -8,8 +8,8 @@ import { ToggleRow } from '@components/ui/ToggleRow'
 import { ToggleRowSkeleton } from '@components/ui/ToggleRowSkeleton'
 import { useNotificationPreferences } from '@hooks/useNotificationPreferences'
 import { usePlatformDetection } from '@hooks/usePlatformDetection'
-import { usePushNotifications } from '@hooks/usePushNotifications'
 import { Icons } from '@icons'
+import { usePushDevice } from '@services/pushDevice'
 import type { EmailFrequency, NotificationPreferences } from '@types'
 import { useState } from 'react'
 import { LuBell, LuClock, LuGlobe, LuMail, LuSmartphone } from 'react-icons/lu'
@@ -98,17 +98,8 @@ const NotificationsSection = ({ onSelectTab }: NotificationsSectionProps) => {
   // iOS in Safari (not PWA) — push won't work, show install guidance
   const isIOSBrowser = platform === 'ios' && !isPWAInstalled
 
-  const {
-    isSupported,
-    isSubscribed,
-    isLoading,
-    isChecking,
-    permission,
-    error,
-    getLastError,
-    subscribe,
-    unsubscribe
-  } = usePushNotifications()
+  const { isSupported, isSubscribed, isLoading, isChecking, permission, subscribe, unsubscribe } =
+    usePushDevice({ probeSubscription: true })
   // Until the first check ends, the switch is a bone: a subscribed person would see it off, then on.
 
   const { data: saved, isError, isFetching, refetch } = useNotificationPreferences()
@@ -138,7 +129,7 @@ const NotificationsSection = ({ onSelectTab }: NotificationsSectionProps) => {
   const handlePushChange = async (checked: boolean) => {
     if (checked) {
       const result = await subscribe()
-      switch (result) {
+      switch (result.status) {
         case 'denied':
           // The toggle help line carries the fix; the toast only names the result.
           toast.Error('Notifications blocked')
@@ -148,11 +139,11 @@ const NotificationsSection = ({ onSelectTab }: NotificationsSectionProps) => {
           // Don't show toast - they made a conscious choice
           break
         case 'error':
-          toast.Error(getLastError() || error || 'Failed to enable notifications')
+          toast.Error(result.error || 'Failed to enable notifications')
           break
       }
     } else {
-      // `usePushNotifications.unsubscribe()` owns the failure toast.
+      // `usePushDevice.unsubscribe()` owns the failure toast.
       await unsubscribe()
     }
   }

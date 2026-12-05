@@ -13,7 +13,6 @@ import {
   isFailedRowError,
   prepareOutboundContent
 } from '@components/chatroom/utils/outboundMessagePipeline'
-import { showNotificationPrompt } from '@components/NotificationPromptCard'
 import * as toast from '@components/toast'
 import {
   discardComposerDraft,
@@ -22,6 +21,7 @@ import {
   setComposerState
 } from '@db/messageComposerDB'
 import { useApi } from '@hooks/useApi'
+import { pushDevice } from '@services/pushDevice'
 import { useChatStore } from '@stores'
 import type { Editor } from '@tiptap/react'
 import type { CommentMessageMemory, ComposerMessageMemory, MessageMediaItem } from '@types'
@@ -253,7 +253,7 @@ export const useComposerSubmit = ({
 
       if (prepared.hasAttachments && !clearEarly) clearAttachments()
       if (!clearEarly) cleanupAfterSubmit()
-      showNotificationPrompt()
+      pushDevice.prompt()
     },
     [
       user,
