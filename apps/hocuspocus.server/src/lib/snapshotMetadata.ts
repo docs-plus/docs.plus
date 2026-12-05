@@ -1,5 +1,7 @@
 import * as Y from 'yjs'
 
+import { toBufferView, withYdoc } from './ydoc'
+
 /** Prefix of the per-fragment position-migration maps written by `@tiptap/y-tiptap`. */
 export const POSITION_MIGRATIONS_PREFIX = '__tiptap_position_migrations:'
 
@@ -29,21 +31,24 @@ export const clearPositionMigrations = (ydoc: Y.Doc): number => {
 }
 
 /**
+ * Deletes transient live-doc metadata keys (`commitMessage`, `isDraft`) and
+ * `@tiptap/y-tiptap` position-migration maps directly on an already-decoded `Y.Doc`.
+ */
+export const stripSnapshotMetadataInPlace = (ydoc: Y.Doc): void => {
+  const meta = ydoc.getMap('metadata')
+  meta.delete('commitMessage')
+  meta.delete('isDraft')
+  clearPositionMigrations(ydoc)
+}
+
+/**
  * Stored snapshots must not carry the transient metadata keys the client stamps
  * on the live doc (`commitMessage` rides the version row instead) or accumulated
  * `@tiptap/y-tiptap` position-migration maps. Its own module because `lib/queue.ts`
  * opens a Redis socket at import, and this needs only Yjs.
  */
-export const stripSnapshotMetadata = (state: Uint8Array): Buffer<ArrayBuffer> => {
-  const ydoc = new Y.Doc()
-  try {
-    Y.applyUpdate(ydoc, state instanceof Buffer ? new Uint8Array(state) : state)
-    const meta = ydoc.getMap('metadata')
-    meta.delete('commitMessage')
-    meta.delete('isDraft')
-    clearPositionMigrations(ydoc)
-    return Buffer.from(Y.encodeStateAsUpdate(ydoc))
-  } finally {
-    ydoc.destroy()
-  }
-}
+export const stripSnapshotMetadata = (state: Uint8Array): Buffer<ArrayBuffer> =>
+  withYdoc(state, (ydoc) => {
+    stripSnapshotMetadataInPlace(ydoc)
+    return toBufferView(Y.encodeStateAsUpdate(ydoc))
+  })

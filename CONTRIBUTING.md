@@ -154,6 +154,7 @@ The admin dashboard at <http://localhost:3100> signs in with Google only. Local 
 # Running (local apps on host)
 make dev-local         # Full local stack (bootstraps everything)
 make dev-backend       # Backend only
+make seed-local        # Purge and recreate local review pad (SLUG=, REVIEWER=, CLEAN=1)
 make infra-up          # Start Postgres + Redis only
 make infra-down        # Stop Postgres + Redis
 bun --filter @docs.plus/supabase_back stop   # Stop Supabase

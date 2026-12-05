@@ -11,6 +11,16 @@ export const MEDIA_SESSION_COOKIE = 'dp_media'
 export const MEDIA_SESSION_TTL_S = 3600
 export const MEDIA_SESSION_PATH = '/api/plugins/hypermultimedia'
 
+/**
+ * Builds a canonical `/api/plugins/hypermultimedia/<fileAddress>` URL.
+ * Normalizes trailing `/` or `/api` on `baseUrl` so callers passing either an origin
+ * (`PUBLIC_RESTAPI_URL`) or a `/api`-suffixed URL (`NEXT_PUBLIC_RESTAPI_URL`) match.
+ */
+export function buildHypermultimediaUrl(baseUrl: string, fileAddress: string): string {
+  const origin = baseUrl.replace(/\/+$/, '').replace(/\/api$/i, '')
+  return `${origin}${MEDIA_SESSION_PATH}/${fileAddress}`
+}
+
 // `typ` keeps an unsubscribe token from passing here if both secrets are the same.
 const MEDIA_SESSION_TYPE = 'media'
 

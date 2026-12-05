@@ -144,3 +144,31 @@ export const adminLogger = logger.child(
   { module: 'admin' },
   { level: envLevel(process.env.ADMIN_LOG_LEVEL, baseLevel) }
 )
+
+const ALL_LOGGERS = [
+  logger,
+  httpLogger,
+  dbLogger,
+  redisLogger,
+  queueLogger,
+  restApiLogger,
+  wsLogger,
+  workerLogger,
+  documentsControllerLogger,
+  documentsServiceLogger,
+  mediaServiceLogger,
+  conversionLogger,
+  storageLocalLogger,
+  storageS3Logger,
+  jwtLogger,
+  emailLogger,
+  pushLogger,
+  adminLogger
+] as const
+
+/** Updates the root and every named child logger at runtime without mutating `process.env`. */
+export function setLogLevel(level: pino.LevelWithSilent): void {
+  for (const instance of ALL_LOGGERS) {
+    instance.level = level
+  }
+}

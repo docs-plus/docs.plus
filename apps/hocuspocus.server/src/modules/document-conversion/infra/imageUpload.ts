@@ -1,12 +1,11 @@
 import { uploadMedia } from '../../../api/services/media.service'
+import { buildHypermultimediaUrl } from '../../../lib/mediaSession'
 
 export interface ImageUploadDeps {
   documentId: string
-  /** `PUBLIC_RESTAPI_URL` — origin only, since `MEDIA_ROUTE` is appended to it. */
+  /** `PUBLIC_RESTAPI_URL` — origin only, since `MEDIA_SESSION_PATH` is appended to it. */
   publicBaseUrl: string | null
 }
-
-const MEDIA_ROUTE = '/api/plugins/hypermultimedia'
 
 /**
  * Rehosts a Word image through the pad's own media route, so an imported
@@ -21,5 +20,5 @@ export const createImageUpload =
 
     const file = new File([data], 'image', { type: contentType })
     const { fileAddress } = await uploadMedia(documentId, file)
-    return `${publicBaseUrl.replace(/\/+$/, '')}${MEDIA_ROUTE}/${fileAddress}`
+    return buildHypermultimediaUrl(publicBaseUrl, fileAddress)
   }

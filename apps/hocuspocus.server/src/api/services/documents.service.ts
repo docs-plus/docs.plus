@@ -3,7 +3,7 @@ import ShortUniqueId from 'short-unique-id'
 import type { PrismaClient } from '../../generated/prisma/client'
 import { publishDocumentAccessEvent } from '../../lib/accessRealtime'
 import { writeDocumentAccessMirror } from '../../lib/documentAccessMirror'
-import { deriveDocumentId, INITIAL_EPOCH } from '../../lib/documentId'
+import { resolveSlugDocumentId } from '../../lib/documentId'
 import { PUBLIC_METADATA_SELECT } from '../../lib/documentMetadataSelect'
 import { AppError, handlePrismaError, NotFoundError, ValidationError } from '../../lib/errors'
 import { documentsServiceLogger } from '../../lib/logger'
@@ -24,11 +24,7 @@ export { duplicateDocument, type DuplicateDocumentResult } from './documentDupli
 const resolveDraftDocumentId = async (prisma: PrismaClient, normalizedSlug: string) => {
   if (!normalizedSlug) return new ShortUniqueId().stamp(19)
 
-  const epochRow = await prisma.documentSlugEpoch.findUnique({
-    where: { slug: normalizedSlug },
-    select: { epoch: true }
-  })
-  const candidate = deriveDocumentId(normalizedSlug, epochRow?.epoch ?? INITIAL_EPOCH)
+  const { documentId: candidate } = await resolveSlugDocumentId(prisma, normalizedSlug)
 
   // NOT a collision guard — a derived id is publicly computable, so anyone can claim
   // one first and force this slug back to a random id. Keep it: without the probe that

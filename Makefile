@@ -3,7 +3,7 @@
 # Manages: Hocuspocus Server + Webapp + Infrastructure
 # =============================================================================
 
-.PHONY: help build build-dev build-prod-ci build-prod-backend run-prod-backend up-prod up-dev infra-up infra-down infra-logs dev-local dev-backend down logs logs-webapp logs-backend restart clean scale-webapp scale-hocuspocus ps stats status-prod logs-traefik swarm-demo swarm-stress
+.PHONY: help build build-dev build-prod-ci build-prod-backend run-prod-backend up-prod up-dev infra-up infra-down infra-logs dev-local dev-backend seed-local down logs logs-webapp logs-backend restart clean scale-webapp scale-hocuspocus ps stats status-prod logs-traefik swarm-demo swarm-stress
 
 help:
 	@echo "Docsplus Full Stack Docker Commands"
@@ -21,6 +21,7 @@ help:
 	@echo "Local Development (one command):"
 	@echo "  make dev-local          - Install/deps, DB, Supabase, backend + webapp"
 	@echo "  make dev-backend        - Same bootstrap, backend processes only"
+	@echo "  make seed-local         - Purge and recreate local review doc (SLUG=, REVIEWER=, CLEAN=1)"
 	@echo "  make infra-up           - Start Postgres + Redis only"
 	@echo "  make infra-down         - Stop Postgres + Redis"
 	@echo "  make infra-logs         - Tail Postgres + Redis logs"
@@ -225,6 +226,17 @@ dev-backend:
 		"bun --filter @docs.plus/hocuspocus dev:rest" \
 		"bun --filter @docs.plus/hocuspocus dev:ws" \
 		"bun --filter @docs.plus/hocuspocus dev:worker"
+
+# Purge and recreate a rich local review pad (idempotent; enforces 7 local-only safety gates).
+# Vars: SLUG=local-review, REVIEWER=<email|username>, CLEAN=1, ARGS="--dry-run --fresh-reviewer --json".
+seed-local:
+	@test -f .env.local || { echo "❌ .env.local missing — run 'make infra-up' or copy .env.development to .env.local"; exit 1; }
+	@bun run --filter @docs.plus/hocuspocus seed \
+		$(if $(SLUG),--slug "$(SLUG)") \
+		$(if $(REVIEWER),--user "$(REVIEWER)") \
+		$(if $(filter command line,$(origin USER)),--user "$(USER)") \
+		$(if $(filter 1 true yes,$(CLEAN)),--clean) \
+		$(ARGS)
 
 # =============================================================================
 # DOCUMENT SWARM (local bot — @docs.plus/document-swarm)

@@ -1,11 +1,10 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 import type { PrismaClient } from '../../generated/prisma/client'
-import { publishDocumentAccessEvent } from '../../lib/accessRealtime'
-import { deriveDocumentId, INITIAL_EPOCH } from '../../lib/documentId'
+import { type DocumentAccessEvent, publishDocumentAccessEvent } from '../../lib/accessRealtime'
+import { resolveSlugDocumentId } from '../../lib/documentId'
 import { documentsServiceLogger as purgeLogger } from '../../lib/logger'
 import { forgetPadCards } from '../../lib/padLinkCards'
-import { normalizeSlug } from '../../lib/slug'
 import { deleteDocumentMedia } from './media.service'
 
 // `permanent` deletes the row whether or not it is tombstoned, so it must be spelled
@@ -18,6 +17,8 @@ export interface PurgeDocumentOptions {
   documentId: string
   slug: string
   scope: PurgeScope
+  /** Override access-event publishing (e.g. no-op when local Redis is stopped during seeding). */
+  publishAccessEvent?: (event: DocumentAccessEvent) => Promise<void>
 }
 
 // Contract order: Supabase RPC (chat media, analytics, workspace cascade), then
@@ -27,7 +28,7 @@ export interface PurgeDocumentOptions {
 export async function purgeDocumentFootprint(
   prisma: PrismaClient,
   supabase: SupabaseClient | null,
-  { documentId, slug, scope }: PurgeDocumentOptions
+  { documentId, slug, scope, publishAccessEvent }: PurgeDocumentOptions
 ): Promise<{ purged: number }> {
   if (!documentId) return { purged: 0 }
   if (!supabase) throw new Error('Supabase service-role client unavailable')
@@ -59,7 +60,8 @@ export async function purgeDocumentFootprint(
   // a failed purge closes a room that survives — the client's deleted arm calls
   // stopReconnect, so nobody comes back. Later and the close-time flush re-creates
   // the row this is about to remove.
-  await publishDocumentAccessEvent({
+  const publishEvent = publishAccessEvent ?? publishDocumentAccessEvent
+  await publishEvent({
     documentId,
     deleted: true,
     purged: true,
@@ -94,14 +96,15 @@ export async function purgeDocumentFootprint(
       // worker can both persist an un-normalized slug, and `resolveDraftDocumentId` reads
       // the epoch normalized. Keying the bump off the raw slug lands it where nothing
       // reads it, and the next visitor re-derives the erased id.
-      const key = normalizeSlug(slug)
-      const current =
-        (await tx.documentSlugEpoch.findUnique({ where: { slug: key }, select: { epoch: true } }))
-          ?.epoch ?? INITIAL_EPOCH
+      const {
+        slug: key,
+        epoch: current,
+        documentId: derivedId
+      } = await resolveSlugDocumentId(tx, slug)
 
       // Detects only: a non-derived id means the base slug stays unbumped, so this
       // warns, it does not repair.
-      if (deriveDocumentId(key, current) !== documentId) {
+      if (derivedId !== documentId) {
         purgeLogger.warn(
           { documentId, slug },
           'Purged document id is not derived from its slug; epoch not bumped'
