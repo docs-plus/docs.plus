@@ -383,7 +383,7 @@ How it differs from the filter:
 
 On a phone, Find is a docked row, and the table of contents drawer offers it too.
 
-Press ⌘+⇧+K (Ctrl+Shift+K) for the jump list — try it here. On this page it offers History, Filter, Find in document, New document and Demo. Type to narrow the list. Your Settings, alerts and documents join it once you sign in — needs an account.
+Press ⌘+⇧+K (Ctrl+Shift+K) for the jump list — try it here. On this page it offers History, Filter, Find in document, New document, Demo and Connect AI app (MCP). Type to narrow the list. Your Settings, alerts and documents join it once you sign in — needs an account.
 
 Filtered to this section? [Show the whole document](/demo).
 
@@ -560,7 +560,7 @@ The hover cards and the pasted titles both come from our open-source Tiptap exte
 - `hovercard` takes your own preview service. It brings the timing, the keys and the card frame, and you can draw your own card inside it. Guide: [Hovercard](https://github.com/docs-plus/docs.plus/blob/main/extensions/extension-hyperlink/docs/hovercard.md).
 - `pasteTitle` takes your own title service. It brings the undo step, the raw paste and the title cleaning. Guide: [Paste title](https://github.com/docs-plus/docs.plus/blob/main/extensions/extension-hyperlink/docs/paste-title.md).
 
-Both ship in the next npm release of the extension.
+Both are included in `@docs.plus/extension-hyperlink` on npm.
 
 ## Addresses that are not web pages
 
@@ -606,7 +606,7 @@ A picture sits **in the run of the text**, not in a gallery beside it.
 - **While a remote picture loads,** a grey shell holds its place.
 - **A picture that fails to load** says so, and names the site it comes from.
 
-Hover a picture and its toolbar appears — needs a document you can edit. The toolbar checks edit rights first, so this page shows the pictures and no toolbar.
+Hover a picture and its toolbar appears — needs a document you can edit. The toolbar checks edit rights first, so this page shows the pictures and no toolbar. Open its `⋯` More actions menu and click **Alt text** to describe or clear a picture's description in one undoable step; screen readers pick it up live and Markdown export keeps it.
 
 With that toolbar up, eight handles ring the picture. The four side ones change one axis. The four corner ones change both axes, and they always keep the shape — needs a document you can edit.
 
@@ -688,6 +688,8 @@ For anything longer than a phrase, use a fenced block and name the language:
 ```bash
 bun run --filter @docs.plus/webapp dev
 ```
+
+Opening markers also accept language names like `c++` and `c#`. Type a closing ` ``` ` or `~~~` marker and press `Enter` to exit a code block into a new paragraph — needs a document you can edit.
 
 Filtered to this section? [Show the whole document](/demo).
 
@@ -951,7 +953,7 @@ Filtered to this section? [Show the whole document](/demo).
 
 # 📤 Import and export
 
-**Take a document out as PDF, Word, Markdown or OpenDocument, and bring Word or Markdown back in.** The gear button opens Document settings. Its Import & export section holds four export rows. Import takes two formats.
+**Take a document out as PDF, Word, Markdown or OpenDocument, duplicate a public copy, and bring Word or Markdown back in.** The gear button opens Document settings. Its Import & export section holds **Duplicate** (for any readable public or open page once you sign in) and four export rows. Import takes two formats. Public page links also answer with raw Markdown when a tool sends `Accept: text/markdown` (up to 1 MiB, 60/min per IP).
 
 | Direction | Formats                                           | Before you start                             |
 | --------- | ------------------------------------------------- | -------------------------------------------- |
@@ -973,7 +975,7 @@ History keeps the earlier version, so a restore can bring it back.
 
 On this read-only page, Replace with a file says the document cannot be replaced — try it here. A Markdown replace keeps pictures at their natural size, and a lone video, audio, or embed URL becomes a player.
 
-A Markdown export keeps the **caption, size and placement** of every picture, video, audio and embed. A Markdown import reads them back, and so does an AI app that writes Markdown — needs an account. The guide is [Media in Markdown](https://github.com/docs-plus/docs.plus/blob/main/docs/media-in-markdown.md).
+A Markdown export keeps the **alt text, caption, size and placement** of every picture, video, audio and embed. A Markdown import reads them back, and so does an AI app that writes Markdown — needs an account. The guide is [Media in Markdown](https://github.com/docs-plus/docs.plus/blob/main/docs/media-in-markdown.md).
 
 ![A floated picture with a caption, and the one Markdown line that keeps them](/demo-assets/d24-media-markdown.png)
 
@@ -1038,7 +1040,7 @@ Everything above then runs the other way round. You can type, move a section, an
 
 Signed in, you get more:
 
-- **Connect an AI app,** such as Claude or ChatGPT. A connected app can read this page and its chat. It edits only documents you own, so it cannot change this one. It can move a picture inside a section or rewrite a whole section, and it never deletes media — needs an account.
+- **Connect an AI app,** such as Claude or ChatGPT (press ⌘+⇧+K and pick **Connect AI app (MCP)**, or point any tool at `/llms.txt`). A connected app can read this page and its chat, or create a new **Invite only** document directly. It edits only documents you own, so it cannot change this one. It can move a picture inside a section or rewrite a whole section, and it never deletes media — needs an account.
 - **Keep your documents close.** Your Documents list in Settings shows the documents you own and the ones you joined. Favorite a document you own to keep it at the top, and sort by Last opened — needs an account.
 
 The code is open: [https://github.com/docs-plus/docs.plus](https://github.com/docs-plus/docs.plus).
@@ -1048,6 +1050,134 @@ Filtered to this section? [Show the whole document](/demo).
 # 🆕 What's new
 
 The newest release comes first. Most parts end with a filter link to the place on this page that shows it.
+
+## docs.plus 2.3.8
+
+![docs.plus 2.3.8: Lighter pages. Honest saves. Ready for AI. A pad shows the picture Alt text dialog, Duplicate public page action, Connect AI app (MCP) in Command jump, and the neutral save-status cloud icon with its All changes saved tooltip, with three live proof cards: opening /demo downloads 88 % less data (2,645,182 to 298,505 bytes), slow server pad loads take 95 % less time (1.9614 to 0.0856 seconds), and stored pad data fell 56 % (41,337,505 to 17,904,331 bytes), plus a bottom strip showing 46 public tasks closed, 8 security improvements, 31 % less time for /demo to fill, 83 % less typical server pad load time, and 91 % fewer server pause hours](/demo-assets/release-2.3.8-banner.png)
+
+Released on 5 December 2026.
+
+This release makes documents lighter to open and makes your save status honest. It also adds picture alt text, one-click copying of public pages, and plain Markdown for AI tools — across 46 closed public tasks and 14 audited measurements.
+
+### Faster and steadier
+
+==Opening our live demo page downloads 88 % less data (2,645,182 B down to 298,505 B) and fills in 31 % less time. Slow server pad loads take 95 % less time, and total stored pad data fell 56 % after clearing leftover data from an older editor.==
+
+We measured the old and the new the same way. Each row says where we measured it.
+
+**On our live site**
+
+|                                                                | Before              | Now                    | Change                        | Measured on                                                         |
+| -------------------------------------------------------------- | ------------------- | ---------------------- | ----------------------------- | ------------------------------------------------------------------- |
+| Data downloaded to open `/demo` on the live sync connection    | 2,645,182 B         | **298,505 B**          | **88 % fewer bytes**          | our live site, 10 fresh browser runs each                           |
+| Time for `/demo` to fill on screen                             | 4,135.5 ms          | **2,852 ms**           | **31 % less time**            | our live site, 10 fresh browser runs each                           |
+| Typical server time to load a pad (middle request)             | 0.0714 s            | **0.0119 s**           | **83 % less time**            | our live site, 7 days before vs 7 days after                        |
+| Slow server time to load a pad (1 request in 20 slower)        | 1.9614 s            | **0.0856 s**           | **95 % less time**            | our live site, 7 days before vs 7 days after                        |
+| Hours with a collaboration server pause over 1 second (7 days) | 57 hours (3 alerts) | **5 hours (0 alerts)** | **91 % fewer (alerts: none)** | our live site, 7 days before vs 7 days after (0 in the last 6 days) |
+| Total stored pad data in our live collab database              | 41,337,505 B        | **17,904,331 B**       | **56 % less**                 | our live collab database (1,085 pads before, 1,118 pads after)      |
+
+**Reopening, saving, and switching pads (local production build on one laptop)**
+
+|                                                                       | Before       | Now               | Change               | Measured on                                                                           |
+| --------------------------------------------------------------------- | ------------ | ----------------- | -------------------- | ------------------------------------------------------------------------------------- |
+| Data sent reopening a 3.59 MB pad saved in your browser               | 3,586,811 B  | **746 B**         | **99 % fewer bytes** | local production build on one laptop, 5 runs                                          |
+| Disconnects reopening a 17,479,621 B (16.67 MiB) pad saved in browser | 1 disconnect | **0 disconnects** | **none**             | local production build on one laptop, 1 run (60 s observation; 82 % fewer bytes sent) |
+| False "Synced" flashes before the server confirms an edit             | 5 of 5 runs  | **0 of 5 runs**   | **none**             | local production build on one laptop under a 1-second one-way delay (5 runs)          |
+| Documents left in browser memory after switching pads 20 times        | 21 documents | **1 document**    | **95 % fewer**       | local production build on one laptop, 20 pad switches (2 runs each)                   |
+
+**Link previews under heavy load (small server container on one laptop)**
+
+|                                                                                  | Before                 | Now                  | Change                  | Measured on                                                                                                 |
+| -------------------------------------------------------------------------------- | ---------------------- | -------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Website lookups when 500 people ask for one new link preview at once             | 64 lookups             | **1 lookup**         | **98 % fewer**          | small server container (1 CPU, 512 MiB) on one laptop, 3 runs each                                          |
+| Slowest link-preview reply while the preview store (cache) is frozen for 10 s    | 10,044.88–10,076.01 ms | **315.75–316.58 ms** | **96 % less time**      | small server container (1 CPU, 512 MiB) on one laptop, 50 requests/s (3 runs before, 2 after; IP limit off) |
+| Good link previews lost beside 20 unresponsive websites per second (64-slot cap) | 1,208–1,210 of 2,000   | **0 of 2,000**       | **none**                | small server container (1 CPU, 512 MiB) on one laptop (3 runs before, 2 after; 3 s vs 8 s deadline)         |
+| Server memory serving 100 length-declared link-preview pictures per second       | 503–511.4 MiB          | **323.2–359.7 MiB**  | **28–36 % less memory** | small server container (1 CPU, 512 MiB) on one laptop, 3 runs each (0 of 3 crashes at 200/s)                |
+
+**More measured gains**
+
+- **One-time collab-database cleanup:** Stored data across the 125 cleared live pads fell 73 % (15,568,003 B to 4,183,427 B). The largest pad fell 57 % (12,518,600 B to 5,357,733 B).
+- **12.57 MB saved pad reopen:** Reopening cut both sent and received data by 99 % (12,572,169 B to 746 B sent; 12,571,655 B to 247 B received; 3.59 MB received also fell 3,586,297 B to 247 B; local production build on one laptop, 5 runs).
+- **Link extension benchmark:** Pasting 2,000 lines with automatic links took 43–48 % less time, and select-all Bold took 17–24 % less time (6 sessions in headless Chrome on one laptop, not a full pad).
+- **Lighter link bundles:** First-load page code trimmed 2 kB (local production build on one laptop). Standalone link-helper imports fell 91 % compressed (121,842 B to 9,861 B) and 94 % uncompressed (368,244 B to 19,997 B; esbuild on one laptop).
+- **Large Word export memory:** Starting two 12.55 MB Word exports at once on one laptop (5 runs) used 6 % less peak memory (821.8 MiB to 769.4 MiB). Over 7 days on our live site, the document API server stayed below its prior peak (318,136,320 B vs 356,745,216 B, zero restarts, zero busy-export refusals).
+
+On this page: [/demo/leftover data](/demo/leftover%20data).
+
+### Describe any picture with alt text
+
+You can now add, edit, or clear a picture's description right from its image toolbar — no reload needed.
+
+![A picture's More actions menu opening the Alt text dialog and keeping the description in Markdown export](/demo-assets/d26-alt-text.png)
+
+1. Hover any picture in a document you can edit and open the `⋯` More actions menu.
+2. Click **Alt text**, type your description, and click **Save** (one undo reverses it).
+3. Screen readers see the updated description right away, and Markdown export keeps it intact.
+
+On this page: [/demo/picture alt text](/demo/picture%20alt%20text).
+
+### Copy any public page into your documents
+
+Signed in, you can now duplicate any readable public, public read-only, or open page into your own editable copy.
+
+![Document settings showing the Duplicate action turning a read-only public page into your own editable copy](/demo-assets/d27-duplicate.png)
+
+- **From Document settings or any document row.** Open the gear button and click **Duplicate** (or use a row's `⋮` menu). Your copy is named `<title> (copy)`, and clicking **Open in new tab** on the notice opens it right away.
+- **Original and private media stay protected.** Your copy belongs to you, signed-out visitors are asked to sign in first, and private or trashed pages and media stay closed (up to 10 copies per 15 minutes and 32 media files).
+
+On this page: [/demo/editable copy](/demo/editable%20copy).
+
+### Ready for AI tools and plain Markdown
+
+AI assistants and plain-text tools can now discover docs.plus and read public pages cleanly without extra setup.
+
+![Command jump offering Connect AI app (MCP) alongside /llms.txt, Accept: text/markdown, and Invite only creation](/demo-assets/d28-ai-markdown.png)
+
+```mermaid
+flowchart LR
+  U[Public page URL] -->|Browser| P[Interactive pad]
+  U -->|AI tool asks for Markdown| M[Clean raw Markdown]
+  X[Private page URL] -->|AI tool without permission| B[Blocked]
+```
+
+| What's new                               | How to use it                                                                                                                 |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| **Connect AI app (MCP)** in Command jump | Press ⌘+⇧+K (Ctrl+Shift+K) and pick **Connect AI app (MCP)** — a standard way to link AI apps like Claude or ChatGPT          |
+| **`/llms.txt`**                          | Tells AI assistants and crawlers how docs.plus works in clean plain text                                                      |
+| **`Accept: text/markdown`**              | Any tool asking a public page URL for Markdown gets clean raw Markdown (up to 1 MiB, 60/min) — never blank drafts or private  |
+| **Invite only creation**                 | AI tools can create private **Invite only** documents with `create_document({ private: true })`, never falling back to public |
+
+On this page: [/demo/plain Markdown](/demo/plain%20Markdown).
+
+### Honest saves and browser-first reopens
+
+Your save icon now waits for the server to confirm your edit before showing "All changes saved". Reopening a pad starts from your browser copy first, so only new edits cross the wire.
+
+![The three neutral save-status cloud icons with their real tooltips leading to All changes saved and the two-step browser-first reopen flow](/demo-assets/d29-sync-chip.png)
+
+On this page: [/demo/browser-first](/demo/browser-first).
+
+### Enhancements and fixes
+
+- [x] **Links stay intact when you edit.** Formatting part of a link keeps the whole link in both the pad and chat composer. Typing next to a custom link keeps its target address, and removed links stay removed while co-editors type.
+- [x] **Split links and dictation link cleanly.** Pressing `Enter` inside a link keeps both halves linked in one undo. Dictation, non-Latin keyboards (IME), and text replacement now link URLs placed mid-phrase.
+- [x] **Switching pads frees old pages from memory.** Moving across 20 pads in a local production build on one laptop leaves 1 live document in memory instead of 21 (95 % fewer, 2 runs each).
+- [x] **Clean Markdown paste and code blocks.** Deeply nested Markdown pastes no longer freeze a live pad, and pasted links stay active. Tables, checklists, and multi-heading pastes detect cleanly. Closing ` ``` ` or `~~~` code-block markers plus `Enter` exit code blocks, and opening markers accept `c++` and `c#`.
+- [x] **Clearer screen-reader labels across the editor.** Screen readers announce clear labels, roles, and keyboard focus on the pad editor, Pad title (editable only when you can edit), toolbar, and Block style picker. Hidden heading-hover chat buttons stay quiet, and automated browsers skip the new-document tip notice.
+- [x] **Smarter AI-tool reads and edits.** AI-tool reads and edits route straight to the server holding an open pad. Reads show `[image: <alt>]` and `[upload in progress]` markers and suggest duplicating ownerless open pads. Edits keep backslashes intact, allow literal `[1]` in media-free sections, block malformed nested or `H6` sub-headings, prevent duplicate blank-pad titles, and return clean metadata on create.
+- [x] **Admin Documents menu never clips.** The row-actions `⋯` menu now opens in a floating layer above the table instead of clipping inside narrow scroll boxes.
+
+> **88 % of our live `/demo` download was invisible leftover data.** Old editor tracking notes inflated `/demo` from **298,505 B** of real content to **2,645,182 B**, and one **12,551,504 B** test pad held just **297,365 B** of real text and pictures (**97 %** leftover data). Removing it without touching history cut total stored pad data by **56 %** (**41,337,505 B** to **17,904,331 B**) even as 33 new pads arrived, and slow server pad loads took **95 % less time** (**1.9614 s** to **0.0856 s**).
+
+### Safer by default
+
+- **Stricter sign-in approval for AI tools.** The approval screen judges every registered redirect address by the lowest trust level and shows _"This app can also send your sign-in to …"_ for multi-redirect apps. It labels Cursor as `"On this computer"`, stops returning unverified apps on a **"Return to this app?"** check, and caps redirect lookups.
+- **Private pages cannot be probed by AI tools.** Private, trashed, and missing slugs now return the exact same reply so AI apps cannot test whether a private page exists.
+- **Tighter AI-tool and Markdown limits.** Our AI-tool endpoint rejects batched request arrays, closes unused live-subscription streams, and enforces per-caller rate limits. Markdown handling stops nesting past 32 levels up front so crafted input cannot crash the server.
+- **Link previews hold up under load.** Length-declared preview pictures stream instead of holding whole images in memory, and new lookups cap at 64 at once. When 500 people request one new link at once, the server makes 1 lookup. Frozen preview stores time out after 150 ms, and stalled sites time out after 3 seconds instead of 8.
+- **Large exports and copies run one at a time, and internal routing blocks unsafe hosts.** Documents at 4 MiB or larger handle one large export or copy at a time, showing _"This document is busy. Try again in a few seconds."_ on busy exports and _"The server is busy right now. Try again in 10 seconds."_ on busy copies. Server handoffs block local or private network addresses.
+
+Read every change in the [GitHub Release](https://github.com/docs-plus/docs.plus/releases/tag/v2.3.8) and the [CHANGELOG](https://github.com/docs-plus/docs.plus/blob/main/CHANGELOG.md).
 
 ## docs.plus 2.3.7
 
