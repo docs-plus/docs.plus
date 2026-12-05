@@ -286,14 +286,11 @@ from it, because a mail client posts the URL itself and runs no JavaScript.
 
 ## Push notifications (VAPID)
 
-| Variable                   | Type   | Default                    |
-| -------------------------- | ------ | -------------------------- |
-| `VAPID_PUBLIC_KEY`         | string | `''`                       |
-| `VAPID_PRIVATE_KEY`        | string | `''`                       |
-| `VAPID_SUBJECT`            | string | `mailto:support@docs.plus` |
-| `PUSH_WORKER_CONCURRENCY`  | number | `5`                        |
-| `PUSH_RATE_LIMIT_MAX`      | number | `100`                      |
-| `PUSH_RATE_LIMIT_DURATION` | number | `60000`                    |
+| Variable            | Type   | Default                    |
+| ------------------- | ------ | -------------------------- |
+| `VAPID_PUBLIC_KEY`  | string | `''`                       |
+| `VAPID_PRIVATE_KEY` | string | `''`                       |
+| `VAPID_SUBJECT`     | string | `mailto:support@docs.plus` |
 
 ## BullMQ
 

@@ -238,10 +238,6 @@ export const envSchema = z.object({
   VAPID_PRIVATE_KEY: z.string().optional().default(''),
   VAPID_SUBJECT: z.string().default('mailto:support@docs.plus'),
 
-  PUSH_WORKER_CONCURRENCY: numericString('5'),
-  PUSH_RATE_LIMIT_MAX: numericString('100'),
-  PUSH_RATE_LIMIT_DURATION: numericString('60000'),
-
   BULLMQ_CONCURRENCY: numericString('5'),
   BULLMQ_RATE_LIMIT_MAX: numericString('300'),
   BULLMQ_RATE_LIMIT_DURATION: numericString('1000'),

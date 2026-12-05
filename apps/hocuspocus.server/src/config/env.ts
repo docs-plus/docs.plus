@@ -139,11 +139,6 @@ export const config = {
       publicKey: env.VAPID_PUBLIC_KEY,
       privateKey: env.VAPID_PRIVATE_KEY,
       subject: env.VAPID_SUBJECT
-    },
-    gateway: {
-      workerConcurrency: env.PUSH_WORKER_CONCURRENCY,
-      rateLimitMax: env.PUSH_RATE_LIMIT_MAX,
-      rateLimitDuration: env.PUSH_RATE_LIMIT_DURATION
     }
   },
 
