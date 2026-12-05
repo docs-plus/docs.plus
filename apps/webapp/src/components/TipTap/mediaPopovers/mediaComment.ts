@@ -7,11 +7,8 @@ import {
   type MediaNodeType
 } from '@docs.plus/extension-hypermultimedia'
 import { canCommentInDocument } from '@hooks/isDocumentEditingLocked'
-import {
-  buildMediaCommentAnchor,
-  publishDocumentComment,
-  resolveHeadingIdForDocPos
-} from '@services/commentAnchor'
+import { buildMediaCommentAnchor, resolveHeadingIdForDocPos } from '@services/commentAnchor'
+import { headingChat } from '@services/headingChat'
 import type { Editor } from '@tiptap/core'
 
 import { mediaHintFromInsertEntry } from './buildCommentPreview'
@@ -31,14 +28,15 @@ export function publishMediaComment(
     return false
   }
 
-  publishDocumentComment(
-    buildMediaCommentAnchor(
+  headingChat.open({
+    kind: 'comment',
+    anchor: buildMediaCommentAnchor(
       headingId,
       nodeType,
       attrs,
       mediaHintFromInsertEntry(MEDIA_INSERT_REGISTRY[nodeType as MediaNodeType])
     )
-  )
+  })
   return true
 }
 

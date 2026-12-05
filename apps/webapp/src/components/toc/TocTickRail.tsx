@@ -1,6 +1,8 @@
 import { headingLabel } from '@components/TipTap/placeholders'
 import { Tooltip } from '@components/ui/Tooltip'
 import { Icons } from '@icons'
+import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
+import { useSectionChanges } from '@services/sectionChanges'
 import { useChatStore, useFocusedHeadingStore } from '@stores'
 import type { TocItem } from '@types'
 import { MOTION_OVERLAY_IN_MS, prefersReducedMotion } from '@utils/motion'
@@ -16,7 +18,7 @@ import {
   useState
 } from 'react'
 
-import { tocActions, useActiveChangedTocIds, useSectionChangesSync, useToc } from './hooks'
+import { tocActions, useToc } from './hooks'
 import {
   planRail,
   railLayout,
@@ -112,7 +114,8 @@ function useTickHoverProximity(
   navRef: RefObject<HTMLElement | null>,
   items: TocItem[],
   setHover: (next: TickHoverState) => void,
-  preview: RailPreviewApi
+  preview: RailPreviewApi,
+  onNavResizeRef: RefObject<(() => void) | null>
 ) {
   const lastRef = useRef(HOVER_IDLE)
   const itemsRef = useRef(items)
@@ -193,11 +196,9 @@ function useTickHoverProximity(
       if (sawPointer) schedulePick()
     }
 
-    const observer = new ResizeObserver(refresh)
-    observer.observe(nav)
+    onNavResizeRef.current = refresh
     nav.addEventListener('scroll', refresh, { passive: true })
     window.addEventListener('resize', refresh)
-    window.addEventListener('chat-panel-resize-tick', refresh)
 
     const onMove = (event: PointerEvent) => {
       sawPointer = true
@@ -224,43 +225,21 @@ function useTickHoverProximity(
     window.addEventListener('pointermove', onMove, { passive: true })
     document.addEventListener('pointerout', onLeaveWindow)
     return () => {
-      observer.disconnect()
+      if (onNavResizeRef.current === refresh) onNavResizeRef.current = null
       nav.removeEventListener('scroll', refresh)
       window.removeEventListener('resize', refresh)
-      window.removeEventListener('chat-panel-resize-tick', refresh)
       window.removeEventListener('pointermove', onMove)
       document.removeEventListener('pointerout', onLeaveWindow)
       if (pickRaf) cancelAnimationFrame(pickRaf)
     }
-  }, [navRef, preview, setHover])
+  }, [navRef, onNavResizeRef, preview, setHover])
 }
 
-function useChatRailReserve() {
-  const chatOpen = useChatStore((s) => Boolean(s.chatRoom.headingId))
-  const [dragging, setDragging] = useState(false)
-
-  useEffect(() => {
-    if (!chatOpen) {
-      setDragging(false)
-      return
-    }
-
-    const onTick = () => {
-      setDragging(true)
-    }
-    const onEnd = () => setDragging(false)
-    window.addEventListener('chat-panel-resize-tick', onTick)
-    window.addEventListener('chat-panel-resize-end', onEnd)
-    return () => {
-      window.removeEventListener('chat-panel-resize-tick', onTick)
-      window.removeEventListener('chat-panel-resize-end', onEnd)
-    }
-  }, [chatOpen])
-
-  return { dragging: chatOpen && dragging }
-}
-
-function useRailViewport(navRef: RefObject<HTMLElement | null>, itemCount: number) {
+function useRailViewport(
+  navRef: RefObject<HTMLElement | null>,
+  itemCount: number,
+  onNavResizeRef: RefObject<(() => void) | null>
+) {
   const [viewport, setViewport] = useState({ scrollTop: 0, height: 0, viewH: 0 })
 
   useLayoutEffect(() => {
@@ -288,6 +267,7 @@ function useRailViewport(navRef: RefObject<HTMLElement | null>, itemCount: numbe
       apply()
     }
     const schedule = () => {
+      onNavResizeRef.current?.()
       if (raf) return
       raf = requestAnimationFrame(() => {
         raf = 0
@@ -298,19 +278,17 @@ function useRailViewport(navRef: RefObject<HTMLElement | null>, itemCount: numbe
     sync()
     nav.addEventListener('scroll', sync, { passive: true })
     window.addEventListener('resize', schedule)
-    window.addEventListener('chat-panel-resize-tick', schedule)
-    window.addEventListener('chat-panel-resize-end', sync)
+    // Single ResizeObserver on `nav`: covers window resizes, Bottom Dock `--chat-panel-height`
+    // drags/settles, and feeds hover proximity via `onNavResizeRef`.
     const observer = new ResizeObserver(schedule)
     observer.observe(nav)
     return () => {
       nav.removeEventListener('scroll', sync)
       window.removeEventListener('resize', schedule)
-      window.removeEventListener('chat-panel-resize-tick', schedule)
-      window.removeEventListener('chat-panel-resize-end', sync)
       observer.disconnect()
       if (raf) cancelAnimationFrame(raf)
     }
-  }, [itemCount, navRef])
+  }, [itemCount, navRef, onNavResizeRef])
 
   return viewport
 }
@@ -427,11 +405,13 @@ function tickKind(args: {
 
 export function TocTickRail({ onOpenWide }: { onOpenWide: () => void }) {
   const { items } = useToc()
-  useSectionChangesSync()
-  const changedTocIds = useActiveChangedTocIds()
+  const changedTocIds = useSectionChanges((s) => s.changedTocIds)
   const navRef = useRef<HTMLElement>(null)
-  const chatReserve = useChatRailReserve()
-  const viewport = useRailViewport(navRef, items.length)
+  const onNavResizeRef = useRef<(() => void) | null>(null)
+  const isChatBottomDragging = useDesktopPadGeometry(
+    (g) => g.activeDrag === 'chat-bottom' || (g.isSettlingChat && g.effectiveLayout === 'bottom')
+  )
+  const viewport = useRailViewport(navRef, items.length, onNavResizeRef)
   const focusedHeadingId = useFocusedHeadingStore((s) => s.focusedHeadingId)
   const chatHeadingId = useChatStore((s) => s.chatRoom.headingId)
   const plan = useMemo(() => planRail(items), [items])
@@ -486,16 +466,16 @@ export function TocTickRail({ onOpenWide }: { onOpenWide: () => void }) {
   }, [hover.id, setHover, visible])
 
   useLayoutEffect(() => {
-    if (reduced || chatReserve.dragging || viewport.height <= 0) {
-      if (chatReserve.dragging) setSlideStack(false)
+    if (reduced || isChatBottomDragging || viewport.height <= 0) {
+      if (isChatBottomDragging) setSlideStack(false)
       return
     }
     if (slideStack) return
     const id = window.requestAnimationFrame(() => setSlideStack(true))
     return () => window.cancelAnimationFrame(id)
-  }, [chatReserve.dragging, reduced, slideStack, viewport.height])
+  }, [isChatBottomDragging, reduced, slideStack, viewport.height])
 
-  useTickHoverProximity(navRef, visible, setHover, preview)
+  useTickHoverProximity(navRef, visible, setHover, preview, onNavResizeRef)
   useRailSpyFollow(navRef, visible, spyPausedRef, spyTickId)
 
   return (
@@ -506,7 +486,7 @@ export function TocTickRail({ onOpenWide }: { onOpenWide: () => void }) {
             type="button"
             aria-label="Show table of contents"
             data-toc-rail-reopen
-            className="btn btn-ghost btn-square btn-xs text-base-content/60 hover:text-base-content"
+            className="btn btn-ghost btn-square text-base-content/60 hover:text-base-content size-7 min-h-7 min-w-7 p-0"
             onClick={onOpenWide}>
             <Icons.tableOfContents size={16} className="stroke-[1.75]" aria-hidden />
           </button>

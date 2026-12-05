@@ -4,6 +4,19 @@ export { selectInProgressBookmarkCount, withInProgressBookmarks } from './chat/b
 export { type IStore as IChatStore, useChatStore } from './chat/useChatStore'
 export * from './dialogStore'
 export * from './focusedHeadingStore'
+export {
+  armCompareSection,
+  armCompareSince,
+  createInitialHistoryState,
+  type HistoryCompareState,
+  type HistoryPaginationState,
+  type HistorySessionState,
+  INITIAL_HISTORY_COMPARE,
+  INITIAL_HISTORY_PAGINATION,
+  registerHistorySignOutCleanup,
+  resetHistoryOnSignOut,
+  useHistoryStore
+} from './historyStore'
 export * from './linkPreviewStore'
 export * from './sheetStore'
 export * from './themeConfig'

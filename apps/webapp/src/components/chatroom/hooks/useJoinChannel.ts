@@ -1,12 +1,12 @@
 import { joinChannel } from '@api'
 import { useApi } from '@hooks/useApi'
+import { channelUnread } from '@services/channelUnread'
 import { useAuthStore, useChatStore } from '@stores'
 import { useCallback } from 'react'
 
 export function useJoinChannel(channelId: string) {
   const user = useAuthStore((state) => state.profile)
   const { loading, request } = useApi(joinChannel, null, false)
-  const setOrUpdateChannel = useChatStore((state) => state.setOrUpdateChannel)
   const setWorkspaceChannelSetting = useChatStore((state) => state.setWorkspaceChannelSetting)
   const join = useCallback(async () => {
     if (!channelId || !user) return
@@ -15,9 +15,9 @@ export function useJoinChannel(channelId: string) {
       console.error(error)
       return
     }
-    setOrUpdateChannel(channelId, data.channel)
+    channelUnread.syncServer({ kind: 'upsert-channel', channel: data.channel })
     setWorkspaceChannelSetting(channelId, 'isUserChannelMember', true)
-  }, [channelId, user, request, setOrUpdateChannel, setWorkspaceChannelSetting])
+  }, [channelId, user, request, setWorkspaceChannelSetting])
 
   return { join, loading, user }
 }

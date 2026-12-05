@@ -9,8 +9,6 @@ import { buildEditRequest } from './buildEditRequest'
 import { buildLinkPreviewActions } from './linkPreviewActions'
 import previewHyperlink from './previewHyperlink'
 
-// The chat-link opener loads the Supabase client, which needs env this test does not set.
-jest.mock('../../../services/openChatFromLink', () => ({ openChatFromLink: jest.fn() }))
 jest.mock('./fetchMetadata', () => ({ fetchMetadata: jest.fn(() => Promise.resolve(null)) }))
 
 const hrefs = (editor: Editor) => {

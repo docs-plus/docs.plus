@@ -1,7 +1,6 @@
-import { openChatFromLink } from '@services/openChatFromLink'
+import { headingChat } from '@services/headingChat'
 import { padUrl } from '@services/padUrl'
-import { selectDocumentId, useAuthStore, useChatStore, useStore } from '@stores'
-import { arriveAtHeading } from '@utils/arriveAtHeading'
+import { selectDocumentId, useAuthStore, useStore } from '@stores'
 import { useRouter } from 'next/router'
 import { useEffect, useRef } from 'react'
 
@@ -9,7 +8,6 @@ import { useEffect, useRef } from 'react'
 const readChatDeepLink = (): {
   linkId: string
   fetchMsgsFromId?: string
-  headingId?: string
 } | null => {
   const pad = padUrl.read()
   if (pad?.signInChat) {
@@ -20,15 +18,13 @@ const readChatDeepLink = (): {
         : undefined)
     return {
       linkId: pad.signInChat,
-      fetchMsgsFromId: msgId,
-      headingId: pad.headingId ?? undefined
+      fetchMsgsFromId: msgId
     }
   }
   if (!pad?.chat) return null
   return {
     linkId: pad.chat.linkId,
-    fetchMsgsFromId: pad.chat.messageId,
-    headingId: pad.headingId ?? undefined
+    fetchMsgsFromId: pad.chat.messageId
   }
 }
 
@@ -50,7 +46,7 @@ const useCheckUrlAndOpenHeadingChat = () => {
     if (!intent) return
 
     // Deps re-fire on auth transition (anon → signed in). Open each link once
-    // per mount; openChatFromLink never toggles a room closed.
+    // per mount; headingChat link opens never toggle a room closed.
     const key = `${workspaceId}:${intent.linkId}:${intent.fetchMsgsFromId ?? ''}`
     if (handledRef.current === key) return
 
@@ -63,17 +59,12 @@ const useCheckUrlAndOpenHeadingChat = () => {
       frame = requestAnimationFrame(() => {
         if (cancelled || handledRef.current === key) return
         handledRef.current = key
-        // Unfold manually folded or filter-folded sections when arriving at a target heading.
-        const targetHeadingId =
-          intent.headingId ??
-          useChatStore.getState().channels.get(intent.linkId)?.heading_id ??
-          intent.linkId
-        if (targetHeadingId) {
-          arriveAtHeading(targetHeadingId)
-        }
-        void openChatFromLink(intent.linkId, {
+        // Resolve the heading via ChannelLookupPort first, then unfold & scroll the resolved heading.
+        void headingChat.open({
+          kind: 'link',
+          linkId: intent.linkId,
           fetchMsgsFromId: intent.fetchMsgsFromId,
-          scroll2Heading: !targetHeadingId
+          scrollToHeading: true
         })
       })
     }

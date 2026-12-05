@@ -1,5 +1,5 @@
 import Button from '@components/ui/Button'
-import { useStore } from '@stores'
+import { useHistoryStore } from '@stores'
 
 import { formatVersionDate } from '../helpers'
 import { useHistoryHash } from '../historyShareUrl'
@@ -23,7 +23,7 @@ export function HistoryToolbarVersionBlock({
   allowRestore = false
 }: Props) {
   const { version: linkedVersion } = useHistoryHash()
-  const loading = useStore((state) => state.loadingHistory)
+  const loading = useHistoryStore((state) => state.loading)
 
   if (!versionInfo) {
     if (!loading) return null

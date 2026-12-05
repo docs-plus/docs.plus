@@ -16,7 +16,10 @@ export type CompareBaseSince =
  * reads `createdAt`, and one out-of-order commit makes the two orders disagree.
  * Ties break on the higher version, mirroring the server's `resolveAnchor`.
  */
-export function pickCompareBaseSince(list: HistoryItem[], sinceIso: string): CompareBaseSince {
+export function pickCompareBaseSince(
+  list: readonly HistoryItem[],
+  sinceIso: string
+): CompareBaseSince {
   const since = Date.parse(sinceIso)
   if (!Number.isFinite(since) || list.length === 0) return { kind: 'unavailable' }
 

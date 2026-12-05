@@ -1,3 +1,4 @@
+import { headingChat } from '@services/headingChat'
 import { tabbablesIn } from '@utils/tabbables'
 import {
   type FocusEvent,
@@ -9,7 +10,6 @@ import {
   useState
 } from 'react'
 
-import { tocActions } from '../hooks'
 import { inBox, inPreviewCorridor, type Point } from './previewCorridor'
 
 /** Dwell on one tick before its card opens. Reduced motion keeps it: it is input, not motion. */
@@ -257,7 +257,7 @@ export function useRailPreview(navRef: RefObject<HTMLElement | null>) {
         const id = open
         if (!id) return
         dismiss({ suppressFocus: false })
-        tocActions.openChatroom(id, { focusEditor: true })
+        headingChat.open({ kind: 'heading', headingId: id, toggle: true, focusComposer: true })
       },
 
       destroy: () => {

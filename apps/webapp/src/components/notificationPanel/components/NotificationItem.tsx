@@ -8,11 +8,9 @@ import {
   useContextMenuContext
 } from '@components/ui/ContextMenu'
 import { DropdownMenu } from '@components/ui/DropdownMenu'
-import { padUrlCore } from '@docs.plus/pad-url'
 import useCopyToClipboard from '@hooks/useCopyToClipboard'
 import { Icons } from '@icons'
-import { isSystemNotification, resolveNotificationWorkspaceId } from '@services/notifications/keys'
-import { padUrl } from '@services/padUrl'
+import type { ResolvedNotificationContext } from '@services/notifications'
 import type { PanelSurfaceVariant, TNotification } from '@types'
 import { formatTimeAgo } from '@utils/formatTime'
 import { twMerge } from '@utils/twMerge'
@@ -23,13 +21,11 @@ import NotificationIcon from './NotificationIcon'
 
 export interface NotificationItemProps {
   notification: TNotification
+  context: ResolvedNotificationContext
   variant?: PanelSurfaceVariant
   exiting?: boolean
   /** Shared sheet dialog root resolved once by `NotificationPanel`. */
   portalRoot?: HTMLElement | null
-  padTitle?: string | null
-  padSlug?: string | null
-  headingTitle?: string | null
   showPadContext?: boolean
   onView: (notification: TNotification, padSlug?: string | null) => void
   onMarkAsRead: (notification: TNotification) => void
@@ -37,10 +33,6 @@ export interface NotificationItemProps {
   onMuteHeading?: (notification: TNotification) => void
   onUnfollowDocument?: (notification: TNotification) => void
 }
-
-/** `action_url` is absolute, so it parses against itself and stays stable across hydration. */
-export const actionUrlSlug = (actionUrl: string | null | undefined): string =>
-  (actionUrl && padUrlCore.parse(actionUrl, actionUrl)?.slug) || ''
 
 function actionVerbFor(type: string, hasContext: boolean): string {
   switch (type) {
@@ -61,46 +53,10 @@ function actionVerbFor(type: string, hasContext: boolean): string {
   }
 }
 
-function buildCopyUrl(
-  notification: TNotification,
-  resolvedSlug: string | null,
-  isSystem: boolean,
-  isContentChange: boolean
-): string | null {
-  if (isSystem) return null
-  if (isContentChange) {
-    if (notification.action_url) return notification.action_url
-    return resolvedSlug ? padUrl.link({ kind: 'document', slug: resolvedSlug }) : null
-  }
-  if (notification.channel_id && notification.message_id) {
-    if (resolvedSlug) {
-      return padUrlCore.format(
-        { kind: 'chat', linkId: notification.channel_id, messageId: notification.message_id },
-        {
-          origin: typeof window !== 'undefined' ? window.location.origin : undefined,
-          slug: resolvedSlug
-        }
-      )
-    }
-    return (
-      notification.action_url ||
-      padUrl.link({
-        kind: 'chat',
-        linkId: notification.channel_id,
-        messageId: notification.message_id
-      })
-    )
-  }
-  return notification.action_url || null
-}
-
 interface OverflowItemsProps {
   notification: TNotification
-  resolvedSlug: string | null
+  context: ResolvedNotificationContext
   isUnread: boolean
-  isSystem: boolean
-  isContentChange: boolean
-  hasDocumentWorkspace: boolean
   onMarkAsRead: (notification: TNotification) => void
   onMarkAsUnread: (notification: TNotification) => void
   onMuteHeading?: (notification: TNotification) => void
@@ -109,11 +65,8 @@ interface OverflowItemsProps {
 
 function NotificationOverflowItems({
   notification,
-  resolvedSlug,
+  context,
   isUnread,
-  isSystem,
-  isContentChange,
-  hasDocumentWorkspace,
   onMarkAsRead,
   onMarkAsUnread,
   onMuteHeading,
@@ -126,10 +79,9 @@ function NotificationOverflowItems({
   })
 
   const close = () => setIsOpen(false)
-  const copyUrl = buildCopyUrl(notification, resolvedSlug, isSystem, isContentChange)
-  const canMute =
-    !isSystem && !isContentChange && Boolean(notification.channel_id) && Boolean(onMuteHeading)
-  const canUnfollow = !isSystem && hasDocumentWorkspace && Boolean(onUnfollowDocument)
+  const copyUrl = context.copyUrl
+  const canMute = context.canMuteHeading && Boolean(onMuteHeading)
+  const canUnfollow = context.canUnfollowDocument && Boolean(onUnfollowDocument)
 
   return (
     <>
@@ -194,12 +146,10 @@ function NotificationOverflowItems({
 
 function NotificationItemComponent({
   notification,
+  context,
   variant = 'popover',
   exiting = false,
   portalRoot,
-  padTitle,
-  padSlug,
-  headingTitle,
   showPadContext = false,
   onView,
   onMarkAsRead,
@@ -209,23 +159,21 @@ function NotificationItemComponent({
 }: NotificationItemProps) {
   const isSheet = variant === 'sheet'
   const isUnread = notification.readed_at == null
-  const isContentChange = notification.type === 'content_change'
-  const isSystem = isSystemNotification(notification)
+  const isContentChange = context.kind.navigation === 'compare-since'
+  const isSystem = context.kind.navigation === 'settings'
   const hasSender = Boolean(notification.sender?.id)
-  const resolvedSlug = padSlug || actionUrlSlug(notification.action_url) || null
-  const resolvedPadName = padTitle?.trim() || 'Untitled document'
+  const resolvedSlug = context.padSlug
+  const resolvedPadName = context.padTitle?.trim() || 'Untitled document'
   const senderName =
     notification.sender?.display_name?.trim() ||
     notification.sender?.full_name?.trim() ||
     notification.sender?.username?.trim() ||
     'Someone'
 
-  const workspaceId = resolveNotificationWorkspaceId(notification)
   const contextParts: string[] = []
-  if (headingTitle) contextParts.push(headingTitle)
-  if (showPadContext && padTitle) contextParts.push(padTitle)
+  if (context.headingTitle) contextParts.push(context.headingTitle)
+  if (showPadContext && context.padTitle) contextParts.push(context.padTitle)
   const hasContext = contextParts.length > 0
-  const ctaLabel = isContentChange ? 'Review changes' : isSystem ? 'Review' : 'View'
 
   return (
     <PanelFeedItem
@@ -344,7 +292,7 @@ function NotificationItemComponent({
             className={twMerge('ml-auto', isSheet && 'min-h-11 px-2')}
             onClick={() => onView(notification, resolvedSlug)}
             disabled={exiting}>
-            {ctaLabel}
+            {context.kind.ctaLabel}
           </Button>
 
           <DropdownMenu
@@ -368,11 +316,8 @@ function NotificationItemComponent({
             )}>
             <NotificationOverflowItems
               notification={notification}
-              resolvedSlug={resolvedSlug}
+              context={context}
               isUnread={isUnread}
-              isSystem={isSystem}
-              isContentChange={isContentChange}
-              hasDocumentWorkspace={typeof workspaceId === 'string'}
               onMarkAsRead={onMarkAsRead}
               onMarkAsUnread={onMarkAsUnread}
               onMuteHeading={onMuteHeading}

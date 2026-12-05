@@ -1,4 +1,8 @@
-import { MEDIA_INSERT_REGISTRY } from '@components/TipTap/mediaPopovers/mediaInsert'
+import {
+  SectionPreviewBody,
+  SectionPreviewHeading,
+  SectionPreviewMediaWell
+} from '@components/toc/components/SectionPreviewParts'
 import { popoverPanelClassName } from '@components/ui/Popover'
 import UnreadBadge from '@components/ui/UnreadBadge'
 import { useOverlayTransition } from '@components/ui/useOverlayTransition'
@@ -12,56 +16,17 @@ import {
   useFloating,
   useMergeRefs
 } from '@floating-ui/react'
-import { useHeadingUnreadCount } from '@hooks/useUnreadCount'
 import { Icons } from '@icons'
+import { useChannelUnread } from '@services/channelUnread'
+import { usePadOverlay } from '@services/overlayRegistry'
 import { useChatStore } from '@stores'
 import { formatCappedCount } from '@utils/formatCappedCount'
 import { twMerge } from '@utils/twMerge'
-import { type RefObject, useLayoutEffect, useRef, useState } from 'react'
+import { type RefObject, useLayoutEffect, useState } from 'react'
 
 import { TOC_CLASSES } from '../tocClasses'
-import {
-  buildSectionPreview,
-  type PreviewMedia,
-  type SectionPreview
-} from '../utils/sectionPreviewClone'
+import { buildSectionPreview, type SectionPreview } from '../utils/sectionPreviewClone'
 import type { RailPreviewApi } from './useRailPreview'
-
-/** Shows cloned DOM. `inert` keeps cloned links and controls out of reach; the card names the heading. */
-function CloneHost({
-  node,
-  fallback,
-  className
-}: {
-  node: HTMLElement | null
-  fallback?: string
-  className: string
-}) {
-  const ref = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    const host = ref.current
-    if (!host) return
-    if (node) host.replaceChildren(node)
-    else host.textContent = fallback ?? ''
-    return () => host.replaceChildren()
-  }, [fallback, node])
-  return <div ref={ref} inert aria-hidden className={className} />
-}
-
-function MediaWell({ media }: { media: PreviewMedia }) {
-  if (media.kind === 'image') {
-    return <CloneHost node={media.el} className="bg-base-200 h-24 w-full overflow-hidden" />
-  }
-  const { Icon } = MEDIA_INSERT_REGISTRY[media.type ?? 'video']
-  return (
-    <div
-      aria-hidden
-      data-toc-preview-tile={media.type ?? ''}
-      className="bg-base-200 text-base-content/50 flex h-24 w-full items-center justify-center">
-      <Icon size={24} />
-    </div>
-  )
-}
 
 function PreviewChatAction({
   headingId,
@@ -74,7 +39,7 @@ function PreviewChatAction({
   actionRef: RefObject<HTMLButtonElement | null>
   onClick: RailPreviewApi['openChat']
 }) {
-  const unreadCount = useHeadingUnreadCount(headingId)
+  const { unreadCount } = useChannelUnread({ headingId })
   // Never the ancestor-mapped chat tick: only this exact heading's open room counts.
   const isActive = useChatStore(
     (s) => s.chatRoom.headingId === headingId && s.chatRoom.paneMode !== 'closed'
@@ -159,6 +124,12 @@ export function TocSectionPreview({
     setPreviewState(built ? { headingId, data: built } : null)
   }, [headingId, isMounted, label])
 
+  usePadOverlay(isMounted && Boolean(headingId), {
+    layer: 'passive',
+    dismissOnLayoutSwitch: true,
+    dismiss: api.drop
+  })
+
   if (!isMounted || !headingId) return null
 
   const preview = previewState?.headingId === headingId ? previewState.data : null
@@ -180,10 +151,10 @@ export function TocSectionPreview({
         onKeyDown={api.cardKeyDown}>
         <div className="flex flex-col gap-1 p-3">
           <div className="flex items-start gap-2">
-            <CloneHost
+            <SectionPreviewHeading
               node={preview?.heading ?? null}
               fallback={label}
-              className="tiptap ProseMirror text-base-content [&_a]:text-primary [&_:is(h1,h2,h3,h4,h5,h6)]:text-base-content! line-clamp-2 min-w-0 flex-1 text-sm leading-snug font-semibold [overflow-wrap:anywhere] [&_:is(h1,h2,h3,h4,h5,h6)]:m-0! [&_:is(h1,h2,h3,h4,h5,h6)]:pr-0! [&_:is(h1,h2,h3,h4,h5,h6)]:text-sm! [&_:is(h1,h2,h3,h4,h5,h6)]:leading-snug! [&_:is(h1,h2,h3,h4,h5,h6)]:font-semibold!"
+              className="flex-1"
             />
             <PreviewChatAction
               headingId={headingId}
@@ -200,14 +171,9 @@ export function TocSectionPreview({
               <span>Section edited</span>
             </div>
           )}
-          {preview?.body && (
-            <CloneHost
-              node={preview.body}
-              className="tiptap ProseMirror text-base-content/70 [&_a]:text-primary line-clamp-3 min-h-0 text-xs leading-relaxed [overflow-wrap:anywhere] [&_:is(h1,h2,h3,h4,h5,h6)]:m-0! [&_:is(h1,h2,h3,h4,h5,h6)]:pr-0! [&_:is(h1,h2,h3,h4,h5,h6)]:text-sm! [&_:is(h1,h2,h3,h4,h5,h6)]:leading-snug! [&_:is(h1,h2,h3,h4,h5,h6)]:font-semibold! [&_hr]:hidden [&_ol]:my-0.5 [&_p]:my-0! [&_pre]:p-1.5 [&_pre]:text-[10px] [&_ul]:my-0.5"
-            />
-          )}
+          {preview?.body && <SectionPreviewBody node={preview.body} />}
         </div>
-        {preview?.media && <MediaWell media={preview.media} />}
+        {preview?.media && <SectionPreviewMediaWell media={preview.media} />}
       </div>
     </FloatingPortal>
   )

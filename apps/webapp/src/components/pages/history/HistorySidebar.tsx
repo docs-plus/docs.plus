@@ -2,17 +2,16 @@ import CloseButton from '@components/ui/CloseButton'
 import { EmptyState } from '@components/ui/EmptyState'
 import { PanelTabBar } from '@components/ui/PanelTabBar'
 import { Icons } from '@icons'
-import { useStore } from '@stores'
+import { useHistoryStore } from '@stores'
 import { twMerge } from '@utils/twMerge'
 import { type ReactNode, useCallback, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 
 import { HistoryAuthorsBody } from './components/HistoryAuthorsBody'
 import { HistorySidebarBody } from './components/HistorySidebarBody'
 import { HistorySidebarSkeleton } from './components/HistorySidebarSkeleton'
-import { useSelectCompareBase } from './hooks/useHistoryCompare'
+import { historySession } from './historySession'
 import { useHistorySidebarRows } from './hooks/useHistorySidebarRows'
-import { useVersionContent } from './hooks/useVersionContent'
-import { requestOlderHistoryPage } from './statelessMessageHandlers'
 import { HISTORY_SIDEBAR_VIRTUALIZE_THRESHOLD } from './types'
 
 function SidebarHeader({
@@ -90,11 +89,13 @@ const HistorySidebar = ({
   onClose?: () => void
   variant?: 'desktop' | 'mobile'
 }) => {
-  const loadingHistory = useStore((state) => state.loadingHistory)
-  const compareMode = useStore((state) => state.compareMode)
-  const historyHasMore = useStore((state) => state.historyHasMore)
-  const { watchVersionContent } = useVersionContent()
-  const selectCompareBase = useSelectCompareBase()
+  const { loadingHistory, compareMode, historyHasMore } = useHistoryStore(
+    useShallow((s) => ({
+      loadingHistory: s.loading,
+      compareMode: s.compare.active,
+      historyHasMore: s.pagination.hasMore
+    }))
+  )
   const [tab, setTab] = useState<HistoryTab>('Versions')
   const { historyList, activeVersion, rows, openDays, toggleDay, toggleSession } =
     useHistorySidebarRows()
@@ -103,14 +104,14 @@ const HistorySidebar = ({
     (version: number) => {
       // Desktop compare: a row click reassigns A. Mobile compare picks A in the
       // sheet; this drawer always watches B.
-      if (variant === 'desktop' && useStore.getState().compareMode) {
-        selectCompareBase(version)
+      if (variant === 'desktop' && useHistoryStore.getState().compare.active) {
+        historySession.compare({ kind: 'pick-base', version })
         return
       }
-      watchVersionContent(version)
+      historySession.watch(version)
       onClose?.()
     },
-    [variant, selectCompareBase, watchVersionContent, onClose]
+    [variant, onClose]
   )
 
   // The loader sits inside the real frame, so the swap to rows moves nothing.
@@ -157,7 +158,7 @@ const HistorySidebar = ({
         <HistorySidebarBody
           rows={rows}
           hasMore={historyHasMore}
-          onShowOlder={requestOlderHistoryPage}
+          onShowOlder={historySession.loadOlder}
           // Virtualize while more pages exist, so one Show older press does not swap trees.
           virtualize={
             variant === 'desktop' &&

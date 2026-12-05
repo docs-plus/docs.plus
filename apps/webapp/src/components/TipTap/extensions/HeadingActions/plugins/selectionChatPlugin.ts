@@ -1,6 +1,7 @@
 import { canCommentInDocument } from '@hooks/isDocumentEditingLocked'
 import { AddCommentSVG } from '@icons'
-import { buildTextCommentAnchorFromEditor, publishDocumentComment } from '@services/commentAnchor'
+import { buildTextCommentAnchorFromEditor } from '@services/commentAnchor'
+import { headingChat } from '@services/headingChat'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { type Editor, type EditorView, type Selection, TIPTAP_NODES } from '@types'
 import { logger } from '@utils/logger'
@@ -87,7 +88,7 @@ const openChatComment = (editor: Editor): void => {
     return
   }
 
-  publishDocumentComment(anchor)
+  headingChat.open({ kind: 'comment', anchor })
   editor.commands.setTextSelection(editor.state.selection.to)
   if (editor.isEditable) return
 

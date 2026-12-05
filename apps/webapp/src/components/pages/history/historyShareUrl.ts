@@ -185,7 +185,7 @@ export function normalizeToPlainHistoryHash(): void {
 }
 
 export function pickHistoryListItem(
-  list: HistoryItem[],
+  list: readonly HistoryItem[],
   version: number | null
 ): HistoryItem | null {
   if (!list.length) return null
@@ -197,7 +197,7 @@ export function pickHistoryListItem(
 }
 
 export function resolveHistoryListTargetVersion(
-  list: HistoryItem[],
+  list: readonly HistoryItem[],
   hash: string
 ): { targetVersion: number; invalidDeepLink: boolean } | null {
   const head = list[0]

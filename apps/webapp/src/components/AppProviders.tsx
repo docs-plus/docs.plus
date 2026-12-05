@@ -1,5 +1,7 @@
 /**
  * Router-dependent hooks that can't run during SSG.
+ * Mounted inside `AppQueryClientRoot`'s persistent `providers` slot so `/` <-> `/<slug>`
+ * never remounts auth/push/sync listeners and hooks can call `useQueryClient()` directly.
  */
 
 import { flushPendingWrites, performMaintenanceCleanup } from '@db/messageComposerDB'
@@ -10,11 +12,16 @@ import { useNotificationClickBridge } from '@hooks/useNotificationClickBridge'
 import { useOnAuthStateChange } from '@hooks/useOnAuthStateChange'
 import useServiceWorker from '@hooks/useServiceWorker'
 import { useVisualViewportCssSync } from '@hooks/useVisualViewportCssSync'
-import { eventsHub } from '@services/eventsHub'
-import { useStore } from '@stores'
+import { selectIsSignedIn, useAuthStore, useStore } from '@stores'
 import { getRoutePolicy } from '@utils/routePolicy'
+import dynamic from 'next/dynamic'
 import { useRouter } from 'next/router'
 import { useEffect, useLayoutEffect } from 'react'
+
+// Mounted only on signed-in document routes so Home `/` and anonymous visits never load push prompt UI.
+const NotificationPromptCard = dynamic(() => import('@components/NotificationPromptCard'), {
+  ssr: false
+})
 
 interface AppProvidersProps {
   isMobileInitial: boolean
@@ -28,6 +35,7 @@ export default function AppProviders({
   const router = useRouter()
   const policy = getRoutePolicy(router.pathname)
   const { documentShell } = policy
+  const isSignedIn = useAuthStore(selectIsSignedIn)
 
   useLayoutEffect(() => {
     const available = isAuthServiceAvailable ?? Boolean(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)
@@ -45,12 +53,9 @@ export default function AppProviders({
 
   useEffect(() => {
     if (!router.isReady || !documentShell) return
-    const stop = eventsHub()
-
     performMaintenanceCleanup().catch(() => {
       // Silently fail - cleanup is best-effort
     })
-    return stop
   }, [router, router.isReady, documentShell])
 
   // Mobile browsers often fire neither beforeunload nor unload. These two events are the
@@ -77,5 +82,5 @@ export default function AppProviders({
     }
   }, [])
 
-  return null
+  return documentShell && isSignedIn ? <NotificationPromptCard /> : null
 }

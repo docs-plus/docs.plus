@@ -21,7 +21,7 @@ import { TextLink } from '@components/ui/TextLink'
 import { useNavigateToDocument } from '@hooks/useNavigateToDocument'
 import useVirtualKeyboard from '@hooks/useVirtualKeyboard'
 import { Icons } from '@icons'
-import { useNotificationCounts } from '@services/notificationClient'
+import { useNotificationCounts } from '@services/notifications'
 import {
   NO_DOCUMENT,
   selectIsSignedIn,
@@ -65,7 +65,7 @@ interface HomeNotificationBellProps {
 }
 
 /**
- * Zero-socket account-wide bell for Home (`/`): polls via `notificationClient` (`mode: 'poll'`)
+ * Zero-socket account-wide bell for Home (`/`): polls via `notifications` (`mode: 'poll'`)
  * on mount, 30 s throttled visibility/focus, `BroadcastChannel`, and bell click — zero WebSockets.
  */
 function HomeNotificationBell({ open, onOpenChange }: HomeNotificationBellProps) {

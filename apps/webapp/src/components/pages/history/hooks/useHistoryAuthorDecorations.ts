@@ -2,7 +2,7 @@ import {
   createMetaDecorationPlugin,
   dispatchDecorationSet
 } from '@components/pages/history/utils/metaDecorationPlugin'
-import { useStore } from '@stores'
+import { useHistoryStore } from '@stores'
 import { PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { useEffect, useRef } from 'react'
@@ -27,7 +27,7 @@ export const useHistoryAuthorDecorations = ({
   focusedIndex,
   onBlockClick
 }: HistoryAuthorDecorationsParams) => {
-  const editor = useStore((state) => state.editor)
+  const editor = useHistoryStore((state) => state.editor)
   const blockCountRef = useRef(0)
   const onBlockClickRef = useRef(onBlockClick)
   onBlockClickRef.current = onBlockClick

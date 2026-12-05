@@ -1,11 +1,13 @@
 import { applySignedInProfile } from '@components/auth/applySignedInProfile'
 import { handleAuthLanding } from '@components/auth/authLanding'
 import { resetNotificationPreferencesQueue } from '@components/settings/hooks/useUpdateNotificationPreferences'
-import { resetSectionChangesVisit } from '@components/toc/hooks/useSectionChanges'
-import { resetNotificationClient } from '@services/notificationClient'
+import { channelUnread } from '@services/channelUnread'
+import { notifications } from '@services/notifications'
 import { pushDevice } from '@services/pushDevice'
-import { useAuthStore, useChatStore } from '@stores'
+import { sectionChanges } from '@services/sectionChanges'
+import { resetHistoryOnSignOut, useAuthStore, useChatStore } from '@stores'
 import type { User } from '@supabase/supabase-js'
+import { useQueryClient } from '@tanstack/react-query'
 import { trackSignUpOnce } from '@utils/analytics'
 import { setObservabilityUser } from '@utils/observability'
 import { supabaseClient } from '@utils/supabase'
@@ -13,8 +15,10 @@ import { useCallback, useEffect } from 'react'
 
 import { clearMediaSession, postMediaSession, retryMediaAfterSession } from './mediaSession'
 import { useLocationHash } from './useLocationHash'
+import { resetProfileSyncState } from './useProfileSync'
 
 export const useOnAuthStateChange = () => {
+  const queryClient = useQueryClient()
   const setLoading = useAuthStore((state) => state.setLoading)
   const locationHash = useLocationHash()
 
@@ -64,12 +68,16 @@ export const useOnAuthStateChange = () => {
       if (event === 'SIGNED_OUT') {
         const previousUserId =
           useAuthStore.getState().profile?.id ?? useAuthStore.getState().session?.id ?? null
-        // Clear notification caches, dedupe entries, realtime bindings, and app badge.
-        resetNotificationClient()
+        // Full signed-out sweep: tear down realtime/poll bindings, title batcher, profile sync,
+        // decode cache, history/section/unread timers, and all cached TanStack Query namespaces.
+        notifications.reset(queryClient)
+        resetProfileSyncState()
         resetNotificationPreferencesQueue()
-        resetSectionChangesVisit()
+        sectionChanges.reset()
+        resetHistoryOnSignOut()
+        channelUnread.resetPad()
+        queryClient.clear()
         const chatState = useChatStore.getState()
-        chatState.resetPadChatState()
         chatState.clearBookmarks()
         chatState.setBookmarkTab('in progress', 0)
         chatState.setBookmarkTab('archive', 0)
@@ -93,5 +101,5 @@ export const useOnAuthStateChange = () => {
       data.subscription.unsubscribe()
       stopMediaRetry()
     }
-  }, [getUserProfile, setLoading])
+  }, [getUserProfile, queryClient, setLoading])
 }

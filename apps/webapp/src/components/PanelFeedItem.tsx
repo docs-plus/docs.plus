@@ -1,7 +1,7 @@
 import Button, { dangerGhostClassName } from '@components/ui/Button'
 import useCopyToClipboard from '@hooks/useCopyToClipboard'
 import { Icons } from '@icons'
-import { openChatFromLink } from '@services/openChatFromLink'
+import { headingChat } from '@services/headingChat'
 import { padUrl } from '@services/padUrl'
 import { formatTimeAgo } from '@utils/formatTime'
 import { messagePreviewKind } from '@utils/messagePreview'
@@ -139,13 +139,14 @@ export function PanelFeedCopyLink({ messageId, channelId, disabled }: PanelFeedC
   )
 }
 
-/** Opens the chat at one message. An open room on that heading is torn down first, so it refetches. */
+/** Opens the chat at one message (jumping in-place when already in that room). */
 export function openChatAtMessage(channelId: string | null, messageId: string | null) {
   if (!channelId) return
-  void openChatFromLink(channelId, {
+  void headingChat.open({
+    kind: 'link',
+    linkId: channelId,
     fetchMsgsFromId: messageId ?? undefined,
-    scroll2Heading: true,
-    reopen: true
+    scrollToHeading: true
   })
 }
 

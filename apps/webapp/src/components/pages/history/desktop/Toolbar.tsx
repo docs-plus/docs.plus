@@ -1,31 +1,46 @@
 import ToolbarButton from '@components/TipTap/toolbar/ToolbarButton'
 import Button from '@components/ui/Button'
 import { Icons } from '@icons'
-import { useStore } from '@stores'
+import { useHistoryStore } from '@stores'
+import { useShallow } from 'zustand/react/shallow'
 
-import { exitHistoryView } from '../clearHistorySession'
 import { HistoryCompareStepper } from '../components/HistoryCompareStepper'
 import { HistoryToolbarVersionBlock } from '../components/HistoryToolbarVersionBlock'
 import { formatCompareRange } from '../helpers'
+import { historySession } from '../historySession'
 import { useCopyHistoryVersionLink } from '../hooks/useCopyHistoryVersionLink'
 import { useGetVersionInfo } from '../hooks/useGetVersionInfo'
-import { useHistoryCompare } from '../hooks/useHistoryCompare'
 import { useVersionRestore } from '../hooks/useVersionRestore'
 
 const ICON_SIZE = 16
 
 const Toolbar = () => {
-  const activeHistory = useStore((state) => state.activeHistory)
-  const versionInfo = useGetVersionInfo()
-  const { requestRestore, restoring, canRestore, allowRestore } = useVersionRestore()
   const {
+    activeHistory,
+    historyList,
     compareMode,
     compareBaseItem,
     pendingCompareVersion,
-    canCompare,
-    toggleCompare,
-    exitCompare
-  } = useHistoryCompare()
+    pendingWatchVersion
+  } = useHistoryStore(
+    useShallow((s) => ({
+      activeHistory: s.active,
+      historyList: s.list,
+      compareMode: s.compare.active,
+      compareBaseItem: s.compare.baseItem,
+      pendingCompareVersion: s.compare.pendingBaseVersion,
+      pendingWatchVersion: s.pendingWatchVersion
+    }))
+  )
+
+  const versionInfo = useGetVersionInfo()
+  const { requestRestore, restoring, canRestore, allowRestore } = useVersionRestore()
+  const activeIndex = activeHistory
+    ? historyList.findIndex((item) => item.version === activeHistory.version)
+    : -1
+  const canCompare =
+    pendingWatchVersion == null && activeIndex >= 0 && Boolean(historyList[activeIndex + 1])
+
   const {
     copy: copyVersionLink,
     copied,
@@ -41,7 +56,7 @@ const Toolbar = () => {
     <>
       <header className="border-base-300 bg-base-100 flex h-14 shrink-0 items-center border-b px-3">
         <ToolbarButton
-          onClick={() => exitHistoryView()}
+          onClick={() => historySession.exit()}
           aria-label="Back to document"
           tooltip="Back to document"
           tooltipPlacement="right">
@@ -77,7 +92,7 @@ const Toolbar = () => {
           <ToolbarButton
             shape={null}
             className="gap-1 px-2"
-            onClick={toggleCompare}
+            onClick={() => historySession.compare({ kind: 'toggle' })}
             isActive={compareMode}
             aria-pressed={compareMode}
             disabled={!canCompare && !compareMode}
@@ -111,7 +126,7 @@ const Toolbar = () => {
               variant="ghost"
               size="xs"
               className="shrink-0"
-              onClick={exitCompare}
+              onClick={() => historySession.compare({ kind: 'exit' })}
               aria-label="Hide changes"
               tooltip="Hide changes">
               Hide changes

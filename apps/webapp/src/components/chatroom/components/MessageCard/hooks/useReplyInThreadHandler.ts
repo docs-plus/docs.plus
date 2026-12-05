@@ -1,8 +1,7 @@
 import { computeSection } from '@components/TipTap/extensions/shared'
-import { CHAT_OPEN } from '@services/eventsHub'
+import { headingChat } from '@services/headingChat'
 import { useChatStore, useStore } from '@stores'
 import { TIPTAP_NODES, TMsgRow, TRANSACTION_META } from '@types'
-import PubSub from 'pubsub-js'
 import { useCallback } from 'react'
 
 const emptyParagraphs = Array(5).fill({
@@ -97,9 +96,7 @@ export const useReplyInThreadHandler = () => {
       })
 
       if (newHeadingId) {
-        PubSub.publish(CHAT_OPEN, {
-          headingId: newHeadingId
-        })
+        headingChat.open({ kind: 'heading', headingId: newHeadingId })
       }
     }, 150)
   }, [])

@@ -28,9 +28,6 @@ import { type ComponentType, useEffect, useState } from 'react'
 import { Toaster } from 'react-hot-toast'
 
 const AppProviders = dynamic(() => import('@components/AppProviders'), { ssr: false })
-const NotificationPromptCard = dynamic(() => import('@components/NotificationPromptCard'), {
-  ssr: false
-})
 const PWAInstallPrompt = dynamic(
   () => import('@components/pwa').then((module) => module.PWAInstallPrompt),
   { ssr: false }
@@ -207,15 +204,19 @@ export default function MyApp({
         <Header />
         {documentHeadMetadata && <DocumentHead docMetadata={documentHeadMetadata} />}
         <GoogleAnalytics />
-        <NotificationPromptCard />
         <PWAInstallPrompt />
-        <AppProviders
-          isMobileInitial={isMobileInitial}
-          isAuthServiceAvailable={isAuthServiceAvailable}
-        />
-        {/* BottomSheet hosts LinkEditorSheet → useQuery. Outside this provider
+        {/* AppProviders lives in AppQueryClientRoot's persistent `providers` slot so it can call
+            `useQueryClient()` directly without remounting on `/` <-> `/<slug>`.
+            BottomSheet hosts LinkEditorSheet → useQuery. Outside this provider
             a phone link-edit throws and Next paints the client crash page. */}
-        <AppQueryClientRoot queryClient={queryClient}>
+        <AppQueryClientRoot
+          queryClient={queryClient}
+          providers={
+            <AppProviders
+              isMobileInitial={isMobileInitial}
+              isAuthServiceAvailable={isAuthServiceAvailable}
+            />
+          }>
           <Component {...pageProps} />
           <AppLiveAnnouncer />
           <Toaster

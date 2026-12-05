@@ -1,4 +1,4 @@
-import { getCachedProsemirrorFromHistoryYdoc } from '@components/pages/history/historyDecodeCache'
+import { decodeHistorySnapshot } from '@components/pages/history/historyDecodeCache'
 import {
   buildActiveCompareStepDecoration,
   buildCompareDecorations
@@ -9,20 +9,17 @@ import {
 } from '@components/pages/history/utils/metaDecorationPlugin'
 import * as toast from '@components/toast'
 import { announcePolite } from '@components/ui/AppLiveAnnouncer'
-import { useStore } from '@stores'
+import { useHistoryStore } from '@stores'
 import { PluginKey } from '@tiptap/pm/state'
 import { DecorationSet } from '@tiptap/pm/view'
 import type { Editor } from '@tiptap/react'
 import { prefersReducedMotion } from '@utils/motion'
 import { useEffect, useRef } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 
 const historyComparePluginKey = new PluginKey<DecorationSet>('historyCompare')
 const historyCompareActiveStepPluginKey = new PluginKey<DecorationSet>('historyCompareActiveStep')
 
-/**
- * Resolves a ProseMirror position to its DOM element without calling `getClientRects()`
- * or looping over DOM nodes, then scrolls it into view.
- */
 function scrollDocPosIntoView(
   editor: Editor,
   pos: number,
@@ -53,23 +50,57 @@ function scrollDocPosIntoView(
   }
 }
 
+function clearDiffState(): void {
+  useHistoryStore.setState((s) => {
+    if (
+      s.compare.steps.length === 0 &&
+      s.compare.activeStepIndex === -1 &&
+      !s.compare.coarse &&
+      s.compare.sectionStatus === null &&
+      s.compare.sectionHeadingText === null
+    ) {
+      return s
+    }
+    return {
+      compare: {
+        ...s.compare,
+        steps: [],
+        activeStepIndex: -1,
+        coarse: false,
+        sectionStatus: null,
+        sectionHeadingText: null
+      }
+    }
+  })
+}
+
 /**
  * Compare marks live in two isolated plugin states moved by transaction metadata:
  * 1) `historyComparePluginKey` holds the base diff decorations (rebuilt only on pair/section change).
  * 2) `historyCompareActiveStepPluginKey` holds only the 1 active-step decoration (O(1) on Next/Prev).
- * Toggling compare or stepping changes never reconfigures the editor or forces `getClientRects()`.
  */
 export const useHistoryCompareDecorations = () => {
-  const editor = useStore((state) => state.editor)
-  const loadingHistory = useStore((state) => state.loadingHistory)
-  const compareMode = useStore((state) => state.compareMode)
-  const compareBaseItem = useStore((state) => state.compareBaseItem)
-  const activeHistory = useStore((state) => state.activeHistory)
-  const compareSectionTocId = useStore((state) => state.compareSectionTocId)
-  const compareSteps = useStore((state) => state.compareSteps)
-  const compareActiveStepIndex = useStore((state) => state.compareActiveStepIndex)
-  const setCompareDiffState = useStore((state) => state.setCompareDiffState)
-  const resetCompareDiffState = useStore((state) => state.resetCompareDiffState)
+  const {
+    editor,
+    loading,
+    compareActive,
+    compareBaseItem,
+    active,
+    compareSectionTocId,
+    compareSteps,
+    compareActiveStepIndex
+  } = useHistoryStore(
+    useShallow((s) => ({
+      editor: s.editor,
+      loading: s.loading,
+      compareActive: s.compare.active,
+      compareBaseItem: s.compare.baseItem,
+      active: s.active,
+      compareSectionTocId: s.compare.sectionTocId,
+      compareSteps: s.compare.steps,
+      compareActiveStepIndex: s.compare.activeStepIndex
+    }))
+  )
 
   const autoScrollKeyRef = useRef<string | null>(null)
   const skipNextStepScrollRef = useRef(false)
@@ -90,37 +121,33 @@ export const useHistoryCompareDecorations = () => {
   useEffect(() => {
     if (!editor || editor.isDestroyed) return
 
-    if (!compareMode || !compareBaseItem || !activeHistory || loadingHistory) {
-      if (!compareMode) {
+    if (!compareActive || !compareBaseItem || !active || loading) {
+      if (!compareActive) {
         autoScrollKeyRef.current = null
         dispatchDecorationSet(editor, historyComparePluginKey, DecorationSet.empty)
-        resetCompareDiffState()
+        clearDiffState()
       }
       return
     }
 
-    // Pass the live PMNode directly — avoids a `toJSON() -> nodeFromJSON()` round-trip
-    // and guarantees decoration positions align with the rendered editor doc.
     const capturedDoc = editor.state.doc
-    const jsonA = getCachedProsemirrorFromHistoryYdoc(compareBaseItem.version, compareBaseItem.data)
-    if (jsonA == null) {
+    const decodedA = decodeHistorySnapshot(compareBaseItem.version, compareBaseItem.data)
+    if (!decodedA) {
       dispatchDecorationSet(editor, historyComparePluginKey, DecorationSet.empty)
-      resetCompareDiffState()
+      clearDiffState()
       return
     }
 
-    const result = buildCompareDecorations(editor.schema, jsonA, capturedDoc, {
+    const result = buildCompareDecorations(editor.schema, decodedA.doc, capturedDoc, {
       sectionTocId: compareSectionTocId
     })
     if ('error' in result) {
       dispatchDecorationSet(editor, historyComparePluginKey, DecorationSet.empty)
-      resetCompareDiffState()
+      clearDiffState()
       toast.Error("Can't compare this version")
       return
     }
 
-    // `DecorationSet.create` NULLS entries in the array it is given (prosemirror-view
-    // `takeSpansForNode`), so `buildCompareDecorations` always returns a fresh array.
     dispatchDecorationSet(
       editor,
       historyComparePluginKey,
@@ -131,15 +158,17 @@ export const useHistoryCompareDecorations = () => {
 
     const initialStepIndex = result.steps.length > 0 ? 0 : -1
     skipNextStepScrollRef.current = true
-    setCompareDiffState({
-      steps: result.steps,
-      activeStepIndex: initialStepIndex,
-      coarse: result.coarse,
-      sectionStatus: result.sectionStatus,
-      sectionHeadingText: result.sectionHeadingText
-    })
+    useHistoryStore.setState((s) => ({
+      compare: {
+        ...s.compare,
+        steps: result.steps,
+        activeStepIndex: initialStepIndex,
+        coarse: result.coarse,
+        sectionStatus: result.sectionStatus,
+        sectionHeadingText: result.sectionHeadingText
+      }
+    }))
 
-    // Outside-editor AT announcement on empty diffs (zero inline sr-only inside .ProseMirror).
     if (result.steps.length === 0) {
       if (result.sectionStatus === 'unchanged') {
         announcePolite('This section did not change between these versions.')
@@ -152,10 +181,7 @@ export const useHistoryCompareDecorations = () => {
       }
     }
 
-    // Auto-scroll once per (base, active, section) tuple:
-    // - Section mode: instant-scroll to the heading once (RFC).
-    // - Whole-doc mode: scroll to Change 1 once.
-    const scrollKey = `${compareBaseItem.version}:${activeHistory.version}:${compareSectionTocId ?? 'whole'}`
+    const scrollKey = `${compareBaseItem.version}:${active.version}:${compareSectionTocId ?? 'whole'}`
     if (autoScrollKeyRef.current === scrollKey) return
     autoScrollKeyRef.current = scrollKey
 
@@ -179,23 +205,14 @@ export const useHistoryCompareDecorations = () => {
       scrollDocPosIntoView(editor, targetPos, { behavior: scrollBehavior, block: scrollBlock })
     })
     return () => cancelAnimationFrame(rafId)
-  }, [
-    editor,
-    loadingHistory,
-    compareMode,
-    compareBaseItem,
-    activeHistory,
-    compareSectionTocId,
-    setCompareDiffState,
-    resetCompareDiffState
-  ])
+  }, [editor, loading, compareActive, compareBaseItem, active, compareSectionTocId])
 
   // Effect 2: Update only the isolated active-step DecorationSet (O(1)) and scroll on manual step.
   useEffect(() => {
     if (!editor || editor.isDestroyed) return
 
     if (
-      !compareMode ||
+      !compareActive ||
       compareSteps.length === 0 ||
       compareActiveStepIndex < 0 ||
       compareActiveStepIndex >= compareSteps.length
@@ -223,5 +240,5 @@ export const useHistoryCompareDecorations = () => {
       scrollDocPosIntoView(editor, activeStep.from, { behavior, block: 'center' })
     })
     return () => cancelAnimationFrame(rafId)
-  }, [editor, compareMode, compareSteps, compareActiveStepIndex])
+  }, [editor, compareActive, compareSteps, compareActiveStepIndex])
 }

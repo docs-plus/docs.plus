@@ -1,5 +1,6 @@
 import { canCommentInDocument } from '@hooks/isDocumentEditingLocked'
-import { buildTextCommentAnchorFromEditor, publishDocumentComment } from '@services/commentAnchor'
+import { buildTextCommentAnchorFromEditor } from '@services/commentAnchor'
+import { headingChat } from '@services/headingChat'
 import { Editor } from '@tiptap/core'
 import { useCallback } from 'react'
 
@@ -13,7 +14,7 @@ const useTurnSelectedTextIntoComment = () => {
       return
     }
 
-    publishDocumentComment(anchor)
+    headingChat.open({ kind: 'comment', anchor })
 
     editor.commands.setTextSelection(editor.state.selection.to)
     editor.commands.scrollIntoView()

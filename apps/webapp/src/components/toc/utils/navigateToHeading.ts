@@ -1,14 +1,13 @@
-import { CHAT_OPEN } from '@services/eventsHub'
+import { headingChat } from '@services/headingChat'
 import { padUrl } from '@services/padUrl'
 import { useFocusedHeadingStore } from '@stores'
 import { scrollToHeading as scrollPadHeading } from '@utils/scrollToHeading'
-import PubSub from 'pubsub-js'
 
 export type NavigateToHeadingOptions = {
   openChat?: boolean
 }
 
-/** TOC navigate: URL h/id + pad scroll (block start). Optional CHAT_OPEN — never focusEditor. */
+/** TOC navigate: URL h/id + pad scroll (block start). Optional headingChat.open — never focusComposer. */
 export function navigateToHeading(headingId: string, options: NavigateToHeadingOptions = {}): void {
   const { openChat = false } = options
 
@@ -22,7 +21,7 @@ export function navigateToHeading(headingId: string, options: NavigateToHeadingO
   scrollPadHeading(headingId, { behavior: 'smooth', block: 'start', onSettled: releaseScrollLock })
 
   if (openChat) {
-    PubSub.publish(CHAT_OPEN, { headingId })
+    headingChat.open({ kind: 'heading', headingId, toggle: false })
   }
 }
 
@@ -43,6 +42,6 @@ export function navigateToDocTitle(options: { workspaceId?: string; openChat?: b
   void padUrl.go({ kind: 'heading', headingId: workspaceId })
 
   if (openChat) {
-    PubSub.publish(CHAT_OPEN, { headingId: workspaceId })
+    headingChat.open({ kind: 'heading', headingId: workspaceId, toggle: false })
   }
 }

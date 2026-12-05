@@ -3,8 +3,6 @@ import Router from 'next/router'
 
 import { hrefEventHandler, navigateHref } from './hrefEventHandler'
 
-// The chat-link opener loads the Supabase client, which needs env this test does not set.
-jest.mock('../../../services/openChatFromLink', () => ({ openChatFromLink: jest.fn() }))
 jest.mock('next/router', () => ({ __esModule: true, default: { push: jest.fn() } }))
 
 describe('navigateHref', () => {

@@ -1,16 +1,17 @@
+import { historySession } from '@components/pages/history/historySession'
 import { useHistoryAuthorDecorations } from '@components/pages/history/hooks/useHistoryAuthorDecorations'
 import { useHistoryAuthorship } from '@components/pages/history/hooks/useHistoryAuthorship'
-import { useHistoryCompare } from '@components/pages/history/hooks/useHistoryCompare'
 import type { AuthorRosterRow } from '@components/pages/history/types'
 import { ANONYMOUS_KEY, UNRECORDED_KEY } from '@components/pages/history/utils/authorRoster'
 import { Avatar } from '@components/ui/Avatar'
 import Button from '@components/ui/Button'
 import { buildBlockRanges } from '@docs.plus/doc-diff'
-import { useStore } from '@stores'
+import { useHistoryStore } from '@stores'
 import type { VersionTrigger } from '@types'
 import { resolveDisplayName } from '@utils/avatarFace'
 import { prefersReducedMotion } from '@utils/motion'
 import { useMemo, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 
 const parts = (count: number) => `${count} ${count === 1 ? 'part' : 'parts'}`
 
@@ -55,11 +56,15 @@ function AuthorsBodySkeleton() {
 }
 
 export function HistoryAuthorsBody() {
-  const editor = useStore((state) => state.editor)
-  const profiles = useStore((state) => state.profiles)
-  const historyList = useStore((state) => state.historyList)
-  const activeHistory = useStore((state) => state.activeHistory)
-  const { compareMode, exitCompare } = useHistoryCompare()
+  const { editor, profiles, historyList, activeHistory, compareMode } = useHistoryStore(
+    useShallow((s) => ({
+      editor: s.editor,
+      profiles: s.profiles,
+      historyList: s.list,
+      activeHistory: s.active,
+      compareMode: s.compare.active
+    }))
+  )
   const authorship = useHistoryAuthorship()
 
   const [selection, setSelection] = useState<string | null>(null)
@@ -111,7 +116,7 @@ export function HistoryAuthorsBody() {
   }, [focusedIndex, activeSelection, authorship, editor])
 
   const select = (key: string | null) => {
-    if (key) exitCompare()
+    if (key) historySession.compare({ kind: 'exit' })
     setSelection(key)
     setFocusedIndex(null)
   }

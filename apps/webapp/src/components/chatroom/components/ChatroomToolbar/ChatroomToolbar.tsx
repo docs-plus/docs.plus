@@ -1,11 +1,15 @@
 import { twMerge } from '@utils/twMerge'
 
 import {
+  BookmarksButton,
   Breadcrumb,
   CloseButton,
+  LayoutSwitcher,
   MediaFilterToggle,
   NotificationToggle,
   ParticipantsList,
+  PeekSectionButton,
+  SectionEditorsBadge,
   ShareButton
 } from './components'
 
@@ -28,8 +32,12 @@ const ChatroomToolbar = ({ children, className }: Props) => {
 
 export default ChatroomToolbar
 
+ChatroomToolbar.BookmarksButton = BookmarksButton
 ChatroomToolbar.Breadcrumb = Breadcrumb
 ChatroomToolbar.ParticipantsList = ParticipantsList
+ChatroomToolbar.PeekSectionButton = PeekSectionButton
+ChatroomToolbar.SectionEditorsBadge = SectionEditorsBadge
+ChatroomToolbar.LayoutSwitcher = LayoutSwitcher
 ChatroomToolbar.ShareButton = ShareButton
 ChatroomToolbar.NotificationToggle = NotificationToggle
 ChatroomToolbar.CloseButton = CloseButton

@@ -1,10 +1,12 @@
 import { Banner } from '@components/ui/Banner'
 import Button from '@components/ui/Button'
-import { useStore } from '@stores'
+import { useHistoryStore } from '@stores'
 import type { HistoryItem } from '@types'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 
 import { formatCompareDay, formatTime, isSameCalendarDay } from './helpers'
+import { historySession } from './historySession'
 
 function formatBannerInstant(iso: string): string {
   const date = new Date(iso)
@@ -14,7 +16,7 @@ function formatBannerInstant(iso: string): string {
 }
 
 function countWindowContributors(
-  historyList: HistoryItem[],
+  historyList: readonly HistoryItem[],
   baseVersion: number,
   activeVersion: number
 ): number {
@@ -39,25 +41,40 @@ function countWindowContributors(
  * `History at a Section` so History never stacks two info banners.
  */
 export function HistoryCompareBanner() {
-  const compareMode = useStore((state) => state.compareMode)
-  const loadingHistory = useStore((state) => state.loadingHistory)
-  const pendingCompareVersion = useStore((state) => state.pendingCompareVersion)
-  const compareBaseItem = useStore((state) => state.compareBaseItem)
-  const activeHistory = useStore((state) => state.activeHistory)
-  const historyList = useStore((state) => state.historyList)
-  const compareSince = useStore((state) => state.compareSince)
-  const compareSectionTocId = useStore((state) => state.compareSectionTocId)
-  const compareSectionStatus = useStore((state) => state.compareSectionStatus)
-  const compareSectionHeadingText = useStore((state) => state.compareSectionHeadingText)
-  const compareCoarse = useStore((state) => state.compareCoarse)
-  const setCompareSectionTocId = useStore((state) => state.setCompareSectionTocId)
+  const {
+    compareMode,
+    loadingHistory,
+    pendingCompareVersion,
+    compareBaseItem,
+    activeHistory,
+    historyList,
+    compareSince,
+    compareSectionTocId,
+    compareSectionStatus,
+    compareSectionHeadingText,
+    compareCoarse
+  } = useHistoryStore(
+    useShallow((s) => ({
+      compareMode: s.compare.active,
+      loadingHistory: s.loading,
+      pendingCompareVersion: s.compare.pendingBaseVersion,
+      compareBaseItem: s.compare.baseItem,
+      activeHistory: s.active,
+      historyList: s.list,
+      compareSince: s.compare.since,
+      compareSectionTocId: s.compare.sectionTocId,
+      compareSectionStatus: s.compare.sectionStatus,
+      compareSectionHeadingText: s.compare.sectionHeadingText,
+      compareCoarse: s.compare.coarse
+    }))
+  )
 
   const containerRef = useRef<HTMLDivElement>(null)
   const focusedSectionKeyRef = useRef<string | null>(null)
 
   const showWholeDocument = useCallback(() => {
-    setCompareSectionTocId(null)
-  }, [setCompareSectionTocId])
+    historySession.compare({ kind: 'show-whole-doc' })
+  }, [])
 
   const contributorCount = useMemo(() => {
     if (!compareBaseItem || !activeHistory) return 0

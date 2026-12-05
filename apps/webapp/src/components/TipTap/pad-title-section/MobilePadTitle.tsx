@@ -14,8 +14,7 @@ import { RenameDialog } from '@components/ui/dialogs/RenameDialog'
 import { ModalDrawerOpener } from '@components/ui/ModalDrawer'
 import useUpdateDocMetadata from '@hooks/useUpdateDocMetadata'
 import { Icons } from '@icons'
-import { useNotificationCounts } from '@services/notificationClient'
-import { releasePadEditMode } from '@services/openHeadingChatroom'
+import { useNotificationCounts } from '@services/notifications'
 import {
   selectDocumentId,
   selectInProgressBookmarkCount,
@@ -31,6 +30,7 @@ import type { Editor } from '@tiptap/core'
 import { yUndoPluginKey } from '@tiptap/y-tiptap'
 import { canEditDocumentMetadata } from '@utils/isDocumentOwner'
 import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
+import { releasePadEditMode } from '@utils/releasePadEditMode'
 import { plainTitle } from '@utils/titleWrite'
 import { twMerge } from '@utils/twMerge'
 import React, { useCallback, useRef, useState, useSyncExternalStore } from 'react'

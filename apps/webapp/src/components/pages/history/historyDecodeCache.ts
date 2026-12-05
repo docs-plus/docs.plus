@@ -1,28 +1,47 @@
 import { collectBlockClientIds } from '@docs.plus/doc-diff'
 import { ProsemirrorTransformer } from '@hocuspocus/transformer'
+import { registerHistorySignOutCleanup } from '@stores'
+import type { JSONContent } from '@tiptap/core'
+import * as Y from 'yjs'
 
-import { decodeHistoryYdoc, tryGetProsemirrorFromHistoryYdoc } from './helpers'
+const decodeHistoryYdoc = (content: string | undefined): Y.Doc | null => {
+  if (content == null || content === '') return null
+  const ydoc = new Y.Doc()
+  try {
+    const bin = atob(content)
+    const update = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i += 1) {
+      update[i] = bin.charCodeAt(i)
+    }
+    Y.applyUpdate(ydoc, update)
+    return ydoc
+  } catch {
+    ydoc.destroy()
+    return null
+  }
+}
 
 export const HISTORY_DECODE_CACHE_MAX_BYTES = 16 * 1024 * 1024
-const MAX_ENTRIES = 24
+const DEFAULT_MAX_ENTRIES = 24
 
-interface CacheEntry {
-  doc: unknown
-  bytes: number
-  clientIds?: number[][] | null
+export interface DecodedHistoryVersion {
+  readonly doc: JSONContent
+  readonly clientIds: readonly (readonly number[])[] | null
+  readonly blockTypes: readonly string[] | null
 }
 
-let scopedDocumentId: string | undefined
-let totalBytes = 0
-const cache = new Map<number, CacheEntry>()
-
-function touch(version: number, entry: CacheEntry): CacheEntry {
-  cache.delete(version)
-  cache.set(version, entry)
-  return entry
+interface CacheEntry extends DecodedHistoryVersion {
+  readonly bytes: number
 }
 
-export function isPmDocWithContent(doc: unknown): doc is { content: { type?: string }[] } {
+export interface HistoryDecodeCache {
+  bindDocument(documentId: string | undefined): void
+  decode(version: number, data: string | undefined): DecodedHistoryVersion | null
+  clear(): void
+  stats(): { entries: number; bytes: number; documentId: string | undefined }
+}
+
+function isPmDocWithContent(doc: unknown): doc is { content: { type?: string }[] } {
   return typeof doc === 'object' && doc !== null && 'content' in doc && Array.isArray(doc.content)
 }
 
@@ -64,95 +83,129 @@ export function estimateDecodedDocBytes(value: unknown, base64Length = 0): numbe
   return Math.max(bytes, Math.ceil(base64Length * 0.75))
 }
 
-function storeEntry(version: number, doc: unknown, bytes: number, clientIds?: number[][] | null) {
-  const existing = cache.get(version)
-  if (existing) {
-    totalBytes -= existing.bytes
-    cache.delete(version)
+/** Heap-size estimate for per-block Yjs clientID arrays (`32 + sum(32 + row.length * 8)`). */
+export function estimateClientIdsBytes(clientIds: readonly (readonly number[])[] | null): number {
+  if (!clientIds) return 0
+  let bytes = 32
+  for (let i = 0; i < clientIds.length; i += 1) {
+    bytes += 32 + clientIds[i].length * 8
   }
-
-  // Never exceed the 16 MB byte cap even for a single giant version: return it
-  // uncached rather than retaining > 16 MB in module memory.
-  if (bytes > HISTORY_DECODE_CACHE_MAX_BYTES) return
-
-  while (
-    cache.size > 0 &&
-    (cache.size >= MAX_ENTRIES || totalBytes + bytes > HISTORY_DECODE_CACHE_MAX_BYTES)
-  ) {
-    const oldestKey = cache.keys().next().value
-    if (oldestKey === undefined) break
-    const oldest = cache.get(oldestKey)
-    if (oldest) totalBytes -= oldest.bytes
-    cache.delete(oldestKey)
-  }
-
-  cache.set(version, { doc, bytes, clientIds })
-  totalBytes += bytes
-}
-
-export function bindHistoryDecodeCache(documentId: string | undefined): void {
-  if (scopedDocumentId === documentId) return
-  scopedDocumentId = documentId
-  cache.clear()
-  totalBytes = 0
-}
-
-export function getCachedProsemirrorFromHistoryYdoc(
-  version: number,
-  data: string | undefined
-): unknown | null {
-  if (data == null || data === '') return null
-
-  const hit = cache.get(version)
-  if (hit) {
-    return touch(version, hit).doc ?? null
-  }
-
-  const doc = tryGetProsemirrorFromHistoryYdoc(data)
-  if (doc == null) return null
-
-  const bytes = estimateDecodedDocBytes(doc, data.length)
-  storeEntry(version, doc, bytes)
-  return doc
+  return bytes
 }
 
 /**
- * Decodes Yjs at most once to produce both the ProseMirror JSON and per-block
- * live Yjs clientIDs (destroying the temporary `Y.Doc` in `finally`).
+ * Single-pass LRU decode cache for `#history` snapshots.
+ * Extracts `{ doc, clientIds, blockTypes }` inside ONE `Y.Doc` lifecycle (1 `Y.applyUpdate`
+ * across editor apply, Compare, and Authors) with strict byte accounting including `clientIds`.
  */
-export function getCachedProsemirrorAndBlockClientIds(
-  version: number,
-  data: string | undefined
-): { doc: unknown; clientIds: number[][] | null } | null {
-  if (data == null || data === '') return null
+export function createHistoryDecodeCache(options?: {
+  maxBytes?: number
+  maxEntries?: number
+}): HistoryDecodeCache {
+  const maxBytes = options?.maxBytes ?? HISTORY_DECODE_CACHE_MAX_BYTES
+  const maxEntries = options?.maxEntries ?? DEFAULT_MAX_ENTRIES
 
-  const hit = cache.get(version)
-  if (hit && hit.clientIds !== undefined) {
-    touch(version, hit)
-    return { doc: hit.doc, clientIds: hit.clientIds }
+  let scopedDocumentId: string | undefined
+  let totalBytes = 0
+  const cache = new Map<number, CacheEntry>()
+
+  const touch = (version: number, entry: CacheEntry): CacheEntry => {
+    cache.delete(version)
+    cache.set(version, entry)
+    return entry
   }
 
-  const ydoc = decodeHistoryYdoc(data)
-  if (!ydoc) return null
+  const storeEntry = (version: number, decoded: DecodedHistoryVersion, bytes: number): void => {
+    const existing = cache.get(version)
+    if (existing) {
+      totalBytes -= existing.bytes
+      cache.delete(version)
+    }
 
-  try {
-    const doc = hit ? hit.doc : ProsemirrorTransformer.fromYdoc(ydoc).default
-    if (!isPmDocWithContent(doc)) return null
+    // Oversized check runs BEFORE evicting other entries so siblings stay cached.
+    if (bytes > maxBytes) return
 
-    const clientIds = collectBlockClientIds(ydoc, doc.content.length)
-    const bytes = hit ? hit.bytes : estimateDecodedDocBytes(doc, data.length)
-    storeEntry(version, doc, bytes, clientIds)
-    return { doc, clientIds }
-  } catch {
-    return null
-  } finally {
-    ydoc.destroy()
+    while (cache.size > 0 && (cache.size >= maxEntries || totalBytes + bytes > maxBytes)) {
+      const oldestKey = cache.keys().next().value
+      if (oldestKey === undefined) break
+      const oldest = cache.get(oldestKey)
+      if (oldest) totalBytes -= oldest.bytes
+      cache.delete(oldestKey)
+    }
+
+    cache.set(version, { ...decoded, bytes })
+    totalBytes += bytes
+  }
+
+  return {
+    bindDocument(documentId: string | undefined) {
+      if (scopedDocumentId === documentId) return
+      scopedDocumentId = documentId
+      cache.clear()
+      totalBytes = 0
+    },
+
+    decode(version: number, data: string | undefined): DecodedHistoryVersion | null {
+      if (data == null || data === '') return null
+
+      const hit = cache.get(version)
+      if (hit) {
+        const entry = touch(version, hit)
+        return { doc: entry.doc, clientIds: entry.clientIds, blockTypes: entry.blockTypes }
+      }
+
+      const ydoc = decodeHistoryYdoc(data)
+      if (!ydoc) return null
+
+      try {
+        const doc = ProsemirrorTransformer.fromYdoc(ydoc).default
+        if (doc == null) return null
+
+        const hasBlocks = isPmDocWithContent(doc)
+        const clientIds = hasBlocks ? collectBlockClientIds(ydoc, doc.content.length) : null
+        const blockTypes = hasBlocks ? doc.content.map((node) => node?.type ?? '') : null
+        const decoded: DecodedHistoryVersion = { doc, clientIds, blockTypes }
+        const bytes = estimateDecodedDocBytes(doc, data.length) + estimateClientIdsBytes(clientIds)
+        storeEntry(version, decoded, bytes)
+        return decoded
+      } catch {
+        return null
+      } finally {
+        ydoc.destroy()
+      }
+    },
+
+    clear() {
+      cache.clear()
+      totalBytes = 0
+    },
+
+    stats() {
+      return { entries: cache.size, bytes: totalBytes, documentId: scopedDocumentId }
+    }
   }
 }
 
+const defaultCache = createHistoryDecodeCache()
+
+registerHistorySignOutCleanup(() => {
+  defaultCache.clear()
+  defaultCache.bindDocument(undefined)
+})
+
+export function bindHistoryDecodeCache(documentId: string | undefined): void {
+  defaultCache.bindDocument(documentId)
+}
+
+export function decodeHistorySnapshot(
+  version: number,
+  data: string | undefined
+): DecodedHistoryVersion | null {
+  return defaultCache.decode(version, data)
+}
+
 export function clearHistoryDecodeCache(): void {
-  cache.clear()
-  totalBytes = 0
+  defaultCache.clear()
 }
 
 export function getHistoryDecodeCacheStats(): {
@@ -160,5 +213,5 @@ export function getHistoryDecodeCacheStats(): {
   bytes: number
   documentId: string | undefined
 } {
-  return { entries: cache.size, bytes: totalBytes, documentId: scopedDocumentId }
+  return defaultCache.stats()
 }

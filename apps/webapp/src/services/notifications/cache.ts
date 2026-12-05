@@ -1,14 +1,15 @@
 import type { InfiniteData, QueryClient, QueryKey } from '@tanstack/react-query'
 import type { TNotification, TNotificationSummary, TTab } from '@types'
-import { writeAppBadge } from '@utils/appBadge'
 
 import {
   EMPTY_COUNTS,
   isDirectNotificationType,
   type NotificationCountsBucket,
   type NotificationFeedPage,
-  type NotificationFeedScope,
   notificationKeys,
+  parseCountsKey,
+  parseFeedKey,
+  parseSummaryKey,
   resolveNotificationWorkspaceId,
   totalNotificationCount
 } from './keys'
@@ -57,15 +58,9 @@ export type MutationSnapshot = {
   previousQueries: [QueryKey, unknown][]
 }
 
-export function syncBadgeFromCache(qc: QueryClient, userId: string): void {
-  const account = qc.getQueryData<NotificationCountsBucket>(notificationKeys.counts(userId, null))
-  if (account) writeAppBadge(totalNotificationCount(account))
-}
-
 export function restoreSnapshot(qc: QueryClient, snapshot: MutationSnapshot | undefined): void {
   if (!snapshot) return
   for (const [queryKey, data] of snapshot.previousQueries) qc.setQueryData(queryKey, data)
-  syncBadgeFromCache(qc, snapshot.userId)
 }
 
 function adjustBucket(
@@ -95,7 +90,8 @@ export function applyCountDelta(
     queryKey: notificationKeys.countsPrefix(userId)
   })) {
     if (!data) continue
-    const scopeKey = queryKey[3] as string | undefined
+    const parsed = parseCountsKey(queryKey)
+    const scopeKey = parsed?.scopeKey
     const matches =
       scopeKey === 'all' ||
       workspaceId === null ||
@@ -115,8 +111,6 @@ export function applyCountDelta(
       if (next && next !== existing) qc.setQueryData(queryKey, { ...map, [workspaceId]: next })
     }
   }
-
-  syncBadgeFromCache(qc, userId)
 }
 
 export function applyOptimisticSingleRead(
@@ -135,7 +129,8 @@ export function applyOptimisticSingleRead(
   for (const [queryKey, data] of qc.getQueriesData<InfiniteData<NotificationFeedPage, number>>({
     queryKey: notificationKeys.feedPrefix(userId)
   })) {
-    if (!data || !tabs.includes(queryKey[5] as TTab)) continue
+    const parsed = parseFeedKey(queryKey)
+    if (!data || !parsed || !tabs.includes(parsed.tab)) continue
     let changed = false
     const pages = data.pages.map((page) => {
       const items = page.items.filter((item) => item.id !== notification.id)
@@ -150,7 +145,8 @@ export function applyOptimisticSingleRead(
     queryKey: notificationKeys.summaryPrefix(userId)
   })) {
     if (!summary) continue
-    const scopeKey = queryKey[3] as string | undefined
+    const parsed = parseSummaryKey(queryKey)
+    const scopeKey = parsed?.scopeKey
     const matches =
       scopeKey === 'all' ||
       rowWs === null ||
@@ -189,14 +185,13 @@ export function applyMarkAllRead(qc: QueryClient, userId: string, targetWs: stri
     ? qc.getQueryData<TNotificationSummary>(notificationKeys.summary(userId, targetWs))
     : undefined
 
-  // 1. Counts + badge
+  // 1. Counts (`notifications.bindAppBadge` mirrors account count changes to the OS badge)
   if (!targetWs) {
     for (const [queryKey] of qc.getQueriesData<NotificationCountsBucket>({
       queryKey: notificationKeys.countsPrefix(userId)
     })) {
       qc.setQueryData(queryKey, { ...EMPTY_COUNTS })
     }
-    writeAppBadge(0)
   } else {
     qc.setQueryData(notificationKeys.counts(userId, targetWs), { ...EMPTY_COUNTS })
     const account = qc.getQueryData<NotificationCountsBucket>(notificationKeys.counts(userId, null))
@@ -206,7 +201,6 @@ export function applyMarkAllRead(qc: QueryClient, userId: string, targetWs: stri
         passive: Math.max(0, account.passive - wsBucket.passive)
       }
       qc.setQueryData(notificationKeys.counts(userId, null), next)
-      writeAppBadge(totalNotificationCount(next))
     }
   }
 
@@ -261,10 +255,9 @@ export function applyMarkAllRead(qc: QueryClient, userId: string, targetWs: stri
     queryKey: notificationKeys.feedPrefix(userId)
   })) {
     if (!data) continue
-    const tab = queryKey[5] as TTab | undefined
-    if (tab !== 'Unread' && tab !== 'Mentions') continue
-    const scope = queryKey[3] as NotificationFeedScope | undefined
-    const scopeWs = queryKey[4] as string | undefined
+    const parsed = parseFeedKey(queryKey)
+    if (!parsed || (parsed.tab !== 'Unread' && parsed.tab !== 'Mentions')) continue
+    const { scope, scopeWs } = parsed
     if (!targetWs || (scope === 'workspace' && scopeWs === targetWs)) {
       qc.setQueryData(queryKey, EMPTY_FEED)
     } else if (scope === 'all') {
@@ -305,10 +298,9 @@ export function findCachedNotificationById(
 
 export function invalidateFeedTabs(qc: QueryClient, userId: string, tabs: readonly TTab[]): void {
   void qc.invalidateQueries({
-    predicate: (q) =>
-      q.queryKey[0] === 'notifications' &&
-      q.queryKey[1] === userId &&
-      q.queryKey[2] === 'feed' &&
-      tabs.includes(q.queryKey[5] as TTab)
+    predicate: (q) => {
+      const parsed = parseFeedKey(q.queryKey)
+      return parsed !== null && parsed.userId === userId && tabs.includes(parsed.tab)
+    }
   })
 }

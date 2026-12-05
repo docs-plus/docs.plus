@@ -9,9 +9,8 @@ import { useCallback, useRef } from 'react'
 
 import { HistoryCompareBanner } from '../HistoryCompareBanner'
 import { HistoryEditorContent } from '../HistoryEditorContent'
+import { useHistorySession } from '../historySession'
 import HistorySidebar from '../HistorySidebar'
-import { useHistoryCompareDecorations } from '../hooks/useHistoryCompareDecorations'
-import { useHistoryEditor } from '../hooks/useHistoryEditor'
 import Toolbar from './Toolbar'
 
 function MobileHistorySidebar() {
@@ -29,8 +28,7 @@ function MobileHistorySidebar() {
 
 const MobileHistory = () => {
   const drawerRef = useRef<ModalDrawerHandle>(null)
-  useHistoryEditor()
-  useHistoryCompareDecorations()
+  useHistorySession()
   useVisualViewportCssSyncOnFocus(true)
 
   const openCompareSheet = useCallback(() => {

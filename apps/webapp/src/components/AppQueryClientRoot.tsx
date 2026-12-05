@@ -1,6 +1,6 @@
 import { FloatingTree } from '@floating-ui/react'
 import { useProfileSync } from '@hooks/useProfileSync'
-import { bindNotificationQueryClient } from '@services/notificationClient'
+import { notifications } from '@services/notifications'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { getRoutePolicy } from '@utils/routePolicy'
 import dynamic from 'next/dynamic'
@@ -28,17 +28,20 @@ function ProfileSync({ documentShell }: { documentShell: boolean }) {
 
 interface AppQueryClientRootProps {
   children: ReactNode
+  /** Persistent app-wide providers mounted outside the `documentShell` ternary so `/` <-> `/<slug>` never remounts them. */
+  providers?: ReactNode
   queryClient: QueryClient
 }
 
-export function AppQueryClientRoot({ children, queryClient }: AppQueryClientRootProps) {
+export function AppQueryClientRoot({ children, providers, queryClient }: AppQueryClientRootProps) {
   const router = useRouter()
   const { documentShell } = getRoutePolicy(router.pathname)
 
-  useEffect(() => bindNotificationQueryClient(queryClient), [queryClient])
+  useEffect(() => notifications.bindAppBadge(queryClient), [queryClient])
 
   return (
     <QueryClientProvider client={queryClient}>
+      {providers}
       <ProfileSync documentShell={documentShell} />
       {documentShell ? (
         <>

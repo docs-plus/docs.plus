@@ -1,6 +1,10 @@
 import type { UnreadNotificationCounts } from '@api'
 import type { TNotification, TTab } from '@types'
 
+import { isDirectNotificationType } from './kinds'
+
+export { isDirectNotificationType }
+
 export type NotificationCountsBucket = UnreadNotificationCounts
 export type NotificationCountsMode = 'realtime' | 'poll'
 export type NotificationFeedScope = 'workspace' | 'all'
@@ -15,23 +19,8 @@ export const POLL_THROTTLE_MS = 30_000
 export const NOTIFICATIONS_SYNC_CHANNEL = 'docsplus-notifications-sync'
 export const EMPTY_COUNTS: NotificationCountsBucket = { direct: 0, passive: 0 }
 
-const DIRECT_TYPE_SET = new Set<string>(['mention', 'reply', 'channel_event', 'system_alert'])
-
-export function isDirectNotificationType(type: string | null | undefined): boolean {
-  return Boolean(type && DIRECT_TYPE_SET.has(type))
-}
-
 export function totalNotificationCount(bucket: NotificationCountsBucket): number {
   return bucket.direct + bucket.passive
-}
-
-export function isSystemNotification(
-  notification: Pick<TNotification, 'type' | 'sender'>
-): boolean {
-  return (
-    notification.type === 'system_alert' ||
-    (notification.type !== 'content_change' && !notification.sender?.id)
-  )
 }
 
 /**
@@ -72,4 +61,61 @@ export const notificationKeys = {
       scope === 'all' ? 'all' : (workspaceId ?? 'all'),
       tab
     ] as const
+}
+
+function isNotificationTab(value: unknown): value is TTab {
+  return value === 'Unread' || value === 'Mentions' || value === 'Read'
+}
+
+function isNotificationFeedScope(value: unknown): value is NotificationFeedScope {
+  return value === 'workspace' || value === 'all'
+}
+
+export function parseCountsKey(
+  queryKey: readonly unknown[]
+): { userId: string; scopeKey: string } | null {
+  if (
+    queryKey[0] !== 'notifications' ||
+    typeof queryKey[1] !== 'string' ||
+    queryKey[2] !== 'counts' ||
+    typeof queryKey[3] !== 'string'
+  ) {
+    return null
+  }
+  return { userId: queryKey[1], scopeKey: queryKey[3] }
+}
+
+export function isAccountCountsKey(queryKey: readonly unknown[], userId: string): boolean {
+  const parsed = parseCountsKey(queryKey)
+  return parsed !== null && parsed.userId === userId && parsed.scopeKey === 'all'
+}
+
+export function parseSummaryKey(
+  queryKey: readonly unknown[]
+): { userId: string; scopeKey: string } | null {
+  if (
+    queryKey[0] !== 'notifications' ||
+    typeof queryKey[1] !== 'string' ||
+    queryKey[2] !== 'summary' ||
+    typeof queryKey[3] !== 'string'
+  ) {
+    return null
+  }
+  return { userId: queryKey[1], scopeKey: queryKey[3] }
+}
+
+export function parseFeedKey(
+  queryKey: readonly unknown[]
+): { userId: string; scope: NotificationFeedScope; scopeWs: string; tab: TTab } | null {
+  if (
+    queryKey[0] !== 'notifications' ||
+    typeof queryKey[1] !== 'string' ||
+    queryKey[2] !== 'feed' ||
+    !isNotificationFeedScope(queryKey[3]) ||
+    typeof queryKey[4] !== 'string' ||
+    !isNotificationTab(queryKey[5])
+  ) {
+    return null
+  }
+  return { userId: queryKey[1], scope: queryKey[3], scopeWs: queryKey[4], tab: queryKey[5] }
 }

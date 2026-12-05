@@ -1,13 +1,11 @@
 import { HistoryCompareBanner } from '../HistoryCompareBanner'
 import { HistoryEditorContent } from '../HistoryEditorContent'
+import { useHistorySession } from '../historySession'
 import HistorySidebar from '../HistorySidebar'
-import { useHistoryCompareDecorations } from '../hooks/useHistoryCompareDecorations'
-import { useHistoryEditor } from '../hooks/useHistoryEditor'
 import Toolbar from './Toolbar'
 
 const DesktopHistory = () => {
-  useHistoryEditor()
-  useHistoryCompareDecorations()
+  useHistorySession()
 
   return (
     <div className="pad tiptap history_editor flex h-full min-h-0 flex-col overflow-hidden bg-[var(--pad-well)] motion-safe:animate-[doc-content-in_200ms_ease-out_both]">

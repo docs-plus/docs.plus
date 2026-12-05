@@ -1,4 +1,5 @@
-import { useUnreadCount } from '@hooks/useUnreadCount'
+import { useChannelUnread, useReadCursor } from '@services/channelUnread'
+import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { useAuthStore, useChatStore } from '@stores'
 import type { VirtuosoMessageListMethods } from '@virtuoso.dev/message-list'
 import React, {
@@ -16,12 +17,10 @@ import { useChannelMetadata } from './hooks/useChannelMetadata'
 import { type BufferedArrival, useChannelRealtime } from './hooks/useChannelRealtime'
 import { useJumpTo } from './hooks/useJumpTo'
 import { flashMessage } from './hooks/useMessageHighlight'
-import { useReadCursor } from './hooks/useReadCursor'
 import { useScrollToMessage } from './hooks/useScrollToMessage'
 import { useSendMessage } from './hooks/useSendMessage'
 import { useComposerAttachmentsStore } from './stores/composerAttachmentsStore'
 import type { ChatItem } from './types/chat-items'
-import { isMessage } from './types/chat-items'
 import { ChatroomContextValue, ChatroomVariant } from './types/chatroom.types'
 import type { ChannelFeedMode } from './utils/channelFeedProjection'
 import { clearFeedSpoilerReveal } from './utils/feedSpoilerReveal'
@@ -63,8 +62,18 @@ export const ChatroomProvider: React.FC<{
   const currentUserId = profile?.id ?? null
   const currentUsername = profile?.username ?? null
 
-  // The jump chip reads persisted unread through useUnreadCount.
-  const unreadCount = useUnreadCount(channelId)
+  // The jump chip reads persisted unread through useChannelUnread.
+  const unreadCount = useChannelUnread({ channelId })
+  const markReadNonce = useChatStore((s) => s.markReadNonce)
+
+  // External Mark-as-read (e.g. Full Chat TOC context menu) bumps markReadNonce;
+  // clear session buffered arrival counters so NewMessagesBanner does not linger.
+  useEffect(() => {
+    if (markReadNonce === 0) return
+    if (useChatStore.getState().lastMarkedReadChannelId !== channelId) return
+    setNewCount(0)
+    setHasMention(false)
+  }, [channelId, markReadNonce])
 
   const anchorKind: AnchorKind = useMemo(
     () => (deepLinkMessageId ? 'message_id' : 'first_unread'),
@@ -73,7 +82,6 @@ export const ChatroomProvider: React.FC<{
 
   const { error: metadataError, isChannelDataLoaded } = useChannelMetadata(channelId)
   const advanceRef = useRef<(idx: number) => void>(() => {})
-  const lastOptimisticSeqRef = useRef<number>(0)
   const onInitialVisible = useCallback((idx: number) => {
     advanceRef.current(idx)
   }, [])
@@ -103,26 +111,12 @@ export const ChatroomProvider: React.FC<{
     feedMode
   })
 
-  const { advance } = useReadCursor(channelId)
+  const readCursor = useReadCursor(channelId)
 
   const handleBufferedArrival = useCallback((delta: BufferedArrival) => {
     setNewCount((n) => n + delta.count)
     if (delta.hasMention) setHasMention(true)
   }, [])
-
-  // Short non-scrolling chats stay `atBottom` across live appends without firing
-  // `onScroll` or `onAtBottomChange`; advance the read cursor directly on tail append.
-  const handleTailAppend = useCallback(
-    (maxSeq: number) => {
-      if (!atBottomRef.current || !dataIncludesTailRef.current || maxSeq <= 0) return
-      advance(maxSeq, 'sent')
-      useChatStore.getState().setOptimisticUnread(channelId, 0)
-      if (maxSeq > lastOptimisticSeqRef.current) {
-        lastOptimisticSeqRef.current = maxSeq
-      }
-    },
-    [advance, channelId, dataIncludesTailRef]
-  )
 
   useChannelRealtime({
     channelId,
@@ -132,7 +126,7 @@ export const ChatroomProvider: React.FC<{
     currentUserId,
     currentUsername,
     onBufferedArrival: handleBufferedArrival,
-    onTailAppend: handleTailAppend,
+    onTailAppend: readCursor.onTailAppend,
     feedMode
   })
   const windowSeqRefs = useMemo(
@@ -146,6 +140,8 @@ export const ChatroomProvider: React.FC<{
   )
   const scrollToMessage = useScrollToMessage(channelId, listRef, windowSeqRefs, flashMessage)
   const jumpTo = useJumpTo(channelId, listRef, windowSeqRefs)
+  const jumpRequest = useChatStore((s) => s.chatRoom.jumpRequest)
+  const lastHandledJumpNonceRef = useRef<number>(0)
 
   useEffect(() => () => scrollFlashGate.invalidate(), [channelId, deepLinkMessageId])
 
@@ -154,24 +150,22 @@ export const ChatroomProvider: React.FC<{
   }, [channelId])
 
   useEffect(() => {
-    return () => {
-      const store = useChatStore.getState()
-      store.clearOptimisticUnread(channelId)
-      store.clearPeerReadSeq(channelId)
-      // Single-valued suppression is scoped to this mounted channel.
-      store.setUnreadSuppressedChannel(null)
-      lastOptimisticSeqRef.current = 0
+    if (!jumpRequest || !channelId || !isChannelDataLoaded || messagesLoading) return
+    if (jumpRequest.nonce === lastHandledJumpNonceRef.current) return
+    lastHandledJumpNonceRef.current = jumpRequest.nonce
+    void scrollToMessage(jumpRequest.messageId)
+    if (useChatStore.getState().chatRoom.jumpRequest?.nonce === jumpRequest.nonce) {
+      useChatStore.getState().setOrUpdateChatRoom('jumpRequest', undefined)
     }
-  }, [channelId])
+  }, [channelId, isChannelDataLoaded, jumpRequest, messagesLoading, scrollToMessage])
 
   // Seed from persisted read cursor so the first viewport walk doesn't zero unread.
   useEffect(() => {
     if (!isChannelDataLoaded || !currentUserId) return
-    if (lastOptimisticSeqRef.current > 0) return
     const member = useChatStore.getState().channelMembers.get(channelId)?.get(currentUserId)
     const lastReadSeq = (member as { last_read_seq?: number } | undefined)?.last_read_seq ?? 0
-    if (lastReadSeq > 0) lastOptimisticSeqRef.current = lastReadSeq
-  }, [channelId, currentUserId, isChannelDataLoaded])
+    if (lastReadSeq > 0) readCursor.seedPersistedSeq(lastReadSeq)
+  }, [channelId, currentUserId, isChannelDataLoaded, readCursor])
 
   const snapToPresent = useCallback(async () => {
     setNewCount(0)
@@ -191,52 +185,24 @@ export const ChatroomProvider: React.FC<{
   // Advance read cursor only when the rendered window includes the live tail.
   const onAtBottomChange = useCallback(
     (b: boolean) => {
+      if (variant === 'desktop' && useDesktopPadGeometry.getState().isTransitioning()) return
       atBottomRef.current = b
       setAtBottom(b)
       if (!b) {
-        useChatStore.getState().setUnreadSuppressedChannel(null)
+        readCursor.setAtTail(false)
         return
       }
       if (!dataIncludesTailRef.current) return
-      useChatStore.getState().setUnreadSuppressedChannel(channelId)
-      const maxSeq = newestSeqRef.current ?? 0
-      if (maxSeq <= 0) return
-      advance(maxSeq, 'sent')
-      useChatStore.getState().setOptimisticUnread(channelId, 0)
-      lastOptimisticSeqRef.current = maxSeq
+      readCursor.setAtTail(true, newestSeqRef.current ?? undefined)
     },
-    [advance, channelId, newestSeqRef, dataIncludesTailRef]
+    [readCursor, newestSeqRef, dataIncludesTailRef, variant]
   )
 
   const onLastVisibleIndexChange = useCallback(
     (index: number) => {
-      const items = listRef.current?.data.get()
-      if (!items || index < 0 || index >= items.length) return
-      for (let i = index; i >= 0; i--) {
-        const it = items[i]
-        if (!isMessage(it)) continue
-        if (it.status !== 'sent' || typeof it.seq !== 'number') continue
-        const newSeq = it.seq
-        if (newSeq > lastOptimisticSeqRef.current) {
-          let crossed = 0
-          for (let j = i; j >= 0; j--) {
-            const item = items[j]
-            if (!isMessage(item)) continue
-            if (item.status !== 'sent' || typeof item.seq !== 'number') continue
-            if (item.seq <= lastOptimisticSeqRef.current) break
-            crossed++
-          }
-          if (crossed > 0) {
-            const seed = useChatStore.getState().channels.get(channelId)?.unread_message_count ?? 0
-            useChatStore.getState().decrementOptimisticUnread(channelId, crossed, seed)
-          }
-          lastOptimisticSeqRef.current = newSeq
-        }
-        advance(it.seq, 'sent')
-        return
-      }
+      readCursor.observeVisible(listRef.current?.data.get() ?? [], index)
     },
-    [advance, channelId]
+    [readCursor]
   )
   useEffect(() => {
     advanceRef.current = onLastVisibleIndexChange

@@ -1,9 +1,6 @@
 import { PostgrestResponse } from '@supabase/supabase-js'
-import { Database } from '@types'
+import type { Database, TNotification } from '@types'
 import { supabaseClient } from '@utils/supabase'
-
-type _TUnreadNotifPaginatedReturn =
-  Database['public']['Functions']['get_unread_notifications_paginated']['Returns']
 
 type TUnreadNotifPaginated = {
   workspaceId?: string | null
@@ -14,7 +11,7 @@ type TUnreadNotifPaginated = {
 
 export const getUnreadNotificationsPaginated = async (
   arg: TUnreadNotifPaginated
-): Promise<PostgrestResponse<any>> => {
+): Promise<PostgrestResponse<TNotification>> => {
   return supabaseClient.rpc('get_unread_notifications_paginated', {
     _workspace_id: arg.workspaceId || null,
     _type: arg.type || null,

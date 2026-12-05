@@ -1,8 +1,11 @@
 import { getChannels, getChannelsWithMessageCounts, joinWorkspace, setDocumentFollow } from '@api'
 import { FOLLOW_INTENT_PARAM } from '@components/TipTap/toolbar/desktop/documentSettingsRows'
 import * as toast from '@components/toast'
-import { closeOpenChatRoom } from '@services/openHeadingChatroom'
-import { useAuthStore, useChatStore, useStore } from '@stores'
+import { channelUnread } from '@services/channelUnread'
+import { setDocumentFollowCached } from '@services/documentFollow'
+import { headingChat } from '@services/headingChat'
+import { useAuthStore, useStore } from '@stores'
+import { type QueryClient, useQueryClient } from '@tanstack/react-query'
 import type { Channel } from '@types'
 import type { DocumentMetadata } from '@utils/fetchDocument'
 import { logger } from '@utils/logger'
@@ -39,10 +42,15 @@ function consumeFollowIntent(): boolean {
 }
 
 /** Needs the membership row, so it runs only after `join_workspace` answered. */
-async function applyFollowIntent(documentId: string): Promise<void> {
+async function applyFollowIntent(
+  queryClient: QueryClient,
+  documentId: string,
+  userId: string
+): Promise<void> {
   try {
     const res = await setDocumentFollow({ documentId, follow: true })
     if (res.error || !res.data) throw res.error ?? new Error('No membership row')
+    setDocumentFollowCached(queryClient, { documentId, userId, follow: true })
     toast.Success('Following document updates')
   } catch (error) {
     logger.error('[follow intent]', error, { documentId })
@@ -57,6 +65,7 @@ async function applyFollowIntent(documentId: string): Promise<void> {
  */
 export default function usePadSession(doc: DocumentMetadata): void {
   const { documentId } = doc
+  const queryClient = useQueryClient()
   const userId = useAuthStore((state) => state.profile?.id)
   const authLoading = useAuthStore((state) => state.loading)
   const sessionKey = `${userId ?? ''}:${documentId}`
@@ -67,13 +76,13 @@ export default function usePadSession(doc: DocumentMetadata): void {
   const joinKeyRef = useRef('')
 
   // Close A's room before B paints, while the presence channel is still A's.
-  useLayoutEffect(() => closeOpenChatRoom, [documentId])
+  useLayoutEffect(() => () => headingChat.close('silent'), [documentId])
 
   // Reset channels, optimistic unreads, member rows, and tail suppression atomically
   // on pad switch. Forget the loaded key too: A -> B -> A must reload A's channels.
   useEffect(() => {
     channelsLoadedKeyRef.current = ''
-    useChatStore.getState().resetPadChatState()
+    channelUnread.resetPad()
   }, [documentId])
 
   useEffect(() => {
@@ -82,7 +91,7 @@ export default function usePadSession(doc: DocumentMetadata): void {
     fetchChannels(documentId, userId)
       .then((channels) => {
         if (!live) return
-        useChatStore.getState().bulkSetChannels(channels)
+        channelUnread.syncServer({ kind: 'hydrate', channels })
         channelsLoadedKeyRef.current = sessionKey
       })
       .catch((err) => logger.error('[Workspace initialization error]', err, { documentId }))
@@ -120,13 +129,13 @@ export default function usePadSession(doc: DocumentMetadata): void {
         if (joinKeyRef.current !== sessionKey) return
         if (response.error) throw response.error
         setWorkspaceSetting('workspaceJoin', 'joined')
-        if (consumeFollowIntent()) return applyFollowIntent(documentId)
+        if (consumeFollowIntent()) return applyFollowIntent(queryClient, documentId, userId)
       })
       .catch((error) => {
         console.error('[workspace], joinWorkspaceRequest!', error)
         if (joinKeyRef.current === sessionKey) setWorkspaceSetting('workspaceJoin', 'failed')
       })
-  }, [userId, documentId, channelsLoading, sessionKey])
+  }, [userId, documentId, channelsLoading, sessionKey, queryClient])
 
   useTouchDocumentOpened(documentId, doc.ownerId)
 }

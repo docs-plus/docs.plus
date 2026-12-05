@@ -1,9 +1,9 @@
 import { useJoinChannel } from '@components/chatroom/hooks/useJoinChannel'
+import { setChannelNotificationState } from '@components/chatroom/hooks/useNotificationToggle'
 import Button from '@components/ui/Button'
 import { Icons } from '@icons'
 import { useChatStore } from '@stores'
 import { useQueryClient } from '@tanstack/react-query'
-import { supabaseClient } from '@utils/supabase'
 import { useCallback, useEffect, useState } from 'react'
 
 import { useChatroomContext } from '../../../ChatroomContext'
@@ -36,9 +36,7 @@ export default function JoinBroadcastChannel() {
       if (!user?.id) return
       const prevMute = mute
       const nextNotifState = muteOrUnmute ? 'MUTED' : 'ALL'
-      const queryKey = ['channel-notif-state', channelId, user.id]
       const prevMember = useChatStore.getState().channelMembers.get(channelId)?.get(user.id)
-      const prevQueryState = queryClient.getQueryData(queryKey)
 
       setMute(muteOrUnmute)
       addChannelMember(channelId, {
@@ -47,17 +45,14 @@ export default function JoinBroadcastChannel() {
         notif_state: nextNotifState,
         mute_in_app_notifications: false
       })
-      await queryClient.cancelQueries({ queryKey })
-      queryClient.setQueryData(queryKey, nextNotifState)
 
       try {
-        const { error } = await supabaseClient
-          .from('channel_members')
-          .update({ notif_state: nextNotifState, mute_in_app_notifications: false })
-          .eq('channel_id', channelId)
-          .eq('member_id', user.id)
-          .select()
-        if (error) throw error
+        await setChannelNotificationState(queryClient, {
+          channelId,
+          userId: user.id,
+          notifState: nextNotifState,
+          clearInAppMute: true
+        })
       } catch (error) {
         console.error(error)
         setMute(prevMute)
@@ -69,11 +64,6 @@ export default function JoinBroadcastChannel() {
             mute_in_app_notifications: false
           }
         )
-        if (prevQueryState !== undefined) {
-          queryClient.setQueryData(queryKey, prevQueryState)
-        } else {
-          void queryClient.invalidateQueries({ queryKey })
-        }
       }
     },
     [user, channelId, mute, addChannelMember, queryClient]

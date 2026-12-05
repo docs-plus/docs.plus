@@ -1,4 +1,5 @@
 import { getChannelIdForHeading, upsertChannel } from '@api'
+import { channelUnread } from '@services/channelUnread'
 import { selectDocumentId, useAuthStore, useChatStore, useStore } from '@stores'
 import { useLayoutEffect, useState } from 'react'
 import slugify from 'slugify'
@@ -27,7 +28,7 @@ const resolveHeadingChannel = async (
   return getChannelIdForHeading(workspaceId, headingId)
 }
 
-/** openHeadingChatroom keys a pending comment by heading id; the composer reads it by channel id. */
+/** headingChat keys a pending comment by heading id; the composer reads it by channel id. */
 const adoptChannel = (headingId: string, channelId: string | null) => {
   const store = useChatStore.getState()
   if (store.chatRoom.headingId !== headingId) return
@@ -38,7 +39,10 @@ const adoptChannel = (headingId: string, channelId: string | null) => {
   }
   // channel_info carries no heading_id, so the TOC badge learns the pair here.
   if (channelId) {
-    store.setOrUpdateChannel(channelId, { id: channelId, heading_id: headingId } as never)
+    channelUnread.syncServer({
+      kind: 'upsert-channel',
+      channel: { id: channelId, heading_id: headingId } as never
+    })
   }
   store.setOrUpdateChatRoom('channelId', channelId)
 }

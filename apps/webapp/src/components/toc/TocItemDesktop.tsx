@@ -12,6 +12,7 @@ interface TocItemDesktopProps {
   activeId: string | null
   collapsedIds: Set<string>
   locked: boolean
+  isFullChat: boolean
 }
 
 /** Desktop drag shell — the only adapter that may call `useDraggable`. */
@@ -21,10 +22,11 @@ function TocItemDesktopComponent({
   onToggle,
   activeId,
   collapsedIds,
-  locked
+  locked,
+  isFullChat
 }: TocItemDesktopProps) {
-  // R3: the Title never moves; a locked pad starts no drag.
-  const canDrag = !item.isTitle && !locked
+  // R3: the Title never moves; a locked pad or Full Chat channel sidebar starts no drag.
+  const canDrag = !item.isTitle && !locked && !isFullChat
   const draggable = useDraggable({
     id: item.id,
     disabled: !canDrag || collapsedIds.has(item.id)
@@ -41,9 +43,10 @@ function TocItemDesktopComponent({
         activeId={activeId}
         collapsedIds={collapsedIds}
         locked={locked}
+        isFullChat={isFullChat}
       />
     ),
-    [onToggle, activeId, collapsedIds, locked]
+    [onToggle, activeId, collapsedIds, locked, isFullChat]
   )
 
   return (
@@ -52,6 +55,7 @@ function TocItemDesktopComponent({
       nestedNodes={nestedNodes}
       onToggle={onToggle}
       variant="desktop"
+      isFullChat={isFullChat}
       draggable={draggable}
       canDrag={canDrag}
       activeId={activeId}

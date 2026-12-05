@@ -1,13 +1,12 @@
-import {
-  clampTocWidth,
-  readPersistedTocWidth,
-  resolveTocContainerWidth,
-  TOC_DEFAULT_WIDTH
-} from '@components/pages/document/hooks/useTocResize'
 import EditorContentSkeleton from '@components/skeleton/EditorContentSkeleton'
 import TableOfContentsLoader from '@components/skeleton/TableOfContentsLoader'
 import ToolbarSkeleton from '@components/skeleton/ToolbarSkeleton'
 import { DocsPlusIcon } from '@icons'
+import {
+  clampTocWidth,
+  readPersistedTocWidth,
+  TOC_DEFAULT_WIDTH
+} from '@utils/resolveDesktopPadGeometry'
 import { useEffect, useState } from 'react'
 
 // SSR renders the 320px default; the post-hydration settle to the user's persisted
@@ -17,7 +16,9 @@ const usePersistedTocWidth = () => {
 
   useEffect(() => {
     const sync = () => {
-      setTocWidth(clampTocWidth(readPersistedTocWidth(), resolveTocContainerWidth(null)))
+      const editorWidth = document.querySelector('.pad .editor')?.getBoundingClientRect().width ?? 0
+      const containerWidth = editorWidth > 0 ? editorWidth : window.innerWidth
+      setTocWidth(clampTocWidth(readPersistedTocWidth(), containerWidth))
     }
     sync()
     window.addEventListener('resize', sync)

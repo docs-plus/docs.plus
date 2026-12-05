@@ -1,15 +1,13 @@
 import { canCommentInDocument } from '@hooks/isDocumentEditingLocked'
 import { AddCommentSVG, ChatLeftSVG, ChatOutlineSVG } from '@icons'
-import { buildTextCommentAnchor, publishDocumentComment } from '@services/commentAnchor'
-import { CHAT_OPEN } from '@services/eventsHub'
-import { formatHeadingChatAriaLabel } from '@services/headingWidgetUnread'
+import { buildTextCommentAnchor } from '@services/commentAnchor'
+import { headingChat } from '@services/headingChat'
 import { useChatStore } from '@stores'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 import { type Editor, type ProseMirrorNode, TIPTAP_NODES } from '@types'
 import { formatCappedCount } from '@utils/formatCappedCount'
-import { resolveHeadingUnreadCount } from '@utils/unreadDisplay'
-import * as PubSub from 'pubsub-js'
+import { formatHeadingChatAriaLabel, resolveHeadingUnreadCount } from '@utils/unreadDisplay'
 
 import {
   createDecorationPluginProps,
@@ -17,6 +15,7 @@ import {
 } from '../../plugins/decorationHelpers'
 import { HEADING_ACTIONS_CLASSES, type HeadingNodeData } from '../types'
 import {
+  hasFineHoverEnvironment,
   isElementHovered,
   isMobileShellEnvironment,
   syncHeadingWrapperA11y
@@ -24,6 +23,18 @@ import {
 import { hasActiveSelectionInView } from './selectionChatPlugin'
 
 type WidgetFactory = (view: EditorView, getPos: () => number | undefined) => HTMLElement
+
+type HeadingWidgetEntry = {
+  wrapper: HTMLElement
+  buttons: readonly [HTMLButtonElement, HTMLButtonElement]
+}
+
+type HeadingWidgetRegistry = Map<string, Map<Node, HeadingWidgetEntry>>
+
+const readHeadingTocId = (node: ProseMirrorNode): string | null => {
+  const raw = node.attrs['toc-id']
+  return typeof raw === 'string' && raw ? raw : null
+}
 
 const createChatButton = (headingId: string, editor: Editor): HTMLButtonElement => {
   const button = document.createElement('button')
@@ -34,7 +45,8 @@ const createChatButton = (headingId: string, editor: Editor): HTMLButtonElement 
     'min-h-11',
     'shrink-0',
     'items-center',
-    'justify-center'
+    'justify-center',
+    'select-none'
   )
   button.setAttribute('type', 'button')
   button.setAttribute('title', 'Open chat')
@@ -48,12 +60,6 @@ const createChatButton = (headingId: string, editor: Editor): HTMLButtonElement 
     button.setAttribute('aria-label', formatHeadingChatAriaLabel(unreadCount))
   }
 
-  Object.assign(button.style, {
-    userSelect: 'none',
-    webkitUserSelect: 'none',
-    msUserSelect: 'none'
-  })
-
   const isMobile = isMobileShellEnvironment()
   button.innerHTML = isMobile
     ? ChatOutlineSVG({ size: 20, className: 'chatLeft' })
@@ -66,7 +72,7 @@ const createChatButton = (headingId: string, editor: Editor): HTMLButtonElement 
   button.addEventListener('click', (e: Event) => {
     e.preventDefault()
     e.stopPropagation()
-    PubSub.publish(CHAT_OPEN, { headingId })
+    headingChat.open({ kind: 'heading', headingId, toggle: true })
 
     const { selection } = editor.state
     if (!selection.empty) {
@@ -103,12 +109,13 @@ const createCommentButton = (headingId: string, editor: Editor): HTMLButtonEleme
     const { selection } = editor.state
     if (selection.empty) return
 
-    publishDocumentComment(
-      buildTextCommentAnchor(
+    headingChat.open({
+      kind: 'comment',
+      anchor: buildTextCommentAnchor(
         headingId,
         editor.state.doc.textBetween(selection.from, selection.to, '\n')
       )
-    )
+    })
 
     editor.commands.setTextSelection(selection.to)
   })
@@ -116,7 +123,11 @@ const createCommentButton = (headingId: string, editor: Editor): HTMLButtonEleme
   return button
 }
 
-const createHoverChatWidget = (editor: Editor, headingId: string): WidgetFactory => {
+const createHoverChatWidget = (
+  editor: Editor,
+  headingId: string,
+  widgetRegistry: HeadingWidgetRegistry
+): WidgetFactory => {
   return () => {
     const wrapper = document.createElement('div')
     wrapper.classList.add(HEADING_ACTIONS_CLASSES.wrap)
@@ -125,14 +136,22 @@ const createHoverChatWidget = (editor: Editor, headingId: string): WidgetFactory
     const singleBtn = createChatButton(headingId, editor)
     singleBtn.classList.add(HEADING_ACTIONS_CLASSES.single)
 
+    const groupChatBtn = createChatButton(headingId, editor)
     const group = document.createElement('div')
     group.classList.add(HEADING_ACTIONS_CLASSES.group)
-    group.appendChild(createChatButton(headingId, editor))
+    group.appendChild(groupChatBtn)
     group.appendChild(createCommentButton(headingId, editor))
 
     wrapper.appendChild(singleBtn)
     wrapper.appendChild(group)
     syncHeadingWrapperA11y(wrapper)
+
+    let entries = widgetRegistry.get(headingId)
+    if (!entries) {
+      entries = new Map()
+      widgetRegistry.set(headingId, entries)
+    }
+    entries.set(wrapper, { wrapper, buttons: [singleBtn, groupChatBtn] })
 
     return wrapper
   }
@@ -143,8 +162,7 @@ const findHeadingNodes = (doc: ProseMirrorNode): HeadingNodeData[] => {
 
   doc.descendants((node: ProseMirrorNode, pos: number) => {
     if (node.type.name === TIPTAP_NODES.HEADING_TYPE) {
-      const headingId = (node.attrs['toc-id'] as string) || null
-      result.push({ to: pos + node.nodeSize, headingId })
+      result.push({ to: pos + node.nodeSize, headingId: readHeadingTocId(node) })
       return false
     }
   })
@@ -152,18 +170,35 @@ const findHeadingNodes = (doc: ProseMirrorNode): HeadingNodeData[] => {
   return result
 }
 
-const createHoverChatDecorations = (doc: ProseMirrorNode, editor: Editor): DecorationSet => {
+const createHoverChatDecorations = (
+  doc: ProseMirrorNode,
+  editor: Editor,
+  widgetRegistry: HeadingWidgetRegistry,
+  onWidgetDestroyed: (dom: Node) => void
+): DecorationSet => {
   const decos: Decoration[] = []
   const headingNodes = findHeadingNodes(doc)
 
   headingNodes.forEach(({ to, headingId }: HeadingNodeData) => {
     if (!headingId) return
 
-    const decorationWidget = Decoration.widget(to - 1, createHoverChatWidget(editor, headingId), {
-      side: -1,
-      key: `hover-chat-${headingId}`,
-      ignoreSelection: true
-    })
+    const decorationWidget = Decoration.widget(
+      to - 1,
+      createHoverChatWidget(editor, headingId, widgetRegistry),
+      {
+        side: -1,
+        key: `hover-chat-${headingId}`,
+        ignoreSelection: true,
+        destroy: (dom) => {
+          const entries = widgetRegistry.get(headingId)
+          if (entries) {
+            entries.delete(dom)
+            if (entries.size === 0) widgetRegistry.delete(headingId)
+          }
+          onWidgetDestroyed(dom)
+        }
+      }
+    )
 
     decos.push(decorationWidget)
   })
@@ -180,7 +215,7 @@ const findSelectionHeadingId = (view: EditorView): string | null => {
 
   const { $anchor } = selection
   if ($anchor.parent.type.name === TIPTAP_NODES.HEADING_TYPE) {
-    return ($anchor.parent.attrs['toc-id'] as string) || null
+    return readHeadingTocId($anchor.parent)
   }
 
   return null
@@ -202,10 +237,9 @@ const findSectionWrapper = (view: EditorView, el: Element): HTMLElement | null =
 
     for (let i = index; i >= 0; i--) {
       if (doc.child(i).type.name !== TIPTAP_NODES.HEADING_TYPE) continue
-      const headingDom = view.nodeDOM($pos.posAtIndex(i, 0)) as HTMLElement | null
-      return (
-        headingDom?.querySelector<HTMLElement>(`:scope > .${HEADING_ACTIONS_CLASSES.wrap}`) ?? null
-      )
+      const headingDom = view.nodeDOM($pos.posAtIndex(i, 0))
+      if (!(headingDom instanceof HTMLElement)) return null
+      return headingDom.querySelector<HTMLElement>(`:scope > .${HEADING_ACTIONS_CLASSES.wrap}`)
     }
   } catch (error) {
     // posAtDOM throws a RangeError for DOM that ProseMirror does not own.
@@ -216,9 +250,15 @@ const findSectionWrapper = (view: EditorView, el: Element): HTMLElement | null =
 
 export function createHoverChatPlugin(editor: Editor): Plugin {
   const targetNodeTypes = [TIPTAP_NODES.HEADING_TYPE]
+  const widgetRegistry: HeadingWidgetRegistry = new Map()
+  const destroyListeners = new Set<(dom: Node) => void>()
+
+  const notifyWidgetDestroyed = (dom: Node): void => {
+    for (const listener of destroyListeners) listener(dom)
+  }
 
   const buildDecorations = (doc: ProseMirrorNode): DecorationSet =>
-    createHoverChatDecorations(doc, editor)
+    createHoverChatDecorations(doc, editor, widgetRegistry, notifyWidgetDestroyed)
 
   return new Plugin({
     key: new PluginKey('hoverChat'),
@@ -233,6 +273,84 @@ export function createHoverChatPlugin(editor: Editor): Plugin {
       let lastSelectionHeadingId: string | null = null
       let lastActiveWrapperHovered = false
 
+      const handleWidgetDestroyed = (dom: Node): void => {
+        if (wrapper === dom) wrapper = null
+        if (activeWrapper === dom) {
+          activeWrapper = null
+          lastActiveWrapperHovered = false
+        }
+      }
+      destroyListeners.add(handleWidgetDestroyed)
+
+      const syncHeadingWidgets = (
+        state: ReturnType<typeof useChatStore.getState>,
+        forceAll = false
+      ): void => {
+        if (widgetRegistry.size === 0) return
+
+        const targets =
+          forceAll || state.dirtyHeadingIds === 'all'
+            ? Array.from(widgetRegistry.keys())
+            : state.dirtyHeadingIds
+        if (targets.length === 0) return
+
+        let a11yEnv: { isMobileShell: boolean; hasFineHover: boolean } | null = null
+
+        for (const headingId of targets) {
+          const entries = widgetRegistry.get(headingId)
+          if (!entries) continue
+
+          const count = resolveHeadingUnreadCount(headingId, state)
+          const nextDisplay = count > 0 ? formatCappedCount(count) : ''
+          const ariaLabel = formatHeadingChatAriaLabel(count)
+
+          for (const entry of entries.values()) {
+            let presenceChanged = false
+            for (const btn of entry.buttons) {
+              const prevDisplay = btn.dataset.unreadCount ?? ''
+              if (prevDisplay !== nextDisplay) {
+                if ((prevDisplay !== '') !== (nextDisplay !== '')) {
+                  presenceChanged = true
+                }
+                btn.setAttribute('aria-label', ariaLabel)
+                if (nextDisplay !== '') {
+                  btn.dataset.unreadCount = nextDisplay
+                } else {
+                  delete btn.dataset.unreadCount
+                }
+              }
+            }
+
+            if (presenceChanged) {
+              if (!a11yEnv) {
+                a11yEnv = {
+                  isMobileShell: isMobileShellEnvironment(entry.wrapper),
+                  hasFineHover: hasFineHoverEnvironment()
+                }
+              }
+              syncHeadingWrapperA11y(entry.wrapper, a11yEnv)
+            }
+          }
+        }
+      }
+
+      let lastUnreadRevision = useChatStore.getState().unreadRevision
+      const unsubscribeUnread = useChatStore.subscribe((state) => {
+        if (state.unreadRevision === lastUnreadRevision) return
+        lastUnreadRevision = state.unreadRevision
+        syncHeadingWidgets(state)
+      })
+      if (widgetRegistry.size > 0) {
+        syncHeadingWidgets(useChatStore.getState(), true)
+      }
+
+      const findRegisteredWrapper = (headingId: string | null): HTMLElement | null => {
+        if (!headingId) return null
+        const entries = widgetRegistry.get(headingId)
+        if (!entries) return null
+        return entries.values().next().value?.wrapper ?? null
+      }
+
       const isWrapperOrHeadingHovered = (haWrap: HTMLElement): boolean => {
         if (!haWrap.isConnected) return false
         const headingEl = haWrap.closest<HTMLElement>('h1, h2, h3, h4, h5, h6')
@@ -241,11 +359,6 @@ export function createHoverChatPlugin(editor: Editor): Plugin {
 
       const syncActiveWrapperOnHoverChange = (alreadySynced: boolean): void => {
         if (!activeWrapper) return
-        if (!activeWrapper.isConnected) {
-          activeWrapper = null
-          lastActiveWrapperHovered = false
-          return
-        }
 
         const isHovered = isWrapperOrHeadingHovered(activeWrapper)
         if (!alreadySynced && isHovered !== lastActiveWrapperHovered) {
@@ -255,24 +368,8 @@ export function createHoverChatPlugin(editor: Editor): Plugin {
       }
 
       const updateSelectionState = (view: EditorView): void => {
-        if (wrapper && !wrapper.isConnected) {
-          wrapper = null
-        }
-        if (activeWrapper && !activeWrapper.isConnected) {
-          activeWrapper = null
-          lastActiveWrapperHovered = false
-        }
-
         const headingId = findSelectionHeadingId(view)
-        const escapedId =
-          headingId && typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-            ? CSS.escape(headingId)
-            : headingId
-        const nextWrapper = escapedId
-          ? view.dom.querySelector<HTMLElement>(
-              `.${HEADING_ACTIONS_CLASSES.wrap}[data-heading-id="${escapedId}"]`
-            )
-          : null
+        const nextWrapper = findRegisteredWrapper(headingId)
 
         if (headingId === lastSelectionHeadingId && nextWrapper === activeWrapper) return
         lastSelectionHeadingId = headingId
@@ -295,9 +392,6 @@ export function createHoverChatPlugin(editor: Editor): Plugin {
 
       // The class sits on widget DOM, which DOMObserver ignores, so it costs no re-render.
       const setWrapper = (next: HTMLElement | null): boolean => {
-        if (wrapper && !wrapper.isConnected) {
-          wrapper = null
-        }
         if (next === wrapper) return false
         const prev = wrapper
         prev?.classList.remove(HEADING_ACTIONS_CLASSES.sectionHover)
@@ -379,6 +473,9 @@ export function createHoverChatPlugin(editor: Editor): Plugin {
           updateSelectionState(view)
         },
         destroy: () => {
+          unsubscribeUnread()
+          destroyListeners.delete(handleWidgetDestroyed)
+          widgetRegistry.clear()
           editorView.dom.removeEventListener('pointermove', onPointerMove)
           editorView.dom.removeEventListener('focusin', onFocusChange)
           editorView.dom.removeEventListener('focusout', onFocusChange)

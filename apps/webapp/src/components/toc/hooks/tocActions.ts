@@ -1,12 +1,10 @@
 import * as toast from '@components/toast'
 import { openConfirmDialog } from '@components/ui/dialogs/ConfirmDialog'
-import { CHAT_OPEN } from '@services/eventsHub'
 import { padUrl } from '@services/padUrl'
 import { useStore } from '@stores'
 import type { Editor } from '@tiptap/core'
 import type { TocOutlineNode } from '@types'
 import { copyLinkToClipboard } from '@utils/clipboard'
-import PubSub from 'pubsub-js'
 
 import {
   navigateToDocTitle as navigateToDocTitleAction,
@@ -48,14 +46,6 @@ function removeSectionNow(headingId: string): void {
 
 /** Call-time getState — one stable object, no per-row subscriptions. */
 export const tocActions = {
-  openChatroom(headingId: string, options?: { scrollTo?: boolean; focusEditor?: boolean }): void {
-    PubSub.publish(CHAT_OPEN, {
-      headingId,
-      scrollTo: options?.scrollTo ?? false,
-      ...(options?.focusEditor !== undefined && { focusEditor: options.focusEditor })
-    })
-  },
-
   /** Never sets focusEditor. */
   navigateToHeading(headingId: string, options?: { openChat?: boolean }): void {
     if (!editorOrNull()) return

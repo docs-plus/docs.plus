@@ -1,9 +1,11 @@
-import { announcePolite } from '@components/ui/AppLiveAnnouncer'
 import Button from '@components/ui/Button'
 import { Icons } from '@icons'
-import { useStore } from '@stores'
+import { useHistoryStore } from '@stores'
 import { twMerge } from '@utils/twMerge'
 import { useCallback } from 'react'
+import { useShallow } from 'zustand/react/shallow'
+
+import { historySession } from '../historySession'
 
 type HistoryCompareStepperProps = {
   variant: 'desktop' | 'mobile'
@@ -15,26 +17,30 @@ type HistoryCompareStepperProps = {
  * Announces stepped positions and empty diffs outside `.ProseMirror` via `AppLiveAnnouncer`.
  */
 export function HistoryCompareStepper({ variant, className }: HistoryCompareStepperProps) {
-  const compareSteps = useStore((state) => state.compareSteps)
-  const compareActiveStepIndex = useStore((state) => state.compareActiveStepIndex)
-  const setCompareActiveStepIndex = useStore((state) => state.setCompareActiveStepIndex)
-  const pendingCompareVersion = useStore((state) => state.pendingCompareVersion)
-  const compareBaseItem = useStore((state) => state.compareBaseItem)
-  const compareSectionTocId = useStore((state) => state.compareSectionTocId)
-  const compareSectionStatus = useStore((state) => state.compareSectionStatus)
+  const {
+    compareSteps,
+    compareActiveStepIndex,
+    pendingCompareVersion,
+    compareBaseItem,
+    compareSectionTocId,
+    compareSectionStatus
+  } = useHistoryStore(
+    useShallow((s) => ({
+      compareSteps: s.compare.steps,
+      compareActiveStepIndex: s.compare.activeStepIndex,
+      pendingCompareVersion: s.compare.pendingBaseVersion,
+      compareBaseItem: s.compare.baseItem,
+      compareSectionTocId: s.compare.sectionTocId,
+      compareSectionStatus: s.compare.sectionStatus
+    }))
+  )
 
   const total = compareSteps.length
   const activeIndex = total > 0 ? Math.max(0, Math.min(compareActiveStepIndex, total - 1)) : -1
 
-  const step = useCallback(
-    (delta: 1 | -1) => {
-      if (total <= 1) return
-      const next = (activeIndex + delta + total) % total
-      setCompareActiveStepIndex(next)
-      announcePolite(`Change ${next + 1} of ${total}`)
-    },
-    [activeIndex, setCompareActiveStepIndex, total]
-  )
+  const step = useCallback((delta: 1 | -1) => {
+    historySession.compare({ kind: 'step', delta })
+  }, [])
 
   if (pendingCompareVersion != null) {
     return (

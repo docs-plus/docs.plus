@@ -1,6 +1,5 @@
 import { getTocId } from '@components/TipTap/extensions/shared/get-toc-id'
 import type { MediaNodeType } from '@docs.plus/extension-hypermultimedia'
-import { CHAT_COMMENT } from '@services/chatEvents'
 import type { Editor } from '@tiptap/core'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import type { CommentAnchorV1, MediaCommentAnchor, TextCommentAnchor } from '@types'
@@ -11,7 +10,6 @@ import {
   mediaCommentLabel,
   parseCommentPreview
 } from '@utils/commentPreview'
-import PubSub from 'pubsub-js'
 
 export function resolveHeadingIdForDocPos(doc: ProseMirrorNode, pos: number): string | null {
   let headingId: string | null = null
@@ -160,8 +158,4 @@ export function getCommentAnchorExcerpt(anchor: CommentAnchorV1): string {
   if (anchor.src && anchor.src.length <= 96) return anchor.src
   if (anchor.src) return `${anchor.src.slice(0, 93)}…`
   return getCommentAnchorLabel(anchor)
-}
-
-export function publishDocumentComment(anchor: CommentAnchorV1): void {
-  PubSub.publish(CHAT_COMMENT, { anchor })
 }

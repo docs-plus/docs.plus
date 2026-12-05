@@ -1,5 +1,4 @@
 import { SheetLayout } from '@components/SheetLayout'
-import { useDocumentFollow } from '@components/TipTap/toolbar/useDocumentFollow'
 import {
   ContextMenuDivider,
   ContextMenuRow,
@@ -14,9 +13,9 @@ import { useCloseAfterHold } from '@hooks/useCloseAfterHold'
 import useCopyToClipboard from '@hooks/useCopyToClipboard'
 import { useDocumentAccessMutation } from '@hooks/useDocumentAccessMutation'
 import { Icons } from '@icons'
+import { useDocumentFollow } from '@services/documentFollow'
 import { padUrl } from '@services/padUrl'
 import { type SheetDataMap, useSheetStore, useStore } from '@stores'
-import { useQueryClient } from '@tanstack/react-query'
 import { twMerge } from '@utils/twMerge'
 import { type MouseEvent, type ReactNode, useEffect, useId } from 'react'
 
@@ -162,20 +161,17 @@ function RowMenuItems({ doc, scope, isOwner, onRename, onDelete, rows, close }: 
   const canDuplicate = isOwner || !isPrivate
   const { duplicate, isPending: isDuplicating } = useDuplicateDocument(scope.userId)
   const { toggleFavorite, isPending: isFavoriting } = useToggleDocumentFavorite(scope.userId)
-  const queryClient = useQueryClient()
   const {
     following,
+    isMember,
     canToggle: canToggleFollow,
     toggle: toggleFollow
   } = useDocumentFollow({
     documentId,
+    userId: scope.userId,
     enabled: Boolean(scope.userId)
   })
-  const cachedFollowState = queryClient.getQueryData<boolean | null>([
-    'document-follow',
-    documentId
-  ])
-  const showFollowAction = Boolean(scope.userId) && typeof cachedFollowState === 'boolean'
+  const showFollowAction = Boolean(scope.userId) && isMember
 
   const { setPrivate, setReadOnly, isControlDisabled } = useDocumentAccessMutation({
     documentId,

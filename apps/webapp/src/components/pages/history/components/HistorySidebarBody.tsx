@@ -1,7 +1,7 @@
 import { useHistoryHash } from '@components/pages/history/historyShareUrl'
 import Button from '@components/ui/Button'
 import { ScrollArea } from '@components/ui/ScrollArea'
-import { useStore } from '@stores'
+import { useHistoryStore, useStore } from '@stores'
 import { useEffect, useMemo, useRef } from 'react'
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
 
@@ -18,7 +18,7 @@ type HistorySidebarBodyProps = HistorySidebarRowHandlers & {
 
 // Reads the store itself: a prop would change the memoized Virtuoso Footer and remount it.
 function OlderVersionsButton({ onShowOlder }: { onShowOlder?: () => void }) {
-  const loading = useStore((state) => state.pendingOlderBefore != null)
+  const loading = useHistoryStore((state) => state.pagination.pendingOlderBefore != null)
   if (!onShowOlder) return null
   return (
     <div className="px-3 py-2">

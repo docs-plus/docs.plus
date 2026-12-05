@@ -3,6 +3,7 @@ import { adoptVersionQuery, useHistoryHash } from '@components/pages/history/his
 import type { HocuspocusProvider } from '@hocuspocus/provider'
 import { usePadBookmarkStats } from '@hooks/usePadBookmarkStats'
 import useReportTabReading from '@hooks/useReportTabReading'
+import { useSectionChangesSync } from '@services/sectionChanges'
 import { useStore } from '@stores'
 import { useRouter } from 'next/router'
 import React, { useEffect } from 'react'
@@ -25,6 +26,8 @@ const DocumentLayouts = ({
     void adoptVersionQuery()
   }, [asPath])
   useReportTabReading(provider)
+  // Single pad-wide section-changes sync mount (survives #history & Wide TOC <-> Tick rail).
+  useSectionChangesSync(provider)
   // Here, not in a toolbar: both layouts show the dot, and a remount would blink it.
   usePadBookmarkStats()
 

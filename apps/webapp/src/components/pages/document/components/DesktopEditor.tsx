@@ -6,14 +6,18 @@ import EditorToolbar from '@components/TipTap/toolbar/desktop/EditorToolbar'
 import { useHeadingScrollSpy } from '@components/toc/hooks/useHeadingScrollSpy'
 import { TocTickRail } from '@components/toc/TocTickRail'
 import ResizeHandle from '@components/ui/ResizeHandle'
-import { useUnreadSync } from '@hooks/useUnreadSync'
+import { useDesktopPadGeometry, useDesktopPadShell } from '@services/desktopPadGeometry'
+import { headingChat } from '@services/headingChat'
 import { useStore } from '@stores'
+import { isSessionExpired, shouldShowSyncErrorWhileLoading } from '@utils/providerCollabStatus'
+import { TOC_RAIL_WIDTH } from '@utils/resolveDesktopPadGeometry'
 import { twMerge } from '@utils/twMerge'
-import { memo, type RefObject, useMemo, useRef, useState } from 'react'
+import { memo, type RefObject, useEffect, useMemo, useRef, useState } from 'react'
 
-import { useSyncChatPanelHeight, useTocResize } from '../hooks'
+import { useDesktopChatShortcuts } from '../hooks/useDesktopChatShortcuts'
 import EditorContent from './EditorContent'
 import { PadQrCode } from './PadQrCode'
+import SessionExpiredBanner from './SessionExpiredBanner'
 import { PAD_MAIN_ID } from './SkipToPadMain'
 import TOC from './Toc'
 
@@ -22,7 +26,6 @@ const DesktopPadEditor = memo(function DesktopPadEditor({
 }: {
   wrapperRef: RefObject<HTMLDivElement | null>
 }) {
-  useSyncChatPanelHeight(wrapperRef)
   return (
     <main
       ref={wrapperRef}
@@ -36,14 +39,34 @@ const DesktopPadEditor = memo(function DesktopPadEditor({
 
 const DesktopPadToc = memo(TOC)
 
+const FullChatSessionExpiredBanner = memo(function FullChatSessionExpiredBanner() {
+  const isFullChat = useDesktopPadGeometry((g) => g.effectiveLayout === 'full')
+  const showBanner = useStore(
+    (state) =>
+      !state.settings.editor.providerSyncing && isSessionExpired(state.settings.providerStatus)
+  )
+
+  if (!isFullChat || !showBanner) {
+    return null
+  }
+
+  return (
+    <SessionExpiredBanner className="static mx-auto my-2 w-[calc(100%-1.5rem)] max-w-[52rem] shrink-0" />
+  )
+})
+
 const DesktopPadChat = memo(function DesktopPadChat() {
   return (
-    <Chatroom variant="desktop">
+    <Chatroom variant="desktop" className="contents">
       <Chatroom.Toolbar>
         <Chatroom.Toolbar.Breadcrumb />
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          <Chatroom.Toolbar.SectionEditorsBadge />
           <Chatroom.Toolbar.ParticipantsList />
+          <Chatroom.Toolbar.LayoutSwitcher />
           <div className="bg-base-200 rounded-field flex items-center">
+            <Chatroom.Toolbar.PeekSectionButton />
+            <Chatroom.Toolbar.BookmarksButton />
             <Chatroom.Toolbar.ShareButton />
             <Chatroom.Toolbar.NotificationToggle />
             <Chatroom.Toolbar.CloseButton />
@@ -51,16 +74,11 @@ const DesktopPadChat = memo(function DesktopPadChat() {
         </div>
       </Chatroom.Toolbar>
 
+      <FullChatSessionExpiredBanner />
       <Chatroom.MessageFeed showScrollToBottom />
       <Chatroom.ChannelComposer className="w-full" />
     </Chatroom>
   )
-})
-
-// Isolated leaf so chat unread ticks never re-render DesktopEditor or the pad shell.
-const UnreadSyncBridge = memo(function UnreadSyncBridge() {
-  useUnreadSync()
-  return null
 })
 
 // Mod-f stays with the browser until the first sync.
@@ -73,9 +91,19 @@ const DesktopPadFind = memo(function DesktopPadFind() {
 })
 
 const DesktopEditor = () => {
+  const editorRowRef = useRef<HTMLDivElement>(null)
+  const tocRef = useRef<HTMLDivElement>(null)
   const editorWrapperRef = useRef<HTMLDivElement>(null)
+  const padPaneRef = useRef<HTMLDivElement>(null)
+  const toolbarsRef = useRef<HTMLDivElement>(null)
   const documentId = useStore((state) => state.settings.metadata?.documentId)
   const isPrivate = useStore((state) => Boolean(state.settings.metadata?.isPrivate))
+  const showLoadingSyncError = useStore(
+    (state) =>
+      state.settings.editor.providerSyncing &&
+      shouldShowSyncErrorWhileLoading(state.settings.providerStatus)
+  )
+
   // Session-only, like the tick rail. A pad switch keeps this layout mounted, so the
   // shown state names its pad and a switch reads it as hidden. A Private pad shows no QR.
   const [qrDocumentId, setQrDocumentId] = useState<string | null>(null)
@@ -91,20 +119,32 @@ const DesktopEditor = () => {
   )
 
   const {
-    tocRef,
-    paintedWidth,
-    isResizing,
-    isRail,
-    isSettlingToRail,
-    isContentHidden,
-    handleMouseDown,
-    openWide
-  } = useTocResize()
+    isFullChat,
+    effectiveTocIsRail: effectiveIsRail,
+    effectiveTocWidth,
+    isTocResizing,
+    isTocSettlingToRail,
+    isTocContentHidden,
+    tocSashProps,
+    openWideToc
+  } = useDesktopPadShell({ editorRowRef, tocRef, padPaneRef, toolbarsRef })
+
+  // Step down from Full Chat if the pad hits a loading sync error so `SyncErrorCard` stays visible.
+  useEffect(() => {
+    if (isFullChat && showLoadingSyncError) {
+      headingChat.setLayout('reveal-document', { silent: true })
+    }
+  }, [isFullChat, showLoadingSyncError])
 
   const tocHeightClass =
-    isRail || isSettlingToRail ? 'h-[calc(100%-var(--chat-panel-height,0px))]' : 'h-full'
+    effectiveIsRail || isTocSettlingToRail
+      ? 'h-[calc(100%-var(--chat-panel-height,0px))]'
+      : 'h-full'
 
-  useHeadingScrollSpy(editorWrapperRef)
+  useHeadingScrollSpy(editorWrapperRef, { paused: isFullChat })
+  useDesktopChatShortcuts()
+
+  const tocWidthVar = `var(--toc-width, ${effectiveTocWidth}px)`
 
   const tocColumn = (
     <div
@@ -112,19 +152,19 @@ const DesktopEditor = () => {
       className={twMerge(
         'tableOfContents relative z-[42] max-h-full min-h-0 min-w-0 shrink-0 bg-[var(--pad-well)]',
         tocHeightClass,
-        !isResizing &&
-          'motion-safe:transition-[width,height] motion-safe:duration-[var(--motion-overlay-in)] motion-safe:ease-out'
+        !isTocResizing &&
+          'motion-safe:transition-[height] motion-safe:duration-[var(--motion-overlay-in)] motion-safe:ease-out'
       )}
       style={{
-        width: paintedWidth,
-        overflow: isContentHidden ? 'hidden' : undefined
+        width: tocWidthVar,
+        overflow: isTocContentHidden ? 'hidden' : undefined
       }}>
       <div
         className={twMerge(
           'h-full min-h-0',
-          !isResizing &&
+          !isTocResizing &&
             'motion-safe:transition-opacity motion-safe:duration-[var(--motion-overlay-in)] motion-safe:ease-out',
-          isContentHidden ? 'pointer-events-none w-0 overflow-hidden opacity-0' : 'opacity-100'
+          isTocContentHidden ? 'pointer-events-none w-0 overflow-hidden opacity-0' : 'opacity-100'
         )}>
         <DesktopPadToc />
       </div>
@@ -134,50 +174,61 @@ const DesktopEditor = () => {
   return (
     <>
       {/* No entry animation: at S1 this still shows ToolbarSkeleton — identical pixels
-          to the page skeleton's strip; fading it would blank and re-show the same bones. */}
-      <div className="toolbars bg-base-100 border-base-300 fixed bottom-0 z-[9] h-auto w-full border-t sm:relative sm:block sm:border-t-0">
-        <EditorToolbar qr={qr} />
+          to the page skeleton's strip; fading it would blank and re-show the same bones.
+          Swap the entire class string in Full Chat Mode so `sm:block` never defeats `hidden`. */}
+      <div
+        ref={toolbarsRef}
+        className={
+          isFullChat
+            ? 'hidden'
+            : 'toolbars bg-base-100 border-base-300 fixed bottom-0 z-[9] h-auto w-full border-t sm:relative sm:block sm:border-t-0'
+        }>
+        <EditorToolbar qr={qr} isHidden={isFullChat} />
       </div>
 
-      <div className="editor relative flex size-full min-h-0 flex-row-reverse bg-[var(--pad-well)]">
-        <div className="group/padcol relative flex min-h-0 min-w-0 flex-1 flex-col">
-          <DesktopPadFind />
-          <div className="relative flex min-h-0 min-w-0 flex-1 flex-row-reverse">
-            <DesktopPadEditor wrapperRef={editorWrapperRef} />
-            {isRail && (
-              <div
-                className="tableOfContents relative z-[42] h-[calc(100%-var(--chat-panel-height,0px))] max-h-full min-h-0 min-w-0 shrink-0 bg-[var(--pad-well)]"
-                style={{ width: paintedWidth }}>
-                <TocTickRail onOpenWide={openWide} />
-              </div>
-            )}
-            {isQrShown && <PadQrCode />}
+      <div
+        ref={editorRowRef}
+        className="editor relative flex size-full min-h-0 flex-row-reverse bg-[var(--pad-well)]">
+        <div className="workspaceStage relative flex min-h-0 min-w-0 flex-1 flex-row">
+          <div
+            ref={padPaneRef}
+            className={twMerge(
+              'padPane group/padcol relative isolate z-0 flex min-h-0 min-w-0 flex-1 flex-col',
+              isFullChat && 'not-print:invisible'
+            )}>
+            <DesktopPadFind />
+            <div className="relative flex min-h-0 min-w-0 flex-1 flex-row-reverse">
+              <DesktopPadEditor wrapperRef={editorWrapperRef} />
+              {effectiveIsRail && (
+                <div
+                  className="tableOfContents relative z-[42] h-[calc(100%-var(--chat-panel-height,0px))] max-h-full min-h-0 min-w-0 shrink-0 bg-[var(--pad-well)]"
+                  style={{ width: TOC_RAIL_WIDTH }}>
+                  <TocTickRail onOpenWide={openWideToc} />
+                </div>
+              )}
+              {isQrShown && <PadQrCode />}
+            </div>
           </div>
 
           <DesktopPadChat />
         </div>
 
-        {!isRail && (
+        {!effectiveIsRail && (
           <>
             {tocColumn}
             <div
-              className={twMerge(
-                'absolute top-0 bottom-[var(--chat-panel-height,0px)] z-[41] w-0',
-                !isResizing &&
-                  'motion-safe:transition-[left] motion-safe:duration-[var(--motion-overlay-in)] motion-safe:ease-out'
-              )}
-              style={{ left: paintedWidth }}>
+              className="absolute top-0 bottom-[var(--chat-panel-height,0px)] z-[41] w-0"
+              style={{ left: tocWidthVar }}>
               <ResizeHandle
-                orientation="vertical"
-                onMouseDown={handleMouseDown}
-                isResizing={isResizing}
+                data-resize-sash="toc"
+                aria-label="Resize table of contents"
+                {...tocSashProps}
               />
             </div>
           </>
         )}
       </div>
 
-      <UnreadSyncBridge />
       <HyperlinkPopoverPortal />
       <HovercardPortal />
     </>

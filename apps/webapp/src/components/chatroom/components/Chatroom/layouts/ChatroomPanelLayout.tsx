@@ -1,50 +1,100 @@
-import useResizeContainer from '@components/pages/document/components/chat/hooks/useResizeContainer'
+import { PAD_CHAT_REGION_ID } from '@components/pages/document/components/SkipToPadMain'
 import ResizeHandle from '@components/ui/ResizeHandle'
-import { useChatStore } from '@stores'
+import { useDesktopChatSash } from '@services/desktopPadGeometry'
+import { headingChat } from '@services/headingChat'
+import { padOverlays } from '@services/padOverlays'
+import { selectDocumentId, useChatStore, useStore } from '@stores'
+import { CHAT_DEFAULT_HEIGHT, CHAT_DEFAULT_WIDTH } from '@utils/resolveDesktopPadGeometry'
+import { twMerge } from '@utils/twMerge'
+import { useCallback, useEffect } from 'react'
 
 type Props = {
   children: React.ReactNode
 }
 
-/** Docked desktop chat panel — border-top only; no drop shadow (§Pad Workspace Surfaces). */
+/**
+ * Desktop chatroom panel across Bottom Dock, Right Dock, and Full Chat Mode.
+ * Flat L0 docked seams (no drop shadow in light mode); opacity-only entry (composer transform ban).
+ */
 export const ChatroomPanelLayout = ({ children }: Props) => {
-  const { handleMouseDown, containerRef, height, isResizing, isContentHidden } =
-    useResizeContainer()
-  const headingPath = useChatStore((state) => state.chatRoom.headingPath)
-  const headingTitle =
-    headingPath.length > 0 ? (headingPath[headingPath.length - 1]?.text ?? '') : ''
+  const handleSnapClose = useCallback(() => {
+    headingChat.close('interactive')
+  }, [])
+  const { containerRef, layout, isResizing, isContentHidden, sashProps } = useDesktopChatSash({
+    onSnapClose: handleSnapClose
+  })
+  const headingTitle = useChatStore((state) => state.chatRoom.headingPath.at(-1)?.text ?? '')
+  const headingId = useChatStore((state) => state.chatRoom.headingId)
+  const workspaceId = useStore(selectDocumentId)
+  const docTitle = useStore((state) => state.settings.metadata?.title)
+  const isWorkspaceChat = Boolean(headingId && workspaceId && headingId === workspaceId)
+  const regionLabel = headingTitle
+    ? `Chat: ${headingTitle}`
+    : isWorkspaceChat
+      ? docTitle
+        ? `Chat: ${docTitle}`
+        : 'Document chat'
+      : 'Heading chat'
+
+  const isBottom = layout === 'bottom'
+  const isRight = layout === 'right'
+  const isFull = layout === 'full'
+
+  // Escape Layer 6: mounted directly on the panel so it still works when MessageComposer
+  // unmounts on read-only, join, loading, or error channels. Never closes Bottom/Right Dock.
+  useEffect(() => {
+    if (!isFull) return
+
+    const onKeyDownCapture = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing) return
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+      if (!padOverlays.canRun('full-chat-exit')) return
+
+      event.preventDefault()
+      headingChat.setLayout('reveal-document', { rescueFocus: true })
+    }
+
+    window.addEventListener('keydown', onKeyDownCapture, true)
+    return () => window.removeEventListener('keydown', onKeyDownCapture, true)
+  }, [isFull])
+
+  const panelStyle = isBottom
+    ? { height: `var(--chat-panel-height, ${CHAT_DEFAULT_HEIGHT}px)` }
+    : isRight
+      ? { width: `var(--chat-panel-width, ${CHAT_DEFAULT_WIDTH}px)` }
+      : undefined
 
   return (
-    // Opacity-only entry on the panel (composer transform ban). Overshoot and
-    // snap-close fade the inner column — same recipe as the TOC settle-to-rail.
     <div
+      id={PAD_CHAT_REGION_ID}
+      tabIndex={-1}
       ref={containerRef}
       role="region"
-      aria-label={headingTitle ? `Chat: ${headingTitle}` : 'Heading chat'}
-      className={[
-        'group/chat bg-base-100 border-base-300 absolute inset-x-0 bottom-0 z-[42] flex w-full flex-col border-t motion-safe:animate-[doc-content-in_200ms_ease-out_both]',
-        !isResizing &&
-          'motion-safe:transition-[height] motion-safe:duration-[var(--motion-overlay-in)] motion-safe:ease-out'
-      ]
-        .filter(Boolean)
-        .join(' ')}
-      style={{ height: `${height}px` }}>
-      <ResizeHandle
-        orientation="horizontal"
-        onMouseDown={handleMouseDown}
-        isResizing={isResizing}
-        className="z-50"
-      />
+      data-chat-layout={layout}
+      aria-label={regionLabel}
+      className={twMerge(
+        'group/chat bg-base-100 @container/chat flex flex-col outline-none motion-safe:animate-[doc-content-in_200ms_ease-out_both]',
+        isBottom && 'border-base-300 absolute inset-x-0 bottom-0 z-[42] w-full border-t',
+        isRight && 'relative z-[40] h-full shrink-0',
+        isFull && 'absolute inset-0 z-[40] size-full'
+      )}
+      style={panelStyle}>
+      {sashProps && (
+        <ResizeHandle
+          data-resize-sash="chat"
+          aria-label="Resize chat panel"
+          className="z-50"
+          {...sashProps}
+        />
+      )}
 
       <div
-        className={[
+        className={twMerge(
           'flex min-h-0 flex-1 flex-col',
           !isResizing &&
             'motion-safe:transition-opacity motion-safe:duration-[var(--motion-overlay-in)] motion-safe:ease-out',
           isContentHidden ? 'pointer-events-none overflow-hidden opacity-0' : 'opacity-100'
-        ]
-          .filter(Boolean)
-          .join(' ')}>
+        )}>
         {children}
       </div>
 

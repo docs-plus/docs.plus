@@ -1,4 +1,4 @@
-import { useStore } from '@stores'
+import { useHistoryStore } from '@stores'
 import { useMemo } from 'react'
 
 import { groupSessionsByDay } from '../helpers'
@@ -6,8 +6,8 @@ import { buildHistorySidebarRows } from '../utils/sidebarRows'
 import { useHistorySidebarCollapse } from './useHistorySidebarCollapse'
 
 export function useHistorySidebarRows() {
-  const activeHistory = useStore((state) => state.activeHistory)
-  const historyList = useStore((state) => state.historyList)
+  const activeHistory = useHistoryStore((state) => state.active)
+  const historyList = useHistoryStore((state) => state.list)
   const activeVersion = (activeHistory ?? historyList[0])?.version ?? 0
 
   const groupedByDay = useMemo(

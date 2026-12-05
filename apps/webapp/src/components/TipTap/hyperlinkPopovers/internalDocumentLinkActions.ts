@@ -1,6 +1,6 @@
 import { pushAppUrlThenNotifyHashChange } from '@components/pages/history/historyShareUrl'
 import { getDefaultController } from '@docs.plus/extension-hyperlink'
-import { openChatFromLink } from '@services/openChatFromLink'
+import { headingChat } from '@services/headingChat'
 import { padUrl } from '@services/padUrl'
 import { arriveAtHeading } from '@utils/arriveAtHeading'
 
@@ -25,19 +25,29 @@ export function runInternalDocumentLink(link: InternalDocumentLink): void {
 
   switch (link.kind) {
     case 'document':
-      scrollDocumentToTop()
+      headingChat.setLayout('reveal-document', {
+        focusMain: 'always',
+        afterReveal: scrollDocumentToTop
+      })
       return
     case 'heading':
-      arriveAtHeading(link.headingId)
+      headingChat.setLayout('reveal-document', {
+        focusMain: 'always',
+        afterReveal: () => arriveAtHeading(link.headingId)
+      })
       return
     case 'chat':
-      void openChatFromLink(link.linkId, {
-        scroll2Heading: true,
+      void headingChat.open({
+        kind: 'link',
+        linkId: link.linkId,
+        scrollToHeading: true,
         fetchMsgsFromId: link.messageId
       })
       return
     case 'filter':
-      void padUrl.go({ kind: 'filterOpen', href: link.href })
+      headingChat.setLayout('reveal-document', {
+        afterReveal: () => void padUrl.go({ kind: 'filterOpen', href: link.href })
+      })
       return
     case 'history': {
       const { pathname, search } = window.location

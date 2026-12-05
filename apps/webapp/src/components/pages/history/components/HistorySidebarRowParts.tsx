@@ -2,7 +2,7 @@ import { Avatar } from '@components/ui/Avatar'
 import { AvatarStack } from '@components/ui/AvatarStack'
 import Button from '@components/ui/Button'
 import { Icons } from '@icons'
-import { useStore } from '@stores'
+import { useHistoryStore } from '@stores'
 import type { HistoryItem, HistoryProfile, HistoryProfileMap, VersionTrigger } from '@types'
 import { resolveDisplayName } from '@utils/avatarFace'
 import { formatRelativeTime } from '@utils/formatTime'
@@ -102,8 +102,8 @@ export function CompareVersionMarker({
   version: number
   isActive?: boolean
 }) {
-  const compareMode = useStore((state) => state.compareMode)
-  const isBase = useStore((state) => state.compareBaseItem?.version === version)
+  const compareMode = useHistoryStore((state) => state.compare.active)
+  const isBase = useHistoryStore((state) => state.compare.baseItem?.version === version)
   if (!compareMode) return null
   if (isBase) {
     return (
@@ -207,7 +207,7 @@ export function PeopleAttribution({
  * `Avatar` invents a DiceBear face from a bare id and would name a person we cannot.
  */
 export function VersionAttribution({ item, inline }: { item: HistoryItem; inline?: boolean }) {
-  const profiles = useStore((state) => state.profiles)
+  const profiles = useHistoryStore((state) => state.profiles)
   const people = useMemo(() => peopleFromHistoryItems([item], profiles), [item, profiles])
   return <PeopleAttribution people={people} inline={inline} />
 }

@@ -1,11 +1,22 @@
-import { Database } from '@types'
+import type { Channel as TChannel, Database, TMsgRow } from '@types'
 import { supabaseClient } from '@utils/supabase'
 
 export type TAggregateChannelArg =
   Database['public']['Functions']['get_channel_aggregate_data']['Args']
 
-export type TAggregateChannelData =
+type RawAggregateChannelData =
   Database['public']['Functions']['get_channel_aggregate_data']['Returns'][number]
+
+export type TAggregatePinnedMessage = TMsgRow & { message_id?: string | null }
+
+export type TAggregateChannelData = Omit<
+  RawAggregateChannelData,
+  'channel_info' | 'channel_member_info' | 'pinned_messages'
+> & {
+  channel_info: TChannel
+  channel_member_info: Record<string, unknown> | null
+  pinned_messages: TAggregatePinnedMessage[] | null
+}
 
 export const fetchChannelInitialData = (arg: TAggregateChannelArg) =>
   supabaseClient
@@ -16,6 +27,6 @@ export const fetchChannelInitialData = (arg: TAggregateChannelArg) =>
     })
     .single()
     .then((res) => ({
-      data: res.data as TAggregateChannelData,
+      data: res.data as unknown as TAggregateChannelData,
       error: res.error
     }))

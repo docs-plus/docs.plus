@@ -1,5 +1,5 @@
 import { Icons } from '@icons'
-import { useStore } from '@stores'
+import { useHistoryStore } from '@stores'
 import { formatRelativeTime } from '@utils/formatTime'
 import { twMerge } from '@utils/twMerge'
 import { memo, useMemo } from 'react'
@@ -38,7 +38,7 @@ export const HistorySessionRow = memo(function HistorySessionRow({
 }) {
   const isActive = sessionContainsVersion(session, activeVersion)
   const isLatestSession = session.isLatest
-  const profiles = useStore((state) => state.profiles)
+  const profiles = useHistoryStore((state) => state.profiles)
   const people = useMemo(
     () => peopleFromHistoryItems(session.versions, profiles),
     [session.versions, profiles]

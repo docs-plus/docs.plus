@@ -1,19 +1,9 @@
 import { useChatroomContext } from '@components/chatroom/ChatroomContext'
-import { whenPaneStackSettles } from '@components/chatroom/hooks/useChatPaneHistory'
 import { useChatPaneMode } from '@components/chatroom/hooks/useChatPaneMode'
 import { CHAT_PANE_SELECTOR } from '@components/chatroom/utils/chatPaneGeometry'
-import {
-  clearOpenHeadingSectionStatus,
-  isValidSectionTocId,
-  markSectionChangesViewed,
-  requestHeadingSectionStatus,
-  useHeadingSectionStatus,
-  useIsSectionViewed,
-  useSectionChangesSync
-} from '@components/toc/hooks/useSectionChanges'
 import Button from '@components/ui/Button'
-import { closeOpenChatRoom } from '@services/openHeadingChatroom'
-import { useChatStore, useStore } from '@stores'
+import { sectionChanges, useSectionChanges } from '@services/sectionChanges'
+import { armCompareSection, selectDocumentId, useChatStore, useStore } from '@stores'
 import { trackEvent } from '@utils/analytics'
 import { formatRelativeTime } from '@utils/formatTime'
 import { twMerge } from '@utils/twMerge'
@@ -50,20 +40,14 @@ export async function openSectionHistoryFromHeadingChat({
   since: string
   variant: 'desktop' | 'mobile'
 }): Promise<void> {
-  markSectionChangesViewed(tocId)
   trackEvent('section_change_line_view', { surface: variant })
-  useStore.getState().setPendingCompareSection({
+  await armCompareSection({
     documentId,
     tocId,
     since,
-    returnToHeadingChat: true
+    returnToHeadingChat: true,
+    fromMobileChat: variant === 'mobile'
   })
-
-  if (variant === 'mobile') {
-    closeOpenChatRoom()
-    await whenPaneStackSettles()
-  }
-  if (typeof window !== 'undefined') window.location.hash = 'history'
 }
 
 export interface SectionChangeLineProps {
@@ -71,15 +55,15 @@ export interface SectionChangeLineProps {
 }
 
 export function SectionChangeLine({ paneContainerRef }: SectionChangeLineProps) {
-  const {
-    userId,
-    documentId,
-    provider,
-    providerSyncing,
-    providerOffline,
-    lastLeft,
-    lastLeftStatus
-  } = useSectionChangesSync()
+  const { documentId, providerReady } = useStore(
+    useShallow((s) => ({
+      documentId: selectDocumentId(s),
+      providerReady:
+        Boolean(s.settings.hocuspocusProvider) &&
+        !s.settings.editor.providerSyncing &&
+        s.settings.providerStatus !== 'offline'
+    }))
+  )
   const { channelId, variant, isFeedReady } = useChatroomContext()
   const isMobile = variant === 'mobile'
 
@@ -106,8 +90,14 @@ export function SectionChangeLine({ paneContainerRef }: SectionChangeLineProps) 
       })
     )
   const paneMode = useChatPaneMode()
-  const isViewed = useIsSectionViewed(headingId)
-  const headingStatus = useHeadingSectionStatus(headingId)
+  const { lastLeft, lastLeftStatus, isViewed, headingStatus } = useSectionChanges(
+    useShallow((s) => ({
+      lastLeft: s.lastLeft,
+      lastLeftStatus: s.lastLeftStatus,
+      isViewed: Boolean(headingId && s.viewedTocIds.has(headingId)),
+      headingStatus: headingId ? s.headingStatusByTocId.get(headingId) : undefined
+    }))
+  )
 
   // Latch feed reveal once per open so late replies never pop in and shift the feed.
   const [missedForHeading, setMissedForHeading] = useState<string | null>(null)
@@ -178,34 +168,24 @@ export function SectionChangeLine({ paneContainerRef }: SectionChangeLineProps) 
 
   useEffect(() => {
     if (
-      !userId ||
-      !documentId ||
       !headingId ||
-      headingId === documentId ||
-      !isValidSectionTocId(headingId) ||
       lastLeftStatus !== 'resolved' ||
       !lastLeft ||
       isViewed ||
       (isMobile && hasComposerFocusRequest) ||
-      !provider ||
-      providerSyncing ||
-      providerOffline
+      !providerReady
     ) {
       return
     }
-    requestHeadingSectionStatus({ provider, documentId, userId, tocId: headingId, since: lastLeft })
+    sectionChanges.probeHeading(headingId)
   }, [
-    userId,
-    documentId,
     headingId,
     lastLeftStatus,
     lastLeft,
     isViewed,
     isMobile,
     hasComposerFocusRequest,
-    provider,
-    providerSyncing,
-    providerOffline
+    providerReady
   ])
 
   // Clear transient status only on real close/switch, not `#402` channel-resolve remount.
@@ -213,7 +193,7 @@ export function SectionChangeLine({ paneContainerRef }: SectionChangeLineProps) 
     if (!headingId) return
     return () => {
       if (useChatStore.getState().chatRoom.headingId !== headingId) {
-        clearOpenHeadingSectionStatus(headingId)
+        sectionChanges.clearHeading(headingId)
       }
     }
   }, [headingId])
@@ -254,23 +234,25 @@ export function SectionChangeLine({ paneContainerRef }: SectionChangeLineProps) 
       onClick={handleViewChanges}
       data-testid="section-change-line"
       className={twMerge(
-        'group border-base-300 bg-base-100 hover:bg-base-200 text-base-content focus-visible:ring-primary my-0 flex w-full shrink-0 flex-wrap items-center justify-start gap-x-1.5 gap-y-0.5 rounded-none border-b px-3.5 text-left text-sm leading-5 font-normal no-underline hover:no-underline focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset',
+        'group border-base-300 bg-base-100 hover:bg-base-200 text-base-content focus-visible:ring-primary my-0 flex w-full shrink-0 items-center rounded-none border-b px-3.5 text-left text-sm leading-5 font-normal no-underline hover:no-underline focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset',
         isMobile ? 'min-h-11 py-2.5' : 'py-2'
       )}>
-      <span>This section changed</span>
-      {relativeTime && (
-        <>
-          <span className="text-base-content/50" aria-hidden="true">
-            ·
-          </span>
-          <span className="text-base-content/60 whitespace-nowrap">{relativeTime}</span>
-        </>
-      )}
-      <span className="text-base-content/50" aria-hidden="true">
-        ·
-      </span>
-      <span className="font-semibold whitespace-nowrap text-[var(--primary-ink)] group-hover:underline">
-        View changes
+      <span className="flex w-full flex-wrap items-center justify-start gap-x-1.5 gap-y-0.5 group-data-[chat-layout=full]/chat:mx-auto group-data-[chat-layout=full]/chat:max-w-[52rem]">
+        <span>This section changed</span>
+        {relativeTime && (
+          <>
+            <span className="text-base-content/50" aria-hidden="true">
+              ·
+            </span>
+            <span className="text-base-content/60 whitespace-nowrap">{relativeTime}</span>
+          </>
+        )}
+        <span className="text-base-content/50" aria-hidden="true">
+          ·
+        </span>
+        <span className="font-semibold whitespace-nowrap text-[var(--primary-ink)] group-hover:underline">
+          View changes
+        </span>
       </span>
     </Button>
   )

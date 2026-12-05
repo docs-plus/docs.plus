@@ -1,36 +1,8 @@
-import { ProsemirrorTransformer } from '@hocuspocus/transformer'
 import { HistoryItem } from '@types'
-import * as Y from 'yjs'
 
 import type { GroupedByDay, VersionSession } from './types'
 
 const SESSION_GAP_MS = 2 * 60 * 1000
-
-export const decodeHistoryYdoc = (content: string | undefined): Y.Doc | null => {
-  if (content == null || content === '') return null
-  const ydoc = new Y.Doc()
-  try {
-    const update = Uint8Array.from(atob(content), (c) => c.charCodeAt(0))
-    Y.applyUpdate(ydoc, update)
-    return ydoc
-  } catch {
-    ydoc.destroy()
-    return null
-  }
-}
-
-/** Safe for network payloads — returns `null` on bad base64 / corrupt Yjs. */
-export const tryGetProsemirrorFromHistoryYdoc = (content: string | undefined): unknown | null => {
-  const ydoc = decodeHistoryYdoc(content)
-  if (!ydoc) return null
-  try {
-    return ProsemirrorTransformer.fromYdoc(ydoc).default
-  } catch {
-    return null
-  } finally {
-    ydoc.destroy()
-  }
-}
 
 export const formatTime = (date: Date | string): string => {
   return new Date(date).toLocaleTimeString(navigator.language, {
@@ -58,7 +30,7 @@ const formatDateHeader = (date: Date | string): string => {
   })
 }
 
-const groupVersionsIntoSessions = (versions: HistoryItem[]): VersionSession[] => {
+const groupVersionsIntoSessions = (versions: readonly HistoryItem[]): VersionSession[] => {
   if (versions.length === 0) return []
 
   const sorted = [...versions].sort(
@@ -98,7 +70,7 @@ const createSession = (versions: HistoryItem[], isLatest: boolean): VersionSessi
   }
 }
 
-export const groupSessionsByDay = (history: HistoryItem[]): GroupedByDay => {
+export const groupSessionsByDay = (history: readonly HistoryItem[]): GroupedByDay => {
   const sessions = groupVersionsIntoSessions(history)
 
   return sessions.reduce((groups, session) => {
@@ -169,7 +141,7 @@ export function formatCompareRange(from: Date | string, to: Date | string) {
  * real state after row eviction. The caller must not report that null as "none".
  */
 export const countVersionsAfter = (
-  list: HistoryItem[],
+  list: readonly HistoryItem[],
   version: number | undefined
 ): number | null => {
   if (version == null) return null

@@ -35,6 +35,11 @@ export function broadcastProfileSync(userId: string): void {
 // Users whose saved timezone this tab already checked. A failed save is forgotten so a later mount retries.
 const timezoneCheckedUsers = new Set<string>()
 
+/** Clears per-tab timezone memoization on `SIGNED_OUT`. */
+export function resetProfileSyncState(): void {
+  timezoneCheckedUsers.clear()
+}
+
 /**
  * Saved settings with no `timezone` run digests on UTC. Write the browser's IANA zone once,
  * on first sign-in, and never overwrite a zone the user (or another device) already chose.
@@ -76,7 +81,7 @@ export interface UseProfileSyncOptions {
  * Keeps the signed-in profile and notification settings current across tabs and devices.
  *
  * - Document routes (`documentShell: true`): subscribes to `profile:<uid>` via `privateTopicHub`
- *   and refreshes on `visibilitychange`.
+ *   and refreshes on 30 s throttled `visibilitychange` (live Realtime already pushes instant updates).
  * - Non-document routes (`documentShell: false`, e.g. Home `/`): opens ZERO Supabase Realtime
  *   WebSockets; uses `BroadcastChannel` plus 30 s throttled `visibilitychange`.
  */
@@ -132,7 +137,7 @@ export function useProfileSync({ documentShell = false }: UseProfileSyncOptions 
           return true
         },
         onVisible: () => void refresh(),
-        onVisibleThrottleMs: documentShell ? 0 : VISIBILITY_THROTTLE_MS
+        onVisibleThrottleMs: VISIBILITY_THROTTLE_MS
       }
     )
 

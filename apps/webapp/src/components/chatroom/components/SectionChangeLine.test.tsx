@@ -1,34 +1,20 @@
-jest.mock('@api', () => ({
-  getWorkspaceMemberLastLeft: jest.fn()
-}))
-
 jest.mock('@components/chatroom/ChatroomContext', () => ({
   useChatroomContext: jest.fn()
-}))
-
-jest.mock('../../../services/openHeadingChatroom', () => ({
-  closeOpenChatRoom: jest.fn()
 }))
 
 jest.mock('@utils/analytics', () => ({
   trackEvent: jest.fn()
 }))
 
-import {
-  markSectionChangesViewed,
-  resetSectionChangesVisit,
-  useSectionChangesStore
-} from '@components/toc/hooks/useSectionChanges'
-import { useStore } from '@stores'
+import { headingChat } from '@services/headingChat'
+import { sectionChanges, useSectionChanges } from '@services/sectionChanges'
+import { createInitialHistoryState, useHistoryStore } from '@stores'
 import { formatRelativeTime } from '@utils/formatTime'
 
-import { closeOpenChatRoom } from '../../../services/openHeadingChatroom'
 import {
   openSectionHistoryFromHeadingChat,
   passesDuplicateWorkspaceGuard
 } from './SectionChangeLine'
-
-const mockedCloseOpenChatRoom = closeOpenChatRoom as jest.Mock
 
 describe('SectionChangeLine Duplicate-pad workspace_id guard', () => {
   it('allows display when no channel row exists yet or when workspace_id matches documentId', () => {
@@ -96,21 +82,24 @@ describe('SectionChangeLine Duplicate-pad workspace_id guard', () => {
 })
 
 describe('openSectionHistoryFromHeadingChat', () => {
+  let closeSpy: jest.SpyInstance
+
   beforeEach(() => {
-    resetSectionChangesVisit()
-    mockedCloseOpenChatRoom.mockReset()
-    useStore.getState().clearPendingCompareSection()
+    sectionChanges.reset()
+    closeSpy = jest.spyOn(headingChat, 'close')
+    useHistoryStore.setState(createInitialHistoryState())
     window.history.replaceState(null, '', '/doc-slug')
   })
 
   afterEach(() => {
-    resetSectionChangesVisit()
-    useStore.getState().clearPendingCompareSection()
+    closeSpy.mockRestore()
+    sectionChanges.reset()
+    useHistoryStore.setState(createInitialHistoryState())
     window.history.replaceState(null, '', '/doc-slug')
   })
 
-  it('desktop marks heading viewed, sets pendingCompareSection with returnToHeadingChat, and opens #history', async () => {
-    useSectionChangesStore.setState({ changedTocIds: new Set(['h-1', 'h-2']) })
+  it('desktop marks heading viewed, sets pendingCompare with returnToHeadingChat, and opens #history', async () => {
+    useSectionChanges.setState({ changedTocIds: new Set(['h-1', 'h-2']) })
 
     await openSectionHistoryFromHeadingChat({
       documentId: 'doc-1',
@@ -119,10 +108,11 @@ describe('openSectionHistoryFromHeadingChat', () => {
       variant: 'desktop'
     })
 
-    expect(mockedCloseOpenChatRoom).not.toHaveBeenCalled()
-    expect(useSectionChangesStore.getState().viewedTocIds.has('h-1')).toBe(true)
-    expect(useSectionChangesStore.getState().changedTocIds.has('h-1')).toBe(false)
-    expect(useStore.getState().pendingCompareSection).toEqual({
+    expect(closeSpy).not.toHaveBeenCalled()
+    expect(useSectionChanges.getState().viewedTocIds.has('h-1')).toBe(true)
+    expect(useSectionChanges.getState().changedTocIds.has('h-1')).toBe(false)
+    expect(useHistoryStore.getState().pendingCompare).toEqual({
+      kind: 'section',
       documentId: 'doc-1',
       tocId: 'h-1',
       since: '2026-12-01T10:00:00.000Z',
@@ -141,8 +131,9 @@ describe('openSectionHistoryFromHeadingChat', () => {
       variant: 'mobile'
     })
 
-    expect(mockedCloseOpenChatRoom).toHaveBeenCalledTimes(1)
-    await Promise.resolve()
+    // Allow dynamic import microtask in armCompareSection to resolve before asserting closeSpy.
+    await new Promise((r) => setTimeout(r, 0))
+    expect(closeSpy).toHaveBeenCalledWith('silent')
     expect(window.location.hash).toBe('')
 
     window.history.replaceState(null, '', '/doc-slug')
@@ -150,8 +141,8 @@ describe('openSectionHistoryFromHeadingChat', () => {
     await promise
 
     expect(window.location.hash).toBe('#history')
-    markSectionChangesViewed('h-2')
-    expect(useSectionChangesStore.getState().viewedTocIds.has('h-2')).toBe(true)
+    sectionChanges.markViewed('h-2')
+    expect(useSectionChanges.getState().viewedTocIds.has('h-2')).toBe(true)
   })
 })
 

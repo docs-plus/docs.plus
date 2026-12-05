@@ -2,10 +2,11 @@ import SessionExpiredBanner from '@components/pages/document/components/SessionE
 import SyncErrorCard from '@components/pages/document/components/SyncErrorCard'
 import EditorContentSkeleton from '@components/skeleton/EditorContentSkeleton'
 import { ScrollArea } from '@components/ui/ScrollArea'
-import { useStore } from '@stores'
+import { useHistoryStore, useStore } from '@stores'
 import { EditorContent as TiptapEditorContent } from '@tiptap/react'
 import { isSessionExpired, shouldShowSyncErrorWhileLoading } from '@utils/providerCollabStatus'
 import { twMerge } from '@utils/twMerge'
+import { useShallow } from 'zustand/react/shallow'
 
 import { HistoryPadTitleNotice } from './HistoryPadTitleNotice'
 import { useLatestPadTitleChange } from './hooks/useLatestPadTitleChange'
@@ -30,9 +31,13 @@ const EDITOR_CLASS: Record<HistoryEditorVariant, string> = {
 }
 
 export function HistoryEditorContent({ variant }: { variant: HistoryEditorVariant }) {
-  const loadingHistory = useStore((state) => state.loadingHistory)
-  const editor = useStore((state) => state.editor)
-  const compareMode = useStore((state) => state.compareMode)
+  const { loadingHistory, editor, compareMode } = useHistoryStore(
+    useShallow((s) => ({
+      loadingHistory: s.loading,
+      editor: s.editor,
+      compareMode: s.compare.active
+    }))
+  )
   const documentId = useStore((state) => state.settings.metadata?.documentId)
   const providerSyncing = useStore((state) => state.settings.editor.providerSyncing)
   const providerStatus = useStore((state) => state.settings.providerStatus)

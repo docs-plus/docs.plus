@@ -1,7 +1,7 @@
 import AppendHeadingButton from '@components/pages/document/components/AppendHeadingButton'
 import React from 'react'
 
-import { useSectionChangesSync, useToc, useTocAutoScroll } from './hooks'
+import { useToc, useTocAutoScroll } from './hooks'
 import { TOC_CLASSES } from './tocClasses'
 import { TocEmptyState } from './TocEmptyState'
 import { TocItemBody } from './TocItemBody'
@@ -13,7 +13,6 @@ interface TocMobileProps {
 function TocMobileComponent({ className = '' }: TocMobileProps) {
   const { items, nested: nestedItems, toggleSection } = useToc()
   useTocAutoScroll()
-  useSectionChangesSync()
 
   return (
     <div className={className}>

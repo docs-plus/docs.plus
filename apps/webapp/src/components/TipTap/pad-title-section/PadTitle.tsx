@@ -17,7 +17,7 @@ import {
   PopoverTrigger
 } from '@components/ui/Popover'
 import { DocsPlusIcon, Icons } from '@icons'
-import { useNotificationCounts } from '@services/notificationClient'
+import { useNotificationCounts } from '@services/notifications'
 import { selectDocumentId, selectIsSignedIn, useAuthStore, useStore, useThemeStore } from '@stores'
 import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
 import { twMerge } from '@utils/twMerge'

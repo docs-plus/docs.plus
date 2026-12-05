@@ -1,3 +1,4 @@
+import * as toast from '@components/toast'
 import {
   ContextMenuDivider,
   ContextMenuRow,
@@ -6,68 +7,136 @@ import {
 } from '@components/ui/ContextMenu'
 import { selectDocumentEditingLocked } from '@hooks/isDocumentEditingLocked'
 import { Icons } from '@icons'
-import { useAuthStore, useStore } from '@stores'
+import { channelUnread, useChannelUnread } from '@services/channelUnread'
+import { headingChat } from '@services/headingChat'
+import { padUrl } from '@services/padUrl'
+import { armCompareSection, useAuthStore, useStore } from '@stores'
+import { arriveAtHeading } from '@utils/arriveAtHeading'
+import { copyLinkToClipboard } from '@utils/clipboard'
+import type { ReactNode } from 'react'
 
-import { canDeleteSection, openSectionHistoryFromToc, tocActions } from './hooks'
+import { canDeleteSection, tocActions } from './hooks'
 
 interface TocContextMenuProps {
   headingId: string | null
   isOpen: boolean
   onToggle: (id: string) => void
+  isFullChat?: boolean
+  isWorkspaceRoot?: boolean
+  hasChildren?: boolean
 }
 
-export function TocContextMenu({ headingId, isOpen, onToggle }: TocContextMenuProps) {
+interface MenuEntry {
+  title: string
+  icon: ReactNode
+  onClick: () => void
+}
+
+function MarkAsReadMenuItem({ headingId, onClose }: { headingId: string; onClose: () => void }) {
+  const { unreadCount } = useChannelUnread({ headingId })
+  if (unreadCount <= 0) return null
+  return (
+    <MenuItem
+      onClick={() => {
+        void channelUnread.markAsRead(headingId)
+        onClose()
+      }}>
+      <ContextMenuRow icon={<Icons.checkDouble size={16} />}>Mark as read</ContextMenuRow>
+    </MenuItem>
+  )
+}
+
+function TocContextMenuBody({
+  headingId,
+  isOpen,
+  onToggle,
+  isFullChat = false,
+  isWorkspaceRoot = false,
+  hasChildren = true
+}: Omit<TocContextMenuProps, 'headingId'> & { headingId: string }) {
   const { setIsOpen } = useContextMenuContext()
   const editor = useStore((s) => s.settings.editor.instance)
   const profileId = useAuthStore((s) => s.profile?.id)
   const locked = useStore((s) => selectDocumentEditingLocked(s.settings, profileId))
+  const closeMenu = () => setIsOpen(false)
 
-  if (!headingId) return null
+  const foldItem: MenuEntry = {
+    title: isOpen ? 'Fold section' : 'Unfold section',
+    icon: isOpen ? <Icons.foldVertical size={16} /> : <Icons.unfoldVertical size={16} />,
+    onClick: () => onToggle(headingId)
+  }
 
-  // Read at render: the menu re-renders on each open, so the doc is current.
-  // `locked` re-renders an open menu when the pad lock flips.
-  const canDelete = !locked && canDeleteSection(editor, headingId)
+  const showChangesItem: MenuEntry = {
+    title: 'Show changes',
+    icon: <Icons.history size={16} />,
+    onClick: () =>
+      void armCompareSection({
+        tocId: headingId,
+        ...(isFullChat ? { returnToHeadingChat: true } : {})
+      })
+  }
 
-  const menuItems = [
-    {
-      title: 'Chat room',
-      icon: <Icons.chatroom size={16} />,
-      onClick: () => tocActions.openChatroom(headingId, { scrollTo: true })
-    },
-    {
-      title: isOpen ? 'Fold section' : 'Unfold section',
-      icon: isOpen ? <Icons.foldVertical size={16} /> : <Icons.unfoldVertical size={16} />,
-      onClick: () => onToggle(headingId)
-    },
-    {
-      title: 'Focus section',
-      icon: <Icons.crosshair size={16} />,
-      onClick: () => tocActions.focusSection(headingId)
-    },
-    {
-      title: 'Copy link',
-      icon: <Icons.link size={16} />,
-      onClick: () => void tocActions.copyLink(headingId)
-    },
-    ...(profileId
-      ? [
-          {
-            title: 'Show changes',
-            icon: <Icons.history size={16} />,
-            onClick: () => openSectionHistoryFromToc(headingId)
-          }
-        ]
-      : [])
-  ]
+  const copyChatLink = async () => {
+    const success = await copyLinkToClipboard(padUrl.link({ kind: 'chat', linkId: headingId }))
+    if (success) toast.Success('Chat link copied')
+    else toast.Error('Failed to copy link')
+  }
+
+  const items: MenuEntry[] = isFullChat
+    ? [
+        {
+          title: 'View in document',
+          icon: <Icons.fileOpen size={16} />,
+          onClick: () =>
+            headingChat.setLayout('reveal-document', {
+              focusMain: 'always',
+              afterReveal: () => {
+                if (isWorkspaceRoot) tocActions.navigateToDocTitle({ openChat: false })
+                else arriveAtHeading(headingId)
+              }
+            })
+        },
+        {
+          title: 'Copy chat link',
+          icon: <Icons.link size={16} />,
+          onClick: () => void copyChatLink()
+        },
+        ...(!isWorkspaceRoot && hasChildren ? [foldItem] : []),
+        ...(profileId && !isWorkspaceRoot ? [showChangesItem] : [])
+      ]
+    : [
+        {
+          title: 'Chat room',
+          icon: <Icons.chatroom size={16} />,
+          onClick: () =>
+            headingChat.open({ kind: 'heading', headingId, toggle: true, scrollToHeading: true })
+        },
+        foldItem,
+        {
+          title: 'Focus section',
+          icon: <Icons.crosshair size={16} />,
+          onClick: () => tocActions.focusSection(headingId)
+        },
+        {
+          title: 'Copy link',
+          icon: <Icons.link size={16} />,
+          onClick: () => void tocActions.copyLink(headingId)
+        },
+        ...(profileId ? [showChangesItem] : [])
+      ]
+
+  const canDelete = !isFullChat && !locked && canDeleteSection(editor, headingId)
 
   return (
     <>
-      {menuItems.map((item) => (
+      {isFullChat && profileId && <MarkAsReadMenuItem headingId={headingId} onClose={closeMenu} />}
+
+      {items.map((item) => (
         <MenuItem
           key={item.title}
           onClick={() => {
             item.onClick()
-            setIsOpen(false)
+            closeMenu()
           }}>
           <ContextMenuRow icon={item.icon}>{item.title}</ContextMenuRow>
         </MenuItem>
@@ -80,7 +149,7 @@ export function TocContextMenu({ headingId, isOpen, onToggle }: TocContextMenuPr
           <MenuItem
             onClick={() => {
               tocActions.deleteSection(headingId)
-              setIsOpen(false)
+              closeMenu()
             }}>
             <ContextMenuRow icon={<Icons.trash size={16} />} variant="danger">
               Delete section
@@ -90,4 +159,9 @@ export function TocContextMenu({ headingId, isOpen, onToggle }: TocContextMenuPr
       )}
     </>
   )
+}
+
+export function TocContextMenu(props: TocContextMenuProps) {
+  if (!props.headingId) return null
+  return <TocContextMenuBody {...props} headingId={props.headingId} />
 }

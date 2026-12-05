@@ -1,12 +1,12 @@
-import { useStore } from '@stores'
+import { useHistoryStore } from '@stores'
 import type { HistoryItem } from '@types'
 import { useMemo } from 'react'
 
 export type HistoryToolbarVersion = HistoryItem & { isLatestVersion: boolean }
 
 export const useGetVersionInfo = () => {
-  const activeHistory = useStore((state) => state.activeHistory)
-  const historyList = useStore((state) => state.historyList)
+  const activeHistory = useHistoryStore((state) => state.active)
+  const historyList = useHistoryStore((state) => state.list)
 
   return useMemo(() => {
     if (!activeHistory || !historyList.length) return null

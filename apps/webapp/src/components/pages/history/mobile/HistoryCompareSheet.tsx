@@ -1,28 +1,28 @@
 import { SheetLayout } from '@components/SheetLayout'
 import { EmptyState } from '@components/ui/EmptyState'
 import { Icons } from '@icons'
-import { useSheetStore, useStore } from '@stores'
+import { useHistoryStore, useSheetStore } from '@stores'
 import { useCallback } from 'react'
 
 import { HistorySidebarBody } from '../components/HistorySidebarBody'
-import { useEnterCompare } from '../hooks/useHistoryCompare'
+import { historySession } from '../historySession'
 import { useHistorySidebarRows } from '../hooks/useHistorySidebarRows'
-import { requestOlderHistoryPage } from '../statelessMessageHandlers'
 import { HISTORY_SIDEBAR_VIRTUALIZE_THRESHOLD } from '../types'
 
 /** Mobile compare picker. Tap sets A and closes. The viewed version is not a pick. */
 export default function HistoryCompareSheet() {
   const close = useSheetStore((state) => state.closeSheet)
-  const historyHasMore = useStore((state) => state.historyHasMore)
-  const enterCompare = useEnterCompare()
+  const historyHasMore = useHistoryStore((state) => state.pagination.hasMore)
   const { historyList, activeVersion, rows, openDays, toggleDay, toggleSession } =
     useHistorySidebarRows()
 
   const handleSelectVersion = useCallback(
     (version: number) => {
-      if (enterCompare(version)) close()
+      if (useHistoryStore.getState().active?.version === version) return
+      historySession.compare({ kind: 'pick-base', version })
+      close()
     },
-    [enterCompare, close]
+    [close]
   )
 
   return (
@@ -38,7 +38,7 @@ export default function HistoryCompareSheet() {
         <HistorySidebarBody
           rows={rows}
           hasMore={historyHasMore}
-          onShowOlder={requestOlderHistoryPage}
+          onShowOlder={historySession.loadOlder}
           virtualize={historyHasMore || historyList.length >= HISTORY_SIDEBAR_VIRTUALIZE_THRESHOLD}
           activeVersion={activeVersion}
           latestVersion={historyList[0].version}

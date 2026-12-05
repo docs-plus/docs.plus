@@ -10,8 +10,8 @@ export const UNRECORDED_KEY = 'unrecorded'
  * paragraph is one block each, not half a block each.
  */
 export const buildAuthorRoster = (
-  blockClientIds: number[][],
-  bindings: ClientAuthorBinding[]
+  blockClientIds: readonly (readonly number[])[],
+  bindings: readonly ClientAuthorBinding[]
 ): AuthorRoster => {
   const byClientId = new Map<number, ClientAuthorBinding>()
   for (const binding of bindings) byClientId.set(binding.clientId, binding)

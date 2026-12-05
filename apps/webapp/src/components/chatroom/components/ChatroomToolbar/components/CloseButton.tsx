@@ -1,5 +1,5 @@
 import SharedCloseButton from '@components/ui/CloseButton'
-import { closeHeadingChatroom } from '@services/eventsHub'
+import { headingChat } from '@services/headingChat'
 
 type Props = {
   className?: string
@@ -8,7 +8,7 @@ type Props = {
 export const CloseButton = ({ className }: Props) => {
   return (
     <SharedCloseButton
-      onClick={closeHeadingChatroom}
+      onClick={() => headingChat.close('interactive')}
       className={className}
       aria-label="Close chat"
       tooltip="Close chat"

@@ -2,25 +2,47 @@ import ToolbarButton from '@components/TipTap/toolbar/ToolbarButton'
 import Button from '@components/ui/Button'
 import { ModalDrawerOpener } from '@components/ui/ModalDrawer'
 import { Icons } from '@icons'
-import { useSheetStore, useStore } from '@stores'
+import { useHistoryStore, useSheetStore } from '@stores'
+import { useShallow } from 'zustand/react/shallow'
 
-import { exitHistoryView } from '../clearHistorySession'
 import { HistoryCompareStepper } from '../components/HistoryCompareStepper'
 import { formatCompareRange, formatVersionDate } from '../helpers'
+import { historySession } from '../historySession'
 import { useCopyHistoryVersionLink } from '../hooks/useCopyHistoryVersionLink'
 import { useGetVersionInfo } from '../hooks/useGetVersionInfo'
-import { useHistoryCompare } from '../hooks/useHistoryCompare'
 import { useVersionRestore } from '../hooks/useVersionRestore'
 
 const ICON_SIZE = 20
 
 const Toolbar = ({ onOpenCompareSheet }: { onOpenCompareSheet: () => void }) => {
-  const activeHistory = useStore((state) => state.activeHistory)
-  const loadingHistory = useStore((state) => state.loadingHistory)
+  const {
+    activeHistory,
+    historyList,
+    loadingHistory,
+    compareMode,
+    compareBaseItem,
+    pendingCompareVersion,
+    pendingWatchVersion
+  } = useHistoryStore(
+    useShallow((s) => ({
+      activeHistory: s.active,
+      historyList: s.list,
+      loadingHistory: s.loading,
+      compareMode: s.compare.active,
+      compareBaseItem: s.compare.baseItem,
+      pendingCompareVersion: s.compare.pendingBaseVersion,
+      pendingWatchVersion: s.pendingWatchVersion
+    }))
+  )
+
   const versionInfo = useGetVersionInfo()
   const { requestRestore, restoring, canRestore, allowRestore } = useVersionRestore()
-  const { compareMode, compareBaseItem, pendingCompareVersion, canCompare, exitCompare } =
-    useHistoryCompare()
+  const activeIndex = activeHistory
+    ? historyList.findIndex((item) => item.version === activeHistory.version)
+    : -1
+  const canCompare =
+    pendingWatchVersion == null && activeIndex >= 0 && Boolean(historyList[activeIndex + 1])
+
   const close = useSheetStore((state) => state.closeSheet)
   const compareSheetOpen = useSheetStore((state) => state.activeSheet === 'historyCompare')
   const compareRange =
@@ -39,7 +61,7 @@ const Toolbar = ({ onOpenCompareSheet }: { onOpenCompareSheet: () => void }) => 
     : undefined
 
   const hideChanges = () => {
-    exitCompare()
+    historySession.compare({ kind: 'exit' })
     if (compareSheetOpen) close()
   }
 
@@ -48,7 +70,7 @@ const Toolbar = ({ onOpenCompareSheet }: { onOpenCompareSheet: () => void }) => 
       <div className="border-base-300 flex min-h-12 w-full items-center border-b px-2">
         <ToolbarButton
           className="min-h-11 min-w-11 shrink-0 touch-manipulation"
-          onClick={() => exitHistoryView()}
+          onClick={() => historySession.exit()}
           aria-label="Back to document"
           tooltip="Back to document"
           tooltipPlacement="right">
