@@ -57,11 +57,11 @@ describe('TOC row alignment', () => {
     shouldAlign()
 
     cy.getTocItem('Leaf Row').find('> .toc__row .toc__row-link').click()
-    shouldAlign({ text: 'Leaf Row', cls: 'menu-active' })
+    shouldAlign({ text: 'Leaf Row', cls: 'menu-focus' })
 
-    // /editor mounts no scroll spy, so the spy class is set by hand.
-    cy.getTocItem('Parent Row').find('> .toc__row').invoke('addClass', 'menu-focus')
-    shouldAlign({ text: 'Parent Row', cls: 'menu-focus' })
+    // /editor mounts no chatroom workspace, so the active-channel class is set by hand.
+    cy.getTocItem('Parent Row').find('> .toc__row').invoke('addClass', 'menu-active')
+    shouldAlign({ text: 'Parent Row', cls: 'menu-active' })
 
     cy.getTocItem('Leaf Row').find('> .toc__row').realHover()
     shouldAlign()
