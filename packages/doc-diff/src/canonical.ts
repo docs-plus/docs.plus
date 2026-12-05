@@ -1,3 +1,4 @@
+import { compareStrings, isRecord } from './internal'
 import { sha256Base64Url } from './sha256'
 import {
   type ComputeSectionPrintsOptions,
@@ -9,11 +10,6 @@ import {
   type SectionPrints,
   VOLATILE_BLOCK_ATTRS
 } from './types'
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
-
-const compareStrings = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 
 /** Recursively sorts plain JSON keys inside attrs without applying node content rules. */
 const canonicalizePlain = (value: unknown): unknown => {
@@ -172,11 +168,21 @@ const rawSectionTocId = (section: SectionInput): unknown => {
   return section.tocId
 }
 
+const hasNonEmptyContent = (node: Record<string, unknown>): boolean => {
+  const content = node.content
+  if (!Array.isArray(content) || content.length === 0) return false
+  for (const child of content) {
+    if (!isRecord(child)) return true
+    if (child.type !== 'text') return true
+    if (typeof child.text === 'string' && child.text.length > 0) return true
+  }
+  return false
+}
+
 const isEmptySection = (section: SectionInput): boolean => {
   if (section.nodes.length > 0) return false
   if (section.heading === null) return true
-  const canonicalHeading = canonicalizeNode(section.heading)
-  return isRecord(canonicalHeading) && canonicalHeading.content === undefined
+  return !hasNonEmptyContent(section.heading)
 }
 
 /**
@@ -221,4 +227,87 @@ export const computeSectionPrints = (
   }
 
   return { v: SECTION_PRINT_VERSION, s }
+}
+
+/** Runtime guard for stored `Documents.sectionPrints` JSONB. */
+export const parseSectionPrints = (raw: unknown): SectionPrints | null => {
+  if (!isRecord(raw)) return null
+  if (typeof raw.v !== 'string' || raw.v.length === 0) return null
+  if (!isRecord(raw.s)) return null
+
+  const s: Record<string, string> = {}
+  for (const [key, value] of Object.entries(raw.s)) {
+    if (typeof value !== 'string' || value.length === 0) return null
+    Object.defineProperty(s, key, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true
+    })
+  }
+  return { v: raw.v, s }
+}
+
+const collectUnmatchedAnchorHashes = (
+  anchorPrints: SectionPrints,
+  headPrints: SectionPrints
+): Set<string> => {
+  const hashes = new Set<string>()
+  for (const [key, hash] of Object.entries(anchorPrints.s)) {
+    if (key === PREAMBLE_SECTION_KEY) continue
+    if (!Object.hasOwn(headPrints.s, key)) {
+      hashes.add(hash)
+    }
+  }
+  return hashes
+}
+
+/**
+ * Re-key check: an identical hash dropped from another Anchor key means only the
+ * heading's `toc-id` changed, not its content. Accepts a precomputed hash set for O(N) diffs.
+ */
+export const isRekeyedSectionPrint = (
+  headHash: string,
+  anchorPrints: SectionPrints,
+  headPrints: SectionPrints,
+  unmatchedAnchorHashes?: ReadonlySet<string>
+): boolean => {
+  if (unmatchedAnchorHashes) return unmatchedAnchorHashes.has(headHash)
+  for (const [key, hash] of Object.entries(anchorPrints.s)) {
+    if (key === PREAMBLE_SECTION_KEY) continue
+    if (hash === headHash && !Object.hasOwn(headPrints.s, key)) return true
+  }
+  return false
+}
+
+/**
+ * Computes changed heading `toc-id`s between Anchor and Head prints.
+ * Returns null on form-version mismatch. Excludes Preamble (`PREAMBLE_SECTION_KEY`)
+ * and suppresses pure re-keys whose content hash matches an unmatched Anchor entry.
+ */
+export const diffSectionPrints = (
+  anchorPrints: SectionPrints,
+  headPrints: SectionPrints
+): string[] | null => {
+  if (anchorPrints.v !== headPrints.v) return null
+
+  const unmatchedAnchorHashes = collectUnmatchedAnchorHashes(anchorPrints, headPrints)
+  const changedTocIds: string[] = []
+
+  for (const [tocId, headHash] of Object.entries(headPrints.s)) {
+    if (tocId === PREAMBLE_SECTION_KEY || !isUsableTocId(tocId)) continue
+
+    if (Object.hasOwn(anchorPrints.s, tocId)) {
+      if (anchorPrints.s[tocId] !== headHash) {
+        changedTocIds.push(tocId)
+      }
+      continue
+    }
+
+    if (!isRekeyedSectionPrint(headHash, anchorPrints, headPrints, unmatchedAnchorHashes)) {
+      changedTocIds.push(tocId)
+    }
+  }
+
+  return changedTocIds
 }

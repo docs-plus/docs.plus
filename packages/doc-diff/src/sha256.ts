@@ -14,13 +14,24 @@ const K = new Uint32Array([
 
 const BASE64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 
-const utf8Encoder = new TextEncoder()
+type BunCryptoHasherCtor = new (algorithm: 'sha256') => {
+  update(input: string): { digest(): Uint8Array }
+}
+
+let utf8Encoder: TextEncoder | null = null
+const getUtf8Encoder = (): TextEncoder => (utf8Encoder ??= new TextEncoder())
 
 const rotr = (value: number, bits: number): number => (value >>> bits) | (value << (32 - bits))
 
 /** Synchronous SHA-256 digest of a UTF-8 string as 32 raw bytes. */
 export const sha256Bytes = (input: string): Uint8Array => {
-  const data = utf8Encoder.encode(input)
+  const CryptoHasher = (globalThis as { Bun?: { CryptoHasher?: BunCryptoHasherCtor } }).Bun
+    ?.CryptoHasher
+  if (typeof CryptoHasher === 'function') {
+    return new CryptoHasher('sha256').update(input).digest()
+  }
+
+  const data = getUtf8Encoder().encode(input)
   const bitLen = data.length * 8
   const paddedLen = ((data.length + 9 + 63) >> 6) << 6
   const padded = new Uint8Array(paddedLen)

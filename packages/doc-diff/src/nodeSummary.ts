@@ -1,5 +1,7 @@
 import type { Node as PMNode } from '@tiptap/pm/model'
 
+import { sanitizePlainText } from './sections'
+
 /** Legacy PascalCase HyperMultimedia node names written before v2.0. */
 export const LEGACY_MEDIA_NODE_RENAMES: Readonly<Record<string, string>> = {
   Image: 'image',
@@ -33,23 +35,12 @@ export const SILENT_LEAF_NODE_TYPES: ReadonlySet<string> = new Set([
 
 const DEFAULT_DETAIL_MAX_CHARS = 48
 
-function stripControlChars(value: string): string {
-  let out = ''
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i)
-    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) {
-      out += ' '
-    } else {
-      out += value[i]
-    }
-  }
-  return out
-}
-
 function cleanShortText(value: string, maxChars: number): string {
-  const cleaned = stripControlChars(value).replace(/\s+/g, ' ').trim()
-  if (cleaned.length <= maxChars) return cleaned
-  return `${cleaned.slice(0, Math.max(1, maxChars - 1)).trimEnd()}…`
+  const probe = sanitizePlainText(value, maxChars + 1)
+  if (probe.length <= maxChars) return probe
+  const exact = sanitizePlainText(probe, maxChars)
+  if (exact === probe) return probe
+  return `${sanitizePlainText(probe, Math.max(1, maxChars - 1)).trimEnd()}…`
 }
 
 /** Case-insensitive check for Mermaid diagram code blocks. */
@@ -102,7 +93,7 @@ function readSafeSrcLabel(rawSrc: string, maxChars: number): string {
     } catch {
       decoded = segment
     }
-    const cleanSeg = stripControlChars(decoded).replace(/\s+/g, ' ').trim()
+    const cleanSeg = sanitizePlainText(decoded, decoded.length)
     if (
       !cleanSeg ||
       GENERIC_PATH_SEGMENTS.has(cleanSeg.toLowerCase()) ||
@@ -178,15 +169,19 @@ function clampDocRange(doc: PMNode, from: number, to: number): { start: number; 
   return { start, end }
 }
 
-/** Collects tracked non-text leaves wholly contained within `[from, to)`. */
-export function collectTrackedLeaves(doc: PMNode, from: number, to: number): NodeHit[] {
+function collectCompleteNodes(
+  doc: PMNode,
+  from: number,
+  to: number,
+  predicate: (node: PMNode) => boolean
+): NodeHit[] {
   const { start, end } = clampDocRange(doc, from, to)
   if (start >= end) return []
 
   const hits: NodeHit[] = []
   doc.nodesBetween(start, end, (node, pos) => {
     if (pos < start || pos + node.nodeSize > end) return true
-    if (isTrackedNonTextLeaf(node)) {
+    if (predicate(node)) {
       hits.push({ node, pos })
       return false
     }
@@ -195,21 +190,14 @@ export function collectTrackedLeaves(doc: PMNode, from: number, to: number): Nod
   return hits
 }
 
+/** Collects tracked non-text leaves wholly contained within `[from, to)`. */
+export function collectTrackedLeaves(doc: PMNode, from: number, to: number): NodeHit[] {
+  return collectCompleteNodes(doc, from, to, isTrackedNonTextLeaf)
+}
+
 /** Collects Mermaid diagram blocks wholly contained within `[from, to)`. */
 export function collectCompleteMermaidBlocks(doc: PMNode, from: number, to: number): NodeHit[] {
-  const { start, end } = clampDocRange(doc, from, to)
-  if (start >= end) return []
-
-  const hits: NodeHit[] = []
-  doc.nodesBetween(start, end, (node, pos) => {
-    if (pos < start || pos + node.nodeSize > end) return true
-    if (isMermaidCodeBlock(node)) {
-      hits.push({ node, pos })
-      return false
-    }
-    return true
-  })
-  return hits
+  return collectCompleteNodes(doc, from, to, isMermaidCodeBlock)
 }
 
 /**
@@ -247,4 +235,80 @@ export function collectTouchedMermaidBlocks(doc: PMNode, from: number, to: numbe
   }
 
   return hits
+}
+
+/** Structural check for an already-parsed ProseMirror `Node` (safe across duplicate package realms). */
+export function isPMNode(value: unknown): value is PMNode {
+  return (
+    value != null &&
+    typeof value === 'object' &&
+    typeof (value as PMNode).nodeSize === 'number' &&
+    typeof (value as PMNode).textBetween === 'function' &&
+    typeof (value as PMNode).resolve === 'function'
+  )
+}
+
+/** True when any node in a ProseMirror JSON tree uses a legacy PascalCase media type. */
+export function hasLegacyMediaNodes(input: unknown): boolean {
+  if (input == null || typeof input !== 'object') return false
+  if (Array.isArray(input)) {
+    for (const item of input) {
+      if (hasLegacyMediaNodes(item)) return true
+    }
+    return false
+  }
+  const record = input as Record<string, unknown>
+  if (typeof record.type === 'string' && Object.hasOwn(LEGACY_MEDIA_NODE_RENAMES, record.type)) {
+    return true
+  }
+  if (Array.isArray(record.content)) {
+    return hasLegacyMediaNodes(record.content)
+  }
+  return false
+}
+
+/**
+ * Copy-on-write rewrite of legacy PascalCase media node names (`Image`, `Youtube`, `Twitter`, ...)
+ * to their canonical camelCase names. Returns the exact `input` reference on modern docs.
+ * When `knownNodeNames` (e.g. `schema.nodes`) is provided, renames only when the legacy name is
+ * absent and its canonical target is present.
+ */
+export function normalizeLegacyMediaJson<T>(
+  input: T,
+  knownNodeNames?: Readonly<Record<string, unknown>>
+): T {
+  if (input == null || typeof input !== 'object') return input
+  if (Array.isArray(input)) {
+    let changed = false
+    const next = input.map((item) => {
+      const normalized = normalizeLegacyMediaJson(item, knownNodeNames)
+      if (normalized !== item) changed = true
+      return normalized
+    })
+    return (changed ? next : input) as T
+  }
+
+  const record = input as Record<string, unknown>
+  const rawType = typeof record.type === 'string' ? record.type : null
+  let renamedType: string | null = null
+  if (rawType !== null && Object.hasOwn(LEGACY_MEDIA_NODE_RENAMES, rawType)) {
+    const target = LEGACY_MEDIA_NODE_RENAMES[rawType]
+    if (
+      knownNodeNames === undefined ||
+      (!(rawType in knownNodeNames) && target in knownNodeNames)
+    ) {
+      renamedType = target
+    }
+  }
+
+  const nextContent = Array.isArray(record.content)
+    ? normalizeLegacyMediaJson(record.content, knownNodeNames)
+    : record.content
+
+  if (renamedType === null && nextContent === record.content) return input
+  return {
+    ...record,
+    ...(renamedType !== null ? { type: renamedType } : {}),
+    ...(nextContent !== record.content ? { content: nextContent } : {})
+  } as T
 }

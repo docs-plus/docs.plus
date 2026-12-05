@@ -3,7 +3,13 @@ import { ChangeSet, simplifyChanges } from '@tiptap/pm/changeset'
 import { type Node as PMNode, Schema } from '@tiptap/pm/model'
 import { StepMap } from '@tiptap/pm/transform'
 
-import { buildBlockRanges, buildDiffTokenEncoder, diffDocRanges, matchBlocks } from './index'
+import {
+  buildBlockRanges,
+  buildDiffTokenEncoder,
+  diffDocRanges,
+  matchBlocks,
+  matchDocBlocks
+} from './index'
 
 const schema = new Schema({
   nodes: {
@@ -303,5 +309,58 @@ describe('buildBlockRanges', () => {
     ])
     expect(buildBlockRanges(doc, ['heading'])).toBeNull()
     expect(buildBlockRanges(doc, ['paragraph', 'heading'])).toBeNull()
+  })
+})
+
+describe('matchDocBlocks', () => {
+  test('coalesces adjacent text nodes whose marks differ only in volatile attrs (toc-id)', () => {
+    const fragmented = makeDoc([
+      p(
+        {
+          type: 'text',
+          text: 'hel',
+          marks: [{ type: 'link', attrs: { href: 'https://docs.plus', 'toc-id': 'id-1' } }]
+        },
+        {
+          type: 'text',
+          text: 'lo',
+          marks: [{ type: 'link', attrs: { href: 'https://docs.plus', 'toc-id': 'id-2' } }]
+        }
+      )
+    ])
+    const merged = makeDoc([
+      p({
+        type: 'text',
+        text: 'hello',
+        marks: [{ type: 'link', attrs: { href: 'https://docs.plus', 'toc-id': 'id-3' } }]
+      })
+    ])
+
+    // ProseMirror kept the two fragmented text nodes separate because raw toc-id attrs differed.
+    expect(fragmented.child(0).childCount).toBe(2)
+    expect(merged.child(0).childCount).toBe(1)
+
+    const result = matchDocBlocks(fragmented, merged)
+    expect(result.matches).toEqual([{ kind: 'unchanged', a: 0, b: 0 }])
+    expect(result.coarse).toBe(false)
+    expect(diffDocRanges(fragmented, merged)).toEqual({ changes: [], coarse: false })
+  })
+
+  test('shares one token encoder across before and after regardless of mark appearance order', () => {
+    const before = makeDoc([
+      p({ type: 'text', text: 'first', marks: [{ type: 'strong' }] }),
+      p({ type: 'text', text: 'second', marks: [{ type: 'italic' }] })
+    ])
+    const after = makeDoc([
+      p({ type: 'text', text: 'second', marks: [{ type: 'italic' }] }),
+      p({ type: 'text', text: 'first', marks: [{ type: 'strong' }] })
+    ])
+
+    const result = matchDocBlocks(before, after)
+    expect(result.matches.filter((m) => m.kind === 'unchanged')).toHaveLength(1)
+    expect(result.startsA).toEqual([0, before.child(0).nodeSize])
+    expect(result.startsB).toEqual([0, after.child(0).nodeSize])
+    expect(result.blocksBefore).toBe(2)
+    expect(result.blocksAfter).toBe(2)
   })
 })

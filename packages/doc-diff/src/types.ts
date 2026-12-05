@@ -90,3 +90,12 @@ export interface SectionPrints {
 export interface ComputeSectionPrintsOptions {
   maxSections?: number
 }
+
+export interface MatchDocBlocksResult {
+  matches: BlockMatch[]
+  startsA: number[]
+  startsB: number[]
+  blocksBefore: number
+  blocksAfter: number
+  coarse: boolean
+}

@@ -17,6 +17,7 @@ This package is private and ships inside docs.plus, so each heading names the do
 - Adds bounded SHA-256 section prints (`SECTION_PRINT_VERSION`, `DEFAULT_MAX_PRINT_SECTIONS`). Worker saves and WebSocket reads detect section changes without decoding snapshots ([#865](https://github.com/docs-plus/docs.plus/issues/865)).
 - Adds `nodeSummary.ts` (`humanizeNodeType`, `isTrackedNonTextLeaf`, `isMermaidCodeBlock`, `readNodeDetail`, `isMediaSourceReplaced`, `LEGACY_MEDIA_NODE_RENAMES`, `collectTrackedLeaves`, `collectCompleteMermaidBlocks`, `collectTouchedMermaidBlocks`) so email digests and History Compare share one label, media-replacement, and non-text node collector contract ([#864](https://github.com/docs-plus/docs.plus/issues/864)).
 - Tracks built-in `buildDiffTokenEncoder()` instances via `WeakSet` so passing the default encoder keeps fast block-key hashing active in `diffDocRanges` ([#864](https://github.com/docs-plus/docs.plus/issues/864)).
+- Adds `sections.ts` (`segmentSections` with optional `includeText`, `sanitizePlainText`, iterative `blockText`), `parseSectionPrints`, `diffSectionPrints`, `isRekeyedSectionPrint`, zero-clone `isEmptySection`, `matchDocBlocks` (fixing adjacent equal-mark volatile-attribute coalescing in `appendFastFingerprint`), copy-on-write `normalizeLegacyMediaJson`, `isPMNode`, and lazy `TextEncoder` plus a browser-safe `globalThis.Bun?.CryptoHasher` fast path.
 
 ### Internal
 

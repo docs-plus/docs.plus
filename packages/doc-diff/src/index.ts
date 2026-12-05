@@ -5,8 +5,11 @@ export {
   canonicalizeNode,
   canonicalSection,
   computeSectionPrints,
+  diffSectionPrints,
   hashSectionPrint,
+  isRekeyedSectionPrint,
   isUsableTocId,
+  parseSectionPrints,
   sectionNodes
 } from './canonical'
 export { matchBlocks } from './matchBlocks'
@@ -14,17 +17,29 @@ export {
   collectCompleteMermaidBlocks,
   collectTouchedMermaidBlocks,
   collectTrackedLeaves,
+  hasLegacyMediaNodes,
   humanizeNodeType,
   isMediaSourceReplaced,
   isMermaidCodeBlock,
+  isPMNode,
   isTrackedNonTextLeaf,
   LEGACY_MEDIA_NODE_RENAMES,
   type NodeHit,
   NON_TEXT_NODE_LABELS,
+  normalizeLegacyMediaJson,
   readNodeDetail,
   SILENT_LEAF_NODE_TYPES
 } from './nodeSummary'
-export { buildBlockRanges, diffDocRanges } from './prosemirrorDiff'
+export { buildBlockRanges, diffDocRanges, matchDocBlocks } from './prosemirrorDiff'
+export {
+  blockText,
+  type DocumentSection,
+  type PmJsonDoc,
+  type PmJsonNode,
+  sanitizePlainText,
+  segmentSections,
+  type SegmentSectionsOptions
+} from './sections'
 export { base64UrlEncode, sha256Base64Url, sha256Bytes } from './sha256'
 export { buildDiffTokenEncoder } from './tokenEncoder'
 export type {
@@ -36,6 +51,7 @@ export type {
   DiffDocRangesResult,
   DiffToken,
   DocRange,
+  MatchDocBlocksResult,
   SectionInput,
   SectionPrints,
   TextChangeSpan

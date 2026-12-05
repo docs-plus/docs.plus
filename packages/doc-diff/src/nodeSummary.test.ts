@@ -5,10 +5,13 @@ import {
   collectCompleteMermaidBlocks,
   collectTouchedMermaidBlocks,
   collectTrackedLeaves,
+  hasLegacyMediaNodes,
   humanizeNodeType,
   isMediaSourceReplaced,
   isMermaidCodeBlock,
+  isPMNode,
   isTrackedNonTextLeaf,
+  normalizeLegacyMediaJson,
   readNodeDetail
 } from './nodeSummary'
 
@@ -176,5 +179,44 @@ describe('nodeSummary', () => {
     expect(collectTouchedMermaidBlocks(doc, mermaidStart, mermaidEnd)).toEqual([
       { node: mermaidNode, pos: mermaidStart }
     ])
+  })
+
+  test('normalizeLegacyMediaJson returns exact input reference on modern docs and rewrites legacy PascalCase media', () => {
+    const modernDoc = {
+      type: 'doc',
+      content: [
+        { type: 'paragraph', content: [{ type: 'text', text: 'Hello' }] },
+        { type: 'image', attrs: { src: 'https://cdn.test/a.png' } }
+      ]
+    }
+    expect(hasLegacyMediaNodes(modernDoc)).toBe(false)
+    expect(normalizeLegacyMediaJson(modernDoc)).toBe(modernDoc)
+    expect(normalizeLegacyMediaJson(modernDoc, schema.nodes)).toBe(modernDoc)
+
+    const legacyDoc = {
+      type: 'doc',
+      content: [
+        { type: 'Image', attrs: { src: 'https://cdn.test/old.png' } },
+        { type: 'Twitter', attrs: { src: 'https://x.com/u/status/1' } }
+      ]
+    }
+    expect(hasLegacyMediaNodes(legacyDoc)).toBe(true)
+
+    const normalizedAll = normalizeLegacyMediaJson(legacyDoc)
+    expect(normalizedAll).not.toBe(legacyDoc)
+    expect(normalizedAll.content.map((n) => n.type)).toEqual(['image', 'x'])
+    expect(hasLegacyMediaNodes(normalizedAll)).toBe(false)
+
+    // With `knownNodeNames` (`schema.nodes` knows `image`, not `x`), only `Image` is rewritten.
+    const normalizedSchema = normalizeLegacyMediaJson(legacyDoc, schema.nodes)
+    expect(normalizedSchema.content.map((n) => n.type)).toEqual(['image', 'Twitter'])
+
+    const pmDoc = schema.nodeFromJSON({
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [{ type: 'text', text: 'hi' }] }]
+    })
+    expect(isPMNode(pmDoc)).toBe(true)
+    expect(isPMNode(modernDoc)).toBe(false)
+    expect(isPMNode(null)).toBe(false)
   })
 })

@@ -2,12 +2,11 @@ import type { TokenEncoder } from '@tiptap/pm/changeset'
 import type { Mark, Node as PMNode } from '@tiptap/pm/model'
 
 import { canonicalizeAttrs } from './canonical'
+import { compareStrings } from './internal'
 import type { DiffToken } from './types'
 
 /** Above every Unicode code point, so `markSetId * MARK_STRIDE + char` stays injective. */
 const MARK_STRIDE = 0x200000
-
-const compareStrings = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 
 /** Sorted, null-free, volatile-free attrs string matching `canonicalizeNode`. */
 const stableAttrs = (attrs: Record<string, unknown> | null | undefined): string => {

@@ -12,6 +12,7 @@ import {
   type DiffDocRangesResult,
   type DiffToken,
   type DocRange,
+  type MatchDocBlocksResult,
   MAX_DIFF_LCS_CELLS,
   type TextChangeSpan
 } from './types'
@@ -33,7 +34,11 @@ interface DiffContext {
   coarse: boolean
 }
 
-/** Length-prefixed node fingerprint matching `buildDiffTokenEncoder` without `toJSON()`. */
+/**
+ * Length-prefixed node fingerprint matching `buildDiffTokenEncoder` without `toJSON()`.
+ * Coalesces consecutive text children that encode to the same mark token (e.g. links
+ * whose marks differ only in volatile `toc-id` attrs), matching `canonicalizeContent`.
+ */
 const appendFastFingerprint = (
   node: PMNode,
   encoder: TokenEncoder<DiffToken>,
@@ -41,6 +46,7 @@ const appendFastFingerprint = (
 ): void => {
   if (node.isText) {
     const text = node.text ?? ''
+    if (text.length === 0) return
     const markToken = encoder.encodeCharacter(0, node.marks)
     parts.push(`T${String(markToken)}:${text.length}:${text}`)
     return
@@ -51,9 +57,35 @@ const appendFastFingerprint = (
     return
   }
   parts.push(`O${startTok.length}:${startTok}`)
-  for (let i = 0; i < node.childCount; i += 1) {
-    appendFastFingerprint(node.child(i), encoder, parts)
+  let pendingMark: DiffToken | null = null
+  let pendingText = ''
+  const flushPendingText = (): void => {
+    if (pendingMark === null) return
+    if (pendingText.length > 0) {
+      parts.push(`T${String(pendingMark)}:${pendingText.length}:${pendingText}`)
+    }
+    pendingMark = null
+    pendingText = ''
   }
+  for (let i = 0; i < node.childCount; i += 1) {
+    const child = node.child(i)
+    if (child.isText) {
+      const text = child.text ?? ''
+      if (text.length === 0) continue
+      const markToken = encoder.encodeCharacter(0, child.marks)
+      if (pendingMark === markToken) {
+        pendingText += text
+      } else {
+        flushPendingText()
+        pendingMark = markToken
+        pendingText = text
+      }
+      continue
+    }
+    flushPendingText()
+    appendFastFingerprint(child, encoder, parts)
+  }
+  flushPendingText()
   const endTok = String(encoder.encodeNodeEnd(node))
   parts.push(`C${endTok.length}:${endTok}`)
 }
@@ -151,6 +183,20 @@ const trimTokens = (
   return { prefix, endA, endB }
 }
 
+const walkChildren = (
+  parent: PMNode,
+  contentStart: number,
+  visit: (child: PMNode, offset: number, endOffset: number) => void
+): void => {
+  let offset = contentStart
+  for (let i = 0; i < parent.childCount; i += 1) {
+    const child = parent.child(i)
+    const endOffset = offset + child.nodeSize
+    visit(child, offset, endOffset)
+    offset = endOffset
+  }
+}
+
 const extractChildSlice = (parent: PMNode, range?: DocRange): ChildSlice => {
   const from = range ? Math.max(0, Math.min(range.from, parent.content.size)) : 0
   const to = range ? Math.max(from, Math.min(range.to, parent.content.size)) : parent.content.size
@@ -158,16 +204,12 @@ const extractChildSlice = (parent: PMNode, range?: DocRange): ChildSlice => {
 
   const children: PMNode[] = []
   const starts: number[] = []
-  let offset = 0
-  for (let i = 0; i < parent.childCount; i += 1) {
-    const child = parent.child(i)
-    const endOffset = offset + child.nodeSize
+  walkChildren(parent, 0, (child, offset, endOffset) => {
     if (offset >= from && endOffset <= to) {
       children.push(child)
       starts.push(offset)
     }
-    offset = endOffset
-  }
+  })
 
   const aligned =
     children.length > 0 &&
@@ -180,6 +222,34 @@ const extractChildSlice = (parent: PMNode, range?: DocRange): ChildSlice => {
 const pushSpan = (spans: TextChangeSpan[], span: TextChangeSpan): void => {
   if (span.fromA === span.toA && span.fromB === span.toB) return
   spans.push(span)
+}
+
+const pushTrimmedDiffSpan = (
+  tokA: readonly DiffToken[],
+  baseA: number,
+  tokB: readonly DiffToken[],
+  baseB: number,
+  ctx: DiffContext,
+  onSmallReplacement?: () => void
+): void => {
+  const { prefix, endA, endB } = trimTokens(tokA, tokB, ctx.encoder)
+  const remA = endA - prefix
+  const remB = endB - prefix
+  if (remA === 0 && remB === 0) return
+
+  const isSimpleSpan = remA === 0 || remB === 0 || (remA === 1 && remB === 1)
+  if (!isSimpleSpan && onSmallReplacement && remA + remB <= ctx.maxBlockTokens) {
+    onSmallReplacement()
+    return
+  }
+
+  if (!isSimpleSpan) ctx.coarse = true
+  pushSpan(ctx.spans, {
+    fromA: baseA + prefix,
+    toA: baseA + endA,
+    fromB: baseB + prefix,
+    toB: baseB + endB
+  })
 }
 
 const diffShardWithChangeSet = (
@@ -217,14 +287,26 @@ const childrenWithStarts = (
 ): { children: PMNode[]; starts: number[] } => {
   const children: PMNode[] = []
   const starts: number[] = []
-  let offset = contentStart
-  for (let i = 0; i < parent.childCount; i += 1) {
-    const child = parent.child(i)
+  walkChildren(parent, contentStart, (child, offset) => {
     children.push(child)
     starts.push(offset)
-    offset += child.nodeSize
-  }
+  })
   return { children, starts }
+}
+
+const collectChildrenWithKeys = (
+  parent: PMNode | null,
+  encoder: TokenEncoder<DiffToken>,
+  useFastBlockKey: boolean
+): { keys: BlockKey[]; starts: number[] } => {
+  const keys: BlockKey[] = []
+  const starts: number[] = []
+  if (parent === null) return { keys, starts }
+  walkChildren(parent, 0, (child, offset) => {
+    keys.push(blockKeyOf(child, encoder, useFastBlockKey))
+    starts.push(offset)
+  })
+  return { keys, starts }
 }
 
 const diffChangedBlock = (
@@ -278,33 +360,9 @@ const diffChangedBlock = (
   const tokB: DiffToken[] = []
   collectNodeTokens(blockA, ctx.encoder, tokA)
   collectNodeTokens(blockB, ctx.encoder, tokB)
-  const { prefix, endA, endB } = trimTokens(tokA, tokB, ctx.encoder)
-  const remA = endA - prefix
-  const remB = endB - prefix
-  if (remA === 0 && remB === 0) return
-
-  if (remA === 0 || remB === 0 || (remA === 1 && remB === 1)) {
-    pushSpan(ctx.spans, {
-      fromA: startA + prefix,
-      toA: startA + endA,
-      fromB: startB + prefix,
-      toB: startB + endB
-    })
-    return
-  }
-
-  if (remA + remB <= ctx.maxBlockTokens) {
+  pushTrimmedDiffSpan(tokA, startA, tokB, startB, ctx, () =>
     diffShardWithChangeSet(parentTypeA, [blockA], startA, parentTypeB, [blockB], startB, ctx)
-    return
-  }
-
-  ctx.coarse = true
-  pushSpan(ctx.spans, {
-    fromA: startA + prefix,
-    toA: startA + endA,
-    fromB: startB + prefix,
-    toB: startB + endB
-  })
+  )
 }
 
 const diffChildList = (
@@ -494,18 +552,7 @@ export const diffDocRanges = (
     const tokB: DiffToken[] = []
     collectFragmentRangeTokens(docA.content, ctx.encoder, sliceA.from, sliceA.to, tokA)
     collectFragmentRangeTokens(docB.content, ctx.encoder, sliceB.from, sliceB.to, tokB)
-    const { prefix, endA, endB } = trimTokens(tokA, tokB, ctx.encoder)
-    const remA = endA - prefix
-    const remB = endB - prefix
-    if (remA > 0 || remB > 0) {
-      if (remA > 0 && remB > 0 && !(remA === 1 && remB === 1)) ctx.coarse = true
-      pushSpan(ctx.spans, {
-        fromA: sliceA.from + prefix,
-        toA: sliceA.from + endA,
-        fromB: sliceB.from + prefix,
-        toB: sliceB.from + endB
-      })
-    }
+    pushTrimmedDiffSpan(tokA, sliceA.from, tokB, sliceB.from, ctx)
   }
 
   if (ctx.spans.length === 0 || options?.simplify === false) {
@@ -540,4 +587,28 @@ export const buildBlockRanges = (doc: PMNode, types: readonly string[]): BlockRa
     offset += child.nodeSize
   }
   return ranges
+}
+
+/**
+ * Matches top-level blocks of two ProseMirror docs using one shared token encoder
+ * and fast volatile-free block fingerprints (zero `child.toJSON()` allocations).
+ */
+export function matchDocBlocks(
+  before: PMNode | null,
+  after: PMNode,
+  options?: { maxLcsCells?: number }
+): MatchDocBlocksResult {
+  const encoder = buildDiffTokenEncoder()
+  const { keys: keysA, starts: startsA } = collectChildrenWithKeys(before, encoder, true)
+  const { keys: keysB, starts: startsB } = collectChildrenWithKeys(after, encoder, true)
+
+  const { matches, coarse } = matchBlocks(keysA, keysB, options?.maxLcsCells ?? MAX_DIFF_LCS_CELLS)
+  return {
+    matches,
+    startsA,
+    startsB,
+    blocksBefore: keysA.length,
+    blocksAfter: keysB.length,
+    coarse
+  }
 }
