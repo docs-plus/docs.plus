@@ -169,7 +169,7 @@
     "@tiptap/extension-list": "^3.33.1",
     "@tiptap/extension-mention": "^3.33.1",
     "@tiptap/extension-paragraph": "^3.33.1",
-    "@tiptap/extension-strike": "^3.33.1",
+    "@tiptap/extension-strike": "^3.35.1",
     "@tiptap/extension-subscript": "^3.33.1",
     "@tiptap/extension-superscript": "^3.33.1",
     "@tiptap/extension-table": "^3.33.1",
