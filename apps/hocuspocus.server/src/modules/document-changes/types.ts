@@ -1,7 +1,9 @@
+import type { DocumentSection } from '@docs.plus/doc-diff'
 import type { Logger } from 'pino'
 
 import type { PrismaClient } from '../../generated/prisma/client'
 import type { VerifyServiceRole } from '../../http/serviceRole'
+import type { LargeDecodeGate, LargeDecodeRoute } from '../../lib/largeDecodeGate'
 import type { GetOwnerProfiles, ProfileLite } from '../../lib/profiles'
 
 export type { GetOwnerProfiles, ProfileLite, VerifyServiceRole }
@@ -27,14 +29,7 @@ export interface SectionMagnitude {
  * One heading and the top-level nodes that follow it. The heading node stays
  * whole so the canonical hash covers its level, its text and its marks at once.
  */
-export interface Section {
-  tocId: string | null
-  /** 0 marks the synthetic preamble, which owns no heading and never nests. */
-  level: number
-  headingText: string
-  heading: Record<string, unknown> | null
-  nodes: Record<string, unknown>[]
-}
+export type Section = DocumentSection
 
 /** Both-null is unrepresentable: pairing never emits a pair with no side. */
 export type SectionPair =
@@ -153,25 +148,20 @@ export interface WindowSummary {
 
 export interface SnapshotBytes {
   id: number
-  /** Prisma maps `Bytes` to `Uint8Array`, which has no `.equals` — compare with `Buffer.compare`. */
+  /** Prisma maps `Bytes` to `Uint8Array` — compare via zero-copy `toBufferView(a).equals(toBufferView(b))`. */
   data: Uint8Array
 }
 
-export interface ChangesStore {
-  findMeta: (documentId: string) => Promise<{ deletedAt: Date | null } | null>
-  resolveAnchor: (documentId: string, at: Date) => Promise<AnchorRow | null>
-  fetchWindow: (
-    documentId: string,
-    afterVersion: number,
-    toVersion: number
-  ) => Promise<WindowSummary>
-  fetchPairBytes: (ids: number[]) => Promise<SnapshotBytes[]>
-}
-
 export interface ComputeDeps {
-  prisma: PrismaClient
+  prisma: Pick<PrismaClient, 'documentMetadata' | 'documents' | '$queryRaw'>
   logger: Logger
   getOwnerProfiles: GetOwnerProfiles
+  /** Defaults to the process singleton `largeDecodeGate`. */
+  decodeGate?: LargeDecodeGate
+  /** Defaults to `'document-changes'`; the digest worker passes `'worker-digest-changes'`. */
+  decodeRoute?: LargeDecodeRoute
+  /** Defaults to `LARGE_DECODE_WAIT_MS`; the digest worker passes `WORKER_LARGE_DECODE_WAIT_MS`. */
+  decodeWaitMs?: number
 }
 
 export interface ComputeRequest {
@@ -179,8 +169,6 @@ export interface ComputeRequest {
   since: Date
   until: Date
   scope: ChangesScope
-  /** Set by the REST route to guard multi-MB decodes with `acquireLargeDecode`. */
-  gateLargeDecode?: boolean
 }
 
 export type ComputeDocumentChanges = (request: ComputeRequest) => Promise<ComputeOutcome>

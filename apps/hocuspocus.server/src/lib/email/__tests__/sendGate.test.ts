@@ -2,19 +2,26 @@
  * Pins send-time access/opt-out gates, SMTP-only permanent bounce recording,
  * and the fail-open hourly cap for new-document emails.
  */
+import { UnrecoverableError } from 'bullmq'
 import { describe, expect, it } from 'bun:test'
 
 import type { EmailConfig } from '../../../config/email'
-import type { DigestDocument, EmailJobData } from '../../../types/email.types'
+import type { DigestDocument, EmailDLQData, EmailJobData } from '../../../types/email.types'
 import type { PadLinkRow } from '../../padLink'
+import { buildEmailMessage } from '../delivery'
 import {
   allowNewDocumentNotification,
   NEW_DOC_RATE_KEY,
   NEW_DOC_RATE_LIMIT,
   type NewDocRateStore
 } from '../newDocumentEmail'
-import { EmailSendError } from '../providers/types'
-import { applySendTimeGate, type SendTimeGateDeps, shouldRecordSmtpBounce } from '../queue'
+import { type EmailMessage, EmailSendError } from '../providers/types'
+import {
+  applySendTimeGate,
+  processEmailJob,
+  type SendTimeGateDeps,
+  shouldRecordSmtpBounce
+} from '../worker'
 
 const READER = 'reader-uuid'
 const OWNER = 'owner-uuid'
@@ -201,6 +208,462 @@ describe('applySendTimeGate', () => {
         })
       )
     ).rejects.toThrow('connection timeout')
+  })
+
+  it('reads recipient and pad rows concurrently rather than serially', async () => {
+    const job: EmailJobData = {
+      type: 'digest',
+      payload: {
+        to: 'reader@docs.plus',
+        recipient_name: 'Reader',
+        recipient_id: READER,
+        frequency: 'daily',
+        documents: [digestDoc('doc-public', 'public-doc')],
+        period_end: '2026-12-02T00:00:00.000Z'
+      },
+      created_at: '2026-12-02T00:00:00.000Z'
+    }
+
+    let inFlight = 0
+    let peakInFlight = 0
+    const outcome = await applySendTimeGate(job, {
+      readRecipient: async () => {
+        inFlight++
+        peakInFlight = Math.max(peakInFlight, inFlight)
+        await Bun.sleep(10)
+        inFlight--
+        return { deleted_at: null, notification_preferences: { email_enabled: true } }
+      },
+      readPadRows: async () => {
+        inFlight++
+        peakInFlight = Math.max(peakInFlight, inFlight)
+        await Bun.sleep(10)
+        inFlight--
+        return [padRow()]
+      }
+    })
+
+    expect(outcome.action).toBe('send')
+    expect(peakInFlight).toBe(2)
+  })
+})
+
+describe('processEmailJob (send-time digest fit, dedupe, SMTP bounce & DLQ)', () => {
+  const smtpReady: EmailConfig = {
+    status: 'ready',
+    from: 'notify@docs.plus',
+    provider: { name: 'smtp', host: 'smtp.test', port: 587, secure: false },
+    keyNamespace: 'docs.plus'
+  }
+  const resendReady: EmailConfig = {
+    status: 'ready',
+    from: 'notify@docs.plus',
+    provider: { name: 'resend', apiKey: 're_test' },
+    keyNamespace: 'docs.plus'
+  }
+  const UNSUB_SECRET = '0123456789abcdef0123456789abcdef'
+
+  const makeSentLogPrisma = (existingMessageId: string | null = null) => {
+    const created: Array<Record<string, unknown>> = []
+    const prisma = {
+      emailSentLog: {
+        findUnique: async () => (existingMessageId ? { messageId: existingMessageId } : null),
+        create: async (args: { data: Record<string, unknown> }) => {
+          created.push(args.data)
+          return args.data
+        }
+      },
+      documentMetadata: {
+        findMany: async () => []
+      }
+    } as unknown as Parameters<typeof processEmailJob>[1]['prisma']
+    return { prisma, created }
+  }
+
+  const heavyDigestDoc = (id: string, slug: string): DigestDocument => ({
+    name: slug,
+    slug,
+    url: `https://docs.plus/${slug}`,
+    workspace_id: id,
+    channels: [
+      {
+        name: 'general',
+        id: `ch-${id}`,
+        url: `https://docs.plus/${slug}?chatroom=ch-${id}`,
+        notifications: Array.from({ length: 4 }, (_, idx) => ({
+          type: 'mention' as const,
+          sender_name: `User ${idx}`,
+          message_preview: `Message ${idx} in ${slug}: ${'detail '.repeat(35)}`,
+          action_url: `https://docs.plus/${slug}?chatroom=ch-${id}`,
+          created_at: new Date(Date.UTC(2026, 11, 2, idx, 0, 0)).toISOString()
+        }))
+      }
+    ]
+  })
+
+  it('fits digest HTML after applySendTimeGate strips newly-Private docs and recomputes single-doc footer/List-ID', async () => {
+    const publicDoc = heavyDigestDoc('doc-public', 'public-doc')
+    const privateDoc = heavyDigestDoc('doc-private', 'private-doc')
+    const jobData: EmailJobData = {
+      type: 'digest',
+      payload: {
+        to: 'reader@docs.plus',
+        recipient_name: 'Reader',
+        recipient_id: READER,
+        frequency: 'daily',
+        documents: [publicDoc, privateDoc],
+        period_end: '2026-12-02T12:00:00.000Z',
+        queue_ids: ['q-pub', 'q-priv'],
+        queue_ids_by_doc: { 'doc-public': ['q-pub'], 'doc-private': ['q-priv'] },
+        max_bytes: 90 * 1024
+      },
+      created_at: '2026-12-02T12:00:00.000Z'
+    }
+
+    const delivered: EmailMessage[] = []
+    const settled: Array<{ ids: readonly string[]; status: string }> = []
+    const { prisma, created } = makeSentLogPrisma()
+
+    const result = await processEmailJob(
+      { id: 'digest-1', data: jobData, attemptsMade: 0 },
+      {
+        prisma,
+        delivery: resendReady,
+        readRecipient: async () => ({
+          deleted_at: null,
+          notification_preferences: { email_enabled: true }
+        }),
+        readPadRows: async () => [
+          padRow({ documentId: 'doc-public', slug: 'public-doc' }),
+          padRow({ documentId: 'doc-private', slug: 'private-doc', isPrivate: true })
+        ],
+        buildMessage: (data) =>
+          buildEmailMessage(data, {
+            from: resendReady.from,
+            appUrl: 'https://docs.plus',
+            unsubscribeSecret: UNSUB_SECRET,
+            apiOrigin: 'https://api.docs.plus'
+          }),
+        deliver: async (msg) => {
+          delivered.push(msg)
+          return { messageId: 'msg-123' }
+        },
+        settleStatuses: async (ids, update) => {
+          settled.push({ ids, status: update.status })
+        }
+      }
+    )
+
+    expect(result).toEqual({ success: true, message_id: 'msg-123' })
+    expect(delivered).toHaveLength(1)
+    expect(delivered[0]!.html).toContain('public-doc')
+    expect(delivered[0]!.html).not.toContain('private-doc')
+    // Single remaining doc gets single-doc List-ID and signed unfollow_doc footer link.
+    expect(delivered[0]!.headers?.['List-ID']).toBe('"public-doc" <digest-doc-public.docs.plus>')
+    expect(delivered[0]!.html).toContain('Unfollow doc')
+    expect(created).toHaveLength(1)
+    expect(settled).toEqual([
+      { ids: ['q-pub'], status: 'sent' },
+      { ids: ['q-priv'], status: 'skipped' }
+    ])
+  })
+
+  it('skips rendering completely when applySendTimeGate rejects all docs', async () => {
+    let buildCalls = 0
+    const { prisma } = makeSentLogPrisma()
+    const settled: Array<{ ids: readonly string[]; status: string }> = []
+
+    const result = await processEmailJob(
+      {
+        id: 'digest-skip',
+        data: {
+          type: 'digest',
+          payload: {
+            to: 'reader@docs.plus',
+            recipient_name: 'Reader',
+            recipient_id: READER,
+            frequency: 'daily',
+            documents: [heavyDigestDoc('doc-private', 'private-doc')],
+            period_end: '2026-12-02T12:00:00.000Z',
+            queue_ids: ['q-priv'],
+            max_bytes: 90 * 1024
+          },
+          created_at: '2026-12-02T12:00:00.000Z'
+        },
+        attemptsMade: 0
+      },
+      {
+        prisma,
+        delivery: resendReady,
+        readRecipient: async () => ({
+          deleted_at: null,
+          notification_preferences: { email_enabled: true }
+        }),
+        readPadRows: async () => [padRow({ documentId: 'doc-private', isPrivate: true })],
+        buildMessage: (data) => {
+          buildCalls++
+          return buildEmailMessage(data, { from: resendReady.from, appUrl: 'https://docs.plus' })
+        },
+        deliver: async () => {
+          throw new Error('must not deliver skipped digest')
+        },
+        settleStatuses: async (ids, update) => {
+          settled.push({ ids, status: update.status })
+        }
+      }
+    )
+
+    expect(result).toEqual({
+      success: false,
+      skipped: true,
+      error: 'No openable documents remaining'
+    })
+    expect(buildCalls).toBe(0)
+    expect(settled).toEqual([{ ids: ['q-priv'], status: 'skipped' }])
+  })
+
+  it('skips re-fitting legacy digest jobs with max_bytes === undefined and shrinks when max_bytes is set', () => {
+    const oversizedDoc = heavyDigestDoc('doc-big', 'big-doc')
+    const basePayload = {
+      to: 'reader@docs.plus',
+      recipient_name: 'Reader',
+      recipient_id: READER,
+      frequency: 'daily' as const,
+      documents: [oversizedDoc],
+      period_end: '2026-12-02T12:00:00.000Z'
+    }
+    const legacyMsg = buildEmailMessage(
+      { type: 'digest', payload: basePayload, created_at: '2026-12-02T12:00:00.000Z' },
+      { from: resendReady.from, appUrl: 'https://docs.plus' }
+    )
+    const capBytes = Buffer.byteLength(legacyMsg.html, 'utf8') - 500
+    const fittedMsg = buildEmailMessage(
+      {
+        type: 'digest',
+        payload: { ...basePayload, max_bytes: capBytes },
+        created_at: '2026-12-02T12:00:00.000Z'
+      },
+      { from: resendReady.from, appUrl: 'https://docs.plus' }
+    )
+
+    expect(legacyMsg.html).toContain('Message 0 in big-doc')
+    expect(Buffer.byteLength(fittedMsg.html, 'utf8')).toBeLessThanOrEqual(capBytes)
+    expect(fittedMsg.html).not.toContain('Message 0 in big-doc')
+  })
+
+  it('settles EmailSentLog-deduped retries without resending', async () => {
+    const { prisma } = makeSentLogPrisma('orig-msg-99')
+    const settled: Array<{ ids: readonly string[]; status: string }> = []
+    let deliverCalls = 0
+
+    const result = await processEmailJob(
+      {
+        id: 'email-q-1',
+        data: {
+          type: 'notification',
+          payload: {
+            queue_id: 'q-1',
+            to: 'reader@docs.plus',
+            recipient_name: 'Reader',
+            recipient_id: READER,
+            sender_name: 'Sender',
+            notification_type: 'mention',
+            message_preview: 'hi',
+            document_id: 'doc-public'
+          },
+          created_at: '2026-12-02T00:00:00.000Z'
+        },
+        attemptsMade: 1
+      },
+      {
+        prisma,
+        delivery: resendReady,
+        deliver: async () => {
+          deliverCalls++
+          return { messageId: 'should-not-happen' }
+        },
+        settleStatuses: async (ids, update) => {
+          settled.push({ ids, status: update.status })
+        }
+      }
+    )
+
+    expect(result).toEqual({ success: true, message_id: 'orig-msg-99', deduplicated: true })
+    expect(deliverCalls).toBe(0)
+    expect(settled).toEqual([{ ids: ['q-1'], status: 'sent' }])
+  })
+
+  it('re-partitions digest rows on EmailSentLog retry so dropped private/trashed docs settle skipped, never sent', async () => {
+    const publicDoc = heavyDigestDoc('doc-public', 'public-doc')
+    const privateDoc = heavyDigestDoc('doc-private', 'private-doc')
+    const jobData: EmailJobData = {
+      type: 'digest',
+      payload: {
+        to: 'reader@docs.plus',
+        recipient_name: 'Reader',
+        recipient_id: READER,
+        frequency: 'daily',
+        documents: [publicDoc, privateDoc],
+        period_end: '2026-12-02T12:00:00.000Z',
+        queue_ids: ['q-pub', 'q-priv-1', 'q-priv-2'],
+        queue_ids_by_doc: {
+          'doc-public': ['q-pub'],
+          'doc-private': ['q-priv-1', 'q-priv-2']
+        }
+      },
+      created_at: '2026-12-02T12:00:00.000Z'
+    }
+
+    let recordedMessageId: string | null = null
+    const prisma = {
+      emailSentLog: {
+        findUnique: async () => (recordedMessageId ? { messageId: recordedMessageId } : null),
+        create: async (args: { data: { messageId: string } }) => {
+          recordedMessageId = args.data.messageId
+          return args.data
+        }
+      },
+      documentMetadata: {
+        findMany: async () => []
+      }
+    } as unknown as Parameters<typeof processEmailJob>[1]['prisma']
+
+    let deliverCalls = 0
+    let failFirstSkipSettle = true
+    const settledOnRetry: Array<{ ids: readonly string[]; status: string }> = []
+    const sharedDeps = {
+      prisma,
+      delivery: resendReady,
+      readRecipient: async () => ({
+        deleted_at: null,
+        notification_preferences: { email_enabled: true }
+      }),
+      readPadRows: async () => [
+        padRow({ documentId: 'doc-public', slug: 'public-doc' }),
+        padRow({ documentId: 'doc-private', slug: 'private-doc', isPrivate: true })
+      ],
+      buildMessage: (data: EmailJobData) =>
+        buildEmailMessage(data, { from: resendReady.from, appUrl: 'https://docs.plus' }),
+      deliver: async () => {
+        deliverCalls++
+        return { messageId: 'msg-partial-1' }
+      }
+    }
+
+    // Attempt 1 delivers only publicDoc, writes EmailSentLog, then fails transiently settling skipped rows.
+    await expect(
+      processEmailJob(
+        { id: 'digest-partial-retry', data: jobData, attemptsMade: 0 },
+        {
+          ...sharedDeps,
+          settleStatuses: async (_ids, update) => {
+            if (update.status === 'skipped' && failFirstSkipSettle) {
+              failFirstSkipSettle = false
+              throw new Error('transient supabase error')
+            }
+          }
+        }
+      )
+    ).rejects.toThrow('transient supabase error')
+    expect(deliverCalls).toBe(1)
+
+    // Attempt 2 hits EmailSentLog dedupe and must still settle privateDoc rows as 'skipped', never 'sent'.
+    const retryResult = await processEmailJob(
+      { id: 'digest-partial-retry', data: jobData, attemptsMade: 1 },
+      {
+        ...sharedDeps,
+        settleStatuses: async (ids, update) => {
+          settledOnRetry.push({ ids, status: update.status })
+        }
+      }
+    )
+
+    expect(retryResult).toEqual({
+      success: true,
+      message_id: 'msg-partial-1',
+      deduplicated: true
+    })
+    expect(deliverCalls).toBe(1)
+    expect(settledOnRetry).toEqual([
+      { ids: ['q-pub'], status: 'sent' },
+      { ids: ['q-priv-1', 'q-priv-2'], status: 'skipped' }
+    ])
+  })
+
+  it('records synchronous SMTP permanent bounce and moves to DLQ, but never for Resend', async () => {
+    const jobData: EmailJobData = {
+      type: 'notification',
+      payload: {
+        queue_id: 'q-bounce',
+        to: 'bad@example.com',
+        recipient_name: 'Bad',
+        recipient_id: READER,
+        sender_name: 'Sender',
+        notification_type: 'mention',
+        message_preview: 'hi',
+        document_id: 'doc-public'
+      },
+      created_at: '2026-12-02T00:00:00.000Z'
+    }
+
+    const smtpBounces: string[] = []
+    const smtpDlq: EmailDLQData[] = []
+    await expect(
+      processEmailJob(
+        { id: 'email-bounce-1', data: jobData, attemptsMade: 0 },
+        {
+          prisma: makeSentLogPrisma().prisma,
+          delivery: smtpReady,
+          readRecipient: async () => ({
+            deleted_at: null,
+            notification_preferences: { email_enabled: true }
+          }),
+          readPadRows: async () => [padRow()],
+          deliver: async () => {
+            throw new EmailSendError('permanent', 'EENVELOPE', '550 5.1.1 user unknown')
+          },
+          recordBounce: async (event) => {
+            smtpBounces.push(event.email)
+            return 'bounce-1'
+          },
+          moveToDlq: async (dlqData) => {
+            smtpDlq.push(dlqData)
+          }
+        }
+      )
+    ).rejects.toBeInstanceOf(UnrecoverableError)
+    expect(smtpBounces).toEqual(['bad@example.com'])
+    expect(smtpDlq).toHaveLength(1)
+    expect(smtpDlq[0]?.failureKind).toBe('permanent')
+
+    const resendBounces: string[] = []
+    const resendDlq: EmailDLQData[] = []
+    await expect(
+      processEmailJob(
+        { id: 'email-bounce-2', data: jobData, attemptsMade: 0 },
+        {
+          prisma: makeSentLogPrisma().prisma,
+          delivery: resendReady,
+          readRecipient: async () => ({
+            deleted_at: null,
+            notification_preferences: { email_enabled: true }
+          }),
+          readPadRows: async () => [padRow()],
+          deliver: async () => {
+            throw new EmailSendError('permanent', 'validation_error', 'invalid recipient')
+          },
+          recordBounce: async (event) => {
+            resendBounces.push(event.email)
+            return 'bounce-2'
+          },
+          moveToDlq: async (dlqData) => {
+            resendDlq.push(dlqData)
+          }
+        }
+      )
+    ).rejects.toBeInstanceOf(UnrecoverableError)
+    expect(resendBounces).toEqual([])
+    expect(resendDlq).toHaveLength(1)
   })
 })
 

@@ -1,18 +1,26 @@
+import { buildDigestEmail, countDigestItems, fitDigestDocuments } from '@docs.plus/email-templates'
 import { describe, expect, test } from 'bun:test'
 import type { Logger } from 'pino'
 
-import type { PadLinkRow } from '../../padLink'
+import { createMemoryRedis } from '../../../../tests/helpers/memory-redis'
+import type { ComputeOutcome, SectionNode } from '../../../modules/document-changes/types'
+import type { DigestDocument } from '../../../types/email.types'
+import { type PadLinkRow, resolveContentChangeAudience } from '../../padLink'
 import { sanitizePlainText } from '../../sanitizePlainText'
 import {
   buildDigestDocuments,
   decideDigestOutcome,
+  DEFAULT_DIGEST_MAX_KB,
   type DigestRawNotification,
   enrichDigestDocuments,
   groupDigestDocuments,
   parseLastVisitStamp,
   planDigestMails,
+  readDigestSettings,
+  resolveDigestSince,
   resolveHeadingLabel,
-  visibleDigestDocuments
+  visibleDigestDocuments,
+  writeDigestSettings
 } from '../digest'
 
 const OWNER = 'owner-uuid'
@@ -316,5 +324,293 @@ describe('enrichDigestDocuments — drops failed stub blocks', () => {
     })
     expect(onThrow[0]?.content_changes).toBeUndefined()
     expect(onThrow[0]?.reviewChangesUrl).toBeUndefined()
+  })
+})
+
+describe('resolveContentChangeAudience guard order', () => {
+  test('enforces tombstone > public > owner > private-no-owner precedence', () => {
+    expect(
+      resolveContentChangeAudience({ deletedAt: null, isPrivate: false, ownerId: OWNER })
+    ).toEqual({ kind: 'all' })
+    expect(
+      resolveContentChangeAudience({ deletedAt: null, isPrivate: true, ownerId: OWNER })
+    ).toEqual({ kind: 'owner', onlyUser: OWNER })
+    expect(
+      resolveContentChangeAudience({ deletedAt: null, isPrivate: true, ownerId: null }).kind
+    ).toBe('none')
+    expect(
+      resolveContentChangeAudience({
+        deletedAt: new Date('2026-09-01T00:00:00.000Z'),
+        isPrivate: false,
+        ownerId: null
+      }).kind
+    ).toBe('none')
+  })
+})
+
+describe('digest enrichment, Last left window & countDigestItems', () => {
+  const DOC_ID = 'V6a648b3056yMseWrj1'
+  const DOC_URL = 'https://docs.plus/api-docs'
+  const DAY = 24 * 60 * 60 * 1000
+  const NOW = new Date('2026-09-04T00:00:00.000Z')
+  const silentLogger = {
+    debug: () => {},
+    info: () => {},
+    warn: () => {},
+    error: () => {}
+  } as unknown as Logger
+
+  const enrichableDoc = (documentId = DOC_ID): DigestDocument => ({
+    name: 'API docs',
+    slug: 'api-docs',
+    url: DOC_URL,
+    workspace_id: documentId,
+    channels: [],
+    content_changes: {
+      document_id: documentId,
+      fromLastLeft: false,
+      since: '2026-09-02T10:00:00.000Z'
+    }
+  })
+
+  const section = (over: Partial<SectionNode> & { text: string }): SectionNode => ({
+    tocId: null,
+    level: 1,
+    status: 'modified',
+    magnitude: null,
+    children: [],
+    ...over
+  })
+
+  const changesResult = (
+    over: { changed?: boolean; sections?: SectionNode[] } = {}
+  ): ComputeOutcome => ({
+    ok: true,
+    result: {
+      documentId: DOC_ID,
+      since: new Date('2026-09-03T00:00:00.000Z'),
+      until: NOW,
+      baseline: null,
+      head: { version: 2, createdAt: NOW },
+      changed: over.changed ?? true,
+      summary: {
+        sectionsAdded: 0,
+        sectionsRemoved: 0,
+        sectionsModified: 1,
+        sectionsMoved: 0,
+        wordsAdded: 3,
+        wordsRemoved: 0,
+        versions: 1,
+        triggers: [],
+        contributors: []
+      },
+      sections: over.sections ?? []
+    }
+  })
+
+  const enrichDeps = (over: Record<string, unknown> = {}) => ({
+    computeChanges: async () => changesResult(),
+    readLastVisits: async (_reader: string, ids: string[]) => new Map(ids.map((id) => [id, null])),
+    logger: silentLogger,
+    recipientId: OWNER,
+    frequency: 'daily' as const,
+    now: NOW,
+    retentionDays: 30,
+    appUrl: APP,
+    ...over
+  })
+
+  test('names a document by slug when title is null or blank and counts content-change docs as 1', () => {
+    for (const title of [null, '']) {
+      const visible = new Map([[DOC_ID, { title, slug: 'api-docs' }]])
+      const [doc] = buildDigestDocuments([carrier(DOC_ID)], visible, APP).documents
+      expect(doc!.name).toBe('api-docs')
+      expect(countDigestItems([doc!])).toBe(1)
+    }
+  })
+
+  test('resolveDigestSince respects Last left, frequency fallbacks, retention clamp, and disabled retention', () => {
+    const visit = new Date(NOW.getTime() - 3 * 60 * 60 * 1000)
+    expect(resolveDigestSince(visit, 'daily', NOW, 30).getTime()).toBe(visit.getTime())
+    expect(resolveDigestSince(null, 'daily', NOW, 30).getTime()).toBe(NOW.getTime() - DAY)
+    expect(resolveDigestSince(null, 'weekly', NOW, 30).getTime()).toBe(NOW.getTime() - 7 * DAY)
+    const stale = new Date(NOW.getTime() - 120 * DAY)
+    expect(resolveDigestSince(stale, 'daily', NOW, 30).getTime()).toBe(NOW.getTime() - 30 * DAY)
+    expect(resolveDigestSince(stale, 'daily', NOW, 0).getTime()).toBe(stale.getTime())
+  })
+
+  test('encodes tocId, keeps removed headings in document order, and drops chat-only headings under fit', async () => {
+    const [ordered] = await enrichDigestDocuments(
+      [enrichableDoc()],
+      enrichDeps({
+        computeChanges: async () =>
+          changesResult({
+            sections: [
+              section({ text: '', level: 0, tocId: 'preamble' }),
+              section({
+                text: 'Alpha',
+                tocId: 'deep id&1',
+                children: [section({ text: 'Beta', level: 2, tocId: 'beta', status: 'removed' })]
+              }),
+              section({ text: 'Sibling', tocId: null, status: 'added' })
+            ]
+          })
+      })
+    )
+    const rows = ordered!.content_changes!.sections!
+    expect(rows.map((r) => r.text)).toEqual(['', 'Alpha', 'Beta', 'Sibling'])
+    expect(rows[0]!.url).toBe(DOC_URL)
+    expect(rows[1]!.url).toBe(`${DOC_URL}?id=deep+id%261`)
+    expect(rows[3]!.url).toBe(DOC_URL)
+
+    const docWithChats = enrichableDoc()
+    docWithChats.channels = [
+      {
+        name: 'quiet',
+        id: 'quiet',
+        url: `${DOC_URL}?chatroom=quiet`,
+        notifications: [
+          {
+            type: 'message',
+            sender_name: 'Lena',
+            message_preview: 'Only a chat here.',
+            action_url: `${DOC_URL}?chatroom=quiet`,
+            created_at: '2026-09-21T09:00:00.000Z'
+          }
+        ]
+      },
+      {
+        name: 'moved',
+        id: 'moved',
+        url: `${DOC_URL}?chatroom=moved`,
+        notifications: [
+          {
+            type: 'message',
+            sender_name: 'Lena',
+            message_preview: 'Moved it up.',
+            action_url: `${DOC_URL}?chatroom=moved`,
+            created_at: '2026-09-21T10:00:00.000Z'
+          }
+        ]
+      }
+    ]
+    const [enriched] = await enrichDigestDocuments(
+      [docWithChats],
+      enrichDeps({
+        computeChanges: async () =>
+          changesResult({
+            sections: [
+              section({ text: 'Quiet', tocId: 'quiet', status: 'unchanged' }),
+              section({ text: 'Moved', tocId: 'moved', status: 'moved' })
+            ]
+          })
+      })
+    )
+    expect(enriched!.content_changes?.sections?.map((r) => r.text)).toEqual(['Quiet', 'Moved'])
+    const fitted = fitDigestDocuments(
+      {
+        recipientName: 'Ada',
+        frequency: 'daily',
+        documents: [enriched!],
+        periodEnd: '2026-09-03T00:00:00.000Z'
+      },
+      1
+    )
+    expect(fitted[0]!.content_changes?.sections?.map((r) => r.text)).toEqual(['Moved'])
+    expect(fitted[0]!.content_changes?.sections?.[0]!.chats).toBeUndefined()
+  })
+
+  test('tracks fromLastLeft accurately, drops unchanged blocks, and places heading chats under their heading', async () => {
+    const [unchanged] = await enrichDigestDocuments(
+      [enrichableDoc()],
+      enrichDeps({ computeChanges: async () => changesResult({ changed: false, sections: [] }) })
+    )
+    expect(unchanged!.content_changes).toBeUndefined()
+
+    const [withVisit] = await enrichDigestDocuments(
+      [enrichableDoc()],
+      enrichDeps({
+        computeChanges: async () =>
+          changesResult({ sections: [section({ text: 'Intro', tocId: 'intro' })] }),
+        readLastVisits: async (_r: string, ids: string[]) =>
+          new Map(ids.map((id) => [id, new Date(NOW.getTime() - 17 * 60 * 1000)]))
+      })
+    )
+    expect(withVisit!.content_changes?.fromLastLeft).toBe(true)
+
+    const [clamped] = await enrichDigestDocuments(
+      [enrichableDoc()],
+      enrichDeps({
+        computeChanges: async () =>
+          changesResult({ sections: [section({ text: 'Intro', tocId: 'intro' })] }),
+        readLastVisits: async (_r: string, ids: string[]) =>
+          new Map(ids.map((id) => [id, new Date(NOW.getTime() - 120 * DAY)]))
+      })
+    )
+    expect(clamped!.content_changes?.fromLastLeft).toBe(false)
+    expect(clamped!.content_changes?.since).toBe(new Date(NOW.getTime() - 30 * DAY).toISOString())
+
+    const { html, text } = buildDigestEmail({
+      recipientName: 'Ada',
+      frequency: 'daily',
+      documents: [enrichableDoc()],
+      periodEnd: '2026-09-03T00:00:00.000Z'
+    })
+    expect(html).toContain('✏️ Changed in the last day.')
+    expect(text).toContain('✏️ Changed in the last day.')
+  })
+})
+
+describe('readDigestSettings & writeDigestSettings (1-MGET Redis settings)', () => {
+  test('returns defaults when Redis is null or errors, and reads both keys in 1 MGET', async () => {
+    expect(await readDigestSettings(null)).toEqual({
+      grouping: 'auto',
+      maxKb: DEFAULT_DIGEST_MAX_KB
+    })
+
+    const failing = {
+      mget: async () => {
+        throw new Error('redis unavailable')
+      }
+    }
+    expect(await readDigestSettings(failing)).toEqual({
+      grouping: 'auto',
+      maxKb: DEFAULT_DIGEST_MAX_KB
+    })
+
+    const redis = createMemoryRedis()
+    let mgetCalls = 0
+    const origMget = redis.mget.bind(redis)
+    const countedRedis = {
+      mget: async (...keys: string[]) => {
+        mgetCalls++
+        return origMget(...keys)
+      },
+      set: redis.set.bind(redis)
+    }
+
+    expect(await readDigestSettings(countedRedis)).toEqual({
+      grouping: 'auto',
+      maxKb: DEFAULT_DIGEST_MAX_KB
+    })
+    expect(mgetCalls).toBe(1)
+
+    // Full write returns merged settings directly without an extra MGET.
+    const full = await writeDigestSettings(countedRedis, { grouping: 'aggregate', maxKb: 72 })
+    expect(full).toEqual({ grouping: 'aggregate', maxKb: 72 })
+    expect(mgetCalls).toBe(1)
+
+    // Partial write updates one key and merges the other from Redis in 1 MGET.
+    const partial = await writeDigestSettings(countedRedis, { maxKb: 64 })
+    expect(partial).toEqual({ grouping: 'aggregate', maxKb: 64 })
+    expect(mgetCalls).toBe(2)
+
+    // Out-of-range or malformed Redis values fall back safely.
+    await redis.set('email:digest-grouping', 'bogus')
+    await redis.set('email:digest-max-kb', '9999')
+    expect(await readDigestSettings(countedRedis)).toEqual({
+      grouping: 'auto',
+      maxKb: DEFAULT_DIGEST_MAX_KB
+    })
   })
 })

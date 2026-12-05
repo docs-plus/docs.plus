@@ -52,12 +52,12 @@ mock.module('../../src/lib/queue', () => ({
     if (enqueueFailure) throw enqueueFailure
     enqueued.push(params)
   },
-  stripSnapshotMetadata: (state: Uint8Array) => Buffer.from(state),
   DeadLetterQueue: notStubbed('DeadLetterQueue'),
   StoreDocumentQueue: notStubbed('StoreDocumentQueue'),
   closeQueues: notStubbed('closeQueues'),
-  createDocumentWorker: notStubbed('createDocumentWorker'),
+  deleteStoreStateKey: notStubbed('deleteStoreStateKey'),
   getStoreQueueOldestWaitingAgeMs: notStubbed('getStoreQueueOldestWaitingAgeMs'),
+  readStoreStateBuffer: notStubbed('readStoreStateBuffer'),
   refreshPendingStateKeyTtls: notStubbed('refreshPendingStateKeyTtls')
 }))
 

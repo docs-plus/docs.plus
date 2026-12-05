@@ -16,14 +16,14 @@ import { prisma } from '../src/lib/prisma'
 import {
   buildStoreJobId,
   closeQueues,
-  createDocumentWorker,
   DeadLetterQueue,
-  drainStoreDeadLetterQueue,
   enqueueStoreDocument,
   refreshPendingStateKeyTtls,
   StoreDocumentQueue
 } from '../src/lib/queue'
 import { createRedisConnection, disconnectRedis } from '../src/lib/redis'
+import { drainStoreDeadLetterQueue } from '../src/lib/storeDlqDrain'
+import { createDocumentWorker } from '../src/lib/storeDocumentWorker'
 import { createTally, pollFor } from './lib/e2eHarness'
 
 const PREFIX = `e2e-store-${Date.now()}`

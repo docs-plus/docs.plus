@@ -106,6 +106,8 @@ export interface DigestEmailRequest {
   queue_ids?: string[]
   /** Per-document subset of `queue_ids`, so send-time doc stripping settles dropped rows as skipped. */
   queue_ids_by_doc?: Record<string, string[]>
+  /** Frozen cap (`maxKb * 1024`) from enqueue time; absent on legacy pre-deploy jobs. */
+  max_bytes?: number
 }
 
 export interface EmailGatewayHealth {

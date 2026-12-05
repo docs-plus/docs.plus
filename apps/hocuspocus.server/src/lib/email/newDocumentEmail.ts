@@ -10,10 +10,9 @@ import { config } from '../../config/env'
 import type { EmailJobData, GenericEmailRequest } from '../../types/email.types'
 import { emailLogger } from '../logger'
 import { padLink } from '../padLink'
-import { deterministicJobId } from '../pgmqConsumer'
 import { getRedisClient } from '../redis'
 import { TIMED_OUT, withinTimeout } from '../withinTimeout'
-import { queueEmail } from './queue'
+import { deterministicJobId, queueEmail } from './queue'
 
 export interface NewDocumentEmailParams {
   documentId: string

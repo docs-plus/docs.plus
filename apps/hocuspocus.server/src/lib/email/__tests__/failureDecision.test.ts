@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test'
 import { classifyResendError } from '../providers/resend'
 import { classifySmtpError } from '../providers/smtp'
 import { EmailSendError } from '../providers/types'
-import { decideEmailFailure, isTerminalEmailFailure } from '../queue'
+import { decideEmailFailure, isTerminalEmailFailure } from '../worker'
 
 const ATTEMPTS = 6
 // attemptsMade counts prior attempts, so 5 is the sixth and last run.

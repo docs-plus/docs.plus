@@ -7,9 +7,14 @@ import { Job, Queue, Worker } from 'bullmq'
 import { config } from '../config/env'
 import { computeVersionChangeSummary } from '../modules/social-card/domain/versionChangeSummary'
 import { toBullMQConnection } from '../types/redis.types'
-import { CHANGE_SUMMARY_QUEUE_NAME } from './changeSummaryQueueName'
+import { largeDecodeGate, WORKER_LARGE_DECODE_WAIT_MS } from './largeDecodeGate'
 import { queueLogger } from './logger'
-import { type ChangeSummaryOutcome, changeSummaryWritesTotal, recordJobOutcome } from './metrics'
+import {
+  CHANGE_SUMMARY_QUEUE_NAME,
+  type ChangeSummaryOutcome,
+  changeSummaryWritesTotal,
+  recordJobOutcome
+} from './metrics'
 import { prisma } from './prisma'
 import {
   bullmqConnectionOptions,
@@ -77,9 +82,22 @@ const summarize = async ({ documentId, version }: ChangeSummaryJob): Promise<voi
     count('skipped')
     return
   }
-  const summary = computeVersionChangeSummary(head.data, rows[1]?.data ?? null, (err, tocId) =>
-    queueLogger.warn({ err, documentId, version, tocId }, 'Change summary section failed')
+  const largestBytes = Math.max(head.data.byteLength, rows[1]?.data.byteLength ?? 0)
+  const gated = await largeDecodeGate.runSync(
+    {
+      bytes: largestBytes,
+      route: 'worker-change-summary',
+      waitMs: WORKER_LARGE_DECODE_WAIT_MS
+    },
+    () =>
+      computeVersionChangeSummary(head.data, rows[1]?.data ?? null, (err, tocId) =>
+        queueLogger.warn({ err, documentId, version, tocId }, 'Change summary section failed')
+      )
   )
+  if (!gated.ok) {
+    throw new Error('Large decode gate busy for version change summary')
+  }
+  const summary = gated.value
   // Raw SQL, so `updatedAt` keeps the save time.
   const written = await prisma.$executeRaw`
     UPDATE "Documents" SET "changeSummary" = CAST(${JSON.stringify(summary)} AS jsonb)

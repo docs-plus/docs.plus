@@ -4,7 +4,7 @@ import type { Logger } from 'pino'
 
 import { createMockPrisma } from '../../../../../tests/helpers/test-server'
 import { AppError } from '../../../../lib/errors'
-import { acquireLargeDecode, LARGE_DECODE_BYTES } from '../../../../lib/largeDecodeGate'
+import { LARGE_DECODE_BYTES, largeDecodeGate } from '../../../../lib/largeDecodeGate'
 import type { WriteAccessMirror } from '../../../document-content/infra/contentStore'
 import type { ApplyRequest, TiptapDocJson } from '../../../document-content/types'
 import { callerFrom } from '../../http/controller'
@@ -381,8 +381,20 @@ describe('MCP documentTools', () => {
 
   test('allows fenced deep quotes and normal MCP writes while largeDecodeGate is held', async () => {
     const { call, applied } = createToolHarness(baseDoc)
-    const release = await acquireLargeDecode(LARGE_DECODE_BYTES, 0)
-    expect(release).not.toBeNull()
+    let release!: () => void
+    let holdDone!: Promise<unknown>
+    const holdReady = new Promise<void>((resolveReady) => {
+      holdDone = largeDecodeGate.runAsync(
+        { bytes: LARGE_DECODE_BYTES, route: 'export', waitMs: 0 },
+        () => {
+          resolveReady()
+          return new Promise<void>((resolveHold) => {
+            release = resolveHold
+          })
+        }
+      )
+    })
+    await holdReady
 
     try {
       const res = await call('append_to_document', {
@@ -392,7 +404,8 @@ describe('MCP documentTools', () => {
       expect(res.isError).toBeUndefined()
       expect(applied).toHaveLength(1)
     } finally {
-      release?.()
+      release()
+      await holdDone
     }
   })
 

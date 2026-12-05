@@ -10,7 +10,8 @@ import {
   pgmqQueueLength,
   queueJobs
 } from './metrics'
-import { publishPushVapidStatus } from './push'
+import { publishPushVapidStatus } from './push/health'
+import { getVapidStatus } from './push/sender'
 import { DeadLetterQueue, StoreDocumentQueue } from './queue'
 import { getServiceRoleClient } from './supabase'
 
@@ -148,7 +149,7 @@ function sampleWorkerMetrics(): void {
     sampleQueueDepth(),
     samplePgmqQueueMetrics(),
     // Refresh worker VAPID readiness key (TTL 90 s) every 15 s metrics tick.
-    publishPushVapidStatus()
+    publishPushVapidStatus(getVapidStatus())
   ]
   if (tick % CRON_HEALTH_SAMPLE_EVERY_TICKS === 0) tasks.push(sampleCronJobHealth())
   if (tick % MEDIA_USAGE_SAMPLE_EVERY_TICKS === 0) tasks.push(sampleMediaUsage())

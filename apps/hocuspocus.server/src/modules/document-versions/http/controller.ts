@@ -6,9 +6,9 @@ import type { PrismaClient } from '../../../generated/prisma/client'
 import { fail, ok } from '../../../http/envelope'
 import { type ClientAuthorBinding, resolveClientAuthors } from '../../../lib/client-authors'
 import { captureUnknown } from '../../../lib/instrument'
-import { acquireLargeDecode, LARGE_DECODE_WAIT_MS } from '../../../lib/largeDecodeGate'
-import { largeDecodeTotal } from '../../../lib/metrics'
+import { largeDecodeGate } from '../../../lib/largeDecodeGate'
 import { distinctUserIds } from '../../../lib/profiles'
+import { toBufferView } from '../../../lib/ydoc'
 import { readContent } from '../../document-content/domain/readContent'
 import { findDocumentMeta } from '../../document-content/infra/contentStore'
 import { DOCUMENT_BUSY_CODE } from '../../document-content/types'
@@ -147,10 +147,11 @@ export const createGetVersionHandler =
     const row = await findVersionRow(deps.prisma, documentId, version)
     if (!row) return fail(c, 404, 'NOT_FOUND', 'Version not found')
 
-    const release = await acquireLargeDecode(row.data.byteLength, LARGE_DECODE_WAIT_MS, (outcome) =>
-      largeDecodeTotal.inc({ route: 'version-read', outcome })
+    const gated = await largeDecodeGate.runSync(
+      { bytes: row.data.byteLength, route: 'version-read' },
+      () => readContent(row.data, format)
     )
-    if (!release) {
+    if (!gated.ok) {
       c.header('Retry-After', '10')
       return fail(
         c,
@@ -159,12 +160,7 @@ export const createGetVersionHandler =
         'A large document is being read. Try again shortly.'
       )
     }
-    let read: ReturnType<typeof readContent>
-    try {
-      read = readContent(row.data, format)
-    } finally {
-      release()
-    }
+    const read = gated.value
     if (!read.ok) {
       deps.logger.error({ err: read.error, documentId, version }, 'Version snapshot decode failed')
       captureUnknown(read.error, { extra: { documentId, version } })
@@ -257,15 +253,16 @@ export const createDiffHandler =
     // predecessor is not a caller error, and it reads as a whole document added.
     if (base !== undefined && !before) return fail(c, 404, 'NOT_FOUND', 'Base version not found')
 
-    if (before && Buffer.compare(before.data, after.data) === 0) {
+    if (before && toBufferView(before.data).equals(toBufferView(after.data))) {
       return ok(c, identicalDiff(documentId, before.version, after.version))
     }
 
     const largestBytes = Math.max(before?.data.byteLength ?? 0, after.data.byteLength)
-    const release = await acquireLargeDecode(largestBytes, LARGE_DECODE_WAIT_MS, (outcome) =>
-      largeDecodeTotal.inc({ route: 'version-diff', outcome })
+    const gated = await largeDecodeGate.runSync(
+      { bytes: largestBytes, route: 'version-diff' },
+      () => diffBlocks(before, after)
     )
-    if (!release) {
+    if (!gated.ok) {
       c.header('Retry-After', '10')
       return fail(
         c,
@@ -274,12 +271,7 @@ export const createDiffHandler =
         'A large document is being read. Try again shortly.'
       )
     }
-    let diff: ReturnType<typeof diffBlocks>
-    try {
-      diff = diffBlocks(before, after)
-    } finally {
-      release()
-    }
+    const diff = gated.value
     if (!diff.ok) {
       deps.logger.error(
         { err: diff.error, documentId, version, base: before?.version ?? 0 },

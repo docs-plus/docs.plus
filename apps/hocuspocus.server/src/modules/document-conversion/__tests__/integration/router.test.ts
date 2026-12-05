@@ -15,7 +15,7 @@ import type { Logger } from 'pino'
 import * as Y from 'yjs'
 
 import { createMockPrisma, stubGetUser, TestServer } from '../../../../../tests/helpers/test-server'
-import { acquireLargeDecode, LARGE_DECODE_BYTES } from '../../../../lib/largeDecodeGate'
+import { LARGE_DECODE_BYTES, largeDecodeGate } from '../../../../lib/largeDecodeGate'
 import { migrationExtensions } from '../../../../lib/migration-extensions'
 import { createRouter } from '../../http/router'
 import { MAX_IMPORT_BYTES } from '../../types'
@@ -508,8 +508,20 @@ describe('GET /api/documents/:documentId/export — large decode gate', () => {
     )
     const server = new TestServer(app)
 
-    const release = await acquireLargeDecode(LARGE_DECODE_BYTES, 0)
-    expect(release).not.toBeNull()
+    let release!: () => void
+    let holdDone!: Promise<unknown>
+    const holdReady = new Promise<void>((resolveReady) => {
+      holdDone = largeDecodeGate.runAsync(
+        { bytes: LARGE_DECODE_BYTES, route: 'export', waitMs: 0 },
+        () => {
+          resolveReady()
+          return new Promise<void>((resolveHold) => {
+            release = resolveHold
+          })
+        }
+      )
+    })
+    await holdReady
     try {
       const response = await server.get(`/api/documents/${DOCUMENT_ID}/export?format=md`, OWNER)
       expect(response.status).toBe(503)
@@ -524,7 +536,8 @@ describe('GET /api/documents/:documentId/export — large decode gate', () => {
       const small = await server.get(`/api/documents/${DOCUMENT_ID}/export?format=md`, OWNER)
       expect(small.status).toBe(200)
     } finally {
-      release?.()
+      release()
+      await holdDone
     }
   })
 })

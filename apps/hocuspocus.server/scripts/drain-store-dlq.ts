@@ -7,12 +7,9 @@
  *         bun scripts/drain-store-dlq.ts
  */
 import { prisma } from '../src/lib/prisma'
-import {
-  closeQueues,
-  drainStoreDeadLetterQueue,
-  getStoreQueueOldestWaitingAgeMs
-} from '../src/lib/queue'
+import { closeQueues, getStoreQueueOldestWaitingAgeMs } from '../src/lib/queue'
 import { disconnectRedis } from '../src/lib/redis'
+import { drainStoreDeadLetterQueue } from '../src/lib/storeDlqDrain'
 
 const APPLY = process.argv.includes('--apply')
 

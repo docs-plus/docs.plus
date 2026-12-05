@@ -13,8 +13,9 @@ import * as Y from 'yjs'
 import { getMigrationSchema } from '../src/lib/migration-extensions'
 import { pmJsonToYdocBytes } from '../src/lib/nested-flat-migration'
 import { prisma } from '../src/lib/prisma'
-import { closeQueues, createDocumentWorker } from '../src/lib/queue'
+import { closeQueues } from '../src/lib/queue'
 import { disconnectRedis } from '../src/lib/redis'
+import { createDocumentWorker } from '../src/lib/storeDocumentWorker'
 import {
   createTally,
   decodeText,

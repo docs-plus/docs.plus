@@ -27,8 +27,7 @@ export const createChangesHandler =
       documentId,
       since: new Date(since),
       until: until === undefined ? new Date() : new Date(until),
-      scope,
-      gateLargeDecode: true
+      scope
     })
 
     if (outcome.ok) return ok(c, outcome.result)

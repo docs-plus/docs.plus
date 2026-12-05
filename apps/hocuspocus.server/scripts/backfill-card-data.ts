@@ -5,8 +5,8 @@
  */
 import { ydocToPmJson } from '../src/lib/nested-flat-migration'
 import { prisma } from '../src/lib/prisma'
+import { writeHeadMetadataProjection } from '../src/lib/snapshotProjection'
 import { cardDataFromPmJson } from '../src/modules/social-card/domain/extract'
-import { writeCardData } from '../src/modules/social-card/infra/cardDataWrite'
 
 const APPLY = process.argv.includes('--apply')
 const BATCH = 50
@@ -60,8 +60,12 @@ for (const [index, { documentId, cardData }] of pads.entries()) {
   counts.toWrite += 1
 
   if (APPLY) {
-    const written = await writeCardData(prisma, documentId, head.version, JSON.stringify(card))
-    if (written > 0) counts.written += 1
+    const { updated } = await writeHeadMetadataProjection(prisma, {
+      documentId,
+      version: head.version,
+      cardPayload: JSON.stringify(card)
+    })
+    if (updated) counts.written += 1
     else counts.newerHead += 1
   }
 }

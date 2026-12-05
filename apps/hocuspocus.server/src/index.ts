@@ -19,10 +19,11 @@ import hypermultimediaRouter, {
 import { config } from './config/env' // import runs env validation (fail-fast at boot)
 import { houseEnvelopeHook } from './http/envelope'
 import { verifyServiceRole, verifySupabaseTokenOutcome } from './lib/auth'
-import { closeEmailQueue, getEmailDlqDepth, getEmailQueueHealth } from './lib/email'
 import { deliverEmail, recordEmailBounce } from './lib/email/delivery'
+import { getEmailDlqDepth } from './lib/email/dlq'
 import { getEmailProvider } from './lib/email/providers'
 import { resendTagValue } from './lib/email/providers/resend'
+import { closeEmailQueue, getEmailQueueHealth } from './lib/email/queue'
 import { AppError, getErrorResponse } from './lib/errors'
 import { captureHttpError, captureUnknown, flushObservability } from './lib/instrument'
 import { conversionLogger, logger, restApiLogger } from './lib/logger'

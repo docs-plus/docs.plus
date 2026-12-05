@@ -11,8 +11,9 @@ import { TiptapTransformer } from '@hocuspocus/transformer'
 import * as Y from 'yjs'
 
 import { prisma } from '../src/lib/prisma'
-import { closeQueues, createDocumentWorker } from '../src/lib/queue'
+import { closeQueues } from '../src/lib/queue'
 import { disconnectRedis } from '../src/lib/redis'
+import { createDocumentWorker } from '../src/lib/storeDocumentWorker'
 import {
   createTally,
   makeDocumentFixtures,

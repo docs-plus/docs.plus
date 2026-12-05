@@ -1,99 +1,204 @@
 import { describe, expect, test } from 'bun:test'
 
-import { acquireLargeDecode, LARGE_DECODE_BYTES, type LargeDecodeOutcome } from '../largeDecodeGate'
+import {
+  createLargeDecodeGate,
+  LARGE_DECODE_BYTES,
+  type LargeDecodeOutcome,
+  type LargeDecodeRoute
+} from '../largeDecodeGate'
 
-describe('largeDecodeGate (#754)', () => {
-  test('bypasses the gate below LARGE_DECODE_BYTES without recording an outcome', async () => {
+describe('createLargeDecodeGate (#754)', () => {
+  test('bypasses the gate below threshold without recording an outcome', async () => {
     const outcomes: LargeDecodeOutcome[] = []
-    const holder = await acquireLargeDecode(LARGE_DECODE_BYTES, 0)
-    expect(holder).not.toBeNull()
+    const gate = createLargeDecodeGate({
+      onOutcome: (_route, o) => outcomes.push(o)
+    })
+
+    let releaseHolder!: () => void
+    let holderDone!: Promise<unknown>
+    const holderReady = new Promise<void>((resolve) => {
+      holderDone = gate.runAsync({ bytes: LARGE_DECODE_BYTES, route: 'export', waitMs: 0 }, () => {
+        resolve()
+        return new Promise<void>((done) => {
+          releaseHolder = done
+        })
+      })
+    })
+    await holderReady
+
     try {
-      const small = await acquireLargeDecode(LARGE_DECODE_BYTES - 1, 0, (o) => outcomes.push(o))
-      expect(small).not.toBeNull()
-      small?.()
-      expect(outcomes).toEqual([])
+      const small = await gate.runSync(
+        { bytes: LARGE_DECODE_BYTES - 1, route: 'content-read', waitMs: 0 },
+        () => 'fast'
+      )
+      expect(small).toEqual({ ok: true, value: 'fast' })
+      expect(outcomes).toEqual(['run'])
     } finally {
-      holder?.()
+      releaseHolder()
+      await holderDone
     }
   })
 
-  test('grants queued waiters in strict FIFO order and records run/waited outcomes', async () => {
-    const order: string[] = []
-    const outcomes: LargeDecodeOutcome[] = []
+  test('isolates separate gate instances from one another', async () => {
+    const gateA = createLargeDecodeGate()
+    const gateB = createLargeDecodeGate()
 
-    const r1 = await acquireLargeDecode(LARGE_DECODE_BYTES, 50, (o) => outcomes.push(o))
-    expect(r1).not.toBeNull()
-    order.push('acquired-1')
-
-    const p2 = acquireLargeDecode(LARGE_DECODE_BYTES, 500, (o) => outcomes.push(o)).then((r) => {
-      order.push('acquired-2')
-      return r
+    let releaseA!: () => void
+    let doneA!: Promise<unknown>
+    const readyA = new Promise<void>((resolve) => {
+      doneA = gateA.runAsync({ bytes: LARGE_DECODE_BYTES, route: 'export', waitMs: 0 }, () => {
+        resolve()
+        return new Promise<void>((done) => {
+          releaseA = done
+        })
+      })
     })
-    const p3 = acquireLargeDecode(LARGE_DECODE_BYTES, 500, (o) => outcomes.push(o)).then((r) => {
-      order.push('acquired-3')
-      return r
-    })
+    await readyA
 
-    // Waiters stay queued while r1 holds the slot.
-    await Bun.sleep(10)
-    expect(order).toEqual(['acquired-1'])
-
-    r1?.()
-    const r2 = await p2
-    expect(r2).not.toBeNull()
-    expect(order).toEqual(['acquired-1', 'acquired-2'])
-
-    r2?.()
-    const r3 = await p3
-    expect(r3).not.toBeNull()
-    expect(order).toEqual(['acquired-1', 'acquired-2', 'acquired-3'])
-    r3?.()
-
-    expect(outcomes).toEqual(['run', 'waited', 'waited'])
+    try {
+      expect(
+        await gateA.runSync(
+          { bytes: LARGE_DECODE_BYTES, route: 'content-read', waitMs: 0 },
+          () => 1
+        )
+      ).toEqual({ ok: false, reason: 'busy' })
+      expect(
+        await gateB.runSync(
+          { bytes: LARGE_DECODE_BYTES, route: 'content-read', waitMs: 0 },
+          () => 2
+        )
+      ).toEqual({ ok: true, value: 2 })
+    } finally {
+      releaseA()
+      await doneA
+    }
   })
 
-  test('returns null and records refused after waitMs expires, removing the timed-out waiter', async () => {
+  test('grants high-priority waiters ahead of normal waiters while keeping FIFO within each tier', async () => {
+    const order: string[] = []
+    const recorded: { route: LargeDecodeRoute; outcome: LargeDecodeOutcome }[] = []
+    const gate = createLargeDecodeGate({
+      onOutcome: (route, outcome) => recorded.push({ route, outcome })
+    })
+
+    let releaseHolder!: () => void
+    const holderReady = new Promise<void>((resolve) => {
+      void gate.runAsync({ bytes: LARGE_DECODE_BYTES, route: 'export', waitMs: 50 }, () => {
+        order.push('holder')
+        resolve()
+        return new Promise<void>((done) => {
+          releaseHolder = done
+        })
+      })
+    })
+    await holderReady
+
+    const normal1 = gate.runSync(
+      { bytes: LARGE_DECODE_BYTES, route: 'worker-digest-changes', waitMs: 500 },
+      () => {
+        order.push('normal-1')
+        return 'n1'
+      }
+    )
+    const normal2 = gate.runSync(
+      { bytes: LARGE_DECODE_BYTES, route: 'worker-change-summary', waitMs: 500 },
+      () => {
+        order.push('normal-2')
+        return 'n2'
+      }
+    )
+    const high1 = gate.runAsync(
+      { bytes: LARGE_DECODE_BYTES, route: 'worker-store', priority: 'high', waitMs: 500 },
+      async () => {
+        order.push('high-1')
+        return 'h1'
+      }
+    )
+    const high2 = gate.runSync(
+      { bytes: LARGE_DECODE_BYTES, route: 'worker-projection', priority: 'high', waitMs: 500 },
+      () => {
+        order.push('high-2')
+        return 'h2'
+      }
+    )
+
+    await Bun.sleep(10)
+    expect(order).toEqual(['holder'])
+
+    releaseHolder()
+    const results = await Promise.all([normal1, normal2, high1, high2])
+    expect(results).toEqual([
+      { ok: true, value: 'n1' },
+      { ok: true, value: 'n2' },
+      { ok: true, value: 'h1' },
+      { ok: true, value: 'h2' }
+    ])
+    expect(order).toEqual(['holder', 'high-1', 'high-2', 'normal-1', 'normal-2'])
+    expect(recorded.map((entry) => entry.outcome)).toEqual([
+      'run',
+      'waited',
+      'waited',
+      'waited',
+      'waited'
+    ])
+  })
+
+  test('returns busy and splices timed-out waiter after waitMs expires', async () => {
     const outcomes: LargeDecodeOutcome[] = []
-    const r1 = await acquireLargeDecode(LARGE_DECODE_BYTES, 50, (o) => outcomes.push(o))
-    expect(r1).not.toBeNull()
+    const gate = createLargeDecodeGate({ onOutcome: (_r, o) => outcomes.push(o) })
+
+    let releaseHolder!: () => void
+    let holderDone!: Promise<unknown>
+    const holderReady = new Promise<void>((resolve) => {
+      holderDone = gate.runAsync({ bytes: LARGE_DECODE_BYTES, route: 'export', waitMs: 50 }, () => {
+        resolve()
+        return new Promise<void>((done) => {
+          releaseHolder = done
+        })
+      })
+    })
+    await holderReady
+
     try {
-      const timedOut = await acquireLargeDecode(LARGE_DECODE_BYTES, 25, (o) => outcomes.push(o))
-      expect(timedOut).toBeNull()
+      const timedOut = await gate.runSync(
+        { bytes: LARGE_DECODE_BYTES, route: 'version-read', waitMs: 25 },
+        () => 'never'
+      )
+      expect(timedOut).toEqual({ ok: false, reason: 'busy' })
       expect(outcomes).toEqual(['run', 'refused'])
     } finally {
-      r1?.()
+      releaseHolder()
+      await holderDone
     }
 
-    // Slot is free again after the holder releases (timed-out waiter was spliced out).
-    const rNext = await acquireLargeDecode(LARGE_DECODE_BYTES, 0)
-    expect(rNext).not.toBeNull()
-    rNext?.()
+    const next = await gate.runSync(
+      { bytes: LARGE_DECODE_BYTES, route: 'version-read', waitMs: 0 },
+      () => 'ok'
+    )
+    expect(next).toEqual({ ok: true, value: 'ok' })
   })
 
-  test('release is idempotent and cannot double-hand off the slot to a second waiter', async () => {
-    const r1 = await acquireLargeDecode(LARGE_DECODE_BYTES, 50)
-    expect(r1).not.toBeNull()
+  test('releases the slot when runSync throws or runAsync rejects', async () => {
+    const gate = createLargeDecodeGate()
 
-    let thirdAcquired = false
-    const p2 = acquireLargeDecode(LARGE_DECODE_BYTES, 500)
-    const p3 = acquireLargeDecode(LARGE_DECODE_BYTES, 500).then((r) => {
-      thirdAcquired = true
-      return r
-    })
+    await expect(
+      gate.runSync({ bytes: LARGE_DECODE_BYTES, route: 'version-diff', waitMs: 0 }, () => {
+        throw new Error('sync boom')
+      })
+    ).rejects.toThrow('sync boom')
 
-    // Calling r1 twice must only wake waiter 2, never waiter 3.
-    r1?.()
-    r1?.()
+    expect(
+      await gate.runSync({ bytes: LARGE_DECODE_BYTES, route: 'version-diff', waitMs: 0 }, () => 1)
+    ).toEqual({ ok: true, value: 1 })
 
-    const r2 = await p2
-    expect(r2).not.toBeNull()
-    await Bun.sleep(15)
-    expect(thirdAcquired).toBe(false)
+    await expect(
+      gate.runAsync({ bytes: LARGE_DECODE_BYTES, route: 'import', waitMs: 0 }, async () => {
+        throw new Error('async boom')
+      })
+    ).rejects.toThrow('async boom')
 
-    r2?.()
-    const r3 = await p3
-    expect(r3).not.toBeNull()
-    expect(thirdAcquired).toBe(true)
-    r3?.()
+    expect(
+      await gate.runSync({ bytes: LARGE_DECODE_BYTES, route: 'content-read', waitMs: 0 }, () => 2)
+    ).toEqual({ ok: true, value: 2 })
   })
 })

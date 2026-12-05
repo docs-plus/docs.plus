@@ -5,8 +5,7 @@ import type { PrismaClient } from '../../../generated/prisma/client'
 import { parseBareHttpOrigin } from '../../../lib/httpOrigin'
 import { internalHop } from '../../../lib/internalHop'
 import { isRecord } from '../../../lib/isRecord'
-import { acquireLargeDecode, LARGE_DECODE_WAIT_MS } from '../../../lib/largeDecodeGate'
-import { largeDecodeTotal } from '../../../lib/metrics'
+import { largeDecodeGate } from '../../../lib/largeDecodeGate'
 import type { RedisClient } from '../../../types'
 import { emptyContent, readContent } from '../domain/readContent'
 import type { ApplyRequest, ContentReadOutcome, RoomRegistryReader, WsApplyOutcome } from '../types'
@@ -321,18 +320,12 @@ export const createContentClient = (deps: ContentClientDeps): ContentClient => {
     if (live.status !== 'not-loaded') return live
     const head = await findHeadRow(deps.prisma, documentId)
     if (!head) return { status: 'ok', content: emptyContent('json') as JSONContent }
-    const release = await acquireLargeDecode(
-      head.data.byteLength,
-      LARGE_DECODE_WAIT_MS,
-      (outcome) => largeDecodeTotal.inc({ route: 'mcp-cold-read', outcome })
+    const gated = await largeDecodeGate.runSync(
+      { bytes: head.data.byteLength, route: 'mcp-cold-read' },
+      () => readContent(head.data, 'json')
     )
-    if (!release) return { status: 'unavailable' }
-    let decoded: ReturnType<typeof readContent>
-    try {
-      decoded = readContent(head.data, 'json')
-    } finally {
-      release()
-    }
+    if (!gated.ok) return { status: 'unavailable' }
+    const decoded = gated.value
     if (decoded.ok) return { status: 'ok', content: decoded.content as JSONContent }
     deps.logger.error(
       { err: decoded.error, documentId, version: head.version },

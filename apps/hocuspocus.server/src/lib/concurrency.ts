@@ -1,3 +1,14 @@
+/** Splits `items` into contiguous slices of at most `size` entries (min 1). */
+export function chunkIds<T>(items: readonly T[], size: number): T[][] {
+  if (items.length === 0) return []
+  const chunkSize = Math.max(1, size)
+  const chunks: T[][] = []
+  for (let i = 0; i < items.length; i += chunkSize) {
+    chunks.push(items.slice(i, i + chunkSize))
+  }
+  return chunks
+}
+
 /**
  * Runs `fn` over `items` with at most `limit` concurrent tasks in flight, preserving order.
  * When `shouldStop` returns true, workers finish their current item and stop claiming new ones.

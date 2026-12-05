@@ -6,8 +6,7 @@ import type { Logger } from 'pino'
 import type { PrismaClient } from '../../../generated/prisma/client'
 import { fail, ok } from '../../../http/envelope'
 import { captureUnknown } from '../../../lib/instrument'
-import { acquireLargeDecode, LARGE_DECODE_WAIT_MS } from '../../../lib/largeDecodeGate'
-import { largeDecodeTotal } from '../../../lib/metrics'
+import { largeDecodeGate } from '../../../lib/largeDecodeGate'
 import { emptyContent, liveDocJson, readContent } from '../domain/readContent'
 import type { ContentClient } from '../infra/contentClient'
 import { findDocumentMeta, findHeadRow } from '../infra/contentStore'
@@ -137,12 +136,11 @@ export const createGetContentHandler =
       return ok(c, empty)
     }
 
-    const release = await acquireLargeDecode(
-      head.data.byteLength,
-      LARGE_DECODE_WAIT_MS,
-      (outcome) => largeDecodeTotal.inc({ route: 'content-read', outcome })
+    const gated = await largeDecodeGate.runSync(
+      { bytes: head.data.byteLength, route: 'content-read' },
+      () => readContent(head.data, format)
     )
-    if (!release) {
+    if (!gated.ok) {
       c.header('Retry-After', '10')
       return fail(
         c,
@@ -151,12 +149,7 @@ export const createGetContentHandler =
         'A large document is being read. Try again shortly.'
       )
     }
-    let read: ReturnType<typeof readContent>
-    try {
-      read = readContent(head.data, format)
-    } finally {
-      release()
-    }
+    const read = gated.value
     if (!read.ok) {
       deps.logger.error(
         { err: read.error, documentId, version: head.version },

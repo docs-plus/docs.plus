@@ -1,17 +1,20 @@
-import { acquireLargeDecode, LARGE_DECODE_WAIT_MS } from '../../../lib/largeDecodeGate'
-import { largeDecodeTotal } from '../../../lib/metrics'
+import { resolveDocumentAnchor } from '../../../lib/documentAnchor'
+import { largeDecodeGate } from '../../../lib/largeDecodeGate'
+import { toBufferView } from '../../../lib/ydoc'
 import { readContent } from '../../document-content/domain/readContent'
 import type { TiptapDocJson } from '../../document-content/types'
-import { createChangesStore } from '../infra/changesStore'
 import type {
   AnchorRef,
+  AnchorRow,
   ChangeSummary,
   ComputeDeps,
   ComputeDocumentChanges,
   ComputeOutcome,
   ComputeRequest,
   ProfileLite,
-  SectionChange
+  SectionChange,
+  SnapshotBytes,
+  WindowSummary
 } from '../types'
 import { buildSectionTree } from './buildSectionTree'
 import { compareDocs, noSectionChanges } from './compareDocs'
@@ -43,7 +46,71 @@ const anyChanged = (summary: ChangeSummary): boolean =>
  * middleware, so the digest worker imports this factory by deep path.
  */
 export const createComputeDocumentChanges = (deps: ComputeDeps): ComputeDocumentChanges => {
-  const store = createChangesStore(deps.prisma)
+  const { prisma } = deps
+  const decodeGate = deps.decodeGate ?? largeDecodeGate
+  const decodeRoute = deps.decodeRoute ?? 'document-changes'
+  const decodeWaitMs = deps.decodeWaitMs
+
+  const findMeta = (documentId: string): Promise<{ deletedAt: Date | null } | null> =>
+    prisma.documentMetadata.findUnique({
+      where: { documentId },
+      select: { deletedAt: true }
+    })
+
+  // Preserves `fallbackToOldest: false` (contract in `CLAUDE.md` and `API.md`):
+  // a `since` older than surviving rows stays `null`.
+  const resolveAnchor = async (documentId: string, at: Date): Promise<AnchorRow | null> => {
+    const { anchor } = await resolveDocumentAnchor(prisma, documentId, at, {
+      fallbackToOldest: false
+    })
+    return anchor
+  }
+
+  const fetchWindow = async (
+    documentId: string,
+    afterVersion: number,
+    toVersion: number
+  ): Promise<WindowSummary> => {
+    const rows = await prisma.$queryRaw<WindowSummary[]>`
+      WITH win AS (
+        SELECT trigger, "triggeredBy", contributors
+        FROM "Documents"
+        WHERE "documentId" = ${documentId}
+          AND version > ${afterVersion}
+          AND version <= ${toVersion}
+      )
+      SELECT
+        (SELECT COUNT(*)::int FROM win) AS versions,
+        COALESCE(
+          (SELECT ARRAY_AGG(DISTINCT trigger) FROM win WHERE trigger IS NOT NULL),
+          ARRAY[]::text[]
+        ) AS triggers,
+        COALESCE(
+          (
+            SELECT ARRAY_AGG(DISTINCT uid)
+            FROM (
+              SELECT "triggeredBy" AS uid FROM win WHERE "triggeredBy" IS NOT NULL AND "triggeredBy" <> ''
+              UNION
+              SELECT unnest(contributors) AS uid FROM win
+            ) u
+            WHERE uid IS NOT NULL AND uid <> ''
+          ),
+          ARRAY[]::text[]
+        ) AS "userIds"
+    `
+    const row = rows[0]
+    return {
+      versions: Number(row?.versions ?? 0),
+      triggers: Array.isArray(row?.triggers) ? row.triggers : [],
+      userIds: Array.isArray(row?.userIds) ? row.userIds : []
+    }
+  }
+
+  const fetchPairBytes = (ids: number[]): Promise<SnapshotBytes[]> =>
+    prisma.documents.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, data: true }
+    })
 
   /** Attribution is decoration: a profile outage drops the names, never the request. */
   const resolveProfiles = async (ids: string[]): Promise<ProfileLite[]> => {
@@ -61,7 +128,7 @@ export const createComputeDocumentChanges = (deps: ComputeDeps): ComputeDocument
     afterVersion: number,
     toVersion: number
   ): Promise<ChangeSummary> => {
-    const win = await store.fetchWindow(documentId, afterVersion, toVersion)
+    const win = await fetchWindow(documentId, afterVersion, toVersion)
     return {
       ...emptySummary(),
       versions: win.versions,
@@ -74,12 +141,12 @@ export const createComputeDocumentChanges = (deps: ComputeDeps): ComputeDocument
     const startedAt = Date.now()
     const { documentId, since, until, scope } = request
 
-    const meta = await store.findMeta(documentId)
+    const meta = await findMeta(documentId)
     if (!meta || meta.deletedAt) return { ok: false, reason: 'not-found' }
 
     const [head, baseline] = await Promise.all([
-      store.resolveAnchor(documentId, until),
-      store.resolveAnchor(documentId, since)
+      resolveAnchor(documentId, until),
+      resolveAnchor(documentId, since)
     ])
 
     // One shape for every outcome, so `changed` cannot disagree with the counts
@@ -123,9 +190,11 @@ export const createComputeDocumentChanges = (deps: ComputeDeps): ComputeDocument
     // exact truth and no query can add to it.
     if (baseline?.id === head.id) return respond('same-anchor', anchors, emptySummary(), [])
 
-    const summary = await windowSummary(documentId, baseline?.version ?? 0, head.version)
     const ids = baseline ? [baseline.id, head.id] : [head.id]
-    const rows = await store.fetchPairBytes(ids)
+    const [summary, rows] = await Promise.all([
+      windowSummary(documentId, baseline?.version ?? 0, head.version),
+      fetchPairBytes(ids)
+    ])
     // Retention can delete a row between resolving the anchor and reading it. The
     // document still exists, so this is not the same answer as a missing document.
     const headBytes = rows.find((row) => row.id === head.id)
@@ -136,42 +205,34 @@ export const createComputeDocumentChanges = (deps: ComputeDeps): ComputeDocument
     if (baseline && !baselineBytes) return { ok: false, reason: 'anchor-missing' }
 
     // A named checkpoint mints a row holding bytes identical to its predecessor.
-    // Comparing them costs nothing and skips two decodes.
-    if (baselineBytes && Buffer.compare(baselineBytes.data, headBytes.data) === 0) {
+    // Comparing them costs nothing and skips two decodes (and never touches `decodeGate`).
+    if (baselineBytes && toBufferView(baselineBytes.data).equals(toBufferView(headBytes.data))) {
       return respond('identical-bytes', anchors, summary, [])
     }
 
-    // REST callers opt in to the single-slot large-decode gate (#754). The digest
-    // worker acquires the same non-reentrant gate outside this call, so it omits the flag.
-    let releaseLargeDecode: (() => void) | null = null
-    if (request.gateLargeDecode) {
-      const largestBytes = Math.max(baselineBytes?.data.byteLength ?? 0, headBytes.data.byteLength)
-      releaseLargeDecode = await acquireLargeDecode(largestBytes, LARGE_DECODE_WAIT_MS, (outcome) =>
-        largeDecodeTotal.inc({ route: 'document-changes', outcome })
-      )
-      if (!releaseLargeDecode) return { ok: false, reason: 'busy' }
-    }
+    // Gate strictly synchronous decode + diff after all SQL and profile HTTP I/O has finished.
+    const largestBytes = Math.max(baselineBytes?.data.byteLength ?? 0, headBytes.data.byteLength)
+    const gated = await decodeGate.runSync(
+      { bytes: largestBytes, route: decodeRoute, waitMs: decodeWaitMs },
+      (): ComputeOutcome => {
+        const headJson = readContent(headBytes.data, 'json')
+        if (!headJson.ok) return { ok: false, reason: 'undecodable', error: headJson.error }
+        let baselineJson: TiptapDocJson | null = null
+        if (baselineBytes) {
+          const read = readContent(baselineBytes.data, 'json')
+          if (!read.ok) return { ok: false, reason: 'undecodable', error: read.error }
+          baselineJson = read.content
+        }
 
-    try {
-      const headJson = readContent(headBytes.data, 'json')
-      if (!headJson.ok) return { ok: false, reason: 'undecodable', error: headJson.error }
-      let baselineJson: TiptapDocJson | null = null
-      if (baselineBytes) {
-        const read = readContent(baselineBytes.data, 'json')
-        if (!read.ok) return { ok: false, reason: 'undecodable', error: read.error }
-        baselineJson = read.content as TiptapDocJson
-      }
-
-      const { sections, counts } = compareDocs(
-        baselineJson,
-        headJson.content as TiptapDocJson,
-        (error, tocId) =>
+        const { sections, counts } = compareDocs(baselineJson, headJson.content, (error, tocId) =>
           deps.logger.warn({ err: error, documentId, tocId }, 'Section magnitude failed')
-      )
-      // The window carries zero counts, so the compared counts replace them.
-      return respond('computed', anchors, { ...summary, ...counts }, sections)
-    } finally {
-      releaseLargeDecode?.()
-    }
+        )
+        // The window carries zero counts, so the compared counts replace them.
+        return respond('computed', anchors, { ...summary, ...counts }, sections)
+      }
+    )
+
+    if (!gated.ok) return { ok: false, reason: 'busy' }
+    return gated.value
   }
 }

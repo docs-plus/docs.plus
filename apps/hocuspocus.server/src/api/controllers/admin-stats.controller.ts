@@ -1,5 +1,5 @@
 import { adminLogger } from '../../lib/logger'
-import { getPushGatewayHealth } from '../../lib/push'
+import { getPushGatewayHealth } from '../../lib/push/health'
 import type { ListUsersQuery, PushActivityQuery } from '../../schemas/admin.schema'
 import type { AppContext } from '../../types/hono.types'
 import * as users from '../services/adminUsers.service'

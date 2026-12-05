@@ -9,9 +9,8 @@ import {
   PayloadTooLargeError,
   ValidationError
 } from '../../lib/errors'
-import { acquireLargeDecode, LARGE_DECODE_WAIT_MS } from '../../lib/largeDecodeGate'
+import { LARGE_DECODE_WAIT_MS, largeDecodeGate } from '../../lib/largeDecodeGate'
 import { documentsServiceLogger } from '../../lib/logger'
-import { largeDecodeTotal } from '../../lib/metrics'
 import { resolvePrivateAccess } from '../../lib/privateAccess'
 import { rehostMediaUrls } from '../../lib/rehostMediaUrls'
 import { normalizeSlug, withUniqueSlug } from '../../lib/slug'
@@ -83,15 +82,13 @@ export const duplicateDocument = async (
     // (zero cost below 4 MiB) so concurrent large duplicates cannot OOM rest-api (#754).
     let rehosted: ReturnType<typeof rehostMediaUrls> | null = null
     if (bytes) {
-      const release = await acquireLargeDecode(bytes.byteLength, largeDecodeWaitMs, (outcome) =>
-        largeDecodeTotal.inc({ route: 'duplicate', outcome })
+      const snapshotBytes = bytes
+      const gated = await largeDecodeGate.runSync(
+        { bytes: snapshotBytes.byteLength, route: 'duplicate', waitMs: largeDecodeWaitMs },
+        () => rehostMediaUrls(snapshotBytes, documentId)
       )
-      if (!release) return { status: 'busy' }
-      try {
-        rehosted = rehostMediaUrls(bytes, documentId)
-      } finally {
-        release()
-      }
+      if (!gated.ok) return { status: 'busy' }
+      rehosted = gated.value
     }
     if (rehosted?.data) {
       // A URL may name a trashed document's prefix, or a Private one the requester

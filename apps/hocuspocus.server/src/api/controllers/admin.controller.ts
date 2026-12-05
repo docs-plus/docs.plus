@@ -1,14 +1,9 @@
 import { fail, ok } from '../../http/envelope'
+import { readDigestSettings, writeDigestSettings } from '../../lib/email/digest'
 import { getEmailDlqDepth } from '../../lib/email/dlq'
-import {
-  readDigestGrouping,
-  readDigestMaxKb,
-  writeDigestGrouping,
-  writeDigestMaxKb
-} from '../../lib/email/settings'
 import { adminLogger } from '../../lib/logger'
 import { readEmailUnsubscribeCounts } from '../../lib/metrics'
-import { getPushGatewayHealth } from '../../lib/push'
+import { getPushGatewayHealth } from '../../lib/push/health'
 import { getRedisClient } from '../../lib/redis'
 import type {
   DeleteDocumentInput,
@@ -200,11 +195,7 @@ export async function getAdminUserIds(c: AppContext) {
 
 export async function getDigestGrouping(c: AppContext) {
   try {
-    const redis = getRedisClient()
-    return c.json({
-      grouping: await readDigestGrouping(redis),
-      maxKb: await readDigestMaxKb(redis)
-    })
+    return c.json(await readDigestSettings(getRedisClient()))
   } catch (error) {
     adminLogger.error({ err: error }, 'Failed to read digest grouping')
     return c.json({ error: 'Failed to read digest grouping' }, 500)
@@ -217,16 +208,8 @@ export async function setDigestGrouping(c: AppContext) {
   if (!redis) return c.json({ error: 'Redis is not available' }, 503)
 
   try {
-    const before = {
-      grouping: await readDigestGrouping(redis),
-      maxKb: await readDigestMaxKb(redis)
-    }
-    if (grouping) await writeDigestGrouping(redis, grouping)
-    if (maxKb !== undefined) await writeDigestMaxKb(redis, maxKb)
-    const after = {
-      grouping: await readDigestGrouping(redis),
-      maxKb: await readDigestMaxKb(redis)
-    }
+    const before = await readDigestSettings(redis)
+    const after = await writeDigestSettings(redis, { grouping, maxKb })
     setAdminAuditMeta(c, {
       action: 'email.update_digest_settings',
       targetType: 'config',

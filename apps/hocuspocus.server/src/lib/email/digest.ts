@@ -28,11 +28,93 @@ const DAY_MS = 24 * 60 * 60 * 1000
 /** notification_category value written by notify_document_content_change. */
 export const CONTENT_CHANGE_TYPE = 'content_change'
 
+/** Maps raw SQL `notifications.type` strings onto the known union (fallback `'message'`). */
+export function normaliseNotificationType(raw: string | null | undefined): NotificationType {
+  switch (raw) {
+    case 'mention':
+    case 'reply':
+    case 'reaction':
+    case 'message':
+    case 'thread_message':
+    case 'channel_event':
+    case 'content_change':
+      return raw
+    default:
+      return 'message'
+  }
+}
+
 /**
  * Adaptive `'auto'` sends per-document pad-clone digests for 1–2 active documents
  * and one combined `'aggregate'` email at 3+ active documents.
  */
 export type DigestGrouping = 'auto' | 'document' | 'aggregate'
+
+export interface DigestSettings {
+  grouping: DigestGrouping
+  maxKb: number
+}
+
+export interface DigestSettingsReader {
+  mget(...keys: string[]): Promise<(string | null)[]>
+}
+
+export interface DigestSettingsStore extends DigestSettingsReader {
+  set(key: string, value: string): Promise<unknown>
+}
+
+const DIGEST_GROUPING_KEY = 'email:digest-grouping'
+const DIGEST_MAX_KB_KEY = 'email:digest-max-kb'
+
+function parseDigestGrouping(raw: string | null | undefined): DigestGrouping {
+  return raw === 'document' || raw === 'aggregate' || raw === 'auto' ? raw : 'auto'
+}
+
+function parseDigestMaxKb(raw: string | null | undefined): number {
+  if (raw === null || raw === undefined || raw === '') return DEFAULT_DIGEST_MAX_KB
+  const value = Number(raw)
+  return Number.isInteger(value) && value >= DIGEST_MAX_KB_MIN && value <= DIGEST_MAX_KB_MAX
+    ? value
+    : DEFAULT_DIGEST_MAX_KB
+}
+
+/**
+ * Reads runtime digest grouping and HTML byte cap in a single Redis `MGET`.
+ * Missing Redis, read failures, or invalid values stay on `{ grouping: 'auto', maxKb: 90 }`.
+ */
+export async function readDigestSettings(
+  redis: DigestSettingsReader | null
+): Promise<DigestSettings> {
+  if (!redis) return { grouping: 'auto', maxKb: DEFAULT_DIGEST_MAX_KB }
+  try {
+    const [rawGrouping, rawMaxKb] = await redis.mget(DIGEST_GROUPING_KEY, DIGEST_MAX_KB_KEY)
+    return {
+      grouping: parseDigestGrouping(rawGrouping),
+      maxKb: parseDigestMaxKb(rawMaxKb)
+    }
+  } catch {
+    return { grouping: 'auto', maxKb: DEFAULT_DIGEST_MAX_KB }
+  }
+}
+
+/** Writes provided digest settings in parallel and returns the merged effective settings. */
+export async function writeDigestSettings(
+  redis: DigestSettingsStore,
+  patch: Partial<DigestSettings>
+): Promise<DigestSettings> {
+  const writes: Promise<unknown>[] = []
+  if (patch.grouping !== undefined) {
+    writes.push(redis.set(DIGEST_GROUPING_KEY, patch.grouping))
+  }
+  if (patch.maxKb !== undefined) {
+    writes.push(redis.set(DIGEST_MAX_KB_KEY, String(patch.maxKb)))
+  }
+  if (writes.length > 0) await Promise.all(writes)
+  if (patch.grouping !== undefined && patch.maxKb !== undefined) {
+    return { grouping: patch.grouping, maxKb: patch.maxKb }
+  }
+  return readDigestSettings(redis)
+}
 
 /** The human fields behind a documentId. `workspaces` holds none of them. */
 export interface DigestDocumentMeta {
@@ -244,7 +326,7 @@ export function buildDigestDocuments(
     }
 
     doc.channels.get(chKey)!.notifications.push({
-      type: n.notification_type as NotificationType,
+      type: normaliseNotificationType(n.notification_type),
       sender_name: n.sender_name,
       sender_avatar_url: n.sender_avatar_url || undefined,
       message_preview: sanitizePlainText(n.message_preview, 200),

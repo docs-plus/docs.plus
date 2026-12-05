@@ -23,12 +23,14 @@ import type {
   EmailStatus,
   NotificationType
 } from '../../types/email.types'
+import { chunkIds } from '../concurrency'
 import { emailLogger } from '../logger'
 import { maskEmail, maskEmailsIn } from '../maskEmail'
 import { emailBouncesTotal } from '../metrics'
 import { sanitizePlainText } from '../sanitizePlainText'
 import { getServiceRoleClient } from '../supabase'
 import { signUnsubscribeToken, type UnsubscribeAction } from '../unsubscribeToken'
+import { isUuid } from '../uuid'
 import { getEmailProvider } from './providers'
 import { type EmailMessage, EmailSendError, type SentEmail } from './providers/types'
 
@@ -46,6 +48,22 @@ export const unsubscribeLinkUrl = (appUrl: string, token: string): string =>
 /** RFC 8058. A mail client POSTs this and runs no JavaScript, so it hits the API. */
 export const oneClickUrl = (apiOrigin: string, token: string): string =>
   `${apiOrigin}${UNSUBSCRIBE_ROUTE}?token=${token}`
+
+/** The email_queue rows an EmailJobData or pgmq email payload settles. */
+export function emailQueueIds(
+  source:
+    EmailJobData | { type?: string; queue_id?: string | null; queue_ids?: readonly string[] | null }
+): string[] {
+  if ('payload' in source) {
+    if (source.type === 'notification') {
+      return source.payload.queue_id ? [source.payload.queue_id] : []
+    }
+    if (source.type === 'digest') return source.payload.queue_ids ?? []
+    return []
+  }
+  if (source.type === 'digest') return source.queue_ids ? [...source.queue_ids] : []
+  return source.queue_id ? [source.queue_id] : []
+}
 
 /** A send with no job never retries, so its key only has to be unique. */
 export const inlineIdempotencyKey = (namespace: string, id: string): string =>
@@ -81,6 +99,9 @@ export interface ResolveUnsubscribeOptions {
   documentId?: string
   /** Daily digest scope: adds a signed `weekly` downgrade footer action. */
   includeWeekly?: boolean
+  secret?: string
+  appUrl?: string
+  apiOrigin?: string | null
 }
 
 /**
@@ -94,14 +115,14 @@ export function resolveUnsubscribe(
   nowSeconds?: number,
   options?: ResolveUnsubscribeOptions
 ): { footer: EmailFooter; oneClick?: string } | undefined {
-  const secret = config.email.unsubscribeSecret
+  const secret = options?.secret ?? config.email.unsubscribeSecret
   if (!secret) {
     emailLogger.error({ userId }, 'EMAIL_UNSUBSCRIBE_SECRET is not set — footer link has no token')
     return undefined
   }
-  const appUrl = config.email.appUrl
+  const appUrl = options?.appUrl ?? config.email.appUrl
   const token = signUnsubscribeToken({ userId, action, secret, nowSeconds })
-  const apiOrigin = config.app.publicUrl
+  const apiOrigin = options && 'apiOrigin' in options ? options.apiOrigin : config.app.publicUrl
 
   const unfollowDocUrl = options?.documentId
     ? unsubscribeLinkUrl(
@@ -209,11 +230,27 @@ export function readyEmailDelivery(): Extract<EmailConfig, { status: 'ready' }> 
   return delivery
 }
 
+export interface BuildEmailMessageOptions {
+  from?: string
+  appUrl?: string
+  replyTo?: string
+  unsubscribeSecret?: string
+  apiOrigin?: string | null
+}
+
 /** Renders from the job data and its `created_at` only, so a retry sends the same body. */
-export function buildEmailMessage(data: EmailJobData): EmailMessage {
-  const { from } = readyEmailDelivery()
-  const appUrl = config.email.appUrl
-  const defaultReplyTo = config.email.replyTo
+export function buildEmailMessage(
+  data: EmailJobData,
+  options?: BuildEmailMessageOptions
+): EmailMessage {
+  const from = options?.from ?? readyEmailDelivery().from
+  const appUrl = options?.appUrl ?? config.email.appUrl
+  const defaultReplyTo = options && 'replyTo' in options ? options.replyTo : config.email.replyTo
+  const unsubOverrides = {
+    ...(options?.unsubscribeSecret !== undefined ? { secret: options.unsubscribeSecret } : {}),
+    ...(options?.appUrl !== undefined ? { appUrl: options.appUrl } : {}),
+    ...(options && 'apiOrigin' in options ? { apiOrigin: options.apiOrigin } : {})
+  }
   const nowSeconds = jobSeconds(data.created_at)
   const year = jobYear(data.created_at)
   const tags = { email_type: data.type }
@@ -229,6 +266,7 @@ export function buildEmailMessage(data: EmailJobData): EmailMessage {
 
       const unsub = userId
         ? resolveUnsubscribe(userId, ACTION_FOR_TYPE[payload.notification_type], nowSeconds, {
+            ...unsubOverrides,
             documentId: payload.document_id
           })
         : undefined
@@ -282,6 +320,7 @@ export function buildEmailMessage(data: EmailJobData): EmailMessage {
         payload.documents.length === 1 ? payload.documents[0]?.workspace_id : undefined
       const unsub = userId
         ? resolveUnsubscribe(userId, 'digest', nowSeconds, {
+            ...unsubOverrides,
             documentId: singleDocId,
             includeWeekly: payload.frequency === 'daily'
           })
@@ -293,7 +332,8 @@ export function buildEmailMessage(data: EmailJobData): EmailMessage {
         periodEnd: payload.period_end,
         footer: unsub?.footer,
         appUrl,
-        year
+        year,
+        ...(payload.max_bytes !== undefined ? { maxBytes: payload.max_bytes } : {})
       })
       const headers: Record<string, string> = {
         'Auto-Submitted': 'auto-generated',
@@ -420,7 +460,7 @@ export async function updateSupabaseEmailStatuses(
   },
   options?: { throwOnError?: boolean }
 ): Promise<void> {
-  const uniqueIds = [...new Set(queueIds.filter(Boolean))]
+  const uniqueIds = [...new Set(queueIds.filter(isUuid))]
   if (uniqueIds.length === 0) return
 
   const supabase = getServiceRoleClient()
@@ -434,32 +474,33 @@ export async function updateSupabaseEmailStatuses(
   if (update.status === 'sent') updateData.error_message = null
   else if (update.error_message) updateData.error_message = maskEmailsIn(update.error_message)
 
-  for (let i = 0; i < uniqueIds.length; i += EMAIL_STATUS_CHUNK_SIZE) {
-    const chunk = uniqueIds.slice(i, i + EMAIL_STATUS_CHUNK_SIZE)
-    try {
-      let query = supabase.from('email_queue').update(updateData).in('id', chunk)
-      // A delivered mail stays 'sent'. A sibling's failure, a stale redelivery or
-      // a skip cannot undo it, and the filter makes the check atomic per row.
-      if (update.status !== 'sent') query = query.neq('status', 'sent')
-      const { error } = await query
+  await Promise.all(
+    chunkIds(uniqueIds, EMAIL_STATUS_CHUNK_SIZE).map(async (chunk) => {
+      try {
+        let query = supabase.from('email_queue').update(updateData).in('id', chunk)
+        // A delivered mail stays 'sent'. A sibling's failure, a stale redelivery or
+        // a skip cannot undo it, and the filter makes the check atomic per row.
+        if (update.status !== 'sent') query = query.neq('status', 'sent')
+        const { error } = await query
 
-      if (error) {
-        emailLogger.error(
-          { err: error, count: chunk.length, status: update.status },
-          'Failed to batch-update email statuses'
-        )
-        if (options?.throwOnError) {
-          throw new Error(`Failed to settle email_queue statuses: ${error.message}`)
+        if (error) {
+          emailLogger.error(
+            { err: error, count: chunk.length, status: update.status },
+            'Failed to batch-update email statuses'
+          )
+          if (options?.throwOnError) {
+            throw new Error(`Failed to settle email_queue statuses: ${error.message}`)
+          }
         }
+      } catch (err) {
+        if (options?.throwOnError) throw err
+        emailLogger.error(
+          { err, count: chunk.length, status: update.status },
+          'Error batch-updating email statuses'
+        )
       }
-    } catch (err) {
-      if (options?.throwOnError) throw err
-      emailLogger.error(
-        { err, count: chunk.length, status: update.status },
-        'Error batch-updating email statuses'
-      )
-    }
-  }
+    })
+  )
 }
 
 /**

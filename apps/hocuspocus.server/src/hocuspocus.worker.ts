@@ -5,18 +5,14 @@ import { Hono } from 'hono'
 import { purgeDocumentFootprint } from './api/services/documentPurge.service'
 import { config } from './config/env'
 import { closeChangeSummaryQueue, createChangeSummaryWorker } from './lib/changeSummaryQueue'
+import { createEmailPgmqConsumer } from './lib/email/pgmqConsumer'
+import { closeEmailQueue, getEmailGatewayHealth } from './lib/email/queue'
 import {
   checkEmailProviderConnection,
-  closeEmailQueue,
   createEmailWorker,
-  getEmailGatewayHealth,
+  drainPendingEmailDlqMoves,
   logEmailConfig
-} from './lib/email'
-import {
-  getEmailQueueConsumerHealth,
-  startEmailQueueConsumer,
-  stopEmailQueueConsumer
-} from './lib/email/pgmqConsumer'
+} from './lib/email/worker'
 import { captureUnknown, flushObservability } from './lib/instrument'
 import { isRecord } from './lib/isRecord'
 import { workerLogger } from './lib/logger'
@@ -27,21 +23,14 @@ import {
   seedWorkerAlertSeries
 } from './lib/metrics'
 import { checkDatabaseHealth, prisma, shutdownDatabase } from './lib/prisma'
-import { configureVapid, getPushGatewayHealth, publishPushVapidStatus } from './lib/push'
-import {
-  getPushQueueConsumerHealth,
-  startPushQueueConsumer,
-  stopPushQueueConsumer
-} from './lib/push/pgmqConsumer'
-import {
-  closeQueues,
-  createDocumentWorker,
-  drainPendingPostCommitTasks,
-  getStoreQueueOldestWaitingAgeMs
-} from './lib/queue'
+import { getPushGatewayHealth, publishPushVapidStatus } from './lib/push/health'
+import { createPushPgmqConsumer } from './lib/push/pgmqConsumer'
+import { configureVapid } from './lib/push/sender'
+import { closeQueues, getStoreQueueOldestWaitingAgeMs } from './lib/queue'
 import { checkRedisHealth, disconnectRedis, getRedisClient, waitForRedisReady } from './lib/redis'
 import { type LeaseOutcome, withRedisLease } from './lib/redisLease'
 import { createRetention } from './lib/retention'
+import { createDocumentWorker, drainPendingPostCommitTasks } from './lib/storeDocumentWorker'
 import { getServiceRoleClient } from './lib/supabase'
 import { TIMED_OUT, withinTimeout } from './lib/withinTimeout'
 import { startWorkerMetricsSampling } from './lib/workerMetricsSampler'
@@ -105,7 +94,7 @@ workerLogger.info({
 
 // Email worker (direct — no gateway wrapper). `invalid` holds mail and repeats the paging log line.
 logEmailConfig()
-const emailWorker = createEmailWorker()
+const emailWorker = createEmailWorker({ prisma })
 void checkEmailProviderConnection().catch((err: unknown) => {
   workerLogger.error({ err }, 'Email connection check failed')
 })
@@ -121,7 +110,7 @@ workerLogger.info(
 
 // Push runs directly from pgmq -> web-push (no Push BullMQ queue or worker).
 const pushStatus = configureVapid()
-await publishPushVapidStatus(redis)
+await publishPushVapidStatus(pushStatus, redis)
 if (pushStatus === 'invalid') {
   workerLogger.error('Push VAPID configuration is invalid')
 } else if (pushStatus === 'off') {
@@ -130,9 +119,12 @@ if (pushStatus === 'invalid') {
   workerLogger.info('🔔 Push VAPID ready')
 }
 
-const pushConsumerStarted = pushStatus === 'ready' && startPushQueueConsumer()
+const pushConsumer = createPushPgmqConsumer({ prisma })
+const emailConsumer = createEmailPgmqConsumer({ prisma, redis })
+
+const pushConsumerStarted = pushStatus === 'ready' && pushConsumer.start()
 // `invalid` holds mail: the pgmq messages stay unread until the config is fixed.
-const emailConsumerStarted = emailConfigStatus !== 'invalid' && startEmailQueueConsumer()
+const emailConsumerStarted = emailConfigStatus !== 'invalid' && emailConsumer.start()
 
 if (pushConsumerStarted) {
   workerLogger.info('📬 Push notification pgmq consumer started (polling every 2s)')
@@ -215,10 +207,10 @@ healthApp.get('/health', async (c) => {
   const docWorkerPaused = documentWorker.isPaused()
   const [emailHealth, pushHealth] = await Promise.all([
     getEmailGatewayHealth(),
-    getPushGatewayHealth(prisma)
+    getPushGatewayHealth(prisma, { localStatus: pushStatus })
   ])
-  const pushConsumerHealth = getPushQueueConsumerHealth()
-  const emailConsumerHealth = getEmailQueueConsumerHealth()
+  const pushConsumerHealth = pushConsumer.getHealth()
+  const emailConsumerHealth = emailConsumer.getHealth()
 
   const [dbHealthy, redisHealthy, storeQueueOldestWaitingAgeMs] = await Promise.all([
     checkDatabaseHealth(),
@@ -367,14 +359,15 @@ const shutdown = async (exitCode = 0) => {
 
       // 3. Drain pgmq consumers before closing BullMQ workers/queues so no in-flight
       //    poll enqueues into a closed email queue or writes after DB teardown.
-      await Promise.all([stopPushQueueConsumer(), stopEmailQueueConsumer()])
+      await Promise.all([pushConsumer.stop(), emailConsumer.stop()])
 
       // 4. Close documentWorker, then drain tracked post-commit fan-outs / new-doc
       //    emails (which may still touch Supabase or enqueue onto emailQueue), then
-      //    close changeSummaryWorker and emailWorker.
+      //    close changeSummaryWorker and emailWorker, then drain in-flight DLQ moves.
       await documentWorker.close()
       await drainPendingPostCommitTasks()
       await Promise.all([changeSummaryWorker?.close(), emailWorker?.close()])
+      await drainPendingEmailDlqMoves()
 
       // 5. Close producer queues and email provider last before DB/Redis shutdown.
       await Promise.all([closeQueues(), closeChangeSummaryQueue(), closeEmailQueue()])

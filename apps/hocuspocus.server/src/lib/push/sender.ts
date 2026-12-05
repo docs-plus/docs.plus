@@ -1,12 +1,10 @@
 import { createHash } from 'node:crypto'
 
+import type { SupabaseClient } from '@supabase/supabase-js'
 import webpush, { type Urgency } from 'web-push'
 
 import { config } from '../../config/env'
-import type { PrismaClient } from '../../generated/prisma/client'
-import type { RedisClient } from '../../types'
 import type {
-  PushGatewayHealth,
   PushNotificationRequest,
   PushSendResult,
   PushSubscription,
@@ -16,13 +14,23 @@ import { mapWithConcurrency } from '../concurrency'
 import { pushLogger } from '../logger'
 import { pushSubscriptionsDeactivatedTotal } from '../metrics'
 import { readCappedBody } from '../readCappedBody'
-import { getRedisClient } from '../redis'
-import { isSafeUrl, resolvesToPublicAddress } from '../ssrf'
+import { createPublicAddressResolver, isSafeUrl, type PublicAddressResolver } from '../ssrf'
 import { getServiceRoleClient } from '../supabase'
 
-export const PUSH_VAPID_STATUS_REDIS_KEY = 'push:worker:vapid-status'
-export const PUSH_VAPID_STATUS_TTL_S = 90
 export const MAX_PUSH_PAYLOAD_BYTES = 3_000
+
+/** Platforms using VAPID encrypted Web Push delivery (shared with `push/pgmqConsumer`). */
+export const PUSH_PLATFORMS = ['web', 'ios', 'android', 'desktop'] as const
+
+const PUSH_DNS_CACHE_TTL_MS = 30_000
+const PUSH_DNS_CACHE_MAX_ENTRIES = 500
+
+// Worker-only 30 s positive-only DNS cache: push endpoints are strictly HTTPS (TLS + SNI),
+// `redirect: 'error'`, blind encrypted RFC 8291 POSTs hitting ~4-6 gateway hosts across bursts.
+const pushDnsResolver = createPublicAddressResolver({
+  ttlMs: PUSH_DNS_CACHE_TTL_MS,
+  maxEntries: PUSH_DNS_CACHE_MAX_ENTRIES
+})
 
 let vapidStatus: VapidStatus = 'off'
 
@@ -63,63 +71,6 @@ export function isVapidConfigured(): boolean {
   return vapidStatus === 'ready'
 }
 
-function isVapidStatus(value: string | null): value is VapidStatus {
-  return value === 'ready' || value === 'off' || value === 'invalid'
-}
-
-/** Publishes worker VAPID readiness to Redis so rest-api admin health reflects the worker. */
-export async function publishPushVapidStatus(
-  redis: RedisClient | null = getRedisClient()
-): Promise<void> {
-  if (!redis) return
-  try {
-    await redis.set(PUSH_VAPID_STATUS_REDIS_KEY, vapidStatus, 'EX', PUSH_VAPID_STATUS_TTL_S)
-  } catch (err) {
-    pushLogger.warn({ err }, 'Failed to publish push VAPID status to Redis')
-  }
-}
-
-/**
- * Push gateway health for Admin Delivery and worker `/health`.
- * Reads the worker's published VAPID status from Redis (falling back to local status)
- * and computes 1-hour volume directly from `PushSentLog`.
- */
-export async function getPushGatewayHealth(
-  prisma: Pick<PrismaClient, 'pushSentLog'>
-): Promise<PushGatewayHealth> {
-  const redis = getRedisClient()
-  const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000)
-
-  const [redisResult, sentLastHour] = await Promise.all([
-    redis
-      ? redis
-          .get(PUSH_VAPID_STATUS_REDIS_KEY)
-          .then((remote) => ({ reachable: true, remote }))
-          .catch((err) => {
-            pushLogger.warn({ err }, 'Failed to read push VAPID status from Redis')
-            return { reachable: false, remote: null }
-          })
-      : Promise.resolve({ reachable: false, remote: null }),
-    prisma.pushSentLog.count({
-      where: { sentAt: { gte: oneHourAgo } }
-    })
-  ])
-
-  const resolvedStatus: VapidStatus = isVapidStatus(redisResult.remote)
-    ? redisResult.remote
-    : vapidStatus
-
-  return {
-    vapid_configured: resolvedStatus === 'ready',
-    vapid_status: resolvedStatus,
-    vapid_subject: config.push.vapid.subject || null,
-    queue_connected: redisResult.reachable,
-    pending_jobs: 0,
-    failed_jobs: 0,
-    sent_last_hour: sentLastHour
-  }
-}
-
 /** Service-role client for subscription reads/updates; throws if unconfigured. */
 function getSupabaseClient() {
   const supabase = getServiceRoleClient()
@@ -129,16 +80,32 @@ function getSupabaseClient() {
   return supabase
 }
 
-type SupabaseLike = ReturnType<typeof getSupabaseClient>
+type SupabaseLike = Pick<SupabaseClient, 'from' | 'rpc'>
 
 type SubscriptionFailure = { id: string; last_error: string }
 
-interface ActivePushSubscriptionRow {
+export interface ActivePushSubscriptionRow {
   id: string
+  user_id?: string
   push_credentials?: {
     endpoint?: unknown
     keys?: PushSubscription['push_credentials']['keys']
   } | null
+}
+
+export interface SendPushOptions {
+  supabase?: SupabaseLike
+  /** Prefetched active subscriptions for `request.user_id` from `push/pgmqConsumer`. */
+  subscriptions?: readonly ActivePushSubscriptionRow[]
+  /** Batch-shared set updated on 404/410 so sibling messages skip dead rows immediately. */
+  deactivatedIds?: Set<string>
+}
+
+export interface PushSenderDeps {
+  checkPublicAddress?: PublicAddressResolver
+  fetchImpl?: typeof fetch
+  generateRequestDetails?: typeof webpush.generateRequestDetails
+  getVapidStatus?: () => VapidStatus
 }
 
 // Mirrors internal.cleanup_push_subscriptions and record_push_subscription_failure (threshold 5).
@@ -292,22 +259,20 @@ export function buildPushPayload(
   return encoded
 }
 
+function isTransportErrorLike(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false
+  const err = value as { name?: unknown; code?: unknown }
+  if (err.name === 'TimeoutError' || err.name === 'AbortError') return true
+  return typeof err.code === 'string' && NETWORK_ERROR_CODES.has(err.code)
+}
+
 /** Treats timeouts, aborts, and explicitly known transport error codes as transient (0 strikes). */
 export function isNetworkError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false
-  const err = error as {
-    name?: unknown
-    code?: unknown
-    message?: unknown
-    cause?: { code?: unknown; name?: unknown }
-  }
-  if (err.name === 'TimeoutError' || err.name === 'AbortError') return true
-  if (typeof err.code === 'string' && NETWORK_ERROR_CODES.has(err.code)) return true
-  if (err.cause && typeof err.cause === 'object') {
-    if (err.cause.name === 'TimeoutError' || err.cause.name === 'AbortError') return true
-    if (typeof err.cause.code === 'string' && NETWORK_ERROR_CODES.has(err.cause.code)) return true
-  }
-  return err.message === 'Socket timeout'
+  const err = error as { message?: unknown; cause?: unknown }
+  return (
+    isTransportErrorLike(err) || isTransportErrorLike(err.cause) || err.message === 'Socket timeout'
+  )
 }
 
 function stringifyHeaders(raw: Record<string, unknown>): Record<string, string> {
@@ -345,7 +310,8 @@ async function flushSubscriptionUpdates(
   successIds: string[],
   invalidIds: string[],
   strikes: SubscriptionFailure[],
-  transients: SubscriptionFailure[]
+  transients: SubscriptionFailure[],
+  deactivatedIds?: Set<string>
 ): Promise<void> {
   const writes: Promise<unknown>[] = []
 
@@ -400,6 +366,7 @@ async function flushSubscriptionUpdates(
         const row = (Array.isArray(res.data) ? res.data[0] : res.data) as
           { deactivated?: boolean } | null | undefined
         if (row?.deactivated === true) {
+          deactivatedIds?.add(strike.id)
           pushSubscriptionsDeactivatedTotal.inc({ reason: 'failed-count' }, 1)
         }
       })
@@ -425,150 +392,246 @@ async function flushSubscriptionUpdates(
   await Promise.allSettled(writes)
 }
 
-export async function sendPushNotification(
-  request: PushNotificationRequest
-): Promise<PushSendResult> {
-  if (vapidStatus !== 'ready') {
-    return { success: false, sent: 0, total: 0, error: 'VAPID not configured' }
-  }
+type DeliveryOutcome =
+  | { kind: 'sent'; id: string }
+  | { kind: 'gone'; id: string; error: string }
+  | { kind: 'payload-too-large'; id: string; error: string }
+  | { kind: 'transient'; id: string; lastError: string; error: string }
+  | { kind: 'strike'; id: string; lastError: string; error: string }
+  | { kind: 'filtered'; id: string; error: string }
+  | { kind: 'dns-blocked'; id: string; error: string }
 
-  const supabase = getSupabaseClient()
+export function createPushSender(
+  deps: PushSenderDeps = {}
+): (request: PushNotificationRequest, options?: SendPushOptions) => Promise<PushSendResult> {
+  const checkPublicAddress = deps.checkPublicAddress ?? pushDnsResolver
+  const fetchImpl = deps.fetchImpl ?? fetch
+  const generateRequestDetails =
+    deps.generateRequestDetails ?? webpush.generateRequestDetails.bind(webpush)
+  const readVapidStatus = deps.getVapidStatus ?? getVapidStatus
 
-  // Every PWA platform uses VAPID with the same endpoint/keys format, so web,
-  // iOS, Android, and desktop all ride one query and one bounded fetch path.
-  const { data: subscriptions, error: fetchError } = await supabase
-    .from('push_subscriptions')
-    .select('id, push_credentials')
-    .eq('user_id', request.user_id)
-    .in('platform', ['web', 'ios', 'android', 'desktop'])
-    .eq('is_active', true)
+  return async (
+    request: PushNotificationRequest,
+    options?: SendPushOptions
+  ): Promise<PushSendResult> => {
+    if (readVapidStatus() !== 'ready') {
+      return { success: false, sent: 0, total: 0, error: 'VAPID not configured' }
+    }
 
-  if (fetchError) {
-    pushLogger.error(
-      { err: fetchError, user_id: request.user_id },
-      'Failed to fetch push subscriptions'
+    let rawSubscriptions: readonly ActivePushSubscriptionRow[]
+    let resolvedSupabase: SupabaseLike | undefined = options?.supabase
+
+    if (options?.subscriptions !== undefined) {
+      rawSubscriptions = options.subscriptions
+    } else {
+      const supabase = resolvedSupabase ?? getSupabaseClient()
+      resolvedSupabase = supabase
+
+      // Every PWA platform uses VAPID with the same endpoint/keys format, so web,
+      // iOS, Android, and desktop all ride one query and one bounded fetch path.
+      const { data: subscriptions, error: fetchError } = await supabase
+        .from('push_subscriptions')
+        .select('id, push_credentials')
+        .eq('user_id', request.user_id)
+        .in('platform', [...PUSH_PLATFORMS])
+        .eq('is_active', true)
+
+      if (fetchError) {
+        pushLogger.error(
+          { err: fetchError, user_id: request.user_id },
+          'Failed to fetch push subscriptions'
+        )
+        return { success: false, sent: 0, total: 0, error: fetchError.message }
+      }
+      rawSubscriptions = (subscriptions ?? []) as ActivePushSubscriptionRow[]
+    }
+
+    const deactivatedIds = options?.deactivatedIds
+    const subscriptions = deactivatedIds?.size
+      ? rawSubscriptions.filter((sub) => !deactivatedIds.has(sub.id))
+      : rawSubscriptions
+
+    if (!subscriptions.length) {
+      pushLogger.debug({ user_id: request.user_id }, 'No active push subscriptions')
+      return { success: true, sent: 0, total: 0 }
+    }
+
+    const pushPayload = buildPushPayload(request)
+    const urgency = resolvePushUrgency(request.type)
+    const topic = buildPushTopic(request)
+
+    const results = await mapWithConcurrency(
+      subscriptions,
+      MAX_PUSH_CONCURRENCY,
+      async (sub): Promise<DeliveryOutcome> => {
+        // The endpoint is subscriber-written, so refuse missing/malformed, non-HTTPS,
+        // or private hosts. Skip the send and leave the row alone; log no endpoint detail.
+        const endpoint = sub.push_credentials?.endpoint
+        if (typeof endpoint !== 'string' || !isSafePushEndpoint(endpoint)) {
+          pushLogger.warn({ subscription_id: sub.id }, 'Refused an unsafe push endpoint')
+          return { kind: 'filtered', id: sub.id, error: 'Unsafe endpoint' }
+        }
+        const keys = sub.push_credentials?.keys
+        if (
+          !keys ||
+          typeof keys.p256dh !== 'string' ||
+          !keys.p256dh ||
+          typeof keys.auth !== 'string' ||
+          !keys.auth
+        ) {
+          pushLogger.warn({ subscription_id: sub.id }, 'Missing push encryption keys')
+          return {
+            kind: 'strike',
+            id: sub.id,
+            lastError: 'Send error',
+            error: 'Missing encryption keys'
+          }
+        }
+        // A private DNS answer and a resolver blip are the same value here, so this
+        // refuses one send and charges nothing.
+        if (!(await checkPublicAddress(endpoint, AbortSignal.timeout(DNS_TIMEOUT_MS)))) {
+          pushLogger.warn(
+            { subscription_id: sub.id },
+            'Push endpoint did not resolve to a public address'
+          )
+          return { kind: 'dns-blocked', id: sub.id, error: 'Unsafe endpoint' }
+        }
+        try {
+          const details = generateRequestDetails(
+            { endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } },
+            pushPayload,
+            { TTL: 86400, urgency, ...(topic ? { topic } : {}) }
+          )
+          const controller = new AbortController()
+          const signal = AbortSignal.any([
+            controller.signal,
+            AbortSignal.timeout(PUSH_FETCH_TIMEOUT_MS)
+          ])
+          const response = await fetchImpl(details.endpoint, {
+            method: details.method,
+            headers: stringifyHeaders(details.headers),
+            body: details.body ? new Uint8Array(details.body) : undefined,
+            signal,
+            redirect: 'error'
+          })
+          await readCappedBody(response, controller, PUSH_MAX_RESPONSE_BYTES)
+
+          const outcome = classifyPushStatus(response.status)
+          if (outcome.kind === 'sent') {
+            pushLogger.debug({ subscription_id: sub.id }, 'Push sent successfully')
+            return { kind: 'sent', id: sub.id }
+          }
+
+          pushLogger.warn({ subscription_id: sub.id, statusCode: response.status }, 'Push failed')
+          if (outcome.kind === 'gone') {
+            return { kind: 'gone', id: sub.id, error: outcome.error }
+          }
+          if (outcome.kind === 'payload-too-large') {
+            // 413 is our payload size, not a broken subscription — 0 strikes.
+            return { kind: 'payload-too-large', id: sub.id, error: outcome.error }
+          }
+          if (outcome.kind === 'transient') {
+            return { kind: 'transient', id: sub.id, lastError: outcome.error, error: outcome.error }
+          }
+          return { kind: 'strike', id: sub.id, lastError: outcome.error, error: outcome.error }
+        } catch (err: unknown) {
+          const network = isNetworkError(err)
+          const message = err instanceof Error ? err.message : String(err)
+          pushLogger.warn({ subscription_id: sub.id, network }, 'Push failed')
+          return network
+            ? { kind: 'transient', id: sub.id, lastError: 'Network error', error: message }
+            : { kind: 'strike', id: sub.id, lastError: 'Send error', error: message }
+        }
+      }
     )
-    return { success: false, sent: 0, total: 0, error: fetchError.message }
-  }
 
-  if (!subscriptions?.length) {
-    pushLogger.debug({ user_id: request.user_id }, 'No active push subscriptions')
-    return { success: true, sent: 0, total: 0 }
-  }
+    // Bucket outcomes in one pass for batched/atomic DB updates.
+    const successIds: string[] = []
+    const invalidIds: string[] = []
+    const strikes: SubscriptionFailure[] = []
+    const transients: SubscriptionFailure[] = []
+    let filtered = 0
+    let payloadTooLarge = 0
+    const itemResults: Array<{ success: boolean; id: string; error?: string }> = []
 
-  const pushPayload = buildPushPayload(request)
-  const urgency = resolvePushUrgency(request.type)
-  const topic = buildPushTopic(request)
-
-  // Send to all subscriptions, bucketing the outcome for batched/atomic DB updates.
-  const successIds: string[] = []
-  const invalidIds: string[] = []
-  const strikes: SubscriptionFailure[] = []
-  const transients: SubscriptionFailure[] = []
-  let filtered = 0
-  let payloadTooLarge = 0
-
-  const results = await mapWithConcurrency(
-    subscriptions as ActivePushSubscriptionRow[],
-    MAX_PUSH_CONCURRENCY,
-    async (sub) => {
-      // The endpoint is subscriber-written, so refuse missing/malformed, non-HTTPS,
-      // or private hosts. Skip the send and leave the row alone; log no endpoint detail.
-      const endpoint = sub.push_credentials?.endpoint
-      if (typeof endpoint !== 'string' || !isSafePushEndpoint(endpoint)) {
-        filtered++
-        pushLogger.warn({ subscription_id: sub.id }, 'Refused an unsafe push endpoint')
-        return { success: false, id: sub.id, error: 'Unsafe endpoint' }
+    for (const settled of results) {
+      if (settled.status !== 'fulfilled') {
+        itemResults.push({ success: false, id: '', error: 'Promise rejected' })
+        continue
       }
-      // A private DNS answer and a resolver blip are the same value here, so this
-      // refuses one send and charges nothing.
-      if (!(await resolvesToPublicAddress(endpoint, AbortSignal.timeout(DNS_TIMEOUT_MS)))) {
-        pushLogger.warn(
-          { subscription_id: sub.id },
-          'Push endpoint did not resolve to a public address'
-        )
-        return { success: false, id: sub.id, error: 'Unsafe endpoint' }
-      }
-      try {
-        const details = webpush.generateRequestDetails(
-          {
-            endpoint,
-            keys: sub.push_credentials!.keys!
-          },
-          pushPayload,
-          { TTL: 86400, urgency, ...(topic ? { topic } : {}) }
-        )
-        const controller = new AbortController()
-        const signal = AbortSignal.any([
-          controller.signal,
-          AbortSignal.timeout(PUSH_FETCH_TIMEOUT_MS)
-        ])
-        const response = await fetch(details.endpoint, {
-          method: details.method,
-          headers: stringifyHeaders(details.headers),
-          body: details.body ? new Uint8Array(details.body) : undefined,
-          signal,
-          redirect: 'error'
-        })
-        await readCappedBody(response, controller, PUSH_MAX_RESPONSE_BYTES)
-
-        const outcome = classifyPushStatus(response.status)
-        if (outcome.kind === 'sent') {
-          successIds.push(sub.id)
-          pushLogger.debug({ subscription_id: sub.id }, 'Push sent successfully')
-          return { success: true, id: sub.id }
-        }
-
-        pushLogger.warn({ subscription_id: sub.id, statusCode: response.status }, 'Push failed')
-        if (outcome.kind === 'gone') {
-          invalidIds.push(sub.id)
-        } else if (outcome.kind === 'payload-too-large') {
-          // 413 is our payload size, not a broken subscription — 0 strikes.
+      const outcome = settled.value
+      switch (outcome.kind) {
+        case 'sent':
+          successIds.push(outcome.id)
+          itemResults.push({ success: true, id: outcome.id })
+          break
+        case 'gone':
+          invalidIds.push(outcome.id)
+          deactivatedIds?.add(outcome.id)
+          itemResults.push({ success: false, id: outcome.id, error: outcome.error })
+          break
+        case 'payload-too-large':
           payloadTooLarge++
-        } else if (outcome.kind === 'transient') {
-          transients.push({ id: sub.id, last_error: outcome.error })
-        } else {
-          strikes.push({ id: sub.id, last_error: outcome.error })
-        }
-        return { success: false, id: sub.id, error: outcome.error }
-      } catch (err: unknown) {
-        const network = isNetworkError(err)
-        const message = err instanceof Error ? err.message : String(err)
-        pushLogger.warn({ subscription_id: sub.id, network }, 'Push failed')
-        if (network) {
-          transients.push({ id: sub.id, last_error: 'Network error' })
-        } else {
-          strikes.push({ id: sub.id, last_error: 'Send error' })
-        }
-        return { success: false, id: sub.id, error: message }
+          itemResults.push({ success: false, id: outcome.id, error: outcome.error })
+          break
+        case 'transient':
+          transients.push({ id: outcome.id, last_error: outcome.lastError })
+          itemResults.push({ success: false, id: outcome.id, error: outcome.error })
+          break
+        case 'strike':
+          strikes.push({ id: outcome.id, last_error: outcome.lastError })
+          itemResults.push({ success: false, id: outcome.id, error: outcome.error })
+          break
+        case 'filtered':
+          filtered++
+          itemResults.push({ success: false, id: outcome.id, error: outcome.error })
+          break
+        case 'dns-blocked':
+          itemResults.push({ success: false, id: outcome.id, error: outcome.error })
+          break
       }
     }
-  )
 
-  await flushSubscriptionUpdates(supabase, successIds, invalidIds, strikes, transients)
+    if (
+      successIds.length > 0 ||
+      invalidIds.length > 0 ||
+      strikes.length > 0 ||
+      transients.length > 0
+    ) {
+      const supabase = resolvedSupabase ?? getSupabaseClient()
+      await flushSubscriptionUpdates(
+        supabase,
+        successIds,
+        invalidIds,
+        strikes,
+        transients,
+        deactivatedIds
+      )
+    }
 
-  const successful = results.filter((r) => r.status === 'fulfilled' && r.value.success).length
+    const successful = successIds.length
 
-  pushLogger.info(
-    {
-      user_id: request.user_id,
-      notification_id: request.notification_id,
+    pushLogger.info(
+      {
+        user_id: request.user_id,
+        notification_id: request.notification_id,
+        sent: successful,
+        total: subscriptions.length,
+        gone: invalidIds.length
+      },
+      'Push notification batch completed'
+    )
+
+    // Filtered unsafe URLs, expired (404/410) subscriptions that were deactivated,
+    // and 413 payload rejects cannot benefit from retry — treat an all-terminal batch as handled.
+    const handledWithoutRetry = filtered + invalidIds.length + payloadTooLarge
+    return {
+      success: successful > 0 || handledWithoutRetry === subscriptions.length,
       sent: successful,
       total: subscriptions.length,
-      gone: invalidIds.length
-    },
-    'Push notification batch completed'
-  )
-
-  // Filtered unsafe URLs, expired (404/410) subscriptions that were deactivated,
-  // and 413 payload rejects cannot benefit from retry — treat an all-terminal batch as handled.
-  const handledWithoutRetry = filtered + invalidIds.length + payloadTooLarge
-  return {
-    success: successful > 0 || handledWithoutRetry === subscriptions.length,
-    sent: successful,
-    total: subscriptions.length,
-    results: results.map((r) =>
-      r.status === 'fulfilled' ? r.value : { success: false, id: '', error: 'Promise rejected' }
-    )
+      results: itemResults
+    }
   }
 }
+
+export const sendPushNotification = createPushSender()

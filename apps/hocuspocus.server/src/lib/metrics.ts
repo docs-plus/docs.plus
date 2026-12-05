@@ -4,11 +4,11 @@ import { collectDefaultMetrics, Counter, Gauge, Histogram, Registry } from 'prom
 import pkg from '../../package.json'
 import { APPLY_MODES } from '../modules/document-content/types'
 import { BOUNCE_TYPES } from '../types/email.types'
-import { CHANGE_SUMMARY_QUEUE_NAME } from './changeSummaryQueueName'
 import { UNSUBSCRIBE_ACTIONS } from './unsubscribeToken'
 
-// Kept inline (matching lib/email/queue.ts) so metrics.ts stays free of email/redis/env imports.
+// Kept inline (matching lib/email/queue.ts and lib/changeSummaryQueue.ts) so metrics.ts stays free of redis/env imports.
 const EMAIL_QUEUE_NAME = 'email-notifications'
+export const CHANGE_SUMMARY_QUEUE_NAME = 'version-change-summary'
 
 // One shared registry for every service; runtime defaults (heap, RSS, CPU,
 // event-loop lag, GC where Bun exposes them) attach here once at import time.

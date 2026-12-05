@@ -7,11 +7,10 @@ import type { PrismaClient } from '../../../generated/prisma/client'
 import { fail, ok } from '../../../http/envelope'
 import { decideDocumentAccess } from '../../../lib/documentAccess'
 import {
-  acquireLargeDecode,
   LARGE_DECODE_BYTES,
-  LARGE_DECODE_WAIT_MS
+  LARGE_DECODE_WAIT_MS,
+  largeDecodeGate
 } from '../../../lib/largeDecodeGate'
-import { largeDecodeTotal } from '../../../lib/metrics'
 import { ydocToPmJson } from '../../../lib/nested-flat-migration'
 import { isDocumentOwner } from '../../../lib/ownerAccess'
 import { createSingleFlight } from '../../../lib/singleFlight'
@@ -155,67 +154,75 @@ export const createGetExportHandler =
     const head = await findHeadRow(deps.prisma, documentId)
     // Metadata without a snapshot is a document nobody has persisted yet, which
     // exports as an empty file rather than a 404 — same rule as GET /content.
-    let release: (() => void) | null = null
-    if (head) {
-      release = await acquireLargeDecode(
-        head.data.byteLength,
-        deps.largeDecodeWaitMs ?? LARGE_DECODE_WAIT_MS,
-        (outcome) => largeDecodeTotal.inc({ route: 'export', outcome })
-      )
-      if (!release) {
-        deps.logger.warn(
-          { documentId, headBytes: head.data.byteLength, format },
-          'Export refused: large decode slot busy'
-        )
-        c.header('Retry-After', EXPORT_BUSY_RETRY_SECONDS)
-        return fail(
-          c,
-          503,
-          'SERVICE_UNAVAILABLE',
-          'A large document is being read. Try again shortly.'
-        )
-      }
-    }
-
-    let doc: TiptapDocJson = { type: 'doc', content: [] }
-    let bytes: Uint8Array
-    let title: string
-    try {
-      if (head) {
-        const decoded = ydocToPmJson(head.data)
-        if (!decoded.ok) {
-          deps.logger.error(
-            { err: decoded.error, documentId, version: head.version },
-            'Snapshot decode failed'
-          )
-          return fail(
-            c,
-            500,
-            'INTERNAL_SERVER_ERROR',
-            'Stored document content could not be decoded'
-          )
+    const gated = await largeDecodeGate.runAsync(
+      {
+        bytes: head?.data.byteLength ?? 0,
+        route: 'export',
+        waitMs: deps.largeDecodeWaitMs ?? LARGE_DECODE_WAIT_MS
+      },
+      async (): Promise<
+        { ok: true; bytes: Uint8Array; title: string } | { ok: false; response: Response }
+      > => {
+        let doc: TiptapDocJson = { type: 'doc', content: [] }
+        if (head) {
+          const decoded = ydocToPmJson(head.data)
+          if (!decoded.ok) {
+            deps.logger.error(
+              { err: decoded.error, documentId, version: head.version },
+              'Snapshot decode failed'
+            )
+            return {
+              ok: false,
+              response: fail(
+                c,
+                500,
+                'INTERNAL_SERVER_ERROR',
+                'Stored document content could not be decoded'
+              )
+            }
+          }
+          doc = decoded.json as unknown as TiptapDocJson
         }
-        doc = decoded.json as unknown as TiptapDocJson
-      }
 
-      title = titleHeadingText(doc) || meta.slug
-      // The gate above already allowed this read. The media route still needs the
-      // owner's cookie, or a Private document exports with no images.
-      const mediaCookie = meta.isPrivate && meta.ownerId ? deps.mediaCookieFor(meta.ownerId) : null
-      try {
-        bytes = await renderExport(format, doc, title, deps.mediaPublicBaseUrl, mediaCookie)
-      } catch (error) {
-        deps.logger.error({ err: error, documentId, format }, 'Document export failed')
-        return fail(
-          c,
-          500,
-          'INTERNAL_SERVER_ERROR',
-          `The document could not be converted to ${format}`
-        )
+        const title = titleHeadingText(doc) || meta.slug
+        // The gate above already allowed this read. The media route still needs the
+        // owner's cookie, or a Private document exports with no images.
+        const mediaCookie =
+          meta.isPrivate && meta.ownerId ? deps.mediaCookieFor(meta.ownerId) : null
+        try {
+          const bytes = await renderExport(format, doc, title, deps.mediaPublicBaseUrl, mediaCookie)
+          return { ok: true, bytes, title }
+        } catch (error) {
+          deps.logger.error({ err: error, documentId, format }, 'Document export failed')
+          return {
+            ok: false,
+            response: fail(
+              c,
+              500,
+              'INTERNAL_SERVER_ERROR',
+              `The document could not be converted to ${format}`
+            )
+          }
+        }
       }
-    } finally {
-      release?.()
+    )
+
+    if (!gated.ok) {
+      deps.logger.warn(
+        { documentId, headBytes: head?.data.byteLength ?? 0, format },
+        'Export refused: large decode slot busy'
+      )
+      c.header('Retry-After', EXPORT_BUSY_RETRY_SECONDS)
+      return fail(
+        c,
+        503,
+        'SERVICE_UNAVAILABLE',
+        'A large document is being read. Try again shortly.'
+      )
     }
+
+    if (!gated.value.ok) return gated.value.response
+    const { bytes, title } = gated.value
 
     // Only the 200 leaves the house envelope — a binary body cannot carry it.
     return new Response(bytes, {
@@ -459,12 +466,15 @@ export const createPostImportHandler =
 
     // A 306 KiB upload can unpack to 40 MiB, so every import takes the slot. No
     // queue: a second import answers at once instead of stacking loop blocks.
-    const release = await acquireLargeDecode(
-      Math.max(LARGE_DECODE_BYTES, buffer.length),
-      0,
-      (outcome) => largeDecodeTotal.inc({ route: 'import', outcome })
+    const gated = await largeDecodeGate.runAsync(
+      {
+        bytes: Math.max(LARGE_DECODE_BYTES, buffer.length),
+        route: 'import',
+        waitMs: 0
+      },
+      () => convertUpload(c, deps, { documentId, slug: meta.slug, buffer, kind })
     )
-    if (!release) {
+    if (!gated.ok) {
       deps.logger.warn({ code: 'IMPORT_BUSY', uploadBytes: buffer.length }, 'Import refused')
       c.header('Retry-After', IMPORT_BUSY_RETRY_SECONDS)
       return fail(
@@ -474,12 +484,7 @@ export const createPostImportHandler =
         'Another import is running on this server. Try again in a few seconds.'
       )
     }
-    // The body is already read, so a client abort cannot skip this `finally`.
-    try {
-      return await convertUpload(c, deps, { documentId, slug: meta.slug, buffer, kind })
-    } finally {
-      release()
-    }
+    return gated.value
   }
 
 interface ConvertUploadInput {

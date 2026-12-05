@@ -6,6 +6,7 @@ import type { Logger } from 'pino'
 import * as Y from 'yjs'
 
 import { createMockPrisma, TestServer } from '../../../../../tests/helpers/test-server'
+import { createLargeDecodeGate, type LargeDecodeGate } from '../../../../lib/largeDecodeGate'
 import { migrationExtensions } from '../../../../lib/migration-extensions'
 import type { ProfileLite } from '../../../document-versions/types'
 import { createComputeDocumentChanges } from '../../domain/computeDocumentChanges'
@@ -40,7 +41,14 @@ interface Row {
 
 const at = (minutes: number): Date => new Date(T0.getTime() + minutes * 60_000)
 
-const harness = (options: { rows?: Row[]; missing?: boolean; profilesThrow?: boolean } = {}) => {
+const harness = (
+  options: {
+    rows?: Row[]
+    missing?: boolean
+    profilesThrow?: boolean
+    decodeGate?: LargeDecodeGate
+  } = {}
+) => {
   const rows = options.rows ?? []
   const queries: string[] = []
   const selects: Record<string, unknown>[] = []
@@ -108,7 +116,8 @@ const harness = (options: { rows?: Row[]; missing?: boolean; profilesThrow?: boo
             full_name: null,
             display_name: id
           }))
-        }
+        },
+        decodeGate: options.decodeGate
       }),
       logger: silentLogger,
       verifyServiceRole: (header) => header === `Bearer ${SERVICE_KEY}`
@@ -286,5 +295,37 @@ describe('GET /api/documents/:documentId/changes', () => {
     })
     await server.get(url(`${since(0)}&${until(30)}`), AUTH)
     expect(selects.filter((select) => 'data' in select)).toHaveLength(1)
+  })
+
+  test('returns 503 SERVICE_UNAVAILABLE with Retry-After: 10 when decodeGate is busy', async () => {
+    const busyGate = createLargeDecodeGate({ thresholdBytes: 1, defaultWaitMs: 0 })
+    let release!: () => void
+    let holdDone!: Promise<unknown>
+    const holdReady = new Promise<void>((resolve) => {
+      holdDone = busyGate.runAsync({ bytes: 1, route: 'export', waitMs: 0 }, () => {
+        resolve()
+        return new Promise<void>((done) => {
+          release = done
+        })
+      })
+    })
+    await holdReady
+
+    try {
+      const { server } = harness({
+        decodeGate: busyGate,
+        rows: [
+          { id: 1, version: 1, createdAt: at(0), data: snapshot(ONE) },
+          { id: 2, version: 2, createdAt: at(20), data: snapshot(TWO) }
+        ]
+      })
+      const response = await server.get(url(`${since(0)}&${until(30)}`), AUTH)
+      expect(response.status).toBe(503)
+      expect(response.headers.get('Retry-After')).toBe('10')
+      expect((await response.json()).error).toHaveProperty('code', 'SERVICE_UNAVAILABLE')
+    } finally {
+      release()
+      await holdDone
+    }
   })
 })

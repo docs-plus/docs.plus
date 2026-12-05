@@ -1,3 +1,5 @@
+import { LEGACY_MEDIA_NODE_RENAMES } from '@docs.plus/doc-diff'
+
 import type { PrismaClient } from '../generated/prisma/client'
 import { dbLogger } from './logger'
 import { ydocToPmJson } from './nested-flat-migration'
@@ -26,9 +28,10 @@ const LINE_MAX = 80
 const MAX_LINES = 4
 const MAX_LIST = 3
 
-const IMAGE_TYPES = new Set(['image', 'Image'])
 const LIST_TYPES = new Set(['bulletList', 'orderedList', 'taskList'])
-const EMBED_TYPES = new Set(['youtube', 'vimeo', 'video', 'audio', 'twitter', 'iframe'])
+
+const canonicalNodeType = (type: string | undefined): string =>
+  type ? (LEGACY_MEDIA_NODE_RENAMES[type] ?? type) : ''
 
 const nodeText = (node: PmNode): string => {
   if (typeof node.text === 'string') return node.text
@@ -45,8 +48,7 @@ const isOwnHouseImageSrc = (src: string, documentId: string): boolean => {
 }
 
 const imageSrcFromNode = (node: PmNode, documentId: string): string | undefined => {
-  if (node.type && EMBED_TYPES.has(node.type)) return undefined
-  if (!node.type || !IMAGE_TYPES.has(node.type)) return undefined
+  if (canonicalNodeType(node.type) !== 'image') return undefined
   const src = node.attrs?.src
   if (typeof src !== 'string' || !isOwnHouseImageSrc(src, documentId)) return undefined
   return src
@@ -156,41 +158,19 @@ export const extractDocumentGridPreview = (
   return previewOf(decoded?.ok ? decoded.json : null, options)
 }
 
-/** Sets `preview` only. Prisma `update` would stamp `@updatedAt` and rewrite Last modified. */
-const persistDocumentGridPreview = async (
+/** Lazy-fills `preview` only when SQL NULL. Prisma `update` would stamp `@updatedAt` and rewrite Last modified. */
+const persistMissingDocumentGridPreview = async (
   prisma: PrismaClient,
   documentId: string,
-  preview: DocumentGridPreview,
-  options: { onlyIfNull: boolean }
+  preview: DocumentGridPreview
 ): Promise<void> => {
   const payload = JSON.stringify(preview)
-  if (options.onlyIfNull) {
-    await prisma.$executeRaw`
-      UPDATE "DocumentMetadata"
-      SET preview = CAST(${payload} AS jsonb)
-      WHERE "documentId" = ${documentId}
-        AND preview IS NULL
-    `
-    return
-  }
-
-  // Most saves leave the first lines alone. The jsonb guard skips that no-op row write.
   await prisma.$executeRaw`
     UPDATE "DocumentMetadata"
-    SET preview = CAST(${payload} AS jsonb)
+    SET preview = CAST(${payload}::text AS jsonb)
     WHERE "documentId" = ${documentId}
-      AND preview IS DISTINCT FROM CAST(${payload} AS jsonb)
+      AND preview IS NULL
   `
-}
-
-/** The worker's grid preview after a save, from the head it already decoded (null: undecodable). */
-export const refreshDocumentGridPreview = async (
-  prisma: PrismaClient,
-  args: { documentId: string; json: unknown }
-): Promise<DocumentGridPreview> => {
-  const preview = previewOf(args.json, { documentId: args.documentId })
-  await persistDocumentGridPreview(prisma, args.documentId, preview, { onlyIfNull: false })
-  return preview
 }
 
 export const fillMissingDocumentPreviews = async (
@@ -222,7 +202,7 @@ export const fillMissingDocumentPreviews = async (
 
   await Promise.all(
     extracted.map(({ documentId, preview }) =>
-      persistDocumentGridPreview(prisma, documentId, preview, { onlyIfNull: true }).catch((err) => {
+      persistMissingDocumentGridPreview(prisma, documentId, preview).catch((err) => {
         dbLogger.warn({ err, documentId }, 'Failed to persist document preview')
       })
     )

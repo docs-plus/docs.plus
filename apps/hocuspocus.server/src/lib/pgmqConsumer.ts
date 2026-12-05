@@ -1,50 +1,101 @@
 /**
  * Shared poll/ack/metrics/lifecycle for Supabase pgmq queues. Email and push
- * inject only their RPC names and per-message mapping; everything else is here.
+ * inject only their RPC names, optional batch prefetcher, and per-message mapping;
+ * everything else is here.
+ *
+ * Strictly `hocuspocus-worker`-only — NEVER import from `rest-api`.
  */
-
-import { createHash } from 'node:crypto'
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Logger } from 'pino'
 
-import { mapWithConcurrency } from './concurrency'
+import type { PrismaClient } from '../generated/prisma/client'
+import { chunkIds as sliceChunks, mapWithConcurrency } from './concurrency'
 import { captureOnce } from './instrument'
 import { pgmqLastSuccessfulPoll, pgmqMessagesTotal } from './metrics'
+import { type PadLinkRow, readPadLinkRows } from './padLink'
 import { getServiceRoleClient } from './supabase'
+import { isUuid } from './uuid'
 
-/**
- * Deterministic id for payloads with no single business id (digests), so a pgmq
- * redelivery collapses to one job. '-' joins the prefix: BullMQ reserves ':'.
- */
-export function deterministicJobId(prefix: string, ...fields: (string | undefined)[]): string {
-  const digest = createHash('sha256').update(fields.join('|')).digest('hex').slice(0, 32)
-  return `${prefix}-${digest}`
+export type PgmqRpcClient = Pick<SupabaseClient, 'rpc' | 'from'>
+
+/** Caps PostgREST `.in(...)` URL chunks (< 8 KB query-string ceiling, avoiding 414 URI Too Long). */
+export const PGMQ_IN_CHUNK_SIZE = 100
+
+/** PostgREST `db-max-rows` ceiling; 1:N / M:N prefetches >= this fall back individually. */
+export const POSTGREST_MAX_ROWS = 1000
+
+/** Splits an array into fixed-size chunks (defaults to `PGMQ_IN_CHUNK_SIZE`). */
+export function chunkIds<T>(items: readonly T[], size = PGMQ_IN_CHUNK_SIZE): T[][] {
+  return sliceChunks(items, size)
 }
 
 /**
  * Deduplicates concurrent and repeated async lookups within one pgmq poll batch.
- * Never poisons the cache on rejection so another message in the batch can retry.
+ * Never poisons the cache on rejection, and evicts resolved values when `shouldCache`
+ * returns `false` (e.g., transient `'busy'` decode refusals) so sibling messages can retry.
  */
 export function cachedInBatch<T>(
   batchCache: Map<string, unknown>,
   key: string,
-  load: () => Promise<T>
+  load: () => Promise<T>,
+  shouldCache?: (value: T) => boolean
 ): Promise<T> {
   const cached = batchCache.get(key)
   if (cached) return cached as Promise<T>
 
   const flight = load()
-  flight.catch(() => {
-    if (batchCache.get(key) === flight) batchCache.delete(key)
-  })
+  flight.then(
+    (value) => {
+      if (shouldCache && !shouldCache(value) && batchCache.get(key) === flight) {
+        batchCache.delete(key)
+      }
+    },
+    () => {
+      if (batchCache.get(key) === flight) batchCache.delete(key)
+    }
+  )
   batchCache.set(key, flight)
   return flight
 }
 
-/** Per-batch cached check that a chat message exists and has not been soft-deleted. */
-export function isMessageActive(
-  client: SupabaseClient,
+/**
+ * Batched active-message lookup replacing per-message `isMessageActive`.
+ * Pre-filters with `isUuid` before `.in('id', chunk)` (<=100 IDs/chunk) so one malformed
+ * string never throws Postgres `22P02` for the entire batch.
+ */
+export async function readActiveMessageIds(
+  client: Pick<SupabaseClient, 'from'>,
+  messageIds: readonly string[]
+): Promise<ReadonlySet<string>> {
+  const validIds = [...new Set(messageIds.filter(isUuid))]
+  if (validIds.length === 0) return new Set<string>()
+
+  const chunks = chunkIds(validIds, PGMQ_IN_CHUNK_SIZE)
+  const results = await Promise.all(
+    chunks.map(async (chunk) => {
+      const { data, error } = await client
+        .from('messages')
+        .select('id')
+        .in('id', chunk)
+        .is('deleted_at', null)
+      if (error) throw error
+      return (data ?? []) as Array<{ id: string }>
+    })
+  )
+
+  const active = new Set<string>()
+  for (const rows of results) {
+    for (const row of rows) {
+      if (row.id) active.add(row.id)
+    }
+  }
+  return active
+}
+
+/** Single-message fallback when `activeMessageIds` prefetch failed or `messageId` is non-UUID. */
+export function readMessageActiveSingle(
+  client: PgmqRpcClient,
   messageId: string,
   batchCache: Map<string, unknown>
 ): Promise<boolean> {
@@ -57,6 +108,104 @@ export function isMessageActive(
     if (error) throw error
     return data !== null && data.deleted_at === null
   })
+}
+
+/** Loads `DocumentMetadata` link rows into a map (`null` for missing IDs). */
+export async function prefetchPadLinkMap(
+  prisma: Pick<PrismaClient, 'documentMetadata'>,
+  documentIds: readonly string[],
+  target = new Map<string, PadLinkRow | null>()
+): Promise<Map<string, PadLinkRow | null>> {
+  if (documentIds.length === 0) return target
+  const rows = await readPadLinkRows(prisma, [...documentIds])
+  for (const id of documentIds) target.set(id, null)
+  for (const row of rows) target.set(row.documentId, row)
+  return target
+}
+
+/** Resolves one pad link row from the batch prefetch map or falls back to a per-batch cached read. */
+export function resolvePadRow(
+  prisma: Pick<PrismaClient, 'documentMetadata'>,
+  documentId: string,
+  ctx: { batch?: { padRows?: Map<string, PadLinkRow | null> }; batchCache: Map<string, unknown> }
+): Promise<PadLinkRow | null> {
+  const padRows = ctx.batch?.padRows
+  if (padRows?.has(documentId)) {
+    return Promise.resolve(padRows.get(documentId) ?? null)
+  }
+  return cachedInBatch(ctx.batchCache, `pad:${documentId}`, async () => {
+    const rows = await readPadLinkRows(prisma, [documentId])
+    return rows[0] ?? null
+  })
+}
+
+/** Unwraps a fulfilled `Promise.allSettled` entry or logs a warning and returns `undefined`. */
+export function settleOrWarn<T>(
+  result: PromiseSettledResult<T>,
+  logger: Logger,
+  message: string
+): T | undefined {
+  if (result.status === 'fulfilled') return result.value
+  logger.warn({ err: result.reason }, message)
+  return undefined
+}
+
+export interface PrefetchChunkedMapOptions<TRow, TValue> {
+  ids: readonly string[]
+  chunkSize?: number
+  /** Pre-filter IDs with `isUuid` before `.in(...)` (leave false for `varchar` keys like `channels.id`). */
+  filterUuid?: boolean
+  /** Skip chunks returning `>= maxRows` rows (or `{ truncated: true }`) for per-item fallback. */
+  maxRows?: number
+  fetchChunk: (chunk: string[]) => Promise<TRow[] | { rows: TRow[]; truncated?: boolean }>
+  emptyValue: () => TValue
+  applyRow: (map: Map<string, TValue>, row: TRow) => void
+  logger: Logger
+  label: string
+}
+
+/**
+ * Chunked `Promise.allSettled` batch prefetcher with opt-in UUID filtering and
+ * PostgREST row-cap isolation. Returns `undefined` when every chunk fails or truncates.
+ */
+export async function prefetchChunkedMap<TRow, TValue>(
+  options: PrefetchChunkedMapOptions<TRow, TValue>
+): Promise<Map<string, TValue> | undefined> {
+  const filtered = options.filterUuid ? options.ids.filter(isUuid) : options.ids
+  const uniqueIds = [...new Set(filtered.filter(Boolean))]
+  if (uniqueIds.length === 0) return new Map()
+
+  const chunks = chunkIds(uniqueIds, options.chunkSize ?? PGMQ_IN_CHUNK_SIZE)
+  const settled = await Promise.allSettled(
+    chunks.map(async (chunk) => {
+      const result = await options.fetchChunk(chunk)
+      const rows = Array.isArray(result) ? result : result.rows
+      const truncated =
+        (!Array.isArray(result) && Boolean(result.truncated)) ||
+        (options.maxRows !== undefined && rows.length >= options.maxRows)
+      return { chunk, rows, truncated }
+    })
+  )
+
+  const map = new Map<string, TValue>()
+  let anySucceeded = false
+  for (const res of settled) {
+    if (res.status !== 'fulfilled') {
+      options.logger.warn({ err: res.reason }, `${options.label} prefetch chunk failed`)
+      continue
+    }
+    if (res.value.truncated) {
+      options.logger.warn(
+        { keys: res.value.chunk.length, cap: options.maxRows ?? POSTGREST_MAX_ROWS },
+        `${options.label} hit PostgREST row cap; falling back individually`
+      )
+      continue
+    }
+    anySucceeded = true
+    for (const id of res.value.chunk) map.set(id, options.emptyValue())
+    for (const row of res.value.rows) options.applyRow(map, row)
+  }
+  return anySucceeded ? map : undefined
 }
 
 export interface PgmqMessage<TPayload> {
@@ -74,7 +223,19 @@ export interface PgmqConsumerMetrics {
   consecutiveEmptyPolls: number
 }
 
-export interface PgmqConsumerOptions<TPayload> {
+export interface PgmqBatchContext {
+  getClient: () => PgmqRpcClient | null
+  /** Fresh per poll batch and discarded when the batch settles. */
+  batchCache: Map<string, unknown>
+}
+
+/** Helpers exposed to processMessage so handlers reuse the shared client, per-batch cache, and prefetched batch. */
+export interface PgmqConsumerContext<TBatch = undefined> extends PgmqBatchContext {
+  readCt: number
+  batch: TBatch
+}
+
+export interface PgmqConsumerOptions<TPayload, TBatch = undefined> {
   /** Human label used in log lines, e.g. 'email' or 'push'. */
   label: string
   logger: Logger
@@ -92,35 +253,42 @@ export interface PgmqConsumerOptions<TPayload> {
    * Stops poison messages looping forever across visibility windows.
    */
   maxReadCount?: number
+  /** Injectable adapter seam for in-process testing; defaults to `getServiceRoleClient`. */
+  getClient?: () => PgmqRpcClient | null
+  /** Runs once per leased batch before `processMessage`. Every slice uses `Promise.allSettled`; never throws. */
+  prepareBatch?: (
+    messages: readonly PgmqMessage<TPayload>[],
+    ctx: PgmqBatchContext
+  ) => Promise<TBatch>
   /** Optional hook run before acking a poisoned message (e.g. settle Supabase rows). */
   onPoison?: (
     payload: TPayload,
     msgId: number,
     readCt: number,
-    ctx: PgmqConsumerContext
+    ctx: PgmqConsumerContext<TBatch>
   ) => Promise<void>
   /**
    * Map + handle one message. Returning true counts it processed; the consumer
    * owns the ack and metrics so handlers cannot drift on those.
    */
-  processMessage: (payload: TPayload, msgId: number, ctx: PgmqConsumerContext) => Promise<boolean>
-}
-
-/** Helpers exposed to processMessage so handlers reuse the shared client and per-batch cache. */
-export interface PgmqConsumerContext {
-  getClient: () => SupabaseClient | null
-  readCt: number
-  /** Fresh per poll batch and discarded when the batch settles. */
-  batchCache: Map<string, unknown>
+  processMessage: (
+    payload: TPayload,
+    msgId: number,
+    ctx: PgmqConsumerContext<TBatch>
+  ) => Promise<boolean>
 }
 
 export interface PgmqConsumer {
   start: () => boolean
   stop: () => Promise<void>
+  /** Runs a single poll cycle deterministically (useful for in-process batch tests). */
+  pollOnce: () => Promise<void>
   getHealth: () => { running: boolean; metrics: PgmqConsumerMetrics }
 }
 
-export function createPgmqConsumer<TPayload>(options: PgmqConsumerOptions<TPayload>): PgmqConsumer {
+export function createPgmqConsumer<TPayload, TBatch = undefined>(
+  options: PgmqConsumerOptions<TPayload, TBatch>
+): PgmqConsumer {
   const {
     label,
     logger,
@@ -133,7 +301,7 @@ export function createPgmqConsumer<TPayload>(options: PgmqConsumerOptions<TPaylo
   } = options
   const concurrency = Math.max(1, options.concurrency ?? batchSize)
 
-  let supabase: SupabaseClient | null = null
+  let defaultClient: PgmqRpcClient | null = null
   let pollTimer: ReturnType<typeof setTimeout> | null = null
   let activePoll: Promise<void> | null = null
   let started = false
@@ -172,14 +340,15 @@ export function createPgmqConsumer<TPayload>(options: PgmqConsumerOptions<TPaylo
     consecutiveEmptyPolls: 0
   }
 
-  function getClient(): SupabaseClient | null {
-    if (supabase) return supabase
+  function getClient(): PgmqRpcClient | null {
+    if (options.getClient) return options.getClient()
+    if (defaultClient) return defaultClient
 
-    supabase = getServiceRoleClient()
-    if (!supabase) {
+    defaultClient = getServiceRoleClient()
+    if (!defaultClient) {
       logger.warn(`Supabase not configured - ${label} pgmq consumer will not start`)
     }
-    return supabase
+    return defaultClient
   }
 
   async function readQueue(): Promise<PgmqMessage<TPayload>[]> {
@@ -234,7 +403,7 @@ export function createPgmqConsumer<TPayload>(options: PgmqConsumerOptions<TPaylo
   async function dropPoison(
     message: PgmqMessage<TPayload>,
     readCt: number,
-    ctx: PgmqConsumerContext
+    ctx: PgmqConsumerContext<TBatch>
   ): Promise<void> {
     logger.error(
       { msgId: message.msg_id, readCt, maxReadCount },
@@ -259,10 +428,11 @@ export function createPgmqConsumer<TPayload>(options: PgmqConsumerOptions<TPaylo
 
   async function handleMessage(
     message: PgmqMessage<TPayload>,
-    batchCache: Map<string, unknown>
+    batchCache: Map<string, unknown>,
+    batch: TBatch
   ): Promise<boolean> {
     const readCt = typeof message.read_ct === 'number' ? message.read_ct : 1
-    const ctx: PgmqConsumerContext = { getClient, readCt, batchCache }
+    const ctx: PgmqConsumerContext<TBatch> = { getClient, readCt, batchCache, batch }
 
     if (maxReadCount !== undefined && readCt > maxReadCount) {
       await dropPoison(message, readCt, ctx)
@@ -317,6 +487,23 @@ export function createPgmqConsumer<TPayload>(options: PgmqConsumerOptions<TPaylo
       logger.debug({ count: messages.length, concurrency }, `Processing ${label} queue batch`)
 
       const batchCache = new Map<string, unknown>()
+      let batch = undefined as TBatch
+      if (options.prepareBatch) {
+        const prefetchable =
+          maxReadCount !== undefined
+            ? messages.filter(
+                (msg) => (typeof msg.read_ct === 'number' ? msg.read_ct : 1) <= maxReadCount
+              )
+            : messages
+        if (prefetchable.length > 0) {
+          try {
+            batch = await options.prepareBatch(prefetchable, { getClient, batchCache })
+          } catch (err) {
+            logger.warn({ err }, `${label} prepareBatch failed; falling back to per-message reads`)
+          }
+        }
+      }
+
       let succeeded = 0
       let failed = 0
 
@@ -324,7 +511,7 @@ export function createPgmqConsumer<TPayload>(options: PgmqConsumerOptions<TPaylo
         messages,
         concurrency,
         async (msg) => {
-          const ok = await handleMessage(msg, batchCache)
+          const ok = await handleMessage(msg, batchCache, batch)
           if (ok) succeeded++
           else failed++
         },
@@ -382,6 +569,8 @@ export function createPgmqConsumer<TPayload>(options: PgmqConsumerOptions<TPaylo
         `${label} queue consumer stopped`
       )
     },
+
+    pollOnce: () => pollQueue(),
 
     getHealth() {
       return {

@@ -44,7 +44,7 @@ import { createDocumentsRouter } from '../../src/api/routers/documents.router'
 import { getDocumentTitles } from '../../src/api/services/documents.service'
 import { searchDocuments } from '../../src/api/services/documentSearch.service'
 import { config } from '../../src/config/env'
-import { acquireLargeDecode, LARGE_DECODE_BYTES } from '../../src/lib/largeDecodeGate'
+import { LARGE_DECODE_BYTES, largeDecodeGate } from '../../src/lib/largeDecodeGate'
 import { setPadCardForgetter } from '../../src/lib/padLinkCards'
 import { padSlugOfUrl } from '../../src/lib/slug'
 import * as linkMetadata from '../../src/modules/link-metadata'
@@ -2021,8 +2021,20 @@ describe('Documents API', () => {
         return {}
       }
 
-      const release = await acquireLargeDecode(LARGE_DECODE_BYTES, 0)
-      expect(release).not.toBeNull()
+      let release!: () => void
+      let holdDone!: Promise<unknown>
+      const holdReady = new Promise<void>((resolve) => {
+        holdDone = largeDecodeGate.runAsync(
+          { bytes: LARGE_DECODE_BYTES, route: 'export', waitMs: 0 },
+          () => {
+            resolve()
+            return new Promise<void>((done) => {
+              release = done
+            })
+          }
+        )
+      })
+      await holdReady
       try {
         const response = await testServer.post(
           '/api/documents/abc123/duplicate',
@@ -2036,7 +2048,8 @@ describe('Documents API', () => {
         expect(data.error).toHaveProperty('code', 'SERVICE_UNAVAILABLE')
         expect(created).toBe(false)
       } finally {
-        release?.()
+        release()
+        await holdDone
       }
     })
   })

@@ -8,10 +8,12 @@ import webpush from 'web-push'
 
 import { mapWithConcurrency } from '../../concurrency'
 import {
+  type ActivePushSubscriptionRow,
   buildPushPayload,
   buildPushTopic,
   classifyPushStatus,
   configureVapid,
+  createPushSender,
   getVapidStatus,
   isNetworkError,
   isSafePushEndpoint,
@@ -188,5 +190,177 @@ describe('mapWithConcurrency', () => {
     expect(results.map((r) => (r.status === 'fulfilled' ? r.value : -1))).toEqual(
       items.map((i) => i * 2)
     )
+  })
+})
+
+describe('createPushSender end-to-end delivery, flush batching & deactivatedIds reuse', () => {
+  const makeSub = (id: string, endpoint: string): ActivePushSubscriptionRow => ({
+    id,
+    user_id: 'user-1',
+    push_credentials: {
+      endpoint,
+      keys: { p256dh: 'p256-key', auth: 'auth-key' }
+    }
+  })
+
+  const makeFakeSupabase = () => {
+    const updates: Array<{ table: string; patch: Record<string, unknown>; ids: string[] }> = []
+    const rpcs: Array<{ fn: string; params: Record<string, unknown> }> = []
+
+    const supabase = {
+      from: (table: string) => ({
+        update: (patch: Record<string, unknown>) => {
+          let ids: string[] = []
+          const builder = {
+            in: (_col: string, vals: string[]) => {
+              ids = vals
+              return builder
+            },
+            eq: () => builder,
+            select: async () => {
+              updates.push({ table, patch, ids })
+              return { data: ids.map(() => ({ failed_count: 0 })), error: null }
+            },
+            then: (resolve: (val: { data: null; error: null }) => void) => {
+              updates.push({ table, patch, ids })
+              return Promise.resolve({ data: null, error: null }).then(resolve)
+            }
+          }
+          return builder
+        }
+      }),
+      rpc: async (fn: string, params: Record<string, unknown>) => {
+        rpcs.push({ fn, params })
+        return { data: [{ deactivated: false }], error: null }
+      }
+    }
+    return {
+      supabase: supabase as unknown as NonNullable<
+        Parameters<ReturnType<typeof createPushSender>>[1]
+      >['supabase'],
+      updates,
+      rpcs
+    }
+  }
+
+  const baseReq = {
+    user_id: 'user-1',
+    notification_id: 'notif-1',
+    type: 'mention',
+    sender_name: 'Ada',
+    message_preview: 'Hello!',
+    action_url: '/api-docs?chatroom=c1',
+    channel_id: 'c1'
+  }
+
+  const stubGenerateRequestDetails = ((sub: { endpoint: string }, payload: string) => ({
+    endpoint: sub.endpoint,
+    method: 'POST',
+    headers: { TTL: '86400' },
+    body: Buffer.from(payload)
+  })) as unknown as NonNullable<Parameters<typeof createPushSender>[0]>['generateRequestDetails']
+
+  it('buckets 2xx, 404/410, 413, 429/5xx, 403 strike, network, and SSRF endpoints accurately', async () => {
+    const { supabase, updates, rpcs } = makeFakeSupabase()
+    const fetchedEndpoints: string[] = []
+    const deactivatedIds = new Set<string>()
+
+    const send = createPushSender({
+      getVapidStatus: () => 'ready',
+      checkPublicAddress: async (url) => !url.includes('rebind.example.com'),
+      generateRequestDetails: stubGenerateRequestDetails,
+      fetchImpl: (async (input: Parameters<typeof fetch>[0]) => {
+        const url = String(input)
+        fetchedEndpoints.push(url)
+        if (url.includes('/ok')) return new Response('', { status: 201 })
+        if (url.includes('/gone')) return new Response('', { status: 410 })
+        if (url.includes('/big')) return new Response('', { status: 413 })
+        if (url.includes('/rate')) return new Response('', { status: 429 })
+        if (url.includes('/bad')) return new Response('', { status: 403 })
+        if (url.includes('/net')) {
+          throw Object.assign(new Error('reset'), { code: 'ECONNRESET' })
+        }
+        return new Response('', { status: 500 })
+      }) as typeof fetch
+    })
+
+    const subs: ActivePushSubscriptionRow[] = [
+      makeSub('s-ok', 'https://fcm.googleapis.com/ok'),
+      makeSub('s-gone', 'https://fcm.googleapis.com/gone'),
+      makeSub('s-big', 'https://fcm.googleapis.com/big'),
+      makeSub('s-rate', 'https://fcm.googleapis.com/rate'),
+      makeSub('s-bad', 'https://fcm.googleapis.com/bad'),
+      makeSub('s-net', 'https://fcm.googleapis.com/net'),
+      makeSub('s-http', 'http://fcm.googleapis.com/unsafe'),
+      makeSub('s-ssrf', 'https://rebind.example.com/private')
+    ]
+
+    const result = await send(baseReq, { supabase, subscriptions: subs, deactivatedIds })
+    expect(result.success).toBe(true)
+    expect(result.sent).toBe(1)
+    expect(result.total).toBe(8)
+    // Unsafe HTTP and DNS-blocked endpoints never hit fetch.
+    expect(fetchedEndpoints).not.toContain('http://fcm.googleapis.com/unsafe')
+    expect(fetchedEndpoints).not.toContain('https://rebind.example.com/private')
+
+    // Gone subscription recorded in batch-shared `deactivatedIds` and batched UPDATE.
+    expect(deactivatedIds.has('s-gone')).toBe(true)
+    expect(updates.find((u) => u.patch.failed_count === 0)?.ids).toEqual(['s-ok'])
+    expect(updates.find((u) => u.patch.is_active === false)?.ids).toEqual(['s-gone'])
+    expect(updates.find((u) => u.patch.last_error === 'HTTP 429')?.ids).toEqual(['s-rate'])
+    expect(updates.find((u) => u.patch.last_error === 'Network error')?.ids).toEqual(['s-net'])
+    // 403 gets a strike RPC; 413 payload-too-large gets 0 strikes.
+    expect(rpcs).toEqual([
+      {
+        fn: 'record_push_subscription_failure',
+        params: { p_subscription_id: 's-bad', p_error: 'HTTP 403' }
+      }
+    ])
+
+    // Sibling message in the same batch skips `s-gone` without calling fetch again!
+    fetchedEndpoints.length = 0
+    const siblingRes = await send(
+      { ...baseReq, notification_id: 'notif-2' },
+      {
+        supabase,
+        subscriptions: [makeSub('s-gone', 'https://fcm.googleapis.com/gone')],
+        deactivatedIds
+      }
+    )
+    expect(siblingRes).toEqual({ success: true, sent: 0, total: 0 })
+    expect(fetchedEndpoints).toEqual([])
+  })
+
+  it('treats all-terminal batches (404/410 + 413 + unsafe) as handled without retry, and transient-only as retryable', async () => {
+    const { supabase } = makeFakeSupabase()
+    const send = createPushSender({
+      getVapidStatus: () => 'ready',
+      checkPublicAddress: async () => true,
+      generateRequestDetails: stubGenerateRequestDetails,
+      fetchImpl: (async (input: Parameters<typeof fetch>[0]) => {
+        const url = String(input)
+        if (url.includes('/gone')) return new Response('', { status: 404 })
+        if (url.includes('/big')) return new Response('', { status: 413 })
+        return new Response('', { status: 503 })
+      }) as typeof fetch
+    })
+
+    const terminalRes = await send(baseReq, {
+      supabase,
+      subscriptions: [
+        makeSub('s-1', 'https://fcm.googleapis.com/gone'),
+        makeSub('s-2', 'https://fcm.googleapis.com/big'),
+        makeSub('s-3', 'https://127.0.0.1/private')
+      ]
+    })
+    expect(terminalRes.success).toBe(true)
+    expect(terminalRes.sent).toBe(0)
+
+    const transientRes = await send(baseReq, {
+      supabase,
+      subscriptions: [makeSub('s-4', 'https://fcm.googleapis.com/503')]
+    })
+    expect(transientRes.success).toBe(false)
+    expect(transientRes.sent).toBe(0)
   })
 })
