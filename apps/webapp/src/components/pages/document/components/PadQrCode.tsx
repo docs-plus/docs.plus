@@ -54,8 +54,11 @@ export function PadQrCode() {
     }
   }, [dragging])
 
-  const readCap = () =>
-    Math.max(MIN_SIZE, Math.min(MAX_SIZE, (containerRef.current?.clientHeight ?? 0) - ROOM_GAP_PX))
+  const readCap = () => {
+    const heightCap = (containerRef.current?.clientHeight ?? 0) - ROOM_GAP_PX
+    const widthCap = (containerRef.current?.clientWidth ?? MAX_SIZE) - 32
+    return Math.max(MIN_SIZE, Math.min(MAX_SIZE, heightCap, widthCap))
+  }
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return
@@ -127,7 +130,7 @@ export function PadQrCode() {
           className={twMerge(popoverPanelClassName, 'w-auto')}
           style={{ '--pad-qr-size': `${size}px` } as CSSProperties}>
           {/* The light margin is padding, not a module-sized quiet zone, so a large code keeps a thin margin. */}
-          <div className="w-[min(var(--pad-qr-size),calc(100cqh-5.25rem))] bg-[var(--qr-plate)] p-[clamp(0.75rem,calc(var(--pad-qr-size)*0.04),1.5rem)] group-data-[dragging]/padqr:transition-none motion-safe:transition-[width] motion-safe:duration-[var(--motion-panel)] motion-safe:ease-out">
+          <div className="w-[min(var(--pad-qr-size),calc(100cqh-5.25rem),calc(100cqw-2rem))] bg-[var(--qr-plate)] p-[clamp(0.75rem,calc(var(--pad-qr-size)*0.04),1.5rem)] group-data-[dragging]/padqr:transition-none motion-safe:transition-[width] motion-safe:duration-[var(--motion-panel)] motion-safe:ease-out">
             <QrCode
               value={shareUrl}
               quietZone={0}

@@ -1,4 +1,8 @@
+import { UserReadStatus } from '@components/chatroom/components/MessageCard/components/common/UserReadStatus'
+import ContextMenuItems from '@components/chatroom/components/MessageCard/components/MessageContextMenu/ContextMenuItems'
 import { MessageCard } from '@components/chatroom/components/MessageCard/MessageCard'
+import { DropdownMenu } from '@components/ui/DropdownMenu'
+import { Icons } from '@icons'
 import type { TGroupedMsgRow } from '@types'
 
 import { MessageHoverMenu } from './MessageHoverMenu'
@@ -55,13 +59,34 @@ export const DesktopMessageBody = ({ index, grouped }: Props) => {
             </MessageCard.Header>
           )}
         </div>
-        <div className="flex min-w-0 flex-1 flex-col">
-          {!compact && (
-            <MessageCard.Header className="flex items-center">
-              <MessageCard.Header.Username className="text-sm" />
-              <MessageCard.Header.Timestamp className="ml-1" />
-            </MessageCard.Header>
-          )}
+        <div data-feed-column className="flex min-w-0 flex-1 flex-col">
+          <div className="flex items-center">
+            {!compact && (
+              <MessageCard.Header className="flex min-w-0 flex-1 items-center">
+                <MessageCard.Header.Username className="text-sm" />
+                <MessageCard.Header.Timestamp className="ml-1" />
+              </MessageCard.Header>
+            )}
+            {/* Touch-desktop fallback (Windows/ChromeOS 2-in-1): invisible on hover-capable mice. */}
+            <div className="ml-auto hidden shrink-0 [@media(hover:none)]:inline-flex">
+              <DropdownMenu
+                placement="bottom-end"
+                className="z-[60]"
+                trigger={({ ref, getProps }) => (
+                  <button
+                    ref={ref}
+                    type="button"
+                    aria-label="Message actions"
+                    className="btn btn-ghost btn-xs btn-square text-base-content/60 hover:text-base-content size-7 min-h-7 min-w-7"
+                    {...getProps()}>
+                    <Icons.moreHorizontal size={16} aria-hidden />
+                  </button>
+                )}>
+                <ContextMenuItems message={grouped} />
+                <UserReadStatus message={grouped} />
+              </DropdownMenu>
+            </div>
+          </div>
           <div className="!mt-0 flex w-full flex-col overflow-hidden text-[15px] font-normal antialiased">
             <MessageCard.Content>
               <MessageCard.Content.ReplyReference />

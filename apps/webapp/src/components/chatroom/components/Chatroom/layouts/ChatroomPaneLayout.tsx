@@ -19,7 +19,12 @@ const ChatPaneHeader = () => {
         <div className="bg-base-200 rounded-field flex items-center">
           <ShareButton size="sm" iconSize={20} />
           <NotificationToggle iconSize={20} />
-          <CloseButton onClick={destroyChatRoom} size="sm" iconSize={20} aria-label="Close chat" />
+          <CloseButton
+            onClick={() => destroyChatRoom()}
+            size="sm"
+            iconSize={20}
+            aria-label="Close chat"
+          />
         </div>
       </div>
     </div>

@@ -169,11 +169,19 @@ export const useTiptapEditor = ({
         }),
         Placeholder.configure({
           placeholder: () => {
-            const { channelId } = draftCtxRef.current
-            const memory = useChatStore
-              .getState()
-              .workspaceSettings.channels.get(channelId)?.commentMessageMemory
-            return memory ? 'Add a comment…' : 'Write a message...'
+            const { channelId, workspaceId: wsId } = draftCtxRef.current
+            const chat = useChatStore.getState()
+            const memory = chat.workspaceSettings.channels.get(channelId)?.commentMessageMemory
+            if (memory) return 'Add a comment…'
+            if (isComposerMobileRef.current) return 'Write a message...'
+
+            const { headingId, headingPath } = chat.chatRoom
+            if (headingId && wsId && headingId === wsId) {
+              return 'Message Document chat…'
+            }
+            const leafTitle =
+              headingPath.length > 0 ? headingPath[headingPath.length - 1]?.text?.trim() : ''
+            return leafTitle ? `Message ${leafTitle}…` : 'Write a message…'
           },
           showOnlyWhenEditable: false
         }),
@@ -272,6 +280,19 @@ export const useTiptapEditor = ({
   )
 
   editorInstanceRef.current = editor
+
+  // Re-evaluate desktop placeholder decoration when the active heading title resolves or renames.
+  const desktopPlaceholderKey = useChatStore((state) => {
+    if (isComposerMobile) return ''
+    const { headingId, headingPath } = state.chatRoom
+    const leaf = headingPath.length > 0 ? (headingPath[headingPath.length - 1]?.text ?? '') : ''
+    return `${headingId ?? ''}:${leaf}`
+  })
+
+  useEffect(() => {
+    if (isComposerMobile || !editor || editor.isDestroyed || !editor.isEmpty) return
+    editor.view.dispatch(editor.state.tr.setMeta('placeholderSync', true))
+  }, [desktopPlaceholderKey, editor, isComposerMobile])
 
   useEffect(() => {
     if (!editor) return

@@ -38,7 +38,7 @@ export function VoiceRecordingBar({
   if (phase === 'preview') {
     return (
       <div
-        className={barClassName}
+        className={twMerge(barClassName, '@max-[440px]/chat:flex-wrap')}
         data-testid="composer-recording-bar"
         role="region"
         aria-label="Voice note preview">
@@ -47,7 +47,7 @@ export function VoiceRecordingBar({
         </span>
         {previewUrl ? (
           <audio
-            className="min-w-0 flex-1"
+            className="min-w-[180px] flex-1"
             controls
             src={previewUrl}
             aria-label="Voice note preview"
@@ -83,7 +83,7 @@ export function VoiceRecordingBar({
         <span className="bg-error size-2 shrink-0 animate-pulse rounded-full motion-reduce:animate-none" />
       )}
       <span className="text-xs font-semibold tabular-nums">{elapsedLabel}</span>
-      <div className="flex min-w-0 flex-1 items-center gap-0.5" aria-hidden>
+      <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden" aria-hidden>
         {liveLevels.map((level, index) => (
           <span
             key={index}
@@ -107,7 +107,9 @@ export function VoiceRecordingBar({
             <span className="sr-only">, or up to lock</span>
           </span>
         ) : (
-          <span className="text-base-content/70 text-xs">Recording locked</span>
+          <span className="text-base-content/70 text-xs @max-[420px]/chat:hidden">
+            Recording locked
+          </span>
         )}
       </span>
       {isLocked ? (

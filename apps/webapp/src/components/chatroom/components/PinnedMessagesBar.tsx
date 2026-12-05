@@ -6,7 +6,12 @@ import { useEffect, useMemo, useState } from 'react'
 const STEP_BUTTON_CLASS =
   'btn btn-ghost btn-xs btn-square text-base-content/70 hover:text-base-content focus-visible:ring-primary focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset'
 
-type PinnedRow = { id: string; content?: string | null; html?: string | null }
+type PinnedRow = {
+  id: string
+  message_id?: string | null
+  content?: string | null
+  html?: string | null
+}
 
 /** Multi-pin slider when more than one pin exists; single-pin channels hide controls. */
 export const PinnedMessagesBar = ({
@@ -42,40 +47,42 @@ export const PinnedMessagesBar = ({
   }
   return (
     <div
-      className="border-base-300 bg-base-100 sticky top-0 z-30 flex items-center border-b"
+      className="border-base-300 bg-base-100 sticky top-0 z-30 w-full border-b"
       data-key="pinned-bar">
-      {hasMany && (
-        <button
-          type="button"
-          onClick={onPrev}
-          className={STEP_BUTTON_CLASS}
-          aria-label="Previous pinned message">
-          <Icons.chevronUp size={16} />
-        </button>
-      )}
-      <button
-        key={current.id}
-        type="button"
-        onClick={() => void jump(current.id)}
-        aria-busy={busy || undefined}
-        className="focus-visible:ring-primary block min-w-0 flex-1 truncate px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset">
-        {current.content ?? ''}
-      </button>
-      {busy && <span className="loading loading-spinner loading-xs me-2 shrink-0" aria-hidden />}
-      {hasMany && (
-        <>
-          <span className="text-base-content/60 px-1 text-xs tabular-nums">
-            {index + 1}/{pinned.length}
-          </span>
+      <div className="flex w-full items-center group-data-[chat-layout=full]/chat:mx-auto group-data-[chat-layout=full]/chat:max-w-[52rem]">
+        {hasMany && (
           <button
             type="button"
-            onClick={onNext}
+            onClick={onPrev}
             className={STEP_BUTTON_CLASS}
-            aria-label="Next pinned message">
-            <Icons.chevronDown size={16} />
+            aria-label="Previous pinned message">
+            <Icons.chevronUp size={16} />
           </button>
-        </>
-      )}
+        )}
+        <button
+          key={current.message_id || current.id}
+          type="button"
+          onClick={() => void jump(current.message_id || current.id)}
+          aria-busy={busy || undefined}
+          className="focus-visible:ring-primary block min-w-0 flex-1 truncate px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset">
+          {current.content ?? ''}
+        </button>
+        {busy && <span className="loading loading-spinner loading-xs me-2 shrink-0" aria-hidden />}
+        {hasMany && (
+          <>
+            <span className="text-base-content/60 px-1 text-xs tabular-nums">
+              {index + 1}/{pinned.length}
+            </span>
+            <button
+              type="button"
+              onClick={onNext}
+              className={STEP_BUTTON_CLASS}
+              aria-label="Next pinned message">
+              <Icons.chevronDown size={16} />
+            </button>
+          </>
+        )}
+      </div>
     </div>
   )
 }

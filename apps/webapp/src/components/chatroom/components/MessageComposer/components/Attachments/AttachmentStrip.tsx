@@ -179,7 +179,7 @@ const AttachmentChip = ({
   return (
     <div
       className={twMerge(
-        'bg-base-100 border-base-300 rounded-field flex max-w-[14rem] min-w-[10rem] flex-col gap-1.5 border px-2 py-1.5',
+        'bg-base-100 border-base-300 rounded-field flex max-w-[14rem] min-w-[10rem] shrink-0 flex-col gap-1.5 border px-2 py-1.5',
         showsError && 'border-error/50 bg-error/5'
       )}>
       <div className="flex items-center gap-2">
@@ -279,7 +279,7 @@ export const AttachmentStrip = ({
       className={twMerge(
         compact
           ? 'border-base-300/60 hide-scrollbar flex gap-1.5 overflow-x-auto border-b px-2 py-1.5'
-          : 'border-base-300/60 flex flex-wrap gap-2 border-b px-3 py-2',
+          : 'border-base-300/60 scrollbar-custom flex flex-wrap gap-2 border-b px-3 py-2 @max-[480px]/chat:scrollbar-thin @max-[480px]/chat:flex-nowrap @max-[480px]/chat:overflow-x-auto',
         className
       )}
       aria-live="polite"

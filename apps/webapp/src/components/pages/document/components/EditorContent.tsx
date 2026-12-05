@@ -5,6 +5,7 @@ import EditorContentSkeleton from '@components/skeleton/EditorContentSkeleton'
 import { useMediaPasteUpload } from '@components/TipTap/mediaPopovers/useMediaPasteUpload'
 import { useEditorFocusScroll, useEnableEditor } from '@hooks/useCaretPosition'
 import useDoubleTap from '@hooks/useDoubleTap'
+import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { useStore } from '@stores'
 import { EditorContent as TiptapEditor } from '@tiptap/react'
 import { isSessionExpired, shouldShowSyncErrorWhileLoading } from '@utils/providerCollabStatus'
@@ -16,6 +17,9 @@ const EditorContent = ({ className }: { className?: string }) => {
   const loading = useStore((state) => state.settings.editor.loading)
   const providerSyncing = useStore((state) => state.settings.editor.providerSyncing)
   const providerStatus = useStore((state) => state.settings.providerStatus)
+  const isMobile = useStore((state) => state.settings.editor.isMobile)
+  const isDesktopFullChat = useDesktopPadGeometry((g) => g.effectiveLayout === 'full')
+  const isFullChat = !isMobile && isDesktopFullChat
   const editorElement = useRef<HTMLDivElement>(null)
   const { enableAndFocus, isKeyboardOpen } = useEnableEditor()
 
@@ -53,7 +57,7 @@ const EditorContent = ({ className }: { className?: string }) => {
   // over the filled doc and rebuilds every block (four builds in dev, two in production).
   return (
     <>
-      {providerSyncing ? cover : needsAuth && <SessionExpiredBanner />}
+      {providerSyncing ? cover : needsAuth && !isFullChat && <SessionExpiredBanner />}
       <TiptapEditor
         inputMode={'text'}
         enterKeyHint={'enter'}

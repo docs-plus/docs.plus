@@ -66,9 +66,11 @@ const ICON_SIZE = 16
 interface EditorToolbarProps {
   /** The pad fills it; the `/editor` playground has no pad well, so it gets no QR toggle. */
   qr?: { shown: boolean; disabled: boolean; onToggle: () => void }
+  /** True while desktop Full Chat Mode hides `.toolbars` — pauses transaction re-renders and `⌘⌥M`. */
+  isHidden?: boolean
 }
 
-const EditorToolbar = ({ qr }: EditorToolbarProps) => {
+const EditorToolbar = ({ qr, isHidden = false }: EditorToolbarProps) => {
   const editor = useStore((state) => state.settings.editor.instance)
   const loading = useStore((state) => state.settings.editor.loading)
   const providerSyncing = useStore((state) => state.settings.editor.providerSyncing)
@@ -84,14 +86,14 @@ const EditorToolbar = ({ qr }: EditorToolbarProps) => {
   const inProgressBookmarks = useChatStore(selectInProgressBookmarkCount)
   const settings = useSettingsOpener()
 
-  useReRenderOnEditorTransaction(editor ?? null)
+  useReRenderOnEditorTransaction(isHidden ? null : (editor ?? null))
 
   const { createComment } = useTurnSelectedTextIntoComment()
   const { copyDocumentToClipboard, copied } = useCopyDocumentToClipboard(editor ?? null)
   const copyDocumentTooltip = copied ? 'Copied!' : 'Copy document'
 
   useEffect(() => {
-    if (!editor) return
+    if (!editor || isHidden) return
 
     const onKeyDown = (event: KeyboardEvent) => {
       const isMod = event.metaKey || event.ctrlKey
@@ -105,7 +107,7 @@ const EditorToolbar = ({ qr }: EditorToolbarProps) => {
 
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [editor, createComment])
+  }, [editor, createComment, isHidden])
 
   if (loading || providerSyncing || !editor)
     return <ToolbarSkeleton isSignedIn={isSignedIn} hasQr={Boolean(qr)} />

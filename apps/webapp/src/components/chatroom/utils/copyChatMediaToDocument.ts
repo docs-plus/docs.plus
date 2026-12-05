@@ -108,8 +108,14 @@ export const insertCopyToDocNodes = (
   editor: Editor,
   insertPosition: number,
   paragraphNode: Record<string, unknown>,
-  mediaNodes: Record<string, unknown>[]
+  mediaNodes: Record<string, unknown>[],
+  options: { focus?: boolean } = {}
 ) => {
+  const { focus = true } = options
   const content = [paragraphNode, ...mediaNodes]
-  editor.chain().focus().insertContentAt(insertPosition, content).scrollIntoView().run()
+  if (focus) {
+    editor.chain().focus().insertContentAt(insertPosition, content).scrollIntoView().run()
+    return
+  }
+  editor.chain().insertContentAt(insertPosition, content).run()
 }

@@ -107,7 +107,8 @@ export const MessageCardProvider: React.FC<{
           // Desktop: every card — text or media — is a full-width, uniformly
           // padded, hoverable row. Media tiles carry their own max-width, so the
           // card stays cohesive with text cards (same hover, left edge, padding).
-          variant !== 'mobile' && 'w-full px-3',
+          variant !== 'mobile' &&
+            'w-full px-3 group-data-[chat-layout=full]/chat:mx-auto group-data-[chat-layout=full]/chat:max-w-[52rem]',
           variant !== 'mobile' && (isGroupStart ? 'py-1' : 'py-0.5'),
           variant !== 'mobile' &&
             (isMessageBookmarked(message)

@@ -157,7 +157,13 @@ export const ChatroomFeedSkeleton = ({ variant = 'desktop', className }: Props) 
       role="status"
       aria-busy="true"
       aria-label="Loading messages">
-      {isMobile ? MOBILE_ROWS : DESKTOP_ROWS}
+      {isMobile ? (
+        MOBILE_ROWS
+      ) : (
+        <div className="flex w-full flex-col group-data-[chat-layout=full]/chat:mx-auto group-data-[chat-layout=full]/chat:max-w-[52rem]">
+          {DESKTOP_ROWS}
+        </div>
+      )}
     </div>
   )
 }

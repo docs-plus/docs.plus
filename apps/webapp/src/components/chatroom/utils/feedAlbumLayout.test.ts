@@ -5,6 +5,7 @@ import {
   CHAT_MEDIA_FEED_MAX_WIDTH_MOBILE_PX,
   CHAT_MEDIA_FEED_MAX_WIDTH_PX,
   clampFeedColumnWidth,
+  resolveFeedColumnElement,
   resolveFeedLayoutOptions
 } from './feedAlbumLayout'
 
@@ -35,5 +36,23 @@ describe('clampFeedColumnWidth', () => {
     expect(clampFeedColumnWidth(900, 560)).toBe(560)
     expect(clampFeedColumnWidth(40, 560)).toBe(160)
     expect(clampFeedColumnWidth(351.7, 560)).toBe(351)
+  })
+})
+
+describe('resolveFeedColumnElement', () => {
+  it('prefers [data-feed-column] over .message-card so Right Dock mosaics exclude the 72px avatar rail', () => {
+    const card = document.createElement('div')
+    card.className = 'message-card'
+    Object.defineProperty(card, 'clientWidth', { value: 360 })
+
+    const column = document.createElement('div')
+    column.setAttribute('data-feed-column', '')
+    Object.defineProperty(column, 'clientWidth', { value: 288 })
+
+    const host = document.createElement('div')
+    column.appendChild(host)
+    card.appendChild(column)
+
+    expect(resolveFeedColumnElement(host)).toBe(column)
   })
 })

@@ -45,10 +45,12 @@ export function resolveFeedLayoutOptions(
   }
 }
 
-/** DOM measure adapter for FeedColumnWidth — prefer bubble interior, else the message card (still a definite %-of-feed width), else feed. */
+/** DOM measure adapter for FeedColumnWidth — prefer bubble interior, else desktop inner content column, else message card, else feed. */
 export function resolveFeedColumnElement(host: HTMLElement): HTMLElement | null {
   const bubble = host.closest('.chat-bubble') as HTMLElement | null
   if (bubble && bubble.clientWidth >= FEED_COLUMN_MIN_MEASURE_PX) return bubble
+  const feedColumn = host.closest('[data-feed-column]') as HTMLElement | null
+  if (feedColumn && feedColumn.clientWidth >= FEED_COLUMN_MIN_MEASURE_PX) return feedColumn
   const card = host.closest('.message-card') as HTMLElement | null
   if (card && card.clientWidth >= FEED_COLUMN_MIN_MEASURE_PX) return card
   return (host.closest('.message-feed') as HTMLElement | null) ?? host.parentElement

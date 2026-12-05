@@ -27,18 +27,20 @@ export const NewMessagesBanner = ({ count, sinceIso, onMarkAsRead }: NewMessages
 
   return (
     <div
-      className="border-base-300 bg-primary text-primary-content relative z-30 flex shrink-0 items-center justify-between gap-3 border-b px-3 py-2 text-sm motion-safe:animate-[doc-region-in_200ms_ease-out_both]"
+      className="border-base-300 bg-primary text-primary-content relative z-30 shrink-0 border-b px-3 py-2 text-sm motion-safe:animate-[doc-region-in_200ms_ease-out_both]"
       role="status"
       aria-live="polite">
-      <span className="min-w-0 truncate font-medium">{formatBannerLabel(count, sinceIso)}</span>
-      <Button
-        type="button"
-        variant="ghost"
-        size="xs"
-        className="text-primary-content hover:bg-primary-content/15 shrink-0 max-md:min-h-11 max-md:px-3"
-        onClick={onMarkAsRead}>
-        Jump to latest
-      </Button>
+      <div className="flex w-full items-center justify-between gap-3 group-data-[chat-layout=full]/chat:mx-auto group-data-[chat-layout=full]/chat:max-w-[52rem]">
+        <span className="min-w-0 truncate font-medium">{formatBannerLabel(count, sinceIso)}</span>
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          className="text-primary-content hover:bg-primary-content/15 shrink-0 max-md:min-h-11 max-md:px-3"
+          onClick={onMarkAsRead}>
+          Jump to latest
+        </Button>
+      </div>
     </div>
   )
 }

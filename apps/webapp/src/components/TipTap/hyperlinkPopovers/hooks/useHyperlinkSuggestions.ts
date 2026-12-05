@@ -22,10 +22,15 @@ export function useHyperlinkSuggestions({
   disabled = false
 }: UseHyperlinkSuggestionsArgs): UseHyperlinkSuggestionsResult {
   const workspaceId = useStore(selectDocumentId)
+  const padEditor = useStore((state) => state.settings.editor.instance)
   // Bookmarks are per person, so the reader's id belongs in the cache key. Without
   // it a background sign-in keeps serving the anonymous (empty) result.
   const userId = useAuthStore((state) => state.profile?.id)
   const [headings, setHeadings] = useState<HeadingSuggestion[]>([])
+
+  // Chat composer has `heading: false`, so walk the live pad editor when present
+  // (falling back to the passed `editor` on standalone surfaces like `/editor`).
+  const headingSourceEditor = padEditor && !padEditor.isDestroyed ? padEditor : editor
 
   // Headings are O(doc) to collect; skip the walk while the desktop picker is collapsed.
   useEffect(() => {
@@ -34,17 +39,17 @@ export function useHyperlinkSuggestions({
       return
     }
 
-    setHeadings(collectHeadings(editor))
+    setHeadings(collectHeadings(headingSourceEditor))
     const update = ({ transaction }: { transaction: { docChanged: boolean } }) => {
-      if (editor.isDestroyed) return
+      if (headingSourceEditor.isDestroyed) return
       if (!transaction.docChanged) return
-      setHeadings(collectHeadings(editor))
+      setHeadings(collectHeadings(headingSourceEditor))
     }
-    editor.on('transaction', update)
+    headingSourceEditor.on('transaction', update)
     return () => {
-      editor.off('transaction', update)
+      headingSourceEditor.off('transaction', update)
     }
-  }, [editor, disabled])
+  }, [headingSourceEditor, disabled])
 
   const queriesEnabled = Boolean(workspaceId) && Boolean(userId) && !disabled
 

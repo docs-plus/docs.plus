@@ -12,7 +12,7 @@ import { isMessageBookmarked } from '@components/chatroom/utils/messagePresentat
 import { openMessageReactionAt } from '@components/chatroom/utils/messageReaction'
 import { selectDocumentEditingLocked } from '@hooks/isDocumentEditingLocked'
 import { Icons } from '@icons'
-import { useAuthStore, useStore } from '@stores'
+import { selectDocumentId, useAuthStore, useChatStore, useStore } from '@stores'
 import { TMsgRow } from '@types'
 import { hasMetadataProperty } from '@utils/metadata'
 import { openReportMail } from '@utils/reportContent'
@@ -33,6 +33,12 @@ export const useMessageActionMenuItems = (
   const editingLocked = useStore((state) =>
     selectDocumentEditingLocked(state.settings, profile?.id)
   )
+  const workspaceId = useStore(selectDocumentId)
+  const headingId = useChatStore((state) => state.chatRoom.headingId)
+  const headingPathLength = useChatStore((state) => state.chatRoom.headingPath.length)
+  // Hide Copy to doc when the open room is the document-level channel or its heading was removed.
+  const canCopyToDoc =
+    !editingLocked && Boolean(headingId) && headingId !== workspaceId && headingPathLength > 0
   const { replyInMessageHandler } = useReplyInMessageHandler()
   const { copyMessageToDocHandler } = useCopyMessageToDocHandler()
   const { bookmarkMessageHandler } = useBookmarkMessageHandler()
@@ -107,7 +113,7 @@ export const useMessageActionMenuItems = (
         title: 'Copy to doc',
         icon: <Icons.fileOpen size={MESSAGE_MENU_ICON_SIZE} />,
         onClickFn: () => copyMessageToDocHandler(message),
-        display: !editingLocked
+        display: canCopyToDoc
       },
       {
         id: 'reply-in-thread',
@@ -160,10 +166,10 @@ export const useMessageActionMenuItems = (
   }, [
     attachmentCount,
     bookmarkMessageHandler,
+    canCopyToDoc,
     copyMessageLinkHandler,
     copyMessageToDocHandler,
     downloadMessageMediaHandler,
-    editingLocked,
     editMessageHandler,
     getMessageUrl,
     includeReaction,

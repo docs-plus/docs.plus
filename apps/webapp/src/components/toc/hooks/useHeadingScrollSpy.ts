@@ -1,4 +1,5 @@
-import { useFocusedHeadingStore, useStore } from '@stores'
+import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
+import { useChatStore, useFocusedHeadingStore, useStore } from '@stores'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import type { Transaction } from '@tiptap/pm/state'
 import { clampToContainerFraction } from '@utils/clampToContainerFraction'
@@ -65,11 +66,13 @@ function useScrollFocusScheduler(
   scrollContainerRef: RefObject<HTMLElement | null>,
   visibleHeadingsRef: RefObject<Map<string, Element>>,
   observedRef: RefObject<ObservedHeadings | null>,
-  rafRef: RefObject<number | null>
+  rafRef: RefObject<number | null>,
+  pausedRef: RefObject<boolean>
 ) {
   const setFocusedHeadingId = useFocusedHeadingStore((s) => s.setFocusedHeadingId)
 
   const updateFocus = useCallback(() => {
+    if (pausedRef.current) return
     const container = scrollContainerRef.current
     if (!container) return
 
@@ -118,17 +121,17 @@ function useScrollFocusScheduler(
     if (best && best.id !== currentId) {
       setFocusedHeadingId(best.id)
     }
-  }, [observedRef, scrollContainerRef, setFocusedHeadingId, visibleHeadingsRef])
+  }, [observedRef, pausedRef, scrollContainerRef, setFocusedHeadingId, visibleHeadingsRef])
 
   const scheduleUpdateFocus = useCallback(() => {
-    if (useFocusedHeadingStore.getState().isScrollLocked) return
+    if (pausedRef.current || useFocusedHeadingStore.getState().isScrollLocked) return
     if (rafRef.current !== null) return
     rafRef.current = window.requestAnimationFrame(() => {
       rafRef.current = null
       // A TOC click can set the lock after this frame was queued.
-      if (!useFocusedHeadingStore.getState().isScrollLocked) updateFocus()
+      if (!pausedRef.current && !useFocusedHeadingStore.getState().isScrollLocked) updateFocus()
     })
-  }, [rafRef, updateFocus])
+  }, [pausedRef, rafRef, updateFocus])
 
   useEffect(() => {
     const container = scrollContainerRef.current
@@ -166,19 +169,26 @@ function useScrollFocusScheduler(
   return scheduleUpdateFocus
 }
 
-export function useHeadingScrollSpy(scrollContainerRef: RefObject<HTMLElement | null>) {
+export function useHeadingScrollSpy(
+  scrollContainerRef: RefObject<HTMLElement | null>,
+  options: { paused?: boolean } = {}
+) {
+  const { paused = false } = options
   const observerRef = useRef<IntersectionObserver | null>(null)
   const visibleHeadingsRef = useRef<Map<string, Element>>(new Map())
   const observedRef = useRef<ObservedHeadings | null>(null)
   const rafRef = useRef<number | null>(null)
   const setupRafIdsRef = useRef<number[]>([])
+  const pausedRef = useRef(paused)
+  pausedRef.current = paused
 
   const editor = useStore((state) => state.settings.editor.instance)
   const scheduleUpdateFocus = useScrollFocusScheduler(
     scrollContainerRef,
     visibleHeadingsRef,
     observedRef,
-    rafRef
+    rafRef,
+    pausedRef
   )
 
   const setupObserver = useCallback(() => {
@@ -286,7 +296,7 @@ function tocRowScrollTarget(id: string): Element | null {
   return root ? tocRowElement(id, root) : null
 }
 
-/** Align TOC scroller to spy focus without re-rendering the outline tree. */
+/** Align TOC scroller to spy focus in Dock/Closed modes, or active channel in Full Chat Mode. */
 export function useTocAutoScroll() {
   const alignTocItem = useMemo(
     () =>
@@ -302,18 +312,45 @@ export function useTocAutoScroll() {
   )
 
   useEffect(() => {
-    let prevId = useFocusedHeadingStore.getState().focusedHeadingId
-    if (prevId) alignTocItem(prevId)
+    const isFull = () => useDesktopPadGeometry.getState().effectiveLayout === 'full'
 
-    const unsub = useFocusedHeadingStore.subscribe((state) => {
+    let prevFocusedId = useFocusedHeadingStore.getState().focusedHeadingId
+    let prevChatHeadingId = useChatStore.getState().chatRoom.headingId
+    let prevWasFull = isFull()
+
+    if (prevWasFull && prevChatHeadingId) {
+      alignTocItem(prevChatHeadingId)
+    } else if (prevFocusedId) {
+      alignTocItem(prevFocusedId)
+    }
+
+    const syncChatOrLayout = () => {
+      const nextHeadingId = useChatStore.getState().chatRoom.headingId
+      const nextIsFull = isFull()
+      if (nextIsFull === prevWasFull && nextHeadingId === prevChatHeadingId) return
+      prevWasFull = nextIsFull
+      prevChatHeadingId = nextHeadingId
+      if (nextIsFull && nextHeadingId) {
+        alignTocItem(nextHeadingId)
+      } else if (!nextIsFull && prevFocusedId) {
+        alignTocItem(prevFocusedId)
+      }
+    }
+
+    const unsubFocused = useFocusedHeadingStore.subscribe((state) => {
       const nextId = state.focusedHeadingId
-      if (nextId === prevId) return
-      prevId = nextId
-      if (nextId) alignTocItem(nextId)
+      if (nextId === prevFocusedId) return
+      prevFocusedId = nextId
+      if (!isFull() && nextId) alignTocItem(nextId)
     })
 
+    const unsubChat = useChatStore.subscribe(syncChatOrLayout)
+    const unsubGeo = useDesktopPadGeometry.subscribe(syncChatOrLayout)
+
     return () => {
-      unsub()
+      unsubFocused()
+      unsubChat()
+      unsubGeo()
       alignTocItem.cancel()
     }
   }, [alignTocItem])

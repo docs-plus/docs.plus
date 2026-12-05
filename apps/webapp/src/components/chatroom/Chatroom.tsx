@@ -1,5 +1,6 @@
 import { padUrl } from '@services/padUrl'
 import { useChatStore } from '@stores'
+import { twMerge } from '@utils/twMerge'
 
 import { ChatroomProvider } from './ChatroomContext'
 import ChannelComposer from './components/ChannelComposer/ChannelComposer'
@@ -29,7 +30,7 @@ const ChatRoom = ({
   const effectiveDeepLink = deepLinkMessageId ?? storeMsgId ?? urlMsgId
 
   return (
-    <div className={`chatroom chatroom--${variant} ${className}`}>
+    <div className={twMerge('chatroom', `chatroom--${variant}`, className)}>
       {/* Provider wraps the layout: the pane header, a sibling of {children}, reads the
           context. Keyed by the heading and its resolve state, it remounts when the row resolves,
           even when the row id equals the heading id. So no hook holds a value from the

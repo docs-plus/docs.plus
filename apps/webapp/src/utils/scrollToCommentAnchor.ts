@@ -1,16 +1,34 @@
+import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { useStore } from '@stores'
 import type { Editor } from '@tiptap/core'
 import { NodeSelection } from '@tiptap/pm/state'
 import type { CommentAnchorV1, MediaCommentAnchor, TextCommentAnchor } from '@types'
 
+import { arriveAtHeading, revealHeadingSection } from './arriveAtHeading'
 import { scrollElementInMobilePadEditor } from './scrollMobilePadEditor'
-import { scrollToHeading } from './scrollToHeading'
+
+const BOTTOM_DOCK_TOP_PADDING_PX = 24
 
 const scrollElementIntoEditorView = (el: HTMLElement): void => {
-  // Mobile pad scroller only supports start/nearest; desktop centers the target.
-  if (!scrollElementInMobilePadEditor(el, { behavior: 'smooth', block: 'start' })) {
-    el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' })
+  // Mobile pad scroller only supports start/nearest.
+  if (scrollElementInMobilePadEditor(el, { behavior: 'smooth', block: 'start' })) return
+
+  // When desktop Bottom Dock overlays the lower half of `.editorWrapper`, `block: 'center'`
+  // can land occluded behind `--chat-panel-height`. Align near the top of the visible canvas.
+  const isMobile = useStore.getState().settings.editor.isMobile
+  const effectiveLayout = useDesktopPadGeometry.getState().effectiveLayout
+  const scroller = el.closest<HTMLElement>('.editorWrapper')
+  if (!isMobile && effectiveLayout === 'bottom' && scroller) {
+    const viewTop = scroller.getBoundingClientRect().top + scroller.clientTop
+    const top = Math.max(
+      0,
+      scroller.scrollTop + el.getBoundingClientRect().top - viewTop - BOTTOM_DOCK_TOP_PADDING_PX
+    )
+    scroller.scrollTo({ top, behavior: 'smooth' })
+    return
   }
+
+  el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' })
 }
 
 const elementFromDom = (dom: Node | null): HTMLElement | null =>
@@ -83,9 +101,12 @@ const focusTextAnchor = (editor: Editor, anchor: TextCommentAnchor): boolean => 
 export const scrollToCommentAnchor = (anchor: CommentAnchorV1): void => {
   const editor = useStore.getState().settings.editor.instance
   if (editor) {
+    // Session-unfold the target section and its ancestors so commented body text/media
+    // is never trapped inside `display: none` (`.heading-fold-hidden`).
+    revealHeadingSection(anchor.heading_id)
     const focused =
       anchor.kind === 'media' ? focusMediaAnchor(editor, anchor) : focusTextAnchor(editor, anchor)
     if (focused) return
   }
-  scrollToHeading(anchor.heading_id)
+  arriveAtHeading(anchor.heading_id, { unfoldSelf: true })
 }

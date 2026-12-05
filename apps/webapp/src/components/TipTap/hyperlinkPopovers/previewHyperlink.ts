@@ -84,7 +84,10 @@ const buildAndObserveDesktopPopover = (
 ): HTMLElement => {
   const controller = new AbortController()
   const ctx: PreviewContext = { href, signal: controller.signal }
-  const element = buildDesktopPopover(ctx, options.editor, padEditControls(options))
+  // Desktop chat composer has `heading: false`, so resolve heading titles against the pad editor.
+  const padEditor = useStore.getState().settings.editor.instance
+  const headingEditor = padEditor && !padEditor.isDestroyed ? padEditor : options.editor
+  const element = buildDesktopPopover(ctx, headingEditor, padEditControls(options))
 
   observeDetachment([element], () => controller.abort())
 

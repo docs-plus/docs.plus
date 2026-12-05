@@ -3,10 +3,11 @@ import Button from '@components/ui/Button'
 import { Icons } from '@icons'
 import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
 import { getNeedsAuthCopy } from '@utils/providerCollabStatus'
+import { twMerge } from '@utils/twMerge'
 
 // Full sheet width: 56rem is the sheet's max width. `100vw - 2rem` keeps a 16px end gap on the
 // phone pad, which has no end padding. It is an alert: edits stop saving until sign-in.
-const SessionExpiredBanner = () => {
+const SessionExpiredBanner = ({ className }: { className?: string }) => {
   const { banner } = getNeedsAuthCopy()
 
   return (
@@ -14,7 +15,10 @@ const SessionExpiredBanner = () => {
       tone="warning"
       role="alert"
       icon={Icons.cloudOff}
-      className="sticky top-0 z-10 my-4 w-full max-w-[min(56rem,calc(100vw-2rem))]"
+      className={twMerge(
+        'sticky top-0 z-10 my-4 w-full max-w-[min(56rem,calc(100vw-2rem))]',
+        className
+      )}
       actions={
         <Button variant="quiet" onClick={() => openInlineSignInDialog()}>
           Sign in
