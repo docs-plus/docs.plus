@@ -8,17 +8,11 @@ import { readContent } from '../../../document-content/domain/readContent'
 import type { TiptapDocJson } from '../../../document-content/types'
 import { buildSectionTree } from '../../domain/buildSectionTree'
 import { compareDocs } from '../../domain/compareDocs'
-import { diffSections } from '../../domain/diffSections'
-import { movedTocIds, pairSections } from '../../domain/pairSections'
-import { segmentSections } from '../../domain/segmentSections'
 import { EXCERPT_MAX_CHARS } from '../../types'
 import { BOLD, doc, heading, link, para, text } from '../fixtures'
 
-const changesOf = (before: TiptapDocJson, after: TiptapDocJson) => {
-  const baseline = segmentSections(before)
-  const pairs = pairSections(baseline, segmentSections(after))
-  return diffSections(pairs, undefined, movedTocIds(baseline, pairs))
-}
+const changesOf = (before: TiptapDocJson, after: TiptapDocJson) =>
+  compareDocs(before, after, () => {}).sections
 
 // A Settings replace writes a new `keyId` on every picture and, before ids were carried,
 // a new `toc-id` on every heading. Neither is an edit.
@@ -1024,5 +1018,85 @@ describe('diffSections — media, embeds, diagrams, checklists, and extension no
     expect(mail.html).toContain('chart updated: MRR')
     expect(mail.text).toContain('{+image replaced+}')
     expect(mail.text).toContain('{+diagram updated, chart updated: MRR+}')
+  })
+})
+
+describe('compareDocs — pairing invariants and Preamble-root tree', () => {
+  test('pairs by stable toc-id across deletions, insertions, moves, and duplicate toc-ids without zipping distinct ids', () => {
+    const deletedTitle = changesOf(
+      doc(heading(1, 'Title', 't1'), heading(2, 'B', 'b1'), heading(2, 'C', 'c1')),
+      doc(heading(2, 'B', 'b1'), heading(2, 'C', 'c1'))
+    )
+    expect(deletedTitle.map((s) => ({ text: s.text, status: s.status }))).toEqual([
+      { text: 'Title', status: 'removed' },
+      { text: 'B', status: 'unchanged' },
+      { text: 'C', status: 'unchanged' }
+    ])
+
+    const farDeleteAndAdd = changesOf(
+      doc(heading(1, 'Title', 't1'), heading(2, 'A', 'a1'), heading(2, 'B', 'b1')),
+      doc(heading(1, 'Title', 't1'), heading(2, 'B', 'b1'), heading(2, 'D', 'd1'))
+    )
+    expect(farDeleteAndAdd.map((s) => ({ text: s.text, status: s.status }))).toEqual([
+      { text: 'Title', status: 'unchanged' },
+      { text: 'A', status: 'removed' },
+      { text: 'B', status: 'unchanged' },
+      { text: 'D', status: 'added' }
+    ])
+
+    const moved = changesOf(
+      doc(heading(1, 'A', 'a1'), heading(1, 'B', 'b1')),
+      doc(heading(1, 'B', 'b1'), heading(1, 'A', 'a1'))
+    )
+    expect(moved.map((s) => ({ text: s.text, status: s.status }))).toEqual([
+      { text: 'B', status: 'unchanged' },
+      { text: 'A', status: 'moved' }
+    ])
+
+    const duplicateTocId = changesOf(
+      doc(heading(1, 'A', 'dup'), heading(1, 'B', 'dup')),
+      doc(heading(1, 'A', 'dup'))
+    )
+    expect(duplicateTocId.map((s) => ({ text: s.text, status: s.status }))).toEqual([
+      { text: 'A', status: 'unchanged' },
+      { text: 'B', status: 'removed' }
+    ])
+
+    // Same-named unstamped headings pair by body LCS rather than shifting every following section.
+    const note = (body: string) => [heading(2, 'Notes'), para(text(body))]
+    const frontInsert = changesOf(
+      doc(...note('alpha'), ...note('beta'), ...note('gamma')),
+      doc(...note('new'), ...note('alpha'), ...note('beta'), ...note('gamma'))
+    )
+    expect(frontInsert.map((s) => s.status)).toEqual([
+      'added',
+      'unchanged',
+      'unchanged',
+      'unchanged'
+    ])
+  })
+
+  test('keeps level-0 Preamble as a root sibling with no children while nesting deeper headings', () => {
+    const sections = changesOf(
+      doc(
+        para(text('lead')),
+        heading(1, 'Title', 't1'),
+        heading(2, 'A', 'a1'),
+        heading(3, 'A1', 'a2'),
+        heading(2, 'B', 'b1')
+      ),
+      doc(
+        para(text('lead edited')),
+        heading(1, 'Title', 't1'),
+        heading(2, 'A', 'a1'),
+        heading(3, 'A1', 'a2'),
+        heading(2, 'B', 'b1')
+      )
+    )
+    const tree = buildSectionTree(sections)
+    expect(tree.map((node) => node.text)).toEqual(['Introduction', 'Title'])
+    expect(tree[0].children).toEqual([])
+    expect(tree[1].children.map((node) => node.text)).toEqual(['A', 'B'])
+    expect(tree[1].children[0].children.map((node) => node.text)).toEqual(['A1'])
   })
 })

@@ -1,6 +1,6 @@
+import { blockText } from '@docs.plus/doc-diff'
 import type { JSONContent } from '@tiptap/core'
 
-import { blockText } from '../../../lib/blockText'
 import { headingLevel, sectionAt } from '../../document-content/domain/sections'
 import { TOC_ID_ATTR } from '../../document-content/types'
 import type { OutlineNode } from '../types'

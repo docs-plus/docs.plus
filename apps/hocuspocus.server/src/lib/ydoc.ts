@@ -8,10 +8,12 @@ export function toUint8ArrayView(bytes: Uint8Array | Buffer): Uint8Array {
 }
 
 /** Zero-copy Buffer view over a Buffer or Uint8Array. */
-export function toBufferView(bytes: Uint8Array | Buffer): Buffer {
-  return Buffer.isBuffer(bytes)
-    ? bytes
-    : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+export function toBufferView(bytes: Uint8Array | Buffer): Buffer<ArrayBuffer> {
+  return (
+    Buffer.isBuffer(bytes)
+      ? bytes
+      : Buffer.from(bytes.buffer as ArrayBuffer, bytes.byteOffset, bytes.byteLength)
+  ) as Buffer<ArrayBuffer>
 }
 
 /**

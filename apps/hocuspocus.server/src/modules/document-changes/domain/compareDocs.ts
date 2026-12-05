@@ -1,25 +1,10 @@
-import { canonicalSection } from '@docs.plus/doc-diff'
+import { canonicalSection, segmentSections } from '@docs.plus/doc-diff'
 
-import {
-  hasLegacyMediaNodes,
-  isOldSchema,
-  type PMNode as LegacyPMNode,
-  renameMediaNodes,
-  transformNestedToFlat
-} from '../../../lib/schema-migration'
+import { normalizeStoredDoc } from '../../../lib/migration-extensions'
 import type { TiptapDocJson } from '../../document-content/types'
 import type { Section, SectionChange, SectionChangeCounts } from '../types'
 import { diffSections } from './diffSections'
 import { movedTocIds, pairSections } from './pairSections'
-import { segmentSections } from './segmentSections'
-
-/** Normalizes pre-flat or pre-HyperMultimedia-2.0 snapshots without allocating on modern docs. */
-const normalizeStoredDoc = (raw: TiptapDocJson): TiptapDocJson => {
-  let doc = raw as unknown as LegacyPMNode
-  if (isOldSchema(doc)) doc = transformNestedToFlat(doc)
-  if (hasLegacyMediaNodes(doc)) doc = renameMediaNodes(doc)
-  return doc as unknown as TiptapDocJson
-}
 
 /** A factory, so no caller can mutate a shared zero. */
 export const noSectionChanges = (): SectionChangeCounts => ({

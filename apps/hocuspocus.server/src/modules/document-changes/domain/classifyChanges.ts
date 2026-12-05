@@ -8,6 +8,7 @@ import {
 } from '@docs.plus/doc-diff'
 import type { Node as PMNode } from '@tiptap/pm/model'
 
+import { hasVisibleText, sanitizePlainText } from '../../../lib/sanitizePlainText'
 import type { ClassifiedChange } from '../types'
 import {
   extractDisplayAndCountText,
@@ -15,7 +16,6 @@ import {
   leafDetail,
   singleMermaidSpan
 } from './extractReadableText'
-import { hasVisibleText, sanitizeText } from './sanitizeText'
 
 const MAX_TASK_LABEL_CHARS = 80
 
@@ -108,7 +108,7 @@ function describeSameTextChange(
       Boolean(nodeA.attrs?.checked) !== Boolean(nodeB.attrs?.checked)
     ) {
       const state = nodeB.attrs?.checked ? 'checked' : 'unchecked'
-      const taskText = sanitizeText(nodeB.textContent, MAX_TASK_LABEL_CHARS)
+      const taskText = sanitizePlainText(nodeB.textContent, MAX_TASK_LABEL_CHARS)
       return {
         label: taskText ? `${state}: ${taskText}` : `task ${state}`,
         dedupeKey: `task:${change.fromB}`,
@@ -125,7 +125,7 @@ function describeSameTextChange(
     ) {
       const lang =
         typeof nodeB.attrs?.language === 'string' && nodeB.attrs.language.trim()
-          ? sanitizeText(nodeB.attrs.language, 32)
+          ? sanitizePlainText(nodeB.attrs.language, 32)
           : ''
       return {
         label: lang ? `code block (${lang})` : 'code block updated',

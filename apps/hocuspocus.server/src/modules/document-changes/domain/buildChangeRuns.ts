@@ -1,9 +1,9 @@
 import type { Node as PMNode } from '@tiptap/pm/model'
 
+import { hasVisibleText, sanitizePlainText } from '../../../lib/sanitizePlainText'
 import type { ClassifiedChange, SectionChangeRun } from '../types'
 import { EXCERPT_MAX_CHARS } from '../types'
 import { extractReadableText } from './extractReadableText'
-import { hasVisibleText, sanitizeText } from './sanitizeText'
 
 const MAX_CONTEXT_CHARS = 800
 
@@ -71,7 +71,7 @@ export function capRuns(runs: SectionChangeRun[]): SectionChangeRun[] {
     }
     const lead = run.text.startsWith(' ') ? ' ' : ''
     const trail = run.text.endsWith(' ') ? ' ' : ''
-    const core = sanitizeText(run.text, room)
+    const core = sanitizePlainText(run.text, room)
     const text = core ? `${lead}${core}${trail}`.slice(0, room) : ''
     if (!text) continue
     out.push({ kind: run.kind, text })

@@ -5,17 +5,25 @@
  * appear in stored Yjs must be registered here or migration encode fails.
  */
 
+import { canonicalHash, LEGACY_MEDIA_NODE_RENAMES, readNodeDetail } from '@docs.plus/doc-diff'
 import { HyperMultimediaKit } from '@docs.plus/extension-hypermultimedia'
 import { InlineCode } from '@docs.plus/extension-inline-code'
-import { getSchema } from '@tiptap/core'
-import { Extension, Mark, Node } from '@tiptap/core'
+import { Extension, getSchema, Mark, Node } from '@tiptap/core'
 import Heading from '@tiptap/extension-heading'
 import { TaskItem, TaskList } from '@tiptap/extension-list'
 import Subscript from '@tiptap/extension-subscript'
 import Superscript from '@tiptap/extension-superscript'
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table'
-import type { Schema } from '@tiptap/pm/model'
+import type { Node as PMNode, Schema } from '@tiptap/pm/model'
 import { StarterKit } from '@tiptap/starter-kit'
+
+import { isRecord } from './isRecord'
+import {
+  isOldSchema,
+  type PMNode as LegacyPMNode,
+  renameMediaNodes,
+  transformNestedToFlat
+} from './schema-migration'
 
 const MigrationHeading = Heading.extend({
   addAttributes() {
@@ -119,3 +127,202 @@ export const migrationExtensions = [
 // memos over one list would mint nodes that are not interchangeable.
 let migrationSchema: Schema | null = null
 export const getMigrationSchema = (): Schema => (migrationSchema ??= getSchema(migrationExtensions))
+
+// Diff-only fallback nodes/marks keep unknown future extensions from throwing inside
+// `nodeFromJSON` and failing version/change diffs, without altering Yjs migrationExtensions.
+const UnknownLeafNode = Node.create({
+  name: 'unknownLeaf',
+  group: 'block',
+  atom: true,
+  addAttributes() {
+    return {
+      nodeType: { default: '' },
+      label: { default: '' },
+      signature: { default: '' }
+    }
+  }
+})
+
+const UnknownInlineLeafNode = Node.create({
+  name: 'unknownInlineLeaf',
+  group: 'inline',
+  inline: true,
+  atom: true,
+  addAttributes() {
+    return {
+      nodeType: { default: '' },
+      label: { default: '' },
+      signature: { default: '' }
+    }
+  }
+})
+
+const UnknownTextblockNode = Node.create({
+  name: 'unknownTextblock',
+  group: 'block',
+  content: 'inline*',
+  addAttributes() {
+    return {
+      nodeType: { default: '' },
+      signature: { default: '' }
+    }
+  }
+})
+
+const UnknownContainerNode = Node.create({
+  name: 'unknownContainer',
+  group: 'block',
+  content: 'block*',
+  addAttributes() {
+    return {
+      nodeType: { default: '' },
+      signature: { default: '' }
+    }
+  }
+})
+
+const UnknownMark = Mark.create({
+  name: 'unknownMark',
+  addAttributes() {
+    return {
+      markType: { default: '' },
+      signature: { default: '' }
+    }
+  }
+})
+
+let diffSchema: Schema | null = null
+
+export const getDiffSchema = (): Schema =>
+  (diffSchema ??= getSchema([
+    ...migrationExtensions,
+    UnknownLeafNode,
+    UnknownInlineLeafNode,
+    UnknownTextblockNode,
+    UnknownContainerNode,
+    UnknownMark
+  ]))
+
+/** Normalizes pre-flat or pre-HyperMultimedia-2.0 stored docs without allocating on modern docs. */
+export const normalizeStoredDoc = (raw: unknown): LegacyPMNode | null => {
+  if (!isRecord(raw)) return null
+  const flattened = isOldSchema(raw) ? transformNestedToFlat(raw) : raw
+  return renameMediaNodes(flattened)
+}
+
+function sanitizeMarksForDiff(rawMarks: unknown, schema: Schema): Record<string, unknown>[] | null {
+  if (!Array.isArray(rawMarks) || rawMarks.length === 0) return null
+  const out: Record<string, unknown>[] = []
+  for (const entry of rawMarks) {
+    if (!isRecord(entry) || typeof entry.type !== 'string') continue
+    if (entry.type in schema.marks) {
+      out.push(entry)
+    } else {
+      out.push({
+        type: 'unknownMark',
+        attrs: { markType: entry.type, signature: canonicalHash(entry) }
+      })
+    }
+  }
+  return out.length > 0 ? out : null
+}
+
+function sanitizeNodeForDiff(
+  raw: Record<string, unknown>,
+  schema: Schema,
+  inlineContext = false
+): Record<string, unknown> | null {
+  const rawType = typeof raw.type === 'string' ? raw.type : ''
+  if (!rawType) return null
+
+  if (rawType === 'text') {
+    if (typeof raw.text !== 'string' || raw.text.length === 0) return null
+    const marks = sanitizeMarksForDiff(raw.marks, schema)
+    return marks ? { type: 'text', text: raw.text, marks } : { type: 'text', text: raw.text }
+  }
+
+  const mappedType = LEGACY_MEDIA_NODE_RENAMES[rawType] ?? rawType
+  const knownType = schema.nodes[mappedType]
+  const rawChildren = Array.isArray(raw.content) ? raw.content : null
+  const childInlineContext = inlineContext || Boolean(knownType?.isTextblock)
+  const children: Record<string, unknown>[] = []
+  if (rawChildren) {
+    for (const child of rawChildren) {
+      if (!isRecord(child)) continue
+      const cleanChild = sanitizeNodeForDiff(child, schema, childInlineContext)
+      if (cleanChild) children.push(cleanChild)
+    }
+  }
+
+  if (knownType) {
+    const marks = sanitizeMarksForDiff(raw.marks, schema)
+    const next: Record<string, unknown> = { type: mappedType }
+    if (isRecord(raw.attrs)) next.attrs = raw.attrs
+    if (!knownType.isLeaf && children.length > 0) next.content = children
+    if (marks) next.marks = marks
+    return next
+  }
+
+  if (children.length > 0) {
+    const hasInlineChild = children.some(
+      (child) =>
+        child.type === 'text' ||
+        (typeof child.type === 'string' && Boolean(schema.nodes[child.type]?.isInline))
+    )
+    const signature = canonicalHash({ type: rawType, attrs: raw.attrs })
+    return {
+      type: hasInlineChild ? 'unknownTextblock' : 'unknownContainer',
+      attrs: { nodeType: rawType, signature },
+      content: children
+    }
+  }
+
+  return {
+    type: inlineContext ? 'unknownInlineLeaf' : 'unknownLeaf',
+    attrs: {
+      nodeType: rawType,
+      label: readNodeDetail(isRecord(raw.attrs) ? raw.attrs : undefined),
+      signature: canonicalHash(raw)
+    }
+  }
+}
+
+export const nodesToDiffDoc = (nodes: readonly Record<string, unknown>[]): PMNode => {
+  const schema = getDiffSchema()
+  const content: Record<string, unknown>[] = []
+  for (const node of nodes) {
+    const clean = sanitizeNodeForDiff(node, schema)
+    if (clean) content.push(clean)
+  }
+  return schema.nodeFromJSON({ type: 'doc', content })
+}
+
+export const parseDiffDoc = (raw: unknown): PMNode => {
+  if (!isRecord(raw) || raw.type !== 'doc') {
+    throw new Error('Expected ProseMirror doc JSON')
+  }
+  const rawContent = Array.isArray(raw.content) ? raw.content : []
+  const nodes: Record<string, unknown>[] = []
+  for (const entry of rawContent) {
+    if (isRecord(entry)) nodes.push(entry)
+  }
+  return nodesToDiffDoc(nodes)
+}
+
+const UNKNOWN_DIFF_NODE_TYPES = new Set([
+  'unknownLeaf',
+  'unknownInlineLeaf',
+  'unknownTextblock',
+  'unknownContainer'
+])
+
+export const isUnknownLeaf = (node: PMNode): boolean =>
+  node.type.name === 'unknownLeaf' || node.type.name === 'unknownInlineLeaf'
+
+/** Unwraps a tolerant diff placeholder node back to its stored `attrs.nodeType`. */
+export const resolveDiffNodeType = (node: PMNode): string =>
+  UNKNOWN_DIFF_NODE_TYPES.has(node.type.name) &&
+  typeof node.attrs?.nodeType === 'string' &&
+  node.attrs.nodeType.length > 0
+    ? node.attrs.nodeType
+    : node.type.name

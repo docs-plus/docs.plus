@@ -4,9 +4,10 @@
  * Decodes every version row, so never run it inside a production container.
  * Run: bun --env-file=../../.env.local scripts/repair-heading-chat-ids.ts <documentId> [--apply]
  */
+import { segmentSections } from '@docs.plus/doc-diff'
+
 import { prisma } from '../src/lib/prisma'
 import { getServiceRoleClient } from '../src/lib/supabase'
-import { segmentSections } from '../src/modules/document-changes/domain/segmentSections'
 import { readContent } from '../src/modules/document-content/domain/readContent'
 
 const APPLY = process.argv.includes('--apply')

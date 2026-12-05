@@ -1,13 +1,21 @@
+import { blockText } from '@docs.plus/doc-diff'
 import { TiptapTransformer } from '@hocuspocus/transformer'
 import type { JSONContent } from '@tiptap/core'
 import type * as Y from 'yjs'
 
-import { blockText } from '../../../lib/blockText'
 import { ydocToPmJson } from '../../../lib/nested-flat-migration'
 import type { ReadFormat, ReadOutcome, TiptapDocJson } from '../types'
 
+export type ReadJsonOutcome = { ok: true; content: TiptapDocJson } | { ok: false; error: unknown }
+export type ReadTextOutcome = { ok: true; content: string } | { ok: false; error: unknown }
+
 /** Persisted snapshot bytes → Tiptap JSON or plain text. Corrupt bytes fail closed. */
-export const readContent = (data: Uint8Array | Buffer, format: ReadFormat): ReadOutcome => {
+/* eslint-disable no-redeclare */
+export function readContent(data: Uint8Array | Buffer, format: 'json'): ReadJsonOutcome
+export function readContent(data: Uint8Array | Buffer, format: 'text'): ReadTextOutcome
+export function readContent(data: Uint8Array | Buffer, format: ReadFormat): ReadOutcome
+export function readContent(data: Uint8Array | Buffer, format: ReadFormat): ReadOutcome {
+  /* eslint-enable no-redeclare */
   const decoded = ydocToPmJson(data)
   if (!decoded.ok) return { ok: false, error: decoded.error }
   return {

@@ -11,7 +11,6 @@ import { migrationExtensions } from './migration-extensions'
 import {
   hasLegacyMediaNodes,
   isOldSchema,
-  type PMNode,
   renameMediaNodes,
   transformNestedToFlat
 } from './schema-migration'
@@ -76,7 +75,7 @@ function verifyRoundTripAndNotNested(
     return { ok: false, phase: 'verify_roundtrip', error }
   }
 
-  if (isOldSchema(json as any)) {
+  if (isOldSchema(json)) {
     return {
       ok: false,
       phase: 'post_verify',
@@ -101,20 +100,20 @@ export function planRow(data: Uint8Array): PlanRowResult {
     return { ok: false, phase: 'decode_yjs', error: decoded.error }
   }
 
-  if (!isOldSchema(decoded.json as any)) {
+  if (!isOldSchema(decoded.json)) {
     return { ok: true, plan: { action: 'skip' } }
   }
 
-  let flatJson: ReturnType<typeof transformNestedToFlat>
+  let flatJson: Record<string, unknown>
   try {
-    flatJson = transformNestedToFlat(decoded.json as any)
+    flatJson = transformNestedToFlat(decoded.json)
   } catch (error) {
     return { ok: false, phase: 'transform', error }
   }
 
   let newBytes: Uint8Array
   try {
-    newBytes = pmJsonToYdocBytes(flatJson as unknown as Record<string, unknown>)
+    newBytes = pmJsonToYdocBytes(flatJson)
   } catch (error) {
     return { ok: false, phase: 'encode_yjs', error }
   }
@@ -149,21 +148,20 @@ export function planMediaRenameRow(data: Uint8Array): PlanRowResult {
     return { ok: false, phase: 'decode_yjs', error: decoded.error }
   }
 
-  const json = decoded.json as unknown as PMNode
-  if (!hasLegacyMediaNodes(json)) {
+  if (!hasLegacyMediaNodes(decoded.json)) {
     return { ok: true, plan: { action: 'skip' } }
   }
 
-  let renamed: ReturnType<typeof renameMediaNodes>
+  let renamed: Record<string, unknown>
   try {
-    renamed = renameMediaNodes(json)
+    renamed = renameMediaNodes(decoded.json)
   } catch (error) {
     return { ok: false, phase: 'transform', error }
   }
 
   let newBytes: Uint8Array
   try {
-    newBytes = pmJsonToYdocBytes(renamed as unknown as Record<string, unknown>)
+    newBytes = pmJsonToYdocBytes(renamed)
   } catch (error) {
     return { ok: false, phase: 'encode_yjs', error }
   }
@@ -190,7 +188,7 @@ export function planMediaRenameRow(data: Uint8Array): PlanRowResult {
         error: new Error('Round-trip fromYdoc returned null')
       }
     }
-    if (hasLegacyMediaNodes(decodedAfter as unknown as PMNode)) {
+    if (hasLegacyMediaNodes(decodedAfter)) {
       return {
         ok: false,
         phase: 'post_verify',

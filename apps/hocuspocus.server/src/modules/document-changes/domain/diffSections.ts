@@ -1,6 +1,7 @@
-import { canonicalSection, diffDocRanges, sectionNodes } from '@docs.plus/doc-diff'
+import { blockText, canonicalSection, diffDocRanges, sectionNodes } from '@docs.plus/doc-diff'
 
-import { blockText } from '../../../lib/blockText'
+import { nodesToDiffDoc } from '../../../lib/migration-extensions'
+import { countWords, hasVisibleText, sanitizePlainText } from '../../../lib/sanitizePlainText'
 import type {
   QuantifiedSection,
   Section,
@@ -11,9 +12,7 @@ import type {
 import { EXCERPT_MAX_CHARS } from '../types'
 import { capRuns, runsAround } from './buildChangeRuns'
 import { classifyChanges } from './classifyChanges'
-import { nodesDoc } from './diffSchema'
 import { extractDisplayAndCountText } from './extractReadableText'
-import { countWords, hasVisibleText, sanitizeText } from './sanitizeText'
 
 const NOTHING: QuantifiedSection = { magnitude: null, excerpt: '', removedExcerpt: '', runs: [] }
 
@@ -28,7 +27,7 @@ const wholeSection = (section: Section, status: 'added' | 'removed'): Quantified
   let countText = ''
   if (section.nodes.length > 0) {
     try {
-      const body = nodesDoc(section.nodes)
+      const body = nodesToDiffDoc(section.nodes)
       ;({ display, countText } = extractDisplayAndCountText(body, 0, body.content.size))
     } catch {
       display = blockText(section.nodes, ' ')
@@ -63,8 +62,8 @@ const quantify = (baseline: Section, head: Section): QuantifiedSection => {
 
   const headingSyntheticLabels: string[] = []
   if (baseline.heading !== null || head.heading !== null) {
-    const headingDocA = nodesDoc(baseline.heading ? [baseline.heading] : [])
-    const headingDocB = nodesDoc(head.heading ? [head.heading] : [])
+    const headingDocA = nodesToDiffDoc(baseline.heading ? [baseline.heading] : [])
+    const headingDocB = nodesToDiffDoc(head.heading ? [head.heading] : [])
     const headingDiff = diffDocRanges(headingDocA, headingDocB)
     for (const entry of classifyChanges(headingDocA, headingDocB, headingDiff.changes)) {
       hasVisibleChange = true
@@ -79,8 +78,8 @@ const quantify = (baseline: Section, head: Section): QuantifiedSection => {
     }
   }
 
-  const bodyDocA = nodesDoc(baseline.nodes)
-  const bodyDocB = nodesDoc(head.nodes)
+  const bodyDocA = nodesToDiffDoc(baseline.nodes)
+  const bodyDocB = nodesToDiffDoc(head.nodes)
   const bodyDiff = diffDocRanges(bodyDocA, bodyDocB)
   const bodyClassified = classifyChanges(bodyDocA, bodyDocB, bodyDiff.changes)
 
@@ -169,7 +168,7 @@ export const diffSections = (
     )
     const runs = shown ? quantified.runs : []
     const visible = (value: string): string => {
-      const clean = sanitizeText(value, EXCERPT_MAX_CHARS)
+      const clean = sanitizePlainText(value, EXCERPT_MAX_CHARS)
       return shown && hasVisibleText(clean) ? clean : ''
     }
     const excerpt = visible(quantified.excerpt)

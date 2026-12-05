@@ -1,12 +1,10 @@
 import { describe, expect, test } from 'bun:test'
-import { canonicalizeNode, collectBlockClientIds, matchBlocks } from '@docs.plus/doc-diff'
 import { TiptapTransformer } from '@hocuspocus/transformer'
 import { getSchema } from '@tiptap/core'
 import * as Y from 'yjs'
 
 import { migrationExtensions } from '../../../../lib/migration-extensions'
 import { ydocToPmJson } from '../../../../lib/nested-flat-migration'
-import { withYdoc } from '../../../../lib/ydoc'
 import { diffBlocks } from '../../domain/diffBlocks'
 import { DIFF_PREVIEW_CHARS, MAX_DIFF_CHANGES, type VersionSnapshot } from '../../types'
 
@@ -67,29 +65,6 @@ const pmDocOf = (bytes: Uint8Array) => {
   if (!decoded.ok) throw decoded.error
   return schema.nodeFromJSON(decoded.json)
 }
-
-describe('canonicalizeNode', () => {
-  test('strips toc-id and null attrs at every depth', () => {
-    expect(canonicalizeNode(heading('Title', 'abc'))).toEqual(
-      canonicalizeNode(heading('Title', 'xyz'))
-    )
-    expect(canonicalizeNode(linkedParagraph('one'))).toEqual(
-      canonicalizeNode(linkedParagraph('two'))
-    )
-    expect(canonicalizeNode({ type: 'paragraph', attrs: { paragraphStyle: null } })).toEqual({
-      type: 'paragraph'
-    })
-  })
-
-  test('keeps attrs that are not volatile and is order-insensitive', () => {
-    expect(canonicalizeNode({ attrs: { level: 1, start: 3 } })).toEqual(
-      canonicalizeNode({ attrs: { start: 3, level: 1 } })
-    )
-    expect(canonicalizeNode(heading('Title', null))).not.toEqual(
-      canonicalizeNode({ ...heading('Title', null), attrs: { level: 2, 'toc-id': null } })
-    )
-  })
-})
 
 describe('diffBlocks', () => {
   test('reports nothing when only toc-id churned', () => {
@@ -213,81 +188,63 @@ describe('diffBlocks', () => {
     const result = diffBlocks(null, { version: 1, data: new Uint8Array([9, 9, 9, 9]) })
     expect(result.ok).toBe(false)
   })
-})
 
-describe('matchBlocks', () => {
-  const keys = (...hashes: string[]) => hashes.map((hash) => ({ hash, nodeType: 'paragraph' }))
+  test('handles unknown future extension nodes (chart/callout) and legacy PascalCase Image without failing', () => {
+    const buildRawYdoc = (build: (fragment: Y.XmlFragment) => void): Uint8Array => {
+      const ydoc = new Y.Doc()
+      ydoc.clientID = 1001
+      build(ydoc.getXmlFragment('default'))
+      return Y.encodeStateAsUpdate(ydoc)
+    }
 
-  test('a moved block is one removal and one insertion, whichever way it moved', () => {
-    const back = matchBlocks(keys('a', 'b', 'c', 'd'), keys('a', 'c', 'b', 'd'))
-    expect(back.matches.filter((match) => match.kind !== 'unchanged')).toEqual([
-      { kind: 'removed', a: 1 },
-      { kind: 'added', b: 2 }
-    ])
-
-    const forward = matchBlocks(keys('a', 'b', 'c', 'd', 'e'), keys('a', 'd', 'b', 'c', 'e'))
-    expect(forward.matches.filter((match) => match.kind !== 'unchanged')).toEqual([
-      { kind: 'added', b: 1 },
-      { kind: 'removed', a: 3 }
-    ])
-  })
-
-  test('degenerates to remove-all then add-all past the cell budget', () => {
-    const side = (tag: string) =>
-      Array.from({ length: 2_100 }, (_, index) => ({ hash: `${tag}${index}`, nodeType: 'p' }))
-    const { matches, coarse } = matchBlocks(side('old'), side('new'))
-
-    expect(coarse).toBe(true)
-    expect(matches).toHaveLength(4_200)
-    expect(matches.filter((match) => match.kind === 'changed')).toEqual([])
-  })
-})
-
-describe('collectBlockClientIds', () => {
-  const withTaskItem = (checked: string) => (fragment: Y.XmlFragment) => {
-    const list = new Y.XmlElement('taskList')
-    const item = new Y.XmlElement('taskItem')
-    item.setAttribute('checked', checked)
-    const body = new Y.XmlElement('paragraph')
-    body.insert(0, [new Y.XmlText('ship it')])
-    item.insert(0, [body])
-    list.insert(0, [item])
-    fragment.insert(0, [list])
-  }
-
-  const setNestedAttribute = (key: string, value: string) => (fragment: Y.XmlFragment) => {
-    const list = fragment.get(0) as Y.XmlElement
-    const item = list.get(0) as Y.XmlElement
-    item.setAttribute(key, value)
-  }
-
-  test('credits the client that toggled a task checkbox', () => {
-    const base = asClient(1001, withTaskItem('false'))
-    const toggled = asClient(2002, setNestedAttribute('checked', 'true'), base)
-
-    const clientIds = withYdoc(toggled, (ydoc) =>
-      collectBlockClientIds(ydoc, pmDocOf(toggled).childCount)
-    )
-    expect(clientIds).toEqual([[1001, 2002]])
-  })
-
-  test('does not credit a client that only rewrote toc-id', () => {
-    const base = asClient(1001, withTaskItem('false'))
-    const restamped = asClient(2002, setNestedAttribute('toc-id', 'regenerated'), base)
-
-    const clientIds = withYdoc(restamped, (ydoc) =>
-      collectBlockClientIds(ydoc, pmDocOf(restamped).childCount)
-    )
-    expect(clientIds).toEqual([[1001]])
-  })
-
-  test('refuses to guess when the Y roots do not line up', () => {
-    const bytes = asClient(1001, withTaskItem('false'))
-    const mismatched = schema.nodeFromJSON({
-      type: 'doc',
-      content: [paragraph('one'), paragraph('two')]
+    const beforeBytes = buildRawYdoc((fragment) => {
+      const legacyImg = new Y.XmlElement('Image')
+      legacyImg.setAttribute('src', 'https://cdn.test/a.png')
+      const chart = new Y.XmlElement('chart')
+      chart.setAttribute('title', 'Q1 Revenue')
+      fragment.insert(0, [legacyImg, chart])
     })
 
-    expect(withYdoc(bytes, (ydoc) => collectBlockClientIds(ydoc, mismatched.childCount))).toBeNull()
+    const afterBytes = buildRawYdoc((fragment) => {
+      const legacyImg = new Y.XmlElement('Image')
+      legacyImg.setAttribute('src', 'https://cdn.test/a.png')
+      const chart = new Y.XmlElement('chart')
+      chart.setAttribute('title', 'Q2 Revenue')
+      const callout = new Y.XmlElement('callout')
+      const calloutText = new Y.XmlText('Heads up')
+      callout.insert(0, [calloutText])
+      fragment.insert(0, [legacyImg, chart, callout])
+    })
+
+    const diff = diffOf({ version: 1, data: beforeBytes }, { version: 2, data: afterBytes })
+    expect(diff.blocksBefore).toBe(2)
+    expect(diff.blocksAfter).toBe(3)
+    expect(diff.unattributed).toBe(false)
+    expect(diff.changes.map((c) => ({ kind: c.kind, nodeType: c.nodeType }))).toEqual([
+      { kind: 'changed', nodeType: 'chart' },
+      { kind: 'added', nodeType: 'callout' }
+    ])
+    expect(diff.changes[1].after).toBe('Heads up')
+    expect(diff.changes[1].clientIds).toEqual([1001])
+  })
+
+  test('yields unattributed: true when legacy nested-to-flat flattening changes block count', () => {
+    const nestedBytes = asClient(1001, (fragment) => {
+      const nestedHeading = new Y.XmlElement('heading')
+      nestedHeading.setAttribute('level', '1')
+      const ch = new Y.XmlElement('contentHeading')
+      ch.insert(0, [new Y.XmlText('Legacy Title')])
+      const cw = new Y.XmlElement('contentWrapper')
+      const bodyP = new Y.XmlElement('paragraph')
+      bodyP.insert(0, [new Y.XmlText('Body inside wrapper')])
+      cw.insert(0, [bodyP])
+      nestedHeading.insert(0, [ch, cw])
+      fragment.insert(0, [nestedHeading])
+    })
+
+    const diff = diffOf(null, { version: 1, data: nestedBytes })
+    expect(diff.blocksAfter).toBe(2)
+    expect(diff.unattributed).toBe(true)
+    expect(diff.changes.every((c) => c.clientIds.length === 0)).toBe(true)
   })
 })

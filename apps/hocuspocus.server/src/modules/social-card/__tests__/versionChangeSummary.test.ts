@@ -59,4 +59,21 @@ describe('computeVersionChangeSummary', () => {
     const summary = computeVersionChangeSummary(head, Uint8Array.from(head), () => {})
     expect(summary).toEqual({ v: 1, title: 'Title', ...zero })
   })
+
+  test('byte-equal subarrays with non-zero byteOffset short-circuit cleanly via zero-copy view', () => {
+    const raw = snapshot(doc(heading(1, 'Title', 't1'), para(text('subarray body'))))
+    // Embed identical bytes inside larger backing buffers with distinct surrounding garbage.
+    const backingA = new Uint8Array(raw.byteLength + 16).fill(0xaa)
+    backingA.set(raw, 7)
+    const backingB = new Uint8Array(raw.byteLength + 16).fill(0x55)
+    backingB.set(raw, 11)
+
+    const headView = backingA.subarray(7, 7 + raw.byteLength)
+    const prevView = backingB.subarray(11, 11 + raw.byteLength)
+    expect(headView.byteOffset).toBe(7)
+    expect(prevView.byteOffset).toBe(11)
+
+    const summary = computeVersionChangeSummary(headView, prevView, () => {})
+    expect(summary).toEqual({ v: 1, title: 'Title', ...zero })
+  })
 })

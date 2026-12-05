@@ -7,8 +7,8 @@ import {
 } from '@docs.plus/doc-diff'
 import type { Node as PMNode } from '@tiptap/pm/model'
 
+import { isUnknownLeaf } from '../../../lib/migration-extensions'
 import type { DisplayAndCountText, ExtractReadableTextOptions } from '../types'
-import { isUnknownLeaf } from './diffSchema'
 
 export const enclosingMermaidPos = (doc: PMNode, pos: number): number => {
   const clamped = Math.max(0, Math.min(pos, doc.content.size))

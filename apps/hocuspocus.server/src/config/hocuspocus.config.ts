@@ -39,7 +39,7 @@ import {
   transformNestedToFlat
 } from '../lib/schema-migration'
 import { migrationExtensions } from '../lib/migration-extensions'
-import { toUint8ArrayView, withYdoc } from '../lib/ydoc'
+import { toBufferView, toUint8ArrayView, withYdoc } from '../lib/ydoc'
 import type { MachineVersionTrigger, StoreDocumentContext } from '../types'
 
 const getServerName = () => `${config.app.name}_${generateRandomId(4)}`
@@ -94,7 +94,7 @@ async function persistMigratedSnapshot(
       const head = rows[0] ?? null
       // Someone advanced the doc first (another replica's migration or a live
       // save): serve THEIR bytes and retry migration on a later load.
-      if (head && head.version > baseVersion) return new Uint8Array(head.data)
+      if (head && head.version > baseVersion) return toUint8ArrayView(head.data)
 
       await tx.documents.create({
         data: {
@@ -116,7 +116,7 @@ async function persistMigratedSnapshot(
         orderBy: { version: 'desc' },
         select: { data: true }
       })
-      if (winner?.data) return new Uint8Array(winner.data)
+      if (winner?.data) return toUint8ArrayView(winner.data)
     }
     throw err
   }
@@ -195,20 +195,16 @@ const configureExtensions = (): { extensions: Extension[]; redisWired: boolean }
                   TiptapTransformer.fromYdoc(ydoc, 'default') as Record<string, unknown> | null
               )
 
-              if (pmJson && (isOldSchema(pmJson as any) || hasLegacyMediaNodes(pmJson as any))) {
+              if (pmJson && (isOldSchema(pmJson) || hasLegacyMediaNodes(pmJson))) {
                 dbLogger.info(
                   { documentName },
                   'On-load schema migration: nested→flat + media node rename'
                 )
-                const migrated = renameMediaNodes(transformNestedToFlat(pmJson as any) as any)
-                const newYdoc = TiptapTransformer.toYdoc(
-                  migrated as unknown as Record<string, unknown>,
-                  'default',
-                  migrationExtensions
-                )
+                const migrated = renameMediaNodes(transformNestedToFlat(pmJson))
+                const newYdoc = TiptapTransformer.toYdoc(migrated, 'default', migrationExtensions)
                 let migratedState: Buffer<ArrayBuffer>
                 try {
-                  migratedState = Buffer.from(Y.encodeStateAsUpdate(newYdoc))
+                  migratedState = toBufferView(Y.encodeStateAsUpdate(newYdoc))
                 } finally {
                   newYdoc.destroy()
                 }

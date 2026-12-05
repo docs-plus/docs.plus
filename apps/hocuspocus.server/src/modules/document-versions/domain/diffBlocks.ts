@@ -1,13 +1,12 @@
-import {
-  type BlockKey,
-  canonicalHash,
-  collectBlockClientIds,
-  matchBlocks
-} from '@docs.plus/doc-diff'
+import { collectBlockClientIds, matchDocBlocks } from '@docs.plus/doc-diff'
 import { TiptapTransformer } from '@hocuspocus/transformer'
 import type { Node as PMNode } from '@tiptap/pm/model'
 
-import { getMigrationSchema } from '../../../lib/migration-extensions'
+import {
+  normalizeStoredDoc,
+  parseDiffDoc,
+  resolveDiffNodeType
+} from '../../../lib/migration-extensions'
 import { withYdoc } from '../../../lib/ydoc'
 import type { BlockChange, BlockDiff, VersionSnapshot } from '../types'
 import { DIFF_PREVIEW_CHARS, MAX_DIFF_CHANGES } from '../types'
@@ -22,38 +21,31 @@ const preview = (node: PMNode): string =>
 
 interface DecodedSide {
   doc: PMNode
-  keys: BlockKey[]
-  /** Doc-relative start position of each top-level child. */
-  starts: number[]
   blockClientIds: number[][] | null
 }
 
 /**
- * Decodes one snapshot into a ProseMirror doc, canonical block keys, and (for the
- * newer side) Yjs block clientIDs in a single `Y.Doc` pass, destroying `ydoc` in `finally`.
+ * Decodes one snapshot into a tolerant ProseMirror diff doc and (for the newer side)
+ * Yjs block clientIDs, destroying `ydoc` immediately after `fromYdoc` + `collectBlockClientIds`
+ * so the 23x Y.Doc heap and ProseMirror node tree never overlap.
  */
-const decodeSide = (snapshot: VersionSnapshot, withAuthors: boolean): DecodedSide =>
-  withYdoc(snapshot.data, (ydoc) => {
-    const json = TiptapTransformer.fromYdoc(ydoc, 'default') as Record<string, unknown> | null
-    if (json == null) throw new Error('TiptapTransformer.fromYdoc returned null')
+const decodeSide = (snapshot: VersionSnapshot, withAuthors: boolean): DecodedSide => {
+  const { json, rawClientIds } = withYdoc(snapshot.data, (ydoc) => {
+    const raw = TiptapTransformer.fromYdoc(ydoc, 'default') as Record<string, unknown> | null
+    if (raw == null) throw new Error('TiptapTransformer.fromYdoc returned null')
 
-    const doc = getMigrationSchema().nodeFromJSON(json)
-    const keys: BlockKey[] = []
-    const starts: number[] = []
-    let offset = 0
-
-    doc.forEach((child) => {
-      keys.push({
-        hash: canonicalHash(child.toJSON()),
-        nodeType: child.type.name
-      })
-      starts.push(offset)
-      offset += child.nodeSize
-    })
-
-    const blockClientIds = withAuthors ? collectBlockClientIds(ydoc, doc.childCount) : null
-    return { doc, keys, starts, blockClientIds }
+    const rawCount = Array.isArray(raw.content) ? raw.content.length : 0
+    const clientIds = withAuthors ? collectBlockClientIds(ydoc, rawCount) : null
+    return { json: raw, rawClientIds: clientIds }
   })
+
+  const doc = parseDiffDoc(normalizeStoredDoc(json))
+  // Legacy nested-to-flat flattening (or dropped malformed blocks) changes top-level
+  // block count; yield unattributed rather than mis-attributing blocks.
+  const blockClientIds =
+    rawClientIds !== null && rawClientIds.length === doc.childCount ? rawClientIds : null
+  return { doc, blockClientIds }
+}
 
 /**
  * Block-level edit script between two stored snapshots. Pure and synchronous:
@@ -72,9 +64,12 @@ export const diffBlocks = (
   } catch (error) {
     return { ok: false, error }
   }
+
   const blockClientIds = afterSide.blockClientIds
-  const beforeKeys = beforeSide?.keys ?? []
-  const { matches, coarse } = matchBlocks(beforeKeys, afterSide.keys)
+  const { matches, startsB, blocksBefore, blocksAfter, coarse } = matchDocBlocks(
+    beforeSide?.doc ?? null,
+    afterSide.doc
+  )
 
   const changes: BlockChange[] = []
   let totalChanges = 0
@@ -85,11 +80,12 @@ export const diffBlocks = (
     if (changes.length >= MAX_DIFF_CHANGES) continue
 
     if (match.kind === 'removed') {
-      const node = (beforeSide as DecodedSide).doc.child(match.a)
+      if (!beforeSide) continue
+      const node = beforeSide.doc.child(match.a)
       changes.push({
         kind: 'removed',
         index: match.a,
-        nodeType: node.type.name,
+        nodeType: resolveDiffNodeType(node),
         before: preview(node),
         clientIds: []
       })
@@ -97,15 +93,15 @@ export const diffBlocks = (
     }
 
     const node = afterSide.doc.child(match.b)
-    const from = afterSide.starts[match.b]
+    const from = startsB[match.b]
     changes.push({
       kind: match.kind,
       index: match.b,
-      nodeType: node.type.name,
+      nodeType: resolveDiffNodeType(node),
       from,
       to: from + node.nodeSize,
-      ...(match.kind === 'changed'
-        ? { before: preview((beforeSide as DecodedSide).doc.child(match.a)) }
+      ...(match.kind === 'changed' && beforeSide
+        ? { before: preview(beforeSide.doc.child(match.a)) }
         : {}),
       after: preview(node),
       clientIds: blockClientIds?.[match.b] ?? []
@@ -117,8 +113,8 @@ export const diffBlocks = (
     diff: {
       fromVersion: before?.version ?? 0,
       toVersion: after.version,
-      blocksBefore: beforeKeys.length,
-      blocksAfter: afterSide.keys.length,
+      blocksBefore,
+      blocksAfter,
       changes,
       totalChanges,
       coarse,

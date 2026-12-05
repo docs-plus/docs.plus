@@ -2,9 +2,14 @@
  * Old: doc > heading > contentHeading (inline*) + contentWrapper (block*).
  * New: doc > heading (inline*) block*. Idempotent — flat docs pass through.
  */
-import { LEGACY_MEDIA_NODE_RENAMES } from '@docs.plus/doc-diff'
+import {
+  hasLegacyMediaNodes as hasLegacyMediaNodesCore,
+  normalizeLegacyMediaJson
+} from '@docs.plus/doc-diff'
 
-export interface PMNode {
+import { isRecord } from './isRecord'
+
+export type PMNode = {
   type: string
   attrs?: Record<string, unknown>
   content?: PMNode[]
@@ -12,15 +17,15 @@ export interface PMNode {
   marks?: unknown[]
 }
 
-export function isOldSchema(doc: PMNode): boolean {
-  if (!doc.content) return false
+export type PMNodeLike = PMNode | Record<string, unknown>
 
-  function hasNestedTypes(node: PMNode): boolean {
+export function isOldSchema(doc: unknown): boolean {
+  if (!isRecord(doc) || !Array.isArray(doc.content)) return false
+
+  function hasNestedTypes(node: unknown): boolean {
+    if (!isRecord(node)) return false
     if (node.type === 'contentHeading' || node.type === 'contentWrapper') return true
-    if (node.content) {
-      return node.content.some(hasNestedTypes)
-    }
-    return false
+    return Array.isArray(node.content) && node.content.some(hasNestedTypes)
   }
 
   return doc.content.some(hasNestedTypes)
@@ -204,17 +209,18 @@ function stripNodeDeep(n: PMNode): PMNode {
 }
 
 /** Idempotent: an already-flat document is returned unchanged. */
-export function transformNestedToFlat(doc: PMNode): PMNode {
-  if (!doc.content) return doc
-  if (!isOldSchema(doc)) return doc
+export function transformNestedToFlat(doc: PMNodeLike): PMNode {
+  const pmDoc = doc as PMNode
+  if (!Array.isArray(pmDoc.content)) return pmDoc
+  if (!isOldSchema(pmDoc)) return pmDoc
 
   const flatContent: PMNode[] = []
 
-  for (const topNode of doc.content) {
+  for (const topNode of pmDoc.content) {
     flatContent.push(...flattenNode(topNode))
   }
 
-  let out: PMNode = { ...doc, content: flatContent }
+  let out: PMNode = { ...pmDoc, content: flatContent }
   if (isOldSchema(out)) {
     out = stripOrphanLegacyWrappers(out)
   }
@@ -223,18 +229,11 @@ export function transformNestedToFlat(doc: PMNode): PMNode {
 }
 
 /** True if any node still uses a legacy PascalCase media type. */
-export function hasLegacyMediaNodes(doc: PMNode): boolean {
-  const walk = (n: PMNode): boolean =>
-    n.type in LEGACY_MEDIA_NODE_RENAMES || (n.content?.some(walk) ?? false)
-  return doc.content?.some(walk) ?? false
+export function hasLegacyMediaNodes(doc: unknown): boolean {
+  return hasLegacyMediaNodesCore(doc)
 }
 
-/** Idempotent rewrite of legacy media node types to their camelCase names. */
-export function renameMediaNodes(doc: PMNode): PMNode {
-  const map = (n: PMNode): PMNode => ({
-    ...n,
-    type: LEGACY_MEDIA_NODE_RENAMES[n.type] ?? n.type,
-    content: n.content?.map(map)
-  })
-  return map(doc)
+/** Idempotent copy-on-write rewrite of legacy media node types to their camelCase names. */
+export function renameMediaNodes(doc: PMNodeLike): PMNode {
+  return normalizeLegacyMediaJson(doc as PMNode)
 }
