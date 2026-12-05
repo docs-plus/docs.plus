@@ -6,6 +6,11 @@ import {
 import { authStore, useStore } from '@stores'
 import { applyAccessStateless } from '@utils/applyAccessStateless'
 import { captureCollabIssueOnce, captureMessageOnce } from '@utils/observability'
+import {
+  dispatchProviderStateless,
+  parseStatelessObject,
+  registerProviderStatelessRouter
+} from '@utils/providerStatelessRouter'
 import { supabaseClient } from '@utils/supabase'
 import { onDocTitleStateless } from '@utils/titleWrite'
 import { useEffect, useRef } from 'react'
@@ -205,38 +210,37 @@ const useYdocAndProvider = ({
         session.onDisconnect(data.event?.code)
       },
       onStateless: ({ payload }) => {
-        try {
-          const data = JSON.parse(payload)
+        const data = provider
+          ? dispatchProviderStateless(provider, payload)
+          : parseStatelessObject(payload)
+        if (!data) return
 
-          if (data.msg === 'document:saved' && data.documentId === documentId) {
-            console.info('📝 Document saved to DB:', data)
-            session.onDocumentSaved()
-            return
-          }
+        if (data.msg === 'document:saved' && data.documentId === documentId) {
+          console.info('📝 Document saved to DB:', data)
+          session.onDocumentSaved()
+          return
+        }
 
-          if (data.type === 'docTitle') {
-            onDocTitleStateless()
-            return
-          }
+        if (data.type === 'docTitle') {
+          onDocTitleStateless()
+          return
+        }
 
-          // applyAccessStateless owns the list of access types and ignores the rest.
-          if (typeof data.type === 'string') {
-            applyAccessStateless({
-              documentId,
-              slug: slugRef.current,
-              data,
-              stopReconnect: () => session.stopReconnect(),
-              destroyProvider: () => {
-                provider?.destroy()
-                provider = null
-              }
-            })
-            if (data.type === 'readOnly') {
-              session.onReadOnlyLock()
+        // applyAccessStateless owns the list of access types and ignores the rest.
+        if (typeof data.type === 'string') {
+          applyAccessStateless({
+            documentId,
+            slug: slugRef.current,
+            data,
+            stopReconnect: () => session.stopReconnect(),
+            destroyProvider: () => {
+              provider?.destroy()
+              provider = null
             }
+          })
+          if (data.type === 'readOnly') {
+            session.onReadOnlyLock()
           }
-        } catch {
-          // Ignore malformed payloads
         }
       },
       onUnsyncedChanges: ({ number }) => {
@@ -275,6 +279,7 @@ const useYdocAndProvider = ({
     const startProvider = () => {
       if (disposed || provider) return
       provider = new HocuspocusProvider(providerConfig)
+      registerProviderStatelessRouter(provider)
       guardProviderAwareness(provider)
       provider.on('message', handleProviderMessage)
       setWorkspaceSetting('hocuspocusProvider', provider)
