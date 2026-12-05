@@ -1,9 +1,9 @@
 import type { Extension } from '@hocuspocus/server'
 
 import { handleDocumentAccessEvent, sendToLocalConnections } from '../lib/accessRealtime'
+import { type SectionChangeCache, sectionChangeCache } from '../lib/historySection'
 import { redisLogger } from '../lib/logger'
 import { getRedisSubscriber } from '../lib/redis'
-import { type SectionChangeCache, sectionChangeCache } from '../lib/sectionChangeCache'
 import type { RedisClient, SaveConfirmation } from '../types'
 
 /**

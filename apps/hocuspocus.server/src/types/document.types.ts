@@ -38,6 +38,9 @@ export interface SearchDocumentsParams {
   offset: number
 }
 
+/** `Documents.version` is int4; anything past this is invalid rather than a Prisma throw. */
+export const MAX_VERSION_NUMBER = 2_147_483_647
+
 export interface HistoryPayload {
   type: string
   documentId: string

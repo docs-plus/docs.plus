@@ -22,7 +22,7 @@ export const DEFAULT_VERSION_PAGE_SIZE = 50
 export const MAX_VERSION_PAGE_SIZE = 100
 
 /** `Documents.version` is int4; anything past this is a 400, never a Prisma throw. */
-export const MAX_VERSION_NUMBER = 2_147_483_647
+export { MAX_VERSION_NUMBER } from '../../types/document.types'
 
 /** REST→WS hop budget. A revert also writes a backup row inside this window. */
 export const VERSION_OP_TIMEOUT_MS = 30_000

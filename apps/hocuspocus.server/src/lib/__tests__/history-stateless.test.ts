@@ -1,9 +1,15 @@
 import { describe, expect, test } from 'bun:test'
 import { SECTION_PRINT_VERSION, type SectionPrints } from '@docs.plus/doc-diff'
 
-import { createHistorySectionHandler, type SectionPrismaClient } from '../history-stateless'
-import { createSectionChangeCache, createSectionReadLimiter } from '../sectionChangeCache'
-import { isRowBySomeoneElse, LIVE_VISIT_COMMIT_DELAY_MS } from '../sectionPrints'
+import {
+  createHistorySectionReader,
+  createSectionChangeCache,
+  createSectionReadLimiter,
+  isRowBySomeoneElse,
+  LIVE_VISIT_COMMIT_DELAY_MS,
+  sectionChangeCacheKey,
+  type SectionPrismaClient
+} from '../historySection'
 
 interface VersionFixture {
   id: number
@@ -21,57 +27,53 @@ const atSec = (sec: number) => new Date(T0.getTime() + sec * 1000)
 
 const prints = (s: Record<string, string>, v = SECTION_PRINT_VERSION): SectionPrints => ({ v, s })
 
-interface FakeFindFirstArgs {
-  where: { documentId: string; createdAt?: { lte?: Date } }
-  orderBy?:
-    { version?: 'asc' | 'desc' } | Array<{ createdAt?: 'asc' | 'desc'; version?: 'asc' | 'desc' }>
-}
+const makeSectionPrisma = (rows: VersionFixture[], options?: { throwOnQuery?: boolean }) => {
+  const stats = { anchorHeadQueries: 0, scanPages: 0, scannedRows: 0, totalQueries: 0 }
+  const sqls: string[] = []
 
-interface FakeFindManyArgs {
-  where: { documentId: string; version: { in: number[] } }
-}
+  const prisma: SectionPrismaClient = {
+    $queryRaw: (async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const sql = strings.join('?')
+      sqls.push(sql)
+      stats.totalQueries += 1
+      if (options?.throwOnQuery) throw new Error('db unavailable')
 
-const makeSectionPrisma = (rows: VersionFixture[]) => {
-  const stats = { findFirst: 0, findMany: 0, scanPages: 0, scannedRows: 0 }
-  const prisma = {
-    documents: {
-      findFirst: async (args: FakeFindFirstArgs) => {
-        stats.findFirst += 1
-        const filtered = rows.filter((r) => {
-          if (r.documentId !== args.where.documentId) return false
-          if (args.where.createdAt?.lte) {
-            return r.createdAt.getTime() <= args.where.createdAt.lte.getTime()
+      if (sql.includes('WITH head AS')) {
+        stats.anchorHeadQueries += 1
+        // Verify TIMESTAMP(3) index invariant: never cast to timestamptz.
+        expect(sql).not.toContain('::timestamptz')
+
+        const [docIdHead, docIdExact, sinceDate] = values as [string, string, Date]
+        expect(docIdHead).toBe(docIdExact)
+        const docRows = rows.filter((r) => r.documentId === docIdHead)
+        if (docRows.length === 0) return []
+
+        const head = [...docRows].sort((a, b) => b.version - a.version)[0]!
+        const eligible = docRows
+          .filter((r) => r.createdAt.getTime() <= sinceDate.getTime())
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.version - a.version)
+        const anchor =
+          eligible[0] ??
+          [...docRows].sort(
+            (a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.version - b.version
+          )[0]!
+
+        const hasDiffWindow = anchor.version < head.version
+        return [
+          {
+            headVersion: head.version,
+            headCreatedAt: head.createdAt,
+            headTrigger: head.trigger ?? 'websocket',
+            headTriggeredBy: head.triggeredBy ?? null,
+            headContributors: head.contributors ?? [],
+            headPrints: hasDiffWindow ? head.sectionPrints : null,
+            anchorVersion: anchor.version,
+            anchorCreatedAt: anchor.createdAt,
+            anchorPrints: hasDiffWindow ? anchor.sectionPrints : null
           }
-          return true
-        })
-        if (filtered.length === 0) return null
-        if (!Array.isArray(args.orderBy) && args.orderBy?.version === 'desc') {
-          filtered.sort((a, b) => b.version - a.version)
-        } else if (Array.isArray(args.orderBy)) {
-          const desc = args.orderBy[0]?.createdAt === 'desc'
-          filtered.sort((a, b) =>
-            desc
-              ? b.createdAt.getTime() - a.createdAt.getTime() || b.version - a.version
-              : a.createdAt.getTime() - b.createdAt.getTime() || a.version - b.version
-          )
-        }
-        const top = filtered[0]!
-        return {
-          id: top.id,
-          version: top.version,
-          createdAt: top.createdAt,
-          sectionPrints: top.sectionPrints
-        }
-      },
-      findMany: async (args: FakeFindManyArgs) => {
-        stats.findMany += 1
-        const versions = args.where.version.in
-        return rows
-          .filter((r) => r.documentId === args.where.documentId && versions.includes(r.version))
-          .map((r) => ({ version: r.version, sectionPrints: r.sectionPrints }))
+        ]
       }
-    },
-    $queryRaw: async (_strings: TemplateStringsArray, ...values: unknown[]) => {
+
       stats.scanPages += 1
       const [tocId, documentId, anchorVersion, cursorMaxVersion, pageSize] = values as [
         string,
@@ -103,11 +105,42 @@ const makeSectionPrisma = (rows: VersionFixture[]) => {
             ? r.sectionPrints.s[tocId]!
             : null
       }))
-    }
-  } as unknown as SectionPrismaClient
+    }) as SectionPrismaClient['$queryRaw']
+  }
 
-  return { prisma, stats }
+  return { prisma, stats, sqls }
 }
+
+describe('createSectionChangeCache', () => {
+  test('enforces LRU capacity and TTL expiry', () => {
+    let clock = 1_000
+    const cache = createSectionChangeCache({ maxEntries: 2, ttlMs: 60_000, now: () => clock })
+
+    cache.set(sectionChangeCacheKey('doc-a', 1, 2), 'doc-a', ['t1'])
+    cache.set(sectionChangeCacheKey('doc-b', 1, 2), 'doc-b', ['t2'])
+    expect(cache.get(sectionChangeCacheKey('doc-a', 1, 2))).toEqual(['t1'])
+
+    cache.set(sectionChangeCacheKey('doc-c', 1, 2), 'doc-c', ['t3'])
+    expect(cache.size()).toBe(2)
+    expect(cache.get(sectionChangeCacheKey('doc-b', 1, 2))).toBeUndefined()
+    expect(cache.get(sectionChangeCacheKey('doc-a', 1, 2))).toEqual(['t1'])
+
+    clock += 60_001
+    expect(cache.get(sectionChangeCacheKey('doc-a', 1, 2))).toBeUndefined()
+  })
+
+  test('evictDocument drops all entries for one document without touching others', () => {
+    const cache = createSectionChangeCache()
+    cache.set(sectionChangeCacheKey('doc-a', 1, 2), 'doc-a', ['h1'])
+    cache.set(sectionChangeCacheKey('doc-a', 1, 3), 'doc-a', ['h1', 'h2'])
+    cache.set(sectionChangeCacheKey('doc-b', 1, 2), 'doc-b', ['other'])
+
+    const removed = cache.evictDocument('doc-a')
+    expect(removed).toBe(2)
+    expect(cache.get(sectionChangeCacheKey('doc-a', 1, 2))).toBeUndefined()
+    expect(cache.get(sectionChangeCacheKey('doc-b', 1, 2))).toEqual(['other'])
+  })
+})
 
 describe('createSectionReadLimiter (1/connection, 2/process cap)', () => {
   test('enforces per-connection and per-process concurrency limits and releases cleanly', () => {
@@ -118,17 +151,14 @@ describe('createSectionReadLimiter (1/connection, 2/process cap)', () => {
 
     const r1 = limiter.tryAcquire(conn1)
     expect(r1).not.toBeNull()
-    // Same connection refused while in flight.
     expect(limiter.tryAcquire(conn1)).toBeNull()
 
     const r2 = limiter.tryAcquire(conn2)
     expect(r2).not.toBeNull()
-    // 3rd connection refused at process cap (2).
     expect(limiter.tryAcquire(conn3)).toBeNull()
     expect(limiter.inFlightCount()).toBe(2)
 
     r1!()
-    // Idempotent double release does not underflow.
     r1!()
     expect(limiter.inFlightCount()).toBe(1)
 
@@ -144,7 +174,6 @@ describe('isRowBySomeoneElse', () => {
   const lastLeftGraceMs = T0.getTime() + LIVE_VISIT_COMMIT_DELAY_MS
 
   test('applies api/mcp, last-save-within-D exception, revert, and contributors rules', () => {
-    // api & mcp always count as someone else (even caller's own connected app).
     expect(
       isRowBySomeoneElse(
         { trigger: 'api', triggeredBy: 'me', contributors: ['me'], createdAt: atSec(10) },
@@ -160,7 +189,6 @@ describe('isRowBySomeoneElse', () => {
       )
     ).toBe(true)
 
-    // Last save before leaving: holds reader and commits within D (100 s) after Last left -> reader's own.
     expect(
       isRowBySomeoneElse(
         {
@@ -174,7 +202,6 @@ describe('isRowBySomeoneElse', () => {
       )
     ).toBe(false)
 
-    // After D, co-edit with another user counts as someone else.
     expect(
       isRowBySomeoneElse(
         {
@@ -188,7 +215,6 @@ describe('isRowBySomeoneElse', () => {
       )
     ).toBe(true)
 
-    // Solo reader edit after D is still reader's own.
     expect(
       isRowBySomeoneElse(
         {
@@ -202,7 +228,6 @@ describe('isRowBySomeoneElse', () => {
       )
     ).toBe(false)
 
-    // Empty contributors (anonymous edit) counts as someone else.
     expect(
       isRowBySomeoneElse(
         { trigger: 'websocket', triggeredBy: null, contributors: [], createdAt: atSec(500) },
@@ -211,7 +236,6 @@ describe('isRowBySomeoneElse', () => {
       )
     ).toBe(true)
 
-    // Revert by reader alone -> own; revert by someone else -> other (even within D with reader in contributors).
     expect(
       isRowBySomeoneElse(
         { trigger: 'revert', triggeredBy: 'me', contributors: [], createdAt: atSec(500) },
@@ -229,13 +253,13 @@ describe('isRowBySomeoneElse', () => {
   })
 })
 
-describe('history.section changed-toc', () => {
+describe('history.section changed-toc (1-RTT MVCC CTE)', () => {
   test('refuses signed-out, disabled kill switch, and invalid since with zero DB queries', async () => {
     const { prisma, stats } = makeSectionPrisma([])
-    const handler = createHistorySectionHandler({ prisma, cache: createSectionChangeCache() })
+    const reader = createHistorySectionReader({ prisma })
     const conn = {}
 
-    const signedOut = await handler(
+    const signedOut = await reader.handle(
       { mode: 'changed-toc', documentId: 'doc-1', since: T0.toISOString() },
       { connection: conn, userId: null, arrivedAt: atSec(300).getTime(), enabled: true }
     )
@@ -247,15 +271,15 @@ describe('history.section changed-toc', () => {
       degraded: true
     })
 
-    const disabled = await handler(
+    const disabled = await reader.handle(
       { mode: 'changed-toc', documentId: 'doc-1', since: T0.toISOString() },
       { connection: conn, userId: 'u-1', arrivedAt: atSec(300).getTime(), enabled: false }
     )
     expect(disabled).toMatchObject({ mode: 'changed-toc', changedTocIds: [], degraded: true })
-    expect(stats.findFirst).toBe(0)
+    expect(stats.totalQueries).toBe(0)
   })
 
-  test('runs 2-row diff, caches tocId[] in LRU, never leaks raw sectionPrints', async () => {
+  test('runs exactly 1 $queryRaw on both cache miss and cache hit, caches tocId[], and never leaks sectionPrints', async () => {
     const { prisma, stats } = makeSectionPrisma([
       {
         id: 1,
@@ -273,9 +297,9 @@ describe('history.section changed-toc', () => {
       }
     ])
     const cache = createSectionChangeCache()
-    const handler = createHistorySectionHandler({ prisma, cache })
+    const reader = createHistorySectionReader({ prisma, cache })
 
-    const first = await handler(
+    const first = await reader.handle(
       { mode: 'changed-toc', documentId: 'doc-1', since: atSec(10).toISOString() },
       { connection: {}, userId: 'u-1', arrivedAt: atSec(300).getTime(), enabled: true }
     )
@@ -286,25 +310,47 @@ describe('history.section changed-toc', () => {
       headVersion: 2
     })
     expect('sectionPrints' in first).toBe(false)
-    expect(stats.findMany).toBe(1)
+    expect(stats.totalQueries).toBe(1)
+    expect(stats.anchorHeadQueries).toBe(1)
+    expect(cache.get(sectionChangeCacheKey('doc-1', 1, 2))).toEqual(['h2', 'h3'])
 
-    // Second reader hits the LRU without re-reading sectionPrints.
-    const second = await handler(
+    // Second reader hits the LRU cache on the same 1-RTT CTE lookup.
+    const second = await reader.handle(
       { mode: 'changed-toc', documentId: 'doc-1', since: atSec(10).toISOString() },
       { connection: {}, userId: 'u-2', arrivedAt: atSec(300).getTime(), enabled: true }
     )
     expect(second).toEqual(first)
-    expect(stats.findMany).toBe(1)
+    expect(stats.totalQueries).toBe(2)
+    expect(stats.scanPages).toBe(0)
+
+    expect(reader.evictDocument('doc-1')).toBe(1)
+    expect(cache.get(sectionChangeCacheKey('doc-1', 1, 2))).toBeUndefined()
+  })
+
+  test('degrades safely without throwing on database error', async () => {
+    const { prisma } = makeSectionPrisma([], { throwOnQuery: true })
+    const reader = createHistorySectionReader({ prisma })
+    const reply = await reader.handle(
+      { mode: 'changed-toc', documentId: 'doc-1', since: T0.toISOString() },
+      { connection: {}, userId: 'u-1', arrivedAt: atSec(300).getTime(), enabled: true }
+    )
+    expect(reply).toEqual({
+      mode: 'changed-toc',
+      changedTocIds: [],
+      anchorVersion: null,
+      headVersion: null,
+      degraded: true
+    })
   })
 })
 
-describe('history.section heading-status', () => {
+describe('history.section heading-status (head-seeded 1-RTT + bounded DESC scan)', () => {
   test('validates tocId (1-36 chars, no control chars) and arrivedAt with zero DB queries', async () => {
     const { prisma, stats } = makeSectionPrisma([])
-    const handler = createHistorySectionHandler({ prisma, cache: createSectionChangeCache() })
+    const reader = createHistorySectionReader({ prisma })
 
     expect(
-      await handler(
+      await reader.handle(
         {
           mode: 'heading-status',
           documentId: 'doc-1',
@@ -316,7 +362,7 @@ describe('history.section heading-status', () => {
     ).toEqual({ mode: 'heading-status', tocId: '', status: 'unknown' })
 
     expect(
-      await handler(
+      await reader.handle(
         {
           mode: 'heading-status',
           documentId: 'doc-1',
@@ -328,13 +374,48 @@ describe('history.section heading-status', () => {
     ).toEqual({ mode: 'heading-status', tocId: '', status: 'unknown' })
 
     expect(
-      await handler(
+      await reader.handle(
         { mode: 'heading-status', documentId: 'doc-1', tocId: 'h1', since: T0.toISOString() },
         { connection: {}, userId: 'u-1', arrivedAt: null, enabled: true }
       )
     ).toEqual({ mode: 'heading-status', tocId: 'h1', status: 'unknown' })
 
-    expect(stats.findFirst).toBe(0)
+    expect(stats.totalQueries).toBe(0)
+  })
+
+  test('performs 0 fetchPageDesc scan queries (1 RTT total) when head.version === anchor.version + 1', async () => {
+    const { prisma, stats } = makeSectionPrisma([
+      {
+        id: 1,
+        documentId: 'doc-1',
+        version: 1,
+        createdAt: atSec(0),
+        contributors: ['other'],
+        sectionPrints: prints({ h1: 'v1' })
+      },
+      {
+        id: 2,
+        documentId: 'doc-1',
+        version: 2,
+        createdAt: atSec(60),
+        contributors: ['other'],
+        sectionPrints: prints({ h1: 'v2' })
+      }
+    ])
+    const reader = createHistorySectionReader({ prisma })
+    const reply = await reader.handle(
+      { mode: 'heading-status', documentId: 'doc-1', tocId: 'h1', since: atSec(10).toISOString() },
+      { connection: {}, userId: 'me', arrivedAt: atSec(300).getTime(), enabled: true }
+    )
+    expect(reply).toEqual({
+      mode: 'heading-status',
+      tocId: 'h1',
+      status: 'changed',
+      changedAt: atSec(60).toISOString()
+    })
+    expect(stats.anchorHeadQueries).toBe(1)
+    expect(stats.scanPages).toBe(0)
+    expect(stats.totalQueries).toBe(1)
   })
 
   test('stops on page 1 (25-row DESC scan) when newest change is recent', async () => {
@@ -359,9 +440,9 @@ describe('history.section heading-status', () => {
       })
     }
     const { prisma, stats } = makeSectionPrisma(rows)
-    const handler = createHistorySectionHandler({ prisma, cache: createSectionChangeCache() })
+    const reader = createHistorySectionReader({ prisma })
 
-    const reply = await handler(
+    const reply = await reader.handle(
       { mode: 'heading-status', documentId: 'doc-1', tocId: 'h1', since: atSec(1).toISOString() },
       { connection: {}, userId: 'me', arrivedAt: atSec(1000).getTime(), enabled: true }
     )
@@ -372,14 +453,13 @@ describe('history.section heading-status', () => {
       status: 'changed',
       changedAt: atSec(58 * 5).toISOString()
     })
-    // Stopped on the very first 25-row page instead of scanning all 59 rows.
     expect(stats.scanPages).toBe(1)
     expect(stats.scannedRows).toBe(25)
   })
 
-  test('ignores reader self-edits, live edits after arrivedAt + D, and pure re-keys', async () => {
-    // 1. Reader's own edit -> unchanged.
-    const selfRows: VersionFixture[] = [
+  test('ignores reader self-edits, live edits after arrivedAt + D, and pure re-keys with 0 scan queries', async () => {
+    // 1. Reader's own edit (head === anchor + 1) -> unchanged, 0 scan pages.
+    const selfFixture = makeSectionPrisma([
       {
         id: 1,
         documentId: 'doc-1',
@@ -396,20 +476,17 @@ describe('history.section heading-status', () => {
         contributors: ['me'],
         sectionPrints: prints({ h1: 'b' })
       }
-    ]
-    const h1 = createHistorySectionHandler({
-      prisma: makeSectionPrisma(selfRows).prisma,
-      cache: createSectionChangeCache()
-    })
+    ])
     expect(
-      await h1(
+      await createHistorySectionReader({ prisma: selfFixture.prisma }).handle(
         { mode: 'heading-status', documentId: 'doc-1', tocId: 'h1', since: atSec(0).toISOString() },
         { connection: {}, userId: 'me', arrivedAt: atSec(500).getTime(), enabled: true }
       )
     ).toEqual({ mode: 'heading-status', tocId: 'h1', status: 'unchanged' })
+    expect(selfFixture.stats.scanPages).toBe(0)
 
-    // 2. Other person edited AFTER arrivedAt + D (reader watched live) -> unchanged.
-    const liveRows: VersionFixture[] = [
+    // 2. Other person edited AFTER arrivedAt + D (reader watched live) -> unchanged, 0 scan pages.
+    const liveFixture = makeSectionPrisma([
       {
         id: 1,
         documentId: 'doc-1',
@@ -426,19 +503,16 @@ describe('history.section heading-status', () => {
         contributors: ['other'],
         sectionPrints: prints({ h1: 'b' })
       }
-    ]
-    const h2 = createHistorySectionHandler({
-      prisma: makeSectionPrisma(liveRows).prisma,
-      cache: createSectionChangeCache()
-    })
+    ])
     expect(
-      await h2(
+      await createHistorySectionReader({ prisma: liveFixture.prisma }).handle(
         { mode: 'heading-status', documentId: 'doc-1', tocId: 'h1', since: atSec(0).toISOString() },
         { connection: {}, userId: 'me', arrivedAt: atSec(300).getTime(), enabled: true }
       )
     ).toEqual({ mode: 'heading-status', tocId: 'h1', status: 'unchanged' })
+    expect(liveFixture.stats.scanPages).toBe(0)
 
-    // 3. Re-key with identical content hash -> unchanged with zero scan pages.
+    // 3. Re-key with identical content hash -> unchanged with 0 scan pages.
     const rekey = makeSectionPrisma([
       {
         id: 1,
@@ -455,12 +529,8 @@ describe('history.section heading-status', () => {
         sectionPrints: prints({ 'new-key': 'same-hash' })
       }
     ])
-    const h3 = createHistorySectionHandler({
-      prisma: rekey.prisma,
-      cache: createSectionChangeCache()
-    })
     expect(
-      await h3(
+      await createHistorySectionReader({ prisma: rekey.prisma }).handle(
         {
           mode: 'heading-status',
           documentId: 'doc-1',
@@ -492,7 +562,6 @@ describe('history.section heading-status', () => {
         sectionPrints: prints({ h1: 'changed-early' })
       }
     ]
-    // 220 later saves touching other sections (h1 stays 'changed-early').
     for (let v = 3; v <= 222; v += 1) {
       rows.push({
         id: v,
@@ -505,8 +574,8 @@ describe('history.section heading-status', () => {
     }
 
     const { prisma, stats } = makeSectionPrisma(rows)
-    const handler = createHistorySectionHandler({ prisma, cache: createSectionChangeCache() })
-    const reply = await handler(
+    const reader = createHistorySectionReader({ prisma })
+    const reply = await reader.handle(
       { mode: 'heading-status', documentId: 'doc-1', tocId: 'h1', since: atSec(0).toISOString() },
       { connection: {}, userId: 'me', arrivedAt: atSec(5000).getTime(), enabled: true }
     )
@@ -526,7 +595,6 @@ describe('history.section heading-status', () => {
         contributors: ['other'],
         sectionPrints: prints({ h1: 'v1' })
       },
-      // v2..v4 thinned by retention; v5 landed after arrivedAt + D (live visit).
       {
         id: 5,
         documentId: 'doc-1',
@@ -536,8 +604,8 @@ describe('history.section heading-status', () => {
         sectionPrints: prints({ h1: 'v5' })
       }
     ])
-    const handler = createHistorySectionHandler({ prisma, cache: createSectionChangeCache() })
-    const reply = await handler(
+    const reader = createHistorySectionReader({ prisma })
+    const reply = await reader.handle(
       { mode: 'heading-status', documentId: 'doc-1', tocId: 'h1', since: atSec(0).toISOString() },
       { connection: {}, userId: 'me', arrivedAt: atSec(300).getTime(), enabled: true }
     )

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { createSectionChangeCache, sectionChangeCacheKey } from '../../lib/sectionChangeCache'
+import { createSectionChangeCache, sectionChangeCacheKey } from '../../lib/historySection'
 import { handleDocumentChannelMessage } from '../redis-subscriber.extension'
 
 describe('redis-subscriber handleDocumentChannelMessage', () => {

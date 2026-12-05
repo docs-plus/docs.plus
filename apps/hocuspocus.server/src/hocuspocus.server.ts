@@ -20,15 +20,16 @@ import { syncBytesExtension } from './extensions/syncBytes.extension'
 import { type SupabaseUser, verifyServiceRole, verifySupabaseTokenOutcome } from './lib/auth'
 import { countActiveConnections } from './lib/health'
 import {
-  handleHistorySection,
   handleHistoryStateless,
-  type HistorySectionReply,
-  type HistorySectionRequest,
-  sectionFallbackReply,
-  sectionReadLimiter,
+  historySection,
   toVersion,
   WATCH_RATE_LIMITED
 } from './lib/history-stateless'
+import {
+  type HistorySectionReply,
+  type HistorySectionRequest,
+  sectionFallbackReply
+} from './lib/historySection'
 import { captureUnknown, flushObservability } from './lib/instrument'
 import { isRecord } from './lib/isRecord'
 import { decodeJwtClaims, isConnectedAppToken } from './lib/jwtClaims'
@@ -351,22 +352,13 @@ const statelessExtension = {
           ? { mode: 'changed-toc', documentId: canonicalId, since }
           : { mode: 'heading-status', documentId: canonicalId, tocId: rawTocId, since }
 
-      try {
-        const reply = await handleHistorySection(sectionRequest, {
-          connection,
-          userId,
-          arrivedAt,
-          enabled: config.hocuspocus.sectionChangeLine,
-          limiter: sectionReadLimiter
-        })
-        sendHistorySectionResponse(connection, canonicalId, reply, since)
-      } catch (error) {
-        wsLogger.warn(
-          { err: error, documentId: canonicalId, mode },
-          'Error handling history.section'
-        )
-        sendHistorySectionResponse(connection, canonicalId, fallbackReply, since)
-      }
+      const reply = await historySection.handle(sectionRequest, {
+        connection,
+        userId,
+        arrivedAt,
+        enabled: config.hocuspocus.sectionChangeLine
+      })
+      sendHistorySectionResponse(connection, canonicalId, reply, since)
       return
     }
 

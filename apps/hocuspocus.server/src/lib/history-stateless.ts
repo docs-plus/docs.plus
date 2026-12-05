@@ -1,28 +1,11 @@
-import { isUsableTocId } from '@docs.plus/doc-diff'
-
-import type { PrismaClient } from '../generated/prisma/client'
-import { MAX_VERSION_NUMBER } from '../modules/document-versions/types'
 import type { VersionTrigger } from '../types'
-import type { HistoryPayload } from '../types/document.types'
+import { type HistoryPayload, MAX_VERSION_NUMBER } from '../types/document.types'
 import type { ClientAuthorBinding } from './client-authors'
 import { resolveDocumentAnchor } from './documentAnchor'
+import { createHistorySectionReader, sectionChangeCache } from './historySection'
 import { wsLogger } from './logger'
 import { prisma } from './prisma'
 import { distinctUserIds, getOwnerProfiles, type ProfileLite } from './profiles'
-import {
-  createSectionReadLimiter,
-  type SectionChangeCache,
-  sectionChangeCache,
-  sectionChangeCacheKey,
-  type SectionReadLimiter
-} from './sectionChangeCache'
-import {
-  diffSectionPrints,
-  evaluateHeadingStatus,
-  parseSectionPrints,
-  SECTION_SCAN_MAX_ROWS,
-  SECTION_SCAN_PAGE_SIZE
-} from './sectionPrints'
 import { toBufferView } from './ydoc'
 
 /** Metadata rows for the version sidebar (no Yjs payload). */
@@ -67,291 +50,11 @@ export type HistoryListResult = {
   clientAuthors: ClientAuthorBinding[]
 }
 
-export type HistorySectionChangedTocRequest = {
-  mode: 'changed-toc'
-  documentId: string
-  since?: string
-}
-
-export type HistorySectionHeadingStatusRequest = {
-  mode: 'heading-status'
-  documentId: string
-  tocId?: string
-  since?: string
-}
-
-export type HistorySectionRequest =
-  HistorySectionChangedTocRequest | HistorySectionHeadingStatusRequest
-
-export type HistorySectionChangedTocReply = {
-  mode: 'changed-toc'
-  changedTocIds: string[]
-  anchorVersion: number | null
-  headVersion: number | null
-  degraded?: true
-}
-
-export type HistorySectionHeadingStatusReply = {
-  mode: 'heading-status'
-  tocId: string
-  status: 'changed' | 'unchanged' | 'unknown'
-  changedAt?: string
-}
-
-export type HistorySectionReply = HistorySectionChangedTocReply | HistorySectionHeadingStatusReply
-
-export const sectionReadLimiter = createSectionReadLimiter(1, 2)
-
-export interface HeadingScanRow {
-  version: number
-  createdAt: Date | string
-  trigger: string | null
-  triggeredBy: string | null
-  contributors: string[] | null
-  hasPrints: boolean
-  printVersion: string | null
-  sectionPrint: string | null
-}
-
-const toDate = (value: Date | string): Date => (value instanceof Date ? value : new Date(value))
-
-export type SectionPrismaClient = Pick<PrismaClient, 'documents' | '$queryRaw'>
-
-export interface HistorySectionDeps {
-  prisma: SectionPrismaClient
-  cache: SectionChangeCache
-}
-
-export interface HistorySectionContext {
-  connection: object
-  userId: string | null
-  arrivedAt: number | null
-  enabled: boolean
-  limiter?: SectionReadLimiter
-}
-
-export const degradedTocReply = (
-  anchorVersion: number | null = null,
-  headVersion: number | null = null
-): HistorySectionChangedTocReply => ({
-  mode: 'changed-toc',
-  changedTocIds: [],
-  anchorVersion,
-  headVersion,
-  degraded: true
-})
-
-export const unknownHeadingReply = (tocId: string): HistorySectionHeadingStatusReply => ({
-  mode: 'heading-status',
-  tocId,
-  status: 'unknown'
-})
-
-export const sectionFallbackReply = (
-  mode: HistorySectionRequest['mode'],
-  rawTocId?: string
-): HistorySectionReply =>
-  mode === 'changed-toc'
-    ? degradedTocReply()
-    : unknownHeadingReply(isUsableTocId(rawTocId) ? rawTocId : '')
-
-/**
- * Factory for `history.section` (`changed-toc` & `heading-status`) with injectable
- * Prisma + LRU cache so unit tests exercise every branch with zero infra.
- */
-export const createHistorySectionHandler = (deps: HistorySectionDeps) => {
-  const { prisma: db, cache } = deps
-
-  const handleChangedToc = async (
-    documentId: string,
-    sinceDate: Date
-  ): Promise<HistorySectionChangedTocReply> => {
-    const [{ anchor }, head] = await Promise.all([
-      resolveDocumentAnchor(db, documentId, sinceDate, {
-        fallbackToOldest: true,
-        select: { version: true, createdAt: true }
-      }),
-      db.documents.findFirst({
-        where: { documentId },
-        orderBy: { version: 'desc' },
-        select: { version: true }
-      })
-    ])
-
-    if (!head) {
-      return { mode: 'changed-toc', changedTocIds: [], anchorVersion: null, headVersion: null }
-    }
-    if (!anchor) {
-      return degradedTocReply(null, head.version)
-    }
-    if (anchor.version >= head.version) {
-      return {
-        mode: 'changed-toc',
-        changedTocIds: [],
-        anchorVersion: anchor.version,
-        headVersion: head.version
-      }
-    }
-
-    const cacheKey = sectionChangeCacheKey(documentId, anchor.version, head.version)
-    const changedTocIds = await cache.getOrLoad(cacheKey, documentId, async () => {
-      const pair = await db.documents.findMany({
-        where: {
-          documentId,
-          version: { in: [anchor.version, head.version] }
-        },
-        select: { version: true, sectionPrints: true }
-      })
-      const anchorRow = pair.find((row) => row.version === anchor.version)
-      const headRow = pair.find((row) => row.version === head.version)
-      const anchorPrints = parseSectionPrints(anchorRow?.sectionPrints)
-      const headPrints = parseSectionPrints(headRow?.sectionPrints)
-      if (!anchorPrints || !headPrints) return null
-      return diffSectionPrints(anchorPrints, headPrints)
-    })
-
-    if (changedTocIds === null) {
-      return degradedTocReply(anchor.version, head.version)
-    }
-
-    return {
-      mode: 'changed-toc',
-      changedTocIds,
-      anchorVersion: anchor.version,
-      headVersion: head.version
-    }
-  }
-
-  const handleHeadingStatus = async (
-    documentId: string,
-    tocId: string,
-    sinceDate: Date,
-    userId: string,
-    arrivedAt: number
-  ): Promise<HistorySectionHeadingStatusReply> => {
-    const [{ anchor }, head] = await Promise.all([
-      resolveDocumentAnchor(db, documentId, sinceDate, {
-        fallbackToOldest: true,
-        select: { version: true, createdAt: true, sectionPrints: true }
-      }),
-      db.documents.findFirst({
-        where: { documentId },
-        orderBy: { version: 'desc' },
-        select: { version: true, createdAt: true, sectionPrints: true }
-      })
-    ])
-
-    const result = await evaluateHeadingStatus({
-      tocId,
-      userId,
-      sinceMs: sinceDate.getTime(),
-      arrivedAtMs: arrivedAt,
-      anchor: anchor
-        ? {
-            version: anchor.version,
-            createdAt: toDate(anchor.createdAt),
-            sectionPrints: anchor.sectionPrints
-          }
-        : null,
-      head: head
-        ? {
-            version: head.version,
-            createdAt: toDate(head.createdAt),
-            sectionPrints: head.sectionPrints
-          }
-        : null,
-      pageSize: SECTION_SCAN_PAGE_SIZE,
-      maxRows: SECTION_SCAN_MAX_ROWS,
-      fetchPageDesc: async (cursorMaxVersion, pageSize) => {
-        const page = await db.$queryRaw<HeadingScanRow[]>`
-          SELECT
-            version,
-            "createdAt",
-            trigger,
-            "triggeredBy",
-            contributors,
-            ("sectionPrints" IS NOT NULL) AS "hasPrints",
-            ("sectionPrints"->>'v') AS "printVersion",
-            ("sectionPrints"->'s'->>${tocId}) AS "sectionPrint"
-          FROM "Documents"
-          WHERE "documentId" = ${documentId}
-            AND version > ${anchor!.version}
-            AND version <= ${cursorMaxVersion}
-          ORDER BY version DESC
-          LIMIT ${pageSize}
-        `
-        return page.map((row) => ({
-          version: row.version,
-          createdAt: toDate(row.createdAt),
-          trigger: row.trigger,
-          triggeredBy: row.triggeredBy,
-          contributors: Array.isArray(row.contributors) ? row.contributors : [],
-          hasPrints: row.hasPrints,
-          printVersion: row.printVersion,
-          sectionPrint: row.sectionPrint
-        }))
-      }
-    })
-
-    return {
-      mode: 'heading-status',
-      tocId,
-      status: result.status,
-      ...(result.changedAt ? { changedAt: result.changedAt } : {})
-    }
-  }
-
-  return async (
-    request: HistorySectionRequest,
-    ctx: HistorySectionContext
-  ): Promise<HistorySectionReply> => {
-    const limiter = ctx.limiter ?? sectionReadLimiter
-    const sinceMs = typeof request.since === 'string' ? Date.parse(request.since) : Number.NaN
-
-    if (request.mode === 'changed-toc') {
-      if (!ctx.enabled || !ctx.userId || !Number.isFinite(sinceMs)) {
-        return degradedTocReply()
-      }
-      const release = limiter.tryAcquire(ctx.connection)
-      if (!release) return degradedTocReply()
-      try {
-        return await handleChangedToc(request.documentId, new Date(sinceMs))
-      } finally {
-        release()
-      }
-    }
-
-    const tocId = isUsableTocId(request.tocId) ? request.tocId : ''
-    if (
-      !tocId ||
-      !ctx.enabled ||
-      !ctx.userId ||
-      !Number.isFinite(sinceMs) ||
-      typeof ctx.arrivedAt !== 'number' ||
-      !Number.isFinite(ctx.arrivedAt)
-    ) {
-      return unknownHeadingReply(tocId)
-    }
-
-    const release = limiter.tryAcquire(ctx.connection)
-    if (!release) return unknownHeadingReply(tocId)
-    try {
-      return await handleHeadingStatus(
-        request.documentId,
-        tocId,
-        new Date(sinceMs),
-        ctx.userId,
-        ctx.arrivedAt
-      )
-    } finally {
-      release()
-    }
-  }
-}
-
-export const handleHistorySection = createHistorySectionHandler({
+/** Process singleton for `history.section`, wired here so `historySection.ts` stays Prisma-free. */
+export const historySection = createHistorySectionReader({
   prisma,
-  cache: sectionChangeCache
+  cache: sectionChangeCache,
+  logger: wsLogger
 })
 
 // Attribution is decoration on the payload the whole sidebar is built from, so
@@ -411,11 +114,21 @@ export const toVersion = (value: unknown): number | undefined =>
 /** Returned in place of a snapshot when `admitWatch` refuses the bytes. */
 export const WATCH_RATE_LIMITED = Symbol('watch-rate-limited')
 
+export type HistoryStatelessResult =
+  HistoryListResult | HistorySnapshot | typeof WATCH_RATE_LIMITED | null
+
+type RawVersionMetaRow = Omit<HistoryVersionMeta, 'trigger'> & { trigger: string | null }
+
+const toVersionMeta = (row: RawVersionMetaRow): HistoryVersionMeta => ({
+  ...row,
+  trigger: row.trigger as VersionTrigger | null
+})
+
 /** Document version history over the Hocuspocus stateless channel. */
 export async function handleHistoryStateless(
   payload: HistoryPayload & { type: 'history.list' | 'history.watch' },
   options: { admitWatch: (encodedBytes: number) => boolean }
-): Promise<unknown> {
+): Promise<HistoryStatelessResult> {
   const { type, documentId } = payload
 
   switch (type) {
@@ -455,17 +168,8 @@ export async function handleHistoryStateless(
       const hasMore = pageRows.length > HISTORY_LIST_PAGE
       const rows = pageRows.slice(0, HISTORY_LIST_PAGE)
       const nextBefore = rows[rows.length - 1]?.version
-      const anchor: HistoryVersionMeta | null = anchorResult.anchor
-        ? {
-            ...anchorResult.anchor,
-            trigger: anchorResult.anchor.trigger as VersionTrigger | null
-          }
-        : null
-
-      const versions: HistoryVersionMeta[] = rows.map((row) => ({
-        ...row,
-        trigger: row.trigger as VersionTrigger | null
-      }))
+      const anchor = anchorResult.anchor ? toVersionMeta(anchorResult.anchor) : null
+      const versions = rows.map(toVersionMeta)
 
       // Include `anchor` user IDs beside the page rows so an off-page baseline still resolves names.
       const profileIds = new Set(distinctUserIds(anchor ? [...versions, anchor] : versions))
