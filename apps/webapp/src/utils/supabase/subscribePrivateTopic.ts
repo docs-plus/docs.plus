@@ -1,8 +1,10 @@
-import type { RealtimeChannel } from '@supabase/supabase-js'
+import type {
+  REALTIME_SUBSCRIBE_STATES,
+  RealtimeChannel,
+  RealtimeChannelOptions
+} from '@supabase/supabase-js'
 
-import { supabaseClient } from '.'
-
-export type PrivateTopicStatus = 'SUBSCRIBED' | 'TIMED_OUT' | 'CLOSED' | 'CHANNEL_ERROR'
+export type PrivateTopicStatus = `${REALTIME_SUBSCRIBE_STATES}`
 
 export type PrivateTopicHandler = (payload: unknown) => void
 
@@ -10,6 +12,20 @@ export interface PrivateTopicSubscriptionOptions {
   events: Record<string, PrivateTopicHandler>
   onStatus?: (status: PrivateTopicStatus, err?: Error) => void
 }
+
+export interface RealtimeClientPort {
+  getChannels(): RealtimeChannel[]
+  removeChannel(channel: RealtimeChannel): Promise<unknown>
+  channel(topic: string, opts?: RealtimeChannelOptions): RealtimeChannel
+}
+
+export interface PrivateTopicSubscriber {
+  subscribe(topic: string, options: PrivateTopicSubscriptionOptions): () => void
+  getTopicRefCount(topic: string): number
+  getActiveTopicCount(): number
+}
+
+export type RealtimeTopicOp = (ctx: { removeLeftover: () => Promise<void> }) => Promise<void>
 
 type Subscriber = {
   events: Record<string, PrivateTopicHandler>
@@ -20,10 +36,7 @@ type TopicEntry = {
   subscribers: Set<Subscriber>
   channel: RealtimeChannel | null
   boundEvents: Set<string>
-  opChain: Promise<void>
 }
-
-const topics = new Map<string, TopicEntry>()
 
 function bindEventIfNeeded(entry: TopicEntry, channel: RealtimeChannel, eventName: string): void {
   if (entry.boundEvents.has(eventName)) return
@@ -43,20 +56,62 @@ function bindMissingEvents(entry: TopicEntry, channel: RealtimeChannel): void {
   }
 }
 
-function enqueueSubscribe(topic: string, entry: TopicEntry): void {
-  entry.opChain = entry.opChain
-    .then(async () => {
+function createHubInternal(
+  getClient: () => RealtimeClientPort | Promise<RealtimeClientPort>
+): PrivateTopicSubscriber & {
+  enqueueTopicOp(topic: string, op: RealtimeTopicOp): void
+} {
+  const topics = new Map<string, TopicEntry>()
+  const topicOps = new Map<string, Promise<void>>()
+
+  const removeLeftoverFor = async (client: RealtimeClientPort, topic: string): Promise<void> => {
+    const leftovers = client.getChannels().filter((c) => c.topic === `realtime:${topic}`)
+    for (const leftover of leftovers) {
+      await client.removeChannel(leftover)
+    }
+  }
+
+  const enqueueInternal = (
+    topic: string,
+    op: (ctx: { client: RealtimeClientPort; removeLeftover: () => Promise<void> }) => Promise<void>
+  ): void => {
+    const prev = topicOps.get(topic) ?? Promise.resolve()
+    const run = (): Promise<void> => {
+      const maybe = getClient()
+      if (maybe instanceof Promise) {
+        return maybe.then((client) =>
+          op({ client, removeLeftover: () => removeLeftoverFor(client, topic) })
+        )
+      }
+      return op({ client: maybe, removeLeftover: () => removeLeftoverFor(maybe, topic) })
+    }
+    const next = prev.then(run, run).catch((err) => {
+      console.error(`[privateTopicHub] Topic op failed for ${topic}:`, err)
+    })
+    topicOps.set(topic, next)
+    void next.finally(() => {
+      if (topicOps.get(topic) === next) {
+        topicOps.delete(topic)
+      }
+    })
+  }
+
+  const enqueueTopicOp = (topic: string, op: RealtimeTopicOp): void => {
+    enqueueInternal(topic, ({ removeLeftover }) => op({ removeLeftover }))
+  }
+
+  const enqueueSubscribe = (topic: string, entry: TopicEntry): void => {
+    enqueueInternal(topic, async ({ client, removeLeftover }) => {
       if (entry.subscribers.size === 0) return
       if (entry.channel) {
         bindMissingEvents(entry, entry.channel)
         return
       }
 
-      const leftover = supabaseClient.getChannels().find((c) => c.topic === `realtime:${topic}`)
-      if (leftover) await supabaseClient.removeChannel(leftover)
+      await removeLeftover()
       if (entry.subscribers.size === 0) return
 
-      const channel = supabaseClient.channel(topic, { config: { private: true } })
+      const channel = client.channel(topic, { config: { private: true } })
       entry.channel = channel
       entry.boundEvents.clear()
       bindMissingEvents(entry, channel)
@@ -64,89 +119,117 @@ function enqueueSubscribe(topic: string, entry: TopicEntry): void {
       channel.subscribe((status, err) => {
         if (entry.channel !== channel) return
         for (const subscriber of Array.from(entry.subscribers)) {
-          subscriber.onStatus?.(status as PrivateTopicStatus, err)
+          subscriber.onStatus?.(status, err)
         }
       })
     })
-    .catch((err) => {
-      console.error(`[privateTopicHub] Failed to subscribe to ${topic}:`, err)
-    })
-}
+  }
 
-function enqueueTeardownIfEmpty(topic: string, entry: TopicEntry): void {
-  entry.opChain = entry.opChain
-    .then(async () => {
+  const enqueueTeardownIfEmpty = (topic: string, entry: TopicEntry): void => {
+    enqueueInternal(topic, async ({ client }) => {
       if (entry.subscribers.size > 0) return
       const channel = entry.channel
       entry.channel = null
       entry.boundEvents.clear()
-      if (channel) await supabaseClient.removeChannel(channel)
-      // Delete only after removal settles so a concurrent re-subscriber queues onto this opChain.
+      if (channel) await client.removeChannel(channel)
+      // Delete only after removal settles so a concurrent re-subscriber queues onto this topic.
       if (entry.subscribers.size === 0 && topics.get(topic) === entry) {
         topics.delete(topic)
       }
     })
-    .catch((err) => {
-      console.error(`[privateTopicHub] Failed to tear down ${topic}:`, err)
-    })
+  }
+
+  return {
+    subscribe(topic: string, options: PrivateTopicSubscriptionOptions): () => void {
+      let entry = topics.get(topic)
+      if (!entry) {
+        entry = {
+          subscribers: new Set(),
+          channel: null,
+          boundEvents: new Set()
+        }
+        topics.set(topic, entry)
+      }
+
+      const subscriber: Subscriber = {
+        events: options.events,
+        onStatus: options.onStatus
+      }
+      const wasEmpty = entry.subscribers.size === 0
+      entry.subscribers.add(subscriber)
+
+      if (entry.channel) {
+        bindMissingEvents(entry, entry.channel)
+      } else if (wasEmpty) {
+        enqueueSubscribe(topic, entry)
+      }
+
+      let active = true
+      return () => {
+        if (!active) return
+        active = false
+        const currentEntry = topics.get(topic)
+        if (!currentEntry) return
+        currentEntry.subscribers.delete(subscriber)
+        if (currentEntry.subscribers.size === 0) {
+          enqueueTeardownIfEmpty(topic, currentEntry)
+        }
+      }
+    },
+
+    getTopicRefCount(topic: string): number {
+      return topics.get(topic)?.subscribers.size ?? 0
+    },
+
+    getActiveTopicCount(): number {
+      let count = 0
+      for (const entry of topics.values()) {
+        if (entry.subscribers.size > 0) count++
+      }
+      return count
+    },
+
+    enqueueTopicOp
+  }
 }
 
 /**
- * Ref-counted private Realtime topic hub.
+ * Creates a ref-counted private Realtime topic hub paired with a shared per-topic
+ * operation queue (`enqueueTopicOp`) backed by the given `RealtimeClientPort`.
  *
- * Multiple consumers sharing one topic (e.g. `notifications:<uid>`, `profile:<uid>`)
- * multiplex onto a single `{ config: { private: true } }` channel. `removeChannel`
- * and `subscribe` serialize per topic, and teardown runs only when the ref-count
- * stays at zero after synchronous remounts (StrictMode / route transitions).
+ * Multiple consumers sharing one private topic (`notifications:<uid>`, `profile:<uid>`,
+ * `chatroom-read:<cid>`) multiplex onto a single `{ config: { private: true } }` channel.
+ * Public topics (`workspace:<wid>`, `chatroom:<cid>`) stay outside the private hub so
+ * anonymous readers keep working, while sharing `enqueueTopicOp` to serialize teardown
+ * and re-subscribe transitions per topic.
  */
-export const privateTopicHub = {
-  subscribe(topic: string, options: PrivateTopicSubscriptionOptions): () => void {
-    let entry = topics.get(topic)
-    if (!entry) {
-      entry = {
-        subscribers: new Set(),
-        channel: null,
-        boundEvents: new Set(),
-        opChain: Promise.resolve()
-      }
-      topics.set(topic, entry)
-    }
+export function createPrivateTopicHub(client: RealtimeClientPort): PrivateTopicSubscriber & {
+  enqueueTopicOp(topic: string, op: RealtimeTopicOp): void
+} {
+  return createHubInternal(() => client)
+}
 
-    const subscriber: Subscriber = {
-      events: options.events,
-      onStatus: options.onStatus
-    }
-    const wasEmpty = entry.subscribers.size === 0
-    entry.subscribers.add(subscriber)
-
-    if (entry.channel) {
-      bindMissingEvents(entry, entry.channel)
-    } else if (wasEmpty) {
-      enqueueSubscribe(topic, entry)
-    }
-
-    let active = true
-    return () => {
-      if (!active) return
-      active = false
-      const currentEntry = topics.get(topic)
-      if (!currentEntry) return
-      currentEntry.subscribers.delete(subscriber)
-      if (currentEntry.subscribers.size === 0) {
-        enqueueTeardownIfEmpty(topic, currentEntry)
-      }
-    }
-  },
-
-  getTopicRefCount(topic: string): number {
-    return topics.get(topic)?.subscribers.size ?? 0
-  },
-
-  getActiveTopicCount(): number {
-    let count = 0
-    for (const entry of topics.values()) {
-      if (entry.subscribers.size > 0) count++
-    }
-    return count
+let cachedProdClient: RealtimeClientPort | null = null
+let prodClientPromise: Promise<RealtimeClientPort> | null = null
+const getProdClient = (): RealtimeClientPort | Promise<RealtimeClientPort> => {
+  if (cachedProdClient) return cachedProdClient
+  if (!prodClientPromise) {
+    prodClientPromise = import('.').then((m) => {
+      cachedProdClient = m.supabaseClient
+      return m.supabaseClient
+    })
   }
+  return prodClientPromise
+}
+
+const defaultHub = createHubInternal(getProdClient)
+
+export const privateTopicHub: PrivateTopicSubscriber = {
+  subscribe: defaultHub.subscribe,
+  getTopicRefCount: defaultHub.getTopicRefCount,
+  getActiveTopicCount: defaultHub.getActiveTopicCount
+}
+
+export function enqueueRealtimeTopicOp(topic: string, op: RealtimeTopicOp): void {
+  defaultHub.enqueueTopicOp(topic, op)
 }
