@@ -58,12 +58,17 @@ This package is private and ships inside docs.plus, so each heading names the do
   `get_notification_reach_stats`, and `get_document_views_batch_trends`).
 - Deletes the unused `templates/invite.html` auth email template ([#860](https://github.com/docs-plus/docs.plus/issues/860)).
 
+### Security
+
+- `20261204120000_harden_message_counter_batch_worker.sql` converts `public.message_counter_batch_worker()` to `SECURITY DEFINER` with `SET search_path = public`, revokes `EXECUTE` from `public`, `anon`, and `authenticated`, and grants `EXECUTE` to `service_role` only ([#876](https://github.com/docs-plus/docs.plus/issues/876)).
+
 ### Migration
 
 - Push `20261201120000_admin_dashboard_integrity_and_scale.sql` (`bunx supabase db push --linked`)
   before deploying `@docs.plus/hocuspocus` and `@docs.plus/admin-dashboard`, then run
   `packages/supabase/scripts/check-grants.sql` read-only against production.
 - Push all eight `20261202*` migrations (`20261202120000` through `20261202190000`) in the sequence listed in [`apps/hocuspocus.server/CHANGELOG.md`](../../apps/hocuspocus.server/CHANGELOG.md#migration). Run `packages/supabase/scripts/check-grants.sql` read-only after applying them ([#856](https://github.com/docs-plus/docs.plus/issues/856)–[#865](https://github.com/docs-plus/docs.plus/issues/865)).
+- Push `20261204120000_harden_message_counter_batch_worker.sql` with the next Supabase deploy and verify zero unexpected rows in `packages/supabase/scripts/check-grants.sql` ([#876](https://github.com/docs-plus/docs.plus/issues/876)).
 
 ## [2.3.7] — 2026-11-30
 

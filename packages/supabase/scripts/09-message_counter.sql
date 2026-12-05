@@ -154,9 +154,13 @@ WHEN (OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL AND OLD.type IS DIST
 EXECUTE FUNCTION public.on_message_soft_delete_queue();
 
 -- 8. Batch worker function to process queued events
+-- SECURITY DEFINER so service_role (seed/admin) and pg_cron can drain pgmq.q_message_counter
+-- while revoking Postgres's default PUBLIC execute grant (#876).
 CREATE OR REPLACE FUNCTION public.message_counter_batch_worker()
 RETURNS void
 LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
 AS $$
 DECLARE
   rec             pgmq.message_record;   -- Each row from the queue
@@ -258,7 +262,7 @@ SELECT cron.schedule(
         );
 
 -- ============================================================
--- Hardening: pin search_path = public on functions defined above
--- (idempotent — safe to re-run)
+-- Hardening: lock execution to service_role and pg_cron (#876)
 -- ============================================================
-ALTER FUNCTION public.message_counter_batch_worker() SET search_path = public;
+REVOKE ALL ON FUNCTION public.message_counter_batch_worker() FROM public, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.message_counter_batch_worker() TO service_role;
