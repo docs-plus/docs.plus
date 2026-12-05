@@ -4,8 +4,10 @@ import DesktopHistory from '@components/pages/history/desktop/DesktopHistory'
 import { useHistoryHash } from '@components/pages/history/historyShareUrl'
 import PadTitle from '@components/TipTap/pad-title-section/PadTitle'
 import { PopoverInsideElementsProvider } from '@components/ui/Popover'
-import { useChatStore, useStore } from '@stores'
-import React, { useCallback } from 'react'
+import { headingChat } from '@services/headingChat'
+import { padOverlays } from '@services/padOverlays'
+import { useChatStore, useHistoryStore, useStore } from '@stores'
+import React, { useCallback, useEffect } from 'react'
 
 import DesktopEditor from '../components/DesktopEditor'
 import SkipToPadMain from '../components/SkipToPadMain'
@@ -23,6 +25,16 @@ const DesktopLayout = () => {
 
   const deviceClass = isMobile ? 'm_mobile' : 'm_desktop'
   const { isHistory } = useHistoryHash()
+
+  // Any `#history` entry except SectionChangeLine's heading-chat round-trip steps Full Chat
+  // down to `preferredDock`, so exiting History reveals the document instead of a full-screen chat.
+  useEffect(() => {
+    if (!isHistory) return
+    padOverlays.dismissTransient()
+    const pending = useHistoryStore.getState().pendingCompare
+    if (pending?.kind === 'section' && pending.returnToHeadingChat) return
+    headingChat.setLayout('reveal-document', { silent: true })
+  }, [isHistory])
 
   // Desktop picker has two roles (react to message vs. insert into editor)
   // discriminated by `emojiPicker.eventType`; read fresh at click-time so

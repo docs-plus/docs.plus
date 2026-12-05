@@ -1,10 +1,85 @@
+import { buildSectionPreview } from '@components/toc/utils/sectionPreviewClone'
+import Button from '@components/ui/Button'
+import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
+import { headingChat } from '@services/headingChat'
+import { selectDocumentId, useChatStore, useStore } from '@stores'
+import { arriveAtHeading } from '@utils/arriveAtHeading'
+import { useMemo } from 'react'
+
 /**
- * Virtuoso `EmptyPlaceholder` slot: shown only when the list has zero
- * items. No external context needed — Virtuoso owns the data check.
+ * Virtuoso `EmptyPlaceholder` slot: shown only when the list has zero items.
+ * Grounded empty channel card using zero-RPC live DOM excerpt (`buildSectionPreview`).
  */
-export const MessagesEmptyState = () => (
-  <div className="flex h-full items-center justify-center">
-    {/* Plain primary on the soft fill is 4.08:1 in light; the ink token clears 5.9:1 in every theme. */}
-    <div className="badge badge-soft badge-primary text-[var(--primary-ink)]">No messages yet!</div>
-  </div>
-)
+export const MessagesEmptyState = () => {
+  const headingId = useChatStore((state) => state.chatRoom.headingId)
+  const headingPath = useChatStore((state) => state.chatRoom.headingPath)
+  const effectiveLayout = useDesktopPadGeometry((g) => g.effectiveLayout)
+  const workspaceId = useStore(selectDocumentId)
+  const docTitle = useStore((state) => state.settings.metadata?.title ?? '')
+  const isMobile = useStore((state) => state.settings.editor.isMobile)
+
+  const isWorkspaceChat = Boolean(headingId && headingId === workspaceId)
+  const isFullChat = !isMobile && effectiveLayout === 'full'
+  const headingTitle = isWorkspaceChat
+    ? docTitle || 'Document chat'
+    : headingPath.length > 0
+      ? (headingPath[headingPath.length - 1]?.text ?? '')
+      : ''
+
+  const excerpt = useMemo(() => {
+    if (!headingId || isWorkspaceChat || typeof document === 'undefined') return ''
+    try {
+      const preview = buildSectionPreview(headingId)
+      return preview.body?.textContent?.replace(/\s+/g, ' ').trim() ?? ''
+    } catch {
+      return ''
+    }
+  }, [headingId, isWorkspaceChat])
+
+  if (!headingId) {
+    return (
+      <div className="flex h-full items-center justify-center px-6">
+        <p className="text-base-content/60 text-sm">No messages yet.</p>
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex h-full items-center justify-center px-6 py-8">
+      <div className="mx-auto flex w-full max-w-[28rem] flex-col items-center gap-2 text-center">
+        {isWorkspaceChat && docTitle && (
+          <span className="text-base-content/60 text-xs font-medium tracking-wide uppercase">
+            Document chat
+          </span>
+        )}
+        {headingTitle && (
+          <h3 className="text-base-content line-clamp-2 text-base font-semibold">{headingTitle}</h3>
+        )}
+        {excerpt && (
+          <p className="text-base-content/70 line-clamp-2 max-w-[26rem] text-sm leading-relaxed">
+            {excerpt}
+          </p>
+        )}
+        <p className="text-base-content/60 text-sm">
+          {isWorkspaceChat
+            ? 'Start a document-wide conversation.'
+            : 'Start the conversation for this section.'}
+        </p>
+        {isFullChat && !isWorkspaceChat && headingPath.length > 0 && (
+          <Button
+            variant="quiet"
+            data-full-chat-only="true"
+            className="mt-1"
+            onClick={() =>
+              headingChat.setLayout('reveal-document', {
+                focusMain: 'always',
+                afterReveal: () => arriveAtHeading(headingId)
+              })
+            }>
+            View section in doc
+          </Button>
+        )}
+      </div>
+    </div>
+  )
+}

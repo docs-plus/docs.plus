@@ -5,9 +5,12 @@ import {
 import { computeSection } from '@components/TipTap/extensions/shared'
 import * as toast from '@components/toast'
 import { isDocumentEditingLocked } from '@hooks/isDocumentEditingLocked'
+import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
+import { headingChat } from '@services/headingChat'
 import { padUrl } from '@services/padUrl'
 import { selectDocumentId, useChatStore, useStore } from '@stores'
 import { TIPTAP_NODES, TMsgRow, TRANSACTION_META } from '@types'
+import { arriveAtHeading } from '@utils/arriveAtHeading'
 import { useCallback } from 'react'
 
 const createParagraphNodeJson = (message: TMsgRow) => {
@@ -122,8 +125,22 @@ export const useCopyMessageToDocHandler = () => {
         try {
           const paragraphNode = createParagraphNodeJson(message)
           const mediaNodes = await buildCopyToDocContent(message, docMetadata ?? undefined)
-          if (isDocumentEditingLocked()) return
-          insertCopyToDocNodes(editor, insertPosition, paragraphNode, mediaNodes)
+          if (isDocumentEditingLocked() || editor.isDestroyed) return
+
+          // Recompute offset after the async media upload in case peers edited or removed the section.
+          const freshInsertPosition = findChatroomInsertPosition(editor, headingId)
+          if (freshInsertPosition == null) {
+            toast.Error('This heading was removed from the document')
+            return
+          }
+
+          const isFullChat =
+            !useStore.getState().settings.editor.isMobile &&
+            useDesktopPadGeometry.getState().effectiveLayout === 'full'
+
+          insertCopyToDocNodes(editor, freshInsertPosition, paragraphNode, mediaNodes, {
+            focus: !isFullChat
+          })
           editor
             .chain()
             .command(({ tr }) => {
@@ -131,6 +148,21 @@ export const useCopyMessageToDocHandler = () => {
               return true
             })
             .run()
+
+          if (isFullChat) {
+            const path = useChatStore.getState().chatRoom.headingPath
+            const headingTitle = path.length > 0 ? path[path.length - 1]?.text : ''
+            toast.Success(headingTitle ? `Copied to “${headingTitle}”` : 'Copied to document', {
+              actionLabel: 'View in doc',
+              onAction: () =>
+                headingChat.setLayout('reveal-document', {
+                  focusMain: 'always',
+                  afterReveal: () => arriveAtHeading(headingId, { unfoldSelf: true })
+                })
+            })
+            return
+          }
+
           toast.Success('Copied to document')
         } catch (error: unknown) {
           console.error('[copy-to-doc]', error)

@@ -1,5 +1,6 @@
 import { CommentAnchorPreview } from '@components/chatroom/components/CommentAnchorPreview'
 import { getCommentAnchorLabel, parseCommentAnchor } from '@services/commentAnchor'
+import { headingChat } from '@services/headingChat'
 import { commentReferenceTheme } from '@utils/commentReferenceTheme'
 import { getMetadataProperty } from '@utils/metadata'
 import { scrollToCommentAnchor } from '@utils/scrollToCommentAnchor'
@@ -25,7 +26,12 @@ export const CommentReference = () => {
       commentTheme={theme}
       dataKey={`comment-ref-${anchor.heading_id}`}
       ariaLabel="Jump to commented content in document"
-      onJump={() => scrollToCommentAnchor(anchor)}
+      onJump={() => {
+        headingChat.setLayout('reveal-document', {
+          focusMain: 'from-full',
+          afterReveal: () => scrollToCommentAnchor(anchor)
+        })
+      }}
       header={
         <>
           <span className="text-base-content/50 font-normal" aria-hidden>

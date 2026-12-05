@@ -4,6 +4,7 @@ import { ModalBody, ModalClose, ModalDescription, ModalHeading } from '@componen
 import { Tooltip } from '@components/ui/Tooltip'
 import useCopyToClipboard from '@hooks/useCopyToClipboard'
 import { Icons } from '@icons'
+import { headingChat } from '@services/headingChat'
 import { padUrl } from '@services/padUrl'
 import { useAuthStore, useStore } from '@stores'
 import { isDocumentOwner } from '@utils/isDocumentOwner'
@@ -95,7 +96,9 @@ const ShareModal = ({ setIsOpen }: ShareModalProps) => {
 
   const openDocumentSettings = () => {
     setIsOpen(false)
-    documentSettingsOpenRequest.request()
+    headingChat.setLayout('reveal-document', {
+      afterReveal: () => documentSettingsOpenRequest.request()
+    })
   }
 
   const webShare = () => {

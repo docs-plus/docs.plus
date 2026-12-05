@@ -5,43 +5,50 @@ import { ContextMenuRow } from '@components/ui/ContextMenu'
 import { Modal, ModalContent, ModalHeading } from '@components/ui/Dialog'
 import { ListGroupLabel } from '@components/ui/ListGroupLabel'
 import TextInput from '@components/ui/TextInput'
+import UnreadBadge from '@components/ui/UnreadBadge'
 import { Icons } from '@icons'
+import { padOverlays } from '@services/padOverlays'
 import { padUrl } from '@services/padUrl'
-import { useAuthStore, useSheetStore, useStore } from '@stores'
+import { useAuthStore, useStore } from '@stores'
 import { isModShortcut } from '@utils/platform'
 import debounce from 'lodash/debounce'
 import { useRouter } from 'next/router'
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { IconType } from 'react-icons'
 
-import { buildPlaceRows, type CommandJumpSurface, type PlaceRow } from './buildPlaceRows'
+import {
+  buildHeadingRows,
+  buildPlaceRows,
+  type CommandJumpSurface,
+  type HeadingJumpGroup,
+  type PlaceRow
+} from './buildPlaceRows'
 
 // #247's Owner live list key: empty search under Last opened. Do not fork it.
 const PAD_SORT: DocumentSortKey = 'lastOpenedAt_desc'
 const SEARCH_DEBOUNCE_MS = 350
 
-// Every house modal guard stamps the page behind it; sheets without a trap only show in the store.
-function isAnotherLayerOpen(): boolean {
-  if (useSheetStore.getState().activeSheet) return true
-  return (
-    document.querySelector(
-      '[data-floating-ui-inert][aria-hidden="true"], [data-floating-ui-inert][inert], [aria-modal="true"]'
-    ) !== null
-  )
+type JumpItem = {
+  key: string
+  label: string
+  icon: IconType
+  favorite?: boolean
+  unreadCount?: number
+  run: () => void
 }
-
-type JumpItem = { key: string; label: string; icon: IconType; favorite?: boolean; run: () => void }
 
 const matches = (text: string, term: string) => text.toLowerCase().includes(term)
 
 interface PanelProps {
+  surface: CommandJumpSurface
   places: PlaceRow[]
+  headingGroup: HeadingJumpGroup
   userId: string
   onPick: (run: () => void) => void
   navigate: (path: string) => void
 }
 
-function CommandJumpPanel({ places, userId, onPick, navigate }: PanelProps) {
+function CommandJumpPanel({ surface, places, headingGroup, userId, onPick, navigate }: PanelProps) {
   const baseId = useId()
   const listId = `${baseId}-list`
   const [query, setQuery] = useState('')
@@ -77,6 +84,18 @@ function CommandJumpPanel({ places, userId, onPick, navigate }: PanelProps) {
       run: place.run
     }))
 
+  const headingItems: JumpItem[] = headingGroup.rows
+    .filter(
+      (row) => matches(row.label, term) || Boolean(row.keywords?.some((kw) => matches(kw, term)))
+    )
+    .map((row) => ({
+      key: `heading:${row.id}`,
+      label: row.label,
+      icon: row.icon,
+      unreadCount: row.unreadCount,
+      run: row.run
+    }))
+
   const pads: OwnedDocument[] = searched.data?.pages[0]?.docs ?? live.data?.pages[0]?.docs ?? []
   const padItems: JumpItem[] = pads
     .filter((doc) => matches(doc.title || doc.slug, term))
@@ -88,7 +107,7 @@ function CommandJumpPanel({ places, userId, onPick, navigate }: PanelProps) {
       run: () => navigate(padUrl.link({ kind: 'document', slug: doc.slug }, 'path'))
     }))
 
-  const items = [...placeItems, ...padItems]
+  const items = [...placeItems, ...headingItems, ...padItems]
   // The debounce window counts as loading, or a pad beyond the live page reads as missing.
   const docsQuery = searchTerm ? searched : live
   const isSearching = Boolean(userId) && (query.trim() !== searchTerm || docsQuery.isLoading)
@@ -146,13 +165,21 @@ function CommandJumpPanel({ places, userId, onPick, navigate }: PanelProps) {
               onClick={() => onPick(item.run)}
               className="mx-1.5">
               <ContextMenuRow active={isActive} icon={<Icon size={16} aria-hidden />}>
-                <span className="flex min-w-0 items-center gap-2.5">
+                <span className="flex min-w-0 flex-1 items-center gap-2.5">
                   <span className="truncate">{item.label}</span>
                   {item.favorite && (
                     <Icons.star
                       size={13}
                       className="text-accent fill-accent shrink-0"
                       aria-label="Favorite"
+                    />
+                  )}
+                  {item.unreadCount != null && item.unreadCount > 0 && (
+                    <UnreadBadge
+                      count={item.unreadCount}
+                      size="sm"
+                      variant="error"
+                      className="ml-auto shrink-0"
                     />
                   )}
                 </span>
@@ -178,7 +205,11 @@ function CommandJumpPanel({ places, userId, onPick, navigate }: PanelProps) {
             debouncedSetSearch(event.target.value.trim())
           }}
           onKeyDown={onKeyDown}
-          placeholder="Jump to a place or a document"
+          placeholder={
+            surface === 'pad'
+              ? 'Jump to a channel, place, or document'
+              : 'Jump to a place or a document'
+          }
           aria-label="Jump to"
           role="combobox"
           aria-expanded
@@ -193,7 +224,8 @@ function CommandJumpPanel({ places, userId, onPick, navigate }: PanelProps) {
       <div className="min-h-0 overflow-y-auto">
         <div id={listId} role="listbox" aria-label="Results">
           {renderGroup('Places', placeItems, 0)}
-          {renderGroup('Documents', padItems, placeItems.length)}
+          {renderGroup(headingGroup.label, headingItems, placeItems.length)}
+          {renderGroup('Documents', padItems, placeItems.length + headingItems.length)}
         </div>
         {/* The bones hold the Documents slot, under any Places rows, while a search shows no documents. */}
         {isSearching && padItems.length === 0 ? (
@@ -263,6 +295,10 @@ export function CommandJump({ surface }: { surface: CommandJumpSurface }) {
   const router = useRouter()
   const [open, setOpen] = useState(false)
   const [places, setPlaces] = useState<PlaceRow[]>([])
+  const [headingGroup, setHeadingGroup] = useState<HeadingJumpGroup>({
+    label: 'Headings',
+    rows: []
+  })
   const pickRef = useRef<(() => void) | null>(null)
 
   const user = useAuthStore((state) => state.profile)
@@ -275,18 +311,18 @@ export function CommandJump({ surface }: { surface: CommandJumpSurface }) {
   const navigate = useCallback((path: string) => void router.push(path), [router])
 
   const openJump = useCallback(() => {
-    setPlaces(
-      buildPlaceRows({
-        surface,
-        signedIn,
-        isHistory,
-        isMobile,
-        // Read at open, not at render: a render-scope `editor` would stay alive in the
-        // closure context that the stable `navigate` shares, and keep an old pad (#781).
-        editor: useStore.getState().settings.editor.instance ?? null,
-        navigate
-      })
-    )
+    const ctx = {
+      surface,
+      signedIn,
+      isHistory,
+      isMobile,
+      // Read at open, not at render: a render-scope `editor` would stay alive in the
+      // closure context that the stable `navigate` shares, and keep an old pad (#781).
+      editor: useStore.getState().settings.editor.instance ?? null,
+      navigate
+    }
+    setPlaces(buildPlaceRows(ctx))
+    setHeadingGroup(buildHeadingRows(ctx))
     setOpen(true)
   }, [surface, signedIn, isHistory, isMobile, navigate])
 
@@ -298,7 +334,7 @@ export function CommandJump({ surface }: { surface: CommandJumpSurface }) {
         setOpen(false)
         return
       }
-      if (isAnotherLayerOpen()) return
+      if (!padOverlays.canRun('command-jump')) return
       event.preventDefault()
       if (!event.repeat) openJump()
     }
@@ -320,7 +356,9 @@ export function CommandJump({ surface }: { surface: CommandJumpSurface }) {
         className="max-h-[min(32rem,80vh)] sm:mt-[12vh]"
         data-testid="command-jump">
         <CommandJumpPanel
+          surface={surface}
           places={places}
+          headingGroup={headingGroup}
           userId={signedIn && user ? user.id : ''}
           onPick={onPick}
           navigate={navigate}

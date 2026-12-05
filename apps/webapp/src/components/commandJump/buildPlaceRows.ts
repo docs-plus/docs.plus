@@ -1,12 +1,18 @@
 import { selectPadOwnsKeyboard } from '@components/chatroom/utils/selectPadOwnsKeyboard'
 import type { TabType } from '@components/settings/types'
-import { canOpenFind } from '@components/TipTap/find/canOpenFind'
 import { NEW_PAD_LINK } from '@components/TipTap/hyperlinkPopovers/internalDocumentLink'
+import { headingLabel } from '@components/TipTap/placeholders'
 import { filterOpenRequest } from '@components/TipTap/toolbar/desktop/popoverOpenRequest'
+import { tocActions } from '@components/toc/hooks/tocActions'
+import { outlineOf } from '@components/toc/utils/outline'
 import { openOverlayHash } from '@hooks/useHashOverlay'
 import { Icons } from '@icons'
-import { useChatStore, useSheetStore } from '@stores'
+import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
+import { headingChat } from '@services/headingChat'
+import { selectDocumentId, useChatStore, useSheetStore, useStore } from '@stores'
 import type { Editor } from '@tiptap/core'
+import { arriveAtHeading, revealHeadingAncestors } from '@utils/arriveAtHeading'
+import { resolveHeadingUnreadCount } from '@utils/unreadDisplay'
 import type { IconType } from 'react-icons'
 
 export type CommandJumpSurface = 'home' | 'pad'
@@ -17,6 +23,20 @@ export type PlaceRow = {
   icon: IconType
   keywords?: readonly string[]
   run: () => void
+}
+
+export type HeadingJumpRow = {
+  id: string
+  label: string
+  icon: IconType
+  unreadCount: number
+  keywords?: readonly string[]
+  run: () => void
+}
+
+export type HeadingJumpGroup = {
+  label: 'Channels' | 'Headings'
+  rows: HeadingJumpRow[]
 }
 
 type PlaceContext = {
@@ -36,6 +56,81 @@ const settingsRow = (id: string, label: string, icon: IconType, tab?: TabType): 
 })
 
 /**
+ * Builds the zero-RPC `Channels` (chat open) or `Headings` (chat closed) group for `CommandJump`
+ * from cached `outlineOf(doc)` paired with live unread counts.
+ */
+export function buildHeadingRows(ctx: PlaceContext): HeadingJumpGroup {
+  const livePad = ctx.surface === 'pad' && !ctx.isHistory
+  const editor = livePad && ctx.editor && !ctx.editor.isDestroyed ? ctx.editor : null
+  const chat = useChatStore.getState()
+  const isChatOpen = Boolean(chat.chatRoom.headingId)
+  const label: 'Channels' | 'Headings' = isChatOpen ? 'Channels' : 'Headings'
+
+  if (!editor) return { label, rows: [] }
+
+  const state = useStore.getState()
+  const workspaceId = selectDocumentId(state)
+  const docTitle = state.settings.metadata?.title?.trim() || 'Document chat'
+  const isFullChat = !ctx.isMobile && useDesktopPadGeometry.getState().effectiveLayout === 'full'
+
+  const rows: HeadingJumpRow[] = []
+
+  if (workspaceId) {
+    rows.push({
+      id: workspaceId,
+      label: isChatOpen ? `${docTitle} — Document chat` : docTitle,
+      icon: Icons.messagesSquare,
+      unreadCount: resolveHeadingUnreadCount(workspaceId, chat),
+      keywords: ['document chat', 'general', 'workspace'],
+      run: () => {
+        if (isFullChat) {
+          headingChat.open({
+            kind: 'heading',
+            headingId: workspaceId,
+            focusComposer: true,
+            unfoldAncestors: false,
+            syncUrl: 'replace'
+          })
+          return
+        }
+        tocActions.navigateToDocTitle({ openChat: isChatOpen && !ctx.isMobile })
+      }
+    })
+  }
+
+  for (const node of outlineOf(editor.state.doc)) {
+    if (!node.id || node.id === workspaceId) continue
+    const title = headingLabel({ text: node.text, level: node.level })
+    rows.push({
+      id: node.id,
+      label: title,
+      icon: isChatOpen ? Icons.chatroom : Icons.fileText,
+      unreadCount: resolveHeadingUnreadCount(node.id, chat),
+      run: () => {
+        if (isFullChat) {
+          headingChat.open({
+            kind: 'heading',
+            headingId: node.id,
+            focusComposer: true,
+            unfoldAncestors: true,
+            syncUrl: 'replace'
+          })
+          return
+        }
+        if (isChatOpen && !ctx.isMobile) {
+          revealHeadingAncestors(node.id)
+          tocActions.navigateToHeading(node.id, { openChat: true })
+          return
+        }
+        arriveAtHeading(node.id)
+      }
+    })
+  }
+
+  return { label, rows }
+}
+
+/**
  * Place rows for the route, in the #254 order. Read once per open, because the Filter
  * request and the chat pane state are not reactive. The history view mounts no pad
  * title, so no hash reader runs there and only the route rows stay.
@@ -45,6 +140,49 @@ export function buildPlaceRows(ctx: PlaceContext): PlaceRow[] {
   const livePad = ctx.surface === 'pad' && !ctx.isHistory
   const editor = livePad && ctx.editor && !ctx.editor.isDestroyed ? ctx.editor : null
   const hasSettings = ctx.signedIn && (ctx.surface === 'home' || livePad)
+
+  if (livePad && !ctx.isMobile) {
+    const { effectiveLayout, canDockRight } = useDesktopPadGeometry.getState()
+    const isFullChat = effectiveLayout === 'full'
+
+    if (isFullChat) {
+      rows.push({
+        id: 'chat-back-to-doc',
+        label: 'Back to document',
+        icon: Icons.minimize2,
+        keywords: ['exit', 'full', 'chat', 'dock', 'doc'],
+        run: () => headingChat.setLayout('reveal-document')
+      })
+    } else {
+      rows.push({
+        id: 'chat-full-mode',
+        label: 'Full chat mode',
+        icon: Icons.maximize2,
+        keywords: ['chat', 'channels', 'expand', 'fullscreen', 'slack'],
+        run: () => headingChat.setLayout('full', { openIfClosed: true })
+      })
+    }
+
+    if (canDockRight && effectiveLayout !== 'right') {
+      rows.push({
+        id: 'chat-dock-right',
+        label: 'Dock chat right',
+        icon: Icons.panelRight,
+        keywords: ['chat', 'side', 'split', 'right'],
+        run: () => headingChat.setLayout('right', { openIfClosed: true })
+      })
+    }
+
+    if (effectiveLayout !== 'bottom') {
+      rows.push({
+        id: 'chat-dock-bottom',
+        label: 'Dock chat bottom',
+        icon: Icons.panelBottom,
+        keywords: ['chat', 'bottom', 'dock'],
+        run: () => headingChat.setLayout('bottom', { openIfClosed: true })
+      })
+    }
+  }
 
   if (livePad) {
     rows.push({
@@ -72,18 +210,28 @@ export function buildPlaceRows(ctx: PlaceContext): PlaceRow[] {
       icon: Icons.filter,
       run: () => {
         if (ctx.isMobile) useSheetStore.getState().openSheet('filters')
-        else filterOpenRequest.request()
+        else
+          headingChat.setLayout('reveal-document', {
+            afterReveal: () => filterOpenRequest.request()
+          })
       }
     })
   }
 
   // The phone find bar yields to an open chat pane, so it would close at once.
-  if (editor && canOpenFind(ctx.isMobile, selectPadOwnsKeyboard(useChatStore.getState()))) {
+  // On desktop, keep "Find in document" available in Full Chat to step down & open Find.
+  if (editor && (!ctx.isMobile || selectPadOwnsKeyboard(useChatStore.getState()))) {
     rows.push({
       id: 'find',
       label: 'Find in document',
       icon: Icons.search,
-      run: () => editor.commands.openCaretFind()
+      run: () => {
+        if (ctx.isMobile) editor.commands.openCaretFind()
+        else
+          headingChat.setLayout('reveal-document', {
+            afterReveal: () => editor.commands.openCaretFind()
+          })
+      }
     })
   }
 
