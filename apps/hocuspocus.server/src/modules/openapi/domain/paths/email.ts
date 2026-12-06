@@ -1,10 +1,6 @@
 import { z } from 'zod'
 
-import {
-  emailBounceSchema,
-  sendGenericEmailSchema,
-  validateEmailBody
-} from '../../../../schemas/email.schema'
+import { emailBounceSchema, validateEmailBody } from '../../../../schemas/email.schema'
 import type { JsonSchema, OpenApiPaths } from '../../types'
 import { envelopeOrLegacyResponse, envelopeResponse, rateLimitedRef } from '../components'
 import { dataEnvelope, pathParam, toJsonSchema, toParameters } from '../jsonSchema'
@@ -41,24 +37,6 @@ const unsubscribeTokenParam = toParameters(z.object({ token: z.string().min(1) }
 })
 
 export const emailPaths: OpenApiPaths = {
-  '/api/email/send-generic': {
-    post: {
-      operationId: 'sendGenericEmail',
-      summary: 'Send one email directly',
-      description:
-        'Notification delivery normally runs through pgmq (`email_queue` → pg_cron → pgmq → worker → BullMQ → the configured provider, SMTP or Resend); this is an internal trigger, not that path. `POST /api/email/send` was removed.',
-      tags,
-      security,
-      requestBody: {
-        required: true,
-        content: { 'application/json': { schema: toJsonSchema(sendGenericEmailSchema) } }
-      },
-      responses: {
-        '200': jsonOk('Queued or sent.', sendResult()),
-        ...serviceRoleErrors
-      }
-    }
-  },
   '/api/email/bounce': {
     post: {
       operationId: 'recordEmailBounce',

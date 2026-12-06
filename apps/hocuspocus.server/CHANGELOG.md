@@ -106,6 +106,7 @@ This file is the operator and API changelog. The pad product lives in the [root 
 
 ### Removed
 
+- Removed the unused `POST /api/email/send-generic` route, its `sendGenericEmailSchema` request schema, and its OpenAPI path. Nothing in the repo called it; the admin Email setup page sends the test email instead ([#472](https://github.com/docs-plus/docs.plus/issues/472)).
 - Removed dead admin analytics endpoints (`/stats/retention`, `/stats/dau-trend`,
   `/stats/activity-heatmap`, `/stats/top-active-documents`, `/stats/communication`,
   `/stats/notification-reach`, `/stats/views/batch-trends`), replaced `POST /users/:id/toggle-admin`
