@@ -15,7 +15,7 @@ import { config } from '../config/env'
 import { houseEnvelopeHook } from '../http/envelope'
 import { verifyServiceRole } from '../lib/auth'
 import { recordEmailBounce } from '../lib/email/delivery'
-import { getEmailGatewayHealth, sendGenericEmail } from '../lib/email/queue'
+import { getEmailGatewayHealth } from '../lib/email/queue'
 import { isRecord } from '../lib/isRecord'
 import { emailLogger } from '../lib/logger'
 import { emailUnsubscribeActionsTotal } from '../lib/metrics'
@@ -28,11 +28,7 @@ import {
 } from '../lib/unsubscribeToken'
 import { TIMED_OUT, withinTimeout } from '../lib/withinTimeout'
 import { emailValidateRateLimiter } from '../middleware'
-import {
-  emailBounceSchema,
-  sendGenericEmailSchema,
-  validateEmailBody
-} from '../schemas/email.schema'
+import { emailBounceSchema, validateEmailBody } from '../schemas/email.schema'
 import { renderEmailPreview } from './emailPreview'
 
 const emailRouter = new Hono()
@@ -54,34 +50,6 @@ async function resolveMxBounded(domain: string, timeoutMs = MX_LOOKUP_TIMEOUT_MS
   if (result === TIMED_OUT) throw new Error('MX lookup timeout')
   return result
 }
-
-emailRouter.post(
-  '/send-generic',
-  zValidator('json', sendGenericEmailSchema, houseEnvelopeHook),
-  requireServiceRole,
-  async (c) => {
-    try {
-      const payload = c.req.valid('json')
-
-      const result = await sendGenericEmail({
-        to: [payload.to],
-        subject: payload.subject,
-        html: payload.html,
-        text: payload.text,
-        reply_to: payload.replyTo
-      })
-
-      if (result.success) {
-        return c.json({ success: true, message_id: result.message_id })
-      }
-
-      return c.json({ success: false, error: result.error }, 500)
-    } catch (err) {
-      emailLogger.error({ err }, 'Error processing generic email request')
-      return c.json({ error: 'Internal server error' }, 500)
-    }
-  }
-)
 
 /** Public, so status only (#423). The admin Email setup page has the detail. */
 emailRouter.get('/health', async (c) => {
