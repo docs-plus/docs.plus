@@ -13,6 +13,7 @@ import type {
   SectionStatus
 } from '../document-changes/types'
 import type { ContentClient } from '../document-content'
+import type { WriteAccessMirror } from '../document-content/infra/contentStore'
 
 /** The most text one read returns: a document, a section or a chat page. */
 export const MAX_READ_CHARS = 100_000
@@ -96,6 +97,7 @@ export interface ProjectedChangedSection {
   wordsAdded: number | null
   wordsRemoved: number | null
   previousLevel?: number
+  previousText?: string
   excerpt?: string
   removedExcerpt?: string
 }
@@ -123,6 +125,10 @@ export interface ServerFactoryDeps {
   retentionDays: number
   appUrl: string
   version: string
+}
+
+export interface DocumentToolOptions {
+  writeAccessMirror?: WriteAccessMirror
 }
 
 /** One request's caller and the steps every tool shares. */

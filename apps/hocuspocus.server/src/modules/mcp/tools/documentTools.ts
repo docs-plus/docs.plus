@@ -13,7 +13,6 @@ import {
   shallowHeadingDetail
 } from '../../document-content/domain/sections'
 import { findUniqueText, jsonTextRuns } from '../../document-content/domain/textRuns'
-import type { WriteAccessMirror } from '../../document-content/infra/contentStore'
 import {
   type CreateOutcome,
   MAX_CONTENT_DEPTH,
@@ -47,6 +46,7 @@ import { createOwnedDocument, listDocuments } from '../infra/documentStore'
 import {
   type DocumentListing,
   type DocumentRecord,
+  type DocumentToolOptions,
   type FragmentProblem,
   MAX_READ_CHARS,
   type OutlineNode,
@@ -126,10 +126,6 @@ const writeOutputSchema = z.object({
   version: z.number().int().nullable(),
   rev: z.string().nullable()
 })
-
-export interface DocumentToolOptions {
-  writeAccessMirror?: WriteAccessMirror
-}
 
 const unescapeMarkdown = (text: string): string =>
   text.replace(/\\([\\`*_{}[\]()#+\-.!|~<>])/g, '$1')

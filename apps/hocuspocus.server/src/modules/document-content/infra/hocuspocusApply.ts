@@ -2,13 +2,19 @@ import * as Y from 'yjs'
 
 import { documentContentApplyTotal } from '../../../lib/metrics'
 import { applyContentToDoc } from '../domain/applyContentToDoc'
+import { carryReplaceHeadingIds } from '../domain/carryReplaceHeadingIds'
 import {
   encodeContent,
   startsWithTitleHeading,
   TITLE_HEADING_DETAIL
 } from '../domain/encodeContent'
 import { containsTitleHeading } from '../domain/sections'
-import type { ApplyContentRequest, ApplyOutcome, InitWsApplyDeps } from '../types'
+import type {
+  ApplyContentRequest,
+  ApplyOutcome,
+  InitWsApplyDeps,
+  ReplaceHeadingCarry
+} from '../types'
 import { createLiveWrite } from './liveWrite'
 
 const METRIC_OUTCOME: Record<ApplyOutcome['status'], string> = {
@@ -41,6 +47,7 @@ export const createApplyContent = (
     const content =
       'content' in request && request.content.content.length > 0 ? request.content : null
     let scratch: Y.Doc | null = null
+    let headingCarry: ReplaceHeadingCarry | undefined
     const releaseScratch = () => {
       scratch?.destroy()
       scratch = null
@@ -60,10 +67,12 @@ export const createApplyContent = (
           }
           const encoded = encodeContent(content, {
             requireTitleHeading: mode === 'replace',
-            documentId
+            documentId,
+            trackHeadingCarry: mode === 'replace'
           })
           if (!encoded.ok) return { status: 'invalid-content', detail: encoded.detail }
           scratch = encoded.scratch
+          headingCarry = encoded.headingCarry
           return undefined
         },
         // Appending into an empty fragment IS the document's first node, so the
@@ -88,6 +97,9 @@ export const createApplyContent = (
         // disconnect() or up to 20 s of waitForCommit().
         mutate: (doc) => {
           try {
+            if (mode === 'replace' && content && headingCarry) {
+              carryReplaceHeadingIds(doc, scratch!, content, headingCarry)
+            }
             return applyContentToDoc(doc, scratch!, request)
           } finally {
             releaseScratch()

@@ -1,9 +1,10 @@
+import { isUsableTocId } from '@docs.plus/doc-diff'
 import { TiptapTransformer } from '@hocuspocus/transformer'
 import ShortUniqueId from 'short-unique-id'
 
 import { isRecord } from '../../../lib/isRecord'
 import { getMigrationSchema, migrationExtensions } from '../../../lib/migration-extensions'
-import type { EncodeOutcome, TiptapDocJson } from '../types'
+import type { EncodeOutcome, ReplaceHeadingCarry, TiptapDocJson } from '../types'
 import { MAX_CONTENT_DEPTH, MAX_CONTENT_NODES, TOC_ID_ATTR } from '../types'
 
 // UniqueID also stamps the hyperlink mark, but nothing reads a hyperlink's
@@ -19,6 +20,9 @@ export const TITLE_HEADING_DETAIL = 'document content must start with a level-1 
 // would therefore stay unaddressable: invisible to the TOC, heading chat, folds
 // and `?id=` deep links, and unhealable on a readOnly document.
 const tocIdGenerator = new ShortUniqueId()
+
+/** Generates a 16-char unique `toc-id` stamped by `encodeContent` and replace carry-over. */
+export const generateTocId = (): string => tocIdGenerator.stamp(16)
 
 const boundedDetail = (error: unknown): string =>
   (error instanceof Error ? error.message : String(error)).slice(0, MAX_DETAIL_CHARS)
@@ -46,9 +50,12 @@ export const startsWithTitleHeading = (content: unknown): boolean => {
 const boundAndStampIdentity = (
   root: Record<string, unknown>,
   enforceSizeCaps: boolean,
-  documentId: string | undefined
-): { ok: true } | { ok: false; detail: string } => {
+  documentId: string | undefined,
+  trackHeadingCarry: boolean
+): { ok: true; headingCarry?: ReplaceHeadingCarry } | { ok: false; detail: string } => {
   const seenTocIds = new Set<string>(documentId ? [documentId] : [])
+  const reservedIds = trackHeadingCarry ? new Set<string>(documentId ? [documentId] : []) : null
+  const explicitIds: (string | null)[] | null = trackHeadingCarry ? [] : null
   const stack: { node: Record<string, unknown>; depth: number }[] = [{ node: root, depth: 0 }]
   let nodes = 0
 
@@ -66,16 +73,21 @@ const boundAndStampIdentity = (
     if (typeof node.type === 'string' && TOC_ID_NODE_TYPES.has(node.type)) {
       const attrs = isRecord(node.attrs) ? node.attrs : {}
       const current = attrs[TOC_ID_ATTR]
-      // A duplicate the server ships is permanent, because the webapp's dedupe
-      // branch is inert on a collaboration provider. Two headings would then share
-      // one chat channel, one fold id and one comment anchor forever.
-      const id =
-        typeof current === 'string' && current.length > 0 && !seenTocIds.has(current)
-          ? current
-          : tocIdGenerator.stamp(16)
+      // A duplicate or unusable caller id would corrupt chat/TOC anchors; restamp it.
+      const isExplicit = isUsableTocId(current) && !seenTocIds.has(current)
+      const id = isExplicit ? current : generateTocId()
       attrs[TOC_ID_ATTR] = id
       node.attrs = attrs
       seenTocIds.add(id)
+
+      if (explicitIds && reservedIds) {
+        if (depth === 1 && node.type === 'heading') {
+          explicitIds.push(isExplicit ? id : null)
+          if (isExplicit) reservedIds.add(id)
+        } else {
+          reservedIds.add(id)
+        }
+      }
     }
 
     const children = node.content
@@ -88,7 +100,10 @@ const boundAndStampIdentity = (
     }
   }
 
-  return { ok: true }
+  return {
+    ok: true,
+    ...(explicitIds && reservedIds ? { headingCarry: { explicitIds, reservedIds } } : {})
+  }
 }
 
 /** Never throws: every rejection is `invalid-content`. */
@@ -108,12 +123,15 @@ export const encodeContent = (
      * replays a snapshot's own ids.
      */
     documentId?: string
+    /** Allocates replace-only heading carry metadata (`explicitIds`, `reservedIds`). */
+    trackHeadingCarry?: boolean
   }
 ): EncodeOutcome => {
   const bounded = boundAndStampIdentity(
     payload as unknown as Record<string, unknown>,
     options.enforceSizeCaps ?? true,
-    options.documentId
+    options.documentId,
+    Boolean(options.trackHeadingCarry)
   )
   if (!bounded.ok) return invalid(bounded.detail)
 
@@ -133,7 +151,11 @@ export const encodeContent = (
         scratch.destroy()
         return invalid('content did not survive a Yjs round-trip')
       }
-      return { ok: true, scratch }
+      return {
+        ok: true,
+        scratch,
+        ...(bounded.headingCarry ? { headingCarry: bounded.headingCarry } : {})
+      }
     } catch (roundTripError) {
       scratch.destroy()
       throw roundTripError

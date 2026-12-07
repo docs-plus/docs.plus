@@ -11,6 +11,9 @@ export type { GetOwnerProfiles, ProfileLite, VerifyServiceRole }
 /** Body excerpt on a changed section. Long enough to recognise a paragraph. */
 export const EXCERPT_MAX_CHARS = 140
 
+/** Preview cap for whole added or removed section runs so digests stay scannable. */
+export const WHOLE_SECTION_RUN_MAX_CHARS = 280
+
 /** Heading text, capped for the same reason as the excerpt — it also rides an email. */
 export const SECTION_TEXT_MAX_CHARS = 200
 
@@ -46,8 +49,16 @@ export interface SectionChangeRun {
 export interface ExtractReadableTextOptions {
   blockSeparator: string
   cellSeparator: string
-  useLeafWords?: boolean
-  includeLeafDetail?: boolean
+}
+
+export interface SectionBodyMetrics {
+  totalChars: number
+  counts: Map<string, { count: number; weight: number }>
+}
+
+export interface WordBag {
+  counts: Map<string, number>
+  total: number
 }
 
 export interface DisplayAndCountText {
@@ -88,6 +99,8 @@ export interface SectionChange {
   magnitude: SectionMagnitude | null
   /** The baseline heading level. Set only on a `modified` section whose level changed. */
   previousLevel?: number
+  /** The baseline heading text. Set only on a paired heading whose visible title changed. */
+  previousText?: string
   excerpt?: string
   removedExcerpt?: string
   runs?: SectionChangeRun[]
@@ -162,6 +175,8 @@ export interface ComputeDeps {
   decodeRoute?: LargeDecodeRoute
   /** Defaults to `LARGE_DECODE_WAIT_MS`; the digest worker passes `WORKER_LARGE_DECODE_WAIT_MS`. */
   decodeWaitMs?: number
+  /** Fall back to the oldest surviving row when `since` predates pruned history (`version > 1`). */
+  fallbackOnPrunedBaseline?: boolean
 }
 
 export interface ComputeRequest {

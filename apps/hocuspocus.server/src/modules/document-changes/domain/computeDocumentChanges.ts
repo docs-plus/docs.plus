@@ -50,6 +50,7 @@ export const createComputeDocumentChanges = (deps: ComputeDeps): ComputeDocument
   const decodeGate = deps.decodeGate ?? largeDecodeGate
   const decodeRoute = deps.decodeRoute ?? 'document-changes'
   const decodeWaitMs = deps.decodeWaitMs
+  const fallbackOnPrunedBaseline = Boolean(deps.fallbackOnPrunedBaseline)
 
   const findMeta = (documentId: string): Promise<{ deletedAt: Date | null } | null> =>
     prisma.documentMetadata.findUnique({
@@ -57,12 +58,20 @@ export const createComputeDocumentChanges = (deps: ComputeDeps): ComputeDocument
       select: { deletedAt: true }
     })
 
-  // Preserves `fallbackToOldest: false` (contract in `CLAUDE.md` and `API.md`):
-  // a `since` older than surviving rows stays `null`.
-  const resolveAnchor = async (documentId: string, at: Date): Promise<AnchorRow | null> => {
+  // `until` never falls back; `since` falls back only when `fallbackOnPrunedBaseline` is on
+  // and retention already pruned version 1 (`oldest.version > 1`).
+  const resolveHeadAnchor = async (documentId: string, at: Date): Promise<AnchorRow | null> => {
     const { anchor } = await resolveDocumentAnchor(prisma, documentId, at, {
       fallbackToOldest: false
     })
+    return anchor
+  }
+
+  const resolveBaselineAnchor = async (documentId: string, at: Date): Promise<AnchorRow | null> => {
+    const { anchor, baselinePruned } = await resolveDocumentAnchor(prisma, documentId, at, {
+      fallbackToOldest: fallbackOnPrunedBaseline
+    })
+    if (baselinePruned && anchor?.version === 1) return null
     return anchor
   }
 
@@ -145,8 +154,8 @@ export const createComputeDocumentChanges = (deps: ComputeDeps): ComputeDocument
     if (!meta || meta.deletedAt) return { ok: false, reason: 'not-found' }
 
     const [head, baseline] = await Promise.all([
-      resolveAnchor(documentId, until),
-      resolveAnchor(documentId, since)
+      resolveHeadAnchor(documentId, until),
+      resolveBaselineAnchor(documentId, since)
     ])
 
     // One shape for every outcome, so `changed` cannot disagree with the counts
@@ -186,9 +195,11 @@ export const createComputeDocumentChanges = (deps: ComputeDeps): ComputeDocument
       head: { version: head.version, createdAt: head.createdAt }
     }
 
-    // Same row on both ends: nothing was saved in the window, so `versions: 0` is
+    // Same or newer baseline row: nothing was saved in the window, so `versions: 0` is
     // exact truth and no query can add to it.
-    if (baseline?.id === head.id) return respond('same-anchor', anchors, emptySummary(), [])
+    if (baseline && (baseline.id === head.id || baseline.version >= head.version)) {
+      return respond('same-anchor', anchors, emptySummary(), [])
+    }
 
     const ids = baseline ? [baseline.id, head.id] : [head.id]
     const [summary, rows] = await Promise.all([

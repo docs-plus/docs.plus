@@ -63,6 +63,12 @@ export function leafWord(node: PMNode, includeDetail = true): string {
   return detail ? ` ${kind}: ${detail} ` : ` ${kind} `
 }
 
+function clampSliceRange(doc: PMNode, from: number, to: number): { start: number; end: number } {
+  const start = Math.max(0, Math.min(from, doc.content.size))
+  const end = Math.max(start, Math.min(to, doc.content.size))
+  return { start, end }
+}
+
 function walkReadableSlice(
   doc: PMNode,
   start: number,
@@ -70,6 +76,7 @@ function walkReadableSlice(
   sink: {
     hasOutput: () => boolean
     appendSep: (isCell: boolean) => void
+    onTableRow?: () => void
     appendDiagram: () => boolean
     appendText: (slice: string) => void
     appendLeaf: (node: PMNode) => boolean
@@ -98,12 +105,14 @@ function walkReadableSlice(
       activeRowEnd = -1
       rowHasContent = false
       pendingCellSep = false
+      sink.onTableRow?.()
     }
 
     if (node.type.name === 'tableRow') {
       activeRowEnd = pos + node.nodeSize
       rowHasContent = false
       pendingCellSep = false
+      sink.onTableRow?.()
       return true
     }
 
@@ -145,10 +154,8 @@ function walkReadableSlice(
 }
 
 /**
- * Extracts readable text for a ProseMirror slice while:
- * - mapping media, embed, divider, and custom extension leaves through `leafWord`,
- * - summarizing Mermaid `codeBlock` diagrams as `' diagram '` instead of raw syntax, and
- * - keeping table cell boundaries separate (`cellSeparator`, `' | '` for display, `' '` for word counts).
+ * Extracts plain surrounding context text for a ProseMirror gap slice, keeping table cell
+ * and block separators while turning non-text leaves and Mermaid diagrams into spaces.
  */
 export function extractReadableText(
   doc: PMNode,
@@ -156,15 +163,11 @@ export function extractReadableText(
   to: number,
   opts: ExtractReadableTextOptions
 ): string {
-  const { blockSeparator, cellSeparator, useLeafWords = true, includeLeafDetail = true } = opts
-  const start = Math.max(0, Math.min(from, doc.content.size))
-  const end = Math.max(start, Math.min(to, doc.content.size))
+  const { start, end } = clampSliceRange(doc, from, to)
   if (start >= end) return ''
+  if (singleMermaidSpan(doc, start, end)) return ' '
 
-  if (singleMermaidSpan(doc, start, end)) {
-    return useLeafWords ? ' diagram ' : ' '
-  }
-
+  const { blockSeparator, cellSeparator } = opts
   let text = ''
   walkReadableSlice(doc, start, end, {
     hasOutput: () => text.length > 0,
@@ -172,17 +175,15 @@ export function extractReadableText(
       text += isCell ? cellSeparator : blockSeparator
     },
     appendDiagram: () => {
-      const label = useLeafWords ? ' diagram ' : ' '
-      text += label
-      return label.trim().length > 0
+      text += ' '
+      return false
     },
     appendText: (slice) => {
       text += slice
     },
-    appendLeaf: (node) => {
-      const leaf = useLeafWords ? leafWord(node, includeLeafDetail) : ' '
-      text += leaf
-      return leaf.trim().length > 0
+    appendLeaf: () => {
+      text += ' '
+      return false
     }
   })
 
@@ -190,45 +191,60 @@ export function extractReadableText(
 }
 
 /**
- * Dual-output walk computing both display text (`' | '` table cells, leaf details) and
- * word-count text (`' '` table cells, base leaf kinds only) in one `nodesBetween` pass.
+ * Dual-output walk computing both display text (`' | '` table cells, comma-separated
+ * adjacent media leaves, leaf details) and word-count text (`' '` table cells, base
+ * leaf kinds only) in one `nodesBetween` pass.
  */
 export function extractDisplayAndCountText(
   doc: PMNode,
   from: number,
   to: number
 ): DisplayAndCountText {
-  const start = Math.max(0, Math.min(from, doc.content.size))
-  const end = Math.max(start, Math.min(to, doc.content.size))
+  const { start, end } = clampSliceRange(doc, from, to)
   if (start >= end) return { display: '', countText: '' }
-
   if (singleMermaidSpan(doc, start, end)) {
     return { display: ' diagram ', countText: ' diagram ' }
   }
 
   let display = ''
   let countText = ''
+  let prevKind: 'none' | 'text' | 'leaf' | 'cell' = 'none'
+  const appendDisplayLeaf = (leaf: string): void => {
+    if (prevKind === 'leaf' && display.trim().length > 0) {
+      display = `${display.replace(/\s+$/, '')}, ${leaf.trimStart()}`
+    } else {
+      display += leaf
+    }
+    prevKind = 'leaf'
+  }
   walkReadableSlice(doc, start, end, {
     hasOutput: () => display.length > 0,
     appendSep: (isCell) => {
       display += isCell ? ' | ' : ' '
       countText += ' '
+      if (isCell) prevKind = 'cell'
+    },
+    onTableRow: () => {
+      prevKind = 'none'
     },
     appendDiagram: () => {
-      display += ' diagram '
+      appendDisplayLeaf(' diagram ')
       countText += ' diagram '
       return true
     },
     appendText: (slice) => {
       display += slice
       countText += slice
+      if (/\S/.test(slice)) prevKind = 'text'
     },
     appendLeaf: (node) => {
       const displayLeaf = leafWord(node, true)
       const countLeaf = leafWord(node, false)
-      display += displayLeaf
+      const hasLeaf = countLeaf.trim().length > 0
+      if (hasLeaf) appendDisplayLeaf(displayLeaf)
+      else display += displayLeaf
       countText += countLeaf
-      return countLeaf.trim().length > 0
+      return hasLeaf
     }
   })
 

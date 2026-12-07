@@ -88,9 +88,22 @@ export const WS_APPLY_TIMEOUT_MS = 30_000
 export const WS_APPLY_DEADLINE_MS = 20_000
 export const COMMIT_POLL_MS = 50
 
+/** Replace-only heading carry metadata allocated only when `trackHeadingCarry` is set. */
+export interface ReplaceHeadingCarry {
+  /** Per top-level heading: caller-supplied `toc-id` if valid and unique, else null. */
+  explicitIds: (string | null)[]
+  /** Reserved `toc-id`s that replace carrying must never assign (documentId, explicit, tables, nested). */
+  reservedIds: ReadonlySet<string>
+}
+
 /** Fail-closed encode result. `invalid-content` is the single 422 discriminant. */
 export type EncodeOutcome =
-  { ok: true; scratch: Y.Doc } | { ok: false; reason: 'invalid-content'; detail: string }
+  | {
+      ok: true
+      scratch: Y.Doc
+      headingCarry?: ReplaceHeadingCarry
+    }
+  | { ok: false; reason: 'invalid-content'; detail: string }
 
 /** The hop client maps 503s by these codes: `busy` and `not-confirmed` state different facts. */
 export const DOCUMENT_BUSY_CODE = 'DOCUMENT_BUSY'

@@ -36,11 +36,18 @@ function makeFakePrisma(
       findUnique: async () => ({ deletedAt: null })
     },
     documents: {
-      findFirst: async (args: { where: { createdAt: { lte: Date } } }) => {
-        const bound = args.where.createdAt.lte
-        const [row] = rows
-          .filter((r) => r.createdAt <= bound)
-          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.version - a.version)
+      findFirst: async (args: {
+        where: { createdAt?: { lte: Date } }
+        orderBy?: Array<{ createdAt?: 'asc' | 'desc'; version?: 'asc' | 'desc' }>
+      }) => {
+        const bound = args.where.createdAt?.lte
+        const filtered = bound ? rows.filter((r) => r.createdAt <= bound) : [...rows]
+        const asc = args.orderBy?.[0]?.createdAt === 'asc'
+        const [row] = filtered.sort((a, b) =>
+          asc
+            ? a.createdAt.getTime() - b.createdAt.getTime() || a.version - b.version
+            : b.createdAt.getTime() - a.createdAt.getTime() || b.version - a.version
+        )
         return row ? { id: row.id, version: row.version, createdAt: row.createdAt } : null
       },
       findMany: async (args: { where: { id: { in: number[] } } }) =>
@@ -212,5 +219,73 @@ describe('createComputeDocumentChanges', () => {
     const third = await cachedInBatch(batchCache, 'changes:doc-1', load, shouldCache)
     expect(third).toEqual({ ok: false, reason: 'not-found' })
     expect(calls).toBe(2)
+  })
+
+  test('fallbackOnPrunedBaseline diffs from oldest surviving version when version > 1, but keeps version 1 all-added', async () => {
+    const v3 = snapshot(doc(heading(1, 'Title', 't1'), para(text('alpha'))))
+    const v4 = snapshot(doc(heading(1, 'Title', 't1'), para(text('beta'))))
+
+    const prunedCompute = createComputeDocumentChanges({
+      prisma: makeFakePrisma([
+        { id: 3, version: 3, createdAt: at(10), data: v3 },
+        { id: 4, version: 4, createdAt: at(20), data: v4 }
+      ]),
+      logger: silentLogger,
+      getOwnerProfiles: async () => [],
+      fallbackOnPrunedBaseline: true
+    })
+
+    // Pruned baseline (oldest is version 3) diffs v3 -> v4 instead of marking whole doc added.
+    const diffed = await prunedCompute({
+      documentId: 'doc-1',
+      since: at(0),
+      until: at(30),
+      scope: 'headings'
+    })
+    expect(diffed.ok).toBe(true)
+    if (diffed.ok) {
+      expect(diffed.result.baseline?.version).toBe(3)
+      expect(diffed.result.summary.sectionsAdded).toBe(0)
+      expect(diffed.result.summary.sectionsModified).toBe(1)
+    }
+
+    // Single surviving pruned row equal to head returns same-anchor (changed: false).
+    const same = await prunedCompute({
+      documentId: 'doc-1',
+      since: at(0),
+      until: at(15),
+      scope: 'summary'
+    })
+    expect(same.ok).toBe(true)
+    if (same.ok) expect(same.result.changed).toBe(false)
+
+    // Brand-new document starting at version 1 still reads as all-added.
+    const brandNewCompute = createComputeDocumentChanges({
+      prisma: makeFakePrisma([{ id: 1, version: 1, createdAt: at(10), data: v3 }]),
+      logger: silentLogger,
+      getOwnerProfiles: async () => [],
+      fallbackOnPrunedBaseline: true
+    })
+    const brandNew = await brandNewCompute({
+      documentId: 'doc-1',
+      since: at(0),
+      until: at(20),
+      scope: 'headings'
+    })
+    expect(brandNew.ok).toBe(true)
+    if (brandNew.ok) {
+      expect(brandNew.result.baseline).toBeNull()
+      expect(brandNew.result.summary.sectionsAdded).toBe(1)
+    }
+
+    // `until` before the first row always returns no-head even with fallbackOnPrunedBaseline.
+    const noHead = await prunedCompute({
+      documentId: 'doc-1',
+      since: at(0),
+      until: at(5),
+      scope: 'summary'
+    })
+    expect(noHead.ok).toBe(true)
+    if (noHead.ok) expect(noHead.result.head).toBeNull()
   })
 })

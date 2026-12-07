@@ -1,7 +1,12 @@
 import { blockText, canonicalSection, diffDocRanges, sectionNodes } from '@docs.plus/doc-diff'
 
 import { nodesToDiffDoc } from '../../../lib/migration-extensions'
-import { countWords, hasVisibleText, sanitizePlainText } from '../../../lib/sanitizePlainText'
+import {
+  countWords,
+  hasVisibleText,
+  normalizeVisibleText,
+  sanitizePlainText
+} from '../../../lib/sanitizePlainText'
 import type {
   QuantifiedSection,
   Section,
@@ -9,7 +14,7 @@ import type {
   SectionPair,
   SectionStatus
 } from '../types'
-import { EXCERPT_MAX_CHARS } from '../types'
+import { EXCERPT_MAX_CHARS, WHOLE_SECTION_RUN_MAX_CHARS } from '../types'
 import { capRuns, runsAround } from './buildChangeRuns'
 import { classifyChanges } from './classifyChanges'
 import { extractDisplayAndCountText } from './extractReadableText'
@@ -42,7 +47,7 @@ const wholeSection = (section: Section, status: 'added' | 'removed'): Quantified
         : { wordsAdded: 0, wordsRemoved: words, blocksBefore: nodes.length, blocksAfter: 0 },
     excerpt: status === 'added' ? display : '',
     removedExcerpt: status === 'removed' ? display : '',
-    runs: capRuns([{ kind: status, text: display.trim() }])
+    runs: capRuns([{ kind: status, text: display.trim() }], WHOLE_SECTION_RUN_MAX_CHARS)
   }
 }
 
@@ -178,6 +183,16 @@ export const diffSections = (
       pair.baseline !== null && pair.head !== null && pair.baseline.level !== pair.head.level
         ? pair.baseline.level
         : null
+    const previousText =
+      pair.baseline !== null &&
+      pair.head !== null &&
+      pair.baseline.level > 0 &&
+      pair.head.level > 0 &&
+      hasVisibleText(pair.baseline.headingText) &&
+      normalizeVisibleText(pair.baseline.headingText) !==
+        normalizeVisibleText(pair.head.headingText)
+        ? pair.baseline.headingText
+        : null
     const text =
       section.level === 0 && section.headingText.length === 0
         ? PREAMBLE_SECTION_LABEL
@@ -189,6 +204,7 @@ export const diffSections = (
       status,
       magnitude: quantified.magnitude,
       ...(previousLevel !== null ? { previousLevel } : {}),
+      ...(previousText !== null ? { previousText } : {}),
       ...(excerpt.length > 0 ? { excerpt } : {}),
       ...(removedExcerpt.length > 0 ? { removedExcerpt } : {}),
       ...(runs.length > 0 ? { runs } : {})

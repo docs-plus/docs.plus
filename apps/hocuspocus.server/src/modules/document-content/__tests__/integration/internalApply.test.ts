@@ -553,4 +553,61 @@ describe('Internal content apply — the store worker lags (#229)', () => {
     expect((first as { version: number }).version).toBeGreaterThan(1)
     expect(second.status).toBe('applied')
   })
+
+  test('replace carries existing live heading toc-ids onto unstamped headings while keeping explicit caller IDs verbatim', async () => {
+    persisted.clear()
+    metaRows.set(COLD_DOC, liveMeta(COLD_DOC, 'cold-doc'))
+
+    await server.post(
+      applyPath(COLD_DOC),
+      {
+        mode: 'replace',
+        content: {
+          type: 'doc',
+          content: [
+            {
+              type: 'heading',
+              attrs: { level: 1, 'toc-id': 'live-title-id' },
+              content: [{ type: 'text', text: 'Poster Template' }]
+            },
+            {
+              type: 'heading',
+              attrs: { level: 2, 'toc-id': 'live-sec-id' },
+              content: [{ type: 'text', text: 'Details' }]
+            },
+            { type: 'paragraph', content: [{ type: 'text', text: 'Original body' }] }
+          ]
+        }
+      },
+      AUTH
+    )
+
+    await server.post(
+      applyPath(COLD_DOC),
+      {
+        mode: 'replace',
+        content: {
+          type: 'doc',
+          content: [
+            {
+              type: 'heading',
+              attrs: { level: 1 },
+              content: [{ type: 'text', text: 'Poster Template' }]
+            },
+            {
+              type: 'heading',
+              attrs: { level: 2, 'toc-id': 'explicit-caller-id' },
+              content: [{ type: 'text', text: 'Details' }]
+            },
+            { type: 'paragraph', content: [{ type: 'text', text: 'Updated body' }] }
+          ]
+        }
+      },
+      AUTH
+    )
+
+    const { json } = decodeState(persisted.get(COLD_DOC) as Uint8Array)
+    expect(json.content[0].attrs['toc-id']).toBe('live-title-id')
+    expect(json.content[1].attrs['toc-id']).toBe('explicit-caller-id')
+  })
 })

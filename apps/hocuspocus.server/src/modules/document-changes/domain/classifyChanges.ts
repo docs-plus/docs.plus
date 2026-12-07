@@ -2,6 +2,7 @@ import {
   collectTouchedMermaidBlocks,
   collectTrackedLeaves,
   humanizeNodeType,
+  isMediaLayoutOnlyChange,
   isMediaSourceReplaced,
   isMermaidCodeBlock,
   type TextChangeSpan
@@ -56,6 +57,7 @@ function describeSameTextChange(
   if (changedMermaids.length > 0 || (leavesB.length > 0 && leavesA.length > 0)) {
     const parts: string[] = []
     let cursorEndB = change.toB
+    let emittedLeaf = false
 
     if (changedMermaids.length > 0) {
       parts.push(changedMermaids.length === 1 ? 'diagram updated' : 'diagrams updated')
@@ -64,32 +66,27 @@ function describeSameTextChange(
     }
 
     if (leavesB.length > 0 && leavesA.length > 0) {
-      if (leavesB.length === 1) {
-        const hitB = leavesB[0]
-        const leafA = leavesA.length === 1 ? leavesA[0].node : null
-        const kind = leafBaseKind(hitB.node)
-        const detail = leafDetail(hitB.node)
-        const replaced = leafA !== null && isMediaSourceReplaced(leafA, hitB.node)
-        const verb = replaced ? 'replaced' : 'updated'
-        parts.push(detail ? `${kind} ${verb}: ${detail}` : `${kind} ${verb}`)
-        cursorEndB = Math.max(cursorEndB, hitB.pos + hitB.node.nodeSize)
-      } else {
-        for (let i = 0; i < leavesB.length && parts.length < 3; i += 1) {
-          const leafB = leavesB[i].node
-          const leafA = leavesA[i]?.node ?? null
-          const kind = leafBaseKind(leafB)
-          const verb = leafA && isMediaSourceReplaced(leafA, leafB) ? 'replaced' : 'updated'
-          const entry = `${kind} ${verb}`
-          if (!parts.includes(entry)) parts.push(entry)
-        }
+      const includeDetail = leavesB.length === 1
+      for (let i = 0; i < leavesB.length && parts.length < 3; i += 1) {
+        const leafB = leavesB[i].node
+        const leafA = leavesA[i]?.node ?? null
+        if (leafA && (leafA.eq(leafB) || isMediaLayoutOnlyChange(leafA, leafB))) continue
+        const kind = leafBaseKind(leafB)
+        const verb = leafA && isMediaSourceReplaced(leafA, leafB) ? 'replaced' : 'updated'
+        const detail = includeDetail ? leafDetail(leafB) : ''
+        const entry = detail ? `${kind} ${verb}: ${detail}` : `${kind} ${verb}`
+        if (!parts.includes(entry)) parts.push(entry)
+        emittedLeaf = true
       }
     }
+
+    if (parts.length === 0) return null
 
     const keyParts: string[] = []
     if (changedMermaids.length > 0) {
       keyParts.push(`m:${changedMermaids[0].pos}:${changedMermaids.at(-1)!.pos}`)
     }
-    if (leavesB.length > 0) {
+    if (emittedLeaf) {
       keyParts.push(`l:${leavesB[0].pos}:${leavesB.at(-1)!.pos}`)
     }
     return {

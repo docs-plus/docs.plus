@@ -6,9 +6,10 @@ import * as Y from 'yjs'
 import { migrationExtensions } from '../../../../lib/migration-extensions'
 import { readContent } from '../../../document-content/domain/readContent'
 import type { TiptapDocJson } from '../../../document-content/types'
+import { capRuns } from '../../domain/buildChangeRuns'
 import { buildSectionTree } from '../../domain/buildSectionTree'
 import { compareDocs } from '../../domain/compareDocs'
-import { EXCERPT_MAX_CHARS } from '../../types'
+import { EXCERPT_MAX_CHARS, WHOLE_SECTION_RUN_MAX_CHARS } from '../../types'
 import { BOLD, doc, heading, link, para, text } from '../fixtures'
 
 const changesOf = (before: TiptapDocJson, after: TiptapDocJson) =>
@@ -548,14 +549,31 @@ describe('diffSections — media, embeds, diagrams, checklists, and extension no
     const [resized] = modifiedOf(
       doc(
         heading(2, 'Media', 'm1'),
-        para({ type: 'image', attrs: { src: 'https://cdn.test/a.png', width: 300 } })
+        para({ type: 'image', attrs: { src: 'https://cdn.test/a.png', width: 300, float: 'none' } })
       ),
       doc(
         heading(2, 'Media', 'm1'),
-        para({ type: 'image', attrs: { src: 'https://cdn.test/a.png', width: 640 } })
+        para({
+          type: 'image',
+          attrs: { src: 'https://cdn.test/a.png', width: 640, float: 'center' }
+        })
       )
     )
-    expect(resized.runs).toEqual([{ kind: 'added', text: 'image updated' }])
+    expect(resized.status).toBe('modified')
+    expect(resized.magnitude).toBeNull()
+    expect(resized.runs).toBeUndefined()
+
+    const [videoPoster] = modifiedOf(
+      doc(heading(2, 'Media', 'm1'), {
+        type: 'video',
+        attrs: { src: 'https://cdn.test/clip.mp4', poster: 'https://cdn.test/p1.png' }
+      }),
+      doc(heading(2, 'Media', 'm1'), {
+        type: 'video',
+        attrs: { src: 'https://cdn.test/clip.mp4', poster: 'https://cdn.test/p2.png' }
+      })
+    )
+    expect(videoPoster.runs).toEqual([{ kind: 'added', text: 'video updated' }])
 
     const [swapped] = modifiedOf(
       doc(heading(2, 'Media', 'm1'), { type: 'youtube', attrs: { src: 'https://youtu.be/aaa' } }),
@@ -1098,5 +1116,489 @@ describe('compareDocs — pairing invariants and Preamble-root tree', () => {
     expect(tree[0].children).toEqual([])
     expect(tree[1].children.map((node) => node.text)).toEqual(['A', 'B'])
     expect(tree[1].children[0].children.map((node) => node.text)).toEqual(['A1'])
+  })
+})
+
+describe('compareDocs — re-keyed pairing, truncation, context, and previousText', () => {
+  test('pairs a re-keyed section with an edit past char 800 as modified instead of duplicate removed + added walls', () => {
+    const body = [
+      para(text('STATE OF THE HOUSE · [Cohort name]')),
+      para(text('[Headshot] [Your Name] [Role] · [Organisation or team]')),
+      para(text('[you@email.com] · [linkedin.com/in/you] · [Slack handle]')),
+      para(text('[QR code to your site] [yoursite.com]')),
+      para(text('TALK TO ME ABOUT... [Topic one] · [Topic two] · [Topic three]')),
+      para(
+        text(
+          "WHAT I'M CURIOUS ABOUT [Something you keep reading about or can't stop thinking about] [A skill, field or idea you want to learn more about]"
+        )
+      ),
+      para(
+        text(
+          "QUESTIONS I'M SITTING WITH [An open question you'd love input on?] [A problem you haven't cracked yet?] [Something you'd ask an expert over coffee?]"
+        )
+      ),
+      para(
+        text(
+          "WHAT I'M BUILDING [Screenshot, sketch or photo of your prototype] [Prototype name] — [what it does and what stage it's at]"
+        )
+      ),
+      para(
+        text(
+          'COMMUNITIES Part of: [Community] · [Network] · [Group] Interested in: [Community] · [Network]'
+        )
+      )
+    ]
+
+    const before = doc(
+      heading(1, 'State of House, Posters Template', 'old-toc-1'),
+      ...body,
+      para(text("PROJECTS I'D LOVE TO GET FEEDBACK ON [Project idea] old tail"))
+    )
+    const after = doc(
+      heading(1, 'State of House, Posters Template', 'new-toc-2'),
+      ...body,
+      para(text("PROJECTS I'D LOVE TO GET FEEDBACK ON [Project idea] new tail"))
+    )
+
+    const sections = changesOf(before, after)
+    expect(sections).toHaveLength(1)
+    expect(sections[0].status).toBe('modified')
+    expect(sections[0].tocId).toBe('new-toc-2')
+    expect(sections[0].runs).toEqual([
+      { kind: 'same', text: "PROJECTS I'D LOVE TO GET FEEDBACK ON [Project idea] " },
+      { kind: 'removed', text: 'old' },
+      { kind: 'added', text: 'new' }
+    ])
+  })
+
+  test('disambiguates re-keyed duplicate headings by body overlap and avoids cross-parent false merges', () => {
+    const swapped = changesOf(
+      doc(
+        heading(1, 'Doc', 'd1'),
+        heading(2, 'Notes', 'n-old-1'),
+        para(text('Alpha detail stays intact here')),
+        para(text('Alpha second paragraph')),
+        heading(2, 'Notes', 'n-old-2'),
+        para(text('Beta detail stays intact here')),
+        para(text('Beta second paragraph'))
+      ),
+      doc(
+        heading(1, 'Doc', 'd1'),
+        heading(2, 'Notes', 'n-new-2'),
+        para(text('Beta detail stays intact here')),
+        para(text('Beta second updated')),
+        heading(2, 'Notes', 'n-new-1'),
+        para(text('Alpha detail stays intact here')),
+        para(text('Alpha second updated'))
+      )
+    )
+    const modified = swapped.filter((s) => s.status === 'modified')
+    expect(modified).toHaveLength(2)
+    expect(modified[0].runs?.some((r) => r.kind === 'added' && r.text.includes('updated'))).toBe(
+      true
+    )
+
+    const crossParentUnrelated = changesOf(
+      doc(
+        heading(1, 'Doc', 'd1'),
+        heading(2, 'Alpha', 'a1'),
+        heading(3, 'Notes', 'an1'),
+        para(text('Completely different Alpha checklist')),
+        heading(2, 'Beta', 'b1')
+      ),
+      doc(
+        heading(1, 'Doc', 'd1'),
+        heading(2, 'Alpha', 'a1'),
+        heading(2, 'Beta', 'b1'),
+        heading(3, 'Notes', 'bn1'),
+        para(text('Brand new Beta deployment steps'))
+      )
+    )
+    expect(crossParentUnrelated.filter((s) => s.text === 'Notes').map((s) => s.status)).toEqual([
+      'removed',
+      'added'
+    ])
+  })
+
+  test('pairs re-keyed level changes, renamed high-overlap sections, and re-keyed moved sections', () => {
+    const levelChanged = changesOf(
+      doc(
+        heading(1, 'Doc', 'd1'),
+        heading(2, 'Overview', 'o1'),
+        heading(2, 'Architecture', 'arch-old'),
+        para(text('System layout stays mostly the same'))
+      ),
+      doc(
+        heading(1, 'Doc', 'd1'),
+        heading(2, 'Overview', 'o1'),
+        heading(3, 'Architecture', 'arch-new'),
+        para(text('System layout stays mostly the same'))
+      )
+    ).filter((s) => s.text === 'Architecture')
+    expect(levelChanged).toHaveLength(1)
+    expect(levelChanged[0].status).toBe('modified')
+    expect(levelChanged[0].previousLevel).toBe(2)
+
+    const renamedRekeyed = changesOf(
+      doc(
+        heading(1, 'Doc', 'd1'),
+        heading(2, 'Old API Keys', 'k-old'),
+        para(
+          text('Tokens expire after twenty four hours and must be rotated cleanly by each service.')
+        )
+      ),
+      doc(
+        heading(1, 'Doc', 'd1'),
+        heading(2, 'Access Tokens', 'k-new'),
+        para(
+          text('Tokens expire after twenty four hours and must be rotated cleanly by each service.')
+        ),
+        para(text('Added audit note.'))
+      )
+    ).filter((s) => s.status !== 'unchanged')
+    expect(renamedRekeyed).toHaveLength(1)
+    expect(renamedRekeyed[0].status).toBe('modified')
+    expect(renamedRekeyed[0].previousText).toBe('Old API Keys')
+
+    const boilerplateRename = changesOf(
+      doc(heading(1, 'Doc', 'd1'), heading(2, 'Old', 'o-old'), para(text('TBD'))),
+      doc(heading(1, 'Doc', 'd1'), heading(2, 'New', 'n-new'), para(text('TBD')))
+    ).filter((s) => s.status !== 'unchanged')
+    expect(boilerplateRename.map((s) => s.status)).toEqual(['removed', 'added'])
+
+    const movedRekeyed = changesOf(
+      doc(
+        heading(1, 'Alpha', 'a-old'),
+        para(text('Alpha body')),
+        heading(1, 'Beta', 'b-old'),
+        para(text('Beta body'))
+      ),
+      doc(
+        heading(1, 'Beta', 'b-new'),
+        para(text('Beta body')),
+        heading(1, 'Alpha', 'a-new'),
+        para(text('Alpha body'))
+      )
+    )
+    expect(movedRekeyed.find((s) => s.text === 'Alpha')?.status).toBe('moved')
+  })
+
+  test('caps wholeSection runs at word boundaries with ellipsis while keeping full magnitude and 140-char excerpt', () => {
+    const longBody = 'Poster template placeholder text repeated cleanly. '.repeat(20)
+    const added = changesOf(
+      doc(heading(1, 'Title', 't1')),
+      doc(heading(1, 'Title', 't1'), heading(2, 'Poster', 'p1'), para(text(longBody)))
+    ).find((s) => s.status === 'added')
+
+    expect(added).toBeDefined()
+    const runText = added?.runs?.[0]?.text ?? ''
+    expect([...runText].length).toBeLessThanOrEqual(WHOLE_SECTION_RUN_MAX_CHARS)
+    expect(runText.endsWith('…')).toBe(true)
+    const trimmed = runText.slice(0, -1)
+    expect(longBody.startsWith(trimmed)).toBe(true)
+    expect(longBody[trimmed.length]).toBe(' ')
+    expect(added?.excerpt?.length).toBe(EXCERPT_MAX_CHARS)
+    expect(added?.magnitude?.wordsAdded).toBe(1 + 6 * 20)
+
+    const emojiRun = changesOf(
+      doc(heading(1, 'Title', 't1')),
+      doc(heading(1, 'Title', 't1'), heading(2, 'Emoji', 'e1'), para(text('🚀'.repeat(400))))
+    ).find((s) => s.status === 'added')
+    const emojiText = emojiRun?.runs?.[0]?.text ?? ''
+    expect([...emojiText].length).toBeLessThanOrEqual(WHOLE_SECTION_RUN_MAX_CHARS)
+    expect(emojiText.endsWith('…')).toBe(true)
+    expect(emojiText.includes('\ufffd')).toBe(false)
+  })
+
+  test('trims mid-sentence contextBefore at a word boundary with leading ellipsis and sets previousText only on visible renames', () => {
+    const prefix =
+      'STATE OF THE HOUSE · [Cohort name] [Headshot] [Your Name] [Role] · [Organisation or team] [you@email.com] · [linkedin.com/in/you] · [Slack handle] '
+    const [midEdit] = modifiedOf(
+      doc(heading(1, 'Template', 't1'), para(text(`${prefix}oldValue tail`))),
+      doc(heading(1, 'Template', 't1'), para(text(`${prefix}newValue tail`)))
+    )
+    expect(midEdit.runs?.[0]?.kind).toBe('same')
+    expect(midEdit.runs?.[0]?.text.startsWith('… ')).toBe(true)
+    const beforeTail = midEdit.runs![0]!.text.slice(2)
+    const tailIdx = prefix.lastIndexOf(beforeTail)
+    expect(tailIdx).toBeGreaterThan(0)
+    expect(prefix[tailIdx - 1]).toBe(' ')
+
+    const [renamed] = modifiedOf(
+      doc(heading(2, 'Old Title', 's1'), para(text('Body'))),
+      doc(heading(2, 'New Title', 's1'), para(text('Body')))
+    )
+    expect(renamed.previousText).toBe('Old Title')
+
+    const [trailingSpace] = modifiedOf(
+      doc(heading(2, 'Intro ', 's1'), para(text('Body'))),
+      doc(heading(2, 'Intro', 's1'), para(text('Body')))
+    )
+    expect(trailingSpace.previousText).toBeUndefined()
+
+    const [invisibleMark] = modifiedOf(
+      doc(heading(2, '🧰\ufe0f Tools', 's1'), para(text('Body'))),
+      doc(heading(2, '🧰 Tools', 's1'), para(text('Body')))
+    )
+    expect(invisibleMark.previousText).toBeUndefined()
+  })
+
+  test('separates adjacent media leaves with commas and snaps mid-number/mid-word edits cleanly', () => {
+    const [multiImages] = modifiedOf(
+      doc(heading(2, 'Gallery', 'g1'), para(text('Overview'))),
+      doc(
+        heading(2, 'Gallery', 'g1'),
+        para(text('Overview')),
+        para({ type: 'image', attrs: { src: 'https://cdn.test/a.png', alt: 'Poster grid' } }),
+        para({ type: 'image', attrs: { src: 'https://cdn.test/b.png' } })
+      )
+    )
+    expect(multiImages.runs).toEqual([{ kind: 'added', text: 'image: Poster grid, image' }])
+
+    const [swappedEmbeds] = modifiedOf(
+      doc(
+        heading(2, 'Embeds', 'e1'),
+        { type: 'youtube', attrs: { src: 'https://youtube.com/watch?v=1' } },
+        { type: 'audio', attrs: { src: 'https://cdn.test/1.mp3' } }
+      ),
+      doc(
+        heading(2, 'Embeds', 'e1'),
+        { type: 'vimeo', attrs: { src: 'https://vimeo.com/2' } },
+        { type: 'audio', attrs: { src: 'https://cdn.test/2.mp3' } },
+        { type: 'loom', attrs: { src: 'https://loom.com/share/3' } }
+      )
+    )
+    expect(swappedEmbeds.runs).toEqual([
+      { kind: 'removed', text: 'YouTube video, audio' },
+      { kind: 'added', text: 'Vimeo video, audio, Loom video' }
+    ])
+
+    const [tableNumber] = modifiedOf(
+      doc(heading(2, 'Budget', 'b1'), {
+        type: 'table',
+        content: [
+          {
+            type: 'tableRow',
+            content: [
+              { type: 'tableCell', content: [para(text('A1 posters'))] },
+              { type: 'tableCell', content: [para(text('£120'))] }
+            ]
+          }
+        ]
+      }),
+      doc(heading(2, 'Budget', 'b1'), {
+        type: 'table',
+        content: [
+          {
+            type: 'tableRow',
+            content: [
+              { type: 'tableCell', content: [para(text('A1 posters'))] },
+              { type: 'tableCell', content: [para(text('£180'))] }
+            ]
+          }
+        ]
+      })
+    )
+    expect(tableNumber.runs).toEqual([
+      { kind: 'same', text: 'A1 posters | ' },
+      { kind: 'removed', text: '£120' },
+      { kind: 'added', text: '£180' }
+    ])
+
+    const [bracketed] = modifiedOf(
+      doc(heading(2, 'Poster', 'p1'), para(text('FEEDBACK ON [Project idea]'))),
+      doc(heading(2, 'Poster', 'p1'), para(text('FEEDBACK ON [Project pitch]')))
+    )
+    expect(bracketed.runs).toEqual([
+      { kind: 'same', text: 'FEEDBACK ON [Project ' },
+      { kind: 'removed', text: 'idea' },
+      { kind: 'added', text: 'pitch' },
+      { kind: 'same', text: ']' }
+    ])
+  })
+
+  test('preserves long URL suffixes, astral emoji boundaries, comma spacing, symmetric wrappers, and cross-edit token bounds', () => {
+    // >24-char URL suffix (within MAX_TOKEN_TAIL_CHARS=32) stays intact in trailing `same` context instead of vanishing.
+    const [longUrl] = modifiedOf(
+      doc(
+        heading(2, 'API', 'a1'),
+        para(text('Call https://example.com/v1/super-long-endpoint-paths now'))
+      ),
+      doc(
+        heading(2, 'API', 'a1'),
+        para(text('Call https://example.com/v2/super-long-endpoint-paths now'))
+      )
+    )
+    expect(longUrl.runs?.at(-1)).toEqual({
+      kind: 'same',
+      text: '/super-long-endpoint-paths'
+    })
+
+    // Astral emoji sequences between two edits must never split surrogate pairs or produce U+FFFD.
+    const emojiGap = '🚀'.repeat(20)
+    const [astral] = modifiedOf(
+      doc(heading(2, 'Astral', 'e1'), para(text(`ax${emojiGap} old`))),
+      doc(heading(2, 'Astral', 'e1'), para(text(`bx${emojiGap} new`)))
+    )
+    const astralJoined = (astral.runs ?? []).map((r) => r.text).join('')
+    expect(astralJoined).not.toContain('\ufffd')
+    expect(astralJoined).toContain('🚀')
+
+    // Non-elided comma-space gap between adjacent edits keeps its trailing space.
+    const [commaGap] = modifiedOf(
+      doc(heading(2, 'List', 'l1'), para(text('one old, two end'))),
+      doc(heading(2, 'List', 'l1'), para(text('one new, three end')))
+    )
+    expect(commaGap.runs).toEqual([
+      { kind: 'same', text: 'one ' },
+      { kind: 'removed', text: 'old' },
+      { kind: 'added', text: 'new' },
+      { kind: 'same', text: ', ' },
+      { kind: 'removed', text: 'two' },
+      { kind: 'added', text: 'three' }
+    ])
+
+    // Symmetric wrapper punctuation stays outside diff chips, and adjacent hyphenated tokens stay isolated.
+    const [parens] = modifiedOf(
+      doc(heading(2, 'Parens', 'p1'), para(text('Count (10) items'))),
+      doc(heading(2, 'Parens', 'p1'), para(text('Count (20) items')))
+    )
+    expect(parens.runs).toEqual([
+      { kind: 'same', text: 'Count (' },
+      { kind: 'removed', text: '10' },
+      { kind: 'added', text: '20' },
+      { kind: 'same', text: ')' }
+    ])
+
+    const [hyphenPair] = modifiedOf(
+      doc(heading(2, 'IDs', 'i1'), para(text('Check foo1-bar1 and 100-200 today'))),
+      doc(heading(2, 'IDs', 'i1'), para(text('Check foo2-bar2 and 150-250 today')))
+    )
+    const removedRuns = (hyphenPair.runs ?? [])
+      .filter((r) => r.kind === 'removed')
+      .map((r) => r.text)
+    const addedRuns = (hyphenPair.runs ?? []).filter((r) => r.kind === 'added').map((r) => r.text)
+    expect(removedRuns).toEqual(['foo1', 'bar1', '100', '200'])
+    expect(addedRuns).toEqual(['foo2', 'bar2', '150', '250'])
+
+    // capRuns edge cases: exact fit without spurious ellipsis, tiny room with no empty run,
+    // emoji 50% threshold in UTF-16 units, and consecutive gap collapse.
+    expect(capRuns([{ kind: 'same', text: 'hello world ' }], 11)).toEqual([
+      { kind: 'same', text: 'hello world' }
+    ])
+    expect(capRuns([{ kind: 'added', text: ' a' }], 1)).toEqual([])
+    const emojiCapped = capRuns([{ kind: 'added', text: '🚀🚀🚀🚀🚀 alpha beta gamma' }], 12)
+    expect(emojiCapped[0]?.text).not.toContain('\ufffd')
+    expect(
+      capRuns(
+        [
+          { kind: 'added', text: 'one' },
+          { kind: 'gap', text: '' },
+          { kind: 'same', text: '   ' },
+          { kind: 'gap', text: '' },
+          { kind: 'added', text: 'two' }
+        ],
+        40
+      )
+    ).toEqual([
+      { kind: 'added', text: 'one' },
+      { kind: 'gap', text: '' },
+      { kind: 'added', text: 'two' }
+    ])
+  })
+
+  test('ignores unchanged middle image inside resized span, suppresses invisible-space rename, and resets table row separators', () => {
+    // Untouched middle image between two resized images must not report "image updated".
+    const [resizedThree] = modifiedOf(
+      doc(
+        heading(2, 'Gallery', 'g1'),
+        para(
+          { type: 'image', attrs: { src: 'https://cdn.test/1.png', width: 300 } },
+          { type: 'image', attrs: { src: 'https://cdn.test/2.png', width: 300 } },
+          { type: 'image', attrs: { src: 'https://cdn.test/3.png', width: 300 } }
+        )
+      ),
+      doc(
+        heading(2, 'Gallery', 'g1'),
+        para(
+          { type: 'image', attrs: { src: 'https://cdn.test/1.png', width: 640 } },
+          { type: 'image', attrs: { src: 'https://cdn.test/2.png', width: 300 } },
+          { type: 'image', attrs: { src: 'https://cdn.test/3.png', width: 640 } }
+        )
+      )
+    )
+    expect(resizedThree.status).toBe('modified')
+    expect(resizedThree.magnitude).toBeNull()
+    expect(resizedThree.runs).toBeUndefined()
+
+    // Invisible zero-width space surrounded by spaces collapses cleanly and does not emit previousText.
+    const [zwspHeading] = modifiedOf(
+      doc(heading(2, '🧰 \u200b Tools', 's1'), para(text('Body'))),
+      doc(heading(2, '🧰 Tools', 's1'), para(text('Body')))
+    )
+    expect(zwspHeading.previousText).toBeUndefined()
+
+    // 2x2 table with media at row 1 col 2 and row 2 col 1 must separate rows with space, not comma.
+    const [tableMedia] = modifiedOf(
+      doc(heading(2, 'Matrix', 'm1'), para(text('Intro'))),
+      doc(heading(2, 'Matrix', 'm1'), para(text('Intro')), {
+        type: 'table',
+        content: [
+          {
+            type: 'tableRow',
+            content: [
+              { type: 'tableCell', content: [para(text('A'))] },
+              {
+                type: 'tableCell',
+                content: [para({ type: 'image', attrs: { src: 'https://cdn.test/r1.png' } })]
+              }
+            ]
+          },
+          {
+            type: 'tableRow',
+            content: [
+              {
+                type: 'tableCell',
+                content: [para({ type: 'image', attrs: { src: 'https://cdn.test/r2.png' } })]
+              },
+              { type: 'tableCell', content: [para(text('B'))] }
+            ]
+          }
+        ]
+      })
+    )
+    const tableRun = (tableMedia.runs ?? []).map((r) => r.text).join('')
+    expect(tableRun).toContain('A | image image | B')
+    expect(tableRun).not.toContain('image, image')
+  })
+
+  test('Pass 4 duplicate-title disambiguation prefers high word similarity over tiny shared boilerplate block', () => {
+    const uniqueBody =
+      'Quarterly launch readiness checklist covering infrastructure load testing, failover drills, and regional monitoring.'
+    const otherBody =
+      'Hiring plan for backend engineering interns, interview rubrics, take-home exercises, and onboarding mentors.'
+    const changes = changesOf(
+      doc(
+        heading(1, 'Plan', 'root'),
+        heading(2, 'Notes', 'n1-old'),
+        para(text('Summary')),
+        para(text(uniqueBody)),
+        heading(2, 'Notes', 'n2-old'),
+        para(text('Summary')),
+        para(text(otherBody))
+      ),
+      doc(
+        heading(1, 'Plan', 'root'),
+        heading(2, 'Notes', 'n1-new'),
+        para(text('Overview')),
+        para(text(`${uniqueBody} Verified.`)),
+        heading(2, 'Notes', 'n2-new'),
+        para(text('Summary')),
+        para(text(otherBody))
+      )
+    )
+    const modifiedNotes = changes.filter((s) => s.text === 'Notes' && s.status === 'modified')
+    expect(modifiedNotes).toHaveLength(1)
+    expect(modifiedNotes[0]?.tocId).toBe('n1-new')
   })
 })
