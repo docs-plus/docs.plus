@@ -152,7 +152,7 @@
     "y-indexeddb": "^9.0.12",
     "yjs": "^13.6.33",
     "zustand": "^5.0.16",
-    "@tiptap/core": "^3.33.1",
+    "@tiptap/core": "3.33.1",
     "@tiptap/extension-blockquote": "^3.33.1",
     "@tiptap/extension-bold": "^3.33.1",
     "@tiptap/extension-code-block": "^3.33.1",
@@ -207,6 +207,7 @@
   },
   "patchedDependencies": {
     "@hocuspocus/extension-redis@3.4.4": "patches/@hocuspocus%2Fextension-redis@3.4.4.patch",
-    "y-indexeddb@9.0.12": "patches/y-indexeddb@9.0.12.patch"
+    "y-indexeddb@9.0.12": "patches/y-indexeddb@9.0.12.patch",
+    "@tiptap/core@3.33.1": "patches/@tiptap%2Fcore@3.33.1.patch"
   }
 }

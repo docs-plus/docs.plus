@@ -1,0 +1,208 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index c21a1a98e10e50dac0d34ac5255d450cdee907b0..f17e3ddf7b44a1fc3a63bcca58d5cdd91805f7d7 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -4878,45 +4878,66 @@ function parseContinuation(mainContent, nestedContent, lexer) {
+ * ```
+ */
+ function parseIndentedBlocks(src, config, lexer) {
+-	const lines = src.split("\n");
++	// docs.plus patch (#723): scan lines with an index cursor instead of src.split("\n") and lines.slice().
+ 	const items = [];
+-	let totalRaw = "";
+-	let i = 0;
++	let pos = 0;
++	const len = src.length;
+ 	const baseIndentSize = config.baseIndentSize || 2;
+-	while (i < lines.length) {
+-		const currentLine = lines[i];
++	const leadingWs = (line) => {
++		const match = /^(\s*)/.exec(line);
++		return match ? match[1].length : 0;
++	};
++	const isBlankLine = (line) => /^[ \t\r]*$/.test(line);
++	while (pos < len) {
++		const nl = src.indexOf("\n", pos);
++		const lineEnd = nl === -1 ? len : nl;
++		const nextPos = nl === -1 ? len : nl + 1;
++		const currentLine = src.slice(pos, lineEnd);
+ 		const itemMatch = currentLine.match(config.itemPattern);
+ 		if (!itemMatch) {
+ 			if (items.length > 0) break;
+-			else if (currentLine.trim() === "") {
+-				i += 1;
+-				totalRaw = `${totalRaw}${currentLine}\n`;
++			else if (isBlankLine(currentLine)) {
++				pos = nextPos;
+ 				continue;
+ 			} else return;
+ 		}
+ 		const itemData = config.extractItemData(itemMatch);
+ 		const { indentLevel, mainContent } = itemData;
+-		totalRaw = `${totalRaw}${currentLine}\n`;
+ 		const itemContent = [mainContent];
+-		i += 1;
+-		while (i < lines.length) {
+-			var _nextLine$match;
+-			const nextLine = lines[i];
+-			if (nextLine.trim() === "") {
+-				var _nextNonEmpty$match;
+-				const nextNonEmptyIndex = lines.slice(i + 1).findIndex((l) => l.trim() !== "");
+-				if (nextNonEmptyIndex === -1) break;
+-				if ((((_nextNonEmpty$match = lines[i + 1 + nextNonEmptyIndex].match(/^(\s*)/)) === null || _nextNonEmpty$match === void 0 || (_nextNonEmpty$match = _nextNonEmpty$match[1]) === null || _nextNonEmpty$match === void 0 ? void 0 : _nextNonEmpty$match.length) || 0) > indentLevel) {
+-					itemContent.push(nextLine);
+-					totalRaw = `${totalRaw}${nextLine}\n`;
+-					i += 1;
++		pos = nextPos;
++		while (pos < len) {
++			const nextNl = src.indexOf("\n", pos);
++			const nextLineEnd = nextNl === -1 ? len : nextNl;
++			const afterNextPos = nextNl === -1 ? len : nextNl + 1;
++			const nextLine = src.slice(pos, nextLineEnd);
++			if (isBlankLine(nextLine)) {
++				const blankLines = [nextLine];
++				let scanPos = afterNextPos;
++				let foundLine = null;
++				let foundNextPos = scanPos;
++				while (scanPos < len) {
++					const scanNl = src.indexOf("\n", scanPos);
++					const scanEnd = scanNl === -1 ? len : scanNl;
++					const scanAfter = scanNl === -1 ? len : scanNl + 1;
++					const scanLine = src.slice(scanPos, scanEnd);
++					if (!isBlankLine(scanLine)) {
++						foundLine = scanLine;
++						foundNextPos = scanAfter;
++						break;
++					}
++					blankLines.push(scanLine);
++					scanPos = scanAfter;
++				}
++				if (foundLine !== null && leadingWs(foundLine) > indentLevel) {
++					for (let b = 0; b < blankLines.length; b += 1) itemContent.push(blankLines[b]);
++					itemContent.push(foundLine);
++					pos = foundNextPos;
+ 					continue;
+ 				} else break;
+ 			}
+-			if ((((_nextLine$match = nextLine.match(/^(\s*)/)) === null || _nextLine$match === void 0 || (_nextLine$match = _nextLine$match[1]) === null || _nextLine$match === void 0 ? void 0 : _nextLine$match.length) || 0) > indentLevel) {
++			if (leadingWs(nextLine) > indentLevel) {
+ 				itemContent.push(nextLine);
+-				totalRaw = `${totalRaw}${nextLine}\n`;
+-				i += 1;
++				pos = afterNextPos;
+ 			} else break;
+ 		}
+ 		let nestedTokens;
+@@ -4936,7 +4957,7 @@ function parseIndentedBlocks(src, config, lexer) {
+ 	if (items.length === 0) return;
+ 	return {
+ 		items,
+-		raw: totalRaw.slice(0, src.length)
++		raw: src.slice(0, pos)
+ 	};
+ }
+ //#endregion
+diff --git a/dist/index.js b/dist/index.js
+index 23ffc4b09b793ccda67f38209fe4f00de92ffd41..d008fd42fed7527c320a4c49302bd8b734161259 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -4866,45 +4866,66 @@ function parseContinuation(mainContent, nestedContent, lexer) {
+ * ```
+ */
+ function parseIndentedBlocks(src, config, lexer) {
+-	const lines = src.split("\n");
++	// docs.plus patch (#723): scan lines with an index cursor instead of src.split("\n") and lines.slice().
+ 	const items = [];
+-	let totalRaw = "";
+-	let i = 0;
++	let pos = 0;
++	const len = src.length;
+ 	const baseIndentSize = config.baseIndentSize || 2;
+-	while (i < lines.length) {
+-		const currentLine = lines[i];
++	const leadingWs = (line) => {
++		const match = /^(\s*)/.exec(line);
++		return match ? match[1].length : 0;
++	};
++	const isBlankLine = (line) => /^[ \t\r]*$/.test(line);
++	while (pos < len) {
++		const nl = src.indexOf("\n", pos);
++		const lineEnd = nl === -1 ? len : nl;
++		const nextPos = nl === -1 ? len : nl + 1;
++		const currentLine = src.slice(pos, lineEnd);
+ 		const itemMatch = currentLine.match(config.itemPattern);
+ 		if (!itemMatch) {
+ 			if (items.length > 0) break;
+-			else if (currentLine.trim() === "") {
+-				i += 1;
+-				totalRaw = `${totalRaw}${currentLine}\n`;
++			else if (isBlankLine(currentLine)) {
++				pos = nextPos;
+ 				continue;
+ 			} else return;
+ 		}
+ 		const itemData = config.extractItemData(itemMatch);
+ 		const { indentLevel, mainContent } = itemData;
+-		totalRaw = `${totalRaw}${currentLine}\n`;
+ 		const itemContent = [mainContent];
+-		i += 1;
+-		while (i < lines.length) {
+-			var _nextLine$match;
+-			const nextLine = lines[i];
+-			if (nextLine.trim() === "") {
+-				var _nextNonEmpty$match;
+-				const nextNonEmptyIndex = lines.slice(i + 1).findIndex((l) => l.trim() !== "");
+-				if (nextNonEmptyIndex === -1) break;
+-				if ((((_nextNonEmpty$match = lines[i + 1 + nextNonEmptyIndex].match(/^(\s*)/)) === null || _nextNonEmpty$match === void 0 || (_nextNonEmpty$match = _nextNonEmpty$match[1]) === null || _nextNonEmpty$match === void 0 ? void 0 : _nextNonEmpty$match.length) || 0) > indentLevel) {
+-					itemContent.push(nextLine);
+-					totalRaw = `${totalRaw}${nextLine}\n`;
+-					i += 1;
++		pos = nextPos;
++		while (pos < len) {
++			const nextNl = src.indexOf("\n", pos);
++			const nextLineEnd = nextNl === -1 ? len : nextNl;
++			const afterNextPos = nextNl === -1 ? len : nextNl + 1;
++			const nextLine = src.slice(pos, nextLineEnd);
++			if (isBlankLine(nextLine)) {
++				const blankLines = [nextLine];
++				let scanPos = afterNextPos;
++				let foundLine = null;
++				let foundNextPos = scanPos;
++				while (scanPos < len) {
++					const scanNl = src.indexOf("\n", scanPos);
++					const scanEnd = scanNl === -1 ? len : scanNl;
++					const scanAfter = scanNl === -1 ? len : scanNl + 1;
++					const scanLine = src.slice(scanPos, scanEnd);
++					if (!isBlankLine(scanLine)) {
++						foundLine = scanLine;
++						foundNextPos = scanAfter;
++						break;
++					}
++					blankLines.push(scanLine);
++					scanPos = scanAfter;
++				}
++				if (foundLine !== null && leadingWs(foundLine) > indentLevel) {
++					for (let b = 0; b < blankLines.length; b += 1) itemContent.push(blankLines[b]);
++					itemContent.push(foundLine);
++					pos = foundNextPos;
+ 					continue;
+ 				} else break;
+ 			}
+-			if ((((_nextLine$match = nextLine.match(/^(\s*)/)) === null || _nextLine$match === void 0 || (_nextLine$match = _nextLine$match[1]) === null || _nextLine$match === void 0 ? void 0 : _nextLine$match.length) || 0) > indentLevel) {
++			if (leadingWs(nextLine) > indentLevel) {
+ 				itemContent.push(nextLine);
+-				totalRaw = `${totalRaw}${nextLine}\n`;
+-				i += 1;
++				pos = afterNextPos;
+ 			} else break;
+ 		}
+ 		let nestedTokens;
+@@ -4924,7 +4945,7 @@ function parseIndentedBlocks(src, config, lexer) {
+ 	if (items.length === 0) return;
+ 	return {
+ 		items,
+-		raw: totalRaw.slice(0, src.length)
++		raw: src.slice(0, pos)
+ 	};
+ }
+ //#endregion

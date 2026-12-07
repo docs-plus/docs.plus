@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { parseIndentedBlocks } from '@tiptap/core'
 
 import { exportMarkdown } from '../../domain/markdownExport'
 import {
@@ -566,5 +567,62 @@ describe('parseMarkdown — nesting guard', () => {
     }
     expect(cursor.type).toBe('paragraph')
     expect((cursor.content as Record<string, unknown>[])[0]?.type).toBe('image')
+  })
+
+  test('parses heading-flood and task-list shapes without quadratic split scans', () => {
+    const origSplit = String.prototype.split
+    let largeNewlineSplits = 0
+    String.prototype.split = function (
+      this: string,
+      separator: string | RegExp,
+      limit?: number
+    ): string[] {
+      if (separator === '\n' && this.length >= 1024) largeNewlineSplits += 1
+      return Reflect.apply(origSplit, this, [separator, limit]) as string[]
+    } as typeof String.prototype.split
+    try {
+      const shapes: Array<{ md: string; expectedFirstType?: string }> = [
+        { md: '# H\n\n'.repeat(1200) },
+        { md: '- [ ] a\n\n## H\n\n'.repeat(500), expectedFirstType: 'taskList' },
+        { md: `- [ ] a\n${'\n'.repeat(3000)}  nested\n`, expectedFirstType: 'taskList' }
+      ]
+      for (const { md, expectedFirstType } of shapes) {
+        largeNewlineSplits = 0
+        const doc = parseMarkdown(md)
+        expect(doc.content.length).toBeGreaterThan(0)
+        if (expectedFirstType) expect(doc.content[0]?.type).toBe(expectedFirstType)
+        // Only marked/preprocess may split the full input once or twice; unpatched
+        // @tiptap/core parseIndentedBlocks calls split('\n') once per block (500-1200+).
+        expect(largeNewlineSplits).toBeLessThan(10)
+      }
+    } finally {
+      String.prototype.split = origSplit
+    }
+  })
+
+  test('rejects non-ASCII whitespace lines in O(1) inside parseIndentedBlocks', () => {
+    const origIndexOf = String.prototype.indexOf
+    let newlineScans = 0
+    String.prototype.indexOf = function (this: string, search: string, pos?: number) {
+      if (search === '\n' && this.length >= 1024) newlineScans += 1
+      return origIndexOf.call(this, search, pos)
+    }
+    try {
+      const nbspFlood = '\u00A0\n\n'.repeat(2000)
+      const result = parseIndentedBlocks(
+        nbspFlood,
+        {
+          itemPattern: /^\s*[-+*]\s+\[([ xX])\]\s+(.*)$/,
+          extractItemData: (m) => ({ indentLevel: 0, mainContent: m[2] ?? '' }),
+          createToken: (data, nestedTokens) => ({ type: 'taskItem', ...data, nestedTokens })
+        },
+        { blockTokens: () => [], inlineTokens: () => [] }
+      )
+      expect(result).toBeUndefined()
+      // CommonMark blank-line check (/^[ \t\r]*$/) rejects line 0 immediately after 1 newline scan.
+      expect(newlineScans).toBe(1)
+    } finally {
+      String.prototype.indexOf = origIndexOf
+    }
   })
 })
