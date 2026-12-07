@@ -17,15 +17,28 @@ export function isLocalhostHost(hostname: string | null | undefined): boolean {
   return hostname === 'localhost' || hostname === '127.0.0.1'
 }
 
-function extractAuthority(
-  trimmed: string
-): { authority: string; authorityEnd: number; afterScheme: string } | null {
+function parseHttpUrlWithAuthority(
+  raw: unknown
+): { url: URL; authorityEnd: number; afterScheme: string } | null {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (!trimmed || hasControlOrBackslash(trimmed) || !HTTPS_OR_HTTP_PREFIX.test(trimmed)) return null
+
   const schemeEnd = trimmed.indexOf('://')
   if (schemeEnd === -1) return null
   const afterScheme = trimmed.slice(schemeEnd + 3)
   const authorityEnd = afterScheme.search(/[/?#]/)
   const authority = authorityEnd === -1 ? afterScheme : afterScheme.slice(0, authorityEnd)
-  return { authority, authorityEnd, afterScheme }
+  if (authority.includes('@')) return null
+
+  try {
+    const url = new URL(trimmed)
+    if (url.username || url.password) return null
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
+    return { url, authorityEnd, afterScheme }
+  } catch {
+    return null
+  }
 }
 
 /** Parses and validates a Supabase origin for `user_avatars` storage URLs. */
@@ -33,48 +46,33 @@ export function parseAllowedStorageOrigin(
   supabaseUrl?: string | null,
   options?: StorageOriginOptions
 ): string | null {
-  if (typeof supabaseUrl !== 'string') return null
-  const trimmed = supabaseUrl.trim()
-  if (!trimmed || hasControlOrBackslash(trimmed) || !HTTPS_OR_HTTP_PREFIX.test(trimmed)) return null
+  const parsed = parseHttpUrlWithAuthority(supabaseUrl)
+  if (!parsed) return null
 
-  const parts = extractAuthority(trimmed)
-  if (!parts || parts.authority.includes('@')) return null
-
-  try {
-    const parsed = new URL(trimmed)
-    if (parsed.username || parsed.password) return null
-    if (parsed.protocol === 'https:') return parsed.origin
-    if (
-      (options?.allowLocalhostHttp ?? true) &&
-      parsed.protocol === 'http:' &&
-      isLocalhostHost(parsed.hostname)
-    ) {
-      return parsed.origin
-    }
-    return null
-  } catch {
-    return null
+  const { url } = parsed
+  if (url.protocol === 'https:') return url.origin
+  if (
+    (options?.allowLocalhostHttp ?? true) &&
+    url.protocol === 'http:' &&
+    isLocalhostHost(url.hostname)
+  ) {
+    return url.origin
   }
+  return null
 }
 
 function hasSafeBucketPath(rawPath: string, normalizedPath: string): boolean {
-  if (!rawPath.startsWith(AVATAR_BUCKET_PREFIX)) return false
-  if (!normalizedPath.startsWith(AVATAR_BUCKET_PREFIX)) return false
-  if (rawPath.includes('//') || normalizedPath.includes('//')) return false
-  if (rawPath.includes('..') || normalizedPath.includes('..')) return false
-  if (ENCODED_TRAVERSAL_PATTERN.test(rawPath) || ENCODED_TRAVERSAL_PATTERN.test(normalizedPath)) {
-    return false
+  for (const path of [rawPath, normalizedPath]) {
+    if (!path.startsWith(AVATAR_BUCKET_PREFIX)) return false
+    if (path.includes('//') || path.includes('..') || ENCODED_TRAVERSAL_PATTERN.test(path)) {
+      return false
+    }
+    const tail = path.slice(AVATAR_BUCKET_PREFIX.length)
+    if (!tail || tail.split('/').some((seg) => !seg || seg === '.' || seg === '..')) return false
   }
 
-  const rawTail = rawPath.slice(AVATAR_BUCKET_PREFIX.length)
-  const normalizedTail = normalizedPath.slice(AVATAR_BUCKET_PREFIX.length)
-  if (!rawTail || !normalizedTail) return false
-
-  if (rawTail.split('/').some((seg) => !seg || seg === '.' || seg === '..')) return false
-  if (normalizedTail.split('/').some((seg) => !seg || seg === '.' || seg === '..')) return false
-
   try {
-    const decoded = decodeURIComponent(normalizedTail)
+    const decoded = decodeURIComponent(normalizedPath.slice(AVATAR_BUCKET_PREFIX.length))
     if (
       !decoded.trim() ||
       hasControlOrBackslash(decoded) ||
@@ -98,23 +96,10 @@ export function trustedAvatarUrl(
   allowedStorageOrigin?: string | null,
   options?: StorageOriginOptions
 ): string | null {
-  if (typeof raw !== 'string') return null
-  const trimmed = raw.trim()
-  if (!trimmed || hasControlOrBackslash(trimmed) || !HTTPS_OR_HTTP_PREFIX.test(trimmed)) return null
+  const parsed = parseHttpUrlWithAuthority(raw)
+  if (!parsed) return null
 
-  const parts = extractAuthority(trimmed)
-  if (!parts || parts.authority.includes('@')) return null
-
-  let url: URL
-  try {
-    url = new URL(trimmed)
-  } catch {
-    return null
-  }
-
-  if (url.username || url.password) return null
-  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
-
+  const { url, authorityEnd, afterScheme } = parsed
   if (
     url.protocol === 'https:' &&
     url.port === '' &&
@@ -126,8 +111,8 @@ export function trustedAvatarUrl(
   const storageOrigin = parseAllowedStorageOrigin(allowedStorageOrigin, options)
   if (!storageOrigin || url.origin !== storageOrigin) return null
 
-  if (parts.authorityEnd === -1 || parts.afterScheme[parts.authorityEnd] !== '/') return null
-  const rawPathAndRest = parts.afterScheme.slice(parts.authorityEnd)
+  if (authorityEnd === -1 || afterScheme[authorityEnd] !== '/') return null
+  const rawPathAndRest = afterScheme.slice(authorityEnd)
   const queryOrHash = rawPathAndRest.search(/[?#]/)
   const rawPath = queryOrHash === -1 ? rawPathAndRest : rawPathAndRest.slice(0, queryOrHash)
 

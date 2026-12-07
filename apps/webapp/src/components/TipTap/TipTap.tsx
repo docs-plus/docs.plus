@@ -1,4 +1,3 @@
-import Config from '@config'
 import { HyperlinkBase } from '@docs.plus/extension-hyperlink'
 import { HyperMultimediaKit, isMediaUrl } from '@docs.plus/extension-hypermultimedia'
 import { Indent } from '@docs.plus/extension-indent'
@@ -24,7 +23,7 @@ import { TIPTAP_NODES, type Transaction } from '@types'
 import { type CaretUser, getCursorUser } from '@utils/getCursorUser'
 import { captureMessageOnce } from '@utils/observability'
 import { sanitizeDiagramSvg } from '@utils/sanitizeContent'
-import { trustedAvatarUrl } from '@utils/trustedAvatarUrl'
+import { buildAvatarBucketUrl, trustedAvatarUrl } from '@utils/trustedAvatarUrl'
 import bash from 'highlight.js/lib/languages/bash'
 import css from 'highlight.js/lib/languages/css'
 import js from 'highlight.js/lib/languages/javascript'
@@ -355,11 +354,8 @@ const AVATAR_STAMP_PATTERN = /^[0-9TZ:.+-]{1,40}$/
 const resolveCaretAvatarUrl = (caretUser: CaretUser): string | null => {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
   const stamp = caretUser.avatarUpdatedAt != null ? String(caretUser.avatarUpdatedAt) : ''
-  if (supabaseUrl && USER_ID_PATTERN.test(caretUser.id) && AVATAR_STAMP_PATTERN.test(stamp)) {
-    const bucketUrl = trustedAvatarUrl(
-      Config.app.profile.getAvatarURL(caretUser.id, stamp),
-      supabaseUrl
-    )
+  if (USER_ID_PATTERN.test(caretUser.id) && AVATAR_STAMP_PATTERN.test(stamp)) {
+    const bucketUrl = buildAvatarBucketUrl(supabaseUrl, caretUser.id, stamp)
     if (bucketUrl) return bucketUrl
   }
   return trustedAvatarUrl(caretUser.avatarUrl, supabaseUrl)

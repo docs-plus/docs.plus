@@ -1,9 +1,6 @@
-// -----------------------------------------------------------------------------
-// Service Worker Extension for Docs.plus
-// Handles: Share target, Push notifications, Push subscription rotation
-// Version: 2.5.0 - Imported by Workbox sw.js via importScripts
-// (Workbox owns SKIP_WAITING and clients.claim() — no duplicate listeners here.)
-// -----------------------------------------------------------------------------
+// Service Worker Extension for Docs.plus (v2.5.0, imported by Workbox sw.js).
+// Handles share target, push notifications, and push subscription rotation.
+// Workbox owns SKIP_WAITING and clients.claim().
 
 console.info("[SW Extension] Push notification handlers loaded");
 
@@ -47,16 +44,7 @@ async function stashSharedFile(request) {
   }
 }
 
-// -----------------------------------------------------------------------------
-// Push Notification Handlers
-// -----------------------------------------------------------------------------
-
-/**
- * Build notification title based on type and sender.
- * @param {string} type
- * @param {string} senderName
- * @returns {string}
- */
+/** Build notification title based on type and sender. */
 function buildNotificationTitle(type, senderName) {
   const name = senderName || "Someone";
 
@@ -84,11 +72,7 @@ function buildNotificationTitle(type, senderName) {
   }
 }
 
-/**
- * Build notification body/preview text.
- * @param {object} data
- * @returns {string}
- */
+/** Build notification body/preview text. */
 function buildNotificationBody(data) {
   if (data.message_preview) {
     const maxLength = 100;
@@ -171,29 +155,45 @@ function isLocalhostHost(hostname) {
   return hostname === "localhost" || hostname === "127.0.0.1";
 }
 
+function parseHttpUrlWithAuthority(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || hasControlOrBackslash(trimmed) || !HTTPS_OR_HTTP_PREFIX.test(trimmed)) {
+    return null;
+  }
+
+  const schemeEnd = trimmed.indexOf("://");
+  if (schemeEnd === -1) return null;
+  const afterScheme = trimmed.slice(schemeEnd + 3);
+  const authorityEnd = afterScheme.search(/[/?#]/);
+  const authority = authorityEnd === -1 ? afterScheme : afterScheme.slice(0, authorityEnd);
+  if (authority.includes("@")) return null;
+
+  try {
+    const url = new URL(trimmed);
+    if (url.username || url.password) return null;
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    return { url, authorityEnd, afterScheme };
+  } catch {
+    return null;
+  }
+}
+
 function parseConfiguredStorageOrigin() {
   try {
-    const raw = new URL(self.location.href).searchParams.get("supabaseOrigin");
-    if (typeof raw !== "string") return null;
-    const trimmed = raw.trim();
-    if (!trimmed || hasControlOrBackslash(trimmed) || !HTTPS_OR_HTTP_PREFIX.test(trimmed)) {
-      return null;
-    }
+    const parsed = parseHttpUrlWithAuthority(
+      new URL(self.location.href).searchParams.get("supabaseOrigin")
+    );
+    if (!parsed) return null;
 
-    const afterScheme = trimmed.slice(trimmed.indexOf("://") + 3);
-    const authorityEnd = afterScheme.search(/[/?#]/);
-    const authority = authorityEnd === -1 ? afterScheme : afterScheme.slice(0, authorityEnd);
-    if (authority.includes("@")) return null;
-
-    const parsed = new URL(trimmed);
-    if (parsed.username || parsed.password) return null;
-    if (parsed.protocol === "https:") return parsed.origin;
+    const { url } = parsed;
+    if (url.protocol === "https:") return url.origin;
     if (
-      parsed.protocol === "http:" &&
+      url.protocol === "http:" &&
       isLocalhostHost(self.location?.hostname) &&
-      isLocalhostHost(parsed.hostname)
+      isLocalhostHost(url.hostname)
     ) {
-      return parsed.origin;
+      return url.origin;
     }
     return null;
   } catch {
@@ -204,22 +204,19 @@ function parseConfiguredStorageOrigin() {
 const ALLOWED_STORAGE_ORIGIN = parseConfiguredStorageOrigin();
 
 function hasSafeAvatarBucketPath(rawPath, normalizedPath) {
-  if (!rawPath.startsWith(AVATAR_BUCKET_PREFIX)) return false;
-  if (!normalizedPath.startsWith(AVATAR_BUCKET_PREFIX)) return false;
-  if (rawPath.includes("//") || normalizedPath.includes("//")) return false;
-  if (rawPath.includes("..") || normalizedPath.includes("..")) return false;
-  if (ENCODED_TRAVERSAL_PATTERN.test(rawPath) || ENCODED_TRAVERSAL_PATTERN.test(normalizedPath)) {
-    return false;
+  for (const path of [rawPath, normalizedPath]) {
+    if (!path.startsWith(AVATAR_BUCKET_PREFIX)) return false;
+    if (path.includes("//") || path.includes("..") || ENCODED_TRAVERSAL_PATTERN.test(path)) {
+      return false;
+    }
+    const tail = path.slice(AVATAR_BUCKET_PREFIX.length);
+    if (!tail || tail.split("/").some((seg) => !seg || seg === "." || seg === "..")) {
+      return false;
+    }
   }
 
-  const rawTail = rawPath.slice(AVATAR_BUCKET_PREFIX.length);
-  const normalizedTail = normalizedPath.slice(AVATAR_BUCKET_PREFIX.length);
-  if (!rawTail || !normalizedTail) return false;
-  if (rawTail.split("/").some((seg) => !seg || seg === "." || seg === "..")) return false;
-  if (normalizedTail.split("/").some((seg) => !seg || seg === "." || seg === "..")) return false;
-
   try {
-    const decoded = decodeURIComponent(normalizedTail);
+    const decoded = decodeURIComponent(normalizedPath.slice(AVATAR_BUCKET_PREFIX.length));
     if (
       !decoded.trim() ||
       hasControlOrBackslash(decoded) ||
@@ -241,29 +238,10 @@ function hasSafeAvatarBucketPath(rawPath, normalizedPath) {
 
 // Allows Google OAuth avatars and the configured Supabase origin's user_avatars bucket only.
 function trustedAvatarUrl(raw) {
-  if (typeof raw !== "string") return null;
-  const trimmed = raw.trim();
-  if (!trimmed || hasControlOrBackslash(trimmed) || !HTTPS_OR_HTTP_PREFIX.test(trimmed)) {
-    return null;
-  }
+  const parsed = parseHttpUrlWithAuthority(raw);
+  if (!parsed) return null;
 
-  const schemeEnd = trimmed.indexOf("://");
-  if (schemeEnd === -1) return null;
-  const afterScheme = trimmed.slice(schemeEnd + 3);
-  const authorityEnd = afterScheme.search(/[/?#]/);
-  const authority = authorityEnd === -1 ? afterScheme : afterScheme.slice(0, authorityEnd);
-  if (authority.includes("@")) return null;
-
-  let url;
-  try {
-    url = new URL(trimmed);
-  } catch {
-    return null;
-  }
-
-  if (url.username || url.password) return null;
-  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-
+  const { url, authorityEnd, afterScheme } = parsed;
   if (
     url.protocol === "https:" &&
     url.port === "" &&

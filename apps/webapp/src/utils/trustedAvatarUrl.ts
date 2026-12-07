@@ -1,9 +1,7 @@
 import {
-  buildAvatarBucketUrl,
   isLocalhostHost,
   parseAllowedStorageOrigin,
-  type StorageOriginOptions,
-  trustedAvatarUrl
+  type StorageOriginOptions
 } from '@docs.plus/pad-url'
 
 export {
@@ -12,7 +10,7 @@ export {
   parseAllowedStorageOrigin,
   type StorageOriginOptions,
   trustedAvatarUrl
-}
+} from '@docs.plus/pad-url'
 
 /** Builds `/sw.js` with the configured Supabase origin for push avatar checks. */
 export function getServiceWorkerUrl(
