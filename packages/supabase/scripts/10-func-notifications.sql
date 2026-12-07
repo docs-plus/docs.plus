@@ -20,24 +20,9 @@ begin
     ) then
         return null;
     end if;
-    if exists (
-        select 1
-          from public.channels c
-         where c.id = new.channel_id
-           and (
-               not internal.can_open_document(c.workspace_id, new.receiver_user_id)
-               or (
-                   c.type is distinct from 'PUBLIC'
-                   and not exists (
-                       select 1
-                         from public.channel_members cm
-                        where cm.channel_id = c.id
-                          and cm.member_id = new.receiver_user_id
-                          and cm.left_at is null
-                   )
-               )
-           )
-    ) then
+    if new.channel_id is not null
+       and not internal.can_access_notification_target(new.receiver_user_id, new.channel_id)
+    then
         return null;
     end if;
     return new;

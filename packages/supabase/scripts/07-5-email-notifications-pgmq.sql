@@ -482,7 +482,6 @@ begin
             n.sender_user_id,
             n.readed_at,
             c.workspace_id as channel_workspace_id,
-            c.type as channel_type,
             m.deleted_at as message_deleted_at,
             u.email as recipient_email,
             u.id as recipient_id,
@@ -585,18 +584,11 @@ begin
 
         -- Skip if recipient lost access to the document (revoked/expired grant, Invite only, or trashed)
         -- or is no longer an active member of a non-PUBLIC channel (#826).
-        if (doc_workspace_id is not null and not internal.can_open_document(doc_workspace_id, pending_email.user_id))
-           or (
-               pending_email.channel_id is not null
-               and pending_email.channel_type is distinct from 'PUBLIC'
-               and not exists (
-                   select 1
-                     from public.channel_members cm
-                    where cm.channel_id = pending_email.channel_id
-                      and cm.member_id = pending_email.user_id
-                      and cm.left_at is null
-               )
-           ) then
+        if not internal.can_access_notification_target(
+            pending_email.user_id,
+            pending_email.channel_id,
+            doc_workspace_id
+        ) then
             update public.email_queue
             set status = 'skipped',
                 error_message = 'Access revoked'
@@ -844,20 +836,10 @@ begin
         where eq.id = any(v_queue_ids)
           and n.readed_at is null
           and (n.message_id is null or m.deleted_at is null)
-          and (
-              coalesce(eq.workspace_id, c.workspace_id) is null
-              or internal.can_open_document(coalesce(eq.workspace_id, c.workspace_id), eq.user_id)
-          )
-          and (
-              n.channel_id is null
-              or c.type = 'PUBLIC'
-              or exists (
-                  select 1
-                    from public.channel_members cm
-                   where cm.channel_id = n.channel_id
-                     and cm.member_id = eq.user_id
-                     and cm.left_at is null
-              )
+          and internal.can_access_notification_target(
+              eq.user_id,
+              n.channel_id,
+              eq.workspace_id
           )
           and not (
               n.type <> 'reaction'
@@ -893,24 +875,11 @@ begin
                 when exists (
                     select 1
                       from public.notifications n
-                      left join public.channels c on c.id = n.channel_id
                      where n.id = eq.notification_id
-                       and (
-                           (
-                               coalesce(eq.workspace_id, c.workspace_id) is not null
-                               and not internal.can_open_document(coalesce(eq.workspace_id, c.workspace_id), eq.user_id)
-                           )
-                           or (
-                               n.channel_id is not null
-                               and c.type is distinct from 'PUBLIC'
-                               and not exists (
-                                   select 1
-                                     from public.channel_members cm
-                                    where cm.channel_id = n.channel_id
-                                      and cm.member_id = eq.user_id
-                                      and cm.left_at is null
-                               )
-                           )
+                       and not internal.can_access_notification_target(
+                           eq.user_id,
+                           n.channel_id,
+                           eq.workspace_id
                        )
                 ) then 'Access revoked'
                 when exists (

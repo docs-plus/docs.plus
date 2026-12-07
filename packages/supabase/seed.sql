@@ -991,155 +991,67 @@ begin
     return;
   end if;
 
-  -- Return filtered notifications based on workspace, read status, and inline access
-  if p_is_read then
-    return query
-    select json_build_object(
-      'id', n.id,
-      'type', n.type,
-      'sender_user_id', n.sender_user_id,
-      'receiver_user_id', n.receiver_user_id,
-      'message_id', n.message_id,
-      'channel_id', n.channel_id,
-      'workspace_id', c.workspace_id,
-      'heading_id', c.heading_id,
-      'message_preview', n.message_preview,
-      'created_at', n.created_at,
-      'readed_at', n.readed_at,
-      'action_url', n.action_url,
-      'baseline_at', n.baseline_at,
-      'sender', json_build_object(
-        'id', u.id,
-        'avatar_updated_at', u.avatar_updated_at,
-        'avatar_url', u.avatar_url,
-        'display_name', u.display_name,
-        'full_name', u.full_name,
-        'username', u.username
-      )
+  -- Return filtered notifications based on workspace, read status, and channel access.
+  -- Gated UNION ALL arms with per-branch ORDER BY preserve MergeAppend + One-Time Filter
+  -- so unread reads hit partial idx_notifications_receiver_unread_cover in generic plans too.
+  return query
+  select json_build_object(
+    'id', n.id,
+    'type', n.type,
+    'sender_user_id', n.sender_user_id,
+    'receiver_user_id', n.receiver_user_id,
+    'message_id', n.message_id,
+    'channel_id', n.channel_id,
+    'workspace_id', ac.workspace_id,
+    'heading_id', ac.heading_id,
+    'message_preview', n.message_preview,
+    'created_at', n.created_at,
+    'readed_at', n.readed_at,
+    'action_url', n.action_url,
+    'baseline_at', n.baseline_at,
+    'sender', json_build_object(
+      'id', u.id,
+      'avatar_updated_at', u.avatar_updated_at,
+      'avatar_url', u.avatar_url,
+      'display_name', u.display_name,
+      'full_name', u.full_name,
+      'username', u.username
     )
-    from public.notifications as n
-    left join public.channels as c on c.id = n.channel_id
-    left join public.document_access as da on da.document_id = c.workspace_id
-    left join public.users as u on n.sender_user_id = u.id
-    where n.receiver_user_id = v_uid
-      and n.readed_at is not null
-      and (
-        p_workspace_id is null
-        or n.channel_id is null
-        or c.workspace_id = p_workspace_id
-      )
-      and (
-        n.channel_id is null
-        or (
-          c.id is not null
-          and (
-            da.document_id is null
-            or (
-              not da.is_deleted
-              and (
-                not da.is_private
-                or coalesce(da.owner_id = v_uid, false)
-                or exists (
-                  select 1
-                  from public.document_access_grants as dag
-                  where dag.document_id = da.document_id
-                    and dag.user_id = v_uid
-                    and (dag.expires_at is null or dag.expires_at > now())
-                )
-              )
-            )
-          )
-          and (
-            c.type = 'PUBLIC'
-            or exists (
-              select 1
-              from public.channel_members as cm
-              where cm.channel_id = c.id
-                and cm.member_id = v_uid
-                and cm.left_at is null
-            )
-          )
-        )
-      )
-    order by n.created_at desc
-    limit v_limit offset v_offset;
-  else
-    return query
-    select json_build_object(
-      'id', n.id,
-      'type', n.type,
-      'sender_user_id', n.sender_user_id,
-      'receiver_user_id', n.receiver_user_id,
-      'message_id', n.message_id,
-      'channel_id', n.channel_id,
-      'workspace_id', c.workspace_id,
-      'heading_id', c.heading_id,
-      'message_preview', n.message_preview,
-      'created_at', n.created_at,
-      'readed_at', n.readed_at,
-      'action_url', n.action_url,
-      'baseline_at', n.baseline_at,
-      'sender', json_build_object(
-        'id', u.id,
-        'avatar_updated_at', u.avatar_updated_at,
-        'avatar_url', u.avatar_url,
-        'display_name', u.display_name,
-        'full_name', u.full_name,
-        'username', u.username
-      )
+  )
+  from (
+    (
+      select n_read.*
+      from public.notifications as n_read
+      where p_is_read is true
+        and n_read.receiver_user_id = v_uid
+        and n_read.readed_at is not null
+      order by n_read.created_at desc
     )
-    from public.notifications as n
-    left join public.channels as c on c.id = n.channel_id
-    left join public.document_access as da on da.document_id = c.workspace_id
-    left join public.users as u on n.sender_user_id = u.id
-    where n.receiver_user_id = v_uid
-      and n.readed_at is null
-      and (
-        p_workspace_id is null
-        or n.channel_id is null
-        or c.workspace_id = p_workspace_id
-      )
-      and (
-        n.channel_id is null
-        or (
-          c.id is not null
-          and (
-            da.document_id is null
-            or (
-              not da.is_deleted
-              and (
-                not da.is_private
-                or coalesce(da.owner_id = v_uid, false)
-                or exists (
-                  select 1
-                  from public.document_access_grants as dag
-                  where dag.document_id = da.document_id
-                    and dag.user_id = v_uid
-                    and (dag.expires_at is null or dag.expires_at > now())
-                )
-              )
-            )
-          )
-          and (
-            c.type = 'PUBLIC'
-            or exists (
-              select 1
-              from public.channel_members as cm
-              where cm.channel_id = c.id
-                and cm.member_id = v_uid
-                and cm.left_at is null
-            )
-          )
-        )
-      )
-    order by n.created_at desc
-    limit v_limit offset v_offset;
-  end if;
+    union all
+    (
+      select n_unread.*
+      from public.notifications as n_unread
+      where p_is_read is not true
+        and n_unread.receiver_user_id = v_uid
+        and n_unread.readed_at is null
+      order by n_unread.created_at desc
+    )
+  ) as n
+  left join internal.accessible_channels as ac on ac.channel_id = n.channel_id
+  left join public.users as u on n.sender_user_id = u.id
+  where (n.channel_id is null or ac.channel_id is not null)
+    and (
+      p_workspace_id is null
+      or n.channel_id is null
+      or ac.workspace_id = p_workspace_id
+    )
+  order by n.created_at desc
+  limit v_limit offset v_offset;
 end;
 $$;
 
 comment on function public.get_workspace_notifications(uuid, varchar, int, int, boolean) is
-'Returns notifications for the authenticated caller, optionally filtered by workspace, with workspace/heading context, pagination, read/unread filtering, and inline channel/document access checks.';
+'Returns notifications for the authenticated caller, optionally filtered by workspace, with workspace/heading context, pagination, read/unread filtering, and channel/document access checks via internal.accessible_channels.';
 
 -- ============================================================
 -- Hardening: pin search_path = public on functions defined above
@@ -2713,7 +2625,6 @@ begin
             n.sender_user_id,
             n.readed_at,
             c.workspace_id as channel_workspace_id,
-            c.type as channel_type,
             m.deleted_at as message_deleted_at,
             u.email as recipient_email,
             u.id as recipient_id,
@@ -2816,18 +2727,11 @@ begin
 
         -- Skip if recipient lost access to the document (revoked/expired grant, Invite only, or trashed)
         -- or is no longer an active member of a non-PUBLIC channel (#826).
-        if (doc_workspace_id is not null and not internal.can_open_document(doc_workspace_id, pending_email.user_id))
-           or (
-               pending_email.channel_id is not null
-               and pending_email.channel_type is distinct from 'PUBLIC'
-               and not exists (
-                   select 1
-                     from public.channel_members cm
-                    where cm.channel_id = pending_email.channel_id
-                      and cm.member_id = pending_email.user_id
-                      and cm.left_at is null
-               )
-           ) then
+        if not internal.can_access_notification_target(
+            pending_email.user_id,
+            pending_email.channel_id,
+            doc_workspace_id
+        ) then
             update public.email_queue
             set status = 'skipped',
                 error_message = 'Access revoked'
@@ -3075,20 +2979,10 @@ begin
         where eq.id = any(v_queue_ids)
           and n.readed_at is null
           and (n.message_id is null or m.deleted_at is null)
-          and (
-              coalesce(eq.workspace_id, c.workspace_id) is null
-              or internal.can_open_document(coalesce(eq.workspace_id, c.workspace_id), eq.user_id)
-          )
-          and (
-              n.channel_id is null
-              or c.type = 'PUBLIC'
-              or exists (
-                  select 1
-                    from public.channel_members cm
-                   where cm.channel_id = n.channel_id
-                     and cm.member_id = eq.user_id
-                     and cm.left_at is null
-              )
+          and internal.can_access_notification_target(
+              eq.user_id,
+              n.channel_id,
+              eq.workspace_id
           )
           and not (
               n.type <> 'reaction'
@@ -3124,24 +3018,11 @@ begin
                 when exists (
                     select 1
                       from public.notifications n
-                      left join public.channels c on c.id = n.channel_id
                      where n.id = eq.notification_id
-                       and (
-                           (
-                               coalesce(eq.workspace_id, c.workspace_id) is not null
-                               and not internal.can_open_document(coalesce(eq.workspace_id, c.workspace_id), eq.user_id)
-                           )
-                           or (
-                               n.channel_id is not null
-                               and c.type is distinct from 'PUBLIC'
-                               and not exists (
-                                   select 1
-                                     from public.channel_members cm
-                                    where cm.channel_id = n.channel_id
-                                      and cm.member_id = eq.user_id
-                                      and cm.left_at is null
-                               )
-                           )
+                       and not internal.can_access_notification_target(
+                           eq.user_id,
+                           n.channel_id,
+                           eq.workspace_id
                        )
                 ) then 'Access revoked'
                 when exists (
@@ -5945,7 +5826,7 @@ $$;
 COMMENT ON FUNCTION internal.can_read_channel(varchar) IS
 'PUBLIC bypass + active channel membership; read-eligibility predicate. False on a trashed document or an Invite-only document where the caller is neither owner nor active grantee.';
 
--- Four-tier chat write gates (#826). Keep both copies of the write-gate predicate identical.
+-- Four-tier chat write gates (#826). Keep all three copies of the write-gate predicate identical.
 CREATE OR REPLACE FUNCTION internal.can_post_in_document(p_document_id varchar, p_user_id uuid)
 RETURNS boolean
 LANGUAGE sql STABLE
@@ -6019,6 +5900,146 @@ $$;
 
 COMMENT ON FUNCTION internal.can_post_in_channel(varchar) IS
 'Single-hop channel post-eligibility predicate: authenticated caller, readable PUBLIC or active member channel, not soft-deleted, and post access via general_access (edit/comment), ownership, or an active can_post grant.';
+
+CREATE OR REPLACE FUNCTION internal.can_post_as_channel_member(p_channel_id varchar)
+RETURNS boolean
+LANGUAGE sql STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT auth.uid() IS NOT NULL
+    AND EXISTS (
+      SELECT 1 FROM public.channel_members cm
+      JOIN public.channels c ON c.id = cm.channel_id
+      WHERE cm.channel_id = p_channel_id
+        AND cm.member_id  = auth.uid()
+        AND cm.left_at IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM public.document_access da
+          WHERE da.document_id = c.workspace_id
+            AND (
+              da.is_deleted
+              OR (
+                da.general_access NOT IN ('edit', 'comment')
+                AND coalesce(da.owner_id = auth.uid(), false) = false
+                AND NOT EXISTS (
+                  SELECT 1 FROM public.document_access_grants g
+                  WHERE g.document_id = da.document_id
+                    AND g.user_id = auth.uid()
+                    AND g.can_post = true
+                    AND (g.expires_at IS NULL OR g.expires_at > now())
+                )
+              )
+            )
+        )
+    );
+$$;
+
+COMMENT ON FUNCTION internal.can_post_as_channel_member(varchar) IS
+'Single-hop active channel member + post-eligibility predicate (for chat media uploads): authenticated active channel member (left_at IS NULL), not soft-deleted, and post access via general_access (edit/comment), ownership, or an active can_post grant.';
+
+-- =====================================================================
+-- Shared non-hot-path notification access seams
+-- =====================================================================
+-- Defined after 08-channel_members.sql so SQL-language bodies and views
+-- resolve public.channels, public.channel_members, public.document_access,
+-- and public.document_access_grants cleanly on a fresh-volume seed.
+
+-- Shared channel/document access gate for definer email-queue workers and the
+-- BEFORE INSERT notification trigger. Keeps SECURITY INVOKER so it adds no
+-- extra definer boundary; delegates document checks to internal.can_open_document.
+CREATE OR REPLACE FUNCTION internal.can_access_notification_target(
+  p_user_id uuid,
+  p_channel_id varchar,
+  p_workspace_id varchar DEFAULT NULL
+)
+RETURNS boolean
+LANGUAGE sql STABLE
+SECURITY INVOKER
+SET search_path = public
+AS $$
+  SELECT CASE
+    WHEN p_channel_id IS NULL THEN
+      p_workspace_id IS NULL
+      OR internal.can_open_document(p_workspace_id, p_user_id)
+    ELSE
+      EXISTS (
+        SELECT 1
+          FROM public.channels c
+         WHERE c.id = p_channel_id
+           AND (
+             c.workspace_id IS NULL
+             OR internal.can_open_document(c.workspace_id, p_user_id)
+           )
+           AND (
+             p_workspace_id IS NULL
+             OR p_workspace_id = c.workspace_id
+             OR internal.can_open_document(p_workspace_id, p_user_id)
+           )
+           AND (
+             c.type = 'PUBLIC'
+             OR EXISTS (
+               SELECT 1
+                 FROM public.channel_members cm
+                WHERE cm.channel_id = c.id
+                  AND cm.member_id = p_user_id
+                  AND cm.left_at IS NULL
+             )
+           )
+      )
+  END;
+$$;
+
+COMMENT ON FUNCTION internal.can_access_notification_target(uuid, varchar, varchar) IS
+'Shared notification target access check for definer email-queue workers and skip_unopenable_notification. Allows account-wide rows (null channel and workspace); otherwise requires openable document(s) and PUBLIC or active channel membership.';
+
+REVOKE ALL ON FUNCTION internal.can_access_notification_target(uuid, varchar, varchar) FROM PUBLIC, anon, authenticated;
+
+-- Shared security_invoker view for SECURITY DEFINER notification RPCs.
+-- Postgres inlines this view into outer joins/EXISTS probes without
+-- materializing public.channels; fails closed when auth.uid() IS NULL.
+CREATE OR REPLACE VIEW internal.accessible_channels
+WITH (security_invoker = true) AS
+SELECT
+  c.id AS channel_id,
+  c.workspace_id,
+  c.heading_id
+FROM public.channels AS c
+LEFT JOIN public.document_access AS da
+  ON da.document_id = c.workspace_id
+WHERE (SELECT auth.uid()) IS NOT NULL
+  AND (
+    da.document_id IS NULL
+    OR (
+      NOT da.is_deleted
+      AND (
+        NOT da.is_private
+        OR coalesce(da.owner_id = (SELECT auth.uid()), false)
+        OR EXISTS (
+          SELECT 1
+          FROM public.document_access_grants AS dag
+          WHERE dag.document_id = da.document_id
+            AND dag.user_id = (SELECT auth.uid())
+            AND (dag.expires_at IS NULL OR dag.expires_at > now())
+        )
+      )
+    )
+  )
+  AND (
+    c.type = 'PUBLIC'
+    OR EXISTS (
+      SELECT 1
+      FROM public.channel_members AS cm
+      WHERE cm.channel_id = c.id
+        AND cm.member_id = (SELECT auth.uid())
+        AND cm.left_at IS NULL
+    )
+  );
+
+COMMENT ON VIEW internal.accessible_channels IS
+'Channels readable by the authenticated caller (security_invoker). Used by SECURITY DEFINER notification RPCs so document_access, document_access_grants, and channel visibility live in one inlined SQL seam.';
+
+REVOKE ALL ON internal.accessible_channels FROM PUBLIC, anon, authenticated;
 
 
 -- ============================================================================
@@ -8534,24 +8555,9 @@ begin
     ) then
         return null;
     end if;
-    if exists (
-        select 1
-          from public.channels c
-         where c.id = new.channel_id
-           and (
-               not internal.can_open_document(c.workspace_id, new.receiver_user_id)
-               or (
-                   c.type is distinct from 'PUBLIC'
-                   and not exists (
-                       select 1
-                         from public.channel_members cm
-                        where cm.channel_id = c.id
-                          and cm.member_id = new.receiver_user_id
-                          and cm.left_at is null
-                   )
-               )
-           )
-    ) then
+    if new.channel_id is not null
+       and not internal.can_access_notification_target(new.receiver_user_id, new.channel_id)
+    then
         return null;
     end if;
     return new;
@@ -9781,7 +9787,7 @@ begin
     */
 
     -- 1) Single COUNT(*) FILTER pass over the partial unread index, grouped by channel_id
-    --    before joining channels and document_access so access checks run once per channel.
+    --    before joining internal.accessible_channels so access checks run once per channel.
     with grouped as (
         select
             n.channel_id,
@@ -9799,45 +9805,15 @@ begin
         coalesce(sum(g.unread_mention_count), 0)::bigint
     into v_unread_count, v_unread_mention_count
     from grouped as g
-    left join public.channels as c on c.id = g.channel_id
-    left join public.document_access as da on da.document_id = c.workspace_id
+    left join internal.accessible_channels as ac on ac.channel_id = g.channel_id
     where (
-            _workspace_id is null
-            or g.channel_id is null
-            or c.workspace_id = _workspace_id
+            g.channel_id is null
+            or ac.channel_id is not null
           )
       and (
-            g.channel_id is null
-            or (
-                c.id is not null
-                and (
-                    da.document_id is null
-                    or (
-                        not da.is_deleted
-                        and (
-                            not da.is_private
-                            or coalesce(da.owner_id = v_uid, false)
-                            or exists (
-                                select 1
-                                from public.document_access_grants as dag
-                                where dag.document_id = da.document_id
-                                  and dag.user_id = v_uid
-                                  and (dag.expires_at is null or dag.expires_at > now())
-                            )
-                        )
-                    )
-                )
-                and (
-                    c.type = 'PUBLIC'
-                    or exists (
-                        select 1
-                        from public.channel_members as cm
-                        where cm.channel_id = c.id
-                          and cm.member_id = v_uid
-                          and cm.left_at is null
-                    )
-                )
-            )
+            _workspace_id is null
+            or g.channel_id is null
+            or ac.workspace_id = _workspace_id
           );
 
     -- 2) Last 10 unread notifications (with workspace/heading context and embedded sender data)
@@ -9853,8 +9829,8 @@ begin
                 n.type,
                 n.message_id,
                 n.channel_id,
-                c.workspace_id,
-                c.heading_id,
+                ac.workspace_id,
+                ac.heading_id,
                 n.action_url,
                 n.message_preview,
                 n.created_at,
@@ -9869,48 +9845,18 @@ begin
                     'avatar_updated_at', u.avatar_updated_at
                 ) as sender
             from public.notifications as n
-            left join public.channels as c on c.id = n.channel_id
-            left join public.document_access as da on da.document_id = c.workspace_id
+            left join internal.accessible_channels as ac on ac.channel_id = n.channel_id
             left join public.users as u on u.id = n.sender_user_id
             where n.receiver_user_id = v_uid
               and n.readed_at is null
               and (
-                  _workspace_id is null
-                  or n.channel_id is null
-                  or c.workspace_id = _workspace_id
+                  n.channel_id is null
+                  or ac.channel_id is not null
               )
               and (
-                  n.channel_id is null
-                  or (
-                      c.id is not null
-                      and (
-                          da.document_id is null
-                          or (
-                              not da.is_deleted
-                              and (
-                                  not da.is_private
-                                  or coalesce(da.owner_id = v_uid, false)
-                                  or exists (
-                                      select 1
-                                      from public.document_access_grants as dag
-                                      where dag.document_id = da.document_id
-                                        and dag.user_id = v_uid
-                                        and (dag.expires_at is null or dag.expires_at > now())
-                                  )
-                              )
-                          )
-                      )
-                      and (
-                          c.type = 'PUBLIC'
-                          or exists (
-                              select 1
-                              from public.channel_members as cm
-                              where cm.channel_id = c.id
-                                and cm.member_id = v_uid
-                                and cm.left_at is null
-                          )
-                      )
-                  )
+                  _workspace_id is null
+                  or n.channel_id is null
+                  or ac.workspace_id = _workspace_id
               )
             order by n.created_at desc
             limit 10
@@ -9930,8 +9876,8 @@ begin
                 n.type,
                 n.message_id,
                 n.channel_id,
-                c.workspace_id,
-                c.heading_id,
+                ac.workspace_id,
+                ac.heading_id,
                 n.action_url,
                 n.message_preview,
                 n.created_at,
@@ -9946,49 +9892,19 @@ begin
                     'avatar_updated_at', u.avatar_updated_at
                 ) as sender
             from public.notifications as n
-            left join public.channels as c on c.id = n.channel_id
-            left join public.document_access as da on da.document_id = c.workspace_id
+            left join internal.accessible_channels as ac on ac.channel_id = n.channel_id
             left join public.users as u on u.id = n.sender_user_id
             where n.receiver_user_id = v_uid
               and n.type = 'mention'::public.notification_category
               and n.readed_at is null
               and (
-                  _workspace_id is null
-                  or n.channel_id is null
-                  or c.workspace_id = _workspace_id
+                  n.channel_id is null
+                  or ac.channel_id is not null
               )
               and (
-                  n.channel_id is null
-                  or (
-                      c.id is not null
-                      and (
-                          da.document_id is null
-                          or (
-                              not da.is_deleted
-                              and (
-                                  not da.is_private
-                                  or coalesce(da.owner_id = v_uid, false)
-                                  or exists (
-                                      select 1
-                                      from public.document_access_grants as dag
-                                      where dag.document_id = da.document_id
-                                        and dag.user_id = v_uid
-                                        and (dag.expires_at is null or dag.expires_at > now())
-                                  )
-                              )
-                          )
-                      )
-                      and (
-                          c.type = 'PUBLIC'
-                          or exists (
-                              select 1
-                              from public.channel_members as cm
-                              where cm.channel_id = c.id
-                                and cm.member_id = v_uid
-                                and cm.left_at is null
-                          )
-                      )
-                  )
+                  _workspace_id is null
+                  or n.channel_id is null
+                  or ac.workspace_id = _workspace_id
               )
             order by n.created_at desc
             limit 10
@@ -10005,7 +9921,7 @@ end;
 $$;
 
 comment on function public.notifications_summary(varchar) is
-'Returns unread counts (via a single channel-grouped COUNT(*) FILTER pass) and the latest 10 unread / mention notifications with workspace/heading context for auth.uid(), enforcing inline document_access and channel visibility.';
+'Returns unread counts (via a single channel-grouped COUNT(*) FILTER pass) and the latest 10 unread / mention notifications with workspace/heading context for auth.uid(), enforcing channel/document access via internal.accessible_channels.';
 -----------------------------------
 
 create or replace function public.get_unread_notifications_paginated(
@@ -10037,8 +9953,8 @@ begin
                 n.type,
                 n.message_id,
                 n.channel_id,
-                c.workspace_id,
-                c.heading_id,
+                ac.workspace_id,
+                ac.heading_id,
                 n.message_preview,
                 n.action_url,
                 n.created_at,
@@ -10053,8 +9969,7 @@ begin
                     'avatar_updated_at', u.avatar_updated_at
                 ) as sender
             from public.notifications as n
-            left join public.channels as c on c.id = n.channel_id
-            left join public.document_access as da on da.document_id = c.workspace_id
+            left join internal.accessible_channels as ac on ac.channel_id = n.channel_id
             left join public.users as u on u.id = n.sender_user_id
             where n.receiver_user_id = v_uid
               and n.readed_at is null
@@ -10063,45 +9978,16 @@ begin
                   _type is null
                   or n.type::text = _type
               )
+              and (
+                  n.channel_id is null
+                  or ac.channel_id is not null
+              )
               -- If _workspace_id is NULL, no workspace filter; otherwise match.
               -- System notifications (no channel) are always included.
               and (
                   _workspace_id is null
                   or n.channel_id is null
-                  or c.workspace_id = _workspace_id
-              )
-              and (
-                  n.channel_id is null
-                  or (
-                      c.id is not null
-                      and (
-                          da.document_id is null
-                          or (
-                              not da.is_deleted
-                              and (
-                                  not da.is_private
-                                  or coalesce(da.owner_id = v_uid, false)
-                                  or exists (
-                                      select 1
-                                      from public.document_access_grants as dag
-                                      where dag.document_id = da.document_id
-                                        and dag.user_id = v_uid
-                                        and (dag.expires_at is null or dag.expires_at > now())
-                                  )
-                              )
-                          )
-                      )
-                      and (
-                          c.type = 'PUBLIC'
-                          or exists (
-                              select 1
-                              from public.channel_members as cm
-                              where cm.channel_id = c.id
-                                and cm.member_id = v_uid
-                                and cm.left_at is null
-                          )
-                      )
-                  )
+                  or ac.workspace_id = _workspace_id
               )
             order by n.created_at desc
             limit v_limit
@@ -10111,7 +9997,7 @@ end;
 $$;
 
 comment on function public.get_unread_notifications_paginated(varchar, text, int, int) is
-'Returns paginated unread notifications with workspace/heading context for auth.uid(), enforcing inline document_access and channel visibility.';
+'Returns paginated unread notifications with workspace/heading context for auth.uid(), enforcing channel/document access via internal.accessible_channels.';
 
 -------------------------
 
@@ -10272,51 +10158,21 @@ begin
         coalesce(sum(g.direct_count), 0)::bigint as direct_unread_count,
         coalesce(sum(g.passive_count), 0)::bigint as passive_unread_count
     from grouped as g
-    left join public.channels as c on c.id = g.channel_id
-    left join public.document_access as da on da.document_id = c.workspace_id
+    left join internal.accessible_channels as ac on ac.channel_id = g.channel_id
     where (
-            p_workspace_id is null
-            or g.channel_id is null
-            or c.workspace_id = p_workspace_id
+            g.channel_id is null
+            or ac.channel_id is not null
           )
       and (
-            g.channel_id is null
-            or (
-                c.id is not null
-                and (
-                    da.document_id is null
-                    or (
-                        not da.is_deleted
-                        and (
-                            not da.is_private
-                            or coalesce(da.owner_id = v_uid, false)
-                            or exists (
-                                select 1
-                                from public.document_access_grants as dag
-                                where dag.document_id = da.document_id
-                                  and dag.user_id = v_uid
-                                  and (dag.expires_at is null or dag.expires_at > now())
-                            )
-                        )
-                    )
-                )
-                and (
-                    c.type = 'PUBLIC'
-                    or exists (
-                        select 1
-                        from public.channel_members as cm
-                        where cm.channel_id = c.id
-                          and cm.member_id = v_uid
-                          and cm.left_at is null
-                    )
-                )
-            )
+            p_workspace_id is null
+            or g.channel_id is null
+            or ac.workspace_id = p_workspace_id
           );
 end;
 $$;
 
 comment on function public.get_unread_notif_counts(varchar) is
-'Returns direct (mention, reply, channel_event, system_alert) and passive (content_change, reaction, message) unread notification counts for auth.uid(), grouped by channel_id before inline document_access filtering. Includes channel_id IS NULL account-wide rows in every workspace.';
+'Returns direct (mention, reply, channel_event, system_alert) and passive (content_change, reaction, message) unread notification counts for auth.uid(), grouped by channel_id before filtering via internal.accessible_channels. Includes channel_id IS NULL account-wide rows in every workspace.';
 
 -----------------------------------
 -- Per-workspace direct/passive unread counts for Home & Settings document rows (#862).
@@ -10369,47 +10225,19 @@ begin
         group by n.channel_id
     )
     select
-        c.workspace_id,
+        ac.workspace_id,
         coalesce(sum(g.direct_count), 0)::bigint as direct_unread_count,
         coalesce(sum(g.passive_count), 0)::bigint as passive_unread_count
     from grouped as g
-    join public.channels as c on c.id = g.channel_id
-    left join public.document_access as da on da.document_id = c.workspace_id
-    where c.workspace_id = any(p_workspace_ids)
-      and (
-          da.document_id is null
-          or (
-              not da.is_deleted
-              and (
-                  not da.is_private
-                  or coalesce(da.owner_id = v_uid, false)
-                  or exists (
-                      select 1
-                      from public.document_access_grants as dag
-                      where dag.document_id = da.document_id
-                        and dag.user_id = v_uid
-                        and (dag.expires_at is null or dag.expires_at > now())
-                  )
-              )
-          )
-      )
-      and (
-          c.type = 'PUBLIC'
-          or exists (
-              select 1
-              from public.channel_members as cm
-              where cm.channel_id = c.id
-                and cm.member_id = v_uid
-                and cm.left_at is null
-          )
-      )
-    group by c.workspace_id
+    join internal.accessible_channels as ac on ac.channel_id = g.channel_id
+    where ac.workspace_id = any(p_workspace_ids)
+    group by ac.workspace_id
     having coalesce(sum(g.direct_count), 0) + coalesce(sum(g.passive_count), 0) > 0;
 end;
 $$;
 
 comment on function public.get_unread_counts_by_workspace(text[]) is
-'Returns per-workspace direct and passive unread notification counts for auth.uid() across the requested workspace IDs, grouped by channel_id before inline document_access and channel visibility checks.';
+'Returns per-workspace direct and passive unread notification counts for auth.uid() across the requested workspace IDs, grouped by channel_id before filtering via internal.accessible_channels.';
 
 -----------------------------------
 CREATE OR REPLACE FUNCTION public.get_channel_notif_state(
@@ -10437,7 +10265,8 @@ $$;
 --
 -- Product invariant: docs.plus workspaces are document slugs. Opening any doc
 -- auto-bootstraps the workspace and joins the caller. Membership is self-service
--- on a public document. A Private document refuses everyone but its owner (#396).
+-- on a public document. An Invite-only document admits only its owner and
+-- active grantees (#396, #826); trashed documents refuse everyone (#856).
 CREATE OR REPLACE FUNCTION public.join_workspace(
     _workspace_id VARCHAR(36)
 )
@@ -10557,7 +10386,7 @@ $$;
 COMMENT ON FUNCTION public.join_workspace(VARCHAR(36)) IS
 'Adds the currently authenticated user to the specified workspace.
 Returns TRUE if successful or if user is already a member.
-Raises 42501 for a Private document the caller does not own.';
+Raises 42501 when the document is trashed or Invite-only and the caller is neither owner nor active grantee.';
 
 REVOKE ALL ON FUNCTION public.join_workspace(VARCHAR(36)) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.join_workspace(VARCHAR(36)) TO authenticated, service_role;
@@ -11033,8 +10862,10 @@ grant execute on function public.advance_read_cursor(varchar, bigint) to authent
 revoke execute on function public.advance_read_cursor(varchar, bigint) from anon, public;
 
 -- mark_workspace_notifications_as_read: bulk-marks unread notifications for a
--- workspace (or all workspaces when p_workspace_id IS NULL), including account-wide
--- rows (channel_id IS NULL), suppressing per-row broadcasts and emitting one BULK_READ (#858).
+-- workspace (or all accessible workspaces when p_workspace_id IS NULL), including
+-- account-wide rows (channel_id IS NULL), gated on internal.accessible_channels
+-- so revoked, expired, trashed, or non-member rows stay untouched and never leak
+-- counts. Suppresses per-row broadcasts and emits one BULK_READ (#858).
 create or replace function public.mark_workspace_notifications_as_read(
   p_workspace_id varchar default null
 ) returns integer
@@ -11069,13 +10900,12 @@ begin
    where n.receiver_user_id = v_uid
      and n.readed_at is null
      and (
-       p_workspace_id is null
-       or n.channel_id is null
+       n.channel_id is null
        or exists (
          select 1
-           from public.channels c
-          where c.id = n.channel_id
-            and c.workspace_id = p_workspace_id
+           from internal.accessible_channels ac
+          where ac.channel_id = n.channel_id
+            and (p_workspace_id is null or ac.workspace_id = p_workspace_id)
        )
      );
 
@@ -11110,8 +10940,8 @@ grant execute on function public.mark_workspace_notifications_as_read(varchar) t
 
 -- ---------------------------------------------------------------------------
 -- Authorization for `chatroom-read:{channel_id}` private topic.
---   - internal.is_channel_member admits active members only, and on a Private
---     document only its owner.
+--   - internal.is_channel_member admits active members only, and on an
+--     Invite-only document only its owner or an active grantee (false if trashed).
 --   - `realtime.messages` RLS is already enabled by 07-3-notification-broadcast.
 --   - 14-char prefix `chatroom-read:` -> substring starts at position 15.
 -- ---------------------------------------------------------------------------
@@ -11464,8 +11294,9 @@ on conflict (id) do update set
 
 -- Path layout: `{userId}/{channelId}/{uuid}.ext` — ownership + channel membership gate reads.
 -- In EXISTS (FROM channels c), qualify objects.name: bare `name` binds to c.name.
--- Members read every object and upload through internal.is_channel_member. Anon and
--- signed-in non-members read only objects that a live message names (#432).
+-- Members read every object via internal.is_channel_member and upload via
+-- internal.can_post_as_channel_member. Anon and signed-in non-members read
+-- only objects that a live message names (#432).
 -- All arms carry the Private gate (#396), and a past member (left_at set) loses member read.
 drop policy if exists "Media files are publicly accessible" on storage.objects;
 drop policy if exists "User can upload media files" on storage.objects;
@@ -11525,8 +11356,7 @@ create policy "User can upload own channel chat media" on storage.objects
     for insert to authenticated with check (
         bucket_id = 'media'
         and (storage.foldername(objects.name))[1] = (select auth.uid())::text
-        and internal.is_channel_member((storage.foldername(objects.name))[2])
-        and internal.can_post_in_channel((storage.foldername(objects.name))[2])
+        and internal.can_post_as_channel_member((storage.foldername(objects.name))[2])
     );
 
 create policy "User can update own chat media" on storage.objects
@@ -11579,14 +11409,16 @@ REVOKE ALL ON FUNCTION internal.can_open_document(varchar, uuid)    FROM PUBLIC,
 REVOKE ALL ON FUNCTION internal.is_workspace_member(varchar)        FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION internal.is_channel_member(varchar)          FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION internal.can_read_channel(varchar)           FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION internal.can_post_in_document(varchar, uuid) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION internal.can_post_in_channel(varchar)        FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION internal.can_post_in_document(varchar, uuid)    FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION internal.can_post_in_channel(varchar)           FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION internal.can_post_as_channel_member(varchar)    FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION internal.can_open_document(varchar, uuid)    TO anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION internal.is_workspace_member(varchar)        TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION internal.is_channel_member(varchar)          TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION internal.can_read_channel(varchar)           TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION internal.can_post_in_document(varchar, uuid) TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION internal.can_post_in_channel(varchar)        TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION internal.can_post_as_channel_member(varchar) TO authenticated, service_role;
 
 -- Table privileges for authenticated + service_role.
 -- Newer Supabase local stacks no longer auto-GRANT ALL on public tables to
@@ -11708,7 +11540,12 @@ CREATE POLICY channels_member_insert ON public.channels
   FOR INSERT TO authenticated
   WITH CHECK (
     created_by = (select auth.uid())
-    AND internal.is_workspace_member(workspace_id)
+    AND EXISTS (
+      SELECT 1 FROM public.workspace_members wm
+      WHERE wm.workspace_id = channels.workspace_id
+        AND wm.member_id = (select auth.uid())
+        AND wm.left_at IS NULL
+    )
     AND internal.can_post_in_document(workspace_id, (select auth.uid()))
   );
 
@@ -11979,6 +11816,7 @@ ALTER FUNCTION internal.can_read_channel(p_channel_id character varying) SET sea
 ALTER FUNCTION internal.can_open_document(p_document_id character varying, p_user_id uuid) SET search_path = public;
 ALTER FUNCTION internal.can_post_in_document(p_document_id character varying, p_user_id uuid) SET search_path = public;
 ALTER FUNCTION internal.can_post_in_channel(p_channel_id character varying) SET search_path = public;
+ALTER FUNCTION internal.can_post_as_channel_member(p_channel_id character varying) SET search_path = public;
 
 -- ============================================================
 -- v2 chatroom RPC grants (paired with migrations 20260513140500..20260513141500).

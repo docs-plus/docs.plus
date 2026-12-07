@@ -22,7 +22,7 @@ begin
 end
 $$;
 
-select plan(28);
+select plan(36);
 
 -- Seed owner (a1), peer (a2), and erased account (a3).
 insert into auth.users (id, email) values
@@ -211,10 +211,16 @@ select is(
     'non-owner global get_unread_notifications_paginated excludes Invite only rows'
 );
 
--- Attempt to mark the hidden Invite only notification read.
+-- Attempt to mark the hidden Invite only notification read via direct UPDATE and RPC.
 update public.notifications
    set readed_at = now()
  where id = '82400000-0000-4000-8000-0000000000f1';
+
+select is(
+    public.mark_workspace_notifications_as_read('82400000-0000-4000-8000-0000000000d1'),
+    0,
+    'non-owner mark_workspace_notifications_as_read returns 0 on Invite only workspace'
+);
 
 -- 10-12. Positive control: owner still sees their bookmark stats and notifications.
 set local request.jwt.claims to '{"sub":"82400000-0000-4000-8000-0000000000a1","role":"authenticated"}';
@@ -237,13 +243,48 @@ select is(
     'owner gets unread notification count on own Invite only document'
 );
 
--- 13. Confirm non-owner UPDATE on Invite only notification changed 0 rows.
+select is(
+    public.mark_workspace_notifications_as_read('82400000-0000-4000-8000-0000000000d1'),
+    1,
+    'owner mark_workspace_notifications_as_read marks own Invite only notification read'
+);
+
+-- 13. Confirm non-owner UPDATE and mark_workspace_notifications_as_read left f1 unread, while owner f3 was marked read.
 reset role;
 select is(
     (select readed_at from public.notifications where id = '82400000-0000-4000-8000-0000000000f1'),
     null::timestamptz,
-    'non-owner cannot update notification on Invite only document via RLS'
+    'non-owner cannot update notification on Invite only document via RLS or RPC'
 );
+
+select isnt(
+    (select readed_at from public.notifications where id = '82400000-0000-4000-8000-0000000000f3'),
+    null::timestamptz,
+    'owner notification on Invite only document was stamped read by RPC'
+);
+
+-- Seed a hidden GROUP-channel notification for departed member a2 (c3 has left_at set)
+-- plus an account-wide system_alert (f2) and verify global mark_workspace_notifications_as_read(null)
+-- marks ONLY the accessible alert and leaves both f1 (Invite only) and f6 (departed GROUP) unread.
+update public.channel_members
+   set left_at = null
+ where channel_id = '82400000-0000-4000-8000-0000000000c3'
+   and member_id = '82400000-0000-4000-8000-0000000000a2';
+
+insert into public.notifications (id, receiver_user_id, sender_user_id, channel_id, type, message_preview)
+values (
+    '82400000-0000-4000-8000-0000000000f6',
+    '82400000-0000-4000-8000-0000000000a2',
+    '82400000-0000-4000-8000-0000000000a1',
+    '82400000-0000-4000-8000-0000000000c3',
+    'mention',
+    'group mention before departure'
+);
+
+update public.channel_members
+   set left_at = now() - interval '2 hours'
+ where channel_id = '82400000-0000-4000-8000-0000000000c3'
+   and member_id = '82400000-0000-4000-8000-0000000000a2';
 
 -- 14-15. Account-wide (channel_id IS NULL) notifications remain readable and updatable for live accounts.
 insert into public.notifications (id, receiver_user_id, type, message_preview)
@@ -252,6 +293,12 @@ values (
     '82400000-0000-4000-8000-0000000000a2',
     'system_alert',
     'account-wide alert for peer'
+),
+(
+    '82400000-0000-4000-8000-0000000000f7',
+    '82400000-0000-4000-8000-0000000000a2',
+    'system_alert',
+    'second account-wide alert for global mark-read'
 );
 
 set local role authenticated;
@@ -267,11 +314,51 @@ update public.notifications
    set readed_at = now()
  where id = '82400000-0000-4000-8000-0000000000f2';
 
+select is(
+    public.mark_workspace_notifications_as_read('82400000-0000-4000-8000-0000000000d2'),
+    1,
+    'scoped mark_workspace_notifications_as_read marks account-wide alert only and skips departed GROUP channel'
+);
+
 reset role;
 select isnt(
     (select readed_at from public.notifications where id = '82400000-0000-4000-8000-0000000000f2'),
     null::timestamptz,
     'live account marks account-wide notification read'
+);
+
+select is(
+    (select readed_at from public.notifications where id = '82400000-0000-4000-8000-0000000000f6'),
+    null::timestamptz,
+    'departed GROUP channel notification stays unread after scoped mark_workspace_notifications_as_read'
+);
+
+-- Insert one more account-wide alert to prove global mark_workspace_notifications_as_read(null)
+-- excludes both f1 (Invite only) and f6 (departed GROUP) from v_marked and from UPDATE.
+insert into public.notifications (id, receiver_user_id, type, message_preview)
+values (
+    '82400000-0000-4000-8000-0000000000f8',
+    '82400000-0000-4000-8000-0000000000a2',
+    'system_alert',
+    'global mark-read control'
+);
+
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"82400000-0000-4000-8000-0000000000a2","role":"authenticated"}';
+
+select is(
+    public.mark_workspace_notifications_as_read(null),
+    1,
+    'global mark_workspace_notifications_as_read(null) counts only accessible notifications'
+);
+
+reset role;
+select is(
+    (select count(*)::int from public.notifications
+      where id in ('82400000-0000-4000-8000-0000000000f1', '82400000-0000-4000-8000-0000000000f6')
+        and readed_at is null),
+    2,
+    'global mark_workspace_notifications_as_read(null) leaves hidden Invite-only and departed GROUP rows unread'
 );
 
 -- 16-17. Erased account stays blocked from updating both channel-linked and account-wide notifications.
@@ -285,17 +372,23 @@ update public.notifications
     '82400000-0000-4000-8000-0000000000f5'
  );
 
+select is(
+    public.mark_workspace_notifications_as_read(null),
+    0,
+    'erased account mark_workspace_notifications_as_read(null) returns 0'
+);
+
 reset role;
 select is(
     (select readed_at from public.notifications where id = '82400000-0000-4000-8000-0000000000f4'),
     null::timestamptz,
-    'erased account cannot update channel-linked notification via RLS'
+    'erased account cannot update channel-linked notification via RLS or RPC'
 );
 
 select is(
     (select readed_at from public.notifications where id = '82400000-0000-4000-8000-0000000000f5'),
     null::timestamptz,
-    'erased account cannot update account-wide notification via RLS'
+    'erased account cannot update account-wide notification via RLS or RPC'
 );
 
 -- 18-23. Re-joining via join_workspace clears workspace_members.left_at and PUBLIC channel_members.left_at.

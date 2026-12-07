@@ -46,155 +46,67 @@ begin
     return;
   end if;
 
-  -- Return filtered notifications based on workspace, read status, and inline access
-  if p_is_read then
-    return query
-    select json_build_object(
-      'id', n.id,
-      'type', n.type,
-      'sender_user_id', n.sender_user_id,
-      'receiver_user_id', n.receiver_user_id,
-      'message_id', n.message_id,
-      'channel_id', n.channel_id,
-      'workspace_id', c.workspace_id,
-      'heading_id', c.heading_id,
-      'message_preview', n.message_preview,
-      'created_at', n.created_at,
-      'readed_at', n.readed_at,
-      'action_url', n.action_url,
-      'baseline_at', n.baseline_at,
-      'sender', json_build_object(
-        'id', u.id,
-        'avatar_updated_at', u.avatar_updated_at,
-        'avatar_url', u.avatar_url,
-        'display_name', u.display_name,
-        'full_name', u.full_name,
-        'username', u.username
-      )
+  -- Return filtered notifications based on workspace, read status, and channel access.
+  -- Gated UNION ALL arms with per-branch ORDER BY preserve MergeAppend + One-Time Filter
+  -- so unread reads hit partial idx_notifications_receiver_unread_cover in generic plans too.
+  return query
+  select json_build_object(
+    'id', n.id,
+    'type', n.type,
+    'sender_user_id', n.sender_user_id,
+    'receiver_user_id', n.receiver_user_id,
+    'message_id', n.message_id,
+    'channel_id', n.channel_id,
+    'workspace_id', ac.workspace_id,
+    'heading_id', ac.heading_id,
+    'message_preview', n.message_preview,
+    'created_at', n.created_at,
+    'readed_at', n.readed_at,
+    'action_url', n.action_url,
+    'baseline_at', n.baseline_at,
+    'sender', json_build_object(
+      'id', u.id,
+      'avatar_updated_at', u.avatar_updated_at,
+      'avatar_url', u.avatar_url,
+      'display_name', u.display_name,
+      'full_name', u.full_name,
+      'username', u.username
     )
-    from public.notifications as n
-    left join public.channels as c on c.id = n.channel_id
-    left join public.document_access as da on da.document_id = c.workspace_id
-    left join public.users as u on n.sender_user_id = u.id
-    where n.receiver_user_id = v_uid
-      and n.readed_at is not null
-      and (
-        p_workspace_id is null
-        or n.channel_id is null
-        or c.workspace_id = p_workspace_id
-      )
-      and (
-        n.channel_id is null
-        or (
-          c.id is not null
-          and (
-            da.document_id is null
-            or (
-              not da.is_deleted
-              and (
-                not da.is_private
-                or coalesce(da.owner_id = v_uid, false)
-                or exists (
-                  select 1
-                  from public.document_access_grants as dag
-                  where dag.document_id = da.document_id
-                    and dag.user_id = v_uid
-                    and (dag.expires_at is null or dag.expires_at > now())
-                )
-              )
-            )
-          )
-          and (
-            c.type = 'PUBLIC'
-            or exists (
-              select 1
-              from public.channel_members as cm
-              where cm.channel_id = c.id
-                and cm.member_id = v_uid
-                and cm.left_at is null
-            )
-          )
-        )
-      )
-    order by n.created_at desc
-    limit v_limit offset v_offset;
-  else
-    return query
-    select json_build_object(
-      'id', n.id,
-      'type', n.type,
-      'sender_user_id', n.sender_user_id,
-      'receiver_user_id', n.receiver_user_id,
-      'message_id', n.message_id,
-      'channel_id', n.channel_id,
-      'workspace_id', c.workspace_id,
-      'heading_id', c.heading_id,
-      'message_preview', n.message_preview,
-      'created_at', n.created_at,
-      'readed_at', n.readed_at,
-      'action_url', n.action_url,
-      'baseline_at', n.baseline_at,
-      'sender', json_build_object(
-        'id', u.id,
-        'avatar_updated_at', u.avatar_updated_at,
-        'avatar_url', u.avatar_url,
-        'display_name', u.display_name,
-        'full_name', u.full_name,
-        'username', u.username
-      )
+  )
+  from (
+    (
+      select n_read.*
+      from public.notifications as n_read
+      where p_is_read is true
+        and n_read.receiver_user_id = v_uid
+        and n_read.readed_at is not null
+      order by n_read.created_at desc
     )
-    from public.notifications as n
-    left join public.channels as c on c.id = n.channel_id
-    left join public.document_access as da on da.document_id = c.workspace_id
-    left join public.users as u on n.sender_user_id = u.id
-    where n.receiver_user_id = v_uid
-      and n.readed_at is null
-      and (
-        p_workspace_id is null
-        or n.channel_id is null
-        or c.workspace_id = p_workspace_id
-      )
-      and (
-        n.channel_id is null
-        or (
-          c.id is not null
-          and (
-            da.document_id is null
-            or (
-              not da.is_deleted
-              and (
-                not da.is_private
-                or coalesce(da.owner_id = v_uid, false)
-                or exists (
-                  select 1
-                  from public.document_access_grants as dag
-                  where dag.document_id = da.document_id
-                    and dag.user_id = v_uid
-                    and (dag.expires_at is null or dag.expires_at > now())
-                )
-              )
-            )
-          )
-          and (
-            c.type = 'PUBLIC'
-            or exists (
-              select 1
-              from public.channel_members as cm
-              where cm.channel_id = c.id
-                and cm.member_id = v_uid
-                and cm.left_at is null
-            )
-          )
-        )
-      )
-    order by n.created_at desc
-    limit v_limit offset v_offset;
-  end if;
+    union all
+    (
+      select n_unread.*
+      from public.notifications as n_unread
+      where p_is_read is not true
+        and n_unread.receiver_user_id = v_uid
+        and n_unread.readed_at is null
+      order by n_unread.created_at desc
+    )
+  ) as n
+  left join internal.accessible_channels as ac on ac.channel_id = n.channel_id
+  left join public.users as u on n.sender_user_id = u.id
+  where (n.channel_id is null or ac.channel_id is not null)
+    and (
+      p_workspace_id is null
+      or n.channel_id is null
+      or ac.workspace_id = p_workspace_id
+    )
+  order by n.created_at desc
+  limit v_limit offset v_offset;
 end;
 $$;
 
 comment on function public.get_workspace_notifications(uuid, varchar, int, int, boolean) is
-'Returns notifications for the authenticated caller, optionally filtered by workspace, with workspace/heading context, pagination, read/unread filtering, and inline channel/document access checks.';
+'Returns notifications for the authenticated caller, optionally filtered by workspace, with workspace/heading context, pagination, read/unread filtering, and channel/document access checks via internal.accessible_channels.';
 
 -- ============================================================
 -- Hardening: pin search_path = public on functions defined above

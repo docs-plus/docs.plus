@@ -23,14 +23,16 @@ REVOKE ALL ON FUNCTION internal.can_open_document(varchar, uuid)    FROM PUBLIC,
 REVOKE ALL ON FUNCTION internal.is_workspace_member(varchar)        FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION internal.is_channel_member(varchar)          FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION internal.can_read_channel(varchar)           FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION internal.can_post_in_document(varchar, uuid) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION internal.can_post_in_channel(varchar)        FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION internal.can_post_in_document(varchar, uuid)    FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION internal.can_post_in_channel(varchar)           FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION internal.can_post_as_channel_member(varchar)    FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION internal.can_open_document(varchar, uuid)    TO anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION internal.is_workspace_member(varchar)        TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION internal.is_channel_member(varchar)          TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION internal.can_read_channel(varchar)           TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION internal.can_post_in_document(varchar, uuid) TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION internal.can_post_in_channel(varchar)        TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION internal.can_post_as_channel_member(varchar) TO authenticated, service_role;
 
 -- Table privileges for authenticated + service_role.
 -- Newer Supabase local stacks no longer auto-GRANT ALL on public tables to
@@ -152,7 +154,12 @@ CREATE POLICY channels_member_insert ON public.channels
   FOR INSERT TO authenticated
   WITH CHECK (
     created_by = (select auth.uid())
-    AND internal.is_workspace_member(workspace_id)
+    AND EXISTS (
+      SELECT 1 FROM public.workspace_members wm
+      WHERE wm.workspace_id = channels.workspace_id
+        AND wm.member_id = (select auth.uid())
+        AND wm.left_at IS NULL
+    )
     AND internal.can_post_in_document(workspace_id, (select auth.uid()))
   );
 
@@ -423,6 +430,7 @@ ALTER FUNCTION internal.can_read_channel(p_channel_id character varying) SET sea
 ALTER FUNCTION internal.can_open_document(p_document_id character varying, p_user_id uuid) SET search_path = public;
 ALTER FUNCTION internal.can_post_in_document(p_document_id character varying, p_user_id uuid) SET search_path = public;
 ALTER FUNCTION internal.can_post_in_channel(p_channel_id character varying) SET search_path = public;
+ALTER FUNCTION internal.can_post_as_channel_member(p_channel_id character varying) SET search_path = public;
 
 -- ============================================================
 -- v2 chatroom RPC grants (paired with migrations 20260513140500..20260513141500).

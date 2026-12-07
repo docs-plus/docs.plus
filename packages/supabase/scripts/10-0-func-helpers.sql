@@ -247,7 +247,7 @@ $$;
 COMMENT ON FUNCTION internal.can_read_channel(varchar) IS
 'PUBLIC bypass + active channel membership; read-eligibility predicate. False on a trashed document or an Invite-only document where the caller is neither owner nor active grantee.';
 
--- Four-tier chat write gates (#826). Keep both copies of the write-gate predicate identical.
+-- Four-tier chat write gates (#826). Keep all three copies of the write-gate predicate identical.
 CREATE OR REPLACE FUNCTION internal.can_post_in_document(p_document_id varchar, p_user_id uuid)
 RETURNS boolean
 LANGUAGE sql STABLE
@@ -321,3 +321,143 @@ $$;
 
 COMMENT ON FUNCTION internal.can_post_in_channel(varchar) IS
 'Single-hop channel post-eligibility predicate: authenticated caller, readable PUBLIC or active member channel, not soft-deleted, and post access via general_access (edit/comment), ownership, or an active can_post grant.';
+
+CREATE OR REPLACE FUNCTION internal.can_post_as_channel_member(p_channel_id varchar)
+RETURNS boolean
+LANGUAGE sql STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT auth.uid() IS NOT NULL
+    AND EXISTS (
+      SELECT 1 FROM public.channel_members cm
+      JOIN public.channels c ON c.id = cm.channel_id
+      WHERE cm.channel_id = p_channel_id
+        AND cm.member_id  = auth.uid()
+        AND cm.left_at IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM public.document_access da
+          WHERE da.document_id = c.workspace_id
+            AND (
+              da.is_deleted
+              OR (
+                da.general_access NOT IN ('edit', 'comment')
+                AND coalesce(da.owner_id = auth.uid(), false) = false
+                AND NOT EXISTS (
+                  SELECT 1 FROM public.document_access_grants g
+                  WHERE g.document_id = da.document_id
+                    AND g.user_id = auth.uid()
+                    AND g.can_post = true
+                    AND (g.expires_at IS NULL OR g.expires_at > now())
+                )
+              )
+            )
+        )
+    );
+$$;
+
+COMMENT ON FUNCTION internal.can_post_as_channel_member(varchar) IS
+'Single-hop active channel member + post-eligibility predicate (for chat media uploads): authenticated active channel member (left_at IS NULL), not soft-deleted, and post access via general_access (edit/comment), ownership, or an active can_post grant.';
+
+-- =====================================================================
+-- Shared non-hot-path notification access seams
+-- =====================================================================
+-- Defined after 08-channel_members.sql so SQL-language bodies and views
+-- resolve public.channels, public.channel_members, public.document_access,
+-- and public.document_access_grants cleanly on a fresh-volume seed.
+
+-- Shared channel/document access gate for definer email-queue workers and the
+-- BEFORE INSERT notification trigger. Keeps SECURITY INVOKER so it adds no
+-- extra definer boundary; delegates document checks to internal.can_open_document.
+CREATE OR REPLACE FUNCTION internal.can_access_notification_target(
+  p_user_id uuid,
+  p_channel_id varchar,
+  p_workspace_id varchar DEFAULT NULL
+)
+RETURNS boolean
+LANGUAGE sql STABLE
+SECURITY INVOKER
+SET search_path = public
+AS $$
+  SELECT CASE
+    WHEN p_channel_id IS NULL THEN
+      p_workspace_id IS NULL
+      OR internal.can_open_document(p_workspace_id, p_user_id)
+    ELSE
+      EXISTS (
+        SELECT 1
+          FROM public.channels c
+         WHERE c.id = p_channel_id
+           AND (
+             c.workspace_id IS NULL
+             OR internal.can_open_document(c.workspace_id, p_user_id)
+           )
+           AND (
+             p_workspace_id IS NULL
+             OR p_workspace_id = c.workspace_id
+             OR internal.can_open_document(p_workspace_id, p_user_id)
+           )
+           AND (
+             c.type = 'PUBLIC'
+             OR EXISTS (
+               SELECT 1
+                 FROM public.channel_members cm
+                WHERE cm.channel_id = c.id
+                  AND cm.member_id = p_user_id
+                  AND cm.left_at IS NULL
+             )
+           )
+      )
+  END;
+$$;
+
+COMMENT ON FUNCTION internal.can_access_notification_target(uuid, varchar, varchar) IS
+'Shared notification target access check for definer email-queue workers and skip_unopenable_notification. Allows account-wide rows (null channel and workspace); otherwise requires openable document(s) and PUBLIC or active channel membership.';
+
+REVOKE ALL ON FUNCTION internal.can_access_notification_target(uuid, varchar, varchar) FROM PUBLIC, anon, authenticated;
+
+-- Shared security_invoker view for SECURITY DEFINER notification RPCs.
+-- Postgres inlines this view into outer joins/EXISTS probes without
+-- materializing public.channels; fails closed when auth.uid() IS NULL.
+CREATE OR REPLACE VIEW internal.accessible_channels
+WITH (security_invoker = true) AS
+SELECT
+  c.id AS channel_id,
+  c.workspace_id,
+  c.heading_id
+FROM public.channels AS c
+LEFT JOIN public.document_access AS da
+  ON da.document_id = c.workspace_id
+WHERE (SELECT auth.uid()) IS NOT NULL
+  AND (
+    da.document_id IS NULL
+    OR (
+      NOT da.is_deleted
+      AND (
+        NOT da.is_private
+        OR coalesce(da.owner_id = (SELECT auth.uid()), false)
+        OR EXISTS (
+          SELECT 1
+          FROM public.document_access_grants AS dag
+          WHERE dag.document_id = da.document_id
+            AND dag.user_id = (SELECT auth.uid())
+            AND (dag.expires_at IS NULL OR dag.expires_at > now())
+        )
+      )
+    )
+  )
+  AND (
+    c.type = 'PUBLIC'
+    OR EXISTS (
+      SELECT 1
+      FROM public.channel_members AS cm
+      WHERE cm.channel_id = c.id
+        AND cm.member_id = (SELECT auth.uid())
+        AND cm.left_at IS NULL
+    )
+  );
+
+COMMENT ON VIEW internal.accessible_channels IS
+'Channels readable by the authenticated caller (security_invoker). Used by SECURITY DEFINER notification RPCs so document_access, document_access_grants, and channel visibility live in one inlined SQL seam.';
+
+REVOKE ALL ON internal.accessible_channels FROM PUBLIC, anon, authenticated;

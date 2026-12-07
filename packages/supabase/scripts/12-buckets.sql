@@ -132,8 +132,9 @@ on conflict (id) do update set
 
 -- Path layout: `{userId}/{channelId}/{uuid}.ext` — ownership + channel membership gate reads.
 -- In EXISTS (FROM channels c), qualify objects.name: bare `name` binds to c.name.
--- Members read every object and upload through internal.is_channel_member. Anon and
--- signed-in non-members read only objects that a live message names (#432).
+-- Members read every object via internal.is_channel_member and upload via
+-- internal.can_post_as_channel_member. Anon and signed-in non-members read
+-- only objects that a live message names (#432).
 -- All arms carry the Private gate (#396), and a past member (left_at set) loses member read.
 drop policy if exists "Media files are publicly accessible" on storage.objects;
 drop policy if exists "User can upload media files" on storage.objects;
@@ -193,8 +194,7 @@ create policy "User can upload own channel chat media" on storage.objects
     for insert to authenticated with check (
         bucket_id = 'media'
         and (storage.foldername(objects.name))[1] = (select auth.uid())::text
-        and internal.is_channel_member((storage.foldername(objects.name))[2])
-        and internal.can_post_in_channel((storage.foldername(objects.name))[2])
+        and internal.can_post_as_channel_member((storage.foldername(objects.name))[2])
     );
 
 create policy "User can update own chat media" on storage.objects

@@ -23,7 +23,7 @@ begin
 end
 $$;
 
-select plan(76);
+select plan(96);
 
 -- ============================================================================
 -- Fixture users (826 prefix)
@@ -97,9 +97,24 @@ select is(
 
 select is(
     has_function_privilege('anon', 'internal.can_post_in_document(character varying, uuid)', 'EXECUTE')
-    or has_function_privilege('anon', 'internal.can_post_in_channel(character varying)', 'EXECUTE'),
+    or has_function_privilege('anon', 'internal.can_post_in_channel(character varying)', 'EXECUTE')
+    or has_function_privilege('anon', 'internal.can_post_as_channel_member(character varying)', 'EXECUTE'),
     false,
     'anon cannot execute internal write-gate helpers'
+);
+
+select is(
+    has_function_privilege('anon', 'internal.can_access_notification_target(uuid, character varying, character varying)', 'EXECUTE')
+    or has_function_privilege('authenticated', 'internal.can_access_notification_target(uuid, character varying, character varying)', 'EXECUTE'),
+    false,
+    'browser roles cannot execute internal.can_access_notification_target'
+);
+
+select is(
+    has_table_privilege('anon', 'internal.accessible_channels', 'SELECT')
+    or has_table_privilege('authenticated', 'internal.accessible_channels', 'SELECT'),
+    false,
+    'browser roles have no SELECT privilege on internal.accessible_channels'
 );
 
 -- ============================================================================
@@ -341,6 +356,12 @@ select is(
     'full grantee get_workspace_notifications (read) sees Invite-only row'
 );
 
+select is(
+    (select count(*)::int from public.get_workspace_notifications(null, '82600000-0000-4000-8000-0000000000d1', 10, 0, null)),
+    1,
+    'full grantee get_workspace_notifications (p_is_read=null) defaults to unread Invite-only row'
+);
+
 -- ============================================================================
 -- 25-28. edit (a3, unexpired) and comment (a4) CAN write on Invite-only doc d1
 -- ============================================================================
@@ -422,6 +443,12 @@ select is(
     (select count(*)::int from public.get_workspace_notifications(null, '82600000-0000-4000-8000-0000000000d1', 10, 0, true)),
     1,
     'view grantee get_workspace_notifications (read) sees Invite-only row'
+);
+
+select is(
+    public.mark_workspace_notifications_as_read('82600000-0000-4000-8000-0000000000d1'),
+    1,
+    'view grantee can mark own Invite-only notification read via mark_workspace_notifications_as_read'
 );
 
 select lives_ok(
@@ -555,6 +582,18 @@ select is(
     'expired grantee get_workspace_notifications returns 0 rows'
 );
 
+select is(
+    public.mark_workspace_notifications_as_read('82600000-0000-4000-8000-0000000000d1'),
+    0,
+    'expired grantee mark_workspace_notifications_as_read returns 0 on Invite-only doc'
+);
+
+select is(
+    public.mark_workspace_notifications_as_read(null),
+    0,
+    'expired grantee global mark_workspace_notifications_as_read(null) returns 0'
+);
+
 select throws_ok(
     $$insert into public.messages (channel_id, user_id, content)
       values ('82600000-0000-4000-8000-0000000000d1', '82600000-0000-4000-8000-0000000000a6', 'expired msg')$$,
@@ -575,7 +614,26 @@ select is(
     'revoked user notifications_summary returns 0'
 );
 
+select is(
+    public.mark_workspace_notifications_as_read('82600000-0000-4000-8000-0000000000d1'),
+    0,
+    'revoked user mark_workspace_notifications_as_read returns 0 on Invite-only doc'
+);
+
+select is(
+    public.mark_workspace_notifications_as_read(null),
+    0,
+    'revoked user global mark_workspace_notifications_as_read(null) returns 0'
+);
+
 reset role;
+select is(
+    (select count(*)::int from public.notifications
+      where id in ('82600000-0000-4000-8000-0000000000f5', '82600000-0000-4000-8000-0000000000f6')
+        and readed_at is null),
+    2,
+    'expired and revoked Invite-only notifications stay unread after mark_workspace_notifications_as_read'
+);
 select is(
     (select count(*)::int from storage.objects
       where bucket_id = 'media'
@@ -625,6 +683,46 @@ select lives_ok(
     $$insert into public.messages (channel_id, user_id, content)
       values ('82600000-0000-4000-8000-0000000000d3', '82600000-0000-4000-8000-0000000000a5', 'general comment floor beats view grant')$$,
     'general_access=comment floor allows posting even with view personal grant'
+);
+
+-- Single-hop membership invariants: a7 is NOT a workspace/channel member of comment-floor doc d3
+-- and must be refused on BOTH channels_member_insert and chat media upload.
+set local request.jwt.claims to '{"sub":"82600000-0000-4000-8000-0000000000a7","role":"authenticated"}';
+select throws_ok(
+    $$insert into public.channels (workspace_id, heading_id, created_by, name, slug)
+      values ('82600000-0000-4000-8000-0000000000d3', 'h-nonmember-826', '82600000-0000-4000-8000-0000000000a7', 'Blocked', 'h-nonmember-826')$$,
+    '42501', null,
+    'single-hop channels_member_insert refuses non-workspace-member even on general_access=comment doc'
+);
+
+select throws_ok(
+    $$insert into storage.objects (bucket_id, name)
+      values ('media', '82600000-0000-4000-8000-0000000000a7/82600000-0000-4000-8000-0000000000d3/nonmember.png')$$,
+    '42501', null,
+    'single-hop can_post_as_channel_member refuses non-channel-member upload on PUBLIC comment doc'
+);
+
+-- Departed workspace & channel member (left_at set) is also refused by both single-hop policies.
+reset role;
+insert into public.workspace_members (workspace_id, member_id, left_at)
+values ('82600000-0000-4000-8000-0000000000d3', '82600000-0000-4000-8000-0000000000a7', now() - interval '1 hour');
+insert into public.channel_members (channel_id, member_id, left_at)
+values ('82600000-0000-4000-8000-0000000000d3', '82600000-0000-4000-8000-0000000000a7', now() - interval '1 hour');
+
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"82600000-0000-4000-8000-0000000000a7","role":"authenticated"}';
+select throws_ok(
+    $$insert into public.channels (workspace_id, heading_id, created_by, name, slug)
+      values ('82600000-0000-4000-8000-0000000000d3', 'h-left-826', '82600000-0000-4000-8000-0000000000a7', 'Left', 'h-left-826')$$,
+    '42501', null,
+    'single-hop channels_member_insert refuses departed workspace member (left_at set)'
+);
+
+select throws_ok(
+    $$insert into storage.objects (bucket_id, name)
+      values ('media', '82600000-0000-4000-8000-0000000000a7/82600000-0000-4000-8000-0000000000d3/left.png')$$,
+    '42501', null,
+    'single-hop can_post_as_channel_member refuses departed channel member upload (left_at set)'
 );
 
 -- ============================================================================
@@ -765,6 +863,50 @@ select is(
     (select count(*)::int from public.get_workspace_notifications(null, '82600000-0000-4000-8000-0000000000d1', 10, 0, false)),
     0,
     'trashed is_deleted hides get_workspace_notifications even from active full grantee'
+);
+
+select is(
+    public.mark_workspace_notifications_as_read('82600000-0000-4000-8000-0000000000d1'),
+    0,
+    'trashed is_deleted blocks mark_workspace_notifications_as_read even for active full grantee'
+);
+
+select is(
+    public.mark_workspace_notifications_as_read(null),
+    0,
+    'trashed is_deleted blocks global mark_workspace_notifications_as_read(null) even for active full grantee'
+);
+
+-- Direct edge-case checks for internal.can_access_notification_target (definer-only helper).
+reset role;
+select is(
+    (select readed_at from public.notifications where id = '82600000-0000-4000-8000-0000000000f1'),
+    null::timestamptz,
+    'trashed doc notification remains unread after active full grantee mark_workspace_notifications_as_read'
+);
+
+select is(
+    internal.can_access_notification_target('82600000-0000-4000-8000-0000000000a7', null, null),
+    true,
+    'can_access_notification_target allows account-wide rows (null channel and workspace)'
+);
+
+select is(
+    internal.can_access_notification_target('82600000-0000-4000-8000-0000000000a7', null, '82600000-0000-4000-8000-0000000000d1'),
+    false,
+    'can_access_notification_target denies channel-less row scoped to closed/trashed workspace'
+);
+
+select is(
+    internal.can_access_notification_target('82600000-0000-4000-8000-0000000000a2', '82600000-0000-4000-8000-000000000999', null),
+    false,
+    'can_access_notification_target fails closed when channel does not exist'
+);
+
+select is(
+    internal.can_access_notification_target('82600000-0000-4000-8000-0000000000a2', '82600000-0000-4000-8000-0000000000d3', '82600000-0000-4000-8000-0000000000d1'),
+    false,
+    'can_access_notification_target denies mismatched closed/trashed p_workspace_id on open channel'
 );
 
 -- ============================================================================

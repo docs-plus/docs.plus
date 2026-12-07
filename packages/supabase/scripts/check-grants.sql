@@ -28,7 +28,7 @@ authenticated_definer_ok(schema_name, fn) as (
     'admin_get_failed_push_subs', 'admin_get_recent_push_activity',
     'is_admin'])
   union all
-  select 'internal', unnest(array['can_open_document', 'is_workspace_member', 'is_channel_member', 'can_read_channel', 'can_post_in_document', 'can_post_in_channel'])),
+  select 'internal', unnest(array['can_open_document', 'is_workspace_member', 'is_channel_member', 'can_read_channel', 'can_post_in_document', 'can_post_in_channel', 'can_post_as_channel_member'])),
 rels as (
   select c.oid, c.relname::text as relname, c.relkind, c.relrowsecurity
   from pg_class c join pg_namespace n on n.oid = c.relnamespace

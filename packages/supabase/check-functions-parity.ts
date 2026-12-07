@@ -1,10 +1,10 @@
 #!/usr/bin/env bun
 /**
- * Script–migration function parity. Fails when a function lives in both trees and its
- * effective scripts/ body differs from its newest migrations/ body. A later DROP is a drop.
- * Migration-only functions print as info: prod-only RPCs and one-shot helpers live there.
- * It also fails when the Private read clauses, post write-gate clauses, or notification
- * access clauses drift out of sync.
+ * Script–migration function & view parity. Fails when a function or view lives in both trees
+ * and its effective scripts/ body differs from its newest migrations/ body. A later DROP is a
+ * drop. Migration-only objects print as info: prod-only RPCs and one-shot helpers live there.
+ * It also fails when the Private read clauses, post write-gate clauses, or shared notification
+ * and email-queue access seams drift out of sync.
  */
 
 import { readdir, readFile } from 'fs/promises'
@@ -78,6 +78,8 @@ const NAME = String.raw`((?:"?\w+"?\.)?"?\w+"?)`
 const CREATE_RE = new RegExp(String.raw`^create(?: or replace)? function ${NAME}`)
 const ALTER_RE = new RegExp(String.raw`^alter function ${NAME}\s?\(`)
 const DROP_RE = /^drop function(?: if exists)? (.+)$/
+const CREATE_VIEW_RE = new RegExp(String.raw`^create(?: or replace)? view ${NAME}`)
+const DROP_VIEW_RE = /^drop view(?: if exists)? (.+)$/
 
 function keyOf(name: string): string {
   const bare = name.replaceAll('"', '')
@@ -95,7 +97,7 @@ function closeParen(stmt: string, from: number): number {
 }
 
 /** Replays statements in order; CREATE OR REPLACE resets attributes, as Postgres does. */
-function replay(tree: Tree, file: string, sql: string): void {
+function replay(tree: Tree, views: Tree, file: string, sql: string): void {
   for (const stmt of statements(sql)) {
     const create = CREATE_RE.exec(stmt)
     if (create) {
@@ -116,6 +118,21 @@ function replay(tree: Tree, file: string, sql: string): void {
       for (const target of drop[1].split(/,(?![^(]*\))/)) {
         const name = /^"?[\w."]+/.exec(target.trim())?.[0]
         if (name) tree.set(keyOf(name), null)
+      }
+      continue
+    }
+    const createView = CREATE_VIEW_RE.exec(stmt)
+    if (createView) {
+      const key = keyOf(createView[1])
+      const normalised = `create view ${key}${stmt.slice(createView[0].length)}`
+      views.set(key, { sql: normalised, alters: [], file })
+      continue
+    }
+    const dropView = DROP_VIEW_RE.exec(stmt)
+    if (dropView) {
+      for (const target of dropView[1].split(',')) {
+        const name = /^"?[\w."]+/.exec(target.trim())?.[0]
+        if (name) views.set(keyOf(name), null)
       }
     }
   }
@@ -167,26 +184,36 @@ const PRIVATE_COPIES: [string, string, string][] = [
 const PRIVATE_OPEN = 'not exists(select 1 from public.document_access da where'
 
 /**
- * The two copies of the write-gate `document_access` clause (10-0-func-helpers.sql).
- * A drift opens read-only (`view`) or trashed chat to writes.
+ * The three copies of the write-gate `document_access` clause (10-0-func-helpers.sql).
+ * A drift opens read-only (`view`) or trashed chat/media uploads to writes.
  */
 const POST_COPIES: [string, string, string][] = [
   ['internal.can_post_in_document', 'p_document_id', 'p_user_id'],
-  ['internal.can_post_in_channel', 'c.workspace_id', 'auth.uid()']
+  ['internal.can_post_in_channel', 'c.workspace_id', 'auth.uid()'],
+  ['internal.can_post_as_channel_member', 'c.workspace_id', 'auth.uid()']
 ]
 
 /**
- * The 8 inline `document_access` clauses across the 5 SECURITY DEFINER notification RPCs.
- * A drift hides Invite-only notifications from granted collaborators or leaks trashed/revoked rows.
+ * All 6 SECURITY DEFINER notification RPCs that must filter channel access through the
+ * single `internal.accessible_channels` view (never duplicating `public.document_access`).
  */
-const NOTIF_ACCESS_COPIES: [string, number][] = [
+const NOTIF_VIEW_CALLERS: [string, number][] = [
   ['public.notifications_summary', 3],
   ['public.get_unread_notifications_paginated', 1],
   ['public.get_unread_notif_counts', 1],
   ['public.get_unread_counts_by_workspace', 1],
-  ['public.get_workspace_notifications', 2]
+  ['public.get_workspace_notifications', 1],
+  ['public.mark_workspace_notifications_as_read', 1]
 ]
-const NOTIF_ACCESS_OPEN = '(da.document_id is null or('
+
+/**
+ * The 3 email-queue & trigger callers consolidated onto `internal.can_access_notification_target`.
+ */
+const NOTIF_TARGET_CALLERS: [string, number][] = [
+  ['public.process_email_queue', 1],
+  ['public.compile_digest_emails', 2],
+  ['internal.skip_unopenable_notification', 1]
+]
 
 /** Every Private/write-gate clause in a normalized body, with its document and user expressions masked. */
 function privateClauses(sql: string, doc: string, user: string): string[] {
@@ -206,22 +233,20 @@ function privateClauses(sql: string, doc: string, user: string): string[] {
   return out
 }
 
-/** Every inline notification `document_access` clause in a normalized body. */
-function notifAccessClauses(sql: string): string[] {
-  const out: string[] = []
-  for (
-    let i = sql.indexOf(NOTIF_ACCESS_OPEN);
-    i !== -1;
-    i = sql.indexOf(NOTIF_ACCESS_OPEN, i + 1)
-  ) {
-    const close = closeParen(sql, i)
-    out.push(close === -1 ? sql.slice(i) : sql.slice(i, close + 1))
-  }
-  return out
+/** Count non-overlapping occurrences of `needle` in `haystack`. */
+function countOccurrences(haystack: string, needle: string): number {
+  let count = 0
+  for (let i = haystack.indexOf(needle); i !== -1; i = haystack.indexOf(needle, i + needle.length))
+    count++
+  return count
 }
 
 /** Failure lines when copied `document_access` clauses are not identical. */
-function clauseGroupDrift(scripts: Tree, copies: [string, string, string][], label: string): string[] {
+function clauseGroupDrift(
+  scripts: Tree,
+  copies: [string, string, string][],
+  label: string
+): string[] {
   const failures: string[] = []
   const [reference] = copies[0]
   let expected: string | undefined
@@ -240,50 +265,75 @@ function clauseGroupDrift(scripts: Tree, copies: [string, string, string][], lab
   return failures
 }
 
-/** Failure lines when the 8 inline notification access clauses drift or drop grant/delete checks. */
-function notifAccessDrift(scripts: Tree): string[] {
+/** Failure lines when `internal.accessible_channels` or notification/email seam callers drift. */
+function notifSeamDrift(scripts: Tree, views: Tree): string[] {
   const failures: string[] = []
-  const [reference] = NOTIF_ACCESS_COPIES[0]
-  let expected: string | undefined
-  for (const [key, count] of NOTIF_ACCESS_COPIES) {
+  const view = views.get('internal.accessible_channels')
+  if (!view) {
+    failures.push('internal.accessible_channels view is missing from scripts/')
+  } else {
+    if (!view.sql.includes('security_invoker=true'))
+      failures.push('internal.accessible_channels must declare with (security_invoker = true)')
+    if (!view.sql.includes('(select auth.uid())is not null'))
+      failures.push('internal.accessible_channels must require (select auth.uid()) is not null')
+    if (!view.sql.includes('public.document_access_grants'))
+      failures.push('internal.accessible_channels is missing public.document_access_grants')
+    if (!view.sql.includes('not da.is_deleted'))
+      failures.push('internal.accessible_channels is missing not da.is_deleted')
+  }
+
+  for (const [key, count] of NOTIF_VIEW_CALLERS) {
     const def = scripts.get(key)
     if (!def) {
       failures.push(`${key} is missing from scripts/`)
       continue
     }
-    const blocks = notifAccessClauses(def.sql)
-    if (blocks.length !== count) {
-      failures.push(`${key} has ${blocks.length} notification access clauses, expected ${count}`)
+    const refs = countOccurrences(def.sql, 'internal.accessible_channels')
+    if (refs !== count)
+      failures.push(
+        `${key} references internal.accessible_channels ${refs} time(s), expected ${count}`
+      )
+    if (def.sql.includes('public.document_access'))
+      failures.push(
+        `${key} must use internal.accessible_channels instead of inline public.document_access`
+      )
+  }
+
+  for (const [key, count] of NOTIF_TARGET_CALLERS) {
+    const def = scripts.get(key)
+    if (!def) {
+      failures.push(`${key} is missing from scripts/`)
       continue
     }
-    for (let idx = 0; idx < blocks.length; idx++) {
-      const block = blocks[idx]
-      if (expected === undefined) {
-        expected = block
-        if (!block.includes('public.document_access_grants'))
-          failures.push(`${reference} notification access clause is missing public.document_access_grants`)
-        if (!block.includes('not da.is_deleted'))
-          failures.push(`${reference} notification access clause is missing not da.is_deleted`)
-      } else if (block !== expected) {
-        failures.push(`${key} clause #${idx + 1} differs from ${reference}`)
-      }
-    }
+    const refs = countOccurrences(def.sql, 'internal.can_access_notification_target(')
+    if (refs !== count)
+      failures.push(
+        `${key} calls internal.can_access_notification_target ${refs} time(s), expected ${count}`
+      )
   }
+
   return failures
 }
 
-async function buildTree(dir: string, files: string[]): Promise<Tree> {
-  const tree: Tree = new Map()
-  for (const file of files) replay(tree, file, await readFile(join(dir, file), 'utf-8'))
-  return tree
+async function buildTrees(dir: string, files: string[]): Promise<{ functions: Tree; views: Tree }> {
+  const functions: Tree = new Map()
+  const views: Tree = new Map()
+  for (const file of files) replay(functions, views, file, await readFile(join(dir, file), 'utf-8'))
+  return { functions, views }
 }
 
 async function main(): Promise<void> {
   const root = import.meta.dir
   const migrationsDir = join(root, 'migrations')
   const migrationFiles = (await readdir(migrationsDir)).filter((f) => f.endsWith('.sql')).sort()
-  const scripts = await buildTree(join(root, 'scripts'), await seedScriptFiles())
-  const migrations = await buildTree(migrationsDir, migrationFiles)
+  const { functions: scripts, views: scriptViews } = await buildTrees(
+    join(root, 'scripts'),
+    await seedScriptFiles()
+  )
+  const { functions: migrations, views: migrationViews } = await buildTrees(
+    migrationsDir,
+    migrationFiles
+  )
 
   const drift: string[] = []
   const migrationOnly: string[] = []
@@ -300,14 +350,27 @@ async function main(): Promise<void> {
     }
   }
 
+  for (const [key, mig] of migrationViews) {
+    const script = scriptViews.get(key)
+    if (!mig) continue
+    if (!script) {
+      const label = script === null ? 'dropped-in-scripts' : 'migration-only'
+      migrationOnly.push(`${label}  view ${key}  (${mig.file})`)
+      continue
+    }
+    if (script.sql !== mig.sql) {
+      drift.push(`view ${key}\n    script     ${script.file}\n    migration  ${mig.file}`)
+    }
+  }
+
   const privateDrift = clauseGroupDrift(scripts, PRIVATE_COPIES, 'Private')
   const postDrift = clauseGroupDrift(scripts, POST_COPIES, 'post-gate')
-  const notifDrift = notifAccessDrift(scripts)
+  const notifDrift = notifSeamDrift(scripts, scriptViews)
 
   for (const line of migrationOnly.sort()) console.log(`info  ${line}`)
   if (drift.length > 0) {
     for (const line of drift.sort()) console.error(`FAIL  drift  ${line}`)
-    console.error(`\n${drift.length} function(s) differ. Mirror the newest migration in scripts/.`)
+    console.error(`\n${drift.length} object(s) differ. Mirror the newest migration in scripts/.`)
   }
   if (privateDrift.length > 0) {
     for (const line of privateDrift) console.error(`FAIL  private-clause  ${line}`)
@@ -315,20 +378,28 @@ async function main(): Promise<void> {
   }
   if (postDrift.length > 0) {
     for (const line of postDrift) console.error(`FAIL  post-clause  ${line}`)
-    console.error('\nKeep the two write-gate clauses in 10-0-func-helpers.sql identical.')
+    console.error('\nKeep the three write-gate clauses in 10-0-func-helpers.sql identical.')
   }
   if (notifDrift.length > 0) {
-    for (const line of notifDrift) console.error(`FAIL  notif-access-clause  ${line}`)
-    console.error('\nKeep all 8 inline notification access clauses identical.')
+    for (const line of notifDrift) console.error(`FAIL  notif-seam  ${line}`)
+    console.error(
+      '\nKeep internal.accessible_channels and internal.can_access_notification_target seams intact.'
+    )
   }
   if (drift.length > 0 || privateDrift.length > 0 || postDrift.length > 0 || notifDrift.length > 0)
     process.exit(1)
   const shared = [...migrations].filter(([key, mig]) => mig && scripts.get(key)).length
-  const totalNotifClauses = NOTIF_ACCESS_COPIES.reduce((sum, [, n]) => sum + n, 0)
-  console.log(`PASS  ${shared} shared functions match their newest migration.`)
+  const sharedViews = [...migrationViews].filter(([key, mig]) => mig && scriptViews.get(key)).length
+  const totalNotifRefs = NOTIF_VIEW_CALLERS.reduce((sum, [, n]) => sum + n, 0)
+  const totalTargetRefs = NOTIF_TARGET_CALLERS.reduce((sum, [, n]) => sum + n, 0)
+  console.log(
+    `PASS  ${shared} shared functions and ${sharedViews} shared view(s) match their newest migration.`
+  )
   console.log(`PASS  ${PRIVATE_COPIES.length} Private clauses match.`)
   console.log(`PASS  ${POST_COPIES.length} write-gate clauses match.`)
-  console.log(`PASS  ${totalNotifClauses} notification access clauses match.`)
+  console.log(
+    `PASS  ${totalNotifRefs} notification view refs and ${totalTargetRefs} email/trigger target checks verified.`
+  )
 }
 
 if (import.meta.main) await main()
