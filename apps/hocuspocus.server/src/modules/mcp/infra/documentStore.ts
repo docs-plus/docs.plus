@@ -21,6 +21,8 @@ export const findDocumentBySlug = (
     select: {
       documentId: true,
       slug: true,
+      generalAccess: true,
+      agentAccessPolicy: true,
       isPrivate: true,
       readOnly: true,
       ownerId: true,
@@ -39,6 +41,7 @@ export const listDocuments = (
   prisma.documentMetadata.findMany({
     where: {
       deletedAt: null,
+      agentAccessPolicy: { not: 'disabled' },
       ...(args.scope === 'mine' ? { ownerId: args.ownerId } : { isPrivate: false }),
       ...(args.query
         ? { title: { contains: escapeLike(args.query), mode: 'insensitive' as const } }

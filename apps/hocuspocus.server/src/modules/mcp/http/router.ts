@@ -1,6 +1,7 @@
 import { createMcpHandler, type McpServerFactory } from '@modelcontextprotocol/server'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
+import type { Logger } from 'pino'
 
 import { fail } from '../../../http/envelope'
 import {
@@ -14,6 +15,7 @@ import {
   MCP_MOUNT_PATH,
   RESOURCE_METADATA_PATH
 } from './controller'
+import { logTransportError } from './serverFactory'
 
 // A tool's Markdown is capped at 64 KiB chars; UTF-8 and JSON escaping stay well
 // inside 1 MiB. Without a cap, Bun buffers up to its 128 MiB default.
@@ -22,6 +24,7 @@ const MAX_MCP_BODY_BYTES = 1024 * 1024
 export interface RouterDeps extends EndpointDeps {
   factory: McpServerFactory
   checkBearer: BearerCheck
+  logger: Logger
 }
 
 export const createRouter = (deps: RouterDeps): { router: Hono; close: () => Promise<void> } => {
@@ -30,7 +33,8 @@ export const createRouter = (deps: RouterDeps): { router: Hono; close: () => Pro
   // factory builds a fresh server and transport for every request.
   const handler = createMcpHandler(deps.factory, {
     maxSubscriptions: 0,
-    maxRequestBodySize: MAX_MCP_BODY_BYTES
+    maxRequestBodySize: MAX_MCP_BODY_BYTES,
+    onerror: (err) => logTransportError(deps.logger, err)
   })
 
   router.get(RESOURCE_METADATA_PATH, createMetadataHandler(deps))

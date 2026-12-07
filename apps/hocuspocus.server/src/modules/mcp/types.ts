@@ -5,11 +5,34 @@ import type { Logger } from 'pino'
 
 import type { PrismaClient } from '../../generated/prisma/client'
 import type { TokenVerifyOutcome } from '../../lib/auth'
+import type { AgentAccessPolicy, GeneralAccess } from '../../lib/documentAccess'
 import type { RedisClient } from '../../types/redis.types'
+import type {
+  ComputeDocumentChanges,
+  DocumentChangesResult,
+  SectionStatus
+} from '../document-changes/types'
 import type { ContentClient } from '../document-content'
 
 /** The most text one read returns: a document, a section or a chat page. */
 export const MAX_READ_CHARS = 100_000
+
+/** Sections past ~80,000 tokens (4 chars/token estimate) carry a quiet warning (#380). */
+export const VERY_LONG_SECTION_CHARS = 320_000
+export const CHARS_PER_TOKEN_ESTIMATE = 4
+
+/** Maximum Comment quote length in code points returned by `read_chat_thread` (#343). */
+export const MAX_COMMENT_QUOTE_CHARS = 200
+
+/** Maximum changed sections returned by `get_changes` (#345). */
+export const MAX_CHANGE_SECTIONS = 50
+
+export interface CappedLines {
+  lines: string[]
+  kept: number
+  total: number
+  truncated: boolean
+}
 
 export type VerifyToken = (token: string) => Promise<TokenVerifyOutcome>
 
@@ -36,12 +59,52 @@ export interface InitDeps {
   allowedOrigins: readonly string[]
   /** Holds the per-caller tool budget and the usage counts. Null runs without both. */
   redis: RedisClient | null
-  /** The service-role client for the chat tools and the redirect lookup. Null refuses chat and answers no redirects. */
+  /** The service-role client for chat, Last left, and redirect lookups. Null disables them. */
   supabase: SupabaseClient | null
   /** `SUPABASE_URL` and `SUPABASE_ANON_KEY`, for the caller's own grant list. */
   supabaseUrl: string | null
   supabaseAnonKey: string | null
+  /** Read-only change compute shared with `get_changes` (#345). */
+  computeChanges: ComputeDocumentChanges
+  /** `DOC_AUTOSAVE_RETENTION_DAYS`: clamps `get_changes` start to the same floor as the digest. */
+  retentionDays: number
   version: string
+}
+
+export type ReadLastVisit = (documentId: string, memberId: string) => Promise<Date | null>
+
+export interface ResolveChangesSinceInput {
+  explicitSince?: string
+  lastLeft: Date | null
+  now: Date
+  retentionDays: number
+}
+
+export type ResolvedChangesSince =
+  { ok: true; since: Date; fromLastLeft: boolean } | { ok: false; reason: 'missing-last-left' }
+
+export interface ProjectedChangedSection {
+  status: Exclude<SectionStatus, 'unchanged'>
+  heading: string
+  sectionId: string | null
+  url: string
+  wordsAdded: number | null
+  wordsRemoved: number | null
+  previousLevel?: number
+  excerpt?: string
+  removedExcerpt?: string
+}
+
+export interface FormatChangesInput {
+  slug: string
+  owned: boolean
+  appUrl: string
+  since: Date
+  fromLastLeft: boolean
+  result: DocumentChangesResult
+  callerSub: string
+  frameDocumentText: (slug: string, owned: boolean, text: string) => string
+  maxChars?: number
 }
 
 export interface ServerFactoryDeps {
@@ -52,6 +115,10 @@ export interface ServerFactoryDeps {
   usage: RecordUsage
   /** Null when Supabase is not configured; the chat tools then refuse. */
   chat: ChatStore | null
+  /** Null when Supabase is not configured; `get_changes` without `since` then asks for `since`. */
+  readLastVisit: ReadLastVisit | null
+  computeChanges: ComputeDocumentChanges
+  retentionDays: number
   appUrl: string
   version: string
 }
@@ -59,6 +126,7 @@ export interface ServerFactoryDeps {
 /** One request's caller and the steps every tool shares. */
 export interface ToolContext {
   caller: Caller
+  requestId?: string
   /** Budget, refusal, one log line and one usage count around each call. */
   run: <A>(
     tool: string,
@@ -76,6 +144,8 @@ export type FragmentProblem = 'empty' | 'missing-title' | 'extra-title' | 'title
 export interface DocumentRecord {
   documentId: string
   slug: string
+  generalAccess?: GeneralAccess
+  agentAccessPolicy?: AgentAccessPolicy
   isPrivate: boolean
   readOnly: boolean
   ownerId: string | null
@@ -97,6 +167,8 @@ export interface OutlineNode {
   level: number
   title: string
   rev: string | null
+  /** Plain-text character count of the section's direct body blocks (`blockText`), for >320k warnings. */
+  bodyChars: number
   children: OutlineNode[]
 }
 
@@ -107,6 +179,8 @@ export type CallerBudget = (
 >
 
 export type ToolOutcome = 'ok' | 'rate-limited' | 'tool-error' | 'error'
+
+export type RefusalOutcome = 'tool-error' | 'error'
 
 /** Counts one tool call. Returns at once; a lost count never fails the call. */
 export type RecordUsage = (call: {
@@ -132,6 +206,8 @@ export interface ChatRoom {
   lastActivityAt: string | null
 }
 
+export type ChatCommentQuote = { kind: 'text'; content: string } | { kind: 'media' }
+
 export interface ChatMessage {
   seq: number
   username: string | null
@@ -140,6 +216,7 @@ export interface ChatMessage {
   type: string
   isReply: boolean
   attachmentCount: number
+  comment?: ChatCommentQuote | null
 }
 
 export interface ChatStore {

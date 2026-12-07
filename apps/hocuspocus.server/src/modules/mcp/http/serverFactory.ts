@@ -1,11 +1,29 @@
 import type { McpServerFactory } from '@modelcontextprotocol/server'
 import { McpServer } from '@modelcontextprotocol/server'
+import type { Logger } from 'pino'
 
 import { registerChatTools } from '../tools/chatTools'
 import { registerDocumentTools } from '../tools/documentTools'
 import { createToolContext } from '../tools/toolContext'
 import type { ServerFactoryDeps } from '../types'
-import { callerFrom } from './controller'
+import { callerFrom, requestIdFrom } from './controller'
+
+const MAX_TRANSPORT_ERROR_CHARS = 200
+
+/**
+ * Logs an MCP SDK transport or protocol error without leaking a JSON-RPC body.
+ * SDK messages can embed raw payloads, including document text.
+ * Cuts `err.message` at `{` or 200 chars and never logs `err` whole.
+ */
+export const logTransportError = (logger: Logger, err: unknown, requestId?: string): void => {
+  const errName = err instanceof Error ? err.name : 'Error'
+  const raw = err instanceof Error ? err.message : String(err)
+  const brace = raw.indexOf('{')
+  const cutAt =
+    brace === -1 ? MAX_TRANSPORT_ERROR_CHARS : Math.min(brace, MAX_TRANSPORT_ERROR_CHARS)
+  const errMessage = raw.slice(0, cutAt).trimEnd()
+  logger.warn({ errName, errMessage, ...(requestId ? { requestId } : {}) }, 'MCP transport error')
+}
 
 // Without it, claude.ai and ChatGPT fell back to a browser, whose session is not the
 // person's, so a document made there had another owner.
@@ -16,7 +34,8 @@ const INSTRUCTIONS =
 export const createServerFactory =
   (deps: ServerFactoryDeps): McpServerFactory =>
   ({ authInfo }) => {
-    const context = createToolContext(deps, callerFrom(authInfo))
+    const requestId = requestIdFrom(authInfo)
+    const context = createToolContext(deps, callerFrom(authInfo), requestId)
     const server = new McpServer(
       {
         name: 'docs.plus',
@@ -37,6 +56,7 @@ export const createServerFactory =
       // subscriptions/listen stream that would never carry a message.
       { instructions: INSTRUCTIONS, capabilities: { tools: { listChanged: false } } }
     )
+    server.server.onerror = (err) => logTransportError(deps.logger, err, requestId)
     registerDocumentTools(server, deps, context)
     registerChatTools(server, deps, context)
     return server

@@ -129,8 +129,8 @@ const readBearer = async (
   }
 }
 
-// `readBearer` built this `extra`. A missing subject is a wiring fault, so it fails
-// loudly rather than running a request as nobody.
+// `readBearer` built this `extra`. A missing subject is a wiring fault; throwing here
+// fails the request and reaches the SDK's `onerror` hook (`logTransportError`).
 export const callerFrom = (authInfo: AuthInfo | undefined): Caller => {
   const sub = authInfo?.extra?.sub
   if (!authInfo || typeof sub !== 'string')
@@ -142,6 +142,11 @@ export const callerFrom = (authInfo: AuthInfo | undefined): Caller => {
     isAnonymous: authInfo.extra?.isAnonymous === true,
     clientId: authInfo.clientId
   }
+}
+
+export const requestIdFrom = (authInfo: AuthInfo | undefined): string | undefined => {
+  const value = authInfo?.extra?.requestId
+  return typeof value === 'string' && value.length > 0 ? value : undefined
 }
 
 export type BearerCheck = (c: Context) => Promise<AuthInfo | BearerRefusal>
@@ -225,8 +230,15 @@ export const createTransportHandler =
     const authInfo = await authenticate(c)
     if (authInfo instanceof Response) return authInfo
 
+    const rawRequestId = c.get('requestId')
+    const reqId =
+      typeof rawRequestId === 'string' && rawRequestId.length > 0 ? rawRequestId : undefined
+    const authWithRequestId: AuthInfo = reqId
+      ? { ...authInfo, extra: { ...authInfo.extra, requestId: reqId } }
+      : authInfo
+
     if (c.req.method !== 'POST') {
-      return handler.fetch(c.req.raw, { authInfo })
+      return handler.fetch(c.req.raw, { authInfo: authWithRequestId })
     }
 
     if (!isJsonContentType(c.req.header('content-type'))) {
@@ -281,5 +293,5 @@ export const createTransportHandler =
       )
     }
 
-    return handler.fetch(c.req.raw, { authInfo, parsedBody: parsed })
+    return handler.fetch(c.req.raw, { authInfo: authWithRequestId, parsedBody: parsed })
   }

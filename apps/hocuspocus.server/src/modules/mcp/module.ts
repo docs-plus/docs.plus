@@ -7,6 +7,7 @@ import { createRouter, createWellKnownRouter } from './http/router'
 import { createServerFactory } from './http/serverFactory'
 import { createChatStore } from './infra/chatStore'
 import { createClientRedirects, createGrantRedirects } from './infra/grantRedirects'
+import { createLastVisitReader } from './infra/lastVisitStore'
 import { createRequestBudget, createToolBudget } from './infra/toolBudget'
 import { createUsageRecorder } from './infra/usageStore'
 import type { InitDeps } from './types'
@@ -31,6 +32,7 @@ export const init = (deps: InitDeps): InitResult => {
   const { router, close } = createRouter({
     ...endpoint,
     checkBearer,
+    logger: deps.logger,
     factory: createServerFactory({
       prisma: deps.prisma,
       logger: deps.logger,
@@ -38,6 +40,9 @@ export const init = (deps: InitDeps): InitResult => {
       budget: createToolBudget(deps.redis, deps.logger),
       usage: createUsageRecorder(deps.redis, deps.logger),
       chat: deps.supabase ? createChatStore(deps.supabase) : null,
+      readLastVisit: deps.supabase ? createLastVisitReader(deps.supabase) : null,
+      computeChanges: deps.computeChanges,
+      retentionDays: deps.retentionDays,
       appUrl: deps.appUrl,
       version: deps.version
     })

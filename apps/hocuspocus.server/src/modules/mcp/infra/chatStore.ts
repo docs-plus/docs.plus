@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 
+import { parseCommentQuote } from '../domain/formatCommentQuote'
 import type { ChatStore } from '../types'
 
 // A room list past this is not a heading list any agent can use.
@@ -26,6 +27,8 @@ interface MessageRow {
   created_at: string
   reply_to_message_id: string | null
   medias: unknown
+  comment_kind: string | null
+  comment_content: string | null
   author: { username: string | null } | { username: string | null }[] | null
 }
 
@@ -67,7 +70,7 @@ export const createChatStore = (supabase: SupabaseClient): ChatStore => ({
     let query = supabase
       .from('messages')
       .select(
-        'seq, content, type, created_at, reply_to_message_id, medias, author:users!messages_user_id_fkey(username), room:channels!inner(workspace_id, type, deleted_at)'
+        'seq, content, type, created_at, reply_to_message_id, medias, comment_kind:metadata->comment->>kind, comment_content:metadata->comment->>content, author:users!messages_user_id_fkey(username), room:channels!inner(workspace_id, type, deleted_at)'
       )
       .eq('channel_id', channelId)
       .eq('room.workspace_id', documentId)
@@ -91,7 +94,8 @@ export const createChatStore = (supabase: SupabaseClient): ChatStore => ({
           content: row.content ?? '',
           type: row.type ?? 'text',
           isReply: row.reply_to_message_id !== null,
-          attachmentCount: Array.isArray(row.medias) ? row.medias.length : 0
+          attachmentCount: Array.isArray(row.medias) ? row.medias.length : 0,
+          comment: parseCommentQuote(row.comment_kind, row.comment_content)
         }))
     }
   },
@@ -106,7 +110,8 @@ export const createChatStore = (supabase: SupabaseClient): ChatStore => ({
         user_id: userId,
         content,
         html,
-        reply_to_message_id: null
+        reply_to_message_id: null,
+        metadata: { via_agent: true }
       })
       .select('seq')
       .single()

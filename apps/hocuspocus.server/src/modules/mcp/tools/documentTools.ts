@@ -28,9 +28,11 @@ import {
   parseMarkdown
 } from '../../document-conversion/domain/markdownImport'
 import { MAX_MARKDOWN_CHARS } from '../../document-conversion/types'
+import { capLines } from '../domain/capLines'
 import { checkDiagrams, checkReplacedDiagram, DIAGRAM_KEYWORDS } from '../domain/checkDiagrams'
 import { checkFragment } from '../domain/checkFragment'
-import { buildOutline } from '../domain/outline'
+import { formatChanges, resolveChangesSince } from '../domain/formatChanges'
+import { buildOutline, estimateSectionTokens } from '../domain/outline'
 import { planRewrite } from '../domain/planRewrite'
 import { hasMedia, redactMedia } from '../domain/redactMedia'
 import { replaceLineBreaks } from '../domain/replaceLineBreaks'
@@ -41,7 +43,8 @@ import {
   MAX_READ_CHARS,
   type OutlineNode,
   type ServerFactoryDeps,
-  type ToolContext
+  type ToolContext,
+  VERY_LONG_SECTION_CHARS
 } from '../types'
 import { notFoundText, refuse, reply, sectionIdField, slugField, toolError } from './toolContext'
 
@@ -52,6 +55,9 @@ const CONFLICT_TEXT =
 // and retrying would write twice.
 const NOT_CONFIRMED_TEXT =
   'docs.plus could not confirm the write. It may still be saved. Wait about a minute, then call read_document before you retry.'
+
+const UPSTREAM_UNAUTHORIZED_TEXT =
+  'docs.plus could not save this write, and nothing was saved. Do not retry now. Tell the person, and try again later.'
 
 const FRAGMENT_TEXT: Record<FragmentProblem, string> = {
   empty: 'markdown: it has no content. Give the text to write.',
@@ -85,12 +91,15 @@ const titleHeading = (title: string): Record<string, unknown> => ({
 // Hosts read input schemas more reliably than server instructions, so the hint lives here too.
 const DIAGRAM_HINT = `A \`\`\`mermaid fenced code block becomes a diagram in the pad. Start it with one of: ${DIAGRAM_KEYWORDS.join(', ')}. Every type but mindmap and kanban accepts accTitle: and accDescr: lines for screen readers.`
 
+const PICTURE_HINT =
+  'A picture keeps its size only when the line carries one: ![alt](url){width=830 height=467}. Without it the pad draws 320×240.'
+
 const markdownField = z
   .string()
   .min(1)
   .max(MAX_MARKDOWN_CHARS)
   .describe(
-    `Markdown to write. Use ## or deeper headings; # is the document title. ${DIAGRAM_HINT}`
+    `Markdown to write. Use ## or deeper headings; # is the document title. ${DIAGRAM_HINT} ${PICTURE_HINT}`
   )
 
 // The internal hop 400s any other shape, which would read as "unreachable".
@@ -129,11 +138,22 @@ const numberedSection = (nodes: JSONContent[], section: Section): string =>
       .map((node, index) => `[${index + 1}] ${redactedMarkdown([node])}`)
   ].join('\n\n')
 
-const renderOutline = (nodes: OutlineNode[], depth = 0): string[] =>
-  nodes.flatMap((node) => [
-    `${'  '.repeat(depth)}- ${node.title || '(untitled)'} [section_id: ${node.id ?? 'none'}, level ${node.level}, rev: ${node.rev ?? 'none'}]`,
-    ...renderOutline(node.children, depth + 1)
-  ])
+const MAX_FIND_LIMIT = 50
+
+const renderOutline = (nodes: OutlineNode[], slug: string, appUrl: string, depth = 0): string[] =>
+  nodes.flatMap((node) => {
+    const urlPart = node.id
+      ? `, url: ${padLink(slug, { kind: 'heading', headingId: node.id }, appUrl)}`
+      : ''
+    const longPart =
+      node.bodyChars > VERY_LONG_SECTION_CHARS
+        ? ` (very long: about ${estimateSectionTokens(node.bodyChars).toLocaleString('en-US')} tokens)`
+        : ''
+    return [
+      `${'  '.repeat(depth)}- ${node.title || '(untitled)'} [section_id: ${node.id ?? 'none'}, level ${node.level}, rev: ${node.rev ?? 'none'}${urlPart}]${longPart}`,
+      ...renderOutline(node.children, slug, appUrl, depth + 1)
+    ]
+  })
 
 const parseFragment = async (markdown: string, intoEmpty = false): Promise<TiptapDocJson> => {
   let parsed: TiptapDocJson
@@ -198,16 +218,21 @@ const writeResult = (
     case 'busy':
       return toolError('Another write to this document is running. Retry in a few seconds.')
     case 'rejected':
-      return toolError('docs.plus refused this request, so nothing was saved. Retry in a minute.')
+      return refuse(
+        'docs.plus refused this request, so nothing was saved. Retry in a minute.',
+        'error'
+      )
     case 'open-failed':
-      return toolError(
-        'docs.plus could not open the document, so nothing was saved. Retry in a moment.'
+      return refuse(
+        'docs.plus could not open the document, so nothing was saved. Retry in a moment.',
+        'error'
       )
     case 'persist-failed':
     case 'not-confirmed':
     case 'unreachable':
+      return refuse(NOT_CONFIRMED_TEXT, 'error')
     case 'upstream-unauthorized':
-      return toolError(NOT_CONFIRMED_TEXT)
+      return refuse(UPSTREAM_UNAUTHORIZED_TEXT, 'error')
     default: {
       const unhandled: never = outcome
       return unhandled
@@ -218,7 +243,7 @@ const writeResult = (
 export const registerDocumentTools = (
   server: McpServer,
   deps: ServerFactoryDeps,
-  { caller, run, openDocument, loadContent }: ToolContext,
+  { caller, requestId, run, openDocument, loadContent }: ToolContext,
   options?: DocumentToolOptions
 ): void => {
   // Checked before the write too: a refusal inside the applier has already
@@ -246,25 +271,32 @@ export const registerDocumentTools = (
           .enum(['mine', 'public'])
           .default('mine')
           .describe('mine: your documents. public: anyone’s public documents; needs a query.'),
-        limit: z.number().int().min(1).max(50).default(20)
+        limit: z.number().int().min(1).max(MAX_FIND_LIMIT).default(20)
       }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
     },
     run('find_documents', async ({ query, scope, limit }) => {
       if (scope === 'public' && !query)
         return toolError('query: give a title to search public documents.')
-      const documents = await listDocuments(deps.prisma, {
+      const rows = await listDocuments(deps.prisma, {
         scope,
         ownerId: caller.sub,
         query,
-        limit
+        limit: limit + 1
       })
+      const hasMore = rows.length > limit
+      const documents = hasMore ? rows.slice(0, limit) : rows
       if (documents.length === 0) return reply('No documents matched.')
       const lines = documents.map(
         (doc) =>
           `- ${doc.slug}: ${(doc.title && replaceLineBreaks(doc.title, ' ')) || '(untitled)'} (${doc.ownerId === caller.sub ? 'yours' : 'another person’s'}, updated ${doc.updatedAt.toISOString()}${doc.isPrivate ? ', private' : ''}${doc.readOnly ? ', read-only' : ''})`
       )
-      return reply(frameTitleList(lines.join('\n')))
+      const note = hasMore
+        ? limit >= MAX_FIND_LIMIT
+          ? '\n\n[More documents exist. Narrow with query.]'
+          : `\n\n[More documents exist. Narrow with query, or raise limit up to ${MAX_FIND_LIMIT}.]`
+        : ''
+      return reply(`${frameTitleList(lines.join('\n'))}${note}`)
     })
   )
 
@@ -309,8 +341,9 @@ export const registerDocumentTools = (
         })
       } catch (error) {
         if (isPrivate && error instanceof AppError && error.statusCode === 503) {
-          return toolError(
-            'docs.plus could not save Invite only access, so no document was created. Retry in a moment.'
+          return refuse(
+            'docs.plus could not save Invite only access, so no document was created. Retry in a moment.',
+            'error'
           )
         }
         throw error
@@ -331,18 +364,23 @@ export const registerDocumentTools = (
   server.registerTool(
     'get_outline',
     {
-      title: 'Get outline',
+      title: 'Get TOC',
       description:
-        'The heading tree of a document. Each heading has a section_id and a rev for read_document and the edit tools.',
+        'The TOC (heading tree) of a document. Each heading has a section_id, rev, and url for read_document, the edit tools, and links.',
       inputSchema: z.object({ slug: slugField }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
     },
     run('get_outline', async ({ slug }) => {
       const doc = await openDocument(slug, 'read')
       const outline = buildOutline(await loadContent(doc))
+      const lines = renderOutline(outline, doc.slug, deps.appUrl)
+      const capped = capLines(lines, MAX_READ_CHARS)
       const text =
-        outline.length > 0 ? renderOutline(outline).join('\n') : 'The document has no headings.'
-      return reply(frameDocumentText(doc.slug, doc.ownerId === caller.sub, text))
+        capped.lines.length > 0 ? capped.lines.join('\n') : 'The document has no headings.'
+      const note = capped.truncated
+        ? `\n\n[Truncated: showing ${capped.kept} of ${capped.total} headings.]`
+        : ''
+      return reply(`${frameDocumentText(doc.slug, doc.ownerId === caller.sub, text)}${note}`)
     })
   )
 
@@ -351,7 +389,7 @@ export const registerDocumentTools = (
     {
       title: 'Read document',
       description:
-        'A document as Markdown, or one section: its heading and blocks up to the next heading, with its rev. In a section read, each block is numbered [1], [2] and so on, for edit_blocks, move_block and rewrite_section. Images show as [image] or [image: <alt>], uploads as [upload in progress], and embeds as [<type>]. A file link keeps its name followed by [file]. That [file] marker is only in read output, not in the stored text for replace_text.',
+        'A document as Markdown with its url, or one section: its heading and blocks up to the next heading, with its rev and url. In a section read, each block is numbered [1], [2] and so on, for edit_blocks, move_block and rewrite_section. Images show as [image] or [image: <alt>], uploads as [upload in progress], and embeds as [<type>]. A file link keeps its name followed by [file]. That [file] marker is only in read output, not in the stored text for replace_text.',
       inputSchema: z.object({
         slug: slugField,
         section_id: sectionIdField.optional().describe('From get_outline'),
@@ -372,16 +410,126 @@ export const registerDocumentTools = (
       } else {
         markdown = exportMarkdown(redactMedia(source) as TiptapDocJson)
       }
+      const url = sectionId
+        ? padLink(doc.slug, { kind: 'heading', headingId: sectionId }, deps.appUrl)
+        : padLink(doc.slug, { kind: 'document' }, deps.appUrl)
       const cap = maxChars ?? MAX_READ_CHARS
       const truncated = markdown.length > cap
       // The note is docs.plus's own guidance, so it sits outside the data frame.
-      const note = truncated
-        ? `\n\n[Truncated: showing ${cap} of ${markdown.length} characters. Call get_outline, then read one section at a time with section_id.]`
-        : ''
-      const header = sectionId ? `section_id: ${sectionId}\nrev: ${rev}\n\n` : ''
+      let note = ''
+      if (truncated) {
+        if (sectionId) {
+          const veryLong =
+            markdown.length > VERY_LONG_SECTION_CHARS
+              ? ' This section is very long. Tell the person that only the first part was read.'
+              : ''
+          note =
+            cap < MAX_READ_CHARS
+              ? `\n\n[Truncated: showing ${cap} of ${markdown.length} characters. Call again with a larger max_chars, up to ${MAX_READ_CHARS}.${veryLong}]`
+              : `\n\n[Truncated: showing ${MAX_READ_CHARS} of ${markdown.length} characters. This section alone is longer than ${MAX_READ_CHARS}.${veryLong}]`
+        } else {
+          note = `\n\n[Truncated: showing ${cap} of ${markdown.length} characters. Call get_outline, then read one section at a time with section_id.]`
+        }
+      }
+      const header = sectionId
+        ? `section_id: ${sectionId}\nrev: ${rev}\nurl: ${url}\n\n`
+        : `url: ${url}\n\n`
       const owned = doc.ownerId === caller.sub
       const framed = frameDocumentText(doc.slug, owned, markdown.slice(0, cap))
       return reply(`${header}${framed}${note}`)
+    })
+  )
+
+  server.registerTool(
+    'get_changes',
+    {
+      title: 'Get changes',
+      description:
+        'What changed in a document since you last left it, or since an ISO 8601 time, up to the last save. Lists each changed section with its status, word counts, a short excerpt, and a link. Never moves your Last left time.',
+      inputSchema: z.object({
+        slug: slugField,
+        since: z.iso
+          .datetime({ offset: true })
+          .optional()
+          .describe(
+            'ISO 8601 timestamp with offset, such as 2026-10-01T00:00:00Z. Omit to use your Last left time.'
+          )
+      }),
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
+    },
+    run('get_changes', async ({ slug, since: explicitSince }) => {
+      // Access check runs before Last-left lookup or compute so Private docs cannot be probed.
+      const doc = await openDocument(slug, 'read')
+      let lastLeft: Date | null = null
+      if (explicitSince === undefined) {
+        if (!deps.readLastVisit) {
+          return toolError(
+            'since: no Last left time is available on this server. Pass an ISO 8601 since timestamp, such as 2026-10-01T00:00:00Z.'
+          )
+        }
+        lastLeft = await deps.readLastVisit(doc.documentId, caller.sub)
+      }
+      const now = new Date()
+      const resolved = resolveChangesSince({
+        explicitSince,
+        lastLeft,
+        now,
+        retentionDays: deps.retentionDays
+      })
+      if (!resolved.ok) {
+        return toolError(
+          'since: you have no Last left time for this document. Pass an ISO 8601 since timestamp, such as 2026-10-01T00:00:00Z.'
+        )
+      }
+      const outcome = await deps.computeChanges({
+        documentId: doc.documentId,
+        since: resolved.since,
+        until: now,
+        scope: 'headings'
+      })
+      if (!outcome.ok) {
+        switch (outcome.reason) {
+          case 'not-found':
+            return toolError(notFoundText(doc.slug))
+          case 'anchor-missing':
+            return toolError(
+              'A saved version disappeared while reading history. Retry in a moment.'
+            )
+          case 'busy':
+            return toolError(
+              'docs.plus is busy decoding large documents right now. Retry in a moment.'
+            )
+          case 'undecodable':
+            deps.logger.error(
+              {
+                err: outcome.error,
+                documentId: doc.documentId,
+                ...(requestId ? { requestId } : {})
+              },
+              'MCP document changes decode failed'
+            )
+            return refuse(
+              'docs.plus could not read the saved document history right now. Retry in a moment.',
+              'error'
+            )
+          default: {
+            const unhandled: never = outcome
+            return unhandled
+          }
+        }
+      }
+      return reply(
+        formatChanges({
+          slug: doc.slug,
+          owned: doc.ownerId === caller.sub,
+          appUrl: deps.appUrl,
+          since: resolved.since,
+          fromLastLeft: resolved.fromLastLeft,
+          result: outcome.result,
+          callerSub: caller.sub,
+          frameDocumentText
+        })
+      )
     })
   )
 
@@ -409,7 +557,8 @@ export const registerDocumentTools = (
         documentId: doc.documentId,
         mode: 'append',
         content: fragment,
-        actor
+        actor,
+        requestId
       })
       return writeResult(outcome, doc, 'Appended to')
     })
@@ -443,7 +592,7 @@ export const registerDocumentTools = (
           .max(MAX_MARKDOWN_CHARS)
           .default('')
           .describe(
-            `Markdown to insert at the caret; empty only removes. A heading in it must be deeper than the section heading, no shallower than the next heading, and can go only at the end of the section. ${DIAGRAM_HINT}`
+            `Markdown to insert at the caret; empty only removes. A heading in it must be deeper than the section heading, no shallower than the next heading, and can go only at the end of the section. ${DIAGRAM_HINT} ${PICTURE_HINT}`
           )
       }),
       outputSchema: writeOutputSchema,
@@ -503,7 +652,8 @@ export const registerDocumentTools = (
           from,
           to,
           content: fragment,
-          actor
+          actor,
+          requestId
         })
         return writeResult(outcome, doc, 'Edited blocks in', { reread: true })
       }
@@ -572,7 +722,8 @@ export const registerDocumentTools = (
           rev,
           oldText,
           newText,
-          actor
+          actor,
+          requestId
         })
         return writeResult(outcome, doc, 'Replaced text in', { field: 'old_text' })
       }
@@ -627,7 +778,8 @@ export const registerDocumentTools = (
         rev,
         from: from - 1,
         to: after,
-        actor
+        actor,
+        requestId
       })
       return writeResult(outcome, doc, 'Moved a block in', { field: 'from', reread: true })
     })
@@ -644,7 +796,7 @@ export const registerDocumentTools = (
         section_id: sectionIdField.describe('From get_outline'),
         rev: revField,
         markdown: markdownField.describe(
-          `The new section body. Name each media block by its number alone on a line, such as [3], with a blank line before and after. A heading in it must be deeper than the section heading, no shallower than the next heading, and come after every media block. ${DIAGRAM_HINT}`
+          `The new section body. Name each media block by its number alone on a line, such as [3], with a blank line before and after. A heading in it must be deeper than the section heading, no shallower than the next heading, and come after every media block. ${DIAGRAM_HINT} ${PICTURE_HINT}`
         )
       }),
       outputSchema: writeOutputSchema,
@@ -668,7 +820,8 @@ export const registerDocumentTools = (
         rev,
         keep: plan.keep,
         content: { type: 'doc', content: plan.content },
-        actor
+        actor,
+        requestId
       })
       return writeResult(outcome, doc, 'Rewrote a section in', { reread: true })
     })

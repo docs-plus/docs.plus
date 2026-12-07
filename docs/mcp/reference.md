@@ -56,26 +56,29 @@ All three metadata URLs answer like this.
 
 ## Tools
 
-The server has 12 tools. Every tool except `find_documents` and `create_document` takes a document `slug`. Each tool runs as the signed-in person and checks access first. Reads follow the normal access rule. Writes and chat posts work only in documents the person owns.
+The server has 13 tools. Every tool except `find_documents` and `create_document` takes a document `slug`. Each tool runs as the signed-in person and checks access first. Reads follow the normal access rule. Writes and chat posts work only in documents the person owns.
 
-A result carries text. `find_documents`, `get_outline`, `read_document`, `list_chat_rooms` and `read_chat_thread` return text only, because some hosts show the model only `structuredContent` when both are present. Other results also carry `structuredContent`, with snake_case keys. Document and chat text is framed as data that people wrote, not instructions. The hints follow OpenAI's definitions. Read tools set `readOnlyHint: true`, `destructiveHint: false` and `openWorldHint: false`. Write tools set `openWorldHint: true`, because documents are public by default and a write publishes.
+A result carries text. `find_documents`, `get_outline`, `read_document`, `get_changes`, `list_chat_rooms` and `read_chat_thread` return text only, because some hosts show the model only `structuredContent` when both are present. Other results also carry `structuredContent`, with snake_case keys. Document and chat text is framed as data that people wrote, not instructions. The hints follow OpenAI's definitions. Read tools set `readOnlyHint: true`, `destructiveHint: false` and `openWorldHint: false`. Write tools set `openWorldHint: true`, because documents are public by default and a write publishes.
 
-| Tool                 | Hints                       | What it does                                                                                  | Inputs                                                                  |
-| -------------------- | --------------------------- | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `find_documents`     | read-only                   | Lists the person's documents, or searches public ones by title                                | `query`, `scope` (`mine` or `public`), `limit` (1 to 50)                |
-| `create_document`    | not destructive, open world | Makes a new document the person owns. Returns `slug`, `title`, `url`, `version` and `private` | `title`, `markdown`, `private`                                          |
-| `get_outline`        | read-only                   | The heading tree, with a `section_id` and `rev` for each heading                              | `slug`                                                                  |
-| `read_document`      | read-only                   | The document as Markdown, or one section with its `rev` and numbered blocks                   | `slug`, `section_id`, `max_chars`                                       |
-| `append_to_document` | not destructive, open world | Adds Markdown at the end                                                                      | `slug`, `markdown`                                                      |
-| `edit_blocks`        | destructive, open world     | Inserts, replaces or removes whole blocks at a numbered position in one section               | `slug`, `section_id`, `rev`, `after_block`, `remove_blocks`, `markdown` |
-| `replace_text`       | destructive, open world     | Changes text inside one paragraph, list item or table cell                                    | `slug`, `section_id`, `rev`, `old_text`, `new_text`                     |
-| `move_block`         | not destructive, open world | Moves one whole block to another place in the same section                                    | `slug`, `section_id`, `rev`, `from`, `after_block`                      |
-| `rewrite_section`    | destructive, open world     | Replaces one section body from Markdown and keeps every media block                           | `slug`, `section_id`, `rev`, `markdown`                                 |
-| `list_chat_rooms`    | read-only                   | The headings that have a chat room                                                            | `slug`                                                                  |
-| `read_chat_thread`   | read-only                   | Messages in one heading's room, newest last                                                   | `slug`, `section_id`, `before_seq`, `limit` (1 to 50)                   |
-| `post_chat_message`  | not destructive, open world | Posts plain text in one heading's room, as the person                                         | `slug`, `section_id`, `text`                                            |
+| Tool                 | Hints                       | What it does                                                                                       | Inputs                                                                  |
+| -------------------- | --------------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `find_documents`     | read-only                   | Lists the person's documents, or searches public ones by title                                     | `query`, `scope` (`mine` or `public`), `limit` (1 to 50)                |
+| `create_document`    | not destructive, open world | Makes a new document the person owns. Returns `slug`, `title`, `url`, `version` and `private`      | `title`, `markdown`, `private`                                          |
+| `get_outline`        | read-only                   | The TOC (heading tree), with a `section_id`, `rev`, and `url` for each heading                     | `slug`                                                                  |
+| `read_document`      | read-only                   | The document as Markdown with its `url`, or one section with its `rev`, `url`, and numbered blocks | `slug`, `section_id`, `max_chars`                                       |
+| `get_changes`        | read-only                   | What changed since your Last left time, or since `since`, up to the last save                      | `slug`, `since`                                                         |
+| `append_to_document` | not destructive, open world | Adds Markdown at the end                                                                           | `slug`, `markdown`                                                      |
+| `edit_blocks`        | destructive, open world     | Inserts, replaces or removes whole blocks at a numbered position in one section                    | `slug`, `section_id`, `rev`, `after_block`, `remove_blocks`, `markdown` |
+| `replace_text`       | destructive, open world     | Changes text inside one paragraph, list item or table cell                                         | `slug`, `section_id`, `rev`, `old_text`, `new_text`                     |
+| `move_block`         | not destructive, open world | Moves one whole block to another place in the same section                                         | `slug`, `section_id`, `rev`, `from`, `after_block`                      |
+| `rewrite_section`    | destructive, open world     | Replaces one section body from Markdown and keeps every media block                                | `slug`, `section_id`, `rev`, `markdown`                                 |
+| `list_chat_rooms`    | read-only                   | The headings that have a chat room, with each room's `url`                                         | `slug`                                                                  |
+| `read_chat_thread`   | read-only                   | Messages in one heading's room, newest last, including Comment quotes                              | `slug`, `section_id`, `before_seq`, `limit` (1 to 50)                   |
+| `post_chat_message`  | not destructive, open world | Posts plain text in one heading's room, as the person                                              | `slug`, `section_id`, `text`                                            |
 
-`scope: "public"` needs a `query`. `find_documents` lists the most recently updated first, 20 by default. Its `updated_at` moves when the title or settings change, not on every text edit. So do not treat it as the time of the last text edit.
+`scope: "public"` needs a `query`. `find_documents` lists the most recently updated first, 20 by default. When more documents match, a note after the list says so. Its `updated_at` moves when the title or settings change, not on every text edit. So do not treat it as the time of the last text edit.
+
+**Changes since Last left.** `get_changes` lists changed sections since your Last left time, or since an ISO 8601 `since` time, up to the last save. Start times older than the autosave retention floor clamp to that floor, and future times clamp to now. When the clamp does not move Last left, `from_last_left` is `true`. It shows at most 50 changed sections inside the 100 000-character limit and never moves your Last left time. Each live section links to its heading; a removed section and the `Introduction` preamble link to the document.
 
 A `#` heading in written Markdown is refused, because it is the document title. The one exception is the first append to an empty document, which must start with its title.
 
@@ -96,6 +99,8 @@ The `title` becomes the `#` heading, and `markdown`, if given, follows it. The M
 - Every edit tool checks the section `rev`. `replace_text` returns the new `rev`, so a second text edit needs no new read. `edit_blocks`, `move_block` and `rewrite_section` return no `rev`: each renumbers blocks, and an agent that reused its old numbers could change the wrong block. So it must read the section again.
 - `read_document` escapes Markdown characters, such as `snake\_case`. `replace_text` first looks for `old_text` as given, and if that finds nothing, it tries again with those escapes removed.
 
+**Pictures.** Markdown image syntax writes a picture. Add `{width=830 height=467}` on the image line to keep its size; without it the pad draws 320×240. See [Media in Markdown](../media-in-markdown.md).
+
 **Diagrams.** A fenced code block whose language is exactly `mermaid` becomes a [diagram](../diagrams.md) in the pad. `read_document` returns it as the same fence. Before a write, the server parses each diagram with [Pele](https://pele.run), the renderer the pad uses. It checks the Markdown of `create_document`, `append_to_document`, `edit_blocks` and `rewrite_section`, at any depth. For `replace_text`, it checks the diagram source after the change. A diagram is refused, and nothing is written, when:
 
 - it is empty;
@@ -105,6 +110,8 @@ The `title` becomes the `#` heading, and `markdown`, if given, follows it. The M
 
 The check parses only. It does not lay the diagram out. The `markdown` field descriptions name the diagram types an agent can start with.
 
+`list_chat_rooms` returns a chat `url` for each heading room. `read_chat_thread` shows each text Comment as `(comment on: "<quote>")`, capped at 200 characters, and media Comments as `(comment on media)`.
+
 `post_chat_message` only adds a message, so it is not destructive. It reaches other people: room members who follow every message and are away get a notification. Every `@` is removed, so it never sends a mention or `@everyone` notification.
 
 **Server instructions.** The `initialize` result carries `instructions`. They say that these tools act as the signed-in person, and that a browser session is not signed in as them. To start a document, they name `create_document`. To change one, they name `read_document` first, then `replace_text`, `edit_blocks`, `move_block` and `rewrite_section`. They suggest a `mermaid` diagram where a picture is clearer than text. A host may ignore them. The server info also carries `title`, `websiteUrl`, `description` and `icons`. The one icon is the 192 px docs.plus mark on the web app. Some hosts do not show it.
@@ -113,7 +120,7 @@ The check parses only. It does not lay the diagram out. The `markdown` field des
 
 | Limit               | Value                                                                                                                                                                                                                    |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Read output         | 100 000 characters per call, or `max_chars` when smaller. The text says where it stopped.                                                                                                                                |
+| Read output         | 100 000 characters per call, or `max_chars` when smaller, on `read_document`, `get_outline`, `get_changes`, `list_chat_rooms`, and `read_chat_thread`. The text says where it stopped.                                   |
 | Markdown written    | 65 536 characters per call; syntax nesting capped at 32 levels (skipping fenced code blocks)                                                                                                                             |
 | Chat post           | 2000 characters of text. The stored HTML is capped at 3000 characters.                                                                                                                                                   |
 | Requests            | 300 per minute per person, on a server with Redis. This counts every call with an accepted token, `initialize` and `tools/list` included. Over it, the transport answers `429`.                                          |
@@ -121,7 +128,7 @@ The check parses only. It does not lay the diagram out. The `markdown` field des
 | Request body        | 1 MiB. A larger body gets `413`.                                                                                                                                                                                         |
 | REST API rate limit | Every REST API request from one address spends the REST API [rate limit](../api/README.md#rate-limiting), except an `/api/mcp` call with an accepted token. Once an address has spent it, every call from it gets `429`. |
 
-A post with many short lines can pass the text cap and fail the HTML cap.
+A post with many short lines can pass the text cap and fail the HTML cap. A section over 320 000 characters (about 80 000 tokens) carries a very-long marker in `get_outline` and a warning note when `read_document` cuts it.
 
 ## Errors
 
@@ -143,5 +150,6 @@ Plan retries with care. `create_document`, `append_to_document`, `edit_blocks`, 
 
 - A stale `rev` is refused. Call `get_outline` or `read_document` again, then retry with the new `rev`.
 - After `docs.plus could not confirm the write`, wait about a minute, then call `read_document` before you retry. A read at once cannot see a write that is still saving.
+- After `docs.plus could not save this write, and nothing was saved`, do not retry now. Tell the person, and try again later.
 - After `docs.plus could not confirm the post`, call `read_chat_thread` before you retry.
 - After any unclear `create_document` failure, call `find_documents` before you retry.

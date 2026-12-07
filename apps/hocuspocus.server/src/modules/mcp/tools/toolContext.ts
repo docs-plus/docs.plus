@@ -1,10 +1,15 @@
 import type { CallToolResult } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 
-import { decideDocumentAccess } from '../../../lib/documentAccess'
-import { isDocumentOwner, isOpenDocument } from '../../../lib/ownerAccess'
+import {
+  type AgentAccessPolicy,
+  hasRoleAtLeast,
+  loadCallerDocumentGrant,
+  resolveDocumentAccess
+} from '../../../lib/documentAccess'
+import { isOpenDocument } from '../../../lib/ownerAccess'
 import { findDocumentBySlug } from '../infra/documentStore'
-import type { Caller, ServerFactoryDeps, ToolContext, ToolOutcome } from '../types'
+import type { Caller, RefusalOutcome, ServerFactoryDeps, ToolContext, ToolOutcome } from '../types'
 
 // A result that carries text people wrote passes no structuredContent: some hosts then show
 // the model only structuredContent, so the text and its data frame would never reach it.
@@ -21,11 +26,19 @@ export const toolError = (text: string): CallToolResult => ({
   isError: true
 })
 
-// A refusal the agent can act on. `run` turns it into a tool error, never a logged failure.
-class ToolRefusal extends Error {}
+// A refusal the agent can act on. `run` turns it into a tool error and records `outcome`
+// without writing a duplicate `error`-level log line (the underlying fault logs once).
+class ToolRefusal extends Error {
+  readonly outcome: RefusalOutcome
 
-export const refuse = (text: string): never => {
-  throw new ToolRefusal(text)
+  constructor(text: string, outcome: RefusalOutcome = 'tool-error') {
+    super(text)
+    this.outcome = outcome
+  }
+}
+
+export const refuse = (text: string, outcome: RefusalOutcome = 'tool-error'): never => {
+  throw new ToolRefusal(text, outcome)
 }
 
 export const notFoundText = (slug: string): string =>
@@ -39,6 +52,15 @@ const notOwnerText = (slug: string) =>
 const openDocumentText = (slug: string) =>
   `slug: "${slug}" has no owner. A connected app can write and post only in documents you own. Make a copy in docs.plus, or make this change there.`
 
+const aiDisabledText = (slug: string) =>
+  `slug: "${slug}" blocks connected AI apps. The document owner disabled AI access for this document.`
+
+const aiReadOnlyText = (slug: string) =>
+  `slug: "${slug}" is read-only for connected AI apps. Make this change in docs.plus yourself.`
+
+const notCollaboratorEditorText = (slug: string) =>
+  `slug: "${slug}" allows AI edits only from the owner or collaborators with Full access or Can edit.`
+
 export const slugField = z
   .string()
   .trim()
@@ -47,8 +69,13 @@ export const slugField = z
   .describe('The document slug, as in its URL')
 export const sectionIdField = z.string().trim().min(1).max(64)
 
-export const createToolContext = (deps: ServerFactoryDeps, caller: Caller): ToolContext => ({
+export const createToolContext = (
+  deps: ServerFactoryDeps,
+  caller: Caller,
+  requestId?: string
+): ToolContext => ({
   caller,
+  requestId,
 
   // Never log arguments: they carry private document text.
   run: (tool, handler) => async (args) => {
@@ -67,11 +94,11 @@ export const createToolContext = (deps: ServerFactoryDeps, caller: Caller): Tool
       return result
     } catch (err) {
       if (err instanceof ToolRefusal) {
-        outcome = 'tool-error'
+        outcome = err.outcome
         return toolError(err.message)
       }
       outcome = 'error'
-      deps.logger.error({ err, tool }, 'MCP tool failed')
+      deps.logger.error({ err, tool, ...(requestId ? { requestId } : {}) }, 'MCP tool failed')
       return toolError('docs.plus failed to run this tool. Retry in a moment.')
     } finally {
       deps.logger.info(
@@ -80,7 +107,8 @@ export const createToolContext = (deps: ServerFactoryDeps, caller: Caller): Tool
           sub: caller.sub,
           clientId: caller.clientId,
           outcome,
-          durationMs: Math.round(performance.now() - started)
+          durationMs: Math.round(performance.now() - started),
+          ...(requestId ? { requestId } : {})
         },
         'MCP tool call'
       )
@@ -91,22 +119,44 @@ export const createToolContext = (deps: ServerFactoryDeps, caller: Caller): Tool
   openDocument: async (slug, need) => {
     const doc = await findDocumentBySlug(deps.prisma, slug)
     if (!doc) return refuse(notFoundText(slug))
-    const access = decideDocumentAccess(
-      doc,
-      { userId: caller.sub, isAnonymous: caller.isAnonymous },
-      'read'
+    const accessCaller = { userId: caller.sub, isAnonymous: caller.isAnonymous }
+    const grantLookup = await loadCallerDocumentGrant(
+      deps.prisma,
+      doc.documentId,
+      accessCaller,
+      doc.ownerId
     )
-    if (access !== 'allow') return refuse(notFoundText(slug))
-    if (need === 'own' && !isDocumentOwner(doc, caller.sub)) {
-      return refuse(isOpenDocument(doc) ? openDocumentText(slug) : notOwnerText(slug))
+    const resolution = resolveDocumentAccess(
+      doc,
+      accessCaller,
+      grantLookup.ok ? grantLookup.grant : null,
+      { grantLookupFailed: !grantLookup.ok }
+    )
+    if (resolution.status !== 'allow') return refuse(notFoundText(slug))
+
+    const policy: AgentAccessPolicy = doc.agentAccessPolicy ?? 'owner_only'
+    if (policy === 'disabled') return refuse(aiDisabledText(slug))
+
+    if (need === 'own') {
+      if (policy === 'read_only') return refuse(aiReadOnlyText(slug))
+      if (isOpenDocument(doc)) return refuse(openDocumentText(slug))
+      if (policy === 'owner_only') {
+        if (resolution.effectiveRole !== 'owner') return refuse(notOwnerText(slug))
+      } else if (policy === 'collaborators_edit') {
+        const canCollaboratorEdit =
+          resolution.effectiveRole === 'owner' ||
+          (resolution.storedGrantRole !== null &&
+            hasRoleAtLeast(resolution.storedGrantRole, 'edit'))
+        if (!canCollaboratorEdit) return refuse(notCollaboratorEditorText(slug))
+      }
     }
     return doc
   },
 
   loadContent: async (doc) => {
-    const read = await deps.content.read(doc.documentId)
+    const read = await deps.content.read(doc.documentId, requestId)
     if (read.status === 'ok') return read.content
     if (read.status === 'not-found') return refuse(notFoundText(doc.slug))
-    return refuse('docs.plus could not read the document right now. Retry in a moment.')
+    return refuse('docs.plus could not read the document right now. Retry in a moment.', 'error')
   }
 })

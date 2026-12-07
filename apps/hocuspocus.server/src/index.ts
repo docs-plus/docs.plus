@@ -25,6 +25,7 @@ import { getEmailProvider } from './lib/email/providers'
 import { resendTagValue } from './lib/email/providers/resend'
 import { closeEmailQueue, getEmailQueueHealth } from './lib/email/queue'
 import { AppError, getErrorResponse } from './lib/errors'
+import { createInFlightRoutes } from './lib/inFlightRoutes'
 import { captureHttpError, captureUnknown, flushObservability } from './lib/instrument'
 import { conversionLogger, logger, restApiLogger } from './lib/logger'
 import { mediaCookieHeader } from './lib/mediaSession'
@@ -46,8 +47,10 @@ import { getServiceRoleClient } from './lib/supabase'
 import { TIMED_OUT, withinTimeout } from './lib/withinTimeout'
 import { setupMiddleware, userRateLimiter } from './middleware'
 import * as documentChanges from './modules/document-changes'
+import { createComputeDocumentChanges } from './modules/document-changes/domain/computeDocumentChanges'
 import * as documentContent from './modules/document-content'
 import * as documentConversion from './modules/document-conversion'
+import * as documentSharing from './modules/document-sharing'
 import * as documentVersions from './modules/document-versions'
 import * as emailSetup from './modules/email-setup'
 import * as emailWebhooks from './modules/email-webhooks'
@@ -55,6 +58,7 @@ import * as linkMetadata from './modules/link-metadata'
 import * as mcp from './modules/mcp'
 import * as openapi from './modules/openapi'
 import * as socialCard from './modules/social-card'
+import * as webVitals from './modules/web-vitals'
 
 const app = new Hono()
 
@@ -64,6 +68,10 @@ app.use('*', requestId())
 // Record latency + count per matched route on the shared Prometheus registry.
 // Outermost so it also sees responses the rate limiter short-circuits (429s).
 app.use('*', httpMetricsMiddleware())
+
+// Track active matched route patterns so drain timeouts reveal hung handlers.
+const inFlight = createInFlightRoutes()
+app.use('*', inFlight.middleware)
 
 // OpenAPI 3.1 spec + Swagger UI. Built eagerly so a malformed document fails at
 // boot, not on first request. A relative server URL keeps Try-it-out on
@@ -90,6 +98,11 @@ const sharedRoomRegistry = redisClient
   : undefined
 
 const mcpLogger = logger.child({ module: 'mcp' })
+const mcpComputeChanges = createComputeDocumentChanges({
+  prisma,
+  logger: mcpLogger,
+  getOwnerProfiles
+})
 const mcpModule = mcp.init({
   prisma,
   logger: mcpLogger,
@@ -111,6 +124,8 @@ const mcpModule = mcp.init({
   supabase: getServiceRoleClient(),
   supabaseUrl: config.supabase.url,
   supabaseAnonKey: config.supabase.anonKey,
+  computeChanges: mcpComputeChanges,
+  retentionDays: config.worker.autosaveRetentionDays,
   version: pkg.version
 })
 setupMiddleware(app, { mcpRateLimit: mcpModule.mcpRateLimit })
@@ -155,6 +170,12 @@ app.post(
   }
 )
 
+const webVitalsModule = webVitals.init({
+  allowedOrigins: config.security.originAllowlist,
+  redis: redisClient
+})
+app.route(webVitals.WEB_VITALS_MOUNT_PATH, webVitalsModule.router)
+
 app.route('/health', healthRouter)
 app.route('/api/documents', documentsRouter)
 // Mounted after the legacy documents router. Content routes are two-segment, so
@@ -198,6 +219,20 @@ const documentConversionModule = documentConversion.init({
   mediaCookieFor: (uid) => mediaCookieHeader(uid, config.storage.mediaCookieSecret)
 })
 app.route('/api/documents', documentConversionModule.router)
+const documentSharingModule = documentSharing.init({
+  prisma,
+  logger: logger.child({ module: 'document-sharing' }),
+  redis: redisClient,
+  inviteLinkSecret: config.security.inviteLinkSecret,
+  appUrl: config.email.appUrl,
+  getOwnerProfiles
+})
+app.route('/api/documents', documentSharingModule.router)
+if (!config.security.inviteLinkSecret) {
+  restApiLogger.warn(
+    'INVITE_LINK_SECRET is not set: invite link and email invite routes fail closed with 503'
+  )
+}
 // The card PNG and the pad hovercard. Both paths have two segments, so the legacy
 // `/:docName` read never shadows them.
 const socialCardModule = socialCard.init({
@@ -306,10 +341,9 @@ restApiLogger.info({
   }
 })
 
-// Bun's stop() also waits on idle keep-alive sockets, and Traefik holds those.
-// The drain budget is therefore spent on most retirements, not only on a slow
-// request. The 10s covers an export's realistic tail and still leaves 20s of the
-// 30s stop_grace_period for the DB close and the 2s Sentry flush below.
+// Bounds rolling-deploy drain before DB close and Sentry flush inside the 30 s
+// stop_grace_period. On timeout, `inFlightRoutes` separates active handlers
+// from idle Traefik keep-alive sockets (`pendingRequests` > 0 with empty map).
 const DRAIN_TIMEOUT_MS = 10_000
 
 let shuttingDown = false
@@ -338,7 +372,8 @@ const shutdown = async (exitCode = 0) => {
         {
           timeoutMs: DRAIN_TIMEOUT_MS,
           pendingRequests: server.pendingRequests,
-          pendingWebSockets: server.pendingWebSockets
+          pendingWebSockets: server.pendingWebSockets,
+          inFlightRoutes: inFlight.snapshot()
         },
         'REST server did not drain in time — continuing shutdown'
       )

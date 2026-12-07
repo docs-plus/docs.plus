@@ -1,6 +1,8 @@
 import { McpServer } from '@modelcontextprotocol/server'
 import { describe, expect, test } from 'bun:test'
 import { Hono } from 'hono'
+import { requestId } from 'hono/request-id'
+import type { Logger } from 'pino'
 
 import type { TokenVerifyOutcome } from '../../../../lib/auth'
 import {
@@ -10,7 +12,22 @@ import {
   createTransportHandler
 } from '../../http/controller'
 import { createRouter } from '../../http/router'
+import { createServerFactory, logTransportError } from '../../http/serverFactory'
 import type { CallerBudget } from '../../types'
+
+const makeCapturingLogger = () => {
+  const warns: Array<{ meta: Record<string, unknown>; msg: string }> = []
+  const logger = {
+    info: () => {},
+    warn: (meta: Record<string, unknown>, msg: string) => {
+      warns.push({ meta, msg })
+    },
+    error: () => {},
+    debug: () => {},
+    child: () => logger
+  } as unknown as Logger
+  return { logger, warns }
+}
 
 // Unsigned: the stub verify below stands in for Supabase's signature check.
 const jwt = (claims: Record<string, unknown>) =>
@@ -222,11 +239,13 @@ describe('full rate-limit dispatcher + router chain', () => {
       return next()
     })
 
+    const { logger } = makeCapturingLogger()
     const { router, close } = createRouter({
       publicBaseUrl: null,
       authIssuer: 'https://auth.example/auth/v1',
       allowedOrigins: ['https://docs.plus'],
       checkBearer,
+      logger,
       factory: () => new McpServer({ name: 'test', version: '1.0.0' })
     })
     app.route('/api/mcp', router)
@@ -323,18 +342,20 @@ describe('createTransportHandler & createRouter transport hardening', () => {
   const buildTransport = () => {
     const { verify } = makeVerify()
     const checkBearer = createBearerCheck(verify)
+    const { logger, warns } = makeCapturingLogger()
     let factoryCalls = 0
     const { router, close } = createRouter({
       publicBaseUrl: null,
       authIssuer: 'https://auth.example/auth/v1',
       allowedOrigins: ['https://docs.plus'],
       checkBearer,
+      logger,
       factory: () => {
         factoryCalls++
         return new McpServer({ name: 'test', version: '1.0.0' })
       }
     })
-    return { router, close, getFactoryCalls: () => factoryCalls }
+    return { router, close, warns, getFactoryCalls: () => factoryCalls }
   }
 
   test('GET and DELETE still reach handler and return 405 without Content-Type', async () => {
@@ -501,5 +522,139 @@ describe('createTransportHandler & createRouter transport hardening', () => {
     }
 
     await close()
+  })
+
+  test('propagates requestId onto authInfo.extra for both POST and non-POST requests', async () => {
+    const seenRequestIds: Array<unknown> = []
+    const transport = createTransportHandler(
+      createAuthenticate(null, createBearerCheck(makeVerify().verify)),
+      {
+        fetch: async (_req, opts) => {
+          seenRequestIds.push(opts?.authInfo?.extra?.requestId)
+          return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: {} }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' }
+          })
+        }
+      }
+    )
+
+    const app = new Hono()
+    app.use('*', requestId())
+    app.all('/', transport)
+
+    await app.request('/', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${GOOD}`,
+        'Content-Type': 'application/json',
+        'X-Request-Id': 'req-post-455'
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' })
+    })
+    await app.request('/', {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${GOOD}`,
+        'X-Request-Id': 'req-get-455'
+      }
+    })
+    expect(seenRequestIds).toEqual(['req-post-455', 'req-get-455'])
+  })
+
+  test('logTransportError redacts JSON-RPC bodies at first brace, caps at 200 chars, and never logs err whole', () => {
+    const { logger, warns } = makeCapturingLogger()
+
+    const withJson = new TypeError(
+      'Invalid message: {"jsonrpc":"2.0","params":{"markdown":"TOP SECRET DOC TEXT"}}'
+    )
+    logTransportError(logger, withJson, 'req-123')
+    expect(warns[0]).toEqual({
+      meta: {
+        errName: 'TypeError',
+        errMessage: 'Invalid message:',
+        requestId: 'req-123'
+      },
+      msg: 'MCP transport error'
+    })
+    expect(JSON.stringify(warns[0])).not.toContain('TOP SECRET DOC TEXT')
+    expect(warns[0]?.meta.err).toBeUndefined()
+
+    const longErr = new Error('x'.repeat(350))
+    logTransportError(logger, longErr)
+    expect(warns[1]?.meta.errName).toBe('Error')
+    expect((warns[1]?.meta.errMessage as string).length).toBe(200)
+    expect(warns[1]?.meta.requestId).toBeUndefined()
+  })
+
+  test('createRouter wires onerror so SDK transport rejections log a redacted warn line', async () => {
+    const { router, close, warns } = buildTransport()
+    // Modern revision without required _meta envelope triggers SDK rejection -> onerror.
+    const res = await router.request('/', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${GOOD}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+        'MCP-Protocol-Version': '2026-07-28'
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/list',
+        params: { secret: 'DO_NOT_LOG_THIS' }
+      })
+    })
+    expect(res.status).toBe(400)
+    expect(warns.length).toBeGreaterThanOrEqual(1)
+    expect(warns[0]?.msg).toBe('MCP transport error')
+    expect(JSON.stringify(warns)).not.toContain('DO_NOT_LOG_THIS')
+    await close()
+  })
+
+  test('createServerFactory attaches redacted server.server.onerror with requestId', () => {
+    const { logger, warns } = makeCapturingLogger()
+    const factory = createServerFactory({
+      prisma: {} as never,
+      logger,
+      content: {
+        read: async () => ({ status: 'unavailable' }),
+        apply: async () => ({ status: 'unreachable' })
+      },
+      budget: async () => ({ ok: true }),
+      usage: () => {},
+      chat: null,
+      readLastVisit: null,
+      computeChanges: async () => ({ ok: false, reason: 'not-found' }),
+      retentionDays: 30,
+      appUrl: 'https://docs.example',
+      version: 'test'
+    })
+
+    const created = factory({
+      era: 'legacy',
+      authInfo: {
+        token: 'unused',
+        clientId: 'app',
+        scopes: [],
+        extra: { sub: 'u1', isAnonymous: false, requestId: 'req-legacy-455' }
+      }
+    })
+    const server = created as McpServer
+    expect(typeof server.server.onerror).toBe('function')
+    server.server.onerror?.(
+      new Error('Legacy parse failed: {"jsonrpc":"2.0","params":{"text":"PRIVATE_BODY"}}')
+    )
+    expect(warns).toEqual([
+      {
+        meta: {
+          errName: 'Error',
+          errMessage: 'Legacy parse failed:',
+          requestId: 'req-legacy-455'
+        },
+        msg: 'MCP transport error'
+      }
+    ])
+    expect(JSON.stringify(warns)).not.toContain('PRIVATE_BODY')
   })
 })

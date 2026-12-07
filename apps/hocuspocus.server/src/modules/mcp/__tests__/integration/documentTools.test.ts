@@ -5,20 +5,36 @@ import type { Logger } from 'pino'
 import { createMockPrisma } from '../../../../../tests/helpers/test-server'
 import { AppError } from '../../../../lib/errors'
 import { LARGE_DECODE_BYTES, largeDecodeGate } from '../../../../lib/largeDecodeGate'
+import type { ComputeDocumentChanges, ComputeOutcome } from '../../../document-changes/types'
 import type { WriteAccessMirror } from '../../../document-content/infra/contentStore'
-import type { ApplyRequest, TiptapDocJson } from '../../../document-content/types'
-import { callerFrom } from '../../http/controller'
+import type {
+  ApplyRequest,
+  ContentReadOutcome,
+  TiptapDocJson,
+  WsApplyOutcome
+} from '../../../document-content/types'
+import { callerFrom, requestIdFrom } from '../../http/controller'
 import { registerChatTools } from '../../tools/chatTools'
 import { registerDocumentTools } from '../../tools/documentTools'
 import { createToolContext } from '../../tools/toolContext'
-import type { ChatStore, DocumentRecord, ServerFactoryDeps } from '../../types'
+import {
+  type ChatStore,
+  type DocumentRecord,
+  MAX_READ_CHARS,
+  type ReadLastVisit,
+  type ServerFactoryDeps,
+  type ToolOutcome
+} from '../../types'
 
 const OWNER = 'owner-1'
 
 const makeLogger = () => {
+  const infos: Array<{ meta: Record<string, unknown>; msg: string }> = []
   const errors: unknown[] = []
   const logger = {
-    info: () => {},
+    info: (meta: Record<string, unknown>, msg: string) => {
+      infos.push({ meta, msg })
+    },
     warn: () => {},
     error: (...args: unknown[]) => {
       errors.push(args)
@@ -26,8 +42,32 @@ const makeLogger = () => {
     debug: () => {},
     child: () => logger
   } as unknown as Logger
-  return { logger, errors }
+  return { logger, infos, errors }
 }
+
+const emptyChangesOutcome = (): ComputeOutcome => ({
+  ok: true,
+  result: {
+    documentId: 'doc-1',
+    since: new Date('2026-10-01T00:00:00.000Z'),
+    until: new Date('2026-10-02T00:00:00.000Z'),
+    baseline: { version: 1, createdAt: new Date('2026-10-01T00:00:00.000Z') },
+    head: { version: 2, createdAt: new Date('2026-10-02T00:00:00.000Z') },
+    changed: false,
+    summary: {
+      sectionsAdded: 0,
+      sectionsRemoved: 0,
+      sectionsModified: 0,
+      sectionsMoved: 0,
+      wordsAdded: 0,
+      wordsRemoved: 0,
+      versions: 0,
+      triggers: [],
+      contributors: []
+    },
+    sections: []
+  }
+})
 
 const makeDoc = (overrides: Partial<DocumentRecord> = {}): DocumentRecord => ({
   documentId: 'doc-1',
@@ -42,7 +82,24 @@ const makeDoc = (overrides: Partial<DocumentRecord> = {}): DocumentRecord => ({
 const createToolHarness = (
   initialContent: TiptapDocJson,
   docOverrides: Partial<DocumentRecord> = {},
-  options: { writeAccessMirror?: WriteAccessMirror } = {}
+  options: {
+    writeAccessMirror?: WriteAccessMirror
+    readOutcome?: () => Promise<ContentReadOutcome>
+    applyOutcome?: (request: ApplyRequest) => Promise<WsApplyOutcome>
+    chatOverrides?: Partial<ChatStore>
+    findManyRows?: (take: number) => Array<{
+      slug: string
+      title: string | null
+      updatedAt: Date
+      isPrivate: boolean
+      readOnly: boolean
+      ownerId: string | null
+    }>
+    readLastVisit?: ReadLastVisit | null
+    computeChanges?: ComputeDocumentChanges
+    retentionDays?: number
+    requestId?: string
+  } = {}
 ) => {
   const doc = makeDoc(docOverrides)
   const prisma = createMockPrisma() as any
@@ -50,16 +107,19 @@ const createToolHarness = (
     { documentId: string; isPrivate?: boolean } & Record<string, unknown>
   > = []
   prisma.documentMetadata.findUnique = async () => doc
-  prisma.documentMetadata.findMany = async () => [
-    {
-      slug: doc.slug,
-      title: 'Title',
-      updatedAt: new Date('2026-11-01T00:00:00.000Z'),
-      isPrivate: doc.isPrivate,
-      readOnly: doc.readOnly,
-      ownerId: doc.ownerId
-    }
-  ]
+  prisma.documentMetadata.findMany = async (arg?: { take?: number }) =>
+    options.findManyRows
+      ? options.findManyRows(arg?.take ?? 20)
+      : [
+          {
+            slug: doc.slug,
+            title: 'Title',
+            updatedAt: new Date('2026-11-01T00:00:00.000Z'),
+            isPrivate: doc.isPrivate,
+            readOnly: doc.readOnly,
+            ownerId: doc.ownerId
+          }
+        ]
   prisma.documentMetadata.create = async (arg: {
     data: { documentId: string; isPrivate?: boolean } & Record<string, unknown>
   }) => {
@@ -74,21 +134,24 @@ const createToolHarness = (
     }
   }
   const applied: ApplyRequest[] = []
-  const { logger, errors } = makeLogger()
+  const usageCalls: Array<{ tool: string; outcome: ToolOutcome }> = []
+  const { logger, infos, errors } = makeLogger()
   const chat: ChatStore = {
     listRooms: async () => [],
     findRoom: async () => 'channel-1',
     readThread: async () => ({ messages: [], hasMore: false }),
-    postMessage: async () => ({ seq: 1 })
+    postMessage: async () => ({ seq: 1 }),
+    ...options.chatOverrides
   }
 
   const deps: ServerFactoryDeps = {
     prisma,
     logger,
     content: {
-      read: async () => ({ status: 'ok', content: initialContent }),
+      read: options.readOutcome ?? (async () => ({ status: 'ok', content: initialContent })),
       apply: async (request) => {
         applied.push(request)
+        if (options.applyOutcome) return options.applyOutcome(request)
         return {
           status: 'applied',
           version: 2,
@@ -97,14 +160,22 @@ const createToolHarness = (
       }
     },
     budget: async () => ({ ok: true }),
-    usage: () => {},
+    usage: ({ tool, outcome }) => {
+      usageCalls.push({ tool, outcome })
+    },
     chat,
+    readLastVisit:
+      options.readLastVisit !== undefined
+        ? options.readLastVisit
+        : async () => new Date('2026-10-01T00:00:00.000Z'),
+    computeChanges: options.computeChanges ?? (async () => emptyChangesOutcome()),
+    retentionDays: options.retentionDays ?? 30,
     appUrl: 'https://docs.example',
     version: 'test'
   }
 
   const handler = createMcpHandler(({ authInfo }) => {
-    const context = createToolContext(deps, callerFrom(authInfo))
+    const context = createToolContext(deps, callerFrom(authInfo), requestIdFrom(authInfo))
     const server = new McpServer({ name: 'docs.plus', version: deps.version })
     registerDocumentTools(server, deps, context, options)
     registerChatTools(server, deps, context)
@@ -132,7 +203,11 @@ const createToolHarness = (
           token: 'unused',
           clientId: 'app',
           scopes: [],
-          extra: { sub: OWNER, isAnonymous: false }
+          extra: {
+            sub: OWNER,
+            isAnonymous: false,
+            ...(options.requestId ? { requestId: options.requestId } : {})
+          }
         }
       }
     )
@@ -158,12 +233,14 @@ const createToolHarness = (
     const result = await rpc('tools/list')
     return result.tools as Array<{
       name: string
+      description?: string
+      inputSchema?: { properties?: Record<string, { description?: string }> }
       outputSchema?: Record<string, unknown>
       annotations?: Record<string, unknown>
     }>
   }
 
-  return { call, listTools, applied, errors, createdMetadata }
+  return { call, listTools, applied, infos, errors, usageCalls, createdMetadata }
 }
 
 const sectionRev = async (
@@ -523,7 +600,7 @@ describe('MCP documentTools', () => {
     expect(applied).toHaveLength(0)
   })
 
-  test('registers outputSchema on all 7 write tools, omits it on all 5 read tools, and marks move_block non-destructive', async () => {
+  test('registers outputSchema on all 7 write tools, omits it on all 6 read tools, and marks move_block non-destructive', async () => {
     const mirrorCalls: unknown[] = []
     const multiBlockDoc: TiptapDocJson = {
       type: 'doc',
@@ -568,6 +645,7 @@ describe('MCP documentTools', () => {
       'find_documents',
       'get_outline',
       'read_document',
+      'get_changes',
       'list_chat_rooms',
       'read_chat_thread'
     ]
@@ -579,12 +657,30 @@ describe('MCP documentTools', () => {
       expect(byName.get(name)?.outputSchema).toBeUndefined()
     }
     expect(byName.get('move_block')?.annotations?.destructiveHint).toBe(false)
+    expect(byName.get('get_changes')?.annotations).toMatchObject({
+      readOnlyHint: true,
+      destructiveHint: false,
+      openWorldHint: false
+    })
 
-    // Verify all 5 read tools omit structuredContent and all 7 write tools pass outputSchema validation.
+    // #797: picture size hint is advertised on every Markdown write tool schema.
+    for (const name of [
+      'create_document',
+      'append_to_document',
+      'edit_blocks',
+      'rewrite_section'
+    ]) {
+      expect(byName.get(name)?.inputSchema?.properties?.markdown?.description).toContain(
+        '{width=830 height=467}'
+      )
+    }
+
+    // Verify all 6 read tools omit structuredContent and all 7 write tools pass outputSchema validation.
     for (const [name, args] of [
       ['find_documents', {}],
       ['get_outline', { slug: 'garden' }],
       ['read_document', { slug: 'garden' }],
+      ['get_changes', { slug: 'garden', since: '2026-10-01T00:00:00Z' }],
       ['list_chat_rooms', { slug: 'garden' }],
       ['read_chat_thread', { slug: 'garden', section_id: 'sec2' }]
     ] as const) {
@@ -612,7 +708,12 @@ describe('MCP documentTools', () => {
       expect(res.isError).toBeUndefined()
       expect(res.structuredContent).toBeDefined()
     }
-    expect(mirrorCalls).toHaveLength(0)
+    expect(mirrorCalls).toHaveLength(1)
+    expect(mirrorCalls[0]).toMatchObject({
+      generalAccess: 'edit',
+      isPrivate: false,
+      ownerId: OWNER
+    })
   })
 
   test('read_document outputs image alt, upload-in-progress, and file link markers', async () => {
@@ -678,7 +779,15 @@ describe('MCP documentTools', () => {
       version: 1,
       private: false
     })
-    expect(mirrorCalls).toHaveLength(0)
+    expect(mirrorCalls).toEqual([
+      {
+        documentId: okHarness.createdMetadata[0].documentId,
+        generalAccess: 'edit',
+        isPrivate: false,
+        ownerId: OWNER,
+        isDeleted: false
+      }
+    ])
     expect(okHarness.createdMetadata[0]?.isPrivate).toBe(false)
 
     const privRes = await okHarness.call('create_document', {
@@ -695,7 +804,15 @@ describe('MCP documentTools', () => {
     })
     expect(mirrorCalls).toEqual([
       {
+        documentId: okHarness.createdMetadata[0].documentId,
+        generalAccess: 'edit',
+        isPrivate: false,
+        ownerId: OWNER,
+        isDeleted: false
+      },
+      {
         documentId: okHarness.createdMetadata[1].documentId,
+        generalAccess: 'invite',
         isPrivate: true,
         ownerId: OWNER,
         isDeleted: false
@@ -721,5 +838,358 @@ describe('MCP documentTools', () => {
     expect(failRes.text).toContain('no document was created')
     expect(failHarness.createdMetadata).toHaveLength(0)
     expect(failHarness.errors).toHaveLength(0)
+    expect(failHarness.usageCalls).toEqual([{ tool: 'create_document', outcome: 'error' }])
+  })
+
+  test('counts all server-fault arms as error and keeps caller/busy refusals as tool-error', async () => {
+    // 1. loadContent unavailable -> outcome 'error', zero duplicate error log in run()
+    const unavailable = createToolHarness(
+      baseDoc,
+      {},
+      {
+        readOutcome: async () => ({ status: 'unavailable' }),
+        requestId: 'req-read-fail'
+      }
+    )
+    const readRes = await unavailable.call('get_outline', { slug: 'garden' })
+    expect(readRes.isError).toBe(true)
+    expect(readRes.text).toContain('could not read the document right now')
+    expect(unavailable.usageCalls).toEqual([{ tool: 'get_outline', outcome: 'error' }])
+    expect(unavailable.errors).toHaveLength(0)
+    expect(unavailable.infos.at(-1)?.meta.requestId).toBe('req-read-fail')
+
+    // 2. All 6 writeResult server-fault arms -> outcome 'error'; upstream-unauthorized uses "nothing was saved" copy
+    const serverFaults: WsApplyOutcome[] = [
+      { status: 'rejected' },
+      { status: 'open-failed' },
+      { status: 'persist-failed' },
+      { status: 'not-confirmed' },
+      { status: 'unreachable' },
+      { status: 'upstream-unauthorized' }
+    ]
+    for (const fault of serverFaults) {
+      const h = createToolHarness(
+        baseDoc,
+        {},
+        {
+          applyOutcome: async () => fault,
+          requestId: `req-${fault.status}`
+        }
+      )
+      const res = await h.call('append_to_document', { slug: 'garden', markdown: 'Hello' })
+      expect(res.isError).toBe(true)
+      expect(h.usageCalls.at(-1)).toEqual({ tool: 'append_to_document', outcome: 'error' })
+      expect(h.errors).toHaveLength(0)
+      expect(h.applied[0]?.requestId).toBe(`req-${fault.status}`)
+      if (fault.status === 'upstream-unauthorized') {
+        expect(res.text).toContain('nothing was saved')
+        expect(res.text).toContain('Do not retry now')
+        expect(res.text).not.toContain('It may still be saved')
+      }
+    }
+
+    // 3. Caller / contention refusals stay 'tool-error'
+    const clientRefusals: WsApplyOutcome[] = [
+      { status: 'conflict', detail: 'stale' },
+      { status: 'invalid-content', detail: 'bad' },
+      { status: 'not-found' },
+      { status: 'busy' }
+    ]
+    for (const refusal of clientRefusals) {
+      const h = createToolHarness(baseDoc, {}, { applyOutcome: async () => refusal })
+      const res = await h.call('append_to_document', { slug: 'garden', markdown: 'Hello' })
+      expect(res.isError).toBe(true)
+      expect(h.usageCalls.at(-1)).toEqual({ tool: 'append_to_document', outcome: 'tool-error' })
+    }
+
+    // 4. post_chat_message Supabase insert error -> outcome 'error' + single error log with requestId
+    const chatFail = createToolHarness(
+      baseDoc,
+      {},
+      {
+        chatOverrides: {
+          postMessage: async () => {
+            throw new Error('chat postMessage failed: 57014')
+          }
+        },
+        requestId: 'req-chat-fail'
+      }
+    )
+    const postRes = await chatFail.call('post_chat_message', {
+      slug: 'garden',
+      section_id: 'sec2',
+      text: 'Hello'
+    })
+    expect(postRes.isError).toBe(true)
+    expect(postRes.text).toContain('could not confirm the post')
+    expect(chatFail.usageCalls.at(-1)).toEqual({ tool: 'post_chat_message', outcome: 'error' })
+    expect(chatFail.errors).toHaveLength(1)
+    expect((chatFail.errors[0] as [Record<string, unknown>])[0].requestId).toBe('req-chat-fail')
+  })
+
+  test('adds truncation notes for find_documents, get_outline, list_chat_rooms, and read_document plus >320k warnings', async () => {
+    const makeRows = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        slug: `doc-${i + 1}`,
+        title: `Doc ${i + 1}`,
+        updatedAt: new Date('2026-11-01T00:00:00.000Z'),
+        isPrivate: false,
+        readOnly: false,
+        ownerId: OWNER
+      }))
+
+    // find_documents at limit < 50 with more rows -> suggests raising limit up to 50
+    const findMore = createToolHarness(baseDoc, {}, { findManyRows: (take) => makeRows(take) })
+    const res20 = await findMore.call('find_documents', { limit: 20 })
+    expect(res20.text).toContain(
+      '[More documents exist. Narrow with query, or raise limit up to 50.]'
+    )
+    expect(res20.text.indexOf('[More documents exist.')).toBeGreaterThan(
+      res20.text.indexOf('[End of document titles.]')
+    )
+    expect(res20.text).toContain('- doc-20:')
+    expect(res20.text).not.toContain('- doc-21:')
+
+    // find_documents at limit === 50 with more rows -> omits raise-limit suggestion
+    const res50 = await findMore.call('find_documents', { limit: 50 })
+    expect(res50.text).toContain('[More documents exist. Narrow with query.]')
+    expect(res50.text).not.toContain('raise limit')
+
+    // find_documents with exact count (no extra row) -> no truncation note
+    const findExact = createToolHarness(baseDoc, {}, { findManyRows: () => makeRows(5) })
+    const resExact = await findExact.call('find_documents', { limit: 5 })
+    expect(resExact.text).not.toContain('[More documents exist.')
+
+    // get_outline and read_document >320,000-char section warning + section truncation copy
+    const hugeBody = 'w'.repeat(340_000)
+    const hugeDoc: TiptapDocJson = {
+      type: 'doc',
+      content: [
+        {
+          type: 'heading',
+          attrs: { level: 1, 'toc-id': 'title' },
+          content: [{ type: 'text', text: 'Big Pad' }]
+        },
+        {
+          type: 'heading',
+          attrs: { level: 2, 'toc-id': 'huge-sec' },
+          content: [{ type: 'text', text: 'Huge Section' }]
+        },
+        { type: 'paragraph', content: [{ type: 'text', text: hugeBody }] }
+      ]
+    }
+    const hugeHarness = createToolHarness(hugeDoc)
+    const outlineRes = await hugeHarness.call('get_outline', { slug: 'garden' })
+    expect(outlineRes.text).toContain('(very long: about 85,000 tokens)')
+    expect(outlineRes.text).toContain('url: https://docs.example/garden?id=huge-sec')
+
+    const partialRes = await hugeHarness.call('read_document', {
+      slug: 'garden',
+      section_id: 'huge-sec',
+      max_chars: 1000
+    })
+    expect(partialRes.text).toContain(
+      `Call again with a larger max_chars, up to ${MAX_READ_CHARS}.`
+    )
+    expect(partialRes.text).toContain(
+      'This section is very long. Tell the person that only the first part was read.'
+    )
+    expect(partialRes.text).not.toContain('read one section at a time with section_id')
+
+    const maxRes = await hugeHarness.call('read_document', {
+      slug: 'garden',
+      section_id: 'huge-sec'
+    })
+    expect(maxRes.text).toContain(`This section alone is longer than ${MAX_READ_CHARS}.`)
+    expect(maxRes.text).toContain(
+      'This section is very long. Tell the person that only the first part was read.'
+    )
+    expect(maxRes.text).not.toContain('read one section at a time with section_id')
+
+    // get_outline & list_chat_rooms cap long lists to MAX_READ_CHARS with note outside frame
+    const manyHeadings = Array.from({ length: 1200 }, (_, i) => ({
+      type: 'heading',
+      attrs: { level: 2, 'toc-id': `h-${i}` },
+      content: [{ type: 'text', text: `Heading ${i} ${'x'.repeat(80)}` }]
+    }))
+    const manyDoc: TiptapDocJson = { type: 'doc', content: manyHeadings }
+    const manyRooms = Array.from({ length: 1200 }, (_, i) => ({
+      sectionId: `h-${i}`,
+      messageCount: 1,
+      lastActivityAt: '2026-11-01T00:00:00.000Z'
+    }))
+    const manyHarness = createToolHarness(
+      manyDoc,
+      {},
+      {
+        chatOverrides: { listRooms: async () => manyRooms }
+      }
+    )
+
+    const cappedOutline = await manyHarness.call('get_outline', { slug: 'garden' })
+    expect(cappedOutline.text).toMatch(/\[Truncated: showing [1-9]\d* of 1200 headings\.\]/)
+    expect(cappedOutline.text.indexOf('[Truncated:')).toBeGreaterThan(
+      cappedOutline.text.indexOf('[End of document data.]')
+    )
+
+    const cappedRooms = await manyHarness.call('list_chat_rooms', { slug: 'garden' })
+    expect(cappedRooms.text).toMatch(/\[Truncated: showing [1-9]\d* of 1200 rooms\.\]/)
+    expect(cappedRooms.text.indexOf('[Truncated:')).toBeGreaterThan(
+      cappedRooms.text.indexOf('[End of chat data.]')
+    )
+  })
+
+  test('includes padLink URLs on reads and sanitized Comment quotes in read_chat_thread', async () => {
+    const docWithDupId: TiptapDocJson = {
+      type: 'doc',
+      content: [
+        {
+          type: 'heading',
+          attrs: { level: 1, 'toc-id': 'title' },
+          content: [{ type: 'text', text: 'Title' }]
+        },
+        {
+          type: 'heading',
+          attrs: { level: 2, 'toc-id': 'sec2' },
+          content: [{ type: 'text', text: 'First' }]
+        },
+        {
+          type: 'heading',
+          attrs: { level: 2, 'toc-id': 'sec2' },
+          content: [{ type: 'text', text: 'Duplicate' }]
+        }
+      ]
+    }
+    const h = createToolHarness(
+      docWithDupId,
+      {},
+      {
+        chatOverrides: {
+          listRooms: async () => [
+            { sectionId: 'sec2', messageCount: 2, lastActivityAt: '2026-11-01T00:00:00Z' }
+          ],
+          readThread: async () => ({
+            hasMore: false,
+            messages: [
+              {
+                seq: 1,
+                username: 'ada',
+                createdAt: '2026-11-01T00:00:00Z',
+                content: 'too high',
+                type: 'comment',
+                isReply: false,
+                attachmentCount: 0,
+                comment: { kind: 'text', content: 'venue budget\n$10k' }
+              },
+              {
+                seq: 2,
+                username: 'ben',
+                createdAt: '2026-11-01T00:01:00Z',
+                content: 'looks blurry',
+                type: 'comment',
+                isReply: true,
+                attachmentCount: 0,
+                comment: { kind: 'media' }
+              }
+            ]
+          })
+        }
+      }
+    )
+
+    const outline = await h.call('get_outline', { slug: 'garden' })
+    expect(outline.text).toContain('url: https://docs.example/garden?id=sec2')
+    expect(outline.text).not.toContain('url: null')
+    // Duplicate heading has section_id: none and no url field.
+    expect(outline.text).toContain('- Duplicate [section_id: none, level 2, rev: none]')
+
+    const docRead = await h.call('read_document', { slug: 'garden' })
+    expect(docRead.text.startsWith('url: https://docs.example/garden\n\n[Document data')).toBe(true)
+
+    const secRead = await h.call('read_document', { slug: 'garden', section_id: 'sec2' })
+    expect(secRead.text).toContain('\nurl: https://docs.example/garden?id=sec2\n\n[Document data')
+
+    const rooms = await h.call('list_chat_rooms', { slug: 'garden' })
+    expect(rooms.text).toContain('url: https://docs.example/garden?chatroom=sec2')
+
+    const thread = await h.call('read_chat_thread', { slug: 'garden', section_id: 'sec2' })
+    expect(thread.text).toContain('(comment on: "venue budget $10k"): too high')
+    expect(thread.text).toContain('(comment on media, reply): looks blurry')
+    // Quotes stay inside the chat data frame.
+    expect(thread.text.indexOf('comment on:')).toBeLessThan(
+      thread.text.indexOf('[End of chat data.]')
+    )
+  })
+
+  test('get_changes handles Last left, missing Last left, busy, anchor-missing, and undecodable outcomes', async () => {
+    const noVisit = createToolHarness(baseDoc, {}, { readLastVisit: async () => null })
+    const missing = await noVisit.call('get_changes', { slug: 'garden' })
+    expect(missing.isError).toBe(true)
+    expect(missing.text).toContain('no Last left time')
+    expect(noVisit.usageCalls.at(-1)).toEqual({ tool: 'get_changes', outcome: 'tool-error' })
+
+    const noSupabase = createToolHarness(baseDoc, {}, { readLastVisit: null })
+    const noSupRes = await noSupabase.call('get_changes', { slug: 'garden' })
+    expect(noSupRes.isError).toBe(true)
+    expect(noSupRes.text).toContain('Pass an ISO 8601 since timestamp')
+
+    const busy = createToolHarness(
+      baseDoc,
+      {},
+      {
+        computeChanges: async () => ({ ok: false, reason: 'busy' })
+      }
+    )
+    const busyRes = await busy.call('get_changes', {
+      slug: 'garden',
+      since: '2026-10-01T00:00:00Z'
+    })
+    expect(busyRes.isError).toBe(true)
+    expect(busyRes.text).toContain('busy')
+    expect(busy.usageCalls.at(-1)).toEqual({ tool: 'get_changes', outcome: 'tool-error' })
+
+    const anchorMissing = createToolHarness(
+      baseDoc,
+      {},
+      {
+        computeChanges: async () => ({ ok: false, reason: 'anchor-missing' })
+      }
+    )
+    const anchorRes = await anchorMissing.call('get_changes', {
+      slug: 'garden',
+      since: '2026-10-01T00:00:00Z'
+    })
+    expect(anchorRes.isError).toBe(true)
+    expect(anchorRes.text).toBe(
+      'A saved version disappeared while reading history. Retry in a moment.'
+    )
+    expect(anchorMissing.usageCalls.at(-1)).toEqual({
+      tool: 'get_changes',
+      outcome: 'tool-error'
+    })
+
+    const undecodable = createToolHarness(
+      baseDoc,
+      {},
+      {
+        computeChanges: async () => ({
+          ok: false,
+          reason: 'undecodable',
+          error: new Error('corrupt')
+        }),
+        requestId: 'req-decode-fail'
+      }
+    )
+    const decodeRes = await undecodable.call('get_changes', {
+      slug: 'garden',
+      since: '2026-10-01T00:00:00Z'
+    })
+    expect(decodeRes.isError).toBe(true)
+    expect(decodeRes.text).toContain('could not read the saved document history')
+    expect(undecodable.usageCalls.at(-1)).toEqual({ tool: 'get_changes', outcome: 'error' })
+    expect(undecodable.errors).toHaveLength(1)
+    expect((undecodable.errors[0] as [Record<string, unknown>])[0].requestId).toBe(
+      'req-decode-fail'
+    )
   })
 })
