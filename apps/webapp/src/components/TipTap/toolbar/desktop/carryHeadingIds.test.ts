@@ -1,6 +1,5 @@
+import { carryHeadingIds, headingIdPlan } from '@docs.plus/doc-diff/headingIds'
 import type { JSONContent } from '@tiptap/core'
-
-import { carryHeadingIds, headingIdPlan } from './carryHeadingIds'
 
 const heading = (level: number, text: string, id?: string): JSONContent => ({
   type: 'heading',

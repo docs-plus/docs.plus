@@ -21,7 +21,7 @@ bun run migrate:nested-to-flat
 
 - Invoking the script path from an arbitrary cwd can break Bun resolution of `yjs` for `@hocuspocus/transformer`.
 - **Settings Markdown replace writes natural picture size in the browser.** After `setContent`, `commitImportedImageSizes` loads unsized images and stamps `keyId` plus natural width and height. Do not call `fitLayoutToEditorColumn` at apply time. A load miss leaves attrs empty. The import JSON and a `PATCH` stay unsized. Markdown import never makes the server fetch pictures.
-- **A whole-document replace keeps heading `toc-id`s with a tiered matcher** (`pickHeadingIds` in `carryHeadingIds.ts`, called from `applyImportedContent`; #474, ruled 2026-11-06). Heading chats, `?id=` links, folds and the digest pair by that id. Each tier runs over every top-level heading before the next one starts, and each old id goes at most once.
+- **A whole-document replace keeps heading `toc-id`s with a tiered matcher** (`pickHeadingIds` / `carryHeadingIds` in `packages/doc-diff/src/headingIds.ts`, called from `applyImportedContent` and server `carryReplaceHeadingIds`; #474, ruled 2026-11-06). Heading chats, `?id=` links, folds and the digest pair by that id. Each tier runs over every top-level heading before the next one starts, and each old id goes at most once.
   - Paste does not use this matcher. It keeps ids through `pastedDuplicatePositions` in `pad-unique-id.ts` (see the paste bullet below).
   - Tier 1: level, text and parent path (the ancestor heading texts, by the `outlineOf` rule). Tier 2: level and text. Tier 3: text at any level.
   - Tier 4: a non-empty section text that appears exactly once on each side (a rename).
