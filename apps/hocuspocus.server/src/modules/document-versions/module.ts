@@ -42,6 +42,7 @@ export const initWsOps = (deps: InitWsOpsDeps): InitWsOpsResult => {
   const ops = createVersionOps({
     hocuspocus: deps.hocuspocus,
     prisma: deps.prisma,
+    redis: deps.redis,
     logger: deps.logger
   })
 

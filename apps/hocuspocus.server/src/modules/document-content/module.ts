@@ -40,6 +40,7 @@ export const initWsApply = (deps: InitWsApplyDeps): InitWsApplyResult => {
   const applyContent = createApplyContent({
     hocuspocus: deps.hocuspocus,
     prisma: deps.prisma,
+    redis: deps.redis,
     logger: deps.logger
   })
 

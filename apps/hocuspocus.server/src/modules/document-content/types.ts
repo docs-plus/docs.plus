@@ -231,4 +231,6 @@ export interface InitWsApplyDeps {
   prisma: PrismaClient
   logger: Logger
   verifyServiceRole: VerifyServiceRole
+  /** Optional shared Redis client for cross-replica write leases (#381). */
+  redis?: RedisClient | null
 }

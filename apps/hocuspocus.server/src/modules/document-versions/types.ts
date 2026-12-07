@@ -4,7 +4,7 @@ import type { Logger } from 'pino'
 import type { PrismaClient } from '../../generated/prisma/client'
 import type { VerifyServiceRole } from '../../http/serviceRole'
 import type { GetOwnerProfiles, ProfileLite } from '../../lib/profiles'
-import type { MachineVersionTrigger, VersionTrigger } from '../../types'
+import type { MachineVersionTrigger, RedisClient, VersionTrigger } from '../../types'
 import type { ReadFormat, TiptapDocJson } from '../document-content/types'
 
 // Re-exported so this stays the module's single type surface: the trigger
@@ -179,6 +179,8 @@ export interface InitWsOpsDeps {
   prisma: PrismaClient
   logger: Logger
   verifyServiceRole: VerifyServiceRole
+  /** Optional shared Redis client for cross-replica write leases (#381). */
+  redis?: RedisClient | null
 }
 
 export { MAX_DIFF_LCS_CELLS, VOLATILE_BLOCK_ATTRS } from '@docs.plus/doc-diff'

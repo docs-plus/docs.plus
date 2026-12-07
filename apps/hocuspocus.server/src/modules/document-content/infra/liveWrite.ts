@@ -1,12 +1,15 @@
+import crypto from 'node:crypto'
+
 import type { Hocuspocus } from '@hocuspocus/server'
 import type { Logger } from 'pino'
 import * as Y from 'yjs'
 
 import type { PrismaClient } from '../../../generated/prisma/client'
 import { captureUnknown } from '../../../lib/instrument'
-import type { StoreDocumentContext } from '../../../types'
+import { TIMED_OUT, withinTimeout } from '../../../lib/withinTimeout'
+import type { RedisClient, StoreDocumentContext } from '../../../types'
 import type { ApplyActor, NamedVersionStamp, VersionStamp } from '../types'
-import { COMMIT_POLL_MS, WS_APPLY_DEADLINE_MS } from '../types'
+import { COMMIT_POLL_MS, WS_APPLY_DEADLINE_MS, WS_APPLY_TIMEOUT_MS } from '../types'
 import { findDocumentMeta, findHeadRowAfter, findHeadVersion } from './contentStore'
 
 /**
@@ -79,6 +82,11 @@ export interface LiveWrite {
 
 const MAX_PENDING_COMMITS = 1000
 const PENDING_MAX_AGE_MS = 5 * 60_000
+const WRITE_LOCK_KEY_PREFIX = 'ws:doc-write-lock:'
+const WRITE_LOCK_TTL_MS = WS_APPLY_TIMEOUT_MS + 5_000
+const WRITE_LOCK_OP_TIMEOUT_MS = 500
+const RELEASE_WRITE_LOCK_LUA =
+  'if redis.call("GET", KEYS[1]) == ARGV[1] then return redis.call("DEL", KEYS[1]) else return 0 end'
 
 interface PendingCommit {
   after: Map<number, number>
@@ -143,9 +151,67 @@ export const createLiveWrite = (deps: {
   hocuspocus: Hocuspocus
   prisma: PrismaClient
   logger: Logger
+  redis?: RedisClient | null
 }): LiveWrite => {
-  const { hocuspocus, prisma, logger } = deps
+  const { hocuspocus, prisma, logger, redis = null } = deps
   const { lockTails, pendingCommits } = roomHostState(hocuspocus)
+
+  /** Short-TTL cross-replica write lease (#381); skipped when Redis is absent or not ready. */
+  const withRedisWriteLock = async <T>(
+    documentId: string,
+    execute: () => Promise<T>
+  ): Promise<T | { status: 'busy' }> => {
+    if (!redis || redis.status !== 'ready') return execute()
+
+    const key = `${WRITE_LOCK_KEY_PREFIX}${documentId}`
+    const token = crypto.randomUUID()
+    let acquired = false
+    let timedOut = false
+    let finished = false
+
+    const releaseLease = async (): Promise<void> => {
+      try {
+        const released = await withinTimeout(
+          redis.eval(RELEASE_WRITE_LOCK_LUA, 1, key, token),
+          WRITE_LOCK_OP_TIMEOUT_MS
+        )
+        if (released === TIMED_OUT) {
+          logger.warn({ documentId }, 'Redis write lock release timed out')
+        }
+      } catch (error) {
+        logger.warn({ err: error, documentId }, 'Failed to release Redis write lock')
+      }
+    }
+
+    try {
+      const setPromise = redis.set(key, token, 'PX', WRITE_LOCK_TTL_MS, 'NX')
+      const reply = await withinTimeout(setPromise, WRITE_LOCK_OP_TIMEOUT_MS)
+      if (reply === TIMED_OUT) {
+        timedOut = true
+        logger.warn({ documentId }, 'Redis write lock acquire timed out; using local lock')
+        void setPromise
+          .then((lateReply) => {
+            if (lateReply === 'OK' && finished) void releaseLease()
+          })
+          .catch(() => {})
+      } else if (reply !== 'OK') {
+        return { status: 'busy' }
+      } else {
+        acquired = true
+      }
+    } catch (error) {
+      logger.warn({ err: error, documentId }, 'Redis write lock unavailable; using local lock')
+    }
+
+    try {
+      return await execute()
+    } finally {
+      finished = true
+      if (acquired || timedOut) {
+        await releaseLease()
+      }
+    }
+  }
 
   const withDocumentLock = async <T>(documentId: string, run: () => Promise<T>): Promise<T> => {
     const previous = lockTails.get(documentId) ?? Promise.resolve()
@@ -244,6 +310,8 @@ export const createLiveWrite = (deps: {
       headBefore = await findHeadVersion(prisma, documentId)
     }
 
+    if (deadline !== null && Date.now() >= deadline) return { status: 'busy' }
+
     let connection: Awaited<ReturnType<typeof hocuspocus.openDirectConnection>>
     try {
       connection = await hocuspocus.openDirectConnection(documentId, context)
@@ -326,7 +394,10 @@ export const createLiveWrite = (deps: {
   ): Promise<R | LiveWriteFailure | { status: 'busy' } | LiveWriteDone<M>> => {
     // Counted from arrival, before the lock, as the hop timeout is.
     const deadline = Date.now() + WS_APPLY_DEADLINE_MS
-    return withDocumentLock(documentId, () => run(documentId, plan, deadline))
+    return withDocumentLock(documentId, async () => {
+      if (Date.now() >= deadline) return { status: 'busy' }
+      return withRedisWriteLock(documentId, () => run(documentId, plan, deadline))
+    })
   }
 
   const flush = async <R extends { status: string }>(

@@ -21,7 +21,7 @@ import { createRoomRegistryReader } from './roomRegistry'
 
 export interface ContentClient {
   apply: (request: ApplyRequest) => Promise<WsApplyOutcome>
-  read: (documentId: string) => Promise<ContentReadOutcome>
+  read: (documentId: string, requestId?: string) => Promise<ContentReadOutcome>
 }
 
 export interface ContentClientDeps {
@@ -45,6 +45,9 @@ const errorField = (body: unknown, field: 'message' | 'code'): string | undefine
 
 const dataField = (body: unknown): Record<string, unknown> | undefined =>
   isRecord(body) && isRecord(body.data) ? body.data : undefined
+
+const reqMeta = (meta: Record<string, unknown>, requestId?: string): Record<string, unknown> =>
+  requestId ? { ...meta, requestId } : meta
 
 // Only unambiguous pre-connect failures are safe to fail over on a non-idempotent apply.
 // Timeouts, aborts, and mid-response socket resets may have already mutated the doc.
@@ -153,13 +156,13 @@ export const createContentClient = (deps: ContentClientDeps): ContentClient => {
     if (!hop.ok) {
       if (requireLoaded && isPreConnectError(hop.error)) {
         deps.logger.warn(
-          { err: hop.error, documentId, url: hop.url },
+          reqMeta({ err: hop.error, documentId, url: hop.url }, requestId),
           'Registered room owner unreachable before connect; cleaning stale entry'
         )
         return { status: 'peer-pre-connect-failed' }
       }
       deps.logger.error(
-        { err: hop.error, documentId, url: hop.url },
+        reqMeta({ err: hop.error, documentId, url: hop.url }, requestId),
         'Internal content apply unreachable'
       )
       return { status: 'unreachable' }
@@ -206,20 +209,23 @@ export const createContentClient = (deps: ContentClientDeps): ContentClient => {
       }
       case 400:
         deps.logger.warn(
-          { documentId, message: errorField(hop.body, 'message') },
+          reqMeta({ documentId, message: errorField(hop.body, 'message') }, requestId),
           'Internal content apply refused the request shape'
         )
         return { status: 'rejected' }
       case 401:
       case 403:
         deps.logger.error(
-          { documentId, status: hop.status },
+          reqMeta({ documentId, status: hop.status }, requestId),
           'Internal content apply rejected our service-role bearer'
         )
         return { status: 'upstream-unauthorized' }
       default:
         deps.logger.error(
-          { documentId, status: hop.status, message: errorField(hop.body, 'message') },
+          reqMeta(
+            { documentId, status: hop.status, message: errorField(hop.body, 'message') },
+            requestId
+          ),
           'Unexpected status from the internal content apply endpoint'
         )
         return { status: 'unreachable' }
@@ -250,7 +256,8 @@ export const createContentClient = (deps: ContentClientDeps): ContentClient => {
   const readLiveFrom = async (
     targetUrl: string,
     documentId: string,
-    isRegisteredPeer: boolean
+    isRegisteredPeer: boolean,
+    requestId?: string
   ): Promise<
     ContentReadOutcome | { status: 'not-loaded' } | { status: 'peer-pre-connect-failed' }
   > => {
@@ -259,12 +266,13 @@ export const createContentClient = (deps: ContentClientDeps): ContentClient => {
       path: ['internal', 'documents', documentId, 'content', 'live'],
       body: {},
       serviceRoleKey: deps.serviceRoleKey,
+      requestId,
       timeoutMs: WS_APPLY_TIMEOUT_MS
     })
 
     if (!hop.ok && isRegisteredPeer && isPreConnectError(hop.error)) {
       deps.logger.warn(
-        { err: hop.error, documentId, url: hop.url },
+        reqMeta({ err: hop.error, documentId, url: hop.url }, requestId),
         'Registered room owner unreachable before connect; cleaning stale entry'
       )
       return { status: 'peer-pre-connect-failed' }
@@ -277,19 +285,25 @@ export const createContentClient = (deps: ContentClientDeps): ContentClient => {
     if (data && data.content === null) return { status: 'not-loaded' }
 
     deps.logger.error(
-      hop.ok
-        ? { documentId, status: hop.status, message: errorField(hop.body, 'message') }
-        : { err: hop.error, documentId, url: hop.url },
+      reqMeta(
+        hop.ok
+          ? { documentId, status: hop.status, message: errorField(hop.body, 'message') }
+          : { err: hop.error, documentId, url: hop.url },
+        requestId
+      ),
       'Internal live read failed'
     )
     return { status: 'unavailable' }
   }
 
-  const readLive = (documentId: string): Promise<ContentReadOutcome | { status: 'not-loaded' }> =>
+  const readLive = (
+    documentId: string,
+    requestId?: string
+  ): Promise<ContentReadOutcome | { status: 'not-loaded' }> =>
     routeToOwner<ContentReadOutcome | { status: 'not-loaded' }>(
       documentId,
       async (targetUrl, isPeer) => {
-        const outcome = await readLiveFrom(targetUrl, documentId, isPeer)
+        const outcome = await readLiveFrom(targetUrl, documentId, isPeer, requestId)
         if (outcome.status === 'ok' || outcome.status === 'not-found') {
           return { kind: 'done', outcome }
         }
@@ -315,8 +329,8 @@ export const createContentClient = (deps: ContentClientDeps): ContentClient => {
 
   // A loaded room answers from the collab process. A cold one is decoded here,
   // so a read never blocks the collab event loop.
-  const read: ContentClient['read'] = async (documentId) => {
-    const live = await readLive(documentId)
+  const read: ContentClient['read'] = async (documentId, requestId) => {
+    const live = await readLive(documentId, requestId)
     if (live.status !== 'not-loaded') return live
     const head = await findHeadRow(deps.prisma, documentId)
     if (!head) return { status: 'ok', content: emptyContent('json') as JSONContent }
@@ -328,7 +342,7 @@ export const createContentClient = (deps: ContentClientDeps): ContentClient => {
     const decoded = gated.value
     if (decoded.ok) return { status: 'ok', content: decoded.content as JSONContent }
     deps.logger.error(
-      { err: decoded.error, documentId, version: head.version },
+      reqMeta({ err: decoded.error, documentId, version: head.version }, requestId),
       'Snapshot decode failed'
     )
     return { status: 'unavailable' }
