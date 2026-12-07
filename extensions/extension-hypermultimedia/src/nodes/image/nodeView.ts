@@ -13,6 +13,7 @@ import {
 import {
   createMediaWrapper,
   mountMediaNodeView,
+  sanitizeHostHtmlAttributes,
   writeMediaElementAttrs
 } from '../../utils/mediaNodeDom'
 import { imageSourceHost } from './helper'
@@ -33,14 +34,17 @@ export function createImageNodeView(options: ImageOptions, editor: Editor) {
     const dims = parseLayoutDimensions(node.attrs, IMAGE_LAYOUT_FALLBACK)
 
     const img = document.createElement('img')
+    const { src: _ignoredSrc, ...restHTMLAttributes } = HTMLAttributes
     writeMediaElementAttrs(
       img,
-      mergeAttributes(options.HTMLAttributes, HTMLAttributes, {
-        src: node.attrs.src,
+      mergeAttributes(sanitizeHostHtmlAttributes(options.HTMLAttributes), restHTMLAttributes, {
         alt: node.attrs.alt,
         title: node.attrs.title
       })
     )
+    if (node.attrs.src != null && node.attrs.src !== false) {
+      img.setAttribute('src', String(node.attrs.src))
+    }
 
     const { dom: loadingHost, controller } = wrapMediaWithLoadingShell(
       editor,

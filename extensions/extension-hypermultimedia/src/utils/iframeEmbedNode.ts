@@ -146,8 +146,7 @@ function writeIframeAttributes(
       // YouTube/Vimeo reject the embed; element-level policy still sends the origin.
       referrerpolicy: 'strict-origin-when-cross-origin',
       ...iframeAttrs
-    }),
-    true
+    })
   )
 
   iframe.setAttribute('src', embedUrl)

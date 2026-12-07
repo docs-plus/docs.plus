@@ -164,11 +164,16 @@ describe('lazy media attributes are written before src', () => {
 
       expect(img.getAttribute('loading')).to.eq('lazy')
       expect(img.getAttribute('decoding')).to.eq('async')
+      expect(img.hasAttribute('data-disabled-flag'), 'image false attr omitted').to.eq(false)
+      expect(img.hasAttribute('onclick'), 'image onclick blocked').to.eq(false)
+      expect(img.hasAttribute('onerror'), 'image onerror blocked').to.eq(false)
+      expect(img.getAttribute('src'), 'image keeps node src').to.eq(LAZY_IMAGE)
       expect(loadingCall, 'image loading setAttribute order').to.be.greaterThan(-1)
       expect(decodingCall, 'image decoding setAttribute order').to.be.greaterThan(-1)
       expect(srcCall, 'image src setAttribute order').to.be.greaterThan(-1)
       expect(loadingCall, 'image loading must precede src').to.be.lessThan(srcCall)
       expect(decodingCall, 'image decoding must precede src').to.be.lessThan(srcCall)
+      expect(srcCall, 'image src written last').to.eq(recorded.length - 1)
     })
 
     cy.getEditor().then((editor) => {
@@ -176,6 +181,12 @@ describe('lazy media attributes are written before src', () => {
       const serialized = doc.querySelector('img')
       expect(serialized?.getAttribute('loading')).to.eq('lazy')
       expect(serialized?.getAttribute('decoding')).to.eq('async')
+      expect(serialized?.hasAttribute('data-disabled-flag'), 'image getHTML false omitted').to.eq(
+        false
+      )
+      expect(serialized?.hasAttribute('onclick'), 'image getHTML onclick blocked').to.eq(false)
+      expect(serialized?.hasAttribute('onerror'), 'image getHTML onerror blocked').to.eq(false)
+      expect(serialized?.getAttribute('src'), 'image getHTML keeps node src').to.eq(LAZY_IMAGE)
     })
   })
 

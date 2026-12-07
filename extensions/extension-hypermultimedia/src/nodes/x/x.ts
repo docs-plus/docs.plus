@@ -18,7 +18,13 @@ import {
 } from '../../utils/embedKit'
 import { ignoreNodeViewSubtreeMutation } from '../../utils/ignoreNodeViewMutation'
 import { keyIdAttribute } from '../../utils/media-node-attrs'
-import { applyStyles, generateShortId, type StyleLayoutOptions } from '../../utils/utils'
+import { sanitizeHostHtmlAttributes } from '../../utils/mediaNodeDom'
+import {
+  applyStyles,
+  generateShortId,
+  omitNullishAndFalse,
+  type StyleLayoutOptions
+} from '../../utils/utils'
 import {
   buildXOEmbedParams,
   X_EMBED_DEFAULT_MAXWIDTH,
@@ -131,7 +137,11 @@ export const X = Node.create<XOptions>({
     return wrapRenderWithCaption(
       [
         'blockquote',
-        mergeAttributes(this.options.HTMLAttributes, { class: 'twitter-tweet' }),
+        omitNullishAndFalse(
+          mergeAttributes(sanitizeHostHtmlAttributes(this.options.HTMLAttributes), {
+            class: 'twitter-tweet'
+          })
+        ),
         ['a', { href: url }, url]
       ],
       readCaption(node)

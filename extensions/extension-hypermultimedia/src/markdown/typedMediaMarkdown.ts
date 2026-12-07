@@ -375,8 +375,7 @@ const DISABLED_MEDIA_PATTERN = new RegExp(
 
 /**
  * Fallback Markdown parser for media nodes disabled in `HyperMultimediaKit`.
- * Degrades `![alt](src "caption"){…}` lines to plain links instead of broken images.
- * Falls back to URL text when the schema has no link mark.
+ * Degrades `![alt](src "caption"){…}` lines to plain links, or URL text without a link mark.
  */
 export function createDisabledMediaMarkdownExtension(disabledNodes: readonly string[]): Extension {
   const disabled = new Set(disabledNodes)

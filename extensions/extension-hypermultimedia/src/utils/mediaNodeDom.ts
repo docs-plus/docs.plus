@@ -21,14 +21,9 @@ export function sanitizeHostHtmlAttributes(
 }
 
 /** Writes filtered attributes onto a media/embed element before `src` is assigned. */
-export function writeMediaElementAttrs(
-  element: Element,
-  attrs: Record<string, unknown>,
-  stripBlocked = false
-): void {
+export function writeMediaElementAttrs(element: Element, attrs: Record<string, unknown>): void {
   for (const [key, value] of Object.entries(attrs)) {
     if (value == null || value === false) continue
-    if (stripBlocked && BLOCKED_HOST_MEDIA_ATTR_RE.test(key)) continue
     element.setAttribute(key, String(value))
   }
 }

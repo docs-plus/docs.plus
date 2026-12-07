@@ -13,8 +13,9 @@ import { EMBED_LAYOUT_ATTR_KEYS } from '../../utils/embedKit'
 import { fitLayoutToEditorColumn } from '../../utils/fitImageDimensions'
 import { mediaLayoutCss } from '../../utils/layoutStyle'
 import { keyIdAttribute } from '../../utils/media-node-attrs'
+import { sanitizeHostHtmlAttributes } from '../../utils/mediaNodeDom'
 import { isSafeMediaSrc } from '../../utils/mediaUrl'
-import { generateShortId } from '../../utils/utils'
+import { generateShortId, omitNullishAndFalse } from '../../utils/utils'
 import { inputRegex, isImageElementSrc } from './helper'
 import { createImageNodeView } from './nodeView'
 import { HyperImagePastePlugin } from './plugin'
@@ -143,12 +144,14 @@ export const Image = Node.create<ImageOptions>({
 
     const img = [
       'img',
-      mergeAttributes(this.options.HTMLAttributes, {
-        ...HTMLAttributes,
-        'data-key-id': keyId,
-        class: 'hypermultimedia--image__content',
-        style: (imgStyle + (caption ? '' : blockStyle)).trim()
-      })
+      omitNullishAndFalse(
+        mergeAttributes(sanitizeHostHtmlAttributes(this.options.HTMLAttributes), {
+          ...HTMLAttributes,
+          'data-key-id': keyId,
+          class: 'hypermultimedia--image__content',
+          style: (imgStyle + (caption ? '' : blockStyle)).trim()
+        })
+      )
     ] as DOMOutputSpec
     return wrapRenderWithCaption(img, caption, blockStyle.trim())
   },

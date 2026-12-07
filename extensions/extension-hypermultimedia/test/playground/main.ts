@@ -76,7 +76,18 @@ const editor = new Editor({
         ? false
         : {
             inline: params.get('inlineImage') === 'true',
-            ...(lazyMedia ? { HTMLAttributes: { loading: 'lazy', decoding: 'async' } } : {})
+            ...(lazyMedia
+              ? {
+                  HTMLAttributes: {
+                    loading: 'lazy',
+                    decoding: 'async',
+                    'data-disabled-flag': false,
+                    onclick: 'alert(1)',
+                    onerror: 'alert(1)',
+                    src: 'https://evil.example/hijack.png'
+                  }
+                }
+              : {})
           },
       Video: disabledNodes.has('video') ? false : lazyHtmlMediaOption,
       Audio: disabledNodes.has('audio') ? false : lazyHtmlMediaOption,
