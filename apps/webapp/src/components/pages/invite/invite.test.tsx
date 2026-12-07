@@ -2,7 +2,7 @@ import '@testing-library/jest-dom'
 
 import { isEmbeddedWebView } from '@components/auth/authLanding'
 import { useAuthStore } from '@stores'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { INVITE_TOKEN_STORAGE_KEY } from '@utils/inviteTokenStorage'
 import type { ReactNode } from 'react'
 
@@ -601,6 +601,73 @@ describe('InvitePage', () => {
       expect(screen.getByText("Couldn't sign out. Try again.")).toBeInTheDocument()
     )
     expect(switchBtn).toBeEnabled()
+  })
+
+  it('passes prompt=select_account immediately after Switch account signOut even before clearMediaSession settles', async () => {
+    setAuthState({ loading: false, user: { id: 'user-2', email: 'bob@example.com' } })
+    getSession.mockResolvedValue({ data: { session: { access_token: 'bearer-jwt-2' } } })
+    window.history.replaceState(null, '', `/invite#${EMAIL_TOKEN}`)
+
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        success: true,
+        data: {
+          kind: 'email',
+          documentId: 'doc-4',
+          slug: 'finance-plan',
+          title: 'Finance Plan',
+          role: 'full',
+          inviterName: 'Alice',
+          email: 'alice@example.com',
+          emailMismatch: true,
+          allowMismatchClaim: false,
+          expiresAt: '2026-12-20T00:00:00.000Z'
+        }
+      })
+    })) as unknown as typeof fetch
+
+    let finishMediaClear!: () => void
+    clearMediaSession.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishMediaClear = resolve
+        })
+    )
+    // Simulate Supabase onAuthStateChange('SIGNED_OUT') clearing authStore during signOut()
+    // before clearMediaSession() resolves.
+    signOut.mockImplementationOnce(async () => {
+      useAuthStore.getState().setSession(null)
+      useAuthStore.getState().setProfile(null)
+      return { error: null }
+    })
+    signInWithOAuth.mockResolvedValue({ error: null })
+
+    render(<InvitePage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch account' }))
+
+    const googleBtn = await screen.findByRole('button', { name: 'Continue with Google' })
+    fireEvent.click(googleBtn)
+
+    await waitFor(() =>
+      expect(signInWithOAuth).toHaveBeenCalledWith(
+        expect.objectContaining({
+          provider: 'google',
+          options: expect.objectContaining({
+            queryParams: expect.objectContaining({
+              prompt: 'select_account',
+              login_hint: 'alice@example.com'
+            })
+          })
+        })
+      )
+    )
+
+    await act(async () => {
+      finishMediaClear()
+    })
   })
 
   it('restores focus to the email input when clicking Use a different email after sending a magic link', async () => {

@@ -96,8 +96,7 @@ export function InviteLinkSection({ generalAccess, inviteLink }: InviteLinkSecti
     )
   }
 
-  // Direction C P4: on Invite only, Copy invite link holds the sole btn-primary (footer Copy link
-  // is cancel). On public Can view / Can comment, footer Copy link holds btn-primary so this steps down.
+  // On Invite only, Copy invite link holds btn-primary; on public pads, footer Copy link keeps it.
   const copyVariant = inviteLink.copied ? 'success' : isInviteOnly ? 'primary' : 'cancel'
 
   return (

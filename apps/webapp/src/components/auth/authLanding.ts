@@ -13,9 +13,8 @@ import {
 export const NEXT_HASH_PARAM = 'next_hash'
 
 /**
- * Embedded social, messaging, and mail in-app WebViews where Google rejects OAuth with
- * `403 disallowed_useragent` (WhatsApp, Instagram, Facebook `FBAN`/`FBAV`/`FB_IAB`,
- * Line, Gmail, iOS Google Search App `GSA/`, Android WebView `; wv)`, Outlook/Office).
+ * In-app WebViews where Google rejects OAuth (`403 disallowed_useragent`):
+ * WhatsApp, Instagram, Facebook, Line, Gmail, iOS Google Search, Android WebView, Outlook/Office.
  */
 const EMBEDDED_WEBVIEW_RE =
   /\bWhatsApp\b|\bInstagram\b|\bFBAN\b|\bFBAV\b|\bFB_IAB\b|\bLine\/|\bGmail\b|\bGSA\/|;\s*wv\)|\bOutlook\b|\bMicrosoft Office\b/i

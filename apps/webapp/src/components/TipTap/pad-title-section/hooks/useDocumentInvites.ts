@@ -5,7 +5,7 @@ import {
   refuseOfflineShareMutation,
   requestDocumentAccessApi
 } from '@hooks/useDocumentPeople'
-import { type QueryClient, useMutation, useQueryClient } from '@tanstack/react-query'
+import { type QueryClient, useQueryClient } from '@tanstack/react-query'
 import { copyToClipboard } from '@utils/clipboard'
 import type { DocumentGeneralAccess, DocumentGrantRole } from '@utils/documentAccessPolicy'
 
@@ -24,6 +24,7 @@ import {
   getAllowedInviteLinkRoles,
   pickPrimaryInviteLink
 } from '../utils/shareConfig'
+import { useShareMutation } from './useDocumentSharing'
 
 function mergeInviteLink(
   links: readonly DocumentInviteLink[] | undefined,
@@ -64,10 +65,8 @@ async function createInviteLinkRequest(
 }
 
 /**
- * Copies an existing invite link or creates one only after confirming none exists on the server.
- * Standalone so `PadTitle` can run it on demand without mounting 7 idle mutations.
- * Fail-closed on cold cache (`inviteLinks === undefined`): fetches live `GET /people` first so
- * an existing 1d/30d expiry is never overwritten and a lower-role link never mints an `edit` link.
+ * Copies an existing invite link, or creates one after confirming none exists on the server.
+ * Fetches live `GET /people` when cache is cold so custom expiry and lower-role links stay intact.
  */
 export async function copyOrCreateDocumentInviteLink(
   queryClient: QueryClient,
@@ -164,23 +163,20 @@ export function useDocumentInvites(documentId: string | undefined) {
     return documentId
   }
 
-  const createInviteLinkMutation = useMutation({
+  const createLink = useShareMutation({
     mutationKey: ['documentInvites', 'createLink', documentId],
-    networkMode: 'always',
+    fallbackError: 'Couldn’t create invite link',
     mutationFn: async (args: { role: InviteLinkRole; expiryDays?: InviteLinkExpiryDays }) =>
       createInviteLinkRequest(requireDocumentId(), args),
     onSuccess: (link) => {
       if (documentId) patchCachedInviteLinkInQuery(queryClient, documentId, link)
       invalidatePeople()
-    },
-    onError: (error) => {
-      toast.Error(error instanceof Error ? error.message : 'Couldn’t create invite link')
     }
   })
 
-  const updateInviteLinkExpiryMutation = useMutation({
+  const updateLinkExpiry = useShareMutation({
     mutationKey: ['documentInvites', 'updateLinkExpiry', documentId],
-    networkMode: 'always',
+    fallbackError: 'Couldn’t update link expiry',
     mutationFn: async ({
       role,
       expiryDays
@@ -204,15 +200,12 @@ export function useDocumentInvites(documentId: string | undefined) {
       if (documentId) patchCachedInviteLinkInQuery(queryClient, documentId, link)
       invalidatePeople()
       toast.Success('Invite link expiry updated')
-    },
-    onError: (error) => {
-      toast.Error(error instanceof Error ? error.message : 'Couldn’t update link expiry')
     }
   })
 
-  const resetInviteLinkMutation = useMutation({
+  const resetLink = useShareMutation({
     mutationKey: ['documentInvites', 'resetLink', documentId],
-    networkMode: 'always',
+    fallbackError: 'Couldn’t reset invite link',
     mutationFn: async ({
       role,
       expiryDays
@@ -236,15 +229,12 @@ export function useDocumentInvites(documentId: string | undefined) {
       if (documentId) patchCachedInviteLinkInQuery(queryClient, documentId, link)
       invalidatePeople()
       toast.Success('Invite link reset. The old link no longer works.')
-    },
-    onError: (error) => {
-      toast.Error(error instanceof Error ? error.message : 'Couldn’t reset invite link')
     }
   })
 
-  const sendEmailInvitesMutation = useMutation({
+  const sendEmail = useShareMutation({
     mutationKey: ['documentInvites', 'sendEmail', documentId],
-    networkMode: 'always',
+    fallbackError: 'Couldn’t send invites',
     mutationFn: async ({
       emails,
       role,
@@ -273,15 +263,12 @@ export function useDocumentInvites(documentId: string | undefined) {
       const summary = formatEmailInviteSummary(data.results)
       if (summary.tone === 'success') toast.Success(summary.message)
       else toast.Warning(summary.message)
-    },
-    onError: (error) => {
-      toast.Error(error instanceof Error ? error.message : 'Couldn’t send invites')
     }
   })
 
-  const resendEmailInviteMutation = useMutation({
+  const resendEmail = useShareMutation({
     mutationKey: ['documentInvites', 'resendEmail', documentId],
-    networkMode: 'always',
+    fallbackError: 'Couldn’t resend invite',
     mutationFn: async (inviteId: string) => {
       const id = encodeURIComponent(requireDocumentId())
       return requestDocumentAccessApi<EmailInviteSummary>(
@@ -297,15 +284,12 @@ export function useDocumentInvites(documentId: string | undefined) {
     onSuccess: () => {
       invalidatePeople()
       toast.Success('Invite resent')
-    },
-    onError: (error) => {
-      toast.Error(error instanceof Error ? error.message : 'Couldn’t resend invite')
     }
   })
 
-  const updatePendingEmailInviteRoleMutation = useMutation({
+  const updatePendingRole = useShareMutation({
     mutationKey: ['documentInvites', 'updatePendingRole', documentId],
-    networkMode: 'always',
+    fallbackError: 'Couldn’t update invite access',
     mutationFn: async ({ inviteId, role }: { inviteId: string; role: DocumentGrantRole }) => {
       const id = encodeURIComponent(requireDocumentId())
       return requestDocumentAccessApi<EmailInviteSummary>(
@@ -322,15 +306,12 @@ export function useDocumentInvites(documentId: string | undefined) {
     onSuccess: () => {
       invalidatePeople()
       toast.Success('Invite access updated')
-    },
-    onError: (error) => {
-      toast.Error(error instanceof Error ? error.message : 'Couldn’t update invite access')
     }
   })
 
-  const cancelEmailInviteMutation = useMutation({
+  const cancelEmail = useShareMutation({
     mutationKey: ['documentInvites', 'cancelEmail', documentId],
-    networkMode: 'always',
+    fallbackError: 'Couldn’t cancel invite',
     mutationFn: async (inviteId: string) => {
       const id = encodeURIComponent(requireDocumentId())
       return requestDocumentAccessApi<{ revoked: boolean }>(
@@ -346,19 +327,8 @@ export function useDocumentInvites(documentId: string | undefined) {
     onSuccess: () => {
       invalidatePeople()
       toast.Success('Invite cancelled')
-    },
-    onError: (error) => {
-      toast.Error(error instanceof Error ? error.message : 'Couldn’t cancel invite')
     }
   })
-
-  const createInviteLink = async (args: {
-    role: InviteLinkRole
-    expiryDays?: InviteLinkExpiryDays
-  }) => {
-    if (refuseOfflineShareMutation()) return null
-    return createInviteLinkMutation.mutateAsync(args)
-  }
 
   const copyOrCreateInviteLink = (args: {
     generalAccess: DocumentGeneralAccess
@@ -369,47 +339,27 @@ export function useDocumentInvites(documentId: string | undefined) {
     copyOrCreateDocumentInviteLink(queryClient, {
       documentId,
       ...args,
-      createLink: createInviteLink
+      createLink: createLink.run
     })
 
   return {
-    createInviteLink,
-    updateInviteLinkExpiry: async (role: InviteLinkRole, expiryDays: InviteLinkExpiryDays) => {
-      if (refuseOfflineShareMutation()) return null
-      return updateInviteLinkExpiryMutation.mutateAsync({ role, expiryDays })
-    },
-    resetInviteLink: async (role: InviteLinkRole, expiryDays?: InviteLinkExpiryDays) => {
-      if (refuseOfflineShareMutation()) return null
-      return resetInviteLinkMutation.mutateAsync({ role, expiryDays })
-    },
-    sendEmailInvites: async (args: {
-      emails: string[]
-      role: DocumentGrantRole
-      note?: string
-      notify: boolean
-    }) => {
-      if (refuseOfflineShareMutation()) return null
-      return sendEmailInvitesMutation.mutateAsync(args)
-    },
-    resendEmailInvite: async (inviteId: string) => {
-      if (refuseOfflineShareMutation()) return null
-      return resendEmailInviteMutation.mutateAsync(inviteId)
-    },
-    updatePendingEmailInviteRole: async (inviteId: string, role: DocumentGrantRole) => {
-      if (refuseOfflineShareMutation()) return null
-      return updatePendingEmailInviteRoleMutation.mutateAsync({ inviteId, role })
-    },
-    cancelEmailInvite: async (inviteId: string) => {
-      if (refuseOfflineShareMutation()) return null
-      return cancelEmailInviteMutation.mutateAsync(inviteId)
-    },
+    createInviteLink: createLink.run,
+    updateInviteLinkExpiry: (role: InviteLinkRole, expiryDays: InviteLinkExpiryDays) =>
+      updateLinkExpiry.run({ role, expiryDays }),
+    resetInviteLink: (role: InviteLinkRole, expiryDays?: InviteLinkExpiryDays) =>
+      resetLink.run({ role, expiryDays }),
+    sendEmailInvites: sendEmail.run,
+    resendEmailInvite: resendEmail.run,
+    updatePendingEmailInviteRole: (inviteId: string, role: DocumentGrantRole) =>
+      updatePendingRole.run({ inviteId, role }),
+    cancelEmailInvite: cancelEmail.run,
     copyOrCreateInviteLink,
-    isCreatingInviteLink: createInviteLinkMutation.isPending,
-    isUpdatingInviteLinkExpiry: updateInviteLinkExpiryMutation.isPending,
-    isResettingInviteLink: resetInviteLinkMutation.isPending,
-    isSendingEmailInvites: sendEmailInvitesMutation.isPending,
-    isResendingEmailInvite: resendEmailInviteMutation.isPending,
-    isUpdatingPendingInviteRole: updatePendingEmailInviteRoleMutation.isPending,
-    isCancellingEmailInvite: cancelEmailInviteMutation.isPending
+    isCreatingInviteLink: createLink.isPending,
+    isUpdatingInviteLinkExpiry: updateLinkExpiry.isPending,
+    isResettingInviteLink: resetLink.isPending,
+    isSendingEmailInvites: sendEmail.isPending,
+    isResendingEmailInvite: resendEmail.isPending,
+    isUpdatingPendingInviteRole: updatePendingRole.isPending,
+    isCancellingEmailInvite: cancelEmail.isPending
   }
 }

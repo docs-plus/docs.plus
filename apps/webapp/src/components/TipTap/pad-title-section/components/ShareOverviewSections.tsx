@@ -64,14 +64,12 @@ interface SharePeopleSectionProps {
   collaboratorEmails: readonly string[]
   onCopyEmails: () => void
   onSignIn: () => void
-  /** Desktop popover grant & pending invite callbacks. */
   grantBusy?: boolean
   pendingBusy?: boolean
   onGrantRoleChange?: (grant: DocumentSharingGrant, nextValue: string) => void
   onPendingRoleChange?: (inviteId: string, role: DocumentGrantRole) => void
   onPendingResend?: (inviteId: string) => void
   onPendingCancel?: (inviteId: string) => void
-  /** Mobile sheet drill-in callbacks. */
   onSelectGrant?: (userId: string) => void
   onSelectPending?: (inviteId: string) => void
 }

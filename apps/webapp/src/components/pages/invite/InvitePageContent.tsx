@@ -11,7 +11,7 @@ import { clearMediaSession } from '@hooks/mediaSession'
 import { Icons } from '@icons'
 import { padUrl } from '@services/padUrl'
 import { useAuthStore } from '@stores'
-import { resolveDisplayName } from '@utils/avatarFace'
+import { type FaceSource, resolveDisplayName } from '@utils/avatarFace'
 import { copyToClipboard } from '@utils/clipboard'
 import { formatAccessRoleLabel } from '@utils/documentAccessPolicy'
 import {
@@ -49,6 +49,180 @@ const stripInviteFragmentFromUrl = (): string => {
       : null
   window.history.replaceState(sanitizedState, '', cleanUrl)
   return cleanUrl
+}
+
+const EmEmail = ({ children }: { children: string }) => (
+  <b className="text-base-content font-semibold [overflow-wrap:anywhere]">{children}</b>
+)
+
+const InviteNote = ({ note }: { note?: string | null }) =>
+  note?.trim() ? (
+    <p className="border-base-300 text-base-content/70 border-l-2 pl-3 text-sm [overflow-wrap:anywhere]">
+      {note}
+    </p>
+  ) : null
+
+function InviteEmailMismatchCard({
+  preview,
+  roleLabel,
+  currentEmail,
+  actionError,
+  switchBusy,
+  redeemBusy,
+  onSwitchAccount,
+  onContinue,
+  actions
+}: {
+  preview: InvitePreviewData
+  roleLabel: string
+  currentEmail: string
+  actionError: string | null
+  switchBusy: boolean
+  redeemBusy: boolean
+  onSwitchAccount: () => void
+  onContinue: () => void
+  actions: ReactNode
+}) {
+  const invitedEmail = preview.email ?? ''
+  const canClaimWithMismatch = preview.allowMismatchClaim !== false && preview.role !== 'full'
+
+  return (
+    <PageCard
+      title={
+        canClaimWithMismatch ? 'Accept with a different account?' : 'Sign in with the invited email'
+      }
+      description={
+        canClaimWithMismatch ? (
+          <>
+            This invite was sent to <EmEmail>{invitedEmail}</EmEmail>, but you&apos;re signed in as{' '}
+            <EmEmail>{currentEmail}</EmEmail>.
+          </>
+        ) : (
+          <>
+            This Full access invite was sent to <EmEmail>{invitedEmail}</EmEmail>, but you&apos;re
+            signed in as <EmEmail>{currentEmail}</EmEmail>. Sign in as{' '}
+            <EmEmail>{invitedEmail}</EmEmail> to accept.
+          </>
+        )
+      }
+      actions={actions}>
+      <PageCardIdentity>
+        <PageCardIdentityRow
+          name={<span className="[overflow-wrap:anywhere]">{preview.title}</span>}
+          meta={`Role: ${roleLabel} · Invited by ${preview.inviterName}`}
+        />
+      </PageCardIdentity>
+      <InviteNote note={preview.note} />
+      {actionError ? <Banner tone="error">{actionError}</Banner> : null}
+      <div className="flex flex-col gap-2">
+        <Button
+          type="button"
+          variant="primary"
+          shape="block"
+          loading={switchBusy}
+          disabled={switchBusy || redeemBusy}
+          onClick={onSwitchAccount}>
+          Switch account
+        </Button>
+        {canClaimWithMismatch ? (
+          <Button
+            type="button"
+            variant="cancel"
+            shape="block"
+            loading={redeemBusy}
+            disabled={switchBusy || redeemBusy}
+            onClick={onContinue}>
+            Continue as {currentEmail}
+          </Button>
+        ) : null}
+      </div>
+    </PageCard>
+  )
+}
+
+function InviteReadyCard({
+  preview,
+  roleLabel,
+  isSignedInAccount,
+  selectAccount,
+  profile,
+  currentEmail,
+  actionError,
+  redeemBusy,
+  onBeforeEmailSignIn,
+  onJoin,
+  actions
+}: {
+  preview: InvitePreviewData
+  roleLabel: string
+  isSignedInAccount: boolean
+  selectAccount: boolean
+  profile: FaceSource | null
+  currentEmail: string
+  actionError: string | null
+  redeemBusy: boolean
+  onBeforeEmailSignIn: () => void
+  onJoin: () => void
+  actions: ReactNode
+}) {
+  const title = (
+    <span className="[overflow-wrap:anywhere]">
+      {preview.inviterName} invited you to {preview.title}
+    </span>
+  )
+
+  if (!isSignedInAccount) {
+    return (
+      <PageCard title={title} description={`Role: ${roleLabel}`} actions={actions}>
+        <InviteNote note={preview.note} />
+        <SignInForm
+          returnTo="/invite"
+          initialEmail={preview.kind === 'email' ? preview.email : undefined}
+          promptSelectAccount={selectAccount}
+          hideRememberedAccount
+          onBeforeEmailSignIn={onBeforeEmailSignIn}
+          sentFollowUpText="After you sign in, you will return here to join the document.">
+          {({ sent, title: sentTitle, description, body, back }) => (
+            <div className="flex flex-col gap-4" role={sent ? 'status' : undefined}>
+              {sent ? (
+                <div className="flex flex-col gap-1">
+                  <h2 className="text-base-content text-base font-semibold">{sentTitle}</h2>
+                  {description ? (
+                    <p className="text-base-content/70 text-sm">{description}</p>
+                  ) : null}
+                </div>
+              ) : null}
+              {body}
+              {back ? <div className="self-start">{back}</div> : null}
+            </div>
+          )}
+        </SignInForm>
+      </PageCard>
+    )
+  }
+
+  return (
+    <PageCard title={title} description={`You're invited as ${roleLabel}`} actions={actions}>
+      <PageCardIdentity>
+        <PageCardIdentityRow
+          leading={<Avatar face={profile} size="md" clickable={false} edge="none" />}
+          name={resolveDisplayName(profile) ?? currentEmail}
+          meta={currentEmail || undefined}
+        />
+      </PageCardIdentity>
+      <InviteNote note={preview.note} />
+      {actionError ? <Banner tone="error">{actionError}</Banner> : null}
+      <Button
+        type="button"
+        variant="primary"
+        shape="block"
+        loading={redeemBusy}
+        disabled={redeemBusy}
+        onClick={onJoin}>
+        Join document
+      </Button>
+    </PageCard>
+  )
 }
 
 /** Full-page `/invite` onboarding card: strips secret fragments, warns webviews, previews, and redeems. */
@@ -208,11 +382,10 @@ export function InvitePageContent() {
     if (!token) return
     const inviteUrl = `${window.location.origin}/invite#${token}`
     const ok = await copyToClipboard(inviteUrl)
-    if (ok) {
-      setLinkCopied(true)
-      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
-      copyTimerRef.current = window.setTimeout(() => setLinkCopied(false), 2500)
-    }
+    if (!mountedRef.current || !ok) return
+    setLinkCopied(true)
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = window.setTimeout(() => setLinkCopied(false), 2500)
   }
 
   const handleRedeem = async (confirmMismatch: boolean) => {
@@ -297,6 +470,7 @@ export function InvitePageContent() {
     if (switchBusy || redeemBusy) return
     setSwitchBusy(true)
     setActionError(null)
+    setSelectAccount(true)
 
     if (token) stashInviteToken(token)
     forgetSignedInAccount()
@@ -308,7 +482,10 @@ export function InvitePageContent() {
         const { data } = await supabaseClient.auth.getSession()
         if (data.session) {
           skipNextAnonPreviewRef.current = false
-          if (mountedRef.current) setActionError("Couldn't sign out. Try again.")
+          if (mountedRef.current) {
+            setSelectAccount(false)
+            setActionError("Couldn't sign out. Try again.")
+          }
           return
         }
       }
@@ -324,7 +501,6 @@ export function InvitePageContent() {
       }
 
       if (!mountedRef.current) return
-      setSelectAccount(true)
       setView((prev) =>
         prev.kind === 'ready'
           ? { kind: 'ready', preview: { ...prev.preview, emailMismatch: false } }
@@ -334,7 +510,10 @@ export function InvitePageContent() {
       useAuthStore.getState().setProfile(null)
     } catch {
       skipNextAnonPreviewRef.current = false
-      if (mountedRef.current) setActionError("Couldn't sign out. Try again.")
+      if (mountedRef.current) {
+        setSelectAccount(false)
+        setActionError("Couldn't sign out. Try again.")
+      }
     } finally {
       if (mountedRef.current) setSwitchBusy(false)
     }
@@ -351,237 +530,130 @@ export function InvitePageContent() {
     </>
   )
 
-  let card: ReactNode
-
-  if (showWebViewGate) {
-    card = (
-      <PageCard
-        title="Open this link in your browser"
-        description="In-app browsers can block sign-in. Copy this link and open it in Safari or Chrome."
-        actions={footerActions}>
-        <Banner tone="info" role="note">
-          Tap Copy invite link, then paste it into your browser address bar to accept this
-          invitation.
-        </Banner>
-        <div className="flex flex-col gap-2">
-          <Button
-            type="button"
-            variant="primary"
-            shape="block"
-            startIcon={linkCopied ? Icons.check : Icons.copy}
-            onClick={handleCopyInviteLink}>
-            {linkCopied ? 'Link copied' : 'Copy invite link'}
-          </Button>
-          <Button
-            type="button"
-            variant="cancel"
-            shape="block"
-            onClick={() => setDismissedWebViewNotice(true)}>
-            Continue here instead
-          </Button>
-        </div>
-      </PageCard>
-    )
-  } else if (view.kind === 'invalid') {
-    card = (
-      <PageCard
-        title="This invite link is no longer valid."
-        description="The link may have expired, been reset, or already been used. Ask the document owner or a full-access member for a new invite."
-        actions={footerActions}
-      />
-    )
-  } else if (view.kind === 'document-unavailable') {
-    card = (
-      <PageCard
-        title="This document is no longer available."
-        description="The document may have been moved to Trash or permanently deleted."
-        actions={footerActions}
-      />
-    )
-  } else if (view.kind === 'unavailable') {
-    card = (
-      <PageCard
-        title={view.rateLimited ? 'Too many requests' : "We couldn't load this invitation"}
-        description={
-          view.rateLimited
-            ? 'Wait a moment and try again.'
-            : 'docs.plus could not check this invitation right now. Try again in a moment.'
-        }
-        actions={footerActions}>
-        <Button
-          type="button"
-          variant="primary"
-          shape="block"
-          onClick={() => {
-            setView({ kind: 'loading' })
-            setPreviewAttempt((n) => n + 1)
-          }}>
-          Try again
-        </Button>
-      </PageCard>
-    )
-  } else if (!tokenChecked || waitingForAuthLanding || authLoading || view.kind === 'loading') {
-    card = (
-      <PageCard title="Document invitation" actions={footerActions}>
-        <Loading
-          size="sm"
-          label="Checking invitation"
-          className="text-base-content/70 justify-start"
-        />
-      </PageCard>
-    )
-  } else {
-    const { preview } = view
-    const roleLabel = formatAccessRoleLabel(preview.role)
-    const noteBlock = preview.note?.trim() ? (
-      <p className="border-base-300 text-base-content/70 border-l-2 pl-3 text-sm [overflow-wrap:anywhere]">
-        {preview.note}
-      </p>
-    ) : null
-
-    if (!isSignedInAccount) {
-      card = (
+  const renderCard = (): ReactNode => {
+    if (showWebViewGate) {
+      return (
         <PageCard
-          title={
-            <span className="[overflow-wrap:anywhere]">
-              {preview.inviterName} invited you to {preview.title}
-            </span>
-          }
-          description={`Role: ${roleLabel}`}
+          title="Open this link in your browser"
+          description="In-app browsers can block sign-in. Copy this link and open it in Safari or Chrome."
           actions={footerActions}>
-          {noteBlock}
-          <SignInForm
-            returnTo="/invite"
-            initialEmail={preview.kind === 'email' ? preview.email : undefined}
-            promptSelectAccount={selectAccount}
-            hideRememberedAccount
-            onBeforeEmailSignIn={() => {
-              if (token) mirrorInviteTokenForEmailSignIn(token)
-            }}
-            sentFollowUpText="After you sign in, you will return here to join the document.">
-            {({ sent, title, description, body, back }) => (
-              <div className="flex flex-col gap-4" role={sent ? 'status' : undefined}>
-                {sent ? (
-                  <div className="flex flex-col gap-1">
-                    <h2 className="text-base-content text-base font-semibold">{title}</h2>
-                    {description ? (
-                      <p className="text-base-content/70 text-sm">{description}</p>
-                    ) : null}
-                  </div>
-                ) : null}
-                {body}
-                {back ? <div className="self-start">{back}</div> : null}
-              </div>
-            )}
-          </SignInForm>
-        </PageCard>
-      )
-    } else if (preview.kind === 'email' && preview.emailMismatch) {
-      const invitedEmail = preview.email ?? ''
-      const canClaimWithMismatch = preview.allowMismatchClaim !== false && preview.role !== 'full'
-
-      card = (
-        <PageCard
-          title={
-            canClaimWithMismatch
-              ? 'Accept with a different account?'
-              : 'Sign in with the invited email'
-          }
-          description={
-            canClaimWithMismatch ? (
-              <>
-                This invite was sent to{' '}
-                <b className="text-base-content font-semibold [overflow-wrap:anywhere]">
-                  {invitedEmail}
-                </b>
-                , but you&apos;re signed in as{' '}
-                <b className="text-base-content font-semibold [overflow-wrap:anywhere]">
-                  {currentEmail}
-                </b>
-                .
-              </>
-            ) : (
-              <>
-                This Full access invite was sent to{' '}
-                <b className="text-base-content font-semibold [overflow-wrap:anywhere]">
-                  {invitedEmail}
-                </b>
-                , but you&apos;re signed in as{' '}
-                <b className="text-base-content font-semibold [overflow-wrap:anywhere]">
-                  {currentEmail}
-                </b>
-                . Sign in as{' '}
-                <b className="text-base-content font-semibold [overflow-wrap:anywhere]">
-                  {invitedEmail}
-                </b>{' '}
-                to accept.
-              </>
-            )
-          }
-          actions={footerActions}>
-          <PageCardIdentity>
-            <PageCardIdentityRow
-              name={<span className="[overflow-wrap:anywhere]">{preview.title}</span>}
-              meta={`Role: ${roleLabel} · Invited by ${preview.inviterName}`}
-            />
-          </PageCardIdentity>
-          {noteBlock}
-          {actionError ? <Banner tone="error">{actionError}</Banner> : null}
+          <Banner tone="info" role="note">
+            Tap Copy invite link, then paste it into your browser address bar to accept this
+            invitation.
+          </Banner>
           <div className="flex flex-col gap-2">
             <Button
               type="button"
               variant="primary"
               shape="block"
-              loading={switchBusy}
-              disabled={switchBusy || redeemBusy}
-              onClick={handleSwitchAccount}>
-              Switch account
+              startIcon={linkCopied ? Icons.check : Icons.copy}
+              onClick={handleCopyInviteLink}>
+              {linkCopied ? 'Link copied' : 'Copy invite link'}
             </Button>
-            {canClaimWithMismatch ? (
-              <Button
-                type="button"
-                variant="cancel"
-                shape="block"
-                loading={redeemBusy}
-                disabled={switchBusy || redeemBusy}
-                onClick={() => handleRedeem(true)}>
-                Continue as {currentEmail}
-              </Button>
-            ) : null}
+            <Button
+              type="button"
+              variant="cancel"
+              shape="block"
+              onClick={() => setDismissedWebViewNotice(true)}>
+              Continue here instead
+            </Button>
           </div>
         </PageCard>
       )
-    } else {
-      card = (
+    }
+
+    if (view.kind === 'invalid') {
+      return (
         <PageCard
-          title={
-            <span className="[overflow-wrap:anywhere]">
-              {preview.inviterName} invited you to {preview.title}
-            </span>
+          title="This invite link is no longer valid."
+          description="The link may have expired, been reset, or already been used. Ask the document owner or a full-access member for a new invite."
+          actions={footerActions}
+        />
+      )
+    }
+
+    if (view.kind === 'document-unavailable') {
+      return (
+        <PageCard
+          title="This document is no longer available."
+          description="The document may have been moved to Trash or permanently deleted."
+          actions={footerActions}
+        />
+      )
+    }
+
+    if (view.kind === 'unavailable') {
+      return (
+        <PageCard
+          title={view.rateLimited ? 'Too many requests' : "We couldn't load this invitation"}
+          description={
+            view.rateLimited
+              ? 'Wait a moment and try again.'
+              : 'docs.plus could not check this invitation right now. Try again in a moment.'
           }
-          description={`You're invited as ${roleLabel}`}
           actions={footerActions}>
-          <PageCardIdentity>
-            <PageCardIdentityRow
-              leading={<Avatar face={profile} size="md" clickable={false} edge="none" />}
-              name={resolveDisplayName(profile) ?? currentEmail}
-              meta={currentEmail || undefined}
-            />
-          </PageCardIdentity>
-          {noteBlock}
-          {actionError ? <Banner tone="error">{actionError}</Banner> : null}
           <Button
             type="button"
             variant="primary"
             shape="block"
-            loading={redeemBusy}
-            disabled={redeemBusy}
-            onClick={() => handleRedeem(false)}>
-            Join document
+            onClick={() => {
+              setView({ kind: 'loading' })
+              setPreviewAttempt((n) => n + 1)
+            }}>
+            Try again
           </Button>
         </PageCard>
       )
     }
+
+    if (!tokenChecked || waitingForAuthLanding || authLoading || view.kind === 'loading') {
+      return (
+        <PageCard title="Document invitation" actions={footerActions}>
+          <Loading
+            size="sm"
+            label="Checking invitation"
+            className="text-base-content/70 justify-start"
+          />
+        </PageCard>
+      )
+    }
+
+    const { preview } = view
+    const roleLabel = formatAccessRoleLabel(preview.role)
+
+    if (isSignedInAccount && preview.kind === 'email' && preview.emailMismatch) {
+      return (
+        <InviteEmailMismatchCard
+          preview={preview}
+          roleLabel={roleLabel}
+          currentEmail={currentEmail}
+          actionError={actionError}
+          switchBusy={switchBusy}
+          redeemBusy={redeemBusy}
+          onSwitchAccount={handleSwitchAccount}
+          onContinue={() => handleRedeem(true)}
+          actions={footerActions}
+        />
+      )
+    }
+
+    return (
+      <InviteReadyCard
+        preview={preview}
+        roleLabel={roleLabel}
+        isSignedInAccount={isSignedInAccount}
+        selectAccount={selectAccount}
+        profile={profile}
+        currentEmail={currentEmail}
+        actionError={actionError}
+        redeemBusy={redeemBusy}
+        onBeforeEmailSignIn={() => {
+          if (token) mirrorInviteTokenForEmailSignIn(token)
+        }}
+        onJoin={() => handleRedeem(false)}
+        actions={footerActions}
+      />
+    )
   }
 
   return (
@@ -590,7 +662,7 @@ export function InvitePageContent() {
         <title>Document invitation — docs.plus</title>
         <meta name="robots" content="noindex, nofollow" />
       </Head>
-      {card}
+      {renderCard()}
     </>
   )
 }

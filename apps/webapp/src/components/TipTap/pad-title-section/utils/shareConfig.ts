@@ -33,9 +33,9 @@ export const DEFAULT_INVITE_LINK_EXPIRY_DAYS: InviteLinkExpiryDays = 7
 export const SHARE_TABS = [{ label: 'Share' }, { label: 'Publish' }] as const
 
 /** Matches the server `HOUSE_EMAIL_REGEX` so client chip checks stay in lockstep with the API. */
-export const HOUSE_EMAIL_REGEX = /^[\w-]+(\.[\w-]+)*@([a-z\d-]+(\.[a-z\d-]+)*\.[a-z]{2,7})$/i
+const HOUSE_EMAIL_REGEX = /^[\w-]+(\.[\w-]+)*@([a-z\d-]+(\.[a-z\d-]+)*\.[a-z]{2,7})$/i
 
-export const INVITE_LINK_ROLE_OPTIONS: readonly InviteLinkRoleOption[] = [
+const INVITE_LINK_ROLE_OPTIONS: readonly InviteLinkRoleOption[] = [
   { value: 'edit', label: 'Can edit', phrase: 'edit' },
   { value: 'comment', label: 'Can comment', phrase: 'comment' },
   { value: 'view', label: 'Can view', phrase: 'view' }
@@ -214,9 +214,8 @@ export function triggerNativeShare(args: { title: string; text?: string; url: st
 }
 
 /**
- * Direction C P4: max ONE `btn-primary` per view. Footer Copy link steps down to `'cancel'`
- * ONLY when another inline `btn-primary` is actually rendered in the active view
- * (`OpenDocumentNotice` on Share tab, or `InviteLinkSection` on desktop Share tab for managers).
+ * Keeps at most one `btn-primary` per Share view: footer Copy link steps down to `'cancel'`
+ * only when the active view renders an inline primary CTA (`OpenDocumentNotice` or `InviteLinkSection`).
  */
 export function resolveShareCopyLinkVariant(args: {
   copied: boolean
@@ -310,7 +309,7 @@ export function formatShortExpiryDate(iso: string): string {
   return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
-export function isValidInviteEmail(email: string): boolean {
+function isValidInviteEmail(email: string): boolean {
   return HOUSE_EMAIL_REGEX.test(email.trim())
 }
 

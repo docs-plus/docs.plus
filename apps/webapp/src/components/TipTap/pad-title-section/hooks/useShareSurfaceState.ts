@@ -196,7 +196,9 @@ export function useShareSurfaceState({
     const ok = await invites.copyOrCreateInviteLink({
       generalAccess,
       inviteLinks,
-      preferredRole: activeInviteRole ?? undefined,
+      preferredRole:
+        selectedInviteRole ??
+        (inviteLinks !== undefined ? (activeInviteRole ?? undefined) : undefined),
       expiryDays: activeInviteExpiry
     })
     if (ok) triggerInviteCopied()

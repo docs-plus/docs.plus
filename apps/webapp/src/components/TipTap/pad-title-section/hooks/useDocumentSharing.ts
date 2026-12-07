@@ -17,6 +17,32 @@ function patchOpenDocumentMetadata(documentId: string, patch: Partial<DocumentMe
   setWorkspaceSetting('metadata', { ...settings.metadata, ...patch })
 }
 
+/** Shared offline-guarded TanStack mutation helper for sharing and invite writes. */
+export function useShareMutation<TData, TVariables>(options: {
+  mutationKey: readonly unknown[]
+  mutationFn: (variables: TVariables) => Promise<TData>
+  fallbackError: string
+  onSuccess?: (data: TData, variables: TVariables) => void
+}) {
+  const mutation = useMutation({
+    mutationKey: options.mutationKey,
+    networkMode: 'always',
+    mutationFn: options.mutationFn,
+    onSuccess: options.onSuccess,
+    onError: (error) => {
+      toast.Error(error instanceof Error ? error.message : options.fallbackError)
+    }
+  })
+
+  return {
+    run: async (variables: TVariables): Promise<TData | null> => {
+      if (refuseOfflineShareMutation()) return null
+      return mutation.mutateAsync(variables)
+    },
+    isPending: mutation.isPending
+  }
+}
+
 /** Offline-guarded mutations for general access, grants, Invite only switch, and AI policy. */
 export function useDocumentSharingMutations(documentId: string | undefined, slug?: string) {
   const queryClient = useQueryClient()
@@ -31,12 +57,12 @@ export function useDocumentSharingMutations(documentId: string | undefined, slug
     return encodeURIComponent(documentId)
   }
 
-  const generalAccessMutation = useMutation({
+  const generalAccess = useShareMutation({
     mutationKey: ['documentSharing', 'generalAccess', documentId],
-    networkMode: 'always',
-    mutationFn: async (generalAccess: DocumentGeneralAccess) => {
+    fallbackError: 'Couldn’t update General access',
+    mutationFn: async (nextAccess: DocumentGeneralAccess) => {
       const encodedId = requireDocumentId()
-      const body: Record<string, unknown> = { generalAccess }
+      const body: Record<string, unknown> = { generalAccess: nextAccess }
       if (slug) body.slug = slug
       const data = await requestDocumentAccessApi<{
         generalAccess?: DocumentGeneralAccess
@@ -50,9 +76,9 @@ export function useDocumentSharingMutations(documentId: string | undefined, slug
         fallbackError: 'Couldn’t update General access'
       })
       return {
-        generalAccess: data?.generalAccess ?? generalAccess,
-        isPrivate: data?.isPrivate ?? generalAccess === 'invite',
-        readOnly: data?.readOnly ?? (generalAccess === 'view' || generalAccess === 'comment')
+        generalAccess: data?.generalAccess ?? nextAccess,
+        isPrivate: data?.isPrivate ?? nextAccess === 'invite',
+        readOnly: data?.readOnly ?? (nextAccess === 'view' || nextAccess === 'comment')
       }
     },
     onSuccess: (data) => {
@@ -65,15 +91,12 @@ export function useDocumentSharingMutations(documentId: string | undefined, slug
       }
       invalidatePeople()
       toast.Success('General access updated')
-    },
-    onError: (error) => {
-      toast.Error(error instanceof Error ? error.message : 'Couldn’t update General access')
     }
   })
 
-  const switchToInviteOnlyMutation = useMutation({
+  const switchToInviteOnly = useShareMutation({
     mutationKey: ['documentSharing', 'inviteOnly', documentId],
-    networkMode: 'always',
+    fallbackError: 'Couldn’t switch to Invite only',
     mutationFn: async (keep: SwitchInviteOnlyKeepEntry[]) => {
       const encodedId = requireDocumentId()
       const body: Record<string, unknown> = { keep }
@@ -96,15 +119,12 @@ export function useDocumentSharingMutations(documentId: string | undefined, slug
       }
       invalidatePeople()
       toast.Success('Document is now Invite only')
-    },
-    onError: (error) => {
-      toast.Error(error instanceof Error ? error.message : 'Couldn’t switch to Invite only')
     }
   })
 
-  const updateGrantMutation = useMutation({
+  const updateGrant = useShareMutation({
     mutationKey: ['documentSharing', 'updateGrant', documentId],
-    networkMode: 'always',
+    fallbackError: 'Couldn’t update access',
     mutationFn: async ({ userId, role }: { userId: string; role: DocumentGrantRole }) => {
       const encodedId = requireDocumentId()
       return requestDocumentAccessApi(
@@ -121,15 +141,12 @@ export function useDocumentSharingMutations(documentId: string | undefined, slug
     onSuccess: () => {
       invalidatePeople()
       toast.Success('Access updated')
-    },
-    onError: (error) => {
-      toast.Error(error instanceof Error ? error.message : 'Couldn’t update access')
     }
   })
 
-  const removeGrantMutation = useMutation({
+  const removeGrant = useShareMutation({
     mutationKey: ['documentSharing', 'removeGrant', documentId],
-    networkMode: 'always',
+    fallbackError: 'Couldn’t remove access',
     mutationFn: async (userId: string) => {
       const encodedId = requireDocumentId()
       return requestDocumentAccessApi(
@@ -145,15 +162,12 @@ export function useDocumentSharingMutations(documentId: string | undefined, slug
     onSuccess: () => {
       invalidatePeople()
       toast.Success('Access removed')
-    },
-    onError: (error) => {
-      toast.Error(error instanceof Error ? error.message : 'Couldn’t remove access')
     }
   })
 
-  const agentPolicyMutation = useMutation({
+  const agentPolicy = useShareMutation({
     mutationKey: ['documentSharing', 'agentAccessPolicy', documentId],
-    networkMode: 'always',
+    fallbackError: 'Couldn’t update Connected AI apps',
     mutationFn: async (agentAccessPolicy: DocumentAgentAccessPolicy) => {
       const encodedId = requireDocumentId()
       await requestDocumentAccessApi(`/documents/${encodedId}/settings`, {
@@ -174,37 +188,19 @@ export function useDocumentSharingMutations(documentId: string | undefined, slug
         )
       }
       toast.Success('Connected AI apps setting updated')
-    },
-    onError: (error) => {
-      toast.Error(error instanceof Error ? error.message : 'Couldn’t update Connected AI apps')
     }
   })
 
   return {
-    updateGeneralAccess: async (generalAccess: DocumentGeneralAccess) => {
-      if (refuseOfflineShareMutation()) return null
-      return generalAccessMutation.mutateAsync(generalAccess)
-    },
-    switchToInviteOnly: async (keep: SwitchInviteOnlyKeepEntry[]) => {
-      if (refuseOfflineShareMutation()) return null
-      return switchToInviteOnlyMutation.mutateAsync(keep)
-    },
-    updateGrantRole: async (userId: string, role: DocumentGrantRole) => {
-      if (refuseOfflineShareMutation()) return null
-      return updateGrantMutation.mutateAsync({ userId, role })
-    },
-    removeGrant: async (userId: string) => {
-      if (refuseOfflineShareMutation()) return null
-      return removeGrantMutation.mutateAsync(userId)
-    },
-    updateAgentAccessPolicy: async (agentAccessPolicy: DocumentAgentAccessPolicy) => {
-      if (refuseOfflineShareMutation()) return null
-      return agentPolicyMutation.mutateAsync(agentAccessPolicy)
-    },
-    isUpdatingGeneralAccess: generalAccessMutation.isPending,
-    isSwitchingToInviteOnly: switchToInviteOnlyMutation.isPending,
-    isUpdatingGrant: updateGrantMutation.isPending,
-    isRemovingGrant: removeGrantMutation.isPending,
-    isUpdatingAgentPolicy: agentPolicyMutation.isPending
+    updateGeneralAccess: generalAccess.run,
+    switchToInviteOnly: switchToInviteOnly.run,
+    updateGrantRole: (userId: string, role: DocumentGrantRole) => updateGrant.run({ userId, role }),
+    removeGrant: removeGrant.run,
+    updateAgentAccessPolicy: agentPolicy.run,
+    isUpdatingGeneralAccess: generalAccess.isPending,
+    isSwitchingToInviteOnly: switchToInviteOnly.isPending,
+    isUpdatingGrant: updateGrant.isPending,
+    isRemovingGrant: removeGrant.isPending,
+    isUpdatingAgentPolicy: agentPolicy.isPending
   }
 }

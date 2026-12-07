@@ -6,7 +6,7 @@ import { Icons } from '@icons'
 import { useSheetStore, useStore } from '@stores'
 import { resolveDisplayName } from '@utils/avatarFace'
 import { twMerge } from '@utils/twMerge'
-import { useCallback, useEffect, useId, useMemo, useState } from 'react'
+import { useCallback, useEffect, useId, useState } from 'react'
 
 import { AddPeopleComposeView, AddPeopleTrigger } from './components/AddPeopleComposeView'
 import { InviteLinkSheetTrigger, InviteLinkSheetView } from './components/InviteLinkSection'
@@ -29,6 +29,13 @@ import {
   SHARE_TABS
 } from './utils/shareConfig'
 
+const GENERAL_ACCESS_RADIO_OPTIONS = GENERAL_ACCESS_OPTIONS.map((option) => ({
+  value: option.value,
+  label: option.label,
+  description: option.helper,
+  icon: getGeneralAccessIcon(option.value)
+}))
+
 /**
  * Mobile `'share'` BottomSheet with in-sheet drill-in subviews (zero nested floating dropdowns).
  * Owns Escape stepping via `escapeKey: false` in BottomSheet.tsx so Back/Esc unwinds one subview.
@@ -44,17 +51,6 @@ export function ShareSheet() {
   const [visitorChoice, setVisitorChoice] = useState<RecentVisitorChoice>('remove')
 
   const hasWebShare = canUseWebShare()
-
-  const generalAccessRadioOptions = useMemo(
-    () =>
-      GENERAL_ACCESS_OPTIONS.map((option) => ({
-        value: option.value,
-        label: option.label,
-        description: option.helper,
-        icon: getGeneralAccessIcon(option.value)
-      })),
-    []
-  )
 
   const stepBack = useCallback(() => {
     setView((prev) => {
@@ -240,7 +236,7 @@ export function ShareSheet() {
               onUpdated: () => setView({ kind: 'overview' })
             })
           }
-          options={generalAccessRadioOptions}
+          options={GENERAL_ACCESS_RADIO_OPTIONS}
         />
       </SheetLayout>
     )

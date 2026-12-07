@@ -3,7 +3,6 @@ const MAX_SCRUB_DEPTH = 8
 /** Shared secret-token prefix for invite links (`dpi_`), email invites (`dpe_`), and transfers (`dpt_`). */
 export const INVITE_SECRET_PREFIX_SOURCE = 'dp[iet]_'
 
-// Strips #dpi_, #dpe_, and #dpt_ secret fragments (raw or percent-encoded) before telemetry leaves the browser.
 const INVITE_FRAGMENT_PATTERN = String.raw`(?:#|%23)${INVITE_SECRET_PREFIX_SOURCE}[^\s"'\x60<>)}\]]+`
 const INVITE_FRAGMENT_TEST_RE = new RegExp(INVITE_FRAGMENT_PATTERN, 'i')
 const INVITE_FRAGMENT_REPLACE_RE = new RegExp(INVITE_FRAGMENT_PATTERN, 'gi')

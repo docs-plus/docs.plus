@@ -1,7 +1,8 @@
 import useDuplicateDocument from '@components/settings/hooks/useDuplicateDocument'
 import { Banner } from '@components/ui/Banner'
 import Button from '@components/ui/Button'
-import { useAuthStore } from '@stores'
+import { selectIsSignedIn, useAuthStore } from '@stores'
+import { selectCallerUserId } from '@utils/documentAccessPolicy'
 import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
 
 interface OpenDocumentNoticeProps {
@@ -12,11 +13,12 @@ interface OpenDocumentNoticeProps {
 
 /** Notice for ownerless Open documents, offering the existing duplicate flow to own a copy. */
 export function OpenDocumentNotice({ documentId, title, onBeforeSignIn }: OpenDocumentNoticeProps) {
-  const user = useAuthStore((state) => state.profile)
-  const { duplicate, isPending } = useDuplicateDocument(user?.id)
+  const isSignedIn = useAuthStore(selectIsSignedIn)
+  const callerUserId = useAuthStore(selectCallerUserId)
+  const { duplicate, isPending } = useDuplicateDocument(callerUserId)
 
   const handleMakeCopy = () => {
-    if (!user) {
+    if (!isSignedIn) {
       onBeforeSignIn?.()
       openInlineSignInDialog()
       return

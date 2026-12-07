@@ -512,6 +512,52 @@ describe('Share invites and chip composer', () => {
       await waitFor(() => expect(toast.Error).toHaveBeenCalledWith('Service unavailable'))
       expect(postSpy).not.toHaveBeenCalled()
     })
+
+    it('reuses existing lower-role link instead of minting edit when Copy invite link is clicked while SharePopover people query is still loading', async () => {
+      const existingViewLink = makeInviteLink({
+        id: 'link-view-cold-popover',
+        role: 'view',
+        expiresAt: futureIso(30),
+        url: 'https://docs.plus/invite#dpi_cold_popover_view.sig'
+      })
+      const postSpy = jest.fn()
+      let resolvePeople!: (res: Response) => void
+      const peopleResponse = new Promise<Response>((resolve) => {
+        resolvePeople = resolve
+      })
+
+      global.fetch = jest.fn((input, init) => {
+        const url = String(input)
+        if (url.endsWith('/people')) {
+          return peopleResponse
+        }
+        postSpy(url, init?.method, init?.body)
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ success: true, data: {} })
+        } as Response)
+      }) as unknown as typeof fetch
+
+      renderWithProviders(<SharePopover onClose={jest.fn()} onPresentQr={jest.fn()} />)
+
+      // Click Copy invite link immediately while peopleQuery is still loading (`inviteLinks === undefined`).
+      fireEvent.click(screen.getByRole('button', { name: 'Copy invite link' }))
+
+      resolvePeople({
+        ok: true,
+        json: async () => ({
+          success: true,
+          data: makePeoplePayload({ inviteLinks: [existingViewLink] })
+        })
+      } as Response)
+
+      await waitFor(() =>
+        expect(copyToClipboard).toHaveBeenCalledWith(
+          'https://docs.plus/invite#dpi_cold_popover_view.sig'
+        )
+      )
+      expect(postSpy).not.toHaveBeenCalled()
+    })
   })
 
   describe('two-stage Add people email chip composer', () => {
