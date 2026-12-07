@@ -1,10 +1,17 @@
-import { type Editor, mergeAttributes, type NodeViewRendererProps } from '@tiptap/core'
-import type { DOMOutputSpec } from '@tiptap/pm/model'
-import type { NodeView, ViewMutationRecord } from '@tiptap/pm/view'
+import {
+  type Editor,
+  type InputRule,
+  mergeAttributes,
+  nodeInputRule,
+  type NodeViewRenderer,
+  type NodeViewRendererProps
+} from '@tiptap/core'
+import type { DOMOutputSpec, NodeType, TagParseRule } from '@tiptap/pm/model'
+import type { NodeView } from '@tiptap/pm/view'
 
 import {
-  type CaptionHandle,
-  createCaptionElement,
+  captionAttribute,
+  ignoreFigcaptionParseRule,
   readCaption,
   wrapRenderWithCaption
 } from '../caption'
@@ -14,9 +21,16 @@ import {
   syncMediaNodeLayout,
   wrapMediaWithLoadingShell
 } from '../loading'
-import { EMBED_LAYOUT_ATTR_KEYS, embedAttrsEqual } from './embedKit'
-import { ignoreNodeViewSubtreeMutation } from './ignoreNodeViewMutation'
+import { EMBED_LAYOUT_ATTR_KEYS, embedAttrsEqual, layoutAttrDefaults } from './embedKit'
 import { captionLayoutCss, mediaLayoutStyleProps } from './layoutStyle'
+import { keyIdAttribute } from './media-node-attrs'
+import {
+  createMediaWrapper,
+  mountMediaNodeView,
+  sanitizeHostHtmlAttributes,
+  writeMediaElementAttrs
+} from './mediaNodeDom'
+import { isSafeMediaSrc } from './mediaUrl'
 import { omitNullishAndFalse, type StyleLayoutOptions } from './utils'
 
 export const MEDIA_PRELOAD_VALUES = ['none', 'metadata', 'auto'] as const
@@ -70,6 +84,105 @@ export interface HtmlMediaNodeConfig {
   layoutFallback?: { width: number; height: number }
 }
 
+export interface HtmlMediaNodeOptions extends StyleLayoutOptions, HtmlMediaBooleanOptions {
+  inline?: boolean
+  HTMLAttributes?: Record<string, unknown>
+  preload?: MediaPreload
+}
+
+/** Shared default options for `<video>` and `<audio>` nodes. */
+export const HTML_MEDIA_BASE_DEFAULTS = {
+  src: null as string | null,
+  controls: true,
+  autoplay: false,
+  loop: false,
+  muted: false,
+  preload: 'metadata' as MediaPreload,
+  margin: 'auto',
+  clear: 'none',
+  float: null as string | null,
+  display: 'block',
+  justifyContent: 'start',
+  HTMLAttributes: {} as Record<string, unknown>,
+  inline: false
+}
+
+/** Shared `parseHTML` scheme gate for HTML media `src` and `poster` attributes. */
+export function safeMediaAttrSpec(
+  attr: 'src' | 'poster',
+  defaultValue: string | null = null
+): { default: string | null; parseHTML: (element: HTMLElement) => string | null } {
+  return {
+    default: defaultValue,
+    parseHTML: (element: HTMLElement) => {
+      const value = element.getAttribute(attr)
+      return isSafeMediaSrc(value) ? value : null
+    }
+  }
+}
+
+/** Shared attribute schema for `<video>` and `<audio>` nodes. */
+export function htmlMediaSharedAttributes(options: HtmlMediaNodeOptions): Record<string, unknown> {
+  return {
+    keyId: keyIdAttribute(),
+    src: safeMediaAttrSpec('src'),
+    ...htmlMediaBooleanAttributes(options),
+    preload: { default: options.preload },
+    ...layoutAttrDefaults(options),
+    caption: captionAttribute()
+  }
+}
+
+/** Shared TipTap node hooks for `<video>` and `<audio>` nodes. */
+export function createHtmlMediaNodeHooks<TOptions extends HtmlMediaNodeOptions>(
+  config: HtmlMediaNodeConfig,
+  inputRegex: RegExp
+): {
+  inline(this: { options: TOptions }): boolean | undefined
+  group(this: { options: TOptions }): 'inline' | 'block'
+  addNodeView(this: { name: string; options: TOptions; editor: Editor }): NodeViewRenderer
+  parseHTML(): TagParseRule[]
+  renderHTML(
+    this: { options: TOptions },
+    args: { node: { attrs: Record<string, unknown> }; HTMLAttributes: Record<string, unknown> }
+  ): DOMOutputSpec
+  addInputRules(this: { type: NodeType }): InputRule[]
+} {
+  return {
+    inline(this: { options: TOptions }) {
+      return this.options.inline
+    },
+    group(this: { options: TOptions }) {
+      return this.options.inline ? 'inline' : 'block'
+    },
+    addNodeView(this: { name: string; options: TOptions; editor: Editor }) {
+      return createHtmlMediaNodeView(config, () => ({
+        name: this.name,
+        options: this.options,
+        editor: this.editor
+      }))
+    },
+    parseHTML() {
+      return [{ tag: `div[data-${config.tag}] ${config.tag}[src]` }, ignoreFigcaptionParseRule]
+    },
+    renderHTML(
+      this: { options: TOptions },
+      args: { node: { attrs: Record<string, unknown> }; HTMLAttributes: Record<string, unknown> }
+    ) {
+      return renderHtmlMediaHTML(config, this.options, args)
+    },
+    addInputRules(this: { type: NodeType }) {
+      return [
+        nodeInputRule({
+          find: inputRegex,
+          type: this.type,
+          getAttributes: ([, , src, width, height]) => ({ src, width, height })
+        })
+      ]
+    }
+  }
+}
+
 /** `src` falls back to the rendered attr so parsed nodes keep their source. */
 function pickMediaElementAttrs(
   node: { attrs: Record<string, unknown> },
@@ -78,7 +191,13 @@ function pickMediaElementAttrs(
 ): Record<string, unknown> {
   const picked: Record<string, unknown> = {}
   for (const key of keys) {
-    const value = key === 'src' ? (node.attrs.src ?? HTMLAttributes.src) : node.attrs[key]
+    const raw = key === 'src' ? (node.attrs.src ?? HTMLAttributes.src) : node.attrs[key]
+    const value =
+      key === 'src' || key === 'poster'
+        ? typeof raw === 'string' && isSafeMediaSrc(raw)
+          ? raw
+          : null
+        : raw
     picked[key] = value === true ? '' : value
   }
   return omitNullishAndFalse(picked)
@@ -86,34 +205,33 @@ function pickMediaElementAttrs(
 
 export function createHtmlMediaNodeView(
   config: HtmlMediaNodeConfig,
-  getExtension: () => { name: string; editor: Editor }
+  getExtension: () => { name: string; options: HtmlMediaNodeOptions; editor: Editor }
 ) {
   return function htmlMediaNodeView({
     node,
     HTMLAttributes,
     getPos
   }: NodeViewRendererProps): NodeView {
-    const { name, editor } = getExtension()
-    let attrsSnapshot = node.attrs
-    const dom = document.createElement('div')
+    const { name, options, editor } = getExtension()
+    const dom = createMediaWrapper(`hypermultimedia--${config.tag}__content`, node.attrs.keyId)
     const content = document.createElement('div')
     const media = document.createElement(config.tag)
 
-    dom.classList.add(`hypermultimedia--${config.tag}__content`)
-    if (node.attrs.keyId) {
-      dom.setAttribute('data-key-id', String(node.attrs.keyId))
-    }
-
     const dims = parseLayoutDimensions(node.attrs, config.layoutFallback)
-    const htmlAttributes = pickMediaElementAttrs(node, HTMLAttributes, config.elementAttrKeys)
+    const mediaAttrs = pickMediaElementAttrs(node, HTMLAttributes, config.elementAttrKeys)
+    const src = mediaAttrs.src
+    delete mediaAttrs.src
 
-    Object.entries(mergeAttributes(htmlAttributes, { 'data-node-name': name })).forEach(
-      ([key, value]) => {
-        if (value !== undefined && value !== null && value !== false) {
-          media.setAttribute(key, String(value))
-        }
-      }
+    // Write host HTMLAttributes and media options before `src` so CORS/preload rules apply on fetch.
+    writeMediaElementAttrs(
+      media,
+      mergeAttributes(sanitizeHostHtmlAttributes(options.HTMLAttributes), mediaAttrs, {
+        'data-node-name': name
+      })
     )
+    if (typeof src === 'string') {
+      media.setAttribute('src', src)
+    }
     // `setAttribute('muted', '')` only sets `defaultMuted` on scripted elements, not live `muted`.
     if (node.attrs.muted === true) {
       media.muted = true
@@ -136,7 +254,6 @@ export function createHtmlMediaNodeView(
       }
     )
 
-    dom.append(loadingHost)
     syncMediaNodeLayout({
       wrapper: dom,
       attrs: node.attrs,
@@ -146,27 +263,16 @@ export function createHtmlMediaNodeView(
       fallback: config.layoutFallback
     })
 
-    const caption: CaptionHandle = createCaptionElement({
+    return mountMediaNodeView(
       editor,
+      name,
+      node,
       getPos,
-      initial: readCaption(node)
-    })
-    dom.append(caption.el)
-
-    return {
       dom,
-      // Caption is a nested contenteditable the node view owns; keep PM out of its events.
-      stopEvent: (event: Event) => caption.el.contains(event.target as Node | null),
-      destroy: () => {
-        controller.destroy()
-        caption.destroy()
-      },
-      ignoreMutation: (mutation: ViewMutationRecord) =>
-        ignoreNodeViewSubtreeMutation(mutation, dom),
-      update: (updatedNode: typeof node) => {
-        if (updatedNode.type.name !== name) return false
-
-        if (layoutAttrsChanged(updatedNode.attrs, attrsSnapshot)) {
+      loadingHost,
+      controller,
+      (updatedNode, prevAttrs) => {
+        if (layoutAttrsChanged(updatedNode.attrs, prevAttrs)) {
           syncMediaNodeLayout({
             wrapper: dom,
             attrs: updatedNode.attrs,
@@ -175,22 +281,15 @@ export function createHtmlMediaNodeView(
             fallback: config.layoutFallback
           })
         }
-
-        if (!embedAttrsEqual(updatedNode.attrs, attrsSnapshot, config.elementAttrKeys)) {
-          return false
-        }
-
-        caption.sync(readCaption(updatedNode))
-        attrsSnapshot = updatedNode.attrs
-        return true
+        return embedAttrsEqual(updatedNode.attrs, prevAttrs, config.elementAttrKeys)
       }
-    }
+    )
   }
 }
 
 export function renderHtmlMediaHTML(
   config: HtmlMediaNodeConfig,
-  options: StyleLayoutOptions & HtmlMediaBooleanOptions,
+  options: HtmlMediaNodeOptions,
   {
     node,
     HTMLAttributes
@@ -235,7 +334,17 @@ export function renderHtmlMediaHTML(
   const rendered: DOMOutputSpec = [
     'div',
     { [`data-${config.tag}`]: '', class: mediaClass, style },
-    [config.tag, mergeAttributes(htmlAttributes, layout, { class: mediaClass, style })]
+    [
+      config.tag,
+      omitNullishAndFalse(
+        mergeAttributes(
+          sanitizeHostHtmlAttributes(options.HTMLAttributes),
+          htmlAttributes,
+          layout,
+          { class: mediaClass, style }
+        )
+      )
+    ]
   ]
   return wrapRenderWithCaption(rendered, caption, figure)
 }

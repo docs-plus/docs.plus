@@ -1,20 +1,15 @@
-import { Node, nodeInputRule } from '@tiptap/core'
+import { Node } from '@tiptap/core'
 
-import { captionAttribute, ignoreFigcaptionParseRule } from '../../caption'
 import { createTypedMediaMarkdownHooks } from '../../markdown/typedMediaMarkdown'
+import { EMBED_LAYOUT_ATTR_KEYS, resolveEmbedLayoutDimensions } from '../../utils/embedKit'
 import {
-  EMBED_LAYOUT_ATTR_KEYS,
-  layoutAttrDefaults,
-  resolveEmbedLayoutDimensions
-} from '../../utils/embedKit'
-import {
-  createHtmlMediaNodeView,
-  htmlMediaBooleanAttributes,
+  createHtmlMediaNodeHooks,
+  HTML_MEDIA_BASE_DEFAULTS,
   type HtmlMediaNodeConfig,
+  htmlMediaSharedAttributes,
   type MediaPreload,
-  renderHtmlMediaHTML
+  safeMediaAttrSpec
 } from '../../utils/htmlMediaNode'
-import { keyIdAttribute } from '../../utils/media-node-attrs'
 import { isSafeMediaSrc } from '../../utils/mediaUrl'
 import { generateShortId, type StyleLayoutOptions } from '../../utils/utils'
 import { inputRegex } from './helper'
@@ -69,89 +64,22 @@ export const Video = Node.create<VideoOptions>({
     keys: [...EMBED_LAYOUT_ATTR_KEYS, ...VIDEO_REMOUNT_ATTR_KEYS.filter((key) => key !== 'src')]
   }),
 
+  ...createHtmlMediaNodeHooks<VideoOptions>(VIDEO_MEDIA_CONFIG, inputRegex),
+
   addOptions() {
     return {
-      src: null,
-      margin: 'auto',
-      clear: 'none',
-      float: null,
-      display: 'block',
-      justifyContent: 'start',
-      HTMLAttributes: {},
-      inline: false,
-      controls: true,
-      autoplay: false,
-      loop: false,
-      muted: false,
+      ...HTML_MEDIA_BASE_DEFAULTS,
       poster: null,
-      preload: 'metadata',
       height: 480,
       width: 640
     }
   },
 
-  inline() {
-    return this.options.inline
-  },
-
-  group() {
-    return this.options.inline ? 'inline' : 'block'
-  },
-
   addAttributes() {
     return {
-      keyId: keyIdAttribute(),
-      src: {
-        default: null,
-        parseHTML: (element) => {
-          const src = element.getAttribute('src')
-          return isSafeMediaSrc(src) ? src : null
-        }
-      },
-      ...htmlMediaBooleanAttributes(this.options),
-      poster: {
-        default: this.options.poster
-      },
-      preload: {
-        default: this.options.preload
-      },
-      ...layoutAttrDefaults(this.options),
-      caption: captionAttribute()
+      ...htmlMediaSharedAttributes(this.options),
+      poster: safeMediaAttrSpec('poster', this.options.poster ?? null)
     }
-  },
-
-  addNodeView() {
-    return createHtmlMediaNodeView(VIDEO_MEDIA_CONFIG, () => ({
-      name: this.name,
-      editor: this.editor
-    }))
-  },
-
-  parseHTML() {
-    return [
-      {
-        tag: 'div[data-video] video[src]'
-      },
-      ignoreFigcaptionParseRule
-    ]
-  },
-
-  renderHTML({ node, HTMLAttributes }) {
-    return renderHtmlMediaHTML(VIDEO_MEDIA_CONFIG, this.options, { node, HTMLAttributes })
-  },
-
-  addInputRules() {
-    return [
-      nodeInputRule({
-        find: inputRegex,
-        type: this.type,
-        getAttributes: (match) => {
-          const [, , src, width, height] = match
-
-          return { src, width, height }
-        }
-      })
-    ]
   },
 
   addCommands() {
@@ -159,9 +87,10 @@ export const Video = Node.create<VideoOptions>({
       setVideo:
         (options) =>
         ({ commands }) => {
-          if (!options.src) return false
+          if (!isSafeMediaSrc(options.src)) return false
 
           const { width, height, ...rest } = options
+          if (rest.poster != null && !isSafeMediaSrc(rest.poster)) rest.poster = null
           const layout = resolveEmbedLayoutDimensions(this.editor, { width, height }, this.options)
 
           return commands.insertContent({

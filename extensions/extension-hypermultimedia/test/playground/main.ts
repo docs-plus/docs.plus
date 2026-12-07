@@ -21,7 +21,25 @@ const element = setupPlayground({
 const params = new URLSearchParams(window.location.search)
 const loadingShell = params.get('loadingShell') !== 'false'
 const lazyMedia = params.get('lazy') === 'true'
-const lazyEmbedOption = lazyMedia ? { HTMLAttributes: { loading: 'lazy' } } : true
+const lazyEmbedOption = lazyMedia
+  ? {
+      HTMLAttributes: {
+        loading: 'lazy',
+        'data-disabled-flag': false,
+        onclick: 'alert(1)'
+      }
+    }
+  : true
+const lazyHtmlMediaOption = lazyMedia
+  ? {
+      HTMLAttributes: {
+        crossorigin: 'anonymous',
+        'data-disabled-flag': false,
+        onclick: 'alert(1)',
+        poster: 'javascript:alert(1)'
+      }
+    }
+  : true
 const uploadedParam = params.get('uploaded') === 'true'
 // `?blockquote=off` removes StarterKit's blockquote so specs can assert rejected
 // twitter-tweet markup falls through to nothing instead of a blockquote node.
@@ -60,8 +78,8 @@ const editor = new Editor({
             inline: params.get('inlineImage') === 'true',
             ...(lazyMedia ? { HTMLAttributes: { loading: 'lazy', decoding: 'async' } } : {})
           },
-      Video: disabledNodes.has('video') ? false : true,
-      Audio: disabledNodes.has('audio') ? false : true,
+      Video: disabledNodes.has('video') ? false : lazyHtmlMediaOption,
+      Audio: disabledNodes.has('audio') ? false : lazyHtmlMediaOption,
       Youtube: disabledNodes.has('youtube') ? false : lazyEmbedOption,
       Vimeo: disabledNodes.has('vimeo') ? false : lazyEmbedOption,
       SoundCloud: disabledNodes.has('soundcloud') ? false : lazyEmbedOption,

@@ -1,6 +1,6 @@
 import { Node, nodePasteRule } from '@tiptap/core'
 
-import { captionAttribute, ignoreFigcaptionParseRule } from '../../caption'
+import { captionAttribute } from '../../caption'
 import { createTypedMediaMarkdownHooks } from '../../markdown/typedMediaMarkdown'
 import {
   EMBED_BLOCK_LAYOUT_DEFAULTS,
@@ -10,9 +10,8 @@ import {
   resolveEmbedLayoutDimensions
 } from '../../utils/embedKit'
 import {
-  createIframeEmbedNodeView,
-  defineFullscreenIframeEmbedConfig,
-  renderIframeEmbedHTML
+  createIframeEmbedNodeHooks,
+  defineFullscreenIframeEmbedConfig
 } from '../../utils/iframeEmbedNode'
 import { keyIdAttribute } from '../../utils/media-node-attrs'
 import { isSafeMediaSrc } from '../../utils/mediaUrl'
@@ -53,20 +52,13 @@ export const Youtube = Node.create<YoutubeOptions>({
   draggable: true,
 
   ...createTypedMediaMarkdownHooks('youtube'),
+  ...createIframeEmbedNodeHooks(YOUTUBE_IFRAME_CONFIG),
 
   addOptions() {
     return {
       ...YOUTUBE_PLAYER_KIT_DEFAULTS,
       ...EMBED_BLOCK_LAYOUT_DEFAULTS
     }
-  },
-
-  inline() {
-    return this.options.inline
-  },
-
-  group() {
-    return this.options.inline ? 'inline' : 'block'
   },
 
   addAttributes() {
@@ -89,18 +81,6 @@ export const Youtube = Node.create<YoutubeOptions>({
       ...layoutAttrDefaults(this.options),
       ...kitAttrDefaults(this.options, YOUTUBE_PLAYER_KIT_DEFAULTS)
     }
-  },
-
-  addNodeView() {
-    return createIframeEmbedNodeView(YOUTUBE_IFRAME_CONFIG, () => ({
-      name: this.name,
-      options: this.options,
-      editor: this.editor
-    }))
-  },
-
-  parseHTML() {
-    return [{ tag: 'div[data-youtube-video] iframe' }, ignoreFigcaptionParseRule]
   },
 
   addCommands() {
@@ -126,10 +106,6 @@ export const Youtube = Node.create<YoutubeOptions>({
           })
         }
     }
-  },
-
-  renderHTML({ node, HTMLAttributes }) {
-    return renderIframeEmbedHTML(YOUTUBE_IFRAME_CONFIG, this.options, { node, HTMLAttributes })
   },
 
   addPasteRules() {

@@ -1,17 +1,15 @@
-import { Node, nodeInputRule } from '@tiptap/core'
+import { Node } from '@tiptap/core'
 
-import { captionAttribute, ignoreFigcaptionParseRule } from '../../caption'
 import { AUDIO_LAYOUT_FALLBACK } from '../../loading'
 import { createTypedMediaMarkdownHooks } from '../../markdown/typedMediaMarkdown'
-import { EMBED_LAYOUT_ATTR_KEYS, layoutAttrDefaults } from '../../utils/embedKit'
+import { EMBED_LAYOUT_ATTR_KEYS } from '../../utils/embedKit'
 import {
-  createHtmlMediaNodeView,
-  htmlMediaBooleanAttributes,
+  createHtmlMediaNodeHooks,
+  HTML_MEDIA_BASE_DEFAULTS,
   type HtmlMediaNodeConfig,
-  type MediaPreload,
-  renderHtmlMediaHTML
+  htmlMediaSharedAttributes,
+  type MediaPreload
 } from '../../utils/htmlMediaNode'
-import { keyIdAttribute } from '../../utils/media-node-attrs'
 import { isSafeMediaSrc } from '../../utils/mediaUrl'
 import { generateShortId, type StyleLayoutOptions } from '../../utils/utils'
 import { inputRegex } from './helper'
@@ -57,90 +55,19 @@ export const Audio = Node.create<AudioOptions>({
     keys: [...EMBED_LAYOUT_ATTR_KEYS, ...AUDIO_REMOUNT_ATTR_KEYS.filter((key) => key !== 'src')]
   }),
 
+  ...createHtmlMediaNodeHooks<AudioOptions>(AUDIO_MEDIA_CONFIG, inputRegex),
+
   addOptions() {
-    return {
-      src: null,
-      controls: true,
-      autoplay: false,
-      loop: false,
-      muted: false,
-      preload: 'metadata',
-      margin: 'auto',
-      clear: 'none',
-      float: null,
-      display: 'block',
-      justifyContent: 'start',
-      HTMLAttributes: {},
-      inline: false
-    }
-  },
-
-  inline() {
-    return this.options.inline
-  },
-
-  group() {
-    return this.options.inline ? 'inline' : 'block'
+    return { ...HTML_MEDIA_BASE_DEFAULTS }
   },
 
   addAttributes() {
     return {
-      keyId: keyIdAttribute(),
-      src: {
-        default: null,
-        parseHTML: (element) => {
-          const src = element.getAttribute('src')
-          return isSafeMediaSrc(src) ? src : null
-        }
-      },
-      ...htmlMediaBooleanAttributes(this.options),
-      preload: {
-        default: this.options.preload
-      },
-      ...layoutAttrDefaults(this.options),
+      ...htmlMediaSharedAttributes(this.options),
       // Audio options omit dims; persist explicit nulls, not `undefined` defaults.
-      width: {
-        default: null
-      },
-      height: {
-        default: null
-      },
-      caption: captionAttribute()
+      width: { default: null },
+      height: { default: null }
     }
-  },
-
-  addNodeView() {
-    return createHtmlMediaNodeView(AUDIO_MEDIA_CONFIG, () => ({
-      name: this.name,
-      editor: this.editor
-    }))
-  },
-
-  parseHTML() {
-    return [
-      {
-        tag: 'div[data-audio] audio[src]'
-      },
-      ignoreFigcaptionParseRule
-    ]
-  },
-
-  renderHTML({ node, HTMLAttributes }) {
-    return renderHtmlMediaHTML(AUDIO_MEDIA_CONFIG, this.options, { node, HTMLAttributes })
-  },
-
-  addInputRules() {
-    return [
-      nodeInputRule({
-        find: inputRegex,
-        type: this.type,
-        getAttributes: (match) => {
-          const [, , src, width, height] = match
-
-          return { src, width, height }
-        }
-      })
-    ]
   },
 
   addCommands() {
@@ -148,7 +75,7 @@ export const Audio = Node.create<AudioOptions>({
       setAudio:
         (options) =>
         ({ commands }) => {
-          if (!options.src) return false
+          if (!isSafeMediaSrc(options.src)) return false
 
           return commands.insertContent({
             type: this.name,

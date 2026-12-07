@@ -1,6 +1,6 @@
 import { Node, nodePasteRule } from '@tiptap/core'
 
-import { captionAttribute, ignoreFigcaptionParseRule } from '../../caption'
+import { captionAttribute } from '../../caption'
 import { createTypedMediaMarkdownHooks } from '../../markdown/typedMediaMarkdown'
 import {
   EMBED_BLOCK_LAYOUT_DEFAULTS,
@@ -9,7 +9,7 @@ import {
   layoutAttrDefaults,
   resolveEmbedLayoutDimensions
 } from '../../utils/embedKit'
-import { createIframeEmbedNodeView, renderIframeEmbedHTML } from '../../utils/iframeEmbedNode'
+import { createIframeEmbedNodeHooks, type IframeEmbedConfig } from '../../utils/iframeEmbedNode'
 import { keyIdAttribute } from '../../utils/media-node-attrs'
 import { generateShortId, type StyleLayoutOptions } from '../../utils/utils'
 import {
@@ -28,7 +28,7 @@ export type SetLoomOptions = {
 } & StyleLayoutOptions &
   Partial<LoomEmbedKitOptions>
 
-const LOOM_IFRAME_CONFIG = {
+const LOOM_IFRAME_CONFIG: IframeEmbedConfig<LoomOptions> = {
   wrapperClass: 'hypermultimedia--loom__content',
   dataVideoAttr: 'data-loom-video',
   renderWrapperClass: 'loom-video',
@@ -37,27 +37,20 @@ const LOOM_IFRAME_CONFIG = {
   buildEmbedUrl: (src: string, attrs: Record<string, unknown>, options: LoomOptions) =>
     buildLoomEmbedUrl(src, attrs, options, getLoomEmbedUrl),
   resolveIframeAttributes: resolveLoomIframeAttributes
-} satisfies Parameters<typeof createIframeEmbedNodeView<LoomOptions>>[0]
+}
 
 export const Loom = Node.create<LoomOptions>({
   name: 'loom',
   draggable: true,
 
   ...createTypedMediaMarkdownHooks('loom'),
+  ...createIframeEmbedNodeHooks(LOOM_IFRAME_CONFIG),
 
   addOptions() {
     return {
       ...LOOM_EMBED_KIT_DEFAULTS,
       ...EMBED_BLOCK_LAYOUT_DEFAULTS
     }
-  },
-
-  inline() {
-    return this.options.inline
-  },
-
-  group() {
-    return this.options.inline ? 'inline' : 'block'
   },
 
   addAttributes() {
@@ -74,22 +67,6 @@ export const Loom = Node.create<LoomOptions>({
       ...layoutAttrDefaults(this.options),
       ...kitAttrDefaults(this.options, LOOM_EMBED_KIT_DEFAULTS)
     }
-  },
-
-  addNodeView() {
-    return createIframeEmbedNodeView(LOOM_IFRAME_CONFIG, () => ({
-      name: this.name,
-      options: this.options,
-      editor: this.editor
-    }))
-  },
-
-  parseHTML() {
-    return [{ tag: 'div[data-loom-video] iframe' }, ignoreFigcaptionParseRule]
-  },
-
-  renderHTML({ node, HTMLAttributes }) {
-    return renderIframeEmbedHTML(LOOM_IFRAME_CONFIG, this.options, { node, HTMLAttributes })
   },
 
   addCommands() {

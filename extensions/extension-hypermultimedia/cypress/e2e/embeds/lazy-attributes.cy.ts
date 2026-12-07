@@ -77,6 +77,8 @@ describe('lazy media attributes are written before src', () => {
         const srcCall = recorded.indexOf('src')
 
         expect(iframe.getAttribute('loading'), `${node} loading attr`).to.eq('lazy')
+        expect(iframe.hasAttribute('data-disabled-flag'), `${node} false attr omitted`).to.eq(false)
+        expect(iframe.hasAttribute('onclick'), `${node} event handler blocked`).to.eq(false)
         expect(iframe.getAttribute('referrerpolicy'), `${node} referrerpolicy attr`).to.eq(
           'strict-origin-when-cross-origin'
         )
@@ -97,6 +99,13 @@ describe('lazy media attributes are written before src', () => {
         const doc = new DOMParser().parseFromString(editor.getHTML(), 'text/html')
         const serialized = doc.querySelector('iframe')
         expect(serialized?.getAttribute('loading'), `${node} getHTML loading`).to.eq('lazy')
+        expect(
+          serialized?.hasAttribute('data-disabled-flag'),
+          `${node} getHTML false omitted`
+        ).to.eq(false)
+        expect(serialized?.hasAttribute('onclick'), `${node} getHTML event handler blocked`).to.eq(
+          false
+        )
       })
     })
   })
@@ -168,6 +177,54 @@ describe('lazy media attributes are written before src', () => {
       expect(serialized?.getAttribute('loading')).to.eq('lazy')
       expect(serialized?.getAttribute('decoding')).to.eq('async')
     })
+  })
+
+  it('video and audio: apply sanitized HTMLAttributes before src and gate video poster on parseHTML', () => {
+    cy.getEditor().then((editor) => {
+      editor.commands.setVideo({
+        src: 'https://example.com/clip.mp4',
+        preload: 'none',
+        poster: 'https://example.com/poster.png'
+      })
+      editor.commands.focus('end')
+      editor.commands.setAudio({
+        src: 'https://example.com/track.mp3',
+        preload: 'none'
+      })
+    })
+
+    for (const tag of ['video', 'audio'] as const) {
+      cy.get(`#editor .hypermultimedia--${tag}__content ${tag}`).then(($el) => {
+        const el = $el[0]
+        expect(el.getAttribute('crossorigin'), `${tag} crossorigin`).to.eq('anonymous')
+        expect(el.hasAttribute('data-disabled-flag'), `${tag} false omitted`).to.eq(false)
+        expect(el.hasAttribute('onclick'), `${tag} onclick blocked`).to.eq(false)
+        const names = Array.from(el.attributes).map((attr) => attr.name)
+        expect(names.indexOf('crossorigin'), `${tag} crossorigin before src`).to.be.lessThan(
+          names.indexOf('src')
+        )
+      })
+    }
+
+    cy.getEditor().then((editor) => {
+      const doc = new DOMParser().parseFromString(editor.getHTML(), 'text/html')
+      for (const tag of ['video', 'audio'] as const) {
+        const serialized = doc.querySelector(tag)
+        expect(serialized?.getAttribute('crossorigin'), `${tag} getHTML crossorigin`).to.eq(
+          'anonymous'
+        )
+        expect(serialized?.hasAttribute('data-disabled-flag'), `${tag} getHTML false`).to.eq(false)
+        expect(serialized?.hasAttribute('onclick'), `${tag} getHTML onclick`).to.eq(false)
+      }
+    })
+
+    // Hostile video poster must be rejected on HTML parseHTML while safe src survives.
+    cy.setEditorContent(
+      '<div data-video><video src="https://example.com/clip.mp4" poster="javascript:alert(1)" preload="none"></video></div>'
+    )
+    cy.nodeAttr('video', 'src').should('eq', 'https://example.com/clip.mp4')
+    cy.nodeAttr('video', 'poster').should('eq', null)
+    cy.get('#editor .hypermultimedia--video__content video').should('not.have.attr', 'poster')
   })
 })
 

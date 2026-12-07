@@ -1,9 +1,8 @@
 import type { Editor } from '@tiptap/core'
 import { mergeAttributes } from '@tiptap/core'
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
-import type { NodeView, ViewMutationRecord } from '@tiptap/pm/view'
+import type { NodeView } from '@tiptap/pm/view'
 
-import { type CaptionHandle, createCaptionElement, readCaption } from '../../caption'
 import {
   IMAGE_LAYOUT_FALLBACK,
   layoutAttrsChanged,
@@ -11,7 +10,11 @@ import {
   syncImageNodeLayout,
   wrapMediaWithLoadingShell
 } from '../../loading'
-import { ignoreNodeViewSubtreeMutation } from '../../utils/ignoreNodeViewMutation'
+import {
+  createMediaWrapper,
+  mountMediaNodeView,
+  writeMediaElementAttrs
+} from '../../utils/mediaNodeDom'
 import { imageSourceHost } from './helper'
 import type { ImageOptions } from './types'
 
@@ -25,25 +28,19 @@ export function createImageNodeView(options: ImageOptions, editor: Editor) {
     HTMLAttributes: Record<string, unknown>
     getPos: () => number | undefined
   }): NodeView => {
-    let attrsSnapshot = node.attrs
-    const layoutRoot = document.createElement('div')
-    layoutRoot.classList.add('hypermultimedia--image__content')
-    if (node.attrs.keyId) {
-      layoutRoot.setAttribute('data-key-id', String(node.attrs.keyId))
-    }
+    const layoutRoot = createMediaWrapper('hypermultimedia--image__content', node.attrs.keyId)
 
     const dims = parseLayoutDimensions(node.attrs, IMAGE_LAYOUT_FALLBACK)
 
     const img = document.createElement('img')
-    Object.entries(
+    writeMediaElementAttrs(
+      img,
       mergeAttributes(options.HTMLAttributes, HTMLAttributes, {
         src: node.attrs.src,
         alt: node.attrs.alt,
         title: node.attrs.title
       })
-    ).forEach(([key, value]) => {
-      if (value !== undefined && value !== null) img.setAttribute(key, String(value))
-    })
+    )
 
     const { dom: loadingHost, controller } = wrapMediaWithLoadingShell(
       editor,
@@ -63,32 +60,20 @@ export function createImageNodeView(options: ImageOptions, editor: Editor) {
       }
     )
 
-    layoutRoot.append(loadingHost)
     syncImageNodeLayout({ wrapper: layoutRoot, attrs: node.attrs, loadingHost, img, dims })
 
-    const caption: CaptionHandle = createCaptionElement({
+    return mountMediaNodeView(
       editor,
+      'image',
+      node,
       getPos,
-      initial: readCaption(node)
-    })
-    layoutRoot.append(caption.el)
+      layoutRoot,
+      loadingHost,
+      controller,
+      (updatedNode, prevAttrs) => {
+        if (updatedNode.attrs.src !== prevAttrs.src) return false
 
-    return {
-      dom: layoutRoot,
-      destroy: () => {
-        controller.destroy()
-        caption.destroy()
-      },
-      // The caption is a nested contenteditable the node view owns; PM must not
-      // process its input/key/selection events or it deletes the selected node.
-      stopEvent: (event: Event) => caption.el.contains(event.target as Node | null),
-      ignoreMutation: (mutation: ViewMutationRecord) =>
-        ignoreNodeViewSubtreeMutation(mutation, layoutRoot),
-      update: (updatedNode: ProseMirrorNode) => {
-        if (updatedNode.type.name !== 'image') return false
-        if (updatedNode.attrs.src !== attrsSnapshot.src) return false
-
-        if (layoutAttrsChanged(updatedNode.attrs, attrsSnapshot)) {
+        if (layoutAttrsChanged(updatedNode.attrs, prevAttrs)) {
           syncImageNodeLayout({
             wrapper: layoutRoot,
             attrs: updatedNode.attrs,
@@ -97,16 +82,14 @@ export function createImageNodeView(options: ImageOptions, editor: Editor) {
           })
         }
 
-        if (updatedNode.attrs.alt !== attrsSnapshot.alt) {
+        if (updatedNode.attrs.alt !== prevAttrs.alt) {
           const nextAlt = updatedNode.attrs.alt
           if (nextAlt !== undefined && nextAlt !== null) img.setAttribute('alt', String(nextAlt))
           else img.removeAttribute('alt')
         }
 
-        caption.sync(readCaption(updatedNode))
-        attrsSnapshot = updatedNode.attrs
         return true
       }
-    }
+    )
   }
 }

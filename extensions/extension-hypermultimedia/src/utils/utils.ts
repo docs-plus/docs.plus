@@ -17,11 +17,11 @@ export const generateShortId = (): string => {
   return `${randomPart}-${timePart}`
 }
 
-/** Drops null/false entries before writing boolean HTML attributes onto media tags. */
+/** Drops nullish/false entries before writing boolean HTML attributes onto media tags. */
 export function omitNullishAndFalse(attrs: Record<string, unknown>): Record<string, unknown> {
   const result: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(attrs)) {
-    if (value !== null && value !== false) result[key] = value
+    if (value != null && value !== false) result[key] = value
   }
   return result
 }

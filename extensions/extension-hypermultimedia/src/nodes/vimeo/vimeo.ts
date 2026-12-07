@@ -1,6 +1,6 @@
 import { Node, nodePasteRule } from '@tiptap/core'
 
-import { captionAttribute, ignoreFigcaptionParseRule } from '../../caption'
+import { captionAttribute } from '../../caption'
 import { createTypedMediaMarkdownHooks } from '../../markdown/typedMediaMarkdown'
 import {
   EMBED_BLOCK_LAYOUT_DEFAULTS,
@@ -10,9 +10,8 @@ import {
   resolveEmbedLayoutDimensions
 } from '../../utils/embedKit'
 import {
-  createIframeEmbedNodeView,
-  defineFullscreenIframeEmbedConfig,
-  renderIframeEmbedHTML
+  createIframeEmbedNodeHooks,
+  defineFullscreenIframeEmbedConfig
 } from '../../utils/iframeEmbedNode'
 import { keyIdAttribute } from '../../utils/media-node-attrs'
 import { isSafeMediaSrc } from '../../utils/mediaUrl'
@@ -50,20 +49,13 @@ export const Vimeo = Node.create<VimeoOptions>({
   draggable: true,
 
   ...createTypedMediaMarkdownHooks('vimeo'),
+  ...createIframeEmbedNodeHooks(VIMEO_IFRAME_CONFIG),
 
   addOptions() {
     return {
       ...VIMEO_PLAYER_KIT_DEFAULTS,
       ...EMBED_BLOCK_LAYOUT_DEFAULTS
     }
-  },
-
-  inline() {
-    return this.options.inline
-  },
-
-  group() {
-    return this.options.inline ? 'inline' : 'block'
   },
 
   addAttributes() {
@@ -88,18 +80,6 @@ export const Vimeo = Node.create<VimeoOptions>({
     }
   },
 
-  addNodeView() {
-    return createIframeEmbedNodeView(VIMEO_IFRAME_CONFIG, () => ({
-      name: this.name,
-      options: this.options,
-      editor: this.editor
-    }))
-  },
-
-  parseHTML() {
-    return [{ tag: 'div[data-vimeo-video] iframe' }, ignoreFigcaptionParseRule]
-  },
-
   addCommands() {
     return {
       setVimeo:
@@ -116,10 +96,6 @@ export const Vimeo = Node.create<VimeoOptions>({
           })
         }
     }
-  },
-
-  renderHTML({ node, HTMLAttributes }) {
-    return renderIframeEmbedHTML(VIMEO_IFRAME_CONFIG, this.options, { node, HTMLAttributes })
   },
 
   addPasteRules() {

@@ -1,6 +1,6 @@
 import { Node, nodePasteRule } from '@tiptap/core'
 
-import { captionAttribute, ignoreFigcaptionParseRule } from '../../caption'
+import { captionAttribute } from '../../caption'
 import { createTypedMediaMarkdownHooks } from '../../markdown/typedMediaMarkdown'
 import {
   EMBED_BLOCK_LAYOUT_DEFAULTS,
@@ -8,11 +8,7 @@ import {
   kitAttrDefaults,
   layoutAttrDefaults
 } from '../../utils/embedKit'
-import {
-  createIframeEmbedNodeView,
-  type IframeEmbedConfig,
-  renderIframeEmbedHTML
-} from '../../utils/iframeEmbedNode'
+import { createIframeEmbedNodeHooks, type IframeEmbedConfig } from '../../utils/iframeEmbedNode'
 import { keyIdAttribute } from '../../utils/media-node-attrs'
 import { generateShortId, type StyleLayoutOptions } from '../../utils/utils'
 import {
@@ -51,6 +47,7 @@ export const SoundCloud = Node.create<SoundCloudOptions>({
   draggable: true,
 
   ...createTypedMediaMarkdownHooks('soundcloud'),
+  ...createIframeEmbedNodeHooks(SOUNDCLOUD_IFRAME_CONFIG),
 
   addOptions() {
     return {
@@ -59,14 +56,6 @@ export const SoundCloud = Node.create<SoundCloudOptions>({
       width: 450,
       height: 120
     }
-  },
-
-  inline() {
-    return this.options.inline
-  },
-
-  group() {
-    return this.options.inline ? 'inline' : 'block'
   },
 
   addAttributes() {
@@ -85,18 +74,6 @@ export const SoundCloud = Node.create<SoundCloudOptions>({
       ...layoutAttrDefaults(this.options),
       ...kitAttrDefaults(this.options, SOUNDCLOUD_PLAYER_KIT_DEFAULTS)
     }
-  },
-
-  addNodeView() {
-    return createIframeEmbedNodeView(SOUNDCLOUD_IFRAME_CONFIG, () => ({
-      name: this.name,
-      options: this.options,
-      editor: this.editor
-    }))
-  },
-
-  parseHTML() {
-    return [{ tag: 'div[data-soundcloud-video] iframe' }, ignoreFigcaptionParseRule]
   },
 
   addCommands() {
@@ -121,10 +98,6 @@ export const SoundCloud = Node.create<SoundCloudOptions>({
           })
         }
     }
-  },
-
-  renderHTML({ node, HTMLAttributes }) {
-    return renderIframeEmbedHTML(SOUNDCLOUD_IFRAME_CONFIG, this.options, { node, HTMLAttributes })
   },
 
   addPasteRules() {

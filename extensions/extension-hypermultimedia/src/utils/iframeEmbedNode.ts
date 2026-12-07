@@ -1,13 +1,13 @@
-import { type Editor, mergeAttributes, type NodeViewRendererProps } from '@tiptap/core'
-import type { DOMOutputSpec } from '@tiptap/pm/model'
-import type { NodeView, ViewMutationRecord } from '@tiptap/pm/view'
-
 import {
-  type CaptionHandle,
-  createCaptionElement,
-  readCaption,
-  wrapRenderWithCaption
-} from '../caption'
+  type Editor,
+  mergeAttributes,
+  type NodeViewRenderer,
+  type NodeViewRendererProps
+} from '@tiptap/core'
+import type { DOMOutputSpec, TagParseRule } from '@tiptap/pm/model'
+import type { NodeView } from '@tiptap/pm/view'
+
+import { ignoreFigcaptionParseRule, readCaption, wrapRenderWithCaption } from '../caption'
 import {
   layoutAttrsChanged,
   parseLayoutDimensions,
@@ -20,13 +20,19 @@ import {
   type FullscreenIframeKitOptions,
   resolveFullscreenIframeAttributes
 } from './embedKit'
-import { ignoreNodeViewSubtreeMutation } from './ignoreNodeViewMutation'
 import { captionLayoutCss, mediaLayoutStyleProps } from './layoutStyle'
-import type { StyleLayoutOptions } from './utils'
+import {
+  createMediaWrapper,
+  mountMediaNodeView,
+  sanitizeHostHtmlAttributes,
+  writeMediaElementAttrs
+} from './mediaNodeDom'
+import { omitNullishAndFalse, type StyleLayoutOptions } from './utils'
 
 export type IframeAttrs = Record<string, unknown>
 
 export interface IframeEmbedNodeOptions extends StyleLayoutOptions {
+  inline?: boolean
   HTMLAttributes: Record<string, unknown>
 }
 
@@ -75,6 +81,45 @@ export function defineFullscreenIframeEmbedConfig<
   }
 }
 
+/** Shared TipTap hooks (`inline`, `group`, `addNodeView`, `parseHTML`, `renderHTML`) for iframe embeds. */
+export function createIframeEmbedNodeHooks<TOptions extends IframeEmbedNodeOptions>(
+  config: IframeEmbedConfig<TOptions>
+): {
+  inline(this: { options: TOptions }): boolean | undefined
+  group(this: { options: TOptions }): 'inline' | 'block'
+  addNodeView(this: { name: string; options: TOptions; editor: Editor }): NodeViewRenderer
+  parseHTML(): TagParseRule[]
+  renderHTML(
+    this: { options: TOptions },
+    args: { node: { attrs: IframeAttrs }; HTMLAttributes: Record<string, unknown> }
+  ): DOMOutputSpec
+} {
+  return {
+    inline(this: { options: TOptions }) {
+      return this.options.inline
+    },
+    group(this: { options: TOptions }) {
+      return this.options.inline ? 'inline' : 'block'
+    },
+    addNodeView(this: { name: string; options: TOptions; editor: Editor }) {
+      return createIframeEmbedNodeView(config, () => ({
+        name: this.name,
+        options: this.options,
+        editor: this.editor
+      }))
+    },
+    parseHTML() {
+      return [{ tag: `div[${config.dataVideoAttr}] iframe` }, ignoreFigcaptionParseRule]
+    },
+    renderHTML(
+      this: { options: TOptions },
+      args: { node: { attrs: IframeAttrs }; HTMLAttributes: Record<string, unknown> }
+    ) {
+      return renderIframeEmbedHTML(config, this.options, args)
+    }
+  }
+}
+
 function bindIframeSyncLoadingHost<TOptions extends IframeEmbedNodeOptions>(
   config: IframeEmbedConfig<TOptions>,
   attrs: IframeAttrs,
@@ -84,38 +129,26 @@ function bindIframeSyncLoadingHost<TOptions extends IframeEmbedNodeOptions>(
   return (el, width, height) => config.syncLoadingHost!(el, width, height, attrs, options)
 }
 
-function isBlockedIframeAttr(key: string): boolean {
-  const lower = key.toLowerCase()
-  return (
-    lower === 'src' ||
-    lower === 'srcdoc' ||
-    lower === 'width' ||
-    lower === 'height' ||
-    lower.startsWith('on')
-  )
-}
-
 function writeIframeAttributes(
   iframe: HTMLIFrameElement,
   embedUrl: string,
   iframeAttrs: Record<string, string | number | boolean>,
-  htmlAttributes: Record<string, unknown>,
+  htmlAttributes: Record<string, unknown> | undefined,
   nodeName: string
 ): void {
   // Apply host HTMLAttributes (such as `loading="lazy"`) and policy before `src`,
   // because browsers evaluate them when `src` is assigned.
-  for (const [key, value] of Object.entries(
-    mergeAttributes(htmlAttributes, {
+  writeMediaElementAttrs(
+    iframe,
+    mergeAttributes(sanitizeHostHtmlAttributes(htmlAttributes), {
       'data-node-name': nodeName,
       // Document Referrer-Policy is same-origin (no Referer cross-origin), which makes
       // YouTube/Vimeo reject the embed; element-level policy still sends the origin.
       referrerpolicy: 'strict-origin-when-cross-origin',
       ...iframeAttrs
-    })
-  )) {
-    if (isBlockedIframeAttr(key) || value == null) continue
-    iframe.setAttribute(key, String(value))
-  }
+    }),
+    true
+  )
 
   iframe.setAttribute('src', embedUrl)
 }
@@ -130,8 +163,7 @@ export function createIframeEmbedNodeView<TOptions extends IframeEmbedNodeOption
     getPos
   }: NodeViewRendererProps): NodeView {
     const { name, options, editor } = getExtension()
-    let attrsSnapshot = node.attrs
-    const dom = document.createElement('div')
+    const dom = createMediaWrapper(config.wrapperClass, node.attrs.keyId)
     const content = document.createElement('div')
     content.style.display = 'block'
     content.style.width = '100%'
@@ -139,10 +171,6 @@ export function createIframeEmbedNodeView<TOptions extends IframeEmbedNodeOption
     const iframe = document.createElement('iframe')
 
     if (config.contentEditableFalse) dom.contentEditable = 'false'
-    dom.classList.add(config.wrapperClass)
-    if (node.attrs.keyId) {
-      dom.setAttribute('data-key-id', String(node.attrs.keyId))
-    }
 
     const dims = parseLayoutDimensions(node.attrs)
 
@@ -171,7 +199,6 @@ export function createIframeEmbedNodeView<TOptions extends IframeEmbedNodeOption
       { bindLoad: { element: iframe }, syncLoadingHost }
     )
 
-    dom.append(loadingHost)
     syncIframeNodeLayout({
       wrapper: dom,
       attrs: node.attrs,
@@ -181,28 +208,16 @@ export function createIframeEmbedNodeView<TOptions extends IframeEmbedNodeOption
       syncLoadingHost
     })
 
-    const caption: CaptionHandle = createCaptionElement({
+    return mountMediaNodeView(
       editor,
+      name,
+      node,
       getPos,
-      initial: readCaption(node)
-    })
-    dom.append(caption.el)
-
-    return {
       dom,
-      // Leaf node: no contentDOM — PM would re-parse async iframe mutations and reload embeds.
-      // Caption is nested contenteditable; PM must not handle its events or it deletes the node.
-      stopEvent: (event: Event) => caption.el.contains(event.target as Node | null),
-      destroy: () => {
-        controller.destroy()
-        caption.destroy()
-      },
-      ignoreMutation: (mutation: ViewMutationRecord) =>
-        ignoreNodeViewSubtreeMutation(mutation, dom),
-      update: (updatedNode: typeof node) => {
-        if (updatedNode.type.name !== name) return false
-
-        if (layoutAttrsChanged(updatedNode.attrs, attrsSnapshot, EMBED_LAYOUT_ATTR_KEYS)) {
+      loadingHost,
+      controller,
+      (updatedNode, prevAttrs) => {
+        if (layoutAttrsChanged(updatedNode.attrs, prevAttrs, EMBED_LAYOUT_ATTR_KEYS)) {
           syncIframeNodeLayout({
             wrapper: dom,
             attrs: updatedNode.attrs,
@@ -211,16 +226,9 @@ export function createIframeEmbedNodeView<TOptions extends IframeEmbedNodeOption
             syncLoadingHost: bindIframeSyncLoadingHost(config, updatedNode.attrs, options)
           })
         }
-
-        if (!embedAttrsEqual(updatedNode.attrs, attrsSnapshot, config.embedAttrKeys)) {
-          return false
-        }
-
-        caption.sync(readCaption(updatedNode))
-        attrsSnapshot = updatedNode.attrs
-        return true
+        return embedAttrsEqual(updatedNode.attrs, prevAttrs, config.embedAttrKeys)
       }
-    }
+    )
   }
 }
 
@@ -268,18 +276,14 @@ export function renderIframeEmbedHTML<TOptions extends IframeEmbedNodeOptions>(
     { [config.dataVideoAttr]: '', class: config.renderWrapperClass, style },
     [
       'iframe',
-      mergeAttributes(
-        Object.fromEntries(
-          Object.entries(options.HTMLAttributes ?? {}).filter(([key]) => !isBlockedIframeAttr(key))
-        ),
-        nodeHTMLAttributes,
-        {
+      omitNullishAndFalse(
+        mergeAttributes(sanitizeHostHtmlAttributes(options.HTMLAttributes), nodeHTMLAttributes, {
           // Match the live node-view: element-level policy overrides the document's
           // same-origin Referrer-Policy so YouTube/Vimeo accept the serialized embed.
           referrerpolicy: 'strict-origin-when-cross-origin',
           src: embedUrl,
           ...iframeAttrs
-        }
+        })
       )
     ]
   ]

@@ -9,10 +9,9 @@ import {
   layoutAttrDefaults
 } from '../../utils/embedKit'
 import {
-  createIframeEmbedNodeView,
+  createIframeEmbedNodeHooks,
   defineFullscreenIframeEmbedConfig,
-  type IframeEmbedConfig,
-  renderIframeEmbedHTML
+  type IframeEmbedConfig
 } from '../../utils/iframeEmbedNode'
 import { keyIdAttribute } from '../../utils/media-node-attrs'
 import { generateShortId, type StyleLayoutOptions } from '../../utils/utils'
@@ -74,6 +73,8 @@ export const Spotify = Node.create<SpotifyOptions>({
     }
   }),
 
+  ...createIframeEmbedNodeHooks(SPOTIFY_IFRAME_CONFIG),
+
   addOptions() {
     return {
       ...SPOTIFY_EMBED_KIT_DEFAULTS,
@@ -81,14 +82,6 @@ export const Spotify = Node.create<SpotifyOptions>({
       width: SPOTIFY_DEFAULT_WIDTH,
       height: SPOTIFY_FULL_HEIGHT
     }
-  },
-
-  inline() {
-    return this.options.inline
-  },
-
-  group() {
-    return this.options.inline ? 'inline' : 'block'
   },
 
   addAttributes() {
@@ -117,14 +110,6 @@ export const Spotify = Node.create<SpotifyOptions>({
       },
       ...kitAttrDefaults(this.options, SPOTIFY_EMBED_KIT_DEFAULTS)
     }
-  },
-
-  addNodeView() {
-    return createIframeEmbedNodeView(SPOTIFY_IFRAME_CONFIG, () => ({
-      name: this.name,
-      options: this.options,
-      editor: this.editor
-    }))
   },
 
   parseHTML() {
@@ -163,10 +148,6 @@ export const Spotify = Node.create<SpotifyOptions>({
           })
         }
     }
-  },
-
-  renderHTML({ node, HTMLAttributes }) {
-    return renderIframeEmbedHTML(SPOTIFY_IFRAME_CONFIG, this.options, { node, HTMLAttributes })
   },
 
   addPasteRules() {
