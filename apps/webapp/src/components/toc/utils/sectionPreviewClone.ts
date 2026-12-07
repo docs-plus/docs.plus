@@ -184,6 +184,16 @@ function preparePreviewClone(source: HTMLElement): HTMLElement {
   })
   // Duplicate ids would clash with the live page. A diagram's url(#id) refs still resolve to it.
   clone.querySelectorAll('[id]').forEach((node) => node.removeAttribute('id'))
+  // Off-screen lazy pictures have not fetched yet, so clones must load eagerly
+  // and reveal pending loading hosts (clones have no load controller).
+  clone.removeAttribute('loading')
+  clone.querySelectorAll('[loading]').forEach((node) => node.removeAttribute('loading'))
+  if (clone.getAttribute('data-hm-loading') === 'pending') {
+    clone.setAttribute('data-hm-loading', 'ready')
+  }
+  clone.querySelectorAll('[data-hm-loading="pending"]').forEach((node) => {
+    node.setAttribute('data-hm-loading', 'ready')
+  })
   return clone
 }
 
