@@ -16,8 +16,7 @@
 #     app → observability → uptime-kuma (fail-fast).
 #   - pull_request to main: quality gates + build verification only.
 #   - schedule (Sunday 00:00 UTC): security audit + every extension suite.
-#   - workflow_dispatch: manual run with `force_deploy` / `skip_quality_gates`
-#     (and the temporary `backend_no_cache` A/B input).
+#   - workflow_dispatch: manual run with `force_deploy` / `skip_quality_gates`.
 #
 # Architectural notes (decided 2026-05, see commit history):
 #   - Images are built on the prod self-hosted runner (`prod.docs.plus`).
@@ -56,11 +55,6 @@ on:
         required: false
         default: ''
         type: string
-      backend_no_cache:
-        description: 'TEMPORARY (backend cache A/B, remove after): pass --no-cache to the backend image build'
-        required: false
-        default: true
-        type: boolean
 
 # Two concurrency groups:
 #   - quality-gates can be cancelled freely (cheap to redo)
@@ -517,6 +511,9 @@ jobs:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || 'http://localhost:54321' }}
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'dummy-key' }}
 
+      - name: 📏 Check Webapp bundle budget
+        run: bun run --filter @docs.plus/webapp check:bundle
+
       # Measurement aid for the "Collecting build traces" phase; it must never block a deploy.
       - name: 📤 Upload webapp build trace
         if: ${{ !cancelled() }}
@@ -529,6 +526,8 @@ jobs:
             apps/webapp/.next/trace
             apps/webapp/.next/*.nft.json
             apps/webapp/.next/server/**/*.nft.json
+            apps/webapp/.next/build-manifest.json
+            apps/webapp/.next/react-loadable-manifest.json
           if-no-files-found: warn
           include-hidden-files: true
           retention-days: 7
@@ -684,27 +683,13 @@ jobs:
           DOCKER_BUILDKIT: '1'
           COMPOSE_DOCKER_CLI_BUILD: '1'
           SKIP_QUALITY_GATES: ${{ github.event_name == 'workflow_dispatch' && inputs.skip_quality_gates }}
-          # Empty on push, so push deploys keep --no-cache. Remove with the backend_no_cache input.
-          BACKEND_NO_CACHE: ${{ inputs.backend_no_cache }}
         run: |
           echo "🔨 Building images with tag: ${DEPLOY_TAG}"
 
-          # rest-api, hocuspocus-server and hocuspocus-worker share one build
-          # definition. Compose does NOT duplicate it: measured 2026-08-30,
-          # `build --no-cache rest-api hocuspocus-server` ran
-          # `bun install --frozen-lockfile` three times — one pass through the
-          # Dockerfile's three installs, not six. BuildKit shares the layers and
-          # only stamps a per-service label. rest-api is listed because it needs
-          # its own image name; the worker is not, because it reuses the
-          # `docsplus-hocuspocus` tag at `up` time.
-          #
-          # --no-cache is NOT an entrypoint-ordering workaround. Docker keys a
-          # COPY on file content, so the cache cannot serve a stale
-          # docker-entrypoint.sh, and the entrypoint already sits inside an early
-          # COPY. Whether the flag can be dropped is UNMEASURED — compare two
-          # deploys of the same commit, with and without it, before removing it.
-          backend_flags=(--no-cache)
-          if [ "${BACKEND_NO_CACHE}" = "false" ]; then backend_flags=(); fi
+          # rest-api, hocuspocus-server and hocuspocus-worker share one build definition;
+          # BuildKit shares layers across services and stamps a per-service label.
+          # No --no-cache (#566): base images pin oven/bun:1-slim by digest (24ebcfe92),
+          # and COPY keys on file content so cached layers never serve stale files.
 
           # Typecheck and Build Verification check this commit beside this build,
           # and `deploy` waits for both. An emergency dispatch (skip_quality_gates)
@@ -716,7 +701,7 @@ jobs:
 
           BUILD_DIR="${RUNNER_TEMP}/image-build"
           mkdir -p "${BUILD_DIR}"
-          : > "${BUILD_DIR}/times.txt"
+          rm -f "${BUILD_DIR}/backend.time" "${BUILD_DIR}/front.time"
 
           # Sum of restart counts over running containers; a rise means a live container died during the build.
           restarts() { { docker ps -q | xargs -r docker inspect -f '{{.RestartCount}}' 2>/dev/null || true; } | awk '{s += $1} END {print s + 0}'; }
@@ -746,8 +731,22 @@ jobs:
                 "$(awk '/^MemAvailable:/ {a=$2} /^SwapTotal:/ {t=$2} /^SwapFree:/ {f=$2} END {print int(a/1024), int((t-f)/1024)}' /proc/meminfo)"
             done ) > "${BUILD_DIR}/host.txt" 2>/dev/null &
           SAMPLER_PID=$!
-          # Stop the sampler on every exit, also on a cancel.
-          stop_all() { kill "${SAMPLER_PID}" 2>/dev/null || true; }
+          # Stop the sampler and both build calls on every exit, also on a cancel.
+          stop_all() {
+            trap - INT TERM
+            local p
+            for p in "${SAMPLER_PID:-}" "${BACK_PID:-}" "${FRONT_PID:-}"; do
+              if [ -n "$p" ]; then
+                pkill -TERM -P "$p" 2>/dev/null || true
+                kill "$p" 2>/dev/null || true
+              fi
+            done
+            for p in "${SAMPLER_PID:-}" "${BACK_PID:-}" "${FRONT_PID:-}"; do
+              if [ -n "$p" ]; then
+                wait "$p" 2>/dev/null || true
+              fi
+            done
+          }
           trap stop_all EXIT
           trap 'exit 143' INT TERM
 
@@ -757,30 +756,58 @@ jobs:
             shift
             docker compose -f "${COMPOSE_FILE}" --env-file "${ENV_FILE}" build "$@" 2>&1 \
               | sed -u "s/^/[${name}] /" || rc=$?
-            echo "${name} exit=${rc} seconds=$((SECONDS - start))" >> "${BUILD_DIR}/times.txt"
+            echo "${name} exit=${rc} seconds=$((SECONDS - start))" > "${BUILD_DIR}/${name}.time"
             return "${rc}"
           }
 
-          # The calls stay separate because only the backend passes --no-cache.
+          # The calls stay separate so each keeps its own flags. They run at once;
           # Compose v2 has no --parallel flag (AGENTS.md §Docker).
           STEP_START=$SECONDS
+          build_call backend rest-api hocuspocus-server &
+          BACK_PID=$!
+          build_call front --build-arg "NEXT_SKIP_TYPECHECK=${NEXT_SKIP_TYPECHECK}" webapp admin-dashboard &
+          FRONT_PID=$!
+
           BACK_RC=0
-          backend_start=$(date +%s)
-          build_call backend "${backend_flags[@]}" rest-api hocuspocus-server || BACK_RC=$?
-          backend_s=$(( $(date +%s) - backend_start ))
-          echo "backend cache A/B: flags='${backend_flags[*]:-cache on}', ${backend_s} s"
-          echo "backend cache A/B: \`${backend_flags[*]:-cache on}\`, ${backend_s} s" >> "$GITHUB_STEP_SUMMARY"
+          wait "${BACK_PID}" || BACK_RC=$?
+          BACK_PID=''
           FRONT_RC=0
-          if [ "${BACK_RC}" -eq 0 ]; then build_call front --build-arg "NEXT_SKIP_TYPECHECK=${NEXT_SKIP_TYPECHECK}" webapp admin-dashboard || FRONT_RC=$?; fi
-          kill "${SAMPLER_PID}" 2>/dev/null || true
+          wait "${FRONT_PID}" || FRONT_RC=$?
+          FRONT_PID=''
+          if [ -n "${SAMPLER_PID:-}" ]; then
+            pkill -TERM -P "${SAMPLER_PID}" 2>/dev/null || true
+            kill "${SAMPLER_PID}" 2>/dev/null || true
+            wait "${SAMPLER_PID}" 2>/dev/null || true
+            SAMPLER_PID=''
+          fi
 
           RESTARTS_AFTER=$(restarts)
           UNHEALTHY_AFTER=$(unhealthy)
-          HOST_LINE=$(awk 'NR == 1 {l = $2; m = $3; s0 = $4; s = $4} {if ($2 > l) l = $2; if ($3 < m) m = $3; if ($4 > s) s = $4} END {printf "load1_max %s, mem_avail_min_mb %s, swap_used_start_mb %s, swap_used_max_mb %s, samples %d", l, m, s0, s, NR}' "${BUILD_DIR}/host.txt")
+          HOST_LINE=$(awk '
+            NF == 4 {
+              n++
+              v2 = $2 + 0; v3 = $3 + 0; v4 = $4 + 0
+              if (n == 1) { l = v2; m = v3; s0 = v4; s = v4 }
+              else {
+                if (v2 > l) l = v2
+                if (v3 < m) m = v3
+                if (v4 > s) s = v4
+              }
+            }
+            END {
+              if (n == 0) {
+                printf "load1_max n/a, mem_avail_min_mb n/a, swap_used_start_mb n/a, swap_used_max_mb n/a, samples 0"
+              } else {
+                printf "load1_max %.2f, mem_avail_min_mb %d, swap_used_start_mb %d, swap_used_max_mb %d, samples %d", l, m, s0, s, n
+              }
+            }
+          ' "${BUILD_DIR}/host.txt")
           {
             echo "### 🏗️ Image build calls"
             echo "- wall: $((SECONDS - STEP_START)) s"
-            sed 's/^/- /' "${BUILD_DIR}/times.txt"
+            for name in backend front; do
+              [ -f "${BUILD_DIR}/${name}.time" ] && sed 's/^/- /' "${BUILD_DIR}/${name}.time"
+            done
             echo "- host: ${HOST_LINE}"
             echo "- live containers: restarts_during_build $((RESTARTS_AFTER - RESTARTS_BEFORE)), unhealthy_before ${UNHEALTHY_BEFORE}, unhealthy_after ${UNHEALTHY_AFTER}"
             echo "- condition: ws_active_connections at build start ${WS_OPEN_START}"
