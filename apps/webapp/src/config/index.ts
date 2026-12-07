@@ -1,9 +1,8 @@
 import './env' // Validate environment variables on startup
 
-import type { Config } from './types'
+import { buildAvatarBucketUrl } from '@docs.plus/pad-url'
 
-const PUBLIC_BUCKET_URL = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public`
-const AVATARS_BUCKET_URL = `${PUBLIC_BUCKET_URL}/user_avatars`
+import type { Config } from './types'
 
 const config: Config = {
   app: {
@@ -11,9 +10,8 @@ const config: Config = {
       // `{userId}/avatar.png` encodes ownership for RLS
       // `(storage.foldername(name))[1] === auth.uid()`. `?{avatarUpdatedAt}`
       // busts the browser cache after each change.
-      getAvatarURL: (id: string, avatarUpdatedAt: string) => {
-        return `${AVATARS_BUCKET_URL}/${id}/avatar.png?${avatarUpdatedAt}`
-      },
+      getAvatarURL: (id: string, avatarUpdatedAt: string) =>
+        buildAvatarBucketUrl(process.env.NEXT_PUBLIC_SUPABASE_URL, id, avatarUpdatedAt) ?? '',
       avatarBucketName: 'user_avatars'
     }
   },

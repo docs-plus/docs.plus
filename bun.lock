@@ -50,6 +50,7 @@
       "name": "@docs.plus/admin-dashboard",
       "version": "1.0.0",
       "dependencies": {
+        "@docs.plus/pad-url": "workspace:*",
         "@floating-ui/react": "^0.27.20",
         "@sentry/nextjs": "11.10.0",
         "@supabase/supabase-js": "catalog:",
@@ -454,6 +455,7 @@
       "name": "@docs.plus/email-templates",
       "version": "1.0.0",
       "dependencies": {
+        "@docs.plus/pad-url": "workspace:*",
         "eta": "^4.6.0",
       },
       "devDependencies": {

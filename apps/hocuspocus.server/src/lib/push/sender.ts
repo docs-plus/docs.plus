@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 
+import { trustedAvatarUrl } from '@docs.plus/pad-url'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import webpush, { type Urgency } from 'web-push'
 
@@ -16,7 +17,6 @@ import { pushSubscriptionsDeactivatedTotal } from '../metrics'
 import { readCappedBody } from '../readCappedBody'
 import { createPublicAddressResolver, isSafeUrl, type PublicAddressResolver } from '../ssrf'
 import { getServiceRoleClient } from '../supabase'
-import { trustedAvatarUrl } from '../trustedAvatarUrl'
 
 export const MAX_PUSH_PAYLOAD_BYTES = 3_000
 

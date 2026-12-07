@@ -1,4 +1,5 @@
 import { captureMessageOnce } from '@utils/observability'
+import { getServiceWorkerUrl } from '@utils/trustedAvatarUrl'
 import { useCallback, useEffect } from 'react'
 
 // captureMessage events carry no `exception`, so instrumentation-client's
@@ -9,44 +10,6 @@ const reportSwIssue = (kind: string, detail: unknown) =>
     tags: { surface: 'service-worker' },
     extra: { detail: detail instanceof Error ? detail.message : String(detail ?? '') }
   })
-
-const HTTPS_OR_HTTP_PREFIX = /^https?:\/\//i
-
-function hasControlOrBackslash(value: string): boolean {
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i)
-    if (code <= 0x1f || code === 0x7f || code === 0x5c) return true
-  }
-  return false
-}
-
-/** Builds `/sw.js` with the configured Supabase origin for push avatar checks. */
-export function getServiceWorkerUrl(
-  supabaseUrl: string | undefined = process.env.NEXT_PUBLIC_SUPABASE_URL
-): string {
-  if (typeof supabaseUrl !== 'string') return '/sw.js'
-  const trimmed = supabaseUrl.trim()
-  if (!trimmed || hasControlOrBackslash(trimmed) || !HTTPS_OR_HTTP_PREFIX.test(trimmed)) {
-    return '/sw.js'
-  }
-  const afterScheme = trimmed.slice(trimmed.indexOf('://') + 3)
-  const authorityEnd = afterScheme.search(/[/?#]/)
-  const authority = authorityEnd === -1 ? afterScheme : afterScheme.slice(0, authorityEnd)
-  if (authority.includes('@')) return '/sw.js'
-
-  try {
-    const parsed = new URL(trimmed)
-    if (parsed.username || parsed.password) return '/sw.js'
-    const isHttps = parsed.protocol === 'https:'
-    const isLocalHttp =
-      parsed.protocol === 'http:' &&
-      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
-    if (!isHttps && !isLocalHttp) return '/sw.js'
-    return `/sw.js?supabaseOrigin=${encodeURIComponent(parsed.origin)}`
-  } catch {
-    return '/sw.js'
-  }
-}
 
 /**
  * Registers `/sw.js` in production with the Supabase origin and keeps PWA clients updated.

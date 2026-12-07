@@ -10,6 +10,7 @@
     "typecheck": "bun check --no-script"
   },
   "dependencies": {
+    "@docs.plus/pad-url": "workspace:*",
     "eta": "^4.6.0"
   },
   "devDependencies": {

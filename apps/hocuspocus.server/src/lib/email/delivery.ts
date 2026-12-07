@@ -14,6 +14,7 @@ import {
   getEmailSubject,
   renderNotificationEmail
 } from '@docs.plus/email-templates'
+import { trustedAvatarUrl } from '@docs.plus/pad-url'
 
 import type { EmailConfig } from '../../config/email'
 import { config } from '../../config/env'
@@ -23,8 +24,6 @@ import {
   signEmailInviteToken
 } from '../../modules/document-sharing/domain/inviteTokens'
 import type {
-  DigestDocument,
-  DigestNotification,
   EmailBounceEvent,
   EmailJobData,
   EmailResult,
@@ -38,7 +37,6 @@ import { emailBouncesTotal } from '../metrics'
 import { padLink } from '../padLink'
 import { sanitizePlainText } from '../sanitizePlainText'
 import { getServiceRoleClient } from '../supabase'
-import { trustedAvatarUrl } from '../trustedAvatarUrl'
 import { signUnsubscribeToken, type UnsubscribeAction } from '../unsubscribeToken'
 import { isUuid } from '../uuid'
 import { getEmailProvider } from './providers'
@@ -263,49 +261,6 @@ export interface BuildEmailMessageOptions {
   apiOrigin?: string | null
 }
 
-function sanitizeDigestNoticeAvatar(
-  notice: DigestNotification,
-  supabaseUrl: string
-): DigestNotification {
-  if (!notice.sender_avatar_url) return notice
-  const safe = trustedAvatarUrl(notice.sender_avatar_url, supabaseUrl) ?? undefined
-  return safe === notice.sender_avatar_url ? notice : { ...notice, sender_avatar_url: safe }
-}
-
-function sanitizeDigestDocumentAvatars(
-  documents: readonly DigestDocument[],
-  supabaseUrl: string
-): DigestDocument[] {
-  return documents.map((doc) => ({
-    ...doc,
-    channels: doc.channels.map((ch) => ({
-      ...ch,
-      notifications: ch.notifications.map((n) => sanitizeDigestNoticeAvatar(n, supabaseUrl))
-    })),
-    ...(doc.content_changes
-      ? {
-          content_changes: {
-            ...doc.content_changes,
-            ...(doc.content_changes.sections
-              ? {
-                  sections: doc.content_changes.sections.map((section) =>
-                    section.chats
-                      ? {
-                          ...section,
-                          chats: section.chats.map((n) =>
-                            sanitizeDigestNoticeAvatar(n, supabaseUrl)
-                          )
-                        }
-                      : section
-                  )
-                }
-              : {})
-          }
-        }
-      : {})
-  }))
-}
-
 /** Renders from the job data and its `created_at` only, so a retry sends the same body. */
 export function buildEmailMessage(
   data: EmailJobData,
@@ -398,7 +353,7 @@ export function buildEmailMessage(
       const digest = buildDigestEmail({
         recipientName: payload.recipient_name,
         frequency: payload.frequency,
-        documents: sanitizeDigestDocumentAvatars(payload.documents, supabaseUrl),
+        documents: payload.documents,
         periodEnd: payload.period_end,
         footer: unsub?.footer,
         appUrl,

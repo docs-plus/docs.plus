@@ -1,7 +1,6 @@
 import { UserProfileDialog } from '@components/ui/dialogs/UserProfileDialog'
 import { userProfileDialogOpenConfig } from '@components/ui/dialogs/userProfileDialogOpenConfig'
 import { Tooltip } from '@components/ui/Tooltip'
-import Config from '@config'
 import { Placement } from '@floating-ui/react'
 import { type IconName, Icons } from '@icons'
 import { useStore } from '@stores'
@@ -13,7 +12,7 @@ import {
   type AvatarSize,
   SIZE_CLASSES
 } from '@utils/avatarStackGeometry'
-import { trustedAvatarUrl } from '@utils/trustedAvatarUrl'
+import { buildAvatarBucketUrl, trustedAvatarUrl } from '@utils/trustedAvatarUrl'
 import { twMerge } from '@utils/twMerge'
 import { forwardRef, type Ref, useCallback, useEffect, useMemo, useState } from 'react'
 
@@ -113,11 +112,8 @@ export const Avatar = forwardRef<HTMLElement, AvatarProps>(function Avatar(
   const label = alt ?? displayName ?? 'User avatar'
 
   const bucketSrc = useMemo(() => {
-    if (!id || !avatarUpdatedAt || !process.env.NEXT_PUBLIC_SUPABASE_URL) return null
-    return trustedAvatarUrl(
-      Config.app.profile.getAvatarURL(id, String(avatarUpdatedAt)),
-      process.env.NEXT_PUBLIC_SUPABASE_URL
-    )
+    if (!id || !avatarUpdatedAt) return null
+    return buildAvatarBucketUrl(process.env.NEXT_PUBLIC_SUPABASE_URL, id, String(avatarUpdatedAt))
   }, [id, avatarUpdatedAt])
 
   const remoteSrc = useMemo(

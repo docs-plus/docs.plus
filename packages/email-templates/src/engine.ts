@@ -10,6 +10,7 @@ import {
   type EmailFooter,
   escapeHtml,
   footerLinks,
+  safeHttpUrl,
   templateHelpers,
   truncate
 } from './helpers'
@@ -18,6 +19,7 @@ import type {
   DigestDocument,
   DocumentInviteEmailParams,
   InviteEmailRole,
+  NormalizedDocumentInviteView,
   NotificationType
 } from './types'
 
@@ -239,45 +241,78 @@ export function buildDocumentInviteSubject(params: {
     : `${inviter} invited you to "${title}"`
 }
 
-export function renderDocumentInviteEmail(params: DocumentInviteEmailParams): string {
-  const { appUrl, supabaseUrl, year, ...rest } = params
-  const resolvedAppUrl = resolveAppUrl(appUrl)
+/** Normalizes invite email fields once so HTML and plain-text copies never drift. */
+export function resolveDocumentInviteView(
+  params: DocumentInviteEmailParams
+): NormalizedDocumentInviteView {
   const inviter = params.inviterName.trim() || 'Someone'
   const title = params.documentTitle.trim() || 'Untitled document'
   const roleLabel = inviteRoleLabel(params.role)
-  const subject = buildDocumentInviteSubject(params)
-  const headline = params.isDirectGrant
-    ? `${inviter} shared "${title}" with you`
-    : `${inviter} invited you to "${title}"`
+  const subject = buildDocumentInviteSubject({
+    inviterName: inviter,
+    documentTitle: title,
+    isDirectGrant: params.isDirectGrant
+  })
   const ctaLabel = params.isDirectGrant ? 'Open document' : 'Accept invitation'
   const expiresDays = params.isDirectGrant ? undefined : (params.expiresDays ?? 14)
-  const preheader = params.note?.trim()
-    ? `${roleLabel} — "${truncate(params.note.trim(), 100)}"`
+  const cleanNote = (params.note || '').trim()
+  const baseUrl = resolveAppUrl(params.appUrl)
+  const safeActionUrl = safeHttpUrl(params.actionUrl) ?? baseUrl
+  const preheader = cleanNote
+    ? `${roleLabel} — "${truncate(cleanNote, 100)}"`
     : `${roleLabel} on ${title}`
+  const footerReason = `You received this email because ${inviter} shared "${title}" with you on ${APP_NAME}.`
+
+  return {
+    inviter,
+    title,
+    roleLabel,
+    subject,
+    headline: subject,
+    ctaLabel,
+    expiresDays,
+    cleanNote,
+    baseUrl,
+    safeActionUrl,
+    preheader,
+    footerReason
+  }
+}
+
+export function renderDocumentInviteHtml(
+  params: DocumentInviteEmailParams,
+  view: NormalizedDocumentInviteView = resolveDocumentInviteView(params)
+): string {
+  const { appUrl: _appUrl, supabaseUrl, year, ...rest } = params
 
   return renderWithLayout(
     'document-invite',
     {
       ...rest,
-      inviterName: inviter,
-      documentTitle: title,
-      roleLabel,
-      headline,
-      ctaLabel,
-      expiresDays
+      inviterName: view.inviter,
+      documentTitle: view.title,
+      note: view.cleanNote || undefined,
+      roleLabel: view.roleLabel,
+      headline: view.headline,
+      ctaLabel: view.ctaLabel,
+      expiresDays: view.expiresDays
     },
-    adminFooterHtml(resolvedAppUrl),
+    adminFooterHtml(view.baseUrl),
     {
       frame: 'card',
-      appUrl: resolvedAppUrl,
+      appUrl: view.baseUrl,
       supabaseUrl,
       year,
-      title: subject,
-      preheader,
+      title: view.subject,
+      preheader: view.preheader,
       headerMeta: params.isDirectGrant ? 'Document shared' : 'Invitation',
-      footerReason: `You received this email because ${inviter} shared a document with you on ${APP_NAME}.`
+      footerReason: view.footerReason
     }
   )
+}
+
+export function renderDocumentInviteEmail(params: DocumentInviteEmailParams): string {
+  return renderDocumentInviteHtml(params)
 }
 
 /** Unified card-frame HTML for the admin Email setup test send. */

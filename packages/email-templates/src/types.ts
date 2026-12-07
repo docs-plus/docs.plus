@@ -112,3 +112,18 @@ export interface DocumentInviteEmailParams {
   supabaseUrl?: string
   year?: number
 }
+
+export interface NormalizedDocumentInviteView {
+  inviter: string
+  title: string
+  roleLabel: string
+  subject: string
+  headline: string
+  ctaLabel: string
+  expiresDays: number | undefined
+  cleanNote: string
+  baseUrl: string
+  safeActionUrl: string
+  preheader: string
+  footerReason: string
+}

@@ -1,6 +1,5 @@
-import { getServiceWorkerUrl } from '@hooks/useServiceWorker'
-
 import { getDevicePlatform } from './platform'
+import { getServiceWorkerUrl } from './trustedAvatarUrl'
 
 const VAPID_PUBLIC_KEY = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY
 const SUBSCRIPTION_TIMESTAMP_KEY = 'docsplus_push_subscription_timestamp'

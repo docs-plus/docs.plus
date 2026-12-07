@@ -1,6 +1,9 @@
+import type { StorageOriginOptions } from './types'
+
 const OAUTH_AVATAR_HOST_PATTERN = /^lh\d+\.googleusercontent\.com$/i
 const AVATAR_BUCKET_PREFIX = '/storage/v1/object/public/user_avatars/'
 const ENCODED_TRAVERSAL_PATTERN = /%(?:2e|2f|5c|00)/i
+const HTTPS_OR_HTTP_PREFIX = /^https?:\/\//i
 
 function hasControlOrBackslash(value: string): boolean {
   for (let i = 0; i < value.length; i++) {
@@ -10,18 +13,41 @@ function hasControlOrBackslash(value: string): boolean {
   return false
 }
 
-function parseAllowedStorageOrigin(supabaseUrl?: string | null): string | null {
+export function isLocalhostHost(hostname: string | null | undefined): boolean {
+  return hostname === 'localhost' || hostname === '127.0.0.1'
+}
+
+function extractAuthority(
+  trimmed: string
+): { authority: string; authorityEnd: number; afterScheme: string } | null {
+  const schemeEnd = trimmed.indexOf('://')
+  if (schemeEnd === -1) return null
+  const afterScheme = trimmed.slice(schemeEnd + 3)
+  const authorityEnd = afterScheme.search(/[/?#]/)
+  const authority = authorityEnd === -1 ? afterScheme : afterScheme.slice(0, authorityEnd)
+  return { authority, authorityEnd, afterScheme }
+}
+
+/** Parses and validates a Supabase origin for `user_avatars` storage URLs. */
+export function parseAllowedStorageOrigin(
+  supabaseUrl?: string | null,
+  options?: StorageOriginOptions
+): string | null {
   if (typeof supabaseUrl !== 'string') return null
   const trimmed = supabaseUrl.trim()
-  if (!trimmed || hasControlOrBackslash(trimmed)) return null
+  if (!trimmed || hasControlOrBackslash(trimmed) || !HTTPS_OR_HTTP_PREFIX.test(trimmed)) return null
+
+  const parts = extractAuthority(trimmed)
+  if (!parts || parts.authority.includes('@')) return null
 
   try {
     const parsed = new URL(trimmed)
     if (parsed.username || parsed.password) return null
     if (parsed.protocol === 'https:') return parsed.origin
     if (
+      (options?.allowLocalhostHttp ?? true) &&
       parsed.protocol === 'http:' &&
-      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+      isLocalhostHost(parsed.hostname)
     ) {
       return parsed.origin
     }
@@ -69,19 +95,15 @@ function hasSafeBucketPath(rawPath: string, normalizedPath: string): boolean {
 /** Allows only Google OAuth avatars and the configured Supabase `user_avatars` bucket. */
 export function trustedAvatarUrl(
   raw: unknown,
-  allowedStorageOrigin?: string | null
+  allowedStorageOrigin?: string | null,
+  options?: StorageOriginOptions
 ): string | null {
   if (typeof raw !== 'string') return null
   const trimmed = raw.trim()
-  if (!trimmed || hasControlOrBackslash(trimmed)) return null
-  if (!/^https?:\/\//i.test(trimmed)) return null
+  if (!trimmed || hasControlOrBackslash(trimmed) || !HTTPS_OR_HTTP_PREFIX.test(trimmed)) return null
 
-  const schemeEnd = trimmed.indexOf('://')
-  if (schemeEnd === -1) return null
-  const afterScheme = trimmed.slice(schemeEnd + 3)
-  const authorityEnd = afterScheme.search(/[/?#]/)
-  const authority = authorityEnd === -1 ? afterScheme : afterScheme.slice(0, authorityEnd)
-  if (authority.includes('@')) return null
+  const parts = extractAuthority(trimmed)
+  if (!parts || parts.authority.includes('@')) return null
 
   let url: URL
   try {
@@ -101,13 +123,37 @@ export function trustedAvatarUrl(
     return url.href
   }
 
-  const storageOrigin = parseAllowedStorageOrigin(allowedStorageOrigin)
+  const storageOrigin = parseAllowedStorageOrigin(allowedStorageOrigin, options)
   if (!storageOrigin || url.origin !== storageOrigin) return null
 
-  if (authorityEnd === -1 || afterScheme[authorityEnd] !== '/') return null
-  const rawPathAndRest = afterScheme.slice(authorityEnd)
+  if (parts.authorityEnd === -1 || parts.afterScheme[parts.authorityEnd] !== '/') return null
+  const rawPathAndRest = parts.afterScheme.slice(parts.authorityEnd)
   const queryOrHash = rawPathAndRest.search(/[?#]/)
   const rawPath = queryOrHash === -1 ? rawPathAndRest : rawPathAndRest.slice(0, queryOrHash)
 
   return hasSafeBucketPath(rawPath, url.pathname) ? url.href : null
+}
+
+/**
+ * Builds and validates a public `user_avatars/{userId}/avatar.png` URL against the
+ * normalized Supabase origin, preventing trailing-slash `//storage/` and path-injection bugs.
+ */
+export function buildAvatarBucketUrl(
+  supabaseUrl: string | null | undefined,
+  userId: string,
+  cacheBust?: string | number | null,
+  options?: StorageOriginOptions
+): string | null {
+  const origin = parseAllowedStorageOrigin(supabaseUrl, options)
+  if (!origin) return null
+
+  const trimmedId = typeof userId === 'string' ? userId.trim() : ''
+  if (!trimmedId || hasControlOrBackslash(trimmedId)) return null
+
+  const stamp = cacheBust != null ? String(cacheBust).trim() : ''
+  if (hasControlOrBackslash(stamp)) return null
+
+  const query = stamp ? `?${encodeURIComponent(stamp)}` : ''
+  const candidate = `${origin}${AVATAR_BUCKET_PREFIX}${encodeURIComponent(trimmedId)}/avatar.png${query}`
+  return trustedAvatarUrl(candidate, origin, options)
 }

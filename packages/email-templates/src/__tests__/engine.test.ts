@@ -1618,6 +1618,12 @@ describe('buildDocumentInviteEmail', () => {
       'Accept invitation: https://docs.plus/invite#dpe_sample-id.signature'
     )
     expect(email.text).toContain('This invitation expires in 14 days.')
+    const expectedFooter =
+      'You received this email because Ada Lovelace shared "Launch Plan" with you on docs.plus.'
+    expect(email.html).toContain(
+      'You received this email because Ada Lovelace shared &quot;Launch Plan&quot; with you on docs.plus.'
+    )
+    expect(email.text).toContain(expectedFooter)
   })
 
   it('renders direct grant share email without expiry line', () => {

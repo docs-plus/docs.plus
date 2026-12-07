@@ -349,15 +349,20 @@ const Editor = ({
 }
 
 const USER_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const AVATAR_STAMP_PATTERN = /^[0-9TZ:.+\- ]{1,40}$/
+const AVATAR_STAMP_PATTERN = /^[0-9TZ:.+-]{1,40}$/
 
 // Same face inputs as Avatar: bucket when id + avatarUpdatedAt, else OAuth src.
 const resolveCaretAvatarUrl = (caretUser: CaretUser): string | null => {
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
   const stamp = caretUser.avatarUpdatedAt != null ? String(caretUser.avatarUpdatedAt) : ''
-  if (USER_ID_PATTERN.test(caretUser.id) && AVATAR_STAMP_PATTERN.test(stamp)) {
-    return Config.app.profile.getAvatarURL(caretUser.id, stamp)
+  if (supabaseUrl && USER_ID_PATTERN.test(caretUser.id) && AVATAR_STAMP_PATTERN.test(stamp)) {
+    const bucketUrl = trustedAvatarUrl(
+      Config.app.profile.getAvatarURL(caretUser.id, stamp),
+      supabaseUrl
+    )
+    if (bucketUrl) return bucketUrl
   }
-  return trustedAvatarUrl(caretUser.avatarUrl)
+  return trustedAvatarUrl(caretUser.avatarUrl, supabaseUrl)
 }
 
 const getCollaborationCaretConfig = (provider: HocuspocusProvider) => {

@@ -5,13 +5,13 @@
  */
 
 import { buildNewDocumentEmailText, renderNewDocumentEmail } from '@docs.plus/email-templates'
+import { trustedAvatarUrl } from '@docs.plus/pad-url'
 
 import { config } from '../../config/env'
 import type { EmailJobData, GenericEmailRequest } from '../../types/email.types'
 import { emailLogger } from '../logger'
 import { padLink } from '../padLink'
 import { getRedisClient } from '../redis'
-import { trustedAvatarUrl } from '../trustedAvatarUrl'
 import { TIMED_OUT, withinTimeout } from '../withinTimeout'
 import { deterministicJobId, queueEmail } from './queue'
 

@@ -5,6 +5,7 @@
  * Strictly `hocuspocus-worker`-only — NEVER import from `rest-api`.
  */
 
+import { trustedAvatarUrl } from '@docs.plus/pad-url'
 import type { Logger } from 'pino'
 
 import { config } from '../../config/env'
@@ -32,7 +33,6 @@ import {
   resolvePadRow
 } from '../pgmqConsumer'
 import { getOwnerProfiles } from '../profiles'
-import { trustedAvatarUrl } from '../trustedAvatarUrl'
 import { isUuid } from '../uuid'
 import { emailQueueIds, updateSupabaseEmailStatuses } from './delivery'
 import {

@@ -4,6 +4,7 @@
  * unit tests and schema modules can load it with no infrastructure configured.
  */
 
+import { trustedAvatarUrl } from '@docs.plus/pad-url'
 import type { Logger } from 'pino'
 
 import type { ComputeDocumentChanges, SectionNode } from '../../modules/document-changes/types'
@@ -15,10 +16,12 @@ import type {
   DigestDocument,
   NotificationType
 } from '../../types/email.types'
+import { clampChangeWindowStart, parseLastVisitStamp } from '../changeWindow'
 import { openableSlug, padLink, type PadLinkRow } from '../padLink'
 import { sanitizePlainText } from '../sanitizePlainText'
-import { trustedAvatarUrl } from '../trustedAvatarUrl'
 import { RAW_OR_HYPHENATED_UUID_PATTERN } from '../uuid'
+
+export { clampChangeWindowStart, parseLastVisitStamp }
 
 export const DEFAULT_DIGEST_MAX_KB = 90
 export const DIGEST_MAX_KB_MIN = 10
@@ -435,17 +438,6 @@ export function visibleDigestDocuments(
   return visible
 }
 
-/**
- * A missing or unparseable stamp is no Last left, and the caller then falls back
- * to the frequency window. That widens the window rather than costing the reader
- * the block, which is the safe direction for a fact this cannot read.
- */
-export function parseLastVisitStamp(raw: string | null | undefined): Date | null {
-  if (!raw) return null
-  const at = new Date(raw)
-  return Number.isNaN(at.getTime()) ? null : at
-}
-
 /** Needs no setting, so the defer and skip arms answer before any Redis read. */
 export function decideDigestOutcome(input: {
   /** Built from `visibleDigestDocuments`, then enriched; empty when the read failed. */
@@ -490,19 +482,6 @@ export function planDigestMails(
     mails: groups.map((group, index) => ({ documents: group, queueIds: perMail[index]! })),
     leftOver
   }
-}
-
-/**
- * Clamps a change-window start to the retention floor (when pruning is enabled)
- * and never past `now`. Shared by the change digest and MCP `get_changes` (#345).
- */
-export function clampChangeWindowStart(start: Date, now: Date, retentionDays: number): Date {
-  // 0 disables pruning entirely (env.schema.ts), so there is no floor to clamp to.
-  const floor =
-    retentionDays > 0 ? now.getTime() - retentionDays * DAY_MS : Number.NEGATIVE_INFINITY
-  // A clock-skewed future visit would give compute a baseline newer than its own
-  // head, so the window never starts after it ends.
-  return new Date(Math.min(Math.max(start.getTime(), floor), now.getTime()))
 }
 
 /**

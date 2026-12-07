@@ -7,11 +7,10 @@
 import { type DigestFitParams, fitDigestDocumentsCore } from './digestFit'
 import { type DigestBlock, walkDigest } from './digestWalk'
 import {
-  buildDocumentInviteSubject,
   getEmailSubject,
-  inviteRoleLabel,
   renderDigestEmail,
-  renderDocumentInviteEmail
+  renderDocumentInviteHtml,
+  resolveDocumentInviteView
 } from './engine'
 import {
   DIGEST_PREVIEW_CHARS,
@@ -101,35 +100,30 @@ export interface DocumentInviteEmail {
 
 /** Builds HTML, plain text, and subject for a document invitation or instant share email. */
 export function buildDocumentInviteEmail(params: DocumentInviteEmailParams): DocumentInviteEmail {
-  const subject = buildDocumentInviteSubject(params)
-  const html = renderDocumentInviteEmail(params)
-  const inviter = params.inviterName.trim() || 'Someone'
-  const title = params.documentTitle.trim() || 'Untitled document'
-  const roleLabel = inviteRoleLabel(params.role)
-  const cleanNote = (params.note || '').trim()
-  const baseUrl = resolveAppUrl(params.appUrl)
-  const safeActionUrl = safeHttpUrl(params.actionUrl) ?? baseUrl
-  const ctaLabel = params.isDirectGrant ? 'Open document' : 'Accept invitation'
-  const expiresDays = params.isDirectGrant ? undefined : (params.expiresDays ?? 14)
+  const view = resolveDocumentInviteView(params)
+  const html = renderDocumentInviteHtml(params, view)
 
   const lines = [
-    subject,
+    view.subject,
     '',
-    `Access level: ${roleLabel}`,
-    ...(cleanNote ? ['', `"${truncate(cleanNote, 500)}"`] : []),
+    `Access level: ${view.roleLabel}`,
+    ...(view.cleanNote ? ['', `"${truncate(view.cleanNote, 500)}"`] : []),
     '',
-    `${ctaLabel}: ${safeActionUrl}`,
-    ...(expiresDays
-      ? ['', `This invitation expires in ${expiresDays} ${expiresDays === 1 ? 'day' : 'days'}.`]
+    `${view.ctaLabel}: ${view.safeActionUrl}`,
+    ...(view.expiresDays
+      ? [
+          '',
+          `This invitation expires in ${view.expiresDays} ${view.expiresDays === 1 ? 'day' : 'days'}.`
+        ]
       : []),
     '',
     '---',
-    `You received this email because ${inviter} shared "${title}" with you on docs.plus.`,
+    view.footerReason,
     `${LEGAL_OPERATOR}, ${LEGAL_POSTAL_ADDRESS}`,
-    `Privacy: ${baseUrl}/privacy`
+    `Privacy: ${view.baseUrl}/privacy`
   ]
 
-  return { subject, html, text: lines.join('\n') }
+  return { subject: view.subject, html, text: lines.join('\n') }
 }
 
 export function buildNewDocumentEmailText(params: {

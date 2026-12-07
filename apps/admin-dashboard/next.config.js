@@ -5,6 +5,7 @@ const nextConfig = {
   output: 'standalone',
   reactStrictMode: true,
   poweredByHeader: false,
+  transpilePackages: ['@docs.plus/pad-url'],
 
   experimental: {
     optimizePackageImports: ['react-icons', 'recharts', 'date-fns']

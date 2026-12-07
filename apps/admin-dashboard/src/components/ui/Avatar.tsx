@@ -1,7 +1,7 @@
+import { buildAvatarBucketUrl, trustedAvatarUrl } from '@docs.plus/pad-url'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { userLabel } from '@/utils/format'
-import { trustedAvatarUrl } from '@/utils/trustedAvatarUrl'
 import { twMerge } from '@/utils/twMerge'
 
 export type AvatarSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl'
@@ -36,13 +36,10 @@ function getInitial(name: string | null | undefined): string {
   return name.charAt(0).toUpperCase()
 }
 
-function buildStorageUrl(userId: string, avatarUpdatedAt: string | number): string | null {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
-  if (!supabaseUrl) return null
-
-  const timestamp =
-    typeof avatarUpdatedAt === 'string' ? new Date(avatarUpdatedAt).getTime() : avatarUpdatedAt
-  return `${supabaseUrl}/storage/v1/object/public/user_avatars/${encodeURIComponent(userId)}/avatar.png?${timestamp}`
+function resolveAvatarCacheBust(avatarUpdatedAt: string | number): string | number {
+  if (typeof avatarUpdatedAt === 'number') return avatarUpdatedAt
+  const timestamp = Date.parse(avatarUpdatedAt)
+  return Number.isFinite(timestamp) ? timestamp : avatarUpdatedAt
 }
 
 export interface AvatarProps {
@@ -77,7 +74,11 @@ export function Avatar({
     const sources: string[] = []
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
     if (userId && avatarUpdatedAt) {
-      const storageUrl = trustedAvatarUrl(buildStorageUrl(userId, avatarUpdatedAt), supabaseUrl)
+      const storageUrl = buildAvatarBucketUrl(
+        supabaseUrl,
+        userId,
+        resolveAvatarCacheBust(avatarUpdatedAt)
+      )
       if (storageUrl) sources.push(storageUrl)
     }
     const safeSrc = trustedAvatarUrl(src, supabaseUrl)

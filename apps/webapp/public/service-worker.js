@@ -153,6 +153,7 @@ async function closeStaleChannelNotifications(channelId) {
   }
 }
 
+// Inline plain-JS mirror of @docs.plus/pad-url `trustedAvatarUrl` (parity-tested in trustedAvatarUrl.test.ts).
 const OAUTH_AVATAR_HOST_PATTERN = /^lh\d+\.googleusercontent\.com$/i;
 const AVATAR_BUCKET_PREFIX = "/storage/v1/object/public/user_avatars/";
 const ENCODED_TRAVERSAL_PATTERN = /%(?:2e|2f|5c|00)/i;

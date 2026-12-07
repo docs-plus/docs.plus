@@ -68,3 +68,8 @@ export type PadLinkContext = {
   /** Absent means no trail. */
   trailOf?: TrailOf
 }
+
+/** Options controlling whether loopback HTTP origins are accepted as trusted storage hosts. */
+export interface StorageOriginOptions {
+  allowLocalhostHttp?: boolean
+}
