@@ -5,7 +5,7 @@
  */
 
 import { ensureLocalUser, signInLocalUser } from '../../support/authSession'
-import { BASE, freshSlug, pad } from '../../support/documentStack'
+import { BASE, freshSlug, leaveAndDeletePad, pad } from '../../support/documentStack'
 
 const MOD = Cypress.platform === 'darwin' ? 'Meta' : 'Control'
 // Not a host name (the spoof rule) and not the URL, so the engine takes it.
@@ -42,7 +42,7 @@ describe('paste title on a live pad (full stack)', () => {
   })
 
   afterEach(() => {
-    cy.task('deleteDocBySlug', slug)
+    leaveAndDeletePad(slug)
   })
 
   it('swaps a pasted URL for the page title; one undo restores the URL, a second removes it', () => {
@@ -76,13 +76,13 @@ describe('paste title for a link to another pad (full stack)', () => {
   const padCard = () =>
     cy.intercept({ method: 'GET', pathname: `/api/documents/${target}/hovercard` }).as('padCard')
 
-  const pasteTargetLink = () => {
+  const pasteTargetLink = (query = '') => {
     cy.visit(`${BASE}/${source}`)
     pad().should('be.visible').click()
     cy.realPress('Enter')
     cy.realType('See ')
     pad().should('have.focus')
-    pastePlainText(`${BASE}/${target}`)
+    pastePlainText(`${BASE}/${target}${query}`)
   }
 
   beforeEach(() => {
@@ -92,7 +92,7 @@ describe('paste title for a link to another pad (full stack)', () => {
   })
 
   afterEach(() => {
-    cy.task('deleteDocBySlug', source)
+    leaveAndDeletePad(source)
     cy.task('deleteDocBySlug', target)
   })
 
@@ -102,6 +102,34 @@ describe('paste title for a link to another pad (full stack)', () => {
     pasteTargetLink()
     cy.wait('@padCard')
     cy.get(`.ProseMirror a[href="${BASE}/${target}"]`).should('have.text', PAD_TITLE)
+  })
+
+  it('swaps a pasted heading link for Heading · Pad title', () => {
+    const headingId = 'd5Goals'
+    const headingText = 'Goals'
+    const query = `?h=goals&id=${headingId}`
+    cy.task('insertPadMeta', {
+      slug: target,
+      title: PAD_TITLE,
+      isPrivate: false,
+      ownerId: null,
+      cardData: {
+        v: 1,
+        blocks: [],
+        outline: {
+          title: PAD_TITLE,
+          titleId: 'd5Title',
+          items: [{ id: headingId, level: 2, text: headingText, parent: -1, blocks: [] }]
+        }
+      }
+    })
+    padCard()
+    pasteTargetLink(query)
+    cy.wait('@padCard').its('request.url').should('include', `id=${headingId}`)
+    cy.get(`.ProseMirror a[href="${BASE}/${target}${query}"]`).should(
+      'have.text',
+      `${headingText} · ${PAD_TITLE}`
+    )
   })
 
   it('keeps the URL of a Private pad, even for its owner', () => {

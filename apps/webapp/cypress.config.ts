@@ -46,18 +46,39 @@ const queryDocBySlug = (slug: string): { documentId: string; ownerId: string | n
   const [documentId, ownerId] = out.split('|')
   return { documentId, ownerId: ownerId || null }
 }
+const queryDocVersionCount = (documentId: string): number =>
+  Number(
+    psql(
+      ['-v', `docid=${documentId}`],
+      `select count(*) from "Documents" where "documentId" = :'docid'`
+    )
+  ) || 0
+
+interface SeedCardData {
+  v: 1
+  blocks: unknown[]
+  outline: {
+    title: string | null
+    titleId: string | null
+    items: Array<{
+      id: string
+      level: number
+      text: string
+      parent: number
+      blocks: unknown[]
+    }>
+  } | null
+}
+
+const assertE2eSlug = (slug: string, taskName: string): void => {
+  if (typeof slug !== 'string' || !slug.startsWith('e2e-')) {
+    throw new Error(`${taskName} only accepts e2e- slugs; got "${String(slug)}"`)
+  }
+}
+
 const documentDbTasks = {
   queryDocBySlug,
-  queryDocVersionCount(documentId: string): number {
-    return (
-      Number(
-        psql(
-          ['-v', `docid=${documentId}`],
-          `select count(*) from "Documents" where "documentId" = :'docid'`
-        )
-      ) || 0
-    )
-  },
+  queryDocVersionCount,
   // Reads the stored head row directly, so no service-role key is needed.
   // Postgres wraps base64 every 76 chars; strip that before decoding.
   queryDocHeadText(documentId: string): string | null {
@@ -78,8 +99,31 @@ const documentDbTasks = {
     }
     return null
   },
+  async waitForDocVersion(args: {
+    slug: string
+    minVersion: number
+    maxTries?: number
+  }): Promise<boolean> {
+    const maxTries = args.maxTries ?? 40
+    for (let i = 0; i < maxTries; i++) {
+      const out = psql(
+        ['-v', `slug=${args.slug}`],
+        `select count(d.id) from "DocumentMetadata" m left join "Documents" d on d."documentId" = m."documentId" where m.slug = :'slug' group by m."documentId"`
+      )
+      if (out && Number(out) >= args.minVersion) return true
+      await new Promise((r) => setTimeout(r, 250))
+    }
+    return false
+  },
   // A metadata row with no content: enough for the hovercard route, which reads only this row.
-  insertPadMeta(meta: { slug: string; title: string; isPrivate: boolean; ownerId: string | null }) {
+  insertPadMeta(meta: {
+    slug: string
+    title: string
+    isPrivate: boolean
+    ownerId: string | null
+    cardData?: SeedCardData | null
+  }) {
+    assertE2eSlug(meta.slug, 'insertPadMeta')
     psql(
       [
         '-v',
@@ -89,13 +133,16 @@ const documentDbTasks = {
         '-v',
         `private=${meta.isPrivate}`,
         '-v',
-        `owner=${meta.ownerId ?? ''}`
+        `owner=${meta.ownerId ?? ''}`,
+        '-v',
+        `cardData=${meta.cardData ? JSON.stringify(meta.cardData) : ''}`
       ],
-      `insert into "DocumentMetadata" (slug, title, "documentId", "isPrivate", "ownerId", "updatedAt") values (:'slug', :'title', :'slug', :'private'::boolean, nullif(:'owner', ''), now())`
+      `insert into "DocumentMetadata" (slug, title, "documentId", "isPrivate", "ownerId", "cardData", "updatedAt") values (:'slug', :'title', :'slug', :'private'::boolean, nullif(:'owner', ''), nullif(:'cardData', '')::jsonb, now())`
     )
     return null
   },
   deleteDocBySlug(slug: string): null {
+    assertE2eSlug(slug, 'deleteDocBySlug')
     psql(
       ['-v', `slug=${slug}`],
       `delete from "Documents" where "documentId" in (select "documentId" from "DocumentMetadata" where slug = :'slug'); delete from "DocumentMetadata" where slug = :'slug'`

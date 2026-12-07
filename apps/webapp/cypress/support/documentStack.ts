@@ -38,3 +38,30 @@ export const seedPad = (
     return cy.wrap(documentId)
   })
 }
+
+/**
+ * Leaves an open pad before deleting its database rows (#684).
+ * Deleting while the pad stays mounted races the disconnect close flush, which
+ * writes a fresh row after `deleteDocBySlug`.
+ */
+export const leaveAndDeletePad = (slug: string): Cypress.Chainable =>
+  cy.window().then((win) => {
+    if (win.location.href === 'about:blank') return cy.task('deleteDocBySlug', slug)
+
+    return cy.task<DocRow>('queryDocBySlug', slug).then((beforeRow) =>
+      (beforeRow ? cy.task<number>('queryDocVersionCount', beforeRow.documentId) : cy.wrap(0)).then(
+        (beforeVersions) => {
+          // Bypass cy.visit('about:blank'), which prepends baseUrl in Cypress.
+          win.location.href = 'about:blank'
+          cy.location('href').should('eq', 'about:blank')
+          return cy
+            .task<boolean>('waitForDocVersion', {
+              slug,
+              minVersion: beforeVersions + 1,
+              maxTries: 40
+            })
+            .then(() => cy.task('deleteDocBySlug', slug))
+        }
+      )
+    )
+  })
