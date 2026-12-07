@@ -402,24 +402,61 @@ alter table public.workspace_members add constraint workspace_members_workspace_
 -- ============================================================================
 
 -- Table: public.document_access
--- The Private mirror. Hocuspocus writes it when a request sets the Private flag
--- and when a Private document leaves Trash (#396). internal.can_open_document reads it.
+-- Four-tier access mirror copied from Prisma by Hocuspocus with the service role (#396, #826).
+-- internal.can_open_document and internal.can_post_in_document read it.
 create table if not exists public.document_access (
-    document_id varchar(36) primary key, -- The documentId verbatim, the same value as channels.workspace_id.
-    is_private  boolean not null,
-    owner_id    uuid, -- No foreign key: Prisma owns the owner fact.
-    is_deleted  boolean not null default false, -- True while the document is soft-deleted in Trash (#856).
-    updated_at  timestamp with time zone not null default now()
+    document_id    varchar(36) primary key, -- The documentId verbatim, the same value as channels.workspace_id.
+    is_private     boolean not null,
+    general_access text not null default 'edit',
+    owner_id       uuid, -- No foreign key: Prisma owns the owner fact.
+    is_deleted     boolean not null default false, -- True while the document is soft-deleted in Trash (#856).
+    updated_at     timestamp with time zone not null default now(),
+    constraint document_access_general_access_check check (general_access in ('edit', 'comment', 'view', 'invite')),
+    constraint document_access_private_lockstep_check check ((general_access = 'invite') = is_private)
 );
 
 comment on table public.document_access is
-'Private/deleted access mirror copied from Prisma by Hocuspocus with the service role. A missing row means public and live. Clients have no access.';
+'Four-tier access and soft-delete mirror copied from Prisma by Hocuspocus with the service role. A missing row means open (edit) and live. Clients have no access.';
 
 -- RLS with no policy, and no client grant. Hosted Supabase grants a new public
 -- table to anon and authenticated, so the revoke is load-bearing.
 alter table public.document_access enable row level security;
 revoke all on public.document_access from anon, authenticated;
 grant all on public.document_access to service_role;
+
+
+-- ============================================================================
+-- File: 03-3-document_access_grants.sql
+-- ============================================================================
+
+-- Table: public.document_access_grants
+-- Active collaborator grants mirrored from Prisma DocumentGrant by Hocuspocus (#826).
+-- Read by internal.can_open_document, internal.can_post_in_document, and notification RPCs.
+create table if not exists public.document_access_grants (
+    document_id varchar(36) not null,
+    user_id     uuid not null references auth.users(id) on delete cascade,
+    role        text not null check (role in ('full', 'edit', 'comment', 'view')),
+    can_post    boolean generated always as (role <> 'view') stored,
+    expires_at  timestamp with time zone,
+    created_at  timestamp with time zone not null default now(),
+    primary key (document_id, user_id)
+);
+
+create index if not exists idx_document_access_grants_user
+    on public.document_access_grants (user_id);
+
+create index if not exists idx_document_access_grants_expires
+    on public.document_access_grants (expires_at)
+    where expires_at is not null;
+
+comment on table public.document_access_grants is
+'Per-user document access grants mirrored from Prisma by Hocuspocus with the service role. Clients have no direct access.';
+
+-- RLS with zero browser policies and explicit revokes. Hosted Supabase grants
+-- new public tables to anon and authenticated, so the revoke is load-bearing.
+alter table public.document_access_grants enable row level security;
+revoke all on table public.document_access_grants from public, anon, authenticated;
+grant all on table public.document_access_grants to service_role;
 
 
 -- ============================================================================
@@ -999,7 +1036,17 @@ begin
             da.document_id is null
             or (
               not da.is_deleted
-              and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+              and (
+                not da.is_private
+                or coalesce(da.owner_id = v_uid, false)
+                or exists (
+                  select 1
+                  from public.document_access_grants as dag
+                  where dag.document_id = da.document_id
+                    and dag.user_id = v_uid
+                    and (dag.expires_at is null or dag.expires_at > now())
+                )
+              )
             )
           )
           and (
@@ -1060,7 +1107,17 @@ begin
             da.document_id is null
             or (
               not da.is_deleted
-              and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+              and (
+                not da.is_private
+                or coalesce(da.owner_id = v_uid, false)
+                or exists (
+                  select 1
+                  from public.document_access_grants as dag
+                  where dag.document_id = da.document_id
+                    and dag.user_id = v_uid
+                    and (dag.expires_at is null or dag.expires_at > now())
+                )
+              )
             )
           )
           and (
@@ -2656,6 +2713,7 @@ begin
             n.sender_user_id,
             n.readed_at,
             c.workspace_id as channel_workspace_id,
+            c.type as channel_type,
             m.deleted_at as message_deleted_at,
             u.email as recipient_email,
             u.id as recipient_id,
@@ -2753,8 +2811,30 @@ begin
             continue;
         end if;
 
-        -- Resolve documentId (channels.workspace_id, exact case) BEFORE rate-limit check.
+        -- Resolve documentId (channels.workspace_id, exact case) BEFORE access and rate-limit checks.
         doc_workspace_id := coalesce(pending_email.eq_workspace_id, pending_email.channel_workspace_id);
+
+        -- Skip if recipient lost access to the document (revoked/expired grant, Invite only, or trashed)
+        -- or is no longer an active member of a non-PUBLIC channel (#826).
+        if (doc_workspace_id is not null and not internal.can_open_document(doc_workspace_id, pending_email.user_id))
+           or (
+               pending_email.channel_id is not null
+               and pending_email.channel_type is distinct from 'PUBLIC'
+               and not exists (
+                   select 1
+                     from public.channel_members cm
+                    where cm.channel_id = pending_email.channel_id
+                      and cm.member_id = pending_email.user_id
+                      and cm.left_at is null
+               )
+           ) then
+            update public.email_queue
+            set status = 'skipped',
+                error_message = 'Access revoked'
+            where id = pending_email.queue_id;
+            skipped := skipped + 1;
+            continue;
+        end if;
 
         -- Skip if user (50/day) or document (200/day) exceeded daily immediate rate limit.
         if not internal.check_email_rate_limit(pending_email.user_id, 50, doc_workspace_id, 200) then
@@ -2995,6 +3075,21 @@ begin
         where eq.id = any(v_queue_ids)
           and n.readed_at is null
           and (n.message_id is null or m.deleted_at is null)
+          and (
+              coalesce(eq.workspace_id, c.workspace_id) is null
+              or internal.can_open_document(coalesce(eq.workspace_id, c.workspace_id), eq.user_id)
+          )
+          and (
+              n.channel_id is null
+              or c.type = 'PUBLIC'
+              or exists (
+                  select 1
+                    from public.channel_members cm
+                   where cm.channel_id = n.channel_id
+                     and cm.member_id = eq.user_id
+                     and cm.left_at is null
+              )
+          )
           and not (
               n.type <> 'reaction'
               and n.message_id is not null
@@ -3022,10 +3117,33 @@ begin
               else false
           end);
 
-        -- Mark any locked rows filtered out (deleted, muted doc, disabled category, or already read) as skipped.
+        -- Mark any locked rows filtered out (revoked access, deleted, muted doc, disabled category, or already read) as skipped.
         update public.email_queue eq
         set status = 'skipped',
             error_message = case
+                when exists (
+                    select 1
+                      from public.notifications n
+                      left join public.channels c on c.id = n.channel_id
+                     where n.id = eq.notification_id
+                       and (
+                           (
+                               coalesce(eq.workspace_id, c.workspace_id) is not null
+                               and not internal.can_open_document(coalesce(eq.workspace_id, c.workspace_id), eq.user_id)
+                           )
+                           or (
+                               n.channel_id is not null
+                               and c.type is distinct from 'PUBLIC'
+                               and not exists (
+                                   select 1
+                                     from public.channel_members cm
+                                    where cm.channel_id = n.channel_id
+                                      and cm.member_id = eq.user_id
+                                      and cm.left_at is null
+                               )
+                           )
+                       )
+                ) then 'Access revoked'
                 when exists (
                     select 1
                       from public.notifications n
@@ -4001,6 +4119,7 @@ begin
         and m.deleted_at is null
         and c.deleted_at is null
         and w.deleted_at is null
+        and internal.can_read_channel(m.channel_id)
         and (p_workspace_id is null or w.id = p_workspace_id);
 
     return jsonb_build_object(
@@ -5283,7 +5402,8 @@ begin
     delete from public.document_views_daily
     where document_slug in (lower(p_document_id), lower(p_slug));
 
-    -- The Private mirror stores the documentId verbatim, so match it without lower() (#396).
+    -- The access mirror and grant rows store the documentId verbatim, so match without lower() (#396, #826).
+    delete from public.document_access_grants where document_id = p_document_id;
     delete from public.document_access where document_id = p_document_id;
 
     -- Cascades every chat table (channels, messages, members, bookmarks, …).
@@ -5684,9 +5804,9 @@ ALTER FUNCTION public.message_content_preview(text, jsonb, public.message_type) 
 
 CREATE SCHEMA IF NOT EXISTS internal;
 
--- A Private document opens only for its owner (#396); a trashed (is_deleted) document opens
--- for nobody (#856). No row means public and live. An ownerless Private row opens for nobody,
--- and a null user never owns one.
+-- An Invite-only document opens only for its owner or active grantees (#396, #826);
+-- a trashed (is_deleted) document opens for nobody (#856). No row means open and live.
+-- An ownerless Invite-only row without grants opens for nobody, and a null user never owns or holds a grant.
 CREATE OR REPLACE FUNCTION internal.can_open_document(p_document_id varchar, p_user_id uuid)
 RETURNS boolean
 LANGUAGE sql STABLE
@@ -5701,13 +5821,19 @@ AS $$
         OR (
           da.is_private
           AND coalesce(da.owner_id = p_user_id, false) = false
+          AND NOT EXISTS (
+            SELECT 1 FROM public.document_access_grants g
+            WHERE g.document_id = da.document_id
+              AND g.user_id = p_user_id
+              AND (g.expires_at IS NULL OR g.expires_at > now())
+          )
         )
       )
   );
 $$;
 
 COMMENT ON FUNCTION internal.can_open_document(varchar, uuid) IS
-'False when the document is soft-deleted or is Private and the user is not its owner. Reads public.document_access.';
+'False when the document is soft-deleted or is Invite only and the user is neither its owner nor an active grantee. Reads public.document_access and public.document_access_grants.';
 
 CREATE OR REPLACE FUNCTION internal.is_workspace_member(p_workspace_id varchar)
 RETURNS boolean
@@ -5729,13 +5855,19 @@ AS $$
         OR (
           da.is_private
           AND coalesce(da.owner_id = auth.uid(), false) = false
+          AND NOT EXISTS (
+            SELECT 1 FROM public.document_access_grants g
+            WHERE g.document_id = da.document_id
+              AND g.user_id = auth.uid()
+              AND (g.expires_at IS NULL OR g.expires_at > now())
+          )
         )
       )
   );
 $$;
 
 COMMENT ON FUNCTION internal.is_workspace_member(varchar) IS
-'Active workspace membership predicate for RLS policies. False on a trashed document or a Private document the caller does not own.';
+'Active workspace membership predicate for RLS policies. False on a trashed document or an Invite-only document where the caller is neither owner nor active grantee.';
 
 CREATE OR REPLACE FUNCTION internal.is_channel_member(p_channel_id varchar)
 RETURNS boolean
@@ -5757,6 +5889,12 @@ AS $$
             OR (
               da.is_private
               AND coalesce(da.owner_id = auth.uid(), false) = false
+              AND NOT EXISTS (
+                SELECT 1 FROM public.document_access_grants g
+                WHERE g.document_id = da.document_id
+                  AND g.user_id = auth.uid()
+                  AND (g.expires_at IS NULL OR g.expires_at > now())
+              )
             )
           )
       )
@@ -5764,7 +5902,7 @@ AS $$
 $$;
 
 COMMENT ON FUNCTION internal.is_channel_member(varchar) IS
-'Active channel membership predicate for RLS policies. False on a trashed document or a Private document the caller does not own.';
+'Active channel membership predicate for RLS policies. False on a trashed document or an Invite-only document where the caller is neither owner nor active grantee.';
 
 CREATE OR REPLACE FUNCTION internal.can_read_channel(p_channel_id varchar)
 RETURNS boolean
@@ -5783,6 +5921,12 @@ AS $$
             OR (
               da.is_private
               AND coalesce(da.owner_id = auth.uid(), false) = false
+              AND NOT EXISTS (
+                SELECT 1 FROM public.document_access_grants g
+                WHERE g.document_id = da.document_id
+                  AND g.user_id = auth.uid()
+                  AND (g.expires_at IS NULL OR g.expires_at > now())
+              )
             )
           )
       )
@@ -5799,7 +5943,82 @@ AS $$
 $$;
 
 COMMENT ON FUNCTION internal.can_read_channel(varchar) IS
-'PUBLIC bypass + active channel membership; read-eligibility predicate. False on a trashed document or a Private document the caller does not own.';
+'PUBLIC bypass + active channel membership; read-eligibility predicate. False on a trashed document or an Invite-only document where the caller is neither owner nor active grantee.';
+
+-- Four-tier chat write gates (#826). Keep both copies of the write-gate predicate identical.
+CREATE OR REPLACE FUNCTION internal.can_post_in_document(p_document_id varchar, p_user_id uuid)
+RETURNS boolean
+LANGUAGE sql STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT p_document_id IS NOT NULL
+    AND p_user_id IS NOT NULL
+    AND NOT EXISTS (
+      SELECT 1 FROM public.document_access da
+      WHERE da.document_id = p_document_id
+        AND (
+          da.is_deleted
+          OR (
+            da.general_access NOT IN ('edit', 'comment')
+            AND coalesce(da.owner_id = p_user_id, false) = false
+            AND NOT EXISTS (
+              SELECT 1 FROM public.document_access_grants g
+              WHERE g.document_id = da.document_id
+                AND g.user_id = p_user_id
+                AND g.can_post = true
+                AND (g.expires_at IS NULL OR g.expires_at > now())
+            )
+          )
+        )
+    );
+$$;
+
+COMMENT ON FUNCTION internal.can_post_in_document(varchar, uuid) IS
+'True when the caller is non-null, the document is not soft-deleted, and the caller may post via general_access (edit/comment), ownership, or an active document_access_grants row with can_post = true.';
+
+CREATE OR REPLACE FUNCTION internal.can_post_in_channel(p_channel_id varchar)
+RETURNS boolean
+LANGUAGE sql STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT auth.uid() IS NOT NULL
+    AND EXISTS (
+      SELECT 1 FROM public.channels c
+      WHERE c.id = p_channel_id
+        AND NOT EXISTS (
+          SELECT 1 FROM public.document_access da
+          WHERE da.document_id = c.workspace_id
+            AND (
+              da.is_deleted
+              OR (
+                da.general_access NOT IN ('edit', 'comment')
+                AND coalesce(da.owner_id = auth.uid(), false) = false
+                AND NOT EXISTS (
+                  SELECT 1 FROM public.document_access_grants g
+                  WHERE g.document_id = da.document_id
+                    AND g.user_id = auth.uid()
+                    AND g.can_post = true
+                    AND (g.expires_at IS NULL OR g.expires_at > now())
+                )
+              )
+            )
+        )
+        AND (
+          c.type = 'PUBLIC'
+          OR EXISTS (
+            SELECT 1 FROM public.channel_members cm
+            WHERE cm.channel_id = c.id
+              AND cm.member_id  = auth.uid()
+              AND cm.left_at IS NULL
+          )
+        )
+    );
+$$;
+
+COMMENT ON FUNCTION internal.can_post_in_channel(varchar) IS
+'Single-hop channel post-eligibility predicate: authenticated caller, readable PUBLIC or active member channel, not soft-deleted, and post access via general_access (edit/comment), ownership, or an active can_post grant.';
 
 
 -- ============================================================================
@@ -6908,7 +7127,7 @@ begin
   if v_channel_id is null then
     raise exception 'message not found' using errcode = '42501';
   end if;
-  if not internal.can_read_channel(v_channel_id) then
+  if not internal.can_post_in_channel(v_channel_id) then
     raise exception 'forbidden' using errcode = '42501';
   end if;
 
@@ -6964,7 +7183,7 @@ begin
   if v_channel_id is null then
     raise exception 'message not found' using errcode = '42501';
   end if;
-  if not internal.can_read_channel(v_channel_id) then
+  if not internal.can_post_in_channel(v_channel_id) then
     raise exception 'forbidden' using errcode = '42501';
   end if;
 
@@ -8056,16 +8275,16 @@ ALTER FUNCTION public.notify_user_join_workspace() SECURITY DEFINER;
 -- Owner document member roster (Settings → My documents)
 -- =============================================================================
 -- Membership = "opened a document while signed in". No roles, no anonymous
--- viewers, no realtime presence. The membership gate is the caller's own
--- workspace membership, so a non-member gets 0 rows (never an error).
+-- viewers, no realtime presence. The gate is active document ownership in
+-- public.document_access (not soft-deleted), so any non-owner or trashed
+-- document gets 0 rows (never an error).
 -- Both functions take the documentId verbatim and match workspaces.id. Never
 -- match workspaces.slug: workspaces made before 2026-08-09 hold the human slug (#574).
 -- Distinct from admin_get_document_member_counts, which is service-role only.
 
 -- Batched avatar-cluster previews for the visible document list. Returns the
 -- true member_count plus up to 4 earliest-joined members per document as jsonb.
-drop function if exists public.get_document_member_previews(text[]);
-create function public.get_document_member_previews(p_document_ids text[])
+create or replace function public.get_document_member_previews(p_document_ids text[])
 returns table (
     document_id text,
     member_count bigint,
@@ -8091,7 +8310,14 @@ as $$
         join public.users u
             on u.id = wm.member_id
         where w.id = any(p_document_ids)
-          and internal.is_workspace_member(w.id)
+          and w.deleted_at is null
+          and exists (
+              select 1
+                from public.document_access da
+               where da.document_id = w.id
+                 and da.owner_id = (select auth.uid())
+                 and not da.is_deleted
+          )
     )
     select
         ws_id as document_id,
@@ -8109,15 +8335,14 @@ as $$
 $$;
 
 comment on function public.get_document_member_previews(text[]) is
-'Member-gated avatar-cluster previews (member_count + up to 4 earliest members) per documentId (workspaces.id, exact case). Caller must be an active workspace member; a non-member document returns no row.';
+'Owner-gated avatar-cluster previews (member_count + up to 4 earliest members) per documentId (workspaces.id, exact case). Caller must be the active document owner in public.document_access (not soft-deleted); any other document returns no row.';
 
 revoke execute on function public.get_document_member_previews(text[]) from public, anon;
 grant execute on function public.get_document_member_previews(text[]) to authenticated, service_role;
 
 -- Full roster for one document when the cluster popover opens. Caller sorts
 -- first, then by join order. last_visit_at falls back to join time.
-drop function if exists public.get_document_members(text);
-create function public.get_document_members(p_document_id text)
+create or replace function public.get_document_members(p_document_id text)
 returns table (
     member_id uuid,
     username text,
@@ -8143,7 +8368,7 @@ as $$
         u.avatar_updated_at,
         wm.created_at as joined_at,
         coalesce(wm.updated_at, wm.created_at) as last_visit_at,
-        (wm.member_id = auth.uid()) as is_caller
+        (wm.member_id = (select auth.uid())) as is_caller
     from public.workspaces w
     join public.workspace_members wm
         on wm.workspace_id = w.id
@@ -8151,12 +8376,19 @@ as $$
     join public.users u
         on u.id = wm.member_id
     where w.id = p_document_id
-      and internal.is_workspace_member(w.id)
-    order by (wm.member_id = auth.uid()) desc, wm.created_at asc;
+      and w.deleted_at is null
+      and exists (
+          select 1
+            from public.document_access da
+           where da.document_id = w.id
+             and da.owner_id = (select auth.uid())
+             and not da.is_deleted
+      )
+    order by (wm.member_id = (select auth.uid())) desc, wm.created_at asc;
 $$;
 
 comment on function public.get_document_members(text) is
-'Member-gated full member roster for one documentId (workspaces.id, exact case), caller first, then join order. Caller must be an active workspace member; non-member returns no rows.';
+'Owner-gated full member roster for one documentId (workspaces.id, exact case), caller first, then join order. Caller must be the active document owner in public.document_access (not soft-deleted); any other caller returns no rows.';
 
 revoke execute on function public.get_document_members(text) from public, anon;
 grant execute on function public.get_document_members(text) to authenticated, service_role;
@@ -8854,7 +9086,29 @@ begin
                 where u.id = wm.member_id
                   and u.deleted_at is null
            )
-        union all
+        union
+        -- When a legacy or owner-pinned caller passes p_only_user on an Invite-only
+        -- document, active granted followers still receive content_change carriers (#826).
+        select
+            wm.member_id as receiver_user_id,
+            wm.last_connection_closed_at as baseline_at
+          from public.workspace_members wm
+          join public.document_access_grants g
+            on g.document_id = wm.workspace_id
+           and g.user_id = wm.member_id
+           and (g.expires_at is null or g.expires_at > now())
+         where p_only_user is not null
+           and wm.workspace_id = p_document_id
+           and wm.member_id <> p_only_user
+           and wm.left_at is null
+           and wm.follow_state = 'following'
+           and exists (
+               select 1
+                 from public.users u
+                where u.id = wm.member_id
+                  and u.deleted_at is null
+           )
+        union
         -- Membership is not required on this branch. An owner who opened the
         -- document but never joined the workspace (or sits in passive 'none')
         -- must still be reached. A member who explicitly muted it, or who left
@@ -8883,6 +9137,44 @@ begin
                   and wm.member_id = p_only_user
                   and (wm.follow_state = 'muted' or wm.content_email_muted_at is not null or wm.left_at is not null)
            )
+        union
+        -- When p_only_user is null on an Invite-only document (for example when
+        -- active grants trigger full fan-out), still reach an eligible owner who
+        -- has no workspace_members row or sits in passive 'none', without
+        -- duplicating an already-following owner from the first branch (#826).
+        select
+            da.owner_id as receiver_user_id,
+            (
+                select wm.last_connection_closed_at
+                  from public.workspace_members wm
+                 where wm.workspace_id = p_document_id
+                   and wm.member_id = da.owner_id
+                   and wm.left_at is null
+                 limit 1
+            ) as baseline_at
+          from public.document_access da
+         where p_only_user is null
+           and da.document_id = p_document_id
+           and da.is_private
+           and not da.is_deleted
+           and da.owner_id is not null
+           and exists (
+               select 1
+                 from public.users u
+                where u.id = da.owner_id
+                  and u.deleted_at is null
+           )
+           and not exists (
+               select 1
+                 from public.workspace_members wm
+                where wm.workspace_id = p_document_id
+                  and wm.member_id = da.owner_id
+                  and (
+                      wm.follow_state in ('following', 'muted')
+                      or wm.content_email_muted_at is not null
+                      or wm.left_at is not null
+                  )
+           )
     )
     insert into public.notifications (
         receiver_user_id,
@@ -8908,8 +9200,10 @@ begin
         r.baseline_at,
         timezone('utc', now())
       from recipients r
-     -- One home for self-suppression: skips both editors and live passive occupants.
+     -- One home for self-suppression: skips both editors and live passive occupants,
+     -- and gates every candidate on internal.can_open_document (#826).
      where not (r.receiver_user_id = any (v_suppressed_ids))
+       and internal.can_open_document(p_document_id, r.receiver_user_id)
        and not exists (
          select 1
            from public.notifications n
@@ -9520,7 +9814,17 @@ begin
                     da.document_id is null
                     or (
                         not da.is_deleted
-                        and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+                        and (
+                            not da.is_private
+                            or coalesce(da.owner_id = v_uid, false)
+                            or exists (
+                                select 1
+                                from public.document_access_grants as dag
+                                where dag.document_id = da.document_id
+                                  and dag.user_id = v_uid
+                                  and (dag.expires_at is null or dag.expires_at > now())
+                            )
+                        )
                     )
                 )
                 and (
@@ -9583,7 +9887,17 @@ begin
                           da.document_id is null
                           or (
                               not da.is_deleted
-                              and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+                              and (
+                                  not da.is_private
+                                  or coalesce(da.owner_id = v_uid, false)
+                                  or exists (
+                                      select 1
+                                      from public.document_access_grants as dag
+                                      where dag.document_id = da.document_id
+                                        and dag.user_id = v_uid
+                                        and (dag.expires_at is null or dag.expires_at > now())
+                                  )
+                              )
                           )
                       )
                       and (
@@ -9651,7 +9965,17 @@ begin
                           da.document_id is null
                           or (
                               not da.is_deleted
-                              and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+                              and (
+                                  not da.is_private
+                                  or coalesce(da.owner_id = v_uid, false)
+                                  or exists (
+                                      select 1
+                                      from public.document_access_grants as dag
+                                      where dag.document_id = da.document_id
+                                        and dag.user_id = v_uid
+                                        and (dag.expires_at is null or dag.expires_at > now())
+                                  )
+                              )
                           )
                       )
                       and (
@@ -9754,7 +10078,17 @@ begin
                           da.document_id is null
                           or (
                               not da.is_deleted
-                              and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+                              and (
+                                  not da.is_private
+                                  or coalesce(da.owner_id = v_uid, false)
+                                  or exists (
+                                      select 1
+                                      from public.document_access_grants as dag
+                                      where dag.document_id = da.document_id
+                                        and dag.user_id = v_uid
+                                        and (dag.expires_at is null or dag.expires_at > now())
+                                  )
+                              )
                           )
                       )
                       and (
@@ -9953,7 +10287,17 @@ begin
                     da.document_id is null
                     or (
                         not da.is_deleted
-                        and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+                        and (
+                            not da.is_private
+                            or coalesce(da.owner_id = v_uid, false)
+                            or exists (
+                                select 1
+                                from public.document_access_grants as dag
+                                where dag.document_id = da.document_id
+                                  and dag.user_id = v_uid
+                                  and (dag.expires_at is null or dag.expires_at > now())
+                            )
+                        )
                     )
                 )
                 and (
@@ -10036,7 +10380,17 @@ begin
           da.document_id is null
           or (
               not da.is_deleted
-              and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+              and (
+                  not da.is_private
+                  or coalesce(da.owner_id = v_uid, false)
+                  or exists (
+                      select 1
+                      from public.document_access_grants as dag
+                      where dag.document_id = da.document_id
+                        and dag.user_id = v_uid
+                        and (dag.expires_at is null or dag.expires_at > now())
+                  )
+              )
           )
       )
       and (
@@ -10094,6 +10448,7 @@ SET search_path = public
 AS $$
 DECLARE
     user_id UUID;
+    v_was_left BOOLEAN;
 BEGIN
     -- Get the current user ID
     user_id := auth.uid();
@@ -10119,10 +10474,12 @@ BEGIN
     END IF;
 
     -- Check if user is already a member of this workspace
-    IF EXISTS (
-        SELECT 1 FROM public.workspace_members
-        WHERE workspace_id = _workspace_id AND member_id = user_id
-    ) THEN
+    SELECT (wm.left_at IS NOT NULL)
+    INTO v_was_left
+    FROM public.workspace_members wm
+    WHERE wm.workspace_id = _workspace_id AND wm.member_id = user_id;
+
+    IF FOUND THEN
         -- Refresh "last visit" so the member roster shows a real last-seen time.
         -- A passive re-join after leaving (left_at IS NOT NULL) restores active
         -- membership in passive 'none' state without inheriting stale follow/mute flags (#863).
@@ -10132,6 +10489,20 @@ BEGIN
             follow_state = CASE WHEN left_at IS NOT NULL THEN 'none' ELSE follow_state END,
             content_email_muted_at = CASE WHEN left_at IS NOT NULL THEN NULL ELSE content_email_muted_at END
         WHERE workspace_id = _workspace_id AND member_id = user_id;
+
+        IF v_was_left THEN
+            UPDATE public.channel_members cm
+            SET left_at = NULL,
+                updated_at = timezone('utc', now())
+            FROM public.channels c
+            WHERE cm.channel_id = c.id
+              AND c.workspace_id = _workspace_id
+              AND c.deleted_at IS NULL
+              AND c.type = 'PUBLIC'
+              AND cm.member_id = user_id
+              AND cm.left_at IS NOT NULL;
+        END IF;
+
         -- Return true if the user is already a member
         RETURN TRUE;
     END IF;
@@ -10278,8 +10649,12 @@ ALTER FUNCTION public.get_channel_members_by_last_read_update(_channel_id charac
 -- Invoker RPCs the browser calls, guests included. Name the grants, so access
 -- does not rest on default privileges (#316).
 grant execute on function public.get_channel_aggregate_data(character varying, integer, uuid) to anon, authenticated, service_role;
-grant execute on function public.get_channel_members_by_last_read_update(character varying, timestamp with time zone) to anon, authenticated, service_role;
-grant execute on function public.get_unread_notif_count(character varying) to anon, authenticated, service_role;
+
+-- Signed-in only: close public and anon.
+revoke execute on function public.get_channel_members_by_last_read_update(character varying, timestamp with time zone) from public, anon;
+grant execute on function public.get_channel_members_by_last_read_update(character varying, timestamp with time zone) to authenticated, service_role;
+revoke execute on function public.get_unread_notif_count(character varying) from public, anon;
+grant execute on function public.get_unread_notif_count(character varying) to authenticated, service_role;
 revoke execute on function public.fetch_mentioned_users(character varying, text) from public, anon;
 grant execute on function public.fetch_mentioned_users(character varying, text) to authenticated, service_role;
 
@@ -11151,18 +11526,27 @@ create policy "User can upload own channel chat media" on storage.objects
         bucket_id = 'media'
         and (storage.foldername(objects.name))[1] = (select auth.uid())::text
         and internal.is_channel_member((storage.foldername(objects.name))[2])
+        and internal.can_post_in_channel((storage.foldername(objects.name))[2])
     );
 
 create policy "User can update own chat media" on storage.objects
-    for update to authenticated using (
+    for update to authenticated
+    using (
         bucket_id = 'media'
-        and (storage.foldername(name))[1] = (select auth.uid())::text
+        and (storage.foldername(objects.name))[1] = (select auth.uid())::text
+        and internal.can_post_in_channel((storage.foldername(objects.name))[2])
+    )
+    with check (
+        bucket_id = 'media'
+        and (storage.foldername(objects.name))[1] = (select auth.uid())::text
+        and internal.can_post_in_channel((storage.foldername(objects.name))[2])
     );
 
 create policy "User can delete own chat media" on storage.objects
     for delete to authenticated using (
         bucket_id = 'media'
-        and (storage.foldername(name))[1] = (select auth.uid())::text
+        and (storage.foldername(objects.name))[1] = (select auth.uid())::text
+        and internal.can_post_in_channel((storage.foldername(objects.name))[2])
     );
 
 
@@ -11190,15 +11574,19 @@ create policy "User can delete own chat media" on storage.objects
 -- can_open_document. PostgREST does not expose the internal schema.
 -- Anon keeps EXECUTE on can_open_document only. Every other internal helper is
 -- revoked from public, anon and authenticated in its owning script (#469).
-GRANT USAGE ON SCHEMA internal                                 TO anon, authenticated, service_role;
-REVOKE ALL ON FUNCTION internal.can_open_document(varchar, uuid) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION internal.is_workspace_member(varchar)     FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION internal.is_channel_member(varchar)       FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION internal.can_read_channel(varchar)        FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION internal.can_open_document(varchar, uuid) TO anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION internal.is_workspace_member(varchar) TO authenticated, service_role;
-GRANT EXECUTE ON FUNCTION internal.is_channel_member(varchar)   TO authenticated, service_role;
-GRANT EXECUTE ON FUNCTION internal.can_read_channel(varchar)    TO authenticated, service_role;
+GRANT USAGE ON SCHEMA internal                                      TO anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION internal.can_open_document(varchar, uuid)    FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION internal.is_workspace_member(varchar)        FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION internal.is_channel_member(varchar)          FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION internal.can_read_channel(varchar)           FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION internal.can_post_in_document(varchar, uuid) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION internal.can_post_in_channel(varchar)        FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION internal.can_open_document(varchar, uuid)    TO anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION internal.is_workspace_member(varchar)        TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION internal.is_channel_member(varchar)          TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION internal.can_read_channel(varchar)           TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION internal.can_post_in_document(varchar, uuid) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION internal.can_post_in_channel(varchar)        TO authenticated, service_role;
 
 -- Table privileges for authenticated + service_role.
 -- Newer Supabase local stacks no longer auto-GRANT ALL on public tables to
@@ -11321,6 +11709,7 @@ CREATE POLICY channels_member_insert ON public.channels
   WITH CHECK (
     created_by = (select auth.uid())
     AND internal.is_workspace_member(workspace_id)
+    AND internal.can_post_in_document(workspace_id, (select auth.uid()))
   );
 
 REVOKE UPDATE ON public.channels FROM authenticated;
@@ -11374,9 +11763,14 @@ GRANT UPDATE (
 
 
 -- 2f. messages — visible iff channel is readable.
---     INSERT: as self into a readable channel. UPDATE: own row (edit, soft delete)
---     in a readable channel, so a past member of a Private document cannot edit.
---     Clients write only the columns granted at the top. Notice rows (type
+--     INSERT: as self into a postable channel. Clients write only the columns
+--     granted at the top. INSERT allows only NULL metadata or a JSON object with
+--     at most the `comment` key (#831). That blocks client spoofing of
+--     server-managed keys such as `via_agent` and `pinned`.
+--     UPDATE: own row (edit, soft delete) in a postable channel. The authenticated
+--     UPDATE grant excludes `metadata` (#400), so clients cannot inject keys on
+--     UPDATE. Keeping `messages_self_update` free of a metadata filter lets authors
+--     edit or delete pinned, replied, and `via_agent` rows. Notice rows (type
 --     notification) are server-only: definer and service-role writers skip RLS.
 
 ALTER TABLE public.messages ENABLE ROW LEVEL SECURITY;
@@ -11392,8 +11786,15 @@ CREATE POLICY messages_self_insert ON public.messages
   FOR INSERT TO authenticated
   WITH CHECK (
     user_id = (select auth.uid())
-    AND internal.can_read_channel(channel_id)
+    AND internal.can_post_in_channel(channel_id)
     AND type IS DISTINCT FROM 'notification'
+    AND (
+      metadata IS NULL
+      OR (
+        jsonb_typeof(metadata) = 'object'
+        AND (metadata - 'comment') = '{}'::jsonb
+      )
+    )
   );
 
 CREATE POLICY messages_self_update ON public.messages
@@ -11401,11 +11802,12 @@ CREATE POLICY messages_self_update ON public.messages
   USING (
     user_id = (select auth.uid())
     AND type IS DISTINCT FROM 'notification'
-    AND internal.can_read_channel(channel_id)
+    AND internal.can_post_in_channel(channel_id)
   )
   WITH CHECK (
     user_id = (select auth.uid())
     AND type IS DISTINCT FROM 'notification'
+    AND internal.can_post_in_channel(channel_id)
   );
 
 
@@ -11440,12 +11842,16 @@ DROP POLICY IF EXISTS notifications_self_update  ON public.notifications;
 
 CREATE POLICY notifications_self_select ON public.notifications
   FOR SELECT TO authenticated
-  USING (receiver_user_id = (select auth.uid()));
+  USING (
+    receiver_user_id = (select auth.uid())
+    AND (channel_id IS NULL OR internal.can_read_channel(channel_id))
+  );
 
 CREATE POLICY notifications_self_update ON public.notifications
   FOR UPDATE TO authenticated
   USING (
     receiver_user_id = (select auth.uid())
+    AND (channel_id IS NULL OR internal.can_read_channel(channel_id))
     AND EXISTS (
       SELECT 1
         FROM public.users u
@@ -11455,6 +11861,7 @@ CREATE POLICY notifications_self_update ON public.notifications
   )
   WITH CHECK (
     receiver_user_id = (select auth.uid())
+    AND (channel_id IS NULL OR internal.can_read_channel(channel_id))
     AND EXISTS (
       SELECT 1
         FROM public.users u
@@ -11570,6 +11977,8 @@ ALTER FUNCTION internal.is_workspace_member(p_workspace_id character varying) SE
 ALTER FUNCTION internal.is_channel_member(p_channel_id character varying) SET search_path = public;
 ALTER FUNCTION internal.can_read_channel(p_channel_id character varying) SET search_path = public;
 ALTER FUNCTION internal.can_open_document(p_document_id character varying, p_user_id uuid) SET search_path = public;
+ALTER FUNCTION internal.can_post_in_document(p_document_id character varying, p_user_id uuid) SET search_path = public;
+ALTER FUNCTION internal.can_post_in_channel(p_channel_id character varying) SET search_path = public;
 
 -- ============================================================
 -- v2 chatroom RPC grants (paired with migrations 20260513140500..20260513141500).

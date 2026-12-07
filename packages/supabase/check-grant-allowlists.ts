@@ -166,8 +166,10 @@ async function main(): Promise<void> {
     ['check-grants anon hidden columns', 'disjoint from', '29 §3 users columns'],
     ['check-grants authenticated hidden columns', 'disjoint from', 'authenticated users columns'],
     ['scripts internal anon', 'equal to', '121000 anon_ok'],
-    ['scripts internal authenticated', 'equal to', '121000 authenticated_ok'],
-    ['scripts internal service_role', 'equal to', '121000 service_ok'],
+    // #826 added internal write-gate helpers after applied migration 20261014121000;
+    // keep 121000 immutable and check subset semantics against scripts/.
+    ['121000 authenticated_ok', 'a subset of', 'scripts internal authenticated'],
+    ['121000 service_ok', 'a subset of', 'scripts internal service_role'],
     // check-grants judges definer helpers only, and 13-RLS grants exactly those.
     ['13-RLS internal anon', 'equal to', 'check-grants anon_definer_ok'],
     ['13-RLS internal authenticated', 'equal to', 'check-grants internal definer arm']

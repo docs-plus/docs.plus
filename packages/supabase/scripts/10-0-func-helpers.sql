@@ -106,9 +106,9 @@ ALTER FUNCTION public.message_content_preview(text, jsonb, public.message_type) 
 
 CREATE SCHEMA IF NOT EXISTS internal;
 
--- A Private document opens only for its owner (#396); a trashed (is_deleted) document opens
--- for nobody (#856). No row means public and live. An ownerless Private row opens for nobody,
--- and a null user never owns one.
+-- An Invite-only document opens only for its owner or active grantees (#396, #826);
+-- a trashed (is_deleted) document opens for nobody (#856). No row means open and live.
+-- An ownerless Invite-only row without grants opens for nobody, and a null user never owns or holds a grant.
 CREATE OR REPLACE FUNCTION internal.can_open_document(p_document_id varchar, p_user_id uuid)
 RETURNS boolean
 LANGUAGE sql STABLE
@@ -123,13 +123,19 @@ AS $$
         OR (
           da.is_private
           AND coalesce(da.owner_id = p_user_id, false) = false
+          AND NOT EXISTS (
+            SELECT 1 FROM public.document_access_grants g
+            WHERE g.document_id = da.document_id
+              AND g.user_id = p_user_id
+              AND (g.expires_at IS NULL OR g.expires_at > now())
+          )
         )
       )
   );
 $$;
 
 COMMENT ON FUNCTION internal.can_open_document(varchar, uuid) IS
-'False when the document is soft-deleted or is Private and the user is not its owner. Reads public.document_access.';
+'False when the document is soft-deleted or is Invite only and the user is neither its owner nor an active grantee. Reads public.document_access and public.document_access_grants.';
 
 CREATE OR REPLACE FUNCTION internal.is_workspace_member(p_workspace_id varchar)
 RETURNS boolean
@@ -151,13 +157,19 @@ AS $$
         OR (
           da.is_private
           AND coalesce(da.owner_id = auth.uid(), false) = false
+          AND NOT EXISTS (
+            SELECT 1 FROM public.document_access_grants g
+            WHERE g.document_id = da.document_id
+              AND g.user_id = auth.uid()
+              AND (g.expires_at IS NULL OR g.expires_at > now())
+          )
         )
       )
   );
 $$;
 
 COMMENT ON FUNCTION internal.is_workspace_member(varchar) IS
-'Active workspace membership predicate for RLS policies. False on a trashed document or a Private document the caller does not own.';
+'Active workspace membership predicate for RLS policies. False on a trashed document or an Invite-only document where the caller is neither owner nor active grantee.';
 
 CREATE OR REPLACE FUNCTION internal.is_channel_member(p_channel_id varchar)
 RETURNS boolean
@@ -179,6 +191,12 @@ AS $$
             OR (
               da.is_private
               AND coalesce(da.owner_id = auth.uid(), false) = false
+              AND NOT EXISTS (
+                SELECT 1 FROM public.document_access_grants g
+                WHERE g.document_id = da.document_id
+                  AND g.user_id = auth.uid()
+                  AND (g.expires_at IS NULL OR g.expires_at > now())
+              )
             )
           )
       )
@@ -186,7 +204,7 @@ AS $$
 $$;
 
 COMMENT ON FUNCTION internal.is_channel_member(varchar) IS
-'Active channel membership predicate for RLS policies. False on a trashed document or a Private document the caller does not own.';
+'Active channel membership predicate for RLS policies. False on a trashed document or an Invite-only document where the caller is neither owner nor active grantee.';
 
 CREATE OR REPLACE FUNCTION internal.can_read_channel(p_channel_id varchar)
 RETURNS boolean
@@ -205,6 +223,12 @@ AS $$
             OR (
               da.is_private
               AND coalesce(da.owner_id = auth.uid(), false) = false
+              AND NOT EXISTS (
+                SELECT 1 FROM public.document_access_grants g
+                WHERE g.document_id = da.document_id
+                  AND g.user_id = auth.uid()
+                  AND (g.expires_at IS NULL OR g.expires_at > now())
+              )
             )
           )
       )
@@ -221,4 +245,79 @@ AS $$
 $$;
 
 COMMENT ON FUNCTION internal.can_read_channel(varchar) IS
-'PUBLIC bypass + active channel membership; read-eligibility predicate. False on a trashed document or a Private document the caller does not own.';
+'PUBLIC bypass + active channel membership; read-eligibility predicate. False on a trashed document or an Invite-only document where the caller is neither owner nor active grantee.';
+
+-- Four-tier chat write gates (#826). Keep both copies of the write-gate predicate identical.
+CREATE OR REPLACE FUNCTION internal.can_post_in_document(p_document_id varchar, p_user_id uuid)
+RETURNS boolean
+LANGUAGE sql STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT p_document_id IS NOT NULL
+    AND p_user_id IS NOT NULL
+    AND NOT EXISTS (
+      SELECT 1 FROM public.document_access da
+      WHERE da.document_id = p_document_id
+        AND (
+          da.is_deleted
+          OR (
+            da.general_access NOT IN ('edit', 'comment')
+            AND coalesce(da.owner_id = p_user_id, false) = false
+            AND NOT EXISTS (
+              SELECT 1 FROM public.document_access_grants g
+              WHERE g.document_id = da.document_id
+                AND g.user_id = p_user_id
+                AND g.can_post = true
+                AND (g.expires_at IS NULL OR g.expires_at > now())
+            )
+          )
+        )
+    );
+$$;
+
+COMMENT ON FUNCTION internal.can_post_in_document(varchar, uuid) IS
+'True when the caller is non-null, the document is not soft-deleted, and the caller may post via general_access (edit/comment), ownership, or an active document_access_grants row with can_post = true.';
+
+CREATE OR REPLACE FUNCTION internal.can_post_in_channel(p_channel_id varchar)
+RETURNS boolean
+LANGUAGE sql STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT auth.uid() IS NOT NULL
+    AND EXISTS (
+      SELECT 1 FROM public.channels c
+      WHERE c.id = p_channel_id
+        AND NOT EXISTS (
+          SELECT 1 FROM public.document_access da
+          WHERE da.document_id = c.workspace_id
+            AND (
+              da.is_deleted
+              OR (
+                da.general_access NOT IN ('edit', 'comment')
+                AND coalesce(da.owner_id = auth.uid(), false) = false
+                AND NOT EXISTS (
+                  SELECT 1 FROM public.document_access_grants g
+                  WHERE g.document_id = da.document_id
+                    AND g.user_id = auth.uid()
+                    AND g.can_post = true
+                    AND (g.expires_at IS NULL OR g.expires_at > now())
+                )
+              )
+            )
+        )
+        AND (
+          c.type = 'PUBLIC'
+          OR EXISTS (
+            SELECT 1 FROM public.channel_members cm
+            WHERE cm.channel_id = c.id
+              AND cm.member_id  = auth.uid()
+              AND cm.left_at IS NULL
+          )
+        )
+    );
+$$;
+
+COMMENT ON FUNCTION internal.can_post_in_channel(varchar) IS
+'Single-hop channel post-eligibility predicate: authenticated caller, readable PUBLIC or active member channel, not soft-deleted, and post access via general_access (edit/comment), ownership, or an active can_post grant.';

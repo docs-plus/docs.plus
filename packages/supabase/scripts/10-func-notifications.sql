@@ -572,7 +572,29 @@ begin
                 where u.id = wm.member_id
                   and u.deleted_at is null
            )
-        union all
+        union
+        -- When a legacy or owner-pinned caller passes p_only_user on an Invite-only
+        -- document, active granted followers still receive content_change carriers (#826).
+        select
+            wm.member_id as receiver_user_id,
+            wm.last_connection_closed_at as baseline_at
+          from public.workspace_members wm
+          join public.document_access_grants g
+            on g.document_id = wm.workspace_id
+           and g.user_id = wm.member_id
+           and (g.expires_at is null or g.expires_at > now())
+         where p_only_user is not null
+           and wm.workspace_id = p_document_id
+           and wm.member_id <> p_only_user
+           and wm.left_at is null
+           and wm.follow_state = 'following'
+           and exists (
+               select 1
+                 from public.users u
+                where u.id = wm.member_id
+                  and u.deleted_at is null
+           )
+        union
         -- Membership is not required on this branch. An owner who opened the
         -- document but never joined the workspace (or sits in passive 'none')
         -- must still be reached. A member who explicitly muted it, or who left
@@ -601,6 +623,44 @@ begin
                   and wm.member_id = p_only_user
                   and (wm.follow_state = 'muted' or wm.content_email_muted_at is not null or wm.left_at is not null)
            )
+        union
+        -- When p_only_user is null on an Invite-only document (for example when
+        -- active grants trigger full fan-out), still reach an eligible owner who
+        -- has no workspace_members row or sits in passive 'none', without
+        -- duplicating an already-following owner from the first branch (#826).
+        select
+            da.owner_id as receiver_user_id,
+            (
+                select wm.last_connection_closed_at
+                  from public.workspace_members wm
+                 where wm.workspace_id = p_document_id
+                   and wm.member_id = da.owner_id
+                   and wm.left_at is null
+                 limit 1
+            ) as baseline_at
+          from public.document_access da
+         where p_only_user is null
+           and da.document_id = p_document_id
+           and da.is_private
+           and not da.is_deleted
+           and da.owner_id is not null
+           and exists (
+               select 1
+                 from public.users u
+                where u.id = da.owner_id
+                  and u.deleted_at is null
+           )
+           and not exists (
+               select 1
+                 from public.workspace_members wm
+                where wm.workspace_id = p_document_id
+                  and wm.member_id = da.owner_id
+                  and (
+                      wm.follow_state in ('following', 'muted')
+                      or wm.content_email_muted_at is not null
+                      or wm.left_at is not null
+                  )
+           )
     )
     insert into public.notifications (
         receiver_user_id,
@@ -626,8 +686,10 @@ begin
         r.baseline_at,
         timezone('utc', now())
       from recipients r
-     -- One home for self-suppression: skips both editors and live passive occupants.
+     -- One home for self-suppression: skips both editors and live passive occupants,
+     -- and gates every candidate on internal.can_open_document (#826).
      where not (r.receiver_user_id = any (v_suppressed_ids))
+       and internal.can_open_document(p_document_id, r.receiver_user_id)
        and not exists (
          select 1
            from public.notifications n

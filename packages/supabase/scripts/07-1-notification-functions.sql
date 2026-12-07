@@ -91,7 +91,17 @@ begin
             da.document_id is null
             or (
               not da.is_deleted
-              and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+              and (
+                not da.is_private
+                or coalesce(da.owner_id = v_uid, false)
+                or exists (
+                  select 1
+                  from public.document_access_grants as dag
+                  where dag.document_id = da.document_id
+                    and dag.user_id = v_uid
+                    and (dag.expires_at is null or dag.expires_at > now())
+                )
+              )
             )
           )
           and (
@@ -152,7 +162,17 @@ begin
             da.document_id is null
             or (
               not da.is_deleted
-              and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+              and (
+                not da.is_private
+                or coalesce(da.owner_id = v_uid, false)
+                or exists (
+                  select 1
+                  from public.document_access_grants as dag
+                  where dag.document_id = da.document_id
+                    and dag.user_id = v_uid
+                    and (dag.expires_at is null or dag.expires_at > now())
+                )
+              )
             )
           )
           and (

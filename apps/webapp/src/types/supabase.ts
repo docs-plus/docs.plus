@@ -253,6 +253,7 @@ export type Database = {
       document_access: {
         Row: {
           document_id: string
+          general_access: string
           is_deleted: boolean
           is_private: boolean
           owner_id: string | null
@@ -261,6 +262,7 @@ export type Database = {
         ComputedFields: never
         Insert: {
           document_id: string
+          general_access?: string
           is_deleted?: boolean
           is_private: boolean
           owner_id?: string | null
@@ -268,10 +270,39 @@ export type Database = {
         }
         Update: {
           document_id?: string
+          general_access?: string
           is_deleted?: boolean
           is_private?: boolean
           owner_id?: string | null
           updated_at?: string
+        }
+        Relationships: []
+      }
+      document_access_grants: {
+        Row: {
+          can_post: boolean | null
+          created_at: string
+          document_id: string
+          expires_at: string | null
+          role: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          can_post?: never
+          created_at?: string
+          document_id: string
+          expires_at?: string | null
+          role: string
+          user_id: string
+        }
+        Update: {
+          can_post?: never
+          created_at?: string
+          document_id?: string
+          expires_at?: string | null
+          role?: string
+          user_id?: string
         }
         Relationships: []
       }
@@ -352,92 +383,6 @@ export type Database = {
         Relationships: []
       }
       document_views: {
-        Row: {
-          device_type: string | null
-          document_slug: string
-          duration_ms: number | null
-          id: string
-          is_anonymous: boolean
-          is_authenticated: boolean
-          is_bounce: boolean | null
-          session_id: string
-          user_id: string | null
-          view_date: string
-          viewed_at: string
-        }
-        ComputedFields: never
-        Insert: {
-          device_type?: string | null
-          document_slug: string
-          duration_ms?: number | null
-          id: string
-          is_anonymous?: boolean
-          is_authenticated?: boolean
-          is_bounce?: boolean | null
-          session_id: string
-          user_id?: string | null
-          view_date?: string
-          viewed_at?: string
-        }
-        Update: {
-          device_type?: string | null
-          document_slug?: string
-          duration_ms?: number | null
-          id?: string
-          is_anonymous?: boolean
-          is_authenticated?: boolean
-          is_bounce?: boolean | null
-          session_id?: string
-          user_id?: string | null
-          view_date?: string
-          viewed_at?: string
-        }
-        Relationships: []
-      }
-      document_views_2026_10: {
-        Row: {
-          device_type: string | null
-          document_slug: string
-          duration_ms: number | null
-          id: string
-          is_anonymous: boolean
-          is_authenticated: boolean
-          is_bounce: boolean | null
-          session_id: string
-          user_id: string | null
-          view_date: string
-          viewed_at: string
-        }
-        ComputedFields: never
-        Insert: {
-          device_type?: string | null
-          document_slug: string
-          duration_ms?: number | null
-          id: string
-          is_anonymous?: boolean
-          is_authenticated?: boolean
-          is_bounce?: boolean | null
-          session_id: string
-          user_id?: string | null
-          view_date?: string
-          viewed_at?: string
-        }
-        Update: {
-          device_type?: string | null
-          document_slug?: string
-          duration_ms?: number | null
-          id?: string
-          is_anonymous?: boolean
-          is_authenticated?: boolean
-          is_bounce?: boolean | null
-          session_id?: string
-          user_id?: string | null
-          view_date?: string
-          viewed_at?: string
-        }
-        Relationships: []
-      }
-      document_views_2026_11: {
         Row: {
           device_type: string | null
           document_slug: string
@@ -1282,13 +1227,6 @@ export type Database = {
           platform: string
           user_id: string
           username: string
-        }[]
-      }
-      admin_get_user_notification_subs: {
-        Args: Record<PropertyKey, never>
-        Returns: {
-          platforms: string[]
-          user_id: string
         }[]
       }
       admin_revoke_admin: { Args: { p_user_id: string }; Returns: boolean }

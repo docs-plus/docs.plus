@@ -18,15 +18,19 @@
 -- can_open_document. PostgREST does not expose the internal schema.
 -- Anon keeps EXECUTE on can_open_document only. Every other internal helper is
 -- revoked from public, anon and authenticated in its owning script (#469).
-GRANT USAGE ON SCHEMA internal                                 TO anon, authenticated, service_role;
-REVOKE ALL ON FUNCTION internal.can_open_document(varchar, uuid) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION internal.is_workspace_member(varchar)     FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION internal.is_channel_member(varchar)       FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION internal.can_read_channel(varchar)        FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION internal.can_open_document(varchar, uuid) TO anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION internal.is_workspace_member(varchar) TO authenticated, service_role;
-GRANT EXECUTE ON FUNCTION internal.is_channel_member(varchar)   TO authenticated, service_role;
-GRANT EXECUTE ON FUNCTION internal.can_read_channel(varchar)    TO authenticated, service_role;
+GRANT USAGE ON SCHEMA internal                                      TO anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION internal.can_open_document(varchar, uuid)    FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION internal.is_workspace_member(varchar)        FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION internal.is_channel_member(varchar)          FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION internal.can_read_channel(varchar)           FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION internal.can_post_in_document(varchar, uuid) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION internal.can_post_in_channel(varchar)        FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION internal.can_open_document(varchar, uuid)    TO anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION internal.is_workspace_member(varchar)        TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION internal.is_channel_member(varchar)          TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION internal.can_read_channel(varchar)           TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION internal.can_post_in_document(varchar, uuid) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION internal.can_post_in_channel(varchar)        TO authenticated, service_role;
 
 -- Table privileges for authenticated + service_role.
 -- Newer Supabase local stacks no longer auto-GRANT ALL on public tables to
@@ -149,6 +153,7 @@ CREATE POLICY channels_member_insert ON public.channels
   WITH CHECK (
     created_by = (select auth.uid())
     AND internal.is_workspace_member(workspace_id)
+    AND internal.can_post_in_document(workspace_id, (select auth.uid()))
   );
 
 REVOKE UPDATE ON public.channels FROM authenticated;
@@ -202,9 +207,14 @@ GRANT UPDATE (
 
 
 -- 2f. messages — visible iff channel is readable.
---     INSERT: as self into a readable channel. UPDATE: own row (edit, soft delete)
---     in a readable channel, so a past member of a Private document cannot edit.
---     Clients write only the columns granted at the top. Notice rows (type
+--     INSERT: as self into a postable channel. Clients write only the columns
+--     granted at the top. INSERT allows only NULL metadata or a JSON object with
+--     at most the `comment` key (#831). That blocks client spoofing of
+--     server-managed keys such as `via_agent` and `pinned`.
+--     UPDATE: own row (edit, soft delete) in a postable channel. The authenticated
+--     UPDATE grant excludes `metadata` (#400), so clients cannot inject keys on
+--     UPDATE. Keeping `messages_self_update` free of a metadata filter lets authors
+--     edit or delete pinned, replied, and `via_agent` rows. Notice rows (type
 --     notification) are server-only: definer and service-role writers skip RLS.
 
 ALTER TABLE public.messages ENABLE ROW LEVEL SECURITY;
@@ -220,8 +230,15 @@ CREATE POLICY messages_self_insert ON public.messages
   FOR INSERT TO authenticated
   WITH CHECK (
     user_id = (select auth.uid())
-    AND internal.can_read_channel(channel_id)
+    AND internal.can_post_in_channel(channel_id)
     AND type IS DISTINCT FROM 'notification'
+    AND (
+      metadata IS NULL
+      OR (
+        jsonb_typeof(metadata) = 'object'
+        AND (metadata - 'comment') = '{}'::jsonb
+      )
+    )
   );
 
 CREATE POLICY messages_self_update ON public.messages
@@ -229,11 +246,12 @@ CREATE POLICY messages_self_update ON public.messages
   USING (
     user_id = (select auth.uid())
     AND type IS DISTINCT FROM 'notification'
-    AND internal.can_read_channel(channel_id)
+    AND internal.can_post_in_channel(channel_id)
   )
   WITH CHECK (
     user_id = (select auth.uid())
     AND type IS DISTINCT FROM 'notification'
+    AND internal.can_post_in_channel(channel_id)
   );
 
 
@@ -268,12 +286,16 @@ DROP POLICY IF EXISTS notifications_self_update  ON public.notifications;
 
 CREATE POLICY notifications_self_select ON public.notifications
   FOR SELECT TO authenticated
-  USING (receiver_user_id = (select auth.uid()));
+  USING (
+    receiver_user_id = (select auth.uid())
+    AND (channel_id IS NULL OR internal.can_read_channel(channel_id))
+  );
 
 CREATE POLICY notifications_self_update ON public.notifications
   FOR UPDATE TO authenticated
   USING (
     receiver_user_id = (select auth.uid())
+    AND (channel_id IS NULL OR internal.can_read_channel(channel_id))
     AND EXISTS (
       SELECT 1
         FROM public.users u
@@ -283,6 +305,7 @@ CREATE POLICY notifications_self_update ON public.notifications
   )
   WITH CHECK (
     receiver_user_id = (select auth.uid())
+    AND (channel_id IS NULL OR internal.can_read_channel(channel_id))
     AND EXISTS (
       SELECT 1
         FROM public.users u
@@ -398,6 +421,8 @@ ALTER FUNCTION internal.is_workspace_member(p_workspace_id character varying) SE
 ALTER FUNCTION internal.is_channel_member(p_channel_id character varying) SET search_path = public;
 ALTER FUNCTION internal.can_read_channel(p_channel_id character varying) SET search_path = public;
 ALTER FUNCTION internal.can_open_document(p_document_id character varying, p_user_id uuid) SET search_path = public;
+ALTER FUNCTION internal.can_post_in_document(p_document_id character varying, p_user_id uuid) SET search_path = public;
+ALTER FUNCTION internal.can_post_in_channel(p_channel_id character varying) SET search_path = public;
 
 -- ============================================================
 -- v2 chatroom RPC grants (paired with migrations 20260513140500..20260513141500).

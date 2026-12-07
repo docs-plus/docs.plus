@@ -275,6 +275,7 @@ begin
         and m.deleted_at is null
         and c.deleted_at is null
         and w.deleted_at is null
+        and internal.can_read_channel(m.channel_id)
         and (p_workspace_id is null or w.id = p_workspace_id);
 
     return jsonb_build_object(

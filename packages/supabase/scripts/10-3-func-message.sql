@@ -312,7 +312,7 @@ begin
   if v_channel_id is null then
     raise exception 'message not found' using errcode = '42501';
   end if;
-  if not internal.can_read_channel(v_channel_id) then
+  if not internal.can_post_in_channel(v_channel_id) then
     raise exception 'forbidden' using errcode = '42501';
   end if;
 
@@ -368,7 +368,7 @@ begin
   if v_channel_id is null then
     raise exception 'message not found' using errcode = '42501';
   end if;
-  if not internal.can_read_channel(v_channel_id) then
+  if not internal.can_post_in_channel(v_channel_id) then
     raise exception 'forbidden' using errcode = '42501';
   end if;
 

@@ -135,16 +135,16 @@ ALTER FUNCTION public.notify_user_join_workspace() SECURITY DEFINER;
 -- Owner document member roster (Settings → My documents)
 -- =============================================================================
 -- Membership = "opened a document while signed in". No roles, no anonymous
--- viewers, no realtime presence. The membership gate is the caller's own
--- workspace membership, so a non-member gets 0 rows (never an error).
+-- viewers, no realtime presence. The gate is active document ownership in
+-- public.document_access (not soft-deleted), so any non-owner or trashed
+-- document gets 0 rows (never an error).
 -- Both functions take the documentId verbatim and match workspaces.id. Never
 -- match workspaces.slug: workspaces made before 2026-08-09 hold the human slug (#574).
 -- Distinct from admin_get_document_member_counts, which is service-role only.
 
 -- Batched avatar-cluster previews for the visible document list. Returns the
 -- true member_count plus up to 4 earliest-joined members per document as jsonb.
-drop function if exists public.get_document_member_previews(text[]);
-create function public.get_document_member_previews(p_document_ids text[])
+create or replace function public.get_document_member_previews(p_document_ids text[])
 returns table (
     document_id text,
     member_count bigint,
@@ -170,7 +170,14 @@ as $$
         join public.users u
             on u.id = wm.member_id
         where w.id = any(p_document_ids)
-          and internal.is_workspace_member(w.id)
+          and w.deleted_at is null
+          and exists (
+              select 1
+                from public.document_access da
+               where da.document_id = w.id
+                 and da.owner_id = (select auth.uid())
+                 and not da.is_deleted
+          )
     )
     select
         ws_id as document_id,
@@ -188,15 +195,14 @@ as $$
 $$;
 
 comment on function public.get_document_member_previews(text[]) is
-'Member-gated avatar-cluster previews (member_count + up to 4 earliest members) per documentId (workspaces.id, exact case). Caller must be an active workspace member; a non-member document returns no row.';
+'Owner-gated avatar-cluster previews (member_count + up to 4 earliest members) per documentId (workspaces.id, exact case). Caller must be the active document owner in public.document_access (not soft-deleted); any other document returns no row.';
 
 revoke execute on function public.get_document_member_previews(text[]) from public, anon;
 grant execute on function public.get_document_member_previews(text[]) to authenticated, service_role;
 
 -- Full roster for one document when the cluster popover opens. Caller sorts
 -- first, then by join order. last_visit_at falls back to join time.
-drop function if exists public.get_document_members(text);
-create function public.get_document_members(p_document_id text)
+create or replace function public.get_document_members(p_document_id text)
 returns table (
     member_id uuid,
     username text,
@@ -222,7 +228,7 @@ as $$
         u.avatar_updated_at,
         wm.created_at as joined_at,
         coalesce(wm.updated_at, wm.created_at) as last_visit_at,
-        (wm.member_id = auth.uid()) as is_caller
+        (wm.member_id = (select auth.uid())) as is_caller
     from public.workspaces w
     join public.workspace_members wm
         on wm.workspace_id = w.id
@@ -230,12 +236,19 @@ as $$
     join public.users u
         on u.id = wm.member_id
     where w.id = p_document_id
-      and internal.is_workspace_member(w.id)
-    order by (wm.member_id = auth.uid()) desc, wm.created_at asc;
+      and w.deleted_at is null
+      and exists (
+          select 1
+            from public.document_access da
+           where da.document_id = w.id
+             and da.owner_id = (select auth.uid())
+             and not da.is_deleted
+      )
+    order by (wm.member_id = (select auth.uid())) desc, wm.created_at asc;
 $$;
 
 comment on function public.get_document_members(text) is
-'Member-gated full member roster for one documentId (workspaces.id, exact case), caller first, then join order. Caller must be an active workspace member; non-member returns no rows.';
+'Owner-gated full member roster for one documentId (workspaces.id, exact case), caller first, then join order. Caller must be the active document owner in public.document_access (not soft-deleted); any other caller returns no rows.';
 
 revoke execute on function public.get_document_members(text) from public, anon;
 grant execute on function public.get_document_members(text) to authenticated, service_role;

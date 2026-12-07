@@ -194,16 +194,25 @@ create policy "User can upload own channel chat media" on storage.objects
         bucket_id = 'media'
         and (storage.foldername(objects.name))[1] = (select auth.uid())::text
         and internal.is_channel_member((storage.foldername(objects.name))[2])
+        and internal.can_post_in_channel((storage.foldername(objects.name))[2])
     );
 
 create policy "User can update own chat media" on storage.objects
-    for update to authenticated using (
+    for update to authenticated
+    using (
         bucket_id = 'media'
-        and (storage.foldername(name))[1] = (select auth.uid())::text
+        and (storage.foldername(objects.name))[1] = (select auth.uid())::text
+        and internal.can_post_in_channel((storage.foldername(objects.name))[2])
+    )
+    with check (
+        bucket_id = 'media'
+        and (storage.foldername(objects.name))[1] = (select auth.uid())::text
+        and internal.can_post_in_channel((storage.foldername(objects.name))[2])
     );
 
 create policy "User can delete own chat media" on storage.objects
     for delete to authenticated using (
         bucket_id = 'media'
-        and (storage.foldername(name))[1] = (select auth.uid())::text
+        and (storage.foldername(objects.name))[1] = (select auth.uid())::text
+        and internal.can_post_in_channel((storage.foldername(objects.name))[2])
     );

@@ -482,6 +482,7 @@ begin
             n.sender_user_id,
             n.readed_at,
             c.workspace_id as channel_workspace_id,
+            c.type as channel_type,
             m.deleted_at as message_deleted_at,
             u.email as recipient_email,
             u.id as recipient_id,
@@ -579,8 +580,30 @@ begin
             continue;
         end if;
 
-        -- Resolve documentId (channels.workspace_id, exact case) BEFORE rate-limit check.
+        -- Resolve documentId (channels.workspace_id, exact case) BEFORE access and rate-limit checks.
         doc_workspace_id := coalesce(pending_email.eq_workspace_id, pending_email.channel_workspace_id);
+
+        -- Skip if recipient lost access to the document (revoked/expired grant, Invite only, or trashed)
+        -- or is no longer an active member of a non-PUBLIC channel (#826).
+        if (doc_workspace_id is not null and not internal.can_open_document(doc_workspace_id, pending_email.user_id))
+           or (
+               pending_email.channel_id is not null
+               and pending_email.channel_type is distinct from 'PUBLIC'
+               and not exists (
+                   select 1
+                     from public.channel_members cm
+                    where cm.channel_id = pending_email.channel_id
+                      and cm.member_id = pending_email.user_id
+                      and cm.left_at is null
+               )
+           ) then
+            update public.email_queue
+            set status = 'skipped',
+                error_message = 'Access revoked'
+            where id = pending_email.queue_id;
+            skipped := skipped + 1;
+            continue;
+        end if;
 
         -- Skip if user (50/day) or document (200/day) exceeded daily immediate rate limit.
         if not internal.check_email_rate_limit(pending_email.user_id, 50, doc_workspace_id, 200) then
@@ -821,6 +844,21 @@ begin
         where eq.id = any(v_queue_ids)
           and n.readed_at is null
           and (n.message_id is null or m.deleted_at is null)
+          and (
+              coalesce(eq.workspace_id, c.workspace_id) is null
+              or internal.can_open_document(coalesce(eq.workspace_id, c.workspace_id), eq.user_id)
+          )
+          and (
+              n.channel_id is null
+              or c.type = 'PUBLIC'
+              or exists (
+                  select 1
+                    from public.channel_members cm
+                   where cm.channel_id = n.channel_id
+                     and cm.member_id = eq.user_id
+                     and cm.left_at is null
+              )
+          )
           and not (
               n.type <> 'reaction'
               and n.message_id is not null
@@ -848,10 +886,33 @@ begin
               else false
           end);
 
-        -- Mark any locked rows filtered out (deleted, muted doc, disabled category, or already read) as skipped.
+        -- Mark any locked rows filtered out (revoked access, deleted, muted doc, disabled category, or already read) as skipped.
         update public.email_queue eq
         set status = 'skipped',
             error_message = case
+                when exists (
+                    select 1
+                      from public.notifications n
+                      left join public.channels c on c.id = n.channel_id
+                     where n.id = eq.notification_id
+                       and (
+                           (
+                               coalesce(eq.workspace_id, c.workspace_id) is not null
+                               and not internal.can_open_document(coalesce(eq.workspace_id, c.workspace_id), eq.user_id)
+                           )
+                           or (
+                               n.channel_id is not null
+                               and c.type is distinct from 'PUBLIC'
+                               and not exists (
+                                   select 1
+                                     from public.channel_members cm
+                                    where cm.channel_id = n.channel_id
+                                      and cm.member_id = eq.user_id
+                                      and cm.left_at is null
+                               )
+                           )
+                       )
+                ) then 'Access revoked'
                 when exists (
                     select 1
                       from public.notifications n

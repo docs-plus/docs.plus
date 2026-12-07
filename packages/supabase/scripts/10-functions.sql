@@ -493,7 +493,17 @@ begin
                     da.document_id is null
                     or (
                         not da.is_deleted
-                        and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+                        and (
+                            not da.is_private
+                            or coalesce(da.owner_id = v_uid, false)
+                            or exists (
+                                select 1
+                                from public.document_access_grants as dag
+                                where dag.document_id = da.document_id
+                                  and dag.user_id = v_uid
+                                  and (dag.expires_at is null or dag.expires_at > now())
+                            )
+                        )
                     )
                 )
                 and (
@@ -556,7 +566,17 @@ begin
                           da.document_id is null
                           or (
                               not da.is_deleted
-                              and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+                              and (
+                                  not da.is_private
+                                  or coalesce(da.owner_id = v_uid, false)
+                                  or exists (
+                                      select 1
+                                      from public.document_access_grants as dag
+                                      where dag.document_id = da.document_id
+                                        and dag.user_id = v_uid
+                                        and (dag.expires_at is null or dag.expires_at > now())
+                                  )
+                              )
                           )
                       )
                       and (
@@ -624,7 +644,17 @@ begin
                           da.document_id is null
                           or (
                               not da.is_deleted
-                              and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+                              and (
+                                  not da.is_private
+                                  or coalesce(da.owner_id = v_uid, false)
+                                  or exists (
+                                      select 1
+                                      from public.document_access_grants as dag
+                                      where dag.document_id = da.document_id
+                                        and dag.user_id = v_uid
+                                        and (dag.expires_at is null or dag.expires_at > now())
+                                  )
+                              )
                           )
                       )
                       and (
@@ -727,7 +757,17 @@ begin
                           da.document_id is null
                           or (
                               not da.is_deleted
-                              and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+                              and (
+                                  not da.is_private
+                                  or coalesce(da.owner_id = v_uid, false)
+                                  or exists (
+                                      select 1
+                                      from public.document_access_grants as dag
+                                      where dag.document_id = da.document_id
+                                        and dag.user_id = v_uid
+                                        and (dag.expires_at is null or dag.expires_at > now())
+                                  )
+                              )
                           )
                       )
                       and (
@@ -926,7 +966,17 @@ begin
                     da.document_id is null
                     or (
                         not da.is_deleted
-                        and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+                        and (
+                            not da.is_private
+                            or coalesce(da.owner_id = v_uid, false)
+                            or exists (
+                                select 1
+                                from public.document_access_grants as dag
+                                where dag.document_id = da.document_id
+                                  and dag.user_id = v_uid
+                                  and (dag.expires_at is null or dag.expires_at > now())
+                            )
+                        )
                     )
                 )
                 and (
@@ -1009,7 +1059,17 @@ begin
           da.document_id is null
           or (
               not da.is_deleted
-              and (not da.is_private or coalesce(da.owner_id = v_uid, false))
+              and (
+                  not da.is_private
+                  or coalesce(da.owner_id = v_uid, false)
+                  or exists (
+                      select 1
+                      from public.document_access_grants as dag
+                      where dag.document_id = da.document_id
+                        and dag.user_id = v_uid
+                        and (dag.expires_at is null or dag.expires_at > now())
+                  )
+              )
           )
       )
       and (
@@ -1067,6 +1127,7 @@ SET search_path = public
 AS $$
 DECLARE
     user_id UUID;
+    v_was_left BOOLEAN;
 BEGIN
     -- Get the current user ID
     user_id := auth.uid();
@@ -1092,10 +1153,12 @@ BEGIN
     END IF;
 
     -- Check if user is already a member of this workspace
-    IF EXISTS (
-        SELECT 1 FROM public.workspace_members
-        WHERE workspace_id = _workspace_id AND member_id = user_id
-    ) THEN
+    SELECT (wm.left_at IS NOT NULL)
+    INTO v_was_left
+    FROM public.workspace_members wm
+    WHERE wm.workspace_id = _workspace_id AND wm.member_id = user_id;
+
+    IF FOUND THEN
         -- Refresh "last visit" so the member roster shows a real last-seen time.
         -- A passive re-join after leaving (left_at IS NOT NULL) restores active
         -- membership in passive 'none' state without inheriting stale follow/mute flags (#863).
@@ -1105,6 +1168,20 @@ BEGIN
             follow_state = CASE WHEN left_at IS NOT NULL THEN 'none' ELSE follow_state END,
             content_email_muted_at = CASE WHEN left_at IS NOT NULL THEN NULL ELSE content_email_muted_at END
         WHERE workspace_id = _workspace_id AND member_id = user_id;
+
+        IF v_was_left THEN
+            UPDATE public.channel_members cm
+            SET left_at = NULL,
+                updated_at = timezone('utc', now())
+            FROM public.channels c
+            WHERE cm.channel_id = c.id
+              AND c.workspace_id = _workspace_id
+              AND c.deleted_at IS NULL
+              AND c.type = 'PUBLIC'
+              AND cm.member_id = user_id
+              AND cm.left_at IS NOT NULL;
+        END IF;
+
         -- Return true if the user is already a member
         RETURN TRUE;
     END IF;
@@ -1251,8 +1328,12 @@ ALTER FUNCTION public.get_channel_members_by_last_read_update(_channel_id charac
 -- Invoker RPCs the browser calls, guests included. Name the grants, so access
 -- does not rest on default privileges (#316).
 grant execute on function public.get_channel_aggregate_data(character varying, integer, uuid) to anon, authenticated, service_role;
-grant execute on function public.get_channel_members_by_last_read_update(character varying, timestamp with time zone) to anon, authenticated, service_role;
-grant execute on function public.get_unread_notif_count(character varying) to anon, authenticated, service_role;
+
+-- Signed-in only: close public and anon.
+revoke execute on function public.get_channel_members_by_last_read_update(character varying, timestamp with time zone) from public, anon;
+grant execute on function public.get_channel_members_by_last_read_update(character varying, timestamp with time zone) to authenticated, service_role;
+revoke execute on function public.get_unread_notif_count(character varying) from public, anon;
+grant execute on function public.get_unread_notif_count(character varying) to authenticated, service_role;
 revoke execute on function public.fetch_mentioned_users(character varying, text) from public, anon;
 grant execute on function public.fetch_mentioned_users(character varying, text) to authenticated, service_role;
 

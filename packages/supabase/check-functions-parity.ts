@@ -3,7 +3,8 @@
  * Script–migration function parity. Fails when a function lives in both trees and its
  * effective scripts/ body differs from its newest migrations/ body. A later DROP is a drop.
  * Migration-only functions print as info: prod-only RPCs and one-shot helpers live there.
- * It also fails when the four Private clauses in scripts/10-0-func-helpers.sql differ.
+ * It also fails when the Private read clauses, post write-gate clauses, or notification
+ * access clauses drift out of sync.
  */
 
 import { readdir, readFile } from 'fs/promises'
@@ -165,33 +166,108 @@ const PRIVATE_COPIES: [string, string, string][] = [
 ]
 const PRIVATE_OPEN = 'not exists(select 1 from public.document_access da where'
 
-/** Every Private clause in a normalized body, with its document and user expressions masked. */
+/**
+ * The two copies of the write-gate `document_access` clause (10-0-func-helpers.sql).
+ * A drift opens read-only (`view`) or trashed chat to writes.
+ */
+const POST_COPIES: [string, string, string][] = [
+  ['internal.can_post_in_document', 'p_document_id', 'p_user_id'],
+  ['internal.can_post_in_channel', 'c.workspace_id', 'auth.uid()']
+]
+
+/**
+ * The 8 inline `document_access` clauses across the 5 SECURITY DEFINER notification RPCs.
+ * A drift hides Invite-only notifications from granted collaborators or leaks trashed/revoked rows.
+ */
+const NOTIF_ACCESS_COPIES: [string, number][] = [
+  ['public.notifications_summary', 3],
+  ['public.get_unread_notifications_paginated', 1],
+  ['public.get_unread_notif_counts', 1],
+  ['public.get_unread_counts_by_workspace', 1],
+  ['public.get_workspace_notifications', 2]
+]
+const NOTIF_ACCESS_OPEN = '(da.document_id is null or('
+
+/** Every Private/write-gate clause in a normalized body, with its document and user expressions masked. */
 function privateClauses(sql: string, doc: string, user: string): string[] {
   const out: string[] = []
   for (let i = sql.indexOf(PRIVATE_OPEN); i !== -1; i = sql.indexOf(PRIVATE_OPEN, i + 1)) {
     const close = closeParen(sql, i + 'not exists'.length)
     const block = close === -1 ? sql.slice(i) : sql.slice(i, close + 1)
-    out.push(block.replaceAll(doc, '<doc>').replaceAll(user, '<user>'))
+    // `statements()` keeps a space after an identifier (`p_user_id and`) but not after `)` (`auth.uid()and`).
+    out.push(
+      block
+        .replaceAll(doc, '<doc>')
+        .replaceAll(user, '<user>')
+        .replaceAll('<doc> ', '<doc>')
+        .replaceAll('<user> ', '<user>')
+    )
   }
   return out
 }
 
-/** Failure lines when the four Private clauses are not one identical clause. */
-function privateClauseDrift(scripts: Tree): string[] {
+/** Every inline notification `document_access` clause in a normalized body. */
+function notifAccessClauses(sql: string): string[] {
+  const out: string[] = []
+  for (
+    let i = sql.indexOf(NOTIF_ACCESS_OPEN);
+    i !== -1;
+    i = sql.indexOf(NOTIF_ACCESS_OPEN, i + 1)
+  ) {
+    const close = closeParen(sql, i)
+    out.push(close === -1 ? sql.slice(i) : sql.slice(i, close + 1))
+  }
+  return out
+}
+
+/** Failure lines when copied `document_access` clauses are not identical. */
+function clauseGroupDrift(scripts: Tree, copies: [string, string, string][], label: string): string[] {
   const failures: string[] = []
-  const [reference] = PRIVATE_COPIES[0]
+  const [reference] = copies[0]
   let expected: string | undefined
-  for (const [key, doc, user] of PRIVATE_COPIES) {
+  for (const [key, doc, user] of copies) {
     const def = scripts.get(key)
     if (!def) {
       failures.push(`${key} is missing from scripts/`)
       continue
     }
     const blocks = privateClauses(def.sql, doc, user)
-    if (blocks.length !== 1) failures.push(`${key} has ${blocks.length} Private clauses, not 1`)
+    if (blocks.length !== 1) failures.push(`${key} has ${blocks.length} ${label} clauses, not 1`)
     else if (key === reference) expected = blocks[0]
     else if (expected !== undefined && blocks[0] !== expected)
       failures.push(`${key} differs from ${reference}`)
+  }
+  return failures
+}
+
+/** Failure lines when the 8 inline notification access clauses drift or drop grant/delete checks. */
+function notifAccessDrift(scripts: Tree): string[] {
+  const failures: string[] = []
+  const [reference] = NOTIF_ACCESS_COPIES[0]
+  let expected: string | undefined
+  for (const [key, count] of NOTIF_ACCESS_COPIES) {
+    const def = scripts.get(key)
+    if (!def) {
+      failures.push(`${key} is missing from scripts/`)
+      continue
+    }
+    const blocks = notifAccessClauses(def.sql)
+    if (blocks.length !== count) {
+      failures.push(`${key} has ${blocks.length} notification access clauses, expected ${count}`)
+      continue
+    }
+    for (let idx = 0; idx < blocks.length; idx++) {
+      const block = blocks[idx]
+      if (expected === undefined) {
+        expected = block
+        if (!block.includes('public.document_access_grants'))
+          failures.push(`${reference} notification access clause is missing public.document_access_grants`)
+        if (!block.includes('not da.is_deleted'))
+          failures.push(`${reference} notification access clause is missing not da.is_deleted`)
+      } else if (block !== expected) {
+        failures.push(`${key} clause #${idx + 1} differs from ${reference}`)
+      }
+    }
   }
   return failures
 }
@@ -224,7 +300,9 @@ async function main(): Promise<void> {
     }
   }
 
-  const privateDrift = privateClauseDrift(scripts)
+  const privateDrift = clauseGroupDrift(scripts, PRIVATE_COPIES, 'Private')
+  const postDrift = clauseGroupDrift(scripts, POST_COPIES, 'post-gate')
+  const notifDrift = notifAccessDrift(scripts)
 
   for (const line of migrationOnly.sort()) console.log(`info  ${line}`)
   if (drift.length > 0) {
@@ -235,10 +313,22 @@ async function main(): Promise<void> {
     for (const line of privateDrift) console.error(`FAIL  private-clause  ${line}`)
     console.error('\nKeep the four Private clauses in 10-0-func-helpers.sql identical.')
   }
-  if (drift.length > 0 || privateDrift.length > 0) process.exit(1)
+  if (postDrift.length > 0) {
+    for (const line of postDrift) console.error(`FAIL  post-clause  ${line}`)
+    console.error('\nKeep the two write-gate clauses in 10-0-func-helpers.sql identical.')
+  }
+  if (notifDrift.length > 0) {
+    for (const line of notifDrift) console.error(`FAIL  notif-access-clause  ${line}`)
+    console.error('\nKeep all 8 inline notification access clauses identical.')
+  }
+  if (drift.length > 0 || privateDrift.length > 0 || postDrift.length > 0 || notifDrift.length > 0)
+    process.exit(1)
   const shared = [...migrations].filter(([key, mig]) => mig && scripts.get(key)).length
+  const totalNotifClauses = NOTIF_ACCESS_COPIES.reduce((sum, [, n]) => sum + n, 0)
   console.log(`PASS  ${shared} shared functions match their newest migration.`)
   console.log(`PASS  ${PRIVATE_COPIES.length} Private clauses match.`)
+  console.log(`PASS  ${POST_COPIES.length} write-gate clauses match.`)
+  console.log(`PASS  ${totalNotifClauses} notification access clauses match.`)
 }
 
 if (import.meta.main) await main()
