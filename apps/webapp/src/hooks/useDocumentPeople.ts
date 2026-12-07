@@ -190,9 +190,8 @@ export interface LeaveDocumentGrantResult {
 }
 
 /**
- * Unified self-leave (`DELETE /documents/:documentId/grants/me`) shared by Share and Documents list.
- * Delegates open-pad teardown / live IDB wipe / public rescoping to `leaveOpenDocument`,
- * and reconciles both `documentPeople` and `ownerDocuments` React Query caches.
+ * Self-leave (`DELETE /documents/:documentId/grants/me`) shared by Share and Documents list.
+ * Delegates open-pad teardown to `leaveOpenDocument` and reconciles people + documents caches.
  */
 export function useLeaveDocumentGrant(userId?: string) {
   const queryClient = useQueryClient()

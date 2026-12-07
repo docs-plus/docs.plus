@@ -1,6 +1,5 @@
 import { outlineOf } from '@components/toc/utils/outline'
 import { announcePolite } from '@components/ui/AppLiveAnnouncer'
-import { canCommentInDocument } from '@hooks/isDocumentEditingLocked'
 import {
   desktopPadGeometryActions,
   type EffectiveDesktopChatLayout,
@@ -17,6 +16,7 @@ import {
 } from '@stores'
 import type { CommentAnchorV1, DesktopChatDockSide, DesktopChatLayout } from '@types'
 import { arriveAtHeading, revealHeadingAncestors } from '@utils/arriveAtHeading'
+import { canCommentInDocument } from '@utils/documentAccessPolicy'
 import { ensureEmojiData } from '@utils/ensureEmojiData'
 import { headingAncestry } from '@utils/headingSlugTrail'
 import { exitDocEditModeForSheet } from '@utils/releasePadEditMode'

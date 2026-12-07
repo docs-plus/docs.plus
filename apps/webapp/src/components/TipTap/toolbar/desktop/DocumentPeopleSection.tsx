@@ -87,9 +87,9 @@ export function DocumentPeopleSection({
     )
   }
 
-  const hasVisitorList = Boolean(data && Array.isArray(data.visitors))
+  const visitors = Array.isArray(data?.visitors) ? data.visitors : null
   const totalPeople = data ? data.editors.length + data.visitorCount : null
-  const visibleRowTotal = data ? data.editors.length + (data.visitors?.length ?? 0) : 0
+  const visibleRowTotal = data ? data.editors.length + (visitors?.length ?? 0) : 0
   const hasHiddenRows = !showAll && visibleRowTotal > INITIAL_VISIBLE_ROWS
 
   const visibleEditors = data
@@ -98,14 +98,9 @@ export function DocumentPeopleSection({
       : data.editors.slice(0, INITIAL_VISIBLE_ROWS)
     : []
   const remainingSlots = Math.max(0, INITIAL_VISIBLE_ROWS - visibleEditors.length)
-  const visibleVisitors =
-    data && Array.isArray(data.visitors)
-      ? showAll
-        ? data.visitors
-        : data.visitors.slice(0, remainingSlots)
-      : undefined
+  const visibleVisitors = visitors ? (showAll ? visitors : visitors.slice(0, remainingSlots)) : null
   const showVisitorsSection =
-    !hasVisitorList || data!.visitors!.length === 0 || (visibleVisitors?.length ?? 0) > 0
+    !visitors || visitors.length === 0 || (visibleVisitors?.length ?? 0) > 0
 
   return (
     <section className="rounded-box border-base-300 bg-base-100 flex flex-col gap-3 border p-4">
@@ -173,8 +168,8 @@ export function DocumentPeopleSection({
               <h4 className="text-meta text-base-content/60 font-semibold tabular-nums">
                 Visitors · {data.visitorCount}
               </h4>
-              {Array.isArray(data.visitors) ? (
-                data.visitors.length === 0 ? (
+              {visitors ? (
+                visitors.length === 0 ? (
                   <p className="text-meta text-base-content/60">No visitors yet.</p>
                 ) : visibleVisitors && visibleVisitors.length > 0 ? (
                   <ul role="list" className="flex flex-col">
@@ -196,7 +191,7 @@ export function DocumentPeopleSection({
 
           {hasHiddenRows ? (
             <Button variant="quiet" className="self-start" onClick={() => setShowAll(true)}>
-              {hasVisitorList
+              {visitors
                 ? `Show all ${visibleRowTotal} people`
                 : `Show all ${data.editors.length} editors`}
             </Button>

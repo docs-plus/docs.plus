@@ -46,7 +46,6 @@ export function DocumentAboutSection({
   const [saveState, setSaveState] = useState<SaveState>('idle')
   const { isPaused, isPending, mutate } = useUpdateDocMetadata({ silentOfflineToast: true })
 
-  // Track server-confirmed values, in-flight submissions, per-field sequences, and failed fields.
   const savedRef = useRef({ description, keywords })
   const submittedRef = useRef({ description, keywords })
   const draftRef = useRef({ description, keywords })
@@ -64,22 +63,6 @@ export function DocumentAboutSection({
   useEffect(() => {
     mutateRef.current = mutate
   }, [mutate])
-
-  // Reset local draft state when switching documents.
-  useEffect(() => {
-    setIsEditing(false)
-    setDocDescription(description)
-    setTags(keywords)
-    setSaveState('idle')
-    savedRef.current = { description, keywords }
-    submittedRef.current = { description, keywords }
-    draftRef.current = { description, keywords }
-    failedFieldsRef.current = { description: false, keywords: false }
-    fieldSeqRef.current = { description: 0, keywords: 0 }
-    pendingCountRef.current = 0
-    // Only reset on document switch so in-progress local edits are not overwritten.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [documentId])
 
   // Keep read view in sync with remote/store metadata refreshes while not actively editing.
   useEffect(() => {
@@ -120,6 +103,7 @@ export function DocumentAboutSection({
       { documentId: id, slug: docSlug, ...patch },
       {
         onSuccess: () => {
+          if (!mountedRef.current) return
           pendingCountRef.current = Math.max(0, pendingCountRef.current - 1)
           if (descSeq !== undefined && fieldSeqRef.current.description === descSeq) {
             savedRef.current.description = patch.description!
@@ -129,7 +113,6 @@ export function DocumentAboutSection({
             savedRef.current.keywords = patch.keywords!
             failedFieldsRef.current.keywords = false
           }
-          if (!mountedRef.current) return
           if (hasAnyFailedField()) {
             setSaveState('error')
           } else if (pendingCountRef.current === 0) {
@@ -137,6 +120,7 @@ export function DocumentAboutSection({
           }
         },
         onError: () => {
+          if (!mountedRef.current) return
           pendingCountRef.current = Math.max(0, pendingCountRef.current - 1)
           if (descSeq !== undefined && fieldSeqRef.current.description === descSeq) {
             submittedRef.current.description = savedRef.current.description
@@ -146,7 +130,7 @@ export function DocumentAboutSection({
             submittedRef.current.keywords = savedRef.current.keywords
             failedFieldsRef.current.keywords = true
           }
-          if (mountedRef.current && hasAnyFailedField()) {
+          if (hasAnyFailedField()) {
             setSaveState('error')
           }
         }

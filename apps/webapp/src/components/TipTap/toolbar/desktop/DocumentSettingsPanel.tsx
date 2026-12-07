@@ -89,6 +89,7 @@ const DocumentSettingsPanel = ({ variant = 'popover' }: DocumentSettingsPanelPro
       {softWell}
       <div className="flex flex-col gap-4 p-4">
         <DocumentAboutSection
+          key={`about-${docMetadata.documentId}`}
           documentId={docMetadata.documentId}
           slug={docMetadata.slug}
           description={docMetadata.description || ''}
@@ -99,7 +100,7 @@ const DocumentSettingsPanel = ({ variant = 'popover' }: DocumentSettingsPanelPro
         />
 
         <DocumentPeopleSection
-          key={docMetadata.documentId}
+          key={`people-${docMetadata.documentId}`}
           documentId={docMetadata.documentId}
           isSignedIn={isSignedIn}
           currentUserId={callerUserId}

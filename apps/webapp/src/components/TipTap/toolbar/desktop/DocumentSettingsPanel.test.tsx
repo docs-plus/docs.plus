@@ -531,4 +531,65 @@ describe('DocumentSettingsPanel About autosave and People', () => {
     expect(screen.getByText('Visitors · 2')).toBeInTheDocument()
     expect(screen.getByText('Visitor One')).toBeInTheDocument()
   })
+
+  it('flushes dirty About draft on document switch and isolates late callbacks from the previous document', async () => {
+    let rejectDocA!: (error: Error) => void
+    const putUrls: string[] = []
+    global.fetch = jest.fn((input, init) => {
+      const url = String(input)
+      if (url.endsWith('/people')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            success: true,
+            data: { lastEdit: null, editors: [], visitorCount: 0, visitors: [] }
+          })
+        } as Response)
+      }
+      putUrls.push(`${url}:${String(init?.body ?? '')}`)
+      if (url.endsWith('/documents/doc-1')) {
+        return new Promise<Response>((_resolve, reject) => {
+          rejectDocA = reject
+        })
+      }
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({
+          success: true,
+          data: { documentId: 'doc-2', description: 'Doc B summary', keywords: [] }
+        })
+      } as Response)
+    }) as unknown as typeof fetch
+
+    renderPanel()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    fireEvent.change(screen.getByLabelText('Description'), {
+      target: { value: 'Doc A unsaved draft' }
+    })
+
+    // Switching documents remounts DocumentAboutSection (key=documentId), flushing Doc A's draft.
+    act(() => {
+      seedWorkspace({
+        documentId: 'doc-2',
+        slug: 'second-pad',
+        description: 'Doc B summary',
+        keywords: []
+      })
+    })
+
+    await waitFor(() => expect(screen.getByText('Doc B summary')).toBeInTheDocument())
+    await waitFor(() =>
+      expect(putUrls).toEqual([
+        'http://rest.test/api/documents/doc-1:{"description":"Doc A unsaved draft","slug":"my-pad"}'
+      ])
+    )
+
+    // Doc A's late failure must not corrupt Doc B's saveState.
+    await act(async () => {
+      rejectDocA(new Error('network timeout'))
+      await Promise.resolve()
+    })
+    expect(screen.queryByText('Couldn’t save.')).not.toBeInTheDocument()
+    expect(screen.getByText('Doc B summary')).toBeInTheDocument()
+  })
 })

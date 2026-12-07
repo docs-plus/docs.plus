@@ -1,7 +1,7 @@
-import { isDocumentEditingLocked } from '@hooks/isDocumentEditingLocked'
 import { useStore } from '@stores'
 import type { Editor } from '@tiptap/core'
 import type { ProviderStatus, TocDropTarget, TocTreeMovePlan, TocTreeMoveResult } from '@types'
+import { isDocumentEditingLocked } from '@utils/documentAccessPolicy'
 
 import { addressForTarget, planTreeMove, treeMoveTransaction } from './planTreeMove'
 

@@ -1,8 +1,8 @@
 import { flip, shift, size } from '@floating-ui/dom'
-import { isDocumentEditingLocked } from '@hooks/isDocumentEditingLocked'
 import { Extension } from '@tiptap/core'
 import { PluginKey } from '@tiptap/pm/state'
 import { exitSuggestion, Suggestion } from '@tiptap/suggestion'
+import { isDocumentEditingLocked } from '@utils/documentAccessPolicy'
 
 import { renderSlashMenu } from '../../slash/renderSlashMenu'
 import { filterSlashItems } from '../../slash/slashItems'

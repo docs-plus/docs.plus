@@ -45,10 +45,8 @@ export interface LeaveAndDeleteOptions {
 }
 
 /**
- * Leaves an open pad before deleting its database rows (#684).
- * Deleting while the pad stays mounted races the disconnect close flush, which
- * writes a fresh row after `deleteDocBySlug`. Skips polling on unanchored pads
- * and caps clean/already-persisted pads so teardown never stalls 10 s.
+ * Leaves an open pad before deleting its rows so disconnect flush cannot recreate them (#684).
+ * Skips polling on unanchored pads and caps clean pads so teardown never stalls 10 s.
  */
 export const leaveAndDeletePad = (
   slug: string,

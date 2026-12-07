@@ -1,5 +1,5 @@
-import { selectDocumentEditingLocked } from '@hooks/isDocumentEditingLocked'
 import { useAuthStore, useStore } from '@stores'
+import { selectCallerUserId, selectDocumentEditingLocked } from '@utils/documentAccessPolicy'
 import { useEffect } from 'react'
 
 // Module-scoped so the listener closure never captures a render's editor or provider (#782).
@@ -12,10 +12,10 @@ const syncScope = ({ scope }: { scope?: string }) => {
  * `selectDocumentEditingLocked` reacts, then setEditable from that policy.
  */
 const useEditorEditableState = () => {
-  const user = useAuthStore((state) => state.profile)
+  const callerUserId = useAuthStore(selectCallerUserId)
   const editor = useStore((state) => state.settings.editor.instance)
   const provider = useStore((state) => state.settings.hocuspocusProvider)
-  const locked = useStore((state) => selectDocumentEditingLocked(state.settings, user?.id))
+  const locked = useStore((state) => selectDocumentEditingLocked(state.settings, callerUserId))
 
   useEffect(() => {
     if (!provider) {

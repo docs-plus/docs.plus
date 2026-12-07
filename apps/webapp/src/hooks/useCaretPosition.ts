@@ -1,7 +1,7 @@
-import { isDocumentEditingLocked } from '@hooks/isDocumentEditingLocked'
 import { useStore } from '@stores'
 import type { Editor } from '@tiptap/react'
 import { clampToContainerFraction } from '@utils/clampToContainerFraction'
+import { isDocumentEditingLocked } from '@utils/documentAccessPolicy'
 import { nudgeVirtualKeyboardOpenFromVisualViewport } from '@utils/virtualKeyboardMetrics'
 import { syncVisualViewportToCssVars } from '@utils/visualViewportCss'
 import { useCallback, useEffect } from 'react'

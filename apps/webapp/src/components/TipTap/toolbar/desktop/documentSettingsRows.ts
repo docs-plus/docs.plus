@@ -3,7 +3,7 @@ import {
   type DocumentGeneralAccess,
   type DocumentOwnerFields,
   resolveGeneralAccess
-} from '@utils/isDocumentOwner'
+} from '@utils/documentAccessPolicy'
 
 type DocumentSettingsRowsArgs = {
   userId?: string

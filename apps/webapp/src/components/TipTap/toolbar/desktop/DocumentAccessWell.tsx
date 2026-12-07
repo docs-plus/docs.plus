@@ -1,4 +1,3 @@
-import { getGeneralAccessOption } from '@components/TipTap/pad-title-section/utils/shareConfig'
 import { Avatar } from '@components/ui/Avatar'
 import Button from '@components/ui/Button'
 import { usePopoverState } from '@components/ui/Popover'
@@ -6,6 +5,7 @@ import { ToggleRow } from '@components/ui/ToggleRow'
 import { ToggleRowSkeleton } from '@components/ui/ToggleRowSkeleton'
 import { openOverlayHash } from '@hooks/useHashOverlay'
 import { useSheetStore } from '@stores'
+import { formatGeneralAccessLabel } from '@utils/documentAccessPolicy'
 import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
 
 import { type DocumentSettingsRows, followIntentReturnTo } from './documentSettingsRows'
@@ -82,7 +82,7 @@ export function DocumentAccessWell({ rows, follow }: DocumentAccessWellProps) {
 
   const accessSummary = isOpenDocument
     ? 'Open document (anyone with the link can edit)'
-    : getGeneralAccessOption(generalAccess).label
+    : formatGeneralAccessLabel(generalAccess)
 
   return (
     <div className="bg-base-200 border-base-300 flex flex-col border-b">

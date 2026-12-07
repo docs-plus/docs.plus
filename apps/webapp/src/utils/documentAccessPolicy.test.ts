@@ -9,6 +9,7 @@ import {
   canRoleComment,
   type DocumentEffectiveRole,
   formatAccessRoleLabel,
+  formatGeneralAccessLabel,
   getCallerUserId,
   isDocumentOwner,
   resolveEffectiveRole,
@@ -22,6 +23,9 @@ import {
 
 const ME = 'user-me'
 const OTHER = 'user-other'
+type AuthState = ReturnType<typeof authStore.getState>
+const fakeProfile = (id: string) => ({ id }) as NonNullable<AuthState['profile']>
+const fakeSession = (id: string) => ({ id }) as NonNullable<AuthState['session']>
 
 const lockFor = (
   metadata: Workspace['metadata'],
@@ -75,12 +79,12 @@ describe('caller identity resolution', () => {
 
   it('prefers profile.id and falls back to session.id before profile finishes loading', () => {
     expect(selectCallerUserId({ profile: null, session: null })).toBeUndefined()
-    expect(selectCallerUserId({ profile: null, session: { id: ME } as any })).toBe(ME)
-    expect(selectCallerUserId({ profile: { id: OTHER } as any, session: { id: ME } as any })).toBe(
+    expect(selectCallerUserId({ profile: null, session: fakeSession(ME) })).toBe(ME)
+    expect(selectCallerUserId({ profile: fakeProfile(OTHER), session: fakeSession(ME) })).toBe(
       OTHER
     )
 
-    authStore.setState({ profile: null, session: { id: ME } as any })
+    authStore.setState({ profile: null, session: fakeSession(ME) })
     expect(getCallerUserId()).toBe(ME)
   })
 })
@@ -237,6 +241,10 @@ describe('four-tier document access roles', () => {
     expect(resolveGeneralAccess({ isPrivate: false, readOnly: true, generalAccess: 'view' })).toBe(
       'view'
     )
+    expect(formatGeneralAccessLabel('invite')).toBe('Invite only')
+    expect(formatGeneralAccessLabel('view')).toBe('Anyone with the link can view')
+    expect(formatGeneralAccessLabel('comment')).toBe('Anyone with the link can comment')
+    expect(formatGeneralAccessLabel('edit')).toBe('Anyone with the link can edit')
 
     expect(resolveEffectiveRole({ documentId: 'd', ownerId: ME, readOnly: true }, ME)).toBe('owner')
     expect(resolveEffectiveRole({ documentId: 'd', ownerId: ME, readOnly: true }, OTHER)).toBe(
@@ -308,7 +316,7 @@ describe('subscribeCanCommentChange', () => {
     const unsubscribe = subscribeCanCommentChange((next) => seen.push(next))
 
     // Auth arrival upgrades caller to owner -> canComment flips true.
-    authStore.setState({ profile: null, session: { id: ME } as any })
+    authStore.setState({ profile: null, session: fakeSession(ME) })
     expect(seen).toEqual([true])
 
     // Provider error flips canComment back to false.

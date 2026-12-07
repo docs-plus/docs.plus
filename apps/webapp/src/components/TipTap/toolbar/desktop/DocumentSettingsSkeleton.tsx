@@ -2,6 +2,7 @@ import { PanelSurfaceSkeleton } from '@components/PanelSurfaceSkeleton'
 import { TextLine } from '@components/ui/TextLine'
 import { Icons } from '@icons'
 import { useAuthStore, useStore } from '@stores'
+import { selectCallerUserId } from '@utils/documentAccessPolicy'
 import type { IconType } from 'react-icons'
 
 import { DocumentAccessWell } from './DocumentAccessWell'
@@ -16,11 +17,11 @@ const AccordionTitleSkeleton = ({ icon: Icon, width }: { icon: IconType; width: 
 )
 
 export const DocumentSettingsSkeleton = () => {
-  const user = useAuthStore((state) => state.profile)
+  const callerUserId = useAuthStore(selectCallerUserId)
   const isAuthServiceAvailable = useStore((state) => state.settings.isAuthServiceAvailable)
   const metadata = useStore((state) => state.settings.metadata)
 
-  const rows = documentSettingsRows({ userId: user?.id, isAuthServiceAvailable, metadata })
+  const rows = documentSettingsRows({ userId: callerUserId, isAuthServiceAvailable, metadata })
 
   return (
     <PanelSurfaceSkeleton titleWidthClassName="w-36">

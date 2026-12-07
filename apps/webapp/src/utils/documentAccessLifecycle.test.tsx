@@ -41,6 +41,10 @@ import {
 } from './documentAccessLifecycle'
 import { isDocumentEditingLocked, selectCanComment } from './documentAccessPolicy'
 
+type AuthState = ReturnType<typeof authStore.getState>
+const fakeProfile = (id: string) => ({ id }) as NonNullable<AuthState['profile']>
+const fakeSession = (id: string) => ({ id }) as NonNullable<AuthState['session']>
+
 const makeMetadata = (overrides?: Partial<DocumentMetadata>): DocumentMetadata => ({
   documentId: 'doc-1',
   slug: 'shared-pad',
@@ -74,7 +78,7 @@ describe('documentAccessLifecycle', () => {
     desktopPadGeometryActions.syncViewportMetrics(1280, 900)
     desktopPadGeometryActions.setDesktopLayout('bottom', true)
     desktopPadGeometryActions.syncChatOpen(false)
-    authStore.setState({ profile: { id: 'peer-2' } as any, session: { id: 'peer-2' } as any })
+    authStore.setState({ profile: fakeProfile('peer-2'), session: fakeSession('peer-2') })
     useStore.getState().setWorkspaceSettings({
       metadata: makeMetadata(),
       providerStatus: 'saved',
@@ -93,7 +97,7 @@ describe('documentAccessLifecycle', () => {
   })
 
   it('adopts owner using unified caller identity (session before profile)', () => {
-    authStore.setState({ profile: null, session: { id: 'new-owner' } as any })
+    authStore.setState({ profile: null, session: fakeSession('new-owner') })
     useStore.getState().setWorkspaceSetting('metadata', makeMetadata({ ownerId: null }))
 
     adoptOwner('doc-1', 'new-owner')
@@ -135,7 +139,7 @@ describe('documentAccessLifecycle', () => {
     expect(useStore.getState().settings.authorizedScope).toBe('readonly')
     expect(isDocumentEditingLocked()).toBe(true)
 
-    authStore.setState({ profile: { id: 'owner-1' } as any, session: { id: 'owner-1' } as any })
+    authStore.setState({ profile: fakeProfile('owner-1'), session: fakeSession('owner-1') })
     useStore.getState().setWorkspaceSetting('authorizedScope', 'read-write')
     lifecycle.applyStateless({ type: 'readOnly', state: true })
     expect(useStore.getState().settings.authorizedScope).toBe('read-write')
@@ -151,7 +155,7 @@ describe('documentAccessLifecycle', () => {
     const leaveRealtime = jest.fn().mockResolvedValue(undefined)
 
     // (a) Owner is never evicted.
-    authStore.setState({ profile: { id: 'owner-1' } as any, session: { id: 'owner-1' } as any })
+    authStore.setState({ profile: fakeProfile('owner-1'), session: fakeSession('owner-1') })
     let lifecycle = createOpenDocumentAccessLifecycle({
       documentId: 'doc-1',
       getSlug: () => 'shared-pad',
@@ -166,7 +170,7 @@ describe('documentAccessLifecycle', () => {
     lifecycle.dispose()
 
     // (b1) Explicit keptUserIds containing caller keeps grantee & refreshes metadata.
-    authStore.setState({ profile: { id: 'peer-2' } as any, session: { id: 'peer-2' } as any })
+    authStore.setState({ profile: fakeProfile('peer-2'), session: fakeSession('peer-2') })
     jest
       .mocked(fetchDocument)
       .mockResolvedValueOnce(
@@ -587,5 +591,51 @@ describe('documentAccessLifecycle', () => {
     })
     expect(closedRes).toEqual({ wasOpen: false, lostOpenAccess: true })
     expect(deleteDatabase).toHaveBeenCalledWith('doc-other')
+  })
+
+  it('keeps authorizedScope fail-closed when providerScope is still readonly after access refresh', async () => {
+    let providerScope: string | null | undefined = 'readonly'
+    useStore.getState().setWorkspaceSettings({
+      metadata: makeMetadata({ effectiveRole: 'comment', generalAccess: 'comment' }),
+      authorizedScope: 'readonly'
+    })
+
+    const lifecycle = createOpenDocumentAccessLifecycle({
+      documentId: 'doc-1',
+      getSlug: () => 'shared-pad',
+      getAuthorizedScope: () => providerScope,
+      stopReconnect: jest.fn(),
+      destroyProvider: jest.fn(),
+      leaveRealtime: jest.fn().mockResolvedValue(undefined)
+    })
+
+    // Fresh REST metadata promotes role to 'edit', but WS socket is still 'readonly' -> stay locked.
+    jest
+      .mocked(fetchDocument)
+      .mockResolvedValueOnce(makeMetadata({ effectiveRole: 'edit', generalAccess: 'edit' }))
+    await lifecycle.refreshAccessAfterShift()
+    expect(useStore.getState().settings.authorizedScope).toBe('readonly')
+    expect(isDocumentEditingLocked()).toBe(true)
+
+    // Once WS socket reconnects with 'read-write', refresh unlocks cleanly.
+    providerScope = 'read-write'
+    jest
+      .mocked(fetchDocument)
+      .mockResolvedValueOnce(makeMetadata({ effectiveRole: 'edit', generalAccess: 'edit' }))
+    await lifecycle.refreshAccessAfterShift()
+    expect(useStore.getState().settings.authorizedScope).toBe('read-write')
+    expect(isDocumentEditingLocked()).toBe(false)
+
+    // When providerScope is null (not 'readonly'), unlocking from 'readonly' clears the lock.
+    providerScope = null
+    useStore.getState().setWorkspaceSetting('authorizedScope', 'readonly')
+    jest
+      .mocked(fetchDocument)
+      .mockResolvedValueOnce(makeMetadata({ effectiveRole: 'edit', generalAccess: 'edit' }))
+    await lifecycle.refreshAccessAfterShift()
+    expect(useStore.getState().settings.authorizedScope).toBeNull()
+    expect(isDocumentEditingLocked()).toBe(false)
+
+    lifecycle.dispose()
   })
 })

@@ -1,6 +1,6 @@
 import { Tooltip } from '@components/ui/Tooltip'
 import { useAuthStore, useStore } from '@stores'
-import { canEditDocumentMetadata } from '@utils/isDocumentOwner'
+import { canEditDocumentMetadata, selectCallerUserId } from '@utils/documentAccessPolicy'
 import { twMerge } from '@utils/twMerge'
 import DOMPurify from 'dompurify'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -18,7 +18,7 @@ const DocTitle = ({ className }: { className?: string }) => {
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const docMetadata = useStore((state) => state.settings.metadata)
-  const profileId = useAuthStore((state) => state.profile?.id ?? state.session?.id)
+  const profileId = useAuthStore(selectCallerUserId)
   const canEdit = useStore((state) => canEditDocumentMetadata(state.settings.metadata, profileId))
 
   useEffect(() => {

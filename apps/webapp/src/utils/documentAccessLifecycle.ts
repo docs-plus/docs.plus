@@ -60,6 +60,16 @@ export interface OpenDocumentAccessLifecycle {
   dispose: () => void
 }
 
+function resolveNextAuthorizedScope(
+  nextRole: DocumentEffectiveRole,
+  currentScope: string | null | undefined,
+  providerScope: string | null | undefined
+): string | null | undefined {
+  if (!canEditDocument(nextRole) || providerScope === 'readonly') return 'readonly'
+  if (currentScope !== 'readonly') return currentScope
+  return providerScope === 'read-write' ? 'read-write' : null
+}
+
 const defaultNavigate = (to: string) => window.location.assign(to)
 
 let activeSession: OpenDocumentAccessLifecycle | null = null
@@ -101,7 +111,7 @@ export async function wipeSealedMirror(
       try {
         await persistence.clearData()
       } catch {
-        // Fall through to deleteDatabase below.
+        // Handled by deleteIndexedDatabase fallback below.
       }
     }
     // y-indexeddb.clearData() does not return its deleteDB() promise, so wait for deletion here too.
@@ -143,11 +153,7 @@ export function adoptOwner(documentId: string, ownerId: string): void {
   })
 }
 
-/**
- * Owns live document-access transitions, `4410` metadata refresh, legacy stateless access
- * frames, and every terminal teardown mode (`4409` blocking eviction, sealed hard-exit, and
- * voluntary self-leave) using the open pad's live `IndexeddbPersistence` handle.
- */
+/** Owns live access transitions, `4410` refresh, legacy stateless frames, and terminal teardown. */
 export function createOpenDocumentAccessLifecycle(
   config: OpenDocumentAccessLifecycleConfig
 ): OpenDocumentAccessLifecycle {
@@ -270,15 +276,11 @@ export function createOpenDocumentAccessLifecycle(
       pendingAccessRefreshRole = null
       const callerId = getCallerUserId()
       const nextRole = resolveEffectiveRole(fresh, callerId)
-      const currentScope = useStore.getState().settings.authorizedScope
-      const providerScope = config.getAuthorizedScope?.()
-      const nextScope = canEditDocument(nextRole)
-        ? currentScope === 'readonly'
-          ? providerScope === 'read-write'
-            ? 'read-write'
-            : null
-          : currentScope
-        : 'readonly'
+      const nextScope = resolveNextAuthorizedScope(
+        nextRole,
+        useStore.getState().settings.authorizedScope,
+        config.getAuthorizedScope?.()
+      )
 
       useStore.getState().setWorkspaceSettings({
         metadata: fresh,
@@ -375,7 +377,6 @@ export function createOpenDocumentAccessLifecycle(
     // Prefer the event's ownerId, fresh at seal time, over store metadata, which
     // can be stale for long-open tabs.
     const ownerId = data.ownerId !== undefined ? data.ownerId : metadata.ownerId
-    // (a) Owner stays connected.
     if (isDocumentOwner({ documentId: config.documentId, ownerId }, callerId)) {
       return { readOnlyChanged: false }
     }
@@ -383,7 +384,7 @@ export function createOpenDocumentAccessLifecycle(
     const slug = config.getSlug()
     const sealedDocPath = padUrlCore.format({ kind: 'document', slug }, { slug }, 'path')
 
-    // (b) Explicit keptUserIds from server: kept grantees refresh; excluded users exit immediately.
+    // Server sent keptUserIds: refresh kept grantees and exit everyone else.
     if (Array.isArray(data.keptUserIds)) {
       if (callerId && data.keptUserIds.includes(callerId)) {
         void refreshAccessAfterShift({ silent: true })
@@ -393,13 +394,12 @@ export function createOpenDocumentAccessLifecycle(
       return { readOnlyChanged: false }
     }
 
-    // (c) Legacy frame without keptUserIds: active grantees verify fail-closed via refresh.
+    // Legacy frame without keptUserIds: re-verify stored grantees fail-closed.
     if (callerId && metadata.documentId === config.documentId && metadata.storedGrantRole != null) {
       void refreshAccessAfterShift({ silent: true })
       return { readOnlyChanged: false }
     }
 
-    // (d) Ungranted viewer / anonymous: hard-exit immediately.
     void exitSealed(sealedDocPath)
     return { readOnlyChanged: false }
   }
@@ -476,15 +476,8 @@ export function createOpenDocumentAccessLifecycle(
 }
 
 /**
- * Voluntary self-leave (`DELETE /grants/me`) seam shared by Share and Settings -> Documents.
- * Zero TipTap/Yjs imports so Home `/` bundle stays clean.
- *
- * - Open `Invite only` pad: suppresses `AccessRemovedDialog` while in flight (promoting to
- *   blocking eviction if `revokeGrant` throws after a concurrent `4409`), tears down collab +
- *   chat + overlays, wipes the LIVE `IndexeddbPersistence` handle, and leaves Realtime.
- * - Open public pad: keeps the pad open without wiping live IndexedDB and refreshes access.
- * - Closed pad (other doc from Settings/Home): wipes the closed IDB database by name after
- *   `revokeGrant` succeeds.
+ * Voluntary self-leave seam shared by Share and Settings (zero TipTap/Yjs imports for Home).
+ * Wipes live IDB on open Invite-only pads, refreshes open public pads, or deletes closed IDB.
  */
 export async function leaveOpenDocument(args: {
   documentId: string

@@ -5,7 +5,6 @@ import {
   MenuItem,
   useContextMenuContext
 } from '@components/ui/ContextMenu'
-import { selectDocumentEditingLocked } from '@hooks/isDocumentEditingLocked'
 import { Icons } from '@icons'
 import { channelUnread, useChannelUnread } from '@services/channelUnread'
 import { headingChat } from '@services/headingChat'
@@ -13,6 +12,7 @@ import { padUrl } from '@services/padUrl'
 import { armCompareSection, useAuthStore, useStore } from '@stores'
 import { arriveAtHeading } from '@utils/arriveAtHeading'
 import { copyLinkToClipboard } from '@utils/clipboard'
+import { selectCallerUserId, selectDocumentEditingLocked } from '@utils/documentAccessPolicy'
 import type { ReactNode } from 'react'
 
 import { canDeleteSection, tocActions } from './hooks'
@@ -56,7 +56,7 @@ function TocContextMenuBody({
 }: Omit<TocContextMenuProps, 'headingId'> & { headingId: string }) {
   const { setIsOpen } = useContextMenuContext()
   const editor = useStore((s) => s.settings.editor.instance)
-  const profileId = useAuthStore((s) => s.profile?.id)
+  const profileId = useAuthStore(selectCallerUserId)
   const locked = useStore((s) => selectDocumentEditingLocked(s.settings, profileId))
   const closeMenu = () => setIsOpen(false)
 

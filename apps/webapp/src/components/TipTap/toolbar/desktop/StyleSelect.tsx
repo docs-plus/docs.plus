@@ -6,8 +6,8 @@ import {
 } from '@components/TipTap/block-style/blockStyle'
 import Select from '@components/ui/Select'
 import { Tooltip } from '@components/ui/Tooltip'
-import { isDocumentEditingLocked } from '@hooks/isDocumentEditingLocked'
 import { Editor } from '@tiptap/core'
+import { isDocumentEditingLocked } from '@utils/documentAccessPolicy'
 import { twMerge } from '@utils/twMerge'
 import { useCallback } from 'react'
 

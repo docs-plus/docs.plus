@@ -38,6 +38,13 @@ const ACCESS_ROLE_LABELS: Record<DocumentEffectiveRole, string> = {
   view: 'Can view'
 }
 
+const GENERAL_ACCESS_LABELS: Record<DocumentGeneralAccess, string> = {
+  invite: 'Invite only',
+  view: 'Anyone with the link can view',
+  comment: 'Anyone with the link can comment',
+  edit: 'Anyone with the link can edit'
+}
+
 /**
  * Single client caller identity across auth hydration stages: prefers `profile.id`,
  * falling back to `session.id` before the profile query lands.
@@ -49,9 +56,8 @@ export const selectCallerUserId = (
 export const getCallerUserId = (): string | undefined => selectCallerUserId(authStore.getState())
 
 /**
- * The server's strict owner rule (`lib/documentAccess.ts`), plus one client rule. The store
- * seeds metadata without a documentId and fills it after the fetch, so no answer here
- * says yes before documentId lands. Otherwise owner or open controls flash on a stranger.
+ * Mirrors `lib/documentAccess.ts` plus one client guard: answers false until `documentId` lands
+ * so owner controls never flash before metadata hydrates.
  */
 export const isDocumentOwner = (
   metadata: DocumentOwnerFields | undefined | null,
@@ -90,6 +96,9 @@ export const canManageDocumentAccess = (role: DocumentEffectiveRole): boolean =>
 
 export const formatAccessRoleLabel = (role: DocumentEffectiveRole): string =>
   ACCESS_ROLE_LABELS[role]
+
+export const formatGeneralAccessLabel = (generalAccess: DocumentGeneralAccess): string =>
+  GENERAL_ACCESS_LABELS[generalAccess] ?? GENERAL_ACCESS_LABELS.edit
 
 /**
  * Duplicate is allowed for any readable document: owners, public/open pads, and
@@ -146,7 +155,6 @@ export function isDocumentAccessReadOnly(
   return !canEditDocument(resolveEffectiveRole(settings.metadata, userId, settings.authorizedScope))
 }
 
-/** Resolve the current user's effective access role from workspace settings. */
 export const selectDocumentEffectiveRole = (
   settings: Workspace,
   userId?: string | null

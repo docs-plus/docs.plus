@@ -2,12 +2,12 @@ import AppendHeadingButton from '@components/pages/document/components/AppendHea
 import { headingLabel } from '@components/TipTap/placeholders'
 import { ContextMenu } from '@components/ui/ContextMenu'
 import { DndContext, DragOverlay } from '@dnd-kit/core'
-import { selectDocumentEditingLocked } from '@hooks/isDocumentEditingLocked'
 import { Icons } from '@icons'
 import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
 import { selectDocumentId, useAuthStore, useChatStore, useStore } from '@stores'
 import type { TocItem as TocItemType } from '@types'
+import { selectCallerUserId, selectDocumentEditingLocked } from '@utils/documentAccessPolicy'
 import { twMerge } from '@utils/twMerge'
 import { resolveHeadingUnreadCount } from '@utils/unreadDisplay'
 import React, { useCallback, useMemo, useRef, useState } from 'react'
@@ -115,7 +115,7 @@ function TocDesktopComponent({ className = '' }: TocDesktopProps) {
 
   useTocAutoScroll()
 
-  const profileId = useAuthStore((s) => s.profile?.id)
+  const profileId = useAuthStore(selectCallerUserId)
   const workspaceId = useStore(selectDocumentId)
   const locked = useStore((s) => selectDocumentEditingLocked(s.settings, profileId))
   const isOffline = useStore((s) => isTocMoveOffline(s.settings.providerStatus))

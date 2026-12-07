@@ -1,9 +1,9 @@
 import { Icons } from '@components/icons/registry'
 import * as toast from '@components/toast'
 import { copyToClipboard } from '@docs.plus/extension-hyperlink'
-import { isDocumentEditingLocked } from '@hooks/isDocumentEditingLocked'
 import type { SheetDataMap } from '@stores'
 import { useSheetStore } from '@stores'
+import { isDocumentEditingLocked } from '@utils/documentAccessPolicy'
 import type { ReactNode } from 'react'
 
 import { applyEdit } from './commands/applyEdit'

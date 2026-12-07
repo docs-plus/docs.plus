@@ -1,5 +1,5 @@
-import { canDesktopEditorBeEditable } from '@hooks/isDocumentEditingLocked'
 import { useStore } from '@stores'
+import { canDesktopEditorBeEditable } from '@utils/documentAccessPolicy'
 import { MOTION_OVERLAY_IN_MS, prefersReducedMotion } from '@utils/motion'
 import { type SashReleaseStep, stepSashRelease } from '@utils/resolveDesktopPadGeometry'
 import { useCallback, useRef, useState } from 'react'

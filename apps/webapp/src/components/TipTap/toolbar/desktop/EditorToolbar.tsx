@@ -9,12 +9,6 @@ import {
   popoverPanelClassName,
   PopoverTrigger
 } from '@components/ui/Popover'
-import {
-  canCommentInDocument,
-  isDocumentEditingLocked,
-  selectCanComment,
-  selectDocumentEditingLocked
-} from '@hooks/isDocumentEditingLocked'
 import useReRenderOnEditorTransaction from '@hooks/useReRenderOnEditorTransaction'
 import { Icons } from '@icons'
 import useCopyDocumentToClipboard from '@pages/document/hooks/useCopyDocumentToClipboard'
@@ -27,6 +21,13 @@ import {
   useStore,
   withInProgressBookmarks
 } from '@stores'
+import {
+  canCommentInDocument,
+  isDocumentEditingLocked,
+  selectCallerUserId,
+  selectCanComment,
+  selectDocumentEditingLocked
+} from '@utils/documentAccessPolicy'
 import dynamic from 'next/dynamic'
 import React, { useEffect } from 'react'
 
@@ -76,9 +77,11 @@ const EditorToolbar = ({ qr, isHidden = false }: EditorToolbarProps) => {
   )
   // The bones and the loaded bar share one rule, so the swap moves no control.
   const isSignedIn = useAuthStore(selectIsSignedIn)
-  const profileId = useAuthStore((state) => state.profile?.id)
-  const editingLocked = useStore((state) => selectDocumentEditingLocked(state.settings, profileId))
-  const canComment = useStore((state) => selectCanComment(state.settings, profileId))
+  const callerUserId = useAuthStore(selectCallerUserId)
+  const editingLocked = useStore((state) =>
+    selectDocumentEditingLocked(state.settings, callerUserId)
+  )
+  const canComment = useStore((state) => selectCanComment(state.settings, callerUserId))
   const inProgressBookmarks = useChatStore(selectInProgressBookmarkCount)
   const settings = useSettingsOpener()
 
