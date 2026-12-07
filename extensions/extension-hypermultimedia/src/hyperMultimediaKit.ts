@@ -5,6 +5,7 @@ import { MediaResizeControls } from './extensions/mediaResizeControls'
 import { MediaResizeGripper } from './extensions/mediaResizeGripper'
 import { HYPER_MULTIMEDIA_KIT_EXTENSION_NAME } from './kitStorage'
 import type { MediaLoadingShellOption } from './loading'
+import { createDisabledMediaMarkdownExtension } from './markdown/typedMediaMarkdown'
 import { Audio, AudioOptions } from './nodes/audio/audio'
 import { Image } from './nodes/image/image'
 import type { ImageOptions } from './nodes/image/types'
@@ -97,6 +98,7 @@ export const HyperMultimediaKit = Extension.create<HyperMultimediaKitOptions>({
     const extensions = []
     const resizableMedia: string[] = []
     const mediaNodeNames: string[] = []
+    const disabledMedia: string[] = []
 
     const addMediaExtension = (media: MediaExtension, mediaOptions: any) => {
       if (mediaOptions !== false) {
@@ -107,6 +109,8 @@ export const HyperMultimediaKit = Extension.create<HyperMultimediaKitOptions>({
         if (mediaOptions?.resizeGripper !== false && media.name !== 'x') {
           resizableMedia.push(media.name)
         }
+      } else {
+        disabledMedia.push(media.name)
       }
     }
 
@@ -134,6 +138,10 @@ export const HyperMultimediaKit = Extension.create<HyperMultimediaKitOptions>({
         })
       )
       extensions.push(MediaDeleteKeys.configure({ mediaNodes: mediaNodeNames }))
+    }
+
+    if (disabledMedia.length > 0) {
+      extensions.push(createDisabledMediaMarkdownExtension(disabledMedia))
     }
 
     return extensions

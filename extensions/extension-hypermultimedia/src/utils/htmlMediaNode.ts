@@ -22,6 +22,46 @@ import { omitNullishAndFalse, type StyleLayoutOptions } from './utils'
 export const MEDIA_PRELOAD_VALUES = ['none', 'metadata', 'auto'] as const
 export type MediaPreload = (typeof MEDIA_PRELOAD_VALUES)[number]
 
+const HTML_MEDIA_BOOLEAN_ATTR_KEYS = ['controls', 'autoplay', 'loop', 'muted'] as const
+type HtmlMediaBooleanAttr = (typeof HTML_MEDIA_BOOLEAN_ATTR_KEYS)[number]
+export type HtmlMediaBooleanOptions = Partial<Record<HtmlMediaBooleanAttr, boolean>>
+
+function parseHtmlMediaBoolean(
+  element: HTMLElement,
+  key: HtmlMediaBooleanAttr,
+  fallback: boolean
+): boolean {
+  if (element.hasAttribute(key)) {
+    return element.getAttribute(key)?.trim().toLowerCase() !== 'false'
+  }
+  const dataValue = element.getAttribute(`data-${key}`)?.trim().toLowerCase()
+  return dataValue === 'false' ? false : dataValue === 'true' ? true : fallback
+}
+
+/** Shared `controls`/`autoplay`/`loop`/`muted` attribute specs with boolean HTML parsing. */
+export function htmlMediaBooleanAttributes(
+  options: HtmlMediaBooleanOptions
+): Record<
+  HtmlMediaBooleanAttr,
+  { default: boolean; parseHTML: (element: HTMLElement) => boolean }
+> {
+  return Object.fromEntries(
+    HTML_MEDIA_BOOLEAN_ATTR_KEYS.map((key) => {
+      const fallback = Boolean(options[key])
+      return [
+        key,
+        {
+          default: fallback,
+          parseHTML: (element: HTMLElement) => parseHtmlMediaBoolean(element, key, fallback)
+        }
+      ]
+    })
+  ) as Record<
+    HtmlMediaBooleanAttr,
+    { default: boolean; parseHTML: (element: HTMLElement) => boolean }
+  >
+}
+
 export interface HtmlMediaNodeConfig {
   tag: 'video' | 'audio'
   /** Written onto the media element; doubles as the update() remount-key list. */
@@ -38,7 +78,8 @@ function pickMediaElementAttrs(
 ): Record<string, unknown> {
   const picked: Record<string, unknown> = {}
   for (const key of keys) {
-    picked[key] = key === 'src' ? (node.attrs.src ?? HTMLAttributes.src) : node.attrs[key]
+    const value = key === 'src' ? (node.attrs.src ?? HTMLAttributes.src) : node.attrs[key]
+    picked[key] = value === true ? '' : value
   }
   return omitNullishAndFalse(picked)
 }
@@ -73,6 +114,10 @@ export function createHtmlMediaNodeView(
         }
       }
     )
+    // `setAttribute('muted', '')` only sets `defaultMuted` on scripted elements, not live `muted`.
+    if (node.attrs.muted === true) {
+      media.muted = true
+    }
 
     content.append(media)
 
@@ -145,7 +190,7 @@ export function createHtmlMediaNodeView(
 
 export function renderHtmlMediaHTML(
   config: HtmlMediaNodeConfig,
-  options: StyleLayoutOptions,
+  options: StyleLayoutOptions & HtmlMediaBooleanOptions,
   {
     node,
     HTMLAttributes
@@ -170,6 +215,13 @@ export function renderHtmlMediaHTML(
   const { media: style, figure } = captionLayoutCss(layoutProps, caption != null)
 
   const htmlAttributes = pickMediaElementAttrs(node, HTMLAttributes, config.elementAttrKeys)
+  // Keep native boolean attrs absent when false so static HTML hides controls, while
+  // recording explicit `data-*="false"` markers for true-by-default flags across round trips.
+  for (const key of HTML_MEDIA_BOOLEAN_ATTR_KEYS) {
+    if (node.attrs[key] === false && (key === 'controls' || options[key] === true)) {
+      htmlAttributes[`data-${key}`] = 'false'
+    }
+  }
 
   // The parse rule targets the inner element and the wrapper's inline style is
   // never read back, so size and placement must ride the element itself. Kept out

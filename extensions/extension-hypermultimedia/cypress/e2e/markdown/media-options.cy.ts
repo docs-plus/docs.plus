@@ -193,6 +193,17 @@ describe('Markdown media options', () => {
       expectAttrs('video', { poster: null, src: FIXTURES.video })
       cy.getMarkdown().should('not.include', 'javascript')
     })
+
+    it('clears angle-bracketed and escaped dangerous image schemes when an option block follows', () => {
+      for (const payload of [
+        '![bad](<javascript:alert(1)>){width=10}',
+        '![bad](javascript\\:alert(1)){width=10}'
+      ]) {
+        cy.setMarkdown(payload)
+        expectAttrs('image', { src: '', alt: 'bad', width: 10 })
+        cy.getMarkdown().should('not.include', 'javascript')
+      }
+    })
   })
 
   describe('old in-parenthesis size', () => {

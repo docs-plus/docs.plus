@@ -20,32 +20,56 @@ const element = setupPlayground({
 
 const params = new URLSearchParams(window.location.search)
 const loadingShell = params.get('loadingShell') !== 'false'
+const lazyMedia = params.get('lazy') === 'true'
+const lazyEmbedOption = lazyMedia ? { HTMLAttributes: { loading: 'lazy' } } : true
 const uploadedParam = params.get('uploaded') === 'true'
 // `?blockquote=off` removes StarterKit's blockquote so specs can assert rejected
 // twitter-tweet markup falls through to nothing instead of a blockquote node.
 const blockquoteOff = params.get('blockquote') === 'off'
+// `?disable=youtube,vimeo` disables specific kit nodes for clean-room fallback specs.
+const disabledNodes = new Set(
+  (params.get('disable') ?? '')
+    .split(',')
+    .map((name) => name.trim().toLowerCase())
+    .filter(Boolean)
+)
+// `?links=off` drops all link marks; `?links=starterkit` uses StarterKit's default Link mark.
+const linksMode = params.get('links')
 
 const editor = new Editor({
   element,
   extensions: [
-    StarterKit.configure({ link: false, ...(blockquoteOff ? { blockquote: false } : {}) }),
-    Markdown.configure(),
-    Hyperlink.configure({
-      autolink: true,
-      linkOnPaste: false,
-      shouldAutoLink: (url: string) => !isMediaUrl(url)
+    StarterKit.configure({
+      ...(linksMode === 'starterkit' ? {} : { link: false }),
+      ...(blockquoteOff ? { blockquote: false } : {})
     }),
+    Markdown.configure(),
+    ...(linksMode === 'off' || linksMode === 'starterkit'
+      ? []
+      : [
+          Hyperlink.configure({
+            autolink: true,
+            linkOnPaste: false,
+            shouldAutoLink: (url: string) => !isMediaUrl(url)
+          })
+        ]),
     HyperMultimediaKit.configure({
-      Image: { inline: params.get('inlineImage') === 'true' },
-      Video: true,
-      Audio: true,
-      Youtube: true,
-      Vimeo: true,
-      SoundCloud: true,
-      Spotify: true,
-      Loom: true,
-      X:
-        params.get('xOptions') === 'custom'
+      Image: disabledNodes.has('image')
+        ? false
+        : {
+            inline: params.get('inlineImage') === 'true',
+            ...(lazyMedia ? { HTMLAttributes: { loading: 'lazy', decoding: 'async' } } : {})
+          },
+      Video: disabledNodes.has('video') ? false : true,
+      Audio: disabledNodes.has('audio') ? false : true,
+      Youtube: disabledNodes.has('youtube') ? false : lazyEmbedOption,
+      Vimeo: disabledNodes.has('vimeo') ? false : lazyEmbedOption,
+      SoundCloud: disabledNodes.has('soundcloud') ? false : lazyEmbedOption,
+      Spotify: disabledNodes.has('spotify') ? false : lazyEmbedOption,
+      Loom: disabledNodes.has('loom') ? false : lazyEmbedOption,
+      X: disabledNodes.has('x')
+        ? false
+        : params.get('xOptions') === 'custom'
           ? { theme: 'dark', lang: 'fr', hide_media: true, hide_thread: true, dnt: false }
           : true,
       loadingShell,

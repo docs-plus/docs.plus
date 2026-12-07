@@ -1,10 +1,11 @@
-import type {
-  JSONContent,
-  MarkdownLexerConfiguration,
-  MarkdownParseHelpers,
-  MarkdownRendererHelpers,
-  MarkdownToken,
-  RenderContext
+import {
+  Extension,
+  type JSONContent,
+  type MarkdownLexerConfiguration,
+  type MarkdownParseHelpers,
+  type MarkdownRendererHelpers,
+  type MarkdownToken,
+  type RenderContext
 } from '@tiptap/core'
 
 import { isValidLoomUrl } from '../nodes/loom/helper'
@@ -108,8 +109,8 @@ const OPTION_NAMES: Partial<Record<MarkdownOptionKey, string>> = {
 
 const KEY_FOR_NAME = new Map(Object.entries(OPTION_NAMES).map(([key, name]) => [name, key]))
 
-// CommonMark allows one level of balanced parentheses in a link destination.
-const DESTINATION = String.raw`(?<src>[^\s()]+(?:\([^\s()]*\)[^\s()]*)*)`
+// CommonMark allows angle-bracketed destinations or one level of balanced parentheses.
+const DESTINATION = String.raw`(?<src><[^<>\n]+>|[^\s()<][^\s()]*(?:\([^\s()]*\)[^\s()]*)*)`
 const TITLE = String.raw`(?:\s+(?<title>"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'))?`
 // The old in-parenthesis size form, kept on import only. It reads like an option block.
 const LEGACY_SIZE = String.raw`(?<legacy>(?:\s+width=\d+)?(?:\s+height=\d+)?)`
@@ -124,6 +125,10 @@ const encodeDestination = (src: unknown): string =>
     .replace(/\)/g, '%29')
 
 const unescapeMarkdown = (text: string): string => text.replace(ESCAPED_PUNCTUATION_RE, '$1')
+
+// Strip CommonMark angle brackets and backslash escapes before checking URL schemes.
+const decodeDestination = (raw: string): string =>
+  unescapeMarkdown(raw.startsWith('<') && raw.endsWith('>') ? raw.slice(1, -1) : raw)
 
 /** Reads `{key=value …}` into attrs. Unknown keys and values that fail their check are dropped. */
 function readOptionBlock(
@@ -261,10 +266,10 @@ export function createTypedMediaMarkdownHooks(
       start: (src: string) => src.indexOf(`![${nodeName}]`),
       tokenize: (src: string) => {
         const match = pattern.exec(src)
-        if (!match?.groups || !TYPED_MEDIA_SRC_VALIDATORS[nodeName](match.groups.src)) {
-          return undefined
-        }
-        const resolved = resolveSrc(match.groups.src)
+        if (!match?.groups) return undefined
+        const href = decodeDestination(match.groups.src)
+        if (!TYPED_MEDIA_SRC_VALIDATORS[nodeName](href)) return undefined
+        const resolved = resolveSrc(href)
         if (!resolved) return undefined
         const { caption, options } = readMediaTail(match.groups, keys)
         return {
@@ -298,15 +303,15 @@ export function createTypedMediaMarkdownHooks(
   }
 }
 
+const IMAGE_PREFIX = String.raw`^!\[(?<alt>(?:[^\[\]\\\n]|\\.)*)\]\(${DESTINATION}${TITLE}`
+
 /**
  * `image` keeps marked's own `image` token for the plain form, and claims only `![alt](src){…}`.
  * Never route a reserved alt to its node type here: a typed node registers its tokenizer only
  * when it is enabled, and a node type the schema lacks blanks the document.
  */
 export function createImageMarkdownHooks(keys: readonly MarkdownOptionKey[]): MediaMarkdownHooks {
-  const pattern = new RegExp(
-    String.raw`^!\[(?<alt>(?:[^\[\]\\\n]|\\.)*)\]\(${DESTINATION}${TITLE}\)${OPTION_BLOCK}`
-  )
+  const pattern = new RegExp(String.raw`${IMAGE_PREFIX}\)${OPTION_BLOCK}`)
 
   return {
     markdownTokenName: 'image',
@@ -319,16 +324,17 @@ export function createImageMarkdownHooks(keys: readonly MarkdownOptionKey[]): Me
         const match = pattern.exec(src)
         if (!match?.groups) return undefined
         const alt = unescapeMarkdown(match.groups.alt)
+        const href = decodeDestination(match.groups.src)
         // marked tries the last tokenizer registered first, and Tiptap registers by priority.
         // So `x` (priority 101) runs after this tokenizer, and every other typed node before it.
-        if (isTypedMediaAlt(alt) && TYPED_MEDIA_SRC_VALIDATORS[alt](match.groups.src)) {
+        if (isTypedMediaAlt(alt) && TYPED_MEDIA_SRC_VALIDATORS[alt](href)) {
           return undefined
         }
         const { caption, options } = readMediaTail(match.groups, keys)
         return {
           type: 'image',
           raw: match[0],
-          href: match.groups.src,
+          href,
           text: alt,
           title: caption,
           options
@@ -359,4 +365,71 @@ export function createImageMarkdownHooks(keys: readonly MarkdownOptionKey[]): Me
       return `![${alt}]${writeMediaTail(attrs, keys, pickDefaults(this.options, keys))}`
     }
   }
+}
+
+const DISABLED_MEDIA_TOKEN_NAME = 'hm_disabled_media'
+
+const DISABLED_MEDIA_PATTERN = new RegExp(
+  String.raw`${IMAGE_PREFIX}${LEGACY_SIZE}\)(?:${OPTION_BLOCK})?`
+)
+
+/**
+ * Fallback Markdown parser for media nodes disabled in `HyperMultimediaKit`.
+ * Degrades `![alt](src "caption"){…}` lines to plain links instead of broken images.
+ * Falls back to URL text when the schema has no link mark.
+ */
+export function createDisabledMediaMarkdownExtension(disabledNodes: readonly string[]): Extension {
+  const disabled = new Set(disabledNodes)
+
+  return Extension.create({
+    name: 'disabledMediaMarkdown',
+    // Lower than the 100 default so marked registers this tokenizer last and runs it first.
+    priority: 99,
+    markdownTokenName: DISABLED_MEDIA_TOKEN_NAME,
+
+    markdownTokenizer: {
+      name: DISABLED_MEDIA_TOKEN_NAME,
+      level: 'inline' as const,
+      start: (src: string) => src.indexOf('!['),
+      tokenize: (src: string): MarkdownToken | undefined => {
+        const match = DISABLED_MEDIA_PATTERN.exec(src)
+        if (!match?.groups) return undefined
+        const alt = unescapeMarkdown(match.groups.alt)
+        const href = decodeDestination(match.groups.src)
+        const isTyped = isTypedMediaAlt(alt) && TYPED_MEDIA_SRC_VALIDATORS[alt](href)
+        const kind = isTyped ? alt : 'image'
+        if (!disabled.has(kind)) return undefined
+        if (!isTyped && match.groups.legacy) return undefined
+        return {
+          type: DISABLED_MEDIA_TOKEN_NAME,
+          raw: match[0],
+          href,
+          text: alt,
+          caption: readCaptionTitle(match.groups.title)
+        }
+      }
+    },
+
+    parseMarkdown: (token: MarkdownToken, helpers: MarkdownParseHelpers) => {
+      const href = typeof token.href === 'string' ? token.href : ''
+      const alt = typeof token.text === 'string' ? token.text : ''
+      const caption = typeof token.caption === 'string' ? token.caption : ''
+      if (!isSafeMediaSrc(href)) {
+        const safeLabel = caption || alt
+        return safeLabel ? helpers.createTextNode(safeLabel) : []
+      }
+      const label = caption || alt || href
+      const linked = helpers.parseInline([
+        {
+          type: 'link',
+          raw: token.raw,
+          href,
+          text: label,
+          tokens: [{ type: 'escape', raw: label, text: label }]
+        }
+      ])
+      if (linked.some((node) => (node.marks?.length ?? 0) > 0)) return linked
+      return helpers.createTextNode(caption ? `${caption} (${href})` : href)
+    }
+  })
 }

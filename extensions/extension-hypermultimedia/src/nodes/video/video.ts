@@ -9,6 +9,7 @@ import {
 } from '../../utils/embedKit'
 import {
   createHtmlMediaNodeView,
+  htmlMediaBooleanAttributes,
   type HtmlMediaNodeConfig,
   type MediaPreload,
   renderHtmlMediaHTML
@@ -107,18 +108,7 @@ export const Video = Node.create<VideoOptions>({
           return isSafeMediaSrc(src) ? src : null
         }
       },
-      controls: {
-        default: this.options.controls
-      },
-      autoplay: {
-        default: this.options.autoplay
-      },
-      loop: {
-        default: this.options.loop
-      },
-      muted: {
-        default: this.options.muted
-      },
+      ...htmlMediaBooleanAttributes(this.options),
       poster: {
         default: this.options.poster
       },

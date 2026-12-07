@@ -90,7 +90,11 @@ Outside docs.plus, a renderer shows the media and prints the block as plain text
 
 Reserved alts — `audio`, `video`, `youtube`, `vimeo`, `soundcloud`, `spotify`, `loom`, `x` — route to the matching node. A GFM image token would otherwise create an `image` node.
 
-Routing needs two things. The node must be enabled in the kit, and the URL must validate for that node type. Validation means a provider URL for the embeds. For `audio` and `video`, the URL must end in a media file extension, with no query string or fragment. The path before the extension may hold only letters, digits, `_`, `-` and `/`. A token that fails either check imports as a plain `image` node, so `![audio](https://files.example.com/podcast?id=42)` becomes an image. The fallback is silent. The image keeps the caption and the layout keys, but the player options are lost. No option widens the check. To keep such a file as `audio` or `video`, serve it from a path that ends in its extension, or store the document as JSON.
+Routing needs two things. The node must be enabled in the kit, and the URL must validate for that node type. Validation means a provider URL for the embeds. For `audio` and `video`, the URL must end in a media file extension, with no query string or fragment. The path before the extension may hold only letters, digits, `_`, `-` and `/`.
+
+When a node is disabled in the kit (such as `Youtube: false`, `Video: false`, or `Image: false`), its Markdown line degrades to a plain link. The link uses the caption when present, else the alt text or URL, and drops any `{…}` option block. When the schema has no link mark (`link` or `hyperlink`), the line degrades to plain URL text instead.
+
+When the node is enabled but the URL fails validation, the token imports as a plain `image` node. For example, `![audio](https://files.example.com/podcast?id=42)` becomes an image. The fallback is silent. The image keeps the caption and the layout keys, but the player options are lost. No option widens the check. To keep such a file as `audio` or `video`, serve it from a path that ends in its extension, or store the document as JSON.
 
 - `audio` extensions: `mp3`, `wav`, `aac`, `flac`, `ogg`, `m4a`, `aiff`, `ape`, `asf`, `m4p`, `m4b`, `mp2`, `mpc`, `wma`, `webm`, `opus`, `ra`, `rm`, `wavpack`, `wv`.
 - `video` extensions: `mp4`, `avi`, `mov`, `wmv`, `flv`, `mkv`, `3gp`, `3g2`, `asf`, `divx`, `m4v`, `mpg`, `m2v`, `m4p`, `mts`, `m2ts`, `ogv`, `rm`, `rmvb`, `ts`, `vob`, `webm`, `qt`, `f4v`.
@@ -116,6 +120,8 @@ HTML content, from `setContent` or a paste, makes a media node only from the mar
 | `x`          | `<blockquote class="twitter-tweet">` that holds an `<a href="…">` to the post                        |
 
 The editor drops any other `<iframe>`, `<video>` or `<audio>`, such as a bare YouTube `<iframe>`.
+
+When `video` or `audio` has `controls: false`, HTML export omits the native `controls` attribute and writes `data-controls="false"`. Exported HTML then hides player controls, and parsing reads `controls: false` back cleanly. Native boolean attributes (`controls`, `autoplay`, `loop`, `muted`) parse both bare and `"true"`/`"false"` forms to real booleans.
 
 An iframe `src` takes the provider's embed URL, or any URL its insert command takes. `youtube`, `vimeo`, `soundcloud` and `spotify` store the page URL, such as `https://www.youtube.com/watch?v=<id>`. The scheme gate checks the `video`, `audio`, `youtube` and `vimeo` `src`. The other embeds keep only a URL that passes their provider check.
 

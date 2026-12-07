@@ -6,6 +6,7 @@ import { createTypedMediaMarkdownHooks } from '../../markdown/typedMediaMarkdown
 import { EMBED_LAYOUT_ATTR_KEYS, layoutAttrDefaults } from '../../utils/embedKit'
 import {
   createHtmlMediaNodeView,
+  htmlMediaBooleanAttributes,
   type HtmlMediaNodeConfig,
   type MediaPreload,
   renderHtmlMediaHTML
@@ -92,18 +93,7 @@ export const Audio = Node.create<AudioOptions>({
           return isSafeMediaSrc(src) ? src : null
         }
       },
-      controls: {
-        default: this.options.controls
-      },
-      autoplay: {
-        default: this.options.autoplay
-      },
-      loop: {
-        default: this.options.loop
-      },
-      muted: {
-        default: this.options.muted
-      },
+      ...htmlMediaBooleanAttributes(this.options),
       preload: {
         default: this.options.preload
       },

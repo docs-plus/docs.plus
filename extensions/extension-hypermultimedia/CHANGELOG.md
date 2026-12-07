@@ -18,6 +18,9 @@ historical Conventional Commits format. The project adheres to
 
 ### Fixed
 
+- Iframe embed node views write host `HTMLAttributes` (such as `loading="lazy"`) and `referrerpolicy` before `src`, so off-screen embeds defer loading ([#734](https://github.com/docs-plus/docs.plus/issues/734)).
+- Preserved `video` and `audio` `controls: false` across HTML export, `setContent`, and copy/paste by omitting the native `controls` attribute and emitting `data-controls="false"`. Parsed `controls`, `autoplay`, `loop`, and `muted` into real booleans and synced `muted` onto live media elements ([#717](https://github.com/docs-plus/docs.plus/issues/717)).
+- Degraded Markdown lines for disabled media nodes to plain links instead of broken `image` nodes or leaked `{…}` options ([#716](https://github.com/docs-plus/docs.plus/issues/716)). Schemas without a link mark render plain URL text, and unsafe destinations stay plain text.
 - Synced `updatedNode.attrs.alt` to the live `<img>` DOM attribute inside `createImageNodeView`'s
   `update()` handler so editing or undoing image `alt` text updates the rendered element in place
   without a reload ([#798](https://github.com/docs-plus/docs.plus/issues/798)).

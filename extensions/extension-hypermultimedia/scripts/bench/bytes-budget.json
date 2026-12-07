@@ -1,5 +1,5 @@
 {
-  "note": "Gzip byte limits for head, raised on purpose to the measured head for #798 (image Alt text toolbar action + live img alt DOM sync). Raise a limit only on purpose, in the same change. helperOnlyGz is null until this package opts into keepPureAnnotations: true, so upstream @tiptap/* and prosemirror-* bumps do not fail PR CI.",
-  "starterKitAppGz": 36570,
+  "note": "Gzip byte limits for head, updated for #717, #716, #723, #734, and the earlier 4cc2332cc URL gate. Raise a limit only on purpose, in the same change. helperOnlyGz stays null until keepPureAnnotations: true is enabled, so upstream bumps do not fail PR CI.",
+  "starterKitAppGz": 37190,
   "helperOnlyGz": null
 }

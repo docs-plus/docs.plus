@@ -84,20 +84,40 @@ function bindIframeSyncLoadingHost<TOptions extends IframeEmbedNodeOptions>(
   return (el, width, height) => config.syncLoadingHost!(el, width, height, attrs, options)
 }
 
+function isBlockedIframeAttr(key: string): boolean {
+  const lower = key.toLowerCase()
+  return (
+    lower === 'src' ||
+    lower === 'srcdoc' ||
+    lower === 'width' ||
+    lower === 'height' ||
+    lower.startsWith('on')
+  )
+}
+
 function writeIframeAttributes(
   iframe: HTMLIFrameElement,
   embedUrl: string,
-  iframeAttrs: Record<string, string | number | boolean>
+  iframeAttrs: Record<string, string | number | boolean>,
+  htmlAttributes: Record<string, unknown>,
+  nodeName: string
 ): void {
-  iframe.setAttribute('src', embedUrl)
-  // Document Referrer-Policy is same-origin (no Referer cross-origin), which makes
-  // YouTube/Vimeo reject the embed; element-level policy still sends the origin.
-  iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin')
-
-  for (const [key, value] of Object.entries(iframeAttrs)) {
-    if (key === 'width' || key === 'height') continue
+  // Apply host HTMLAttributes (such as `loading="lazy"`) and policy before `src`,
+  // because browsers evaluate them when `src` is assigned.
+  for (const [key, value] of Object.entries(
+    mergeAttributes(htmlAttributes, {
+      'data-node-name': nodeName,
+      // Document Referrer-Policy is same-origin (no Referer cross-origin), which makes
+      // YouTube/Vimeo reject the embed; element-level policy still sends the origin.
+      referrerpolicy: 'strict-origin-when-cross-origin',
+      ...iframeAttrs
+    })
+  )) {
+    if (isBlockedIframeAttr(key) || value == null) continue
     iframe.setAttribute(key, String(value))
   }
+
+  iframe.setAttribute('src', embedUrl)
 }
 
 export function createIframeEmbedNodeView<TOptions extends IframeEmbedNodeOptions>(
@@ -135,15 +155,7 @@ export function createIframeEmbedNodeView<TOptions extends IframeEmbedNodeOption
       dims.height
     )
 
-    writeIframeAttributes(iframe, embedUrl, resolvedAttrs)
-
-    Object.entries(mergeAttributes(options.HTMLAttributes, { 'data-node-name': name })).forEach(
-      ([key, value]) => {
-        if (value !== undefined && value !== null) {
-          iframe.setAttribute(key, String(value))
-        }
-      }
-    )
+    writeIframeAttributes(iframe, embedUrl, resolvedAttrs, options.HTMLAttributes, name)
 
     content.append(iframe)
     const syncLoadingHost = bindIframeSyncLoadingHost(config, node.attrs, options)
@@ -256,13 +268,19 @@ export function renderIframeEmbedHTML<TOptions extends IframeEmbedNodeOptions>(
     { [config.dataVideoAttr]: '', class: config.renderWrapperClass, style },
     [
       'iframe',
-      mergeAttributes(options.HTMLAttributes, nodeHTMLAttributes, {
-        // Match the live node-view: element-level policy overrides the document's
-        // same-origin Referrer-Policy so YouTube/Vimeo accept the serialized embed.
-        referrerpolicy: 'strict-origin-when-cross-origin',
-        src: embedUrl,
-        ...iframeAttrs
-      })
+      mergeAttributes(
+        Object.fromEntries(
+          Object.entries(options.HTMLAttributes ?? {}).filter(([key]) => !isBlockedIframeAttr(key))
+        ),
+        nodeHTMLAttributes,
+        {
+          // Match the live node-view: element-level policy overrides the document's
+          // same-origin Referrer-Policy so YouTube/Vimeo accept the serialized embed.
+          referrerpolicy: 'strict-origin-when-cross-origin',
+          src: embedUrl,
+          ...iframeAttrs
+        }
+      )
     ]
   ]
   return wrapRenderWithCaption(rendered, caption, figure)
