@@ -7,7 +7,14 @@ export interface RoutePolicy {
 }
 
 const DOCUMENT_SHELL_PATHS = new Set(['/[...slugs]', '/editor', '/c/[channelId]'])
-const UTILITY_PATHS = new Set(['/privacy', '/terms', '/mcp', '/oauth/consent', '/receive'])
+const UTILITY_PATHS = new Set([
+  '/privacy',
+  '/terms',
+  '/mcp',
+  '/oauth/consent',
+  '/receive',
+  '/invite'
+])
 
 function isDocumentShellPath(pathname: string): boolean {
   return DOCUMENT_SHELL_PATHS.has(pathname)
