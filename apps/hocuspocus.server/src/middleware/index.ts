@@ -3,14 +3,12 @@ import '../types' // For type augmentation
 import { type Context, Hono, type Next } from 'hono'
 import { cors } from 'hono/cors'
 import { secureHeaders } from 'hono/secure-headers'
-import { RateLimiterRedis } from 'rate-limiter-flexible'
 
 import { HYPERMULTIMEDIA_MOUNT_PATH } from '../api/routers/hypermultimedia.router'
 import { config } from '../config/env'
 import { clientAddress } from '../lib/clientAddress'
-import { CONSUME_TIMEOUT_MS, consumeWithin, readWithin } from '../lib/consumeWithin'
 import { httpLogger } from '../lib/logger'
-import { rateLimitFailOpenTotal } from '../lib/metrics'
+import { createRateLimitPolicy, type RateLimitPolicy } from '../lib/rateLimitPolicy'
 import { getRedisClient } from '../lib/redis'
 import { isMarkdownReadPath } from '../modules/document-conversion'
 import {
@@ -72,6 +70,98 @@ const LINK_METADATA_BUDGET_FACTOR = 10
 // Crawlers fetch the card from their own addresses, and one shared link brings several.
 const SOCIAL_CARD_BUDGET_FACTOR = 4
 
+type EdgeRateLimitBucket =
+  | 'metadata-icon'
+  | 'link-metadata'
+  | 'social-card'
+  | 'doc-markdown'
+  | 'email-webhook'
+  | 'email-unsubscribe'
+  | 'media-read'
+
+interface EdgeRoutePolicy {
+  match: (method: string, path: string) => boolean
+  log: boolean
+  rateLimit: 'bypass' | EdgeRateLimitBucket
+}
+
+const DEFAULT_EDGE_POLICY = { log: true, rateLimit: 'global' as const }
+
+// First match wins; one table governs both logging opt-outs (`pinoLogger`) and IP buckets.
+const EDGE_ROUTE_POLICIES: readonly EdgeRoutePolicy[] = [
+  // Web Vitals beacons must never log client IP, user-agent, or beacon metadata,
+  // and use their own 204-drop IP limiter rather than the global pad pool.
+  {
+    match: (method, path) => method === 'POST' && path === WEB_VITALS_MOUNT_PATH,
+    log: false,
+    rateLimit: 'bypass'
+  },
+  // Preflight CORS requests bypass rate limiting.
+  {
+    match: (method) => method === 'OPTIONS',
+    log: true,
+    rateLimit: 'bypass'
+  },
+  // Health check probes (Traefik, k8s) bypass rate limiting.
+  {
+    match: (_method, path) => path === '/health' || path.startsWith('/health/'),
+    log: true,
+    rateLimit: 'bypass'
+  },
+  // Admin routes run their own per-admin rate limiter after auth so dashboard
+  // traffic never exhausts or collides with the operator's public IP pad bucket.
+  {
+    match: (_method, path) => path === '/api/admin' || path.startsWith('/api/admin/'),
+    log: true,
+    rateLimit: 'bypass'
+  },
+  // No method check: Hono runs a HEAD through the GET route, so HEAD spends this budget too.
+  {
+    match: (_method, path) => path === LINK_ICON_PATH,
+    log: true,
+    rateLimit: 'metadata-icon'
+  },
+  {
+    match: (_method, path) =>
+      path === LINK_METADATA_MOUNT_PATH || path === LINK_IMAGE_PATH || path === LINK_ARCHIVE_PATH,
+    log: true,
+    rateLimit: 'link-metadata'
+  },
+  {
+    match: (_method, path) => isSocialCardPath(path),
+    log: true,
+    rateLimit: 'social-card'
+  },
+  {
+    match: (_method, path) => isMarkdownReadPath(path),
+    log: true,
+    rateLimit: 'doc-markdown'
+  },
+  {
+    match: (_method, path) => path.startsWith(EMAIL_WEBHOOKS_PATH_PREFIX),
+    log: true,
+    rateLimit: 'email-webhook'
+  },
+  {
+    match: (_method, path) => path === EMAIL_UNSUBSCRIBE_PATH,
+    log: true,
+    rateLimit: 'email-unsubscribe'
+  },
+  // Public read only. POST on this prefix is an upload and stays on the global budget.
+  {
+    match: (method, path) => method === 'GET' && path.startsWith(MEDIA_READ_PATH_PREFIX),
+    log: true,
+    rateLimit: 'media-read'
+  }
+]
+
+const resolveEdgeRoutePolicy = (method: string, path: string) => {
+  for (const policy of EDGE_ROUTE_POLICIES) {
+    if (policy.match(method, path)) return policy
+  }
+  return DEFAULT_EDGE_POLICY
+}
+
 export const setRateLimitHeaders = (
   c: Context,
   {
@@ -92,46 +182,22 @@ export const setRateLimitHeaders = (
 const applyRateLimit = async (
   c: Context,
   next: Next,
-  limiter: RateLimiterRedis,
+  policy: RateLimitPolicy,
   key: string,
-  { points, duration, keyPrefix }: { points: number; duration: number; keyPrefix: string }
+  points: number
 ) => {
   // The key holds nothing the caller writes. Keying it on User-Agent too gave a
   // client that increments that header a fresh budget on every request. That
   // keying also minted one Redis key per distinct value, in the same volatile
   // keyspace the claim-check payloads live in.
-  const outcome = await consumeWithin(limiter, key)
+  const decision = await policy.consume(key)
 
-  if (outcome.kind === 'unavailable') {
-    // The limiter is failing open, which is deliberate for a public REST route.
-    // `lib/revertCooldown.ts` answers the same outcome the opposite way, on purpose.
-    // No latency alert fires at this speed and no rule matches a level-40 warn,
-    // so the counter is the only aggregate trace.
-    rateLimitFailOpenTotal.inc({ reason: outcome.reason, bucket: keyPrefix })
-
-    if (outcome.reason === 'store-error') {
-      // Read as a rejection it made every rate-limited route fail for as long as
-      // Redis was down, while /health — exempt from this middleware — stayed
-      // green. Let the request through.
-      httpLogger.error({ err: outcome.error }, 'Rate limiter store failed, allowing the request')
-    } else {
-      httpLogger.warn(
-        { key, timeoutMs: CONSUME_TIMEOUT_MS },
-        'Rate limiter timed out, allowing the request'
-      )
-    }
-
-    return next()
-  }
-
-  if (outcome.kind === 'limited') {
-    const retryAfter = Math.ceil(outcome.res.msBeforeNext / 1000) || duration
-
+  if (decision.kind === 'limited') {
     setRateLimitHeaders(c, {
       limit: points,
       remaining: 0,
-      resetMs: outcome.res.msBeforeNext,
-      retryAfter
+      resetMs: decision.msBeforeNext,
+      retryAfter: decision.retryAfter
     })
 
     // House envelope. The retry seconds live in `Retry-After` only: `error.details`
@@ -148,11 +214,13 @@ const applyRateLimit = async (
     )
   }
 
-  setRateLimitHeaders(c, {
-    limit: points,
-    remaining: outcome.res.remainingPoints,
-    resetMs: outcome.res.msBeforeNext
-  })
+  if (decision.kind === 'allowed' && !decision.degraded) {
+    setRateLimitHeaders(c, {
+      limit: points,
+      remaining: decision.remainingPoints,
+      resetMs: decision.msBeforeNext
+    })
+  }
 
   return next()
 }
@@ -161,60 +229,49 @@ interface RateLimiterOptions {
   points: number
   duration: number // seconds
   keyPrefix?: string
-  blockDuration?: number // seconds
   storeClient?: RedisClient | null
 }
 
-const createRedisRateLimiter = (
+const createHttpRateLimiter = (
   options: RateLimiterOptions & { keyPrefix: string },
   keyOf: (c: Context) => string | null | undefined
 ) => {
-  const { points, duration, keyPrefix, blockDuration } = options
+  const { points, duration, keyPrefix } = options
   const storeClient = options.storeClient === undefined ? redisClient : options.storeClient
 
   if (!storeClient) {
     httpLogger.warn({ keyPrefix }, 'Redis not available, rate limiting disabled')
-    return {
-      limiter: null,
-      middleware: async (_c: Context, next: Next) => next()
-    }
   }
 
-  const limiter = new RateLimiterRedis({
-    storeClient,
+  const policy = createRateLimitPolicy({
     points,
     duration,
     keyPrefix,
-    blockDuration,
-    execEvenly: false,
-    insuranceLimiter: undefined
+    redis: storeClient,
+    onUnavailable: 'fail-open',
+    logger: httpLogger
   })
 
   const middleware = async (c: Context, next: Next) => {
+    if (!storeClient) return next()
     const key = keyOf(c)
     if (!key) return next()
-    return applyRateLimit(c, next, limiter, key, { points, duration, keyPrefix })
+    return applyRateLimit(c, next, policy, key, points)
   }
 
-  return { limiter, middleware }
+  return { policy, middleware }
 }
 
 export const rateLimiter = (options: RateLimiterOptions) => {
   const keyPrefix = options.keyPrefix ?? 'rl'
-  const { limiter, middleware } = createRedisRateLimiter({ ...options, keyPrefix }, clientAddress)
+  const { policy, middleware } = createHttpRateLimiter({ ...options, keyPrefix }, clientAddress)
 
   // Reads the bucket without spending it. A slow or failing Redis reads as budget
-  // left, the same fail-open answer the consume below gives, and counts the same way.
+  // left, the same fail-open answer the consume above gives, and counts the same way.
   const hasBudget = async (c: Context): Promise<boolean> => {
-    if (!limiter) return true
     const ip = clientAddress(c)
     if (ip === null) return true
-    const outcome = await readWithin(limiter, ip)
-    if (outcome.kind === 'unavailable') {
-      rateLimitFailOpenTotal.inc({ reason: outcome.reason, bucket: keyPrefix })
-      return true
-    }
-    return outcome.res === null || outcome.res.remainingPoints > 0
+    return policy.hasBudget(ip)
   }
 
   return Object.assign(middleware, { hasBudget })
@@ -222,7 +279,7 @@ export const rateLimiter = (options: RateLimiterOptions) => {
 
 /** Per-user Redis rate limiter; runs after `requireUser` so `c.get('userId')` is verified. */
 export const userRateLimiter = (options: RateLimiterOptions) =>
-  createRedisRateLimiter(
+  createHttpRateLimiter(
     { ...options, keyPrefix: options.keyPrefix ?? 'rl-user' },
     (c) => c.get('userId') as string | undefined
   ).middleware
@@ -248,16 +305,15 @@ export const emailValidateRateLimiter = createEmailValidateRateLimiter()
 export const pinoLogger = () => {
   return async (c: Context, next: Next) => {
     const path = c.req.path
-    // Web Vitals beacons must never log client IP, user-agent, or beacon metadata.
-    if (c.req.method === 'POST' && path === WEB_VITALS_MOUNT_PATH) {
+    const method = c.req.method
+    if (!resolveEdgeRoutePolicy(method, path).log) {
       return next()
     }
 
     const start = Date.now()
     const requestId = c.get('requestId')
-    const method = c.req.method
     const userAgent = c.req.header('user-agent')
-    const ip = c.req.header('x-forwarded-for') || c.req.header('x-real-ip') || 'unknown'
+    const ip = clientAddress(c) ?? 'unknown'
 
     httpLogger.info({
       msg: 'Incoming request',
@@ -380,7 +436,7 @@ export const setupMiddleware = (app: Hono, opts: MiddlewareOptions) => {
 
   app.use('*', pinoLogger())
 
-  // Build the limiter ONCE (not per request) so the RateLimiterRedis instance is reused.
+  // Build every limiter ONCE (not per request) so RateLimiterRedis instances are reused.
   const globalRateLimiter = rateLimiter({
     points: config.security.rateLimitMax,
     duration: 15 * 60,
@@ -391,104 +447,67 @@ export const setupMiddleware = (app: Hono, opts: MiddlewareOptions) => {
   // One pad load fetches every picture through the media proxy, so a document
   // holding 20 images spent 20 points of the global budget on a cold open. That
   // let about 25 page views exhaust an address, and an office NAT is one address.
-  const mediaReadRateLimiter = rateLimiter({
-    points: config.security.rateLimitMax * MEDIA_READ_BUDGET_FACTOR,
-    duration: 15 * 60,
-    keyPrefix: 'media-read',
-    storeClient: opts.storeClient
-  })
-  const linkIconRateLimiter = rateLimiter({
-    points: config.security.rateLimitMax * LINK_ICON_BUDGET_FACTOR,
-    duration: 15 * 60,
-    keyPrefix: 'metadata-icon',
-    storeClient: opts.storeClient
-  })
-  const linkMetadataRateLimiter = rateLimiter({
-    points: config.security.rateLimitMax * LINK_METADATA_BUDGET_FACTOR,
-    duration: 15 * 60,
-    keyPrefix: 'link-metadata',
-    storeClient: opts.storeClient
-  })
-  const socialCardRateLimiter = rateLimiter({
-    points: config.security.rateLimitMax * SOCIAL_CARD_BUDGET_FACTOR,
-    duration: 15 * 60,
-    keyPrefix: 'social-card',
-    storeClient: opts.storeClient
-  })
-  const markdownReadRateLimiter = rateLimiter({
-    points: MARKDOWN_READ_RATE_LIMIT_POINTS,
-    duration: MARKDOWN_READ_RATE_LIMIT_DURATION_S,
-    keyPrefix: 'doc-markdown',
-    storeClient: opts.storeClient
-  })
-  const emailWebhookRateLimiter = rateLimiter({
-    points: EMAIL_WEBHOOK_RATE_LIMIT_POINTS,
-    duration: EMAIL_WEBHOOK_RATE_LIMIT_DURATION_S,
-    keyPrefix: 'email-webhook',
-    storeClient: opts.storeClient
-  })
-  const emailUnsubscribeRateLimiter = rateLimiter({
-    points: EMAIL_UNSUBSCRIBE_RATE_LIMIT_POINTS,
-    duration: EMAIL_UNSUBSCRIBE_RATE_LIMIT_DURATION_S,
-    keyPrefix: 'email-unsubscribe',
-    storeClient: opts.storeClient
-  })
+  const bucketLimiters: Record<EdgeRateLimitBucket, ReturnType<typeof rateLimiter>> = {
+    'media-read': rateLimiter({
+      points: config.security.rateLimitMax * MEDIA_READ_BUDGET_FACTOR,
+      duration: 15 * 60,
+      keyPrefix: 'media-read',
+      storeClient: opts.storeClient
+    }),
+    'metadata-icon': rateLimiter({
+      points: config.security.rateLimitMax * LINK_ICON_BUDGET_FACTOR,
+      duration: 15 * 60,
+      keyPrefix: 'metadata-icon',
+      storeClient: opts.storeClient
+    }),
+    'link-metadata': rateLimiter({
+      points: config.security.rateLimitMax * LINK_METADATA_BUDGET_FACTOR,
+      duration: 15 * 60,
+      keyPrefix: 'link-metadata',
+      storeClient: opts.storeClient
+    }),
+    'social-card': rateLimiter({
+      points: config.security.rateLimitMax * SOCIAL_CARD_BUDGET_FACTOR,
+      duration: 15 * 60,
+      keyPrefix: 'social-card',
+      storeClient: opts.storeClient
+    }),
+    'doc-markdown': rateLimiter({
+      points: MARKDOWN_READ_RATE_LIMIT_POINTS,
+      duration: MARKDOWN_READ_RATE_LIMIT_DURATION_S,
+      keyPrefix: 'doc-markdown',
+      storeClient: opts.storeClient
+    }),
+    'email-webhook': rateLimiter({
+      points: EMAIL_WEBHOOK_RATE_LIMIT_POINTS,
+      duration: EMAIL_WEBHOOK_RATE_LIMIT_DURATION_S,
+      keyPrefix: 'email-webhook',
+      storeClient: opts.storeClient
+    }),
+    'email-unsubscribe': rateLimiter({
+      points: EMAIL_UNSUBSCRIBE_RATE_LIMIT_POINTS,
+      duration: EMAIL_UNSUBSCRIBE_RATE_LIMIT_DURATION_S,
+      keyPrefix: 'email-unsubscribe',
+      storeClient: opts.storeClient
+    })
+  }
+
   const mcpAuth503RateLimiter = rateLimiter({
     points: 100,
     duration: 60,
     keyPrefix: 'mcp-auth-503',
     storeClient: opts.storeClient
   })
+
   app.use('*', async (c, next) => {
-    if (c.req.method === 'OPTIONS') {
+    const path = c.req.path
+    const policy = resolveEdgeRoutePolicy(c.req.method, path)
+
+    if (policy.rateLimit === 'bypass') {
       return next()
     }
-
-    // Skip rate limiting for health check endpoints (Traefik, k8s probes, etc.)
-    const path = new URL(c.req.url).pathname
-    if (path === '/health' || path.startsWith('/health/')) {
-      return next()
-    }
-
-    // Web Vitals beacons use their own 204-drop IP limiter, never the global pad pool.
-    if (c.req.method === 'POST' && path === WEB_VITALS_MOUNT_PATH) {
-      return next()
-    }
-
-    // Admin routes run their own per-admin rate limiter after auth so dashboard
-    // traffic never exhausts or collides with the operator's public IP pad bucket.
-    if (path === '/api/admin' || path.startsWith('/api/admin/')) {
-      return next()
-    }
-
-    // No method check: Hono runs a HEAD through the GET route, so HEAD spends this budget too.
-    if (path === LINK_ICON_PATH) {
-      return linkIconRateLimiter(c, next)
-    }
-    if (
-      path === LINK_METADATA_MOUNT_PATH ||
-      path === LINK_IMAGE_PATH ||
-      path === LINK_ARCHIVE_PATH
-    ) {
-      return linkMetadataRateLimiter(c, next)
-    }
-    if (isSocialCardPath(path)) {
-      return socialCardRateLimiter(c, next)
-    }
-    if (isMarkdownReadPath(path)) {
-      return markdownReadRateLimiter(c, next)
-    }
-    if (path.startsWith(EMAIL_WEBHOOKS_PATH_PREFIX)) {
-      return emailWebhookRateLimiter(c, next)
-    }
-    if (path === EMAIL_UNSUBSCRIBE_PATH) {
-      return emailUnsubscribeRateLimiter(c, next)
-    }
-
-    // The public read only. The POST on this same prefix is an upload, and it
-    // stays on the global budget, where its cost belongs.
-    if (c.req.method === 'GET' && path.startsWith(MEDIA_READ_PATH_PREFIX)) {
-      return mediaReadRateLimiter(c, next)
+    if (policy.rateLimit !== 'global') {
+      return bucketLimiters[policy.rateLimit](c, next)
     }
 
     // Verified MCP calls skip the global limiter while the address has budget left (#551, #811).

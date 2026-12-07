@@ -1,4 +1,5 @@
 import type { Hono } from 'hono'
+import type { Logger } from 'pino'
 
 import type {
   WebVitalsDevice,
@@ -30,6 +31,7 @@ export type BeaconParseResult =
 export interface InitDeps {
   allowedOrigins: readonly string[]
   redis: RedisClient | null
+  logger?: Logger
 }
 
 export interface InitResult {

@@ -1,15 +1,15 @@
 import { Hono, type MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
-import { RateLimiterRedis } from 'rate-limiter-flexible'
 
 import { clientAddress } from '../../../lib/clientAddress'
-import { consumeWithin } from '../../../lib/consumeWithin'
+import { httpLogger } from '../../../lib/logger'
 import {
   webVitalsCls,
   webVitalsDroppedTotal,
   type WebVitalsDropReason,
   webVitalsSeconds
 } from '../../../lib/metrics'
+import { createRateLimitPolicy } from '../../../lib/rateLimitPolicy'
 import { MAX_BEACON_BODY_BYTES, parseBeacon } from '../domain/parseBeacon'
 import type { InitDeps } from '../types'
 
@@ -26,65 +26,21 @@ const dropBeacon = (c: Parameters<MiddlewareHandler>[0], reason: WebVitalsDropRe
   return c.body(null, 204)
 }
 
-// Fixed-window map with no per-key timers. Prunes expired keys at cap and fails closed when full.
-const createBoundedMemoryLimiter = (
-  points: number,
-  durationMs: number,
-  maxKeys: number
-): ((key: string) => boolean) => {
-  const buckets = new Map<string, { count: number; resetAt: number }>()
-
-  return (key: string): boolean => {
-    const now = Date.now()
-    const current = buckets.get(key)
-    if (current && current.resetAt > now) {
-      if (current.count >= points) return false
-      current.count += 1
-      return true
-    }
-
-    if (current) {
-      buckets.delete(key)
-    }
-
-    if (buckets.size >= maxKeys) {
-      for (const [entryKey, entry] of buckets) {
-        if (entry.resetAt <= now) {
-          buckets.delete(entryKey)
-        }
-      }
-      if (buckets.size >= maxKeys) return false
-    }
-
-    buckets.set(key, { count: 1, resetAt: now + durationMs })
-    return true
-  }
-}
-
-const createBeaconAllowance = (redis: InitDeps['redis']): ((key: string) => Promise<boolean>) => {
-  if (redis) {
-    const limiter = new RateLimiterRedis({
-      storeClient: redis,
-      points: WEB_VITALS_RATE_LIMIT_POINTS,
-      duration: WEB_VITALS_RATE_LIMIT_DURATION_S,
-      keyPrefix: WEB_VITALS_RATE_LIMIT_PREFIX,
-      execEvenly: false
-    })
-    return async (key: string) => (await consumeWithin(limiter, key)).kind === 'allowed'
-  }
-
-  const allowInMemory = createBoundedMemoryLimiter(
-    WEB_VITALS_RATE_LIMIT_POINTS,
-    WEB_VITALS_RATE_LIMIT_DURATION_S * 1_000,
-    MAX_MEMORY_KEYS
-  )
-  return async (key: string) => allowInMemory(key)
-}
-
 export const createRouter = (deps: InitDeps): Hono => {
   const router = new Hono()
   const allowedOrigins = new Set(deps.allowedOrigins.map((origin) => origin.replace(/\/+$/, '')))
-  const allowBeacon = createBeaconAllowance(deps.redis)
+  // Fail closed on Redis outages (with privacy-safe warn logging: zero IP/UA/beacon metadata),
+  // and use the bounded in-memory limiter when no Redis client is configured.
+  const beaconPolicy = createRateLimitPolicy({
+    points: WEB_VITALS_RATE_LIMIT_POINTS,
+    duration: WEB_VITALS_RATE_LIMIT_DURATION_S,
+    keyPrefix: WEB_VITALS_RATE_LIMIT_PREFIX,
+    redis: deps.redis,
+    onUnavailable: 'fail-closed',
+    whenNoRedis: 'memory-fallback',
+    maxMemoryKeys: MAX_MEMORY_KEYS,
+    logger: deps.logger ?? httpLogger
+  })
 
   const originGate: MiddlewareHandler = async (c, next) => {
     const origin = c.req.header('Origin')
@@ -96,7 +52,8 @@ export const createRouter = (deps: InitDeps): Hono => {
 
   const rateLimitGate: MiddlewareHandler = async (c, next) => {
     const key = clientAddress(c) ?? 'direct'
-    if (!(await allowBeacon(key))) {
+    const decision = await beaconPolicy.consume(key)
+    if (decision.kind !== 'allowed') {
       return dropBeacon(c, 'rate')
     }
     return next()

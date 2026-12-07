@@ -1,6 +1,4 @@
-import { RateLimiterRedis } from 'rate-limiter-flexible'
-
-import { consumeWithin } from '../../../lib/consumeWithin'
+import { createRateLimitPolicy, type RateLimitPolicy } from '../../../lib/rateLimitPolicy'
 import type { RedisClient } from '../../../types/redis.types'
 import {
   type ConsumeInviteRateLimit,
@@ -27,42 +25,34 @@ const BUCKET_SPECS: Readonly<Record<InviteRateLimitBucket, BucketSpec>> = {
 }
 
 /**
- * Fail-closed invite rate limiter backed by `consumeWithin` + `RateLimiterRedis`.
- * Missing, timed-out, or errored Redis always returns `unavailable` (HTTP 503).
+ * Fail-closed invite rate limiter backed by `createRateLimitPolicy` (`onUnavailable: 'fail-closed'`).
+ * Missing, timed-out, or errored Redis always returns `unavailable` (HTTP 503, ADR-0005).
  */
 export function createFailClosedInviteRateLimiter(
   redis: RedisClient | null | undefined
 ): ConsumeInviteRateLimit {
-  const limiters = new Map<InviteRateLimitBucket, RateLimiterRedis>()
+  const policies = new Map<InviteRateLimitBucket, RateLimitPolicy>()
 
-  const getLimiter = (bucket: InviteRateLimitBucket): RateLimiterRedis | null => {
-    if (!redis) return null
-    let limiter = limiters.get(bucket)
-    if (!limiter) {
+  const getPolicy = (bucket: InviteRateLimitBucket): RateLimitPolicy => {
+    let policy = policies.get(bucket)
+    if (!policy) {
       const spec = BUCKET_SPECS[bucket]
-      limiter = new RateLimiterRedis({
-        storeClient: redis,
+      policy = createRateLimitPolicy({
         points: spec.points,
         duration: spec.duration,
         keyPrefix: spec.keyPrefix,
-        execEvenly: false
+        redis,
+        onUnavailable: 'fail-closed'
       })
-      limiters.set(bucket, limiter)
+      policies.set(bucket, policy)
     }
-    return limiter
+    return policy
   }
 
   return async (bucket, key, points = 1) => {
-    const limiter = getLimiter(bucket)
-    if (!limiter) return { kind: 'unavailable' }
-
-    const outcome = await consumeWithin(limiter, key, points)
-    if (outcome.kind === 'allowed') return { kind: 'allowed' }
-    if (outcome.kind === 'limited') {
-      const spec = BUCKET_SPECS[bucket]
-      const retryAfter = Math.ceil(outcome.res.msBeforeNext / 1000) || spec.duration
-      return { kind: 'limited', retryAfter }
-    }
+    const decision = await getPolicy(bucket).consume(key, points)
+    if (decision.kind === 'allowed') return { kind: 'allowed' }
+    if (decision.kind === 'limited') return { kind: 'limited', retryAfter: decision.retryAfter }
     return { kind: 'unavailable' }
   }
 }

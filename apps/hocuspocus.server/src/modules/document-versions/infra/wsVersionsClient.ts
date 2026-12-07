@@ -44,6 +44,9 @@ const envelopeNumber = (body: unknown, key: string): number | null => {
   return typeof value === 'number' ? value : null
 }
 
+const reqMeta = (meta: Record<string, unknown>, requestId?: string): Record<string, unknown> =>
+  requestId ? { ...meta, requestId } : meta
+
 /** REST → WS hop for the two ops that need the live Y.Doc. Reads are Prisma-only. */
 export const createWsVersionsClient = (deps: WsVersionsClientDeps): WsVersionsClient => {
   const checkpoint = async (request: CheckpointHopRequest): Promise<WsCheckpointOutcome> => {
@@ -58,7 +61,10 @@ export const createWsVersionsClient = (deps: WsVersionsClientDeps): WsVersionsCl
 
     if (!hop.ok) {
       deps.logger.error(
-        { err: hop.error, documentId: request.documentId, url: hop.url },
+        reqMeta(
+          { err: hop.error, documentId: request.documentId, url: hop.url },
+          request.requestId
+        ),
         'Internal checkpoint unreachable'
       )
       return { status: 'unreachable' }
@@ -77,17 +83,20 @@ export const createWsVersionsClient = (deps: WsVersionsClientDeps): WsVersionsCl
       case 401:
       case 403:
         deps.logger.error(
-          { documentId: request.documentId, status: hop.status },
+          reqMeta({ documentId: request.documentId, status: hop.status }, request.requestId),
           'Internal checkpoint rejected our service-role bearer'
         )
         return { status: 'upstream-unauthorized' }
       default:
         deps.logger.error(
-          {
-            documentId: request.documentId,
-            status: hop.status,
-            message: envelopeError(hop.body).message
-          },
+          reqMeta(
+            {
+              documentId: request.documentId,
+              status: hop.status,
+              message: envelopeError(hop.body).message
+            },
+            request.requestId
+          ),
           'Unexpected status from the internal checkpoint endpoint'
         )
         return { status: 'unreachable' }
@@ -113,7 +122,10 @@ export const createWsVersionsClient = (deps: WsVersionsClientDeps): WsVersionsCl
 
     if (!hop.ok) {
       deps.logger.error(
-        { err: hop.error, documentId: request.documentId, url: hop.url },
+        reqMeta(
+          { err: hop.error, documentId: request.documentId, url: hop.url },
+          request.requestId
+        ),
         'Internal restore unreachable'
       )
       return { status: 'unreachable' }
@@ -145,13 +157,16 @@ export const createWsVersionsClient = (deps: WsVersionsClientDeps): WsVersionsCl
       case 401:
       case 403:
         deps.logger.error(
-          { documentId: request.documentId, status: hop.status },
+          reqMeta({ documentId: request.documentId, status: hop.status }, request.requestId),
           'Internal restore rejected our service-role bearer'
         )
         return { status: 'upstream-unauthorized' }
       default:
         deps.logger.error(
-          { documentId: request.documentId, status: hop.status, message },
+          reqMeta(
+            { documentId: request.documentId, status: hop.status, message },
+            request.requestId
+          ),
           'Unexpected status from the internal restore endpoint'
         )
         return { status: 'unreachable' }

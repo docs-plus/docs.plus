@@ -1,8 +1,6 @@
 import type { Logger } from 'pino'
-import { RateLimiterRedis } from 'rate-limiter-flexible'
 
-import { consumeWithin } from '../../../lib/consumeWithin'
-import { rateLimitFailOpenTotal } from '../../../lib/metrics'
+import { createRateLimitPolicy } from '../../../lib/rateLimitPolicy'
 import type { RedisClient } from '../../../types/redis.types'
 import type { CallerBudget } from '../types'
 
@@ -21,26 +19,24 @@ const createCallerBudget = (
   points: number,
   keyPrefix: string
 ): CallerBudget => {
-  if (!redis) return async () => ({ ok: true })
-
-  const limiter = new RateLimiterRedis({ storeClient: redis, points, duration: 60, keyPrefix })
+  const policy = createRateLimitPolicy({
+    points,
+    duration: 60,
+    keyPrefix,
+    redis,
+    onUnavailable: 'fail-open',
+    logger
+  })
 
   return async (sub) => {
-    const outcome = await consumeWithin(limiter, sub)
-    if (outcome.kind === 'limited') {
+    const decision = await policy.consume(sub)
+    if (decision.kind === 'limited') {
       return {
         ok: false,
-        retryAfter: Math.ceil(outcome.res.msBeforeNext / 1000) || 60,
+        retryAfter: decision.retryAfter,
         limit: points,
-        msBeforeNext: outcome.res.msBeforeNext
+        msBeforeNext: decision.msBeforeNext
       }
-    }
-    if (outcome.kind === 'unavailable') {
-      rateLimitFailOpenTotal.inc({ reason: outcome.reason, bucket: keyPrefix })
-      logger.warn(
-        { reason: outcome.reason, keyPrefix },
-        'MCP budget unavailable, allowing the call'
-      )
     }
     return { ok: true }
   }

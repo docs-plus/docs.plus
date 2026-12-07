@@ -338,23 +338,36 @@ describe('POST /api/web-vitals', () => {
     expect(ping.status).toBe(200)
   })
 
-  it('fails closed with 204 and rate reason when Redis errors', async () => {
+  it('fails closed with 204, rate reason, and privacy-safe warn log when Redis errors', async () => {
     const app = makeApp(makeFailingRateLimitRedis())
     const beforeRate = await dropCount('rate')
     const beforeTtfb = await secondsStats({ name: 'TTFB', route_group: 'home', device: 'desktop' })
+    const warnSpy = spyOn(httpLogger, 'warn').mockImplementation(() => {})
 
-    const res = await postBeacon(
-      app,
-      JSON.stringify({ name: 'TTFB', value: 400, route_group: 'home', device: 'desktop' }),
-      { 'X-Real-IP': '198.51.100.55' }
-    )
+    try {
+      const res = await postBeacon(
+        app,
+        JSON.stringify({ name: 'TTFB', value: 400, route_group: 'home', device: 'desktop' }),
+        { 'X-Real-IP': '198.51.100.55', 'User-Agent': 'SecretAgent/1.0' }
+      )
 
-    expect(res.status).toBe(204)
-    expect(await res.text()).toBe('')
-    expect(await dropCount('rate')).toBe(beforeRate + 1)
+      expect(res.status).toBe(204)
+      expect(await res.text()).toBe('')
+      expect(await dropCount('rate')).toBe(beforeRate + 1)
 
-    const afterTtfb = await secondsStats({ name: 'TTFB', route_group: 'home', device: 'desktop' })
-    expect(afterTtfb.count).toBe(beforeTtfb.count)
+      const afterTtfb = await secondsStats({ name: 'TTFB', route_group: 'home', device: 'desktop' })
+      expect(afterTtfb.count).toBe(beforeTtfb.count)
+
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ bucket: 'web-vitals', reason: 'store-error' }),
+        expect.stringContaining('failing closed')
+      )
+      const serialized = JSON.stringify(warnSpy.mock.calls)
+      expect(serialized).not.toContain('198.51.100.55')
+      expect(serialized).not.toContain('SecretAgent')
+    } finally {
+      warnSpy.mockRestore()
+    }
   })
 
   it('applies global rate limiter and request logger to non-POST requests on /api/web-vitals', async () => {
@@ -380,7 +393,10 @@ describe('POST /api/web-vitals', () => {
 
       const getRes = await app.request(`http://localhost${WEB_VITALS_MOUNT_PATH}`, {
         method: 'GET',
-        headers: { 'X-Real-IP': '198.51.100.101' }
+        headers: {
+          'X-Real-IP': '198.51.100.101',
+          'X-Forwarded-For': '203.0.113.250, 10.0.0.1'
+        }
       })
       expect(getRes.status).toBe(404)
       expect(getRes.headers.get('X-RateLimit-Limit')).not.toBeNull()
@@ -388,7 +404,8 @@ describe('POST /api/web-vitals', () => {
         expect.objectContaining({
           msg: 'Incoming request',
           method: 'GET',
-          path: WEB_VITALS_MOUNT_PATH
+          path: WEB_VITALS_MOUNT_PATH,
+          ip: '198.51.100.101'
         })
       )
       expect(warnSpy).toHaveBeenCalledWith(
@@ -396,7 +413,8 @@ describe('POST /api/web-vitals', () => {
           msg: 'Request completed',
           method: 'GET',
           path: WEB_VITALS_MOUNT_PATH,
-          status: 404
+          status: 404,
+          ip: '198.51.100.101'
         })
       )
     } finally {
