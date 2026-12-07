@@ -1,8 +1,11 @@
+import * as toast from '@components/toast'
+import { selectCanComment, selectDocumentEditingLocked } from '@hooks/isDocumentEditingLocked'
 import { authStore, type IAuthStore, type IWorkspaceStore, useStore } from '@stores'
 import { act, renderHook } from '@testing-library/react'
 import type { Profile } from '@types'
 import { applyAccessStateless } from '@utils/applyAccessStateless'
-import type { DocumentMetadata } from '@utils/fetchDocument'
+import { evictRemovedAccessDocument } from '@utils/evictRemovedAccessDocument'
+import { DocumentFetchError, type DocumentMetadata, fetchDocument } from '@utils/fetchDocument'
 import { captureMessageOnce } from '@utils/observability'
 import { supabaseClient } from '@utils/supabase'
 import { onDocTitleStateless } from '@utils/titleWrite'
@@ -10,6 +13,8 @@ import { IndexeddbPersistence, storeState } from 'y-indexeddb'
 import * as Y from 'yjs'
 
 import {
+  ACCESS_CHANGED_CLOSE_CODE,
+  ACCESS_REMOVED_CLOSE_CODE,
   AUTH_REARM_DELAY_MS,
   DISCONNECT_ERROR_GRACE_MS,
   FIRST_SYNC_TIMEOUT_MS,
@@ -219,6 +224,26 @@ jest.mock('@utils/supabase', () => ({
 }))
 
 jest.mock('@utils/applyAccessStateless', () => ({ applyAccessStateless: jest.fn() }))
+jest.mock('@utils/evictRemovedAccessDocument', () => ({
+  evictRemovedAccessDocument: jest.fn(({ stopReconnect, destroyProvider }) => {
+    stopReconnect()
+    destroyProvider()
+    return Promise.resolve()
+  })
+}))
+jest.mock('@utils/fetchDocument', () => {
+  const actual = jest.requireActual<typeof import('@utils/fetchDocument')>('@utils/fetchDocument')
+  return {
+    ...actual,
+    fetchDocument: jest.fn()
+  }
+})
+jest.mock('@components/toast', () => ({
+  Info: jest.fn(),
+  Success: jest.fn(),
+  Error: jest.fn(),
+  Warning: jest.fn()
+}))
 jest.mock('@utils/observability', () => ({
   captureCollabIssueOnce: jest.fn(),
   captureMessageOnce: jest.fn()
@@ -533,6 +558,13 @@ describe('useYdocAndProvider lifecycle and wiring', () => {
 
     expect(onDocTitleStateless).toHaveBeenCalledTimes(1)
     expect(applyAccessStateless).toHaveBeenCalledTimes(1)
+    expect(applyAccessStateless).toHaveBeenCalledWith(
+      expect.objectContaining({
+        documentId: 'doc-1',
+        slug: 'pad',
+        persistence
+      })
+    )
     expect(captureMessageOnce).toHaveBeenCalledWith(
       'idb:load',
       'idb:load',
@@ -638,6 +670,125 @@ describe('useYdocAndProvider lifecycle and wiring', () => {
     })
     expect(provider.connect).not.toHaveBeenCalled()
     expect(status()).toBe('error')
+    unmount()
+  })
+
+  it('stops reconnects permanently and evicts on terminal 4409 disconnect', async () => {
+    Object.defineProperty(window, 'indexedDB', { configurable: true, value: {} })
+    const { unmount } = renderHook(() => useYdocAndProvider({ documentId: 'doc-1', slug: 'pad' }))
+    await act(async () => {})
+    const provider = latestProvider!
+    const persistence = latestPersistence!
+    act(() => jest.advanceTimersByTime(0))
+    provider.connect.mockClear()
+
+    act(() => {
+      provider.emitDisconnect(ACCESS_REMOVED_CLOSE_CODE)
+    })
+
+    expect(evictRemovedAccessDocument).toHaveBeenCalledTimes(1)
+    expect(evictRemovedAccessDocument).toHaveBeenCalledWith(
+      expect.objectContaining({
+        documentId: 'doc-1',
+        persistence
+      })
+    )
+    expect(provider.destroy).toHaveBeenCalledTimes(1)
+
+    // Subsequent online, visibility, auth, and grace events must never reconnect or enter error state.
+    act(() => {
+      window.dispatchEvent(new Event('online'))
+      authStateCallback?.('SIGNED_IN')
+      authStateCallback?.('TOKEN_REFRESHED')
+      jest.advanceTimersByTime(Math.max(DISCONNECT_ERROR_GRACE_MS, FIRST_SYNC_TIMEOUT_MS))
+    })
+
+    expect(provider.connect).not.toHaveBeenCalled()
+    expect(status()).toBe('saved')
+    unmount()
+  })
+
+  it('refetches metadata, updates selectors, and toasts when role shifts across a 4410 reconnect', async () => {
+    useStore.getState().setWorkspaceSettings({
+      metadata: makeMetadata({
+        generalAccess: 'edit',
+        effectiveRole: 'edit',
+        storedGrantRole: 'edit',
+        readOnly: false
+      }),
+      authorizedScope: 'read-write'
+    })
+
+    jest.mocked(fetchDocument).mockResolvedValueOnce(
+      makeMetadata({
+        generalAccess: 'comment',
+        effectiveRole: 'comment',
+        storedGrantRole: 'comment',
+        readOnly: true
+      })
+    )
+
+    const { unmount } = renderHook(() => useYdocAndProvider({ documentId: 'doc-1', slug: 'pad' }))
+    const provider = latestProvider!
+
+    act(() => {
+      provider.emitSynced(true)
+      provider.emitDisconnect(ACCESS_CHANGED_CLOSE_CODE)
+      // Simulate server re-authenticating the reconnected socket as readonly before onSynced fires.
+      provider.authorizedScope = 'readonly'
+      useStore.getState().setWorkspaceSetting('authorizedScope', 'readonly')
+    })
+
+    await act(async () => {
+      provider.emitSynced(true)
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(fetchDocument).toHaveBeenCalledWith('pad', null)
+    const nextSettings = useStore.getState().settings
+    expect(nextSettings.metadata.effectiveRole).toBe('comment')
+    expect(nextSettings.metadata.generalAccess).toBe('comment')
+    expect(nextSettings.metadata.readOnly).toBe(true)
+    expect(selectDocumentEditingLocked(nextSettings, 'user-1')).toBe(true)
+    expect(selectCanComment(nextSettings, 'user-1')).toBe(true)
+    expect(toast.Info).toHaveBeenCalledWith('Your access changed to Can comment')
+
+    // A second 4410 downgrade to Can view disables commenting and toasts again.
+    jest.mocked(fetchDocument).mockResolvedValueOnce(
+      makeMetadata({
+        generalAccess: 'view',
+        effectiveRole: 'view',
+        storedGrantRole: 'view',
+        readOnly: true
+      })
+    )
+    act(() => {
+      provider.emitDisconnect(ACCESS_CHANGED_CLOSE_CODE)
+    })
+    await act(async () => {
+      provider.emitSynced(true)
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(selectCanComment(useStore.getState().settings, 'user-1')).toBe(false)
+    expect(toast.Info).toHaveBeenCalledWith('Your access changed to Can view')
+
+    // If metadata refetch returns 403 after a 4410 shift, fail closed into access-removed eviction.
+    jest
+      .mocked(fetchDocument)
+      .mockRejectedValueOnce(new DocumentFetchError('Document is private', { status: 403 }))
+    act(() => {
+      provider.emitDisconnect(ACCESS_CHANGED_CLOSE_CODE)
+    })
+    await act(async () => {
+      provider.emitSynced(true)
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(evictRemovedAccessDocument).toHaveBeenCalledTimes(1)
     unmount()
   })
 })

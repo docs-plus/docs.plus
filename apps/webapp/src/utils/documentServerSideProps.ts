@@ -224,6 +224,22 @@ export const documentServerSideProps = async (context: GetServerSidePropsContext
       logger.warn('[getServerSideProps] auth verification unavailable', { documentSlug })
     }
 
+    // Trashed or purged documents return 404/410 — render an unavailable PageCard without
+    // sending noise to Sentry or redirecting to /500.
+    if (fetchError?.status === 404 || fetchError?.status === 410) {
+      context.res.statusCode = fetchError.status
+      return {
+        props: {
+          documentUnavailable: true,
+          slug: documentSlug ?? null,
+          docMetadata: null,
+          isMobile,
+          deviceType,
+          os
+        }
+      }
+    }
+
     // Private docs return 403 with an `access` hint — render the gate, never /500.
     // Blocked viewers get no description/ownerProfile/keywords in props (docMetadata: null).
     if (fetchError?.status === 403 || authUnavailable) {

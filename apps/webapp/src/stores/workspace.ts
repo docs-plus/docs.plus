@@ -29,6 +29,8 @@ export type Workspace = {
   // The IndexedDB mirror aborted a transaction (quota, disk, cleared data).
   // A side flag, never providerStatus 'error', because 'error' locks editing.
   mirrorWriteFailed?: boolean
+  /** True after terminal access removal (4409 / accessRemoved); drives the blocking dialog. */
+  accessRemoved?: boolean
   editor: EditorSettings
   hocuspocusProvider?: any
   /** Mirrored from the provider on `authenticated` so edit-lock selectors react. */
@@ -69,6 +71,7 @@ const workspaceStore = immer<IWorkspaceStore>((set, get) => ({
     },
     hocuspocusProvider: undefined,
     authorizedScope: null,
+    accessRemoved: false,
     workspaceJoin: 'pending'
   },
   setWorkspaceSetting: (key, value) => {

@@ -1,8 +1,8 @@
 import { useMessageCardContext } from '@components/chatroom/components/MessageCard/MessageCardContext'
 import { openMessageReactionAt } from '@components/chatroom/utils/messageReaction'
+import { selectCanComment } from '@hooks/isDocumentEditingLocked'
 import { Icons } from '@icons'
-import { useAuthStore } from '@stores'
-import { useChatStore } from '@stores'
+import { useAuthStore, useChatStore, useStore } from '@stores'
 import { twMerge } from '@utils/twMerge'
 import { useCallback, useMemo } from 'react'
 
@@ -12,9 +12,13 @@ type Props = {
 const AddReactionButton = ({ className }: Props) => {
   const { message } = useMessageCardContext()
   const user = useAuthStore((state) => state.profile)
+  const canComment = useStore((state) => selectCanComment(state.settings, user?.id))
   const member = useChatStore((state) => state.channelMembers.get(message.channel_id))
-  // User can only react if they are a member of the channel
-  const canUserReact = useMemo(() => user && member?.get(user?.id), [user, member])
+  // User can only react if they can comment and are a member of the channel.
+  const canUserReact = useMemo(
+    () => Boolean(canComment && user && member?.get(user.id)),
+    [canComment, user, member]
+  )
 
   const openEmojiPickerHandler = useCallback(
     (event: React.MouseEvent) =>

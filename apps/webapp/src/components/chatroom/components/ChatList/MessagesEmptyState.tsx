@@ -1,8 +1,9 @@
 import { buildSectionPreview } from '@components/toc/utils/sectionPreviewClone'
 import Button from '@components/ui/Button'
+import { selectCanComment } from '@hooks/isDocumentEditingLocked'
 import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
-import { selectDocumentId, useChatStore, useStore } from '@stores'
+import { selectDocumentId, useAuthStore, useChatStore, useStore } from '@stores'
 import { arriveAtHeading } from '@utils/arriveAtHeading'
 import { useMemo } from 'react'
 
@@ -17,6 +18,8 @@ export const MessagesEmptyState = () => {
   const workspaceId = useStore(selectDocumentId)
   const docTitle = useStore((state) => state.settings.metadata?.title ?? '')
   const isMobile = useStore((state) => state.settings.editor.isMobile)
+  const profileId = useAuthStore((state) => state.profile?.id)
+  const canComment = useStore((state) => selectCanComment(state.settings, profileId))
 
   const isWorkspaceChat = Boolean(headingId && headingId === workspaceId)
   const isFullChat = !isMobile && effectiveLayout === 'full'
@@ -61,9 +64,11 @@ export const MessagesEmptyState = () => {
           </p>
         )}
         <p className="text-base-content/60 text-sm">
-          {isWorkspaceChat
-            ? 'Start a document-wide conversation.'
-            : 'Start the conversation for this section.'}
+          {!canComment
+            ? 'No messages yet.'
+            : isWorkspaceChat
+              ? 'Start a document-wide conversation.'
+              : 'Start the conversation for this section.'}
         </p>
         {isFullChat && !isWorkspaceChat && headingPath.length > 0 && (
           <Button

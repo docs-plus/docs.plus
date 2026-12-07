@@ -1,7 +1,8 @@
 import { removeReaction } from '@api'
 import { useChatroomContext } from '@components/chatroom/ChatroomContext'
 import { useMessageCardContext } from '@components/chatroom/components/MessageCard/MessageCardContext'
-import { useAuthStore } from '@stores'
+import { canCommentInDocument, selectCanComment } from '@hooks/isDocumentEditingLocked'
+import { useAuthStore, useStore } from '@stores'
 import { captureUnknown } from '@utils/observability'
 import { twMerge } from '@utils/twMerge'
 import { useCallback, useMemo } from 'react'
@@ -12,6 +13,7 @@ const ReactionList = ({ className }: Props) => {
   const { variant } = useChatroomContext()
   const { message } = useMessageCardContext()
   const currentUser = useAuthStore((state) => state.profile)
+  const canComment = useStore((state) => selectCanComment(state.settings, currentUser?.id))
 
   const isUserReaction = useCallback(
     (users: Array<{ user_id: string }>) => users.some(({ user_id }) => user_id === currentUser?.id),
@@ -19,10 +21,12 @@ const ReactionList = ({ className }: Props) => {
   )
 
   const handleReactionClick = useCallback(
-    (emoji: string) =>
-      removeReaction(message, emoji).catch((error) =>
+    (emoji: string) => {
+      if (!canCommentInDocument()) return
+      void removeReaction(message, emoji).catch((error) =>
         captureUnknown(error, { tags: { surface: 'chat-action' } })
-      ),
+      )
+    },
     [message]
   )
 
@@ -40,8 +44,8 @@ const ReactionList = ({ className }: Props) => {
     <>
       {reactionEntries.map(([emoji, users]) => {
         const currentUserReacted = isUserReaction(users)
-        // Only your own reaction on desktop does anything; the rest stay static spans.
-        const interactive = currentUserReacted && variant !== 'mobile'
+        // Only your own reaction on desktop when commenting is allowed toggles; the rest stay static spans.
+        const interactive = canComment && currentUserReacted && variant !== 'mobile'
         const Pill = interactive ? 'button' : 'span'
         const count = users.length
         return (
@@ -50,11 +54,10 @@ const ReactionList = ({ className }: Props) => {
             aria-label={interactive ? `Remove your ${emoji} reaction (${count})` : undefined}
             className={twMerge(
               'badge bg-base-300 relative flex items-center justify-center gap-0 overflow-hidden !p-0',
-              currentUserReacted
-                ? 'border-primary cursor-pointer border-1'
-                : 'border-base-300 cursor-default',
-              interactive &&
-                'group focus-visible:ring-primary focus-visible:ring-2 focus-visible:outline-none',
+              currentUserReacted ? 'border-primary border-1' : 'border-base-300',
+              interactive
+                ? 'group focus-visible:ring-primary cursor-pointer focus-visible:ring-2 focus-visible:outline-none'
+                : 'cursor-default',
               className
             )}
             key={emoji}

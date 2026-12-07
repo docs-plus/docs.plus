@@ -259,4 +259,34 @@ describe('createPrivateTopicHub', () => {
     await flushMicrotasks()
     expect(hub.getActiveTopicCount()).toBe(0)
   })
+
+  it('disconnects matching private chatroom topics while keeping account-scoped topics alive', async () => {
+    const fake = createFakeRealtimeClient()
+    const hub = createPrivateTopicHub(fake.port)
+
+    const unsubNotif = hub.subscribe('notifications:u1', {
+      events: { INSERT: jest.fn() }
+    })
+    hub.subscribe('chatroom-read:c1', {
+      events: { 'read:advanced': jest.fn() }
+    })
+    hub.subscribe('chatroom-read:c2', {
+      events: { 'read:advanced': jest.fn() }
+    })
+    await flushMicrotasks()
+    expect(hub.getActiveTopicCount()).toBe(3)
+
+    await hub.disconnectTopics((topic) => topic.startsWith('chatroom-read:'))
+    await flushMicrotasks()
+
+    expect(hub.getTopicRefCount('chatroom-read:c1')).toBe(0)
+    expect(hub.getTopicRefCount('chatroom-read:c2')).toBe(0)
+    expect(hub.getTopicRefCount('notifications:u1')).toBe(1)
+    expect(hub.getActiveTopicCount()).toBe(1)
+    expect(fake.channels.map((ch) => ch.topic)).toEqual(['realtime:notifications:u1'])
+
+    unsubNotif()
+    await flushMicrotasks()
+    expect(hub.getActiveTopicCount()).toBe(0)
+  })
 })

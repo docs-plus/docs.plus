@@ -1,4 +1,5 @@
 import HeadSeo from '@components/HeadSeo'
+import { AccessRemovedDialog } from '@components/pages/document/components/AccessRemovedDialog'
 import DocumentLayouts from '@components/pages/document/layouts/DocumentLayouts'
 import { GlobalDialog } from '@components/ui/GlobalDialog'
 import usePadSession from '@hooks/usePadSession'
@@ -22,6 +23,7 @@ const DocumentPage = ({ docMetadata, isMobile, deviceType = 'desktop' }: Documen
   // nulled on destroy (doc switch). Channel, join, and sync state must never re-gate
   // this tree — once the layout mounts, the editor is never unmounted for the same doc.
   const provider = useStore((state) => state.settings.hocuspocusProvider)
+  const accessRemoved = useStore((state) => Boolean(state.settings.accessRemoved))
 
   useYdocAndProvider({
     documentId: docMetadata.documentId,
@@ -32,6 +34,15 @@ const DocumentPage = ({ docMetadata, isMobile, deviceType = 'desktop' }: Documen
   useEffect(() => {
     ensureEmojiData()
   }, [])
+
+  if (accessRemoved) {
+    return (
+      <>
+        <HeadSeo />
+        <AccessRemovedDialog open />
+      </>
+    )
+  }
 
   if (!provider) return <HeadSeo />
 

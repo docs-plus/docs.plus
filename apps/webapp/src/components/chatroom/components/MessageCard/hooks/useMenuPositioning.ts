@@ -13,12 +13,7 @@ export const useMenuPositioning = (
 
   const calculateMenuPositions = useCallback(
     (retryAttempt = 0) => {
-      if (
-        !isLongPressMenuVisible ||
-        !originalMessageBounds ||
-        !quickReactionMenuRef.current ||
-        !contextActionsMenuRef.current
-      )
+      if (!isLongPressMenuVisible || !originalMessageBounds || !contextActionsMenuRef.current)
         return
 
       const quickReactionMenu = quickReactionMenuRef.current
@@ -26,7 +21,7 @@ export const useMenuPositioning = (
       const viewportHeight = document.documentElement.clientHeight
       const viewportWidth = document.documentElement.clientWidth
 
-      const quickReactionMenuHeight = quickReactionMenu.clientHeight
+      const quickReactionMenuHeight = quickReactionMenu?.clientHeight ?? 0
       const contextActionsMenuHeight = contextActionsMenu.clientHeight
 
       const leftValue = originalMessageBounds.left ?? originalMessageBounds.x ?? 0
@@ -41,7 +36,8 @@ export const useMenuPositioning = (
         topValue >= 0 &&
         leftValue >= 0
 
-      const areMenuDimensionsValid = quickReactionMenuHeight > 0 && contextActionsMenuHeight > 0
+      const areMenuDimensionsValid =
+        contextActionsMenuHeight > 0 && (!quickReactionMenu || quickReactionMenuHeight > 0)
 
       if (!areMessageBoundsValid || !areMenuDimensionsValid) {
         if (retryAttempt < 3) {
@@ -61,7 +57,7 @@ export const useMenuPositioning = (
       const menuGap = 12
       const viewportPadding = 20
 
-      const spaceRequiredAbove = quickReactionMenuHeight + menuGap
+      const spaceRequiredAbove = quickReactionMenu ? quickReactionMenuHeight + menuGap : 0
       const spaceRequiredBelow = contextActionsMenuHeight + menuGap
       const totalSpaceRequired =
         spaceRequiredAbove + originalMessageBounds.height + spaceRequiredBelow
@@ -174,14 +170,13 @@ export const useMenuPositioning = (
   }, [isLongPressMenuVisible, calculateMenuPositions])
 
   useEffect(() => {
-    if (!isLongPressMenuVisible || !quickReactionMenuRef.current || !contextActionsMenuRef.current)
-      return
+    if (!isLongPressMenuVisible || !contextActionsMenuRef.current) return
 
     const resizeObserver = new ResizeObserver(() => {
       calculateMenuPositions(0)
     })
 
-    resizeObserver.observe(quickReactionMenuRef.current)
+    if (quickReactionMenuRef.current) resizeObserver.observe(quickReactionMenuRef.current)
     resizeObserver.observe(contextActionsMenuRef.current)
 
     return () => resizeObserver.disconnect()

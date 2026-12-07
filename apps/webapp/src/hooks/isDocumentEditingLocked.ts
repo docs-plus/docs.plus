@@ -1,13 +1,29 @@
 import { authStore, useStore, type Workspace } from '@stores'
-import { isDocumentAccessReadOnly } from '@utils/isDocumentOwner'
+import {
+  canCommentInDocument as canRoleCommentInDocument,
+  type DocumentEffectiveRole,
+  isDocumentAccessReadOnly,
+  resolveEffectiveRole
+} from '@utils/isDocumentOwner'
+
+/** Resolve the current user's effective access role from workspace settings. */
+export const selectDocumentEffectiveRole = (
+  settings: Workspace,
+  profileId?: string | null
+): DocumentEffectiveRole =>
+  resolveEffectiveRole(settings.metadata, profileId, settings.authorizedScope)
 
 /**
- * Durable editing lock: content-fork freeze, mirrored WS `authorizedScope`,
- * or SSR read-only for a non-owner. Used as a store selector and as
- * imperative isDocumentEditingLocked() before setEditable(true).
+ * Durable editing lock: content-fork freeze, access removal, mirrored WS
+ * `authorizedScope`, or non-editable role (`comment` / `view`).
  */
-export const selectDocumentEditingLocked = (settings: Workspace, profileId?: string): boolean =>
-  settings.providerStatus === 'error' || isDocumentAccessReadOnly(settings, profileId)
+export const selectDocumentEditingLocked = (
+  settings: Workspace,
+  profileId?: string | null
+): boolean =>
+  settings.providerStatus === 'error' ||
+  Boolean(settings.accessRemoved) ||
+  isDocumentAccessReadOnly(settings, profileId)
 
 export const isDocumentEditingLocked = (): boolean =>
   selectDocumentEditingLocked(useStore.getState().settings, authStore.getState().profile?.id)
@@ -19,12 +35,13 @@ export const isDocumentEditingLocked = (): boolean =>
 export const canDesktopEditorBeEditable = (): boolean => !isDocumentEditingLocked()
 
 /**
- * Whether the current user can post comments on the open document.
- * Stays true on `readOnly = true` documents (commenting stays enabled while
- * editing is locked; Phase 2 #826 will refine this once 4-tier roles exclude
- * `Can view`). Blocked during an unrecoverable provider error / content-fork freeze.
+ * Whether the current user can post comments or chat messages on the open document.
+ * False for `Can view`, during an unrecoverable provider error, or after access removal.
  */
-export const selectCanComment = (settings: Workspace): boolean =>
-  settings.providerStatus !== 'error'
+export const selectCanComment = (settings: Workspace, profileId?: string | null): boolean => {
+  if (settings.providerStatus === 'error' || settings.accessRemoved) return false
+  return canRoleCommentInDocument(selectDocumentEffectiveRole(settings, profileId))
+}
 
-export const canCommentInDocument = (): boolean => selectCanComment(useStore.getState().settings)
+export const canCommentInDocument = (): boolean =>
+  selectCanComment(useStore.getState().settings, authStore.getState().profile?.id)

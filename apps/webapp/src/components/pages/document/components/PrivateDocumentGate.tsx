@@ -12,12 +12,12 @@ import { useEffect, useRef } from 'react'
 
 const GATE_COPY: Record<PrivateGateVariant, { title: string; body: string }> = {
   'sign-in-required': {
-    title: 'This document is private',
-    body: 'Sign in to view this document.'
+    title: 'This document is Invite only',
+    body: 'Sign in to check if you have access.'
   },
   'access-denied': {
     title: 'You don’t have access to this document',
-    body: 'Only the owner can open it.'
+    body: 'This document is Invite only. Ask the owner or a full-access member to invite you.'
   },
   'check-unavailable': {
     title: 'We couldn’t check this document',

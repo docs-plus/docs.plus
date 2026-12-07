@@ -1,5 +1,4 @@
 import { PanelSurfaceSkeleton } from '@components/PanelSurfaceSkeleton'
-import { FieldSkeleton } from '@components/ui/FieldSkeleton'
 import { TextLine } from '@components/ui/TextLine'
 import { Icons } from '@icons'
 import { useAuthStore, useStore } from '@stores'
@@ -28,20 +27,35 @@ export const DocumentSettingsSkeleton = () => {
       <DocumentAccessWell rows={rows} />
 
       <div className="flex flex-col gap-4 p-4">
-        {/* Document preferences opens by default, so its body is drawn too. */}
-        <div className="collapse-arrow collapse-open rounded-box border-base-300 bg-base-100 collapse border">
-          <AccordionTitleSkeleton icon={Icons.fileText} width="w-40" />
-          <div className="collapse-content border-base-300 border-t px-4 pt-4">
-            <div className="flex flex-col gap-4">
-              {/* 3 rows of 21px, 16px padding and a 1px border: 81px, read from CSS. */}
-              <FieldSkeleton labelWidth="w-20" fieldHeight="h-20.25" />
-              <FieldSkeleton labelWidth="w-20" />
-              <div className="flex justify-end pt-2">
-                <div className="skeleton rounded-field h-8 w-28" />
-              </div>
-            </div>
+        <div className="rounded-box border-base-300 bg-base-100 flex flex-col gap-3 border p-4">
+          <div className="flex items-center gap-2">
+            <Icons.info size={16} aria-hidden className="text-base-content/50 shrink-0" />
+            <TextLine bone="h-4 w-14" />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <TextLine bone="h-3.5 w-full" />
+            <TextLine bone="h-3.5 w-2/3" />
           </div>
         </div>
+
+        <div className="rounded-box border-base-300 bg-base-100 flex flex-col gap-3 border p-4">
+          <div className="flex items-center gap-2">
+            <Icons.share size={16} aria-hidden className="text-base-content/50 shrink-0" />
+            <TextLine bone="h-4 w-20" />
+          </div>
+          <div className="flex flex-col">
+            {Array.from({ length: 3 }, (_, idx) => (
+              <div key={idx} className="flex items-center gap-2.5 py-1.5">
+                <div className="skeleton size-8 shrink-0 rounded-full" />
+                <div className="min-w-0 flex-1">
+                  <TextLine bone="h-3.5 w-2/3" />
+                  <TextLine bone="h-3 w-1/2" />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
         <div className="collapse-arrow rounded-box border-base-300 bg-base-100 collapse border">
           <AccordionTitleSkeleton icon={Icons.download} width="w-28" />
         </div>

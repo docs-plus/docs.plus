@@ -1,4 +1,5 @@
 import { getChannelIdForHeading, upsertChannel } from '@api'
+import { selectCanComment } from '@hooks/isDocumentEditingLocked'
 import { channelUnread } from '@services/channelUnread'
 import { selectDocumentId, useAuthStore, useChatStore, useStore } from '@stores'
 import { useLayoutEffect, useState } from 'react'
@@ -56,8 +57,9 @@ export const useHeadingChannel = (): unknown => {
   const headingId = useChatStore((state) => state.chatRoom.headingId)
   const workspaceId = useStore(selectDocumentId)
   const uid = useAuthStore((state) => state.profile?.id) ?? ''
+  const canComment = useStore((state) => selectCanComment(state.settings, uid || undefined))
   const joinedWorkspace = useStore((state) => state.settings.workspaceJoin === 'joined')
-  const canWrite = Boolean(uid && joinedWorkspace)
+  const canWrite = Boolean(uid && joinedWorkspace && canComment)
   const [error, setError] = useState<unknown>(null)
 
   // A layout effect, so a retry's undefined write lands before paint. Otherwise the

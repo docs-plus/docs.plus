@@ -98,8 +98,10 @@ const DesktopEditor = () => {
   const toolbarsRef = useRef<HTMLDivElement>(null)
   const documentId = useStore((state) => state.settings.metadata?.documentId)
   const isPrivate = useStore((state) => Boolean(state.settings.metadata?.isPrivate))
+  const accessRemoved = useStore((state) => Boolean(state.settings.accessRemoved))
   const showLoadingSyncError = useStore(
     (state) =>
+      !state.settings.accessRemoved &&
       state.settings.editor.providerSyncing &&
       shouldShowSyncErrorWhileLoading(state.settings.providerStatus)
   )
@@ -129,12 +131,12 @@ const DesktopEditor = () => {
     openWideToc
   } = useDesktopPadShell({ editorRowRef, tocRef, padPaneRef, toolbarsRef })
 
-  // Step down from Full Chat if the pad hits a loading sync error so `SyncErrorCard` stays visible.
+  // Step down from Full Chat if the pad hits a loading sync error or access removal.
   useEffect(() => {
-    if (isFullChat && showLoadingSyncError) {
+    if (isFullChat && (showLoadingSyncError || accessRemoved)) {
       headingChat.setLayout('reveal-document', { silent: true })
     }
-  }, [isFullChat, showLoadingSyncError])
+  }, [isFullChat, showLoadingSyncError, accessRemoved])
 
   const tocHeightClass =
     effectiveIsRail || isTocSettlingToRail

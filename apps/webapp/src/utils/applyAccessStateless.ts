@@ -2,7 +2,8 @@ import { padUrl } from '@services/padUrl'
 import { authStore, useStore } from '@stores'
 
 import { adoptOwner } from './adoptOwner'
-import { exitSealedDocument } from './exitSealedDocument'
+import { evictRemovedAccessDocument } from './evictRemovedAccessDocument'
+import { type ClearableMirror, exitSealedDocument } from './exitSealedDocument'
 import { isDocumentOwner } from './isDocumentOwner'
 
 type AccessStatelessPayload = {
@@ -11,20 +12,30 @@ type AccessStatelessPayload = {
   ownerId?: string | null
 }
 
-/** Apply a live access payload: patch metadata, kick peers on Private/Deleted ON. The
- *  owner arm names the signed-in person whose first edit created the row. */
+/** Apply a live access payload: patch metadata, sync scope, or kick peers on Private/Deleted ON. */
 export function applyAccessStateless(args: {
   documentId: string
   slug: string
   data: AccessStatelessPayload
+  persistence?: ClearableMirror | null
   stopReconnect: () => void
   destroyProvider: () => void
 }): void {
-  const { documentId, slug, data, stopReconnect, destroyProvider } = args
+  const { documentId, slug, data, persistence, stopReconnect, destroyProvider } = args
   if (data.type === 'deleted' && data.state === true) {
     // Home, not `/${slug}`: after a purge the slug resolves to nothing, and
     // opening an unknown slug is the document-creation path.
-    exitSealedDocument({ to: '/', stopReconnect, destroyProvider })
+    void exitSealedDocument({ to: '/', documentId, persistence, stopReconnect, destroyProvider })
+    return
+  }
+
+  if (data.type === 'accessRemoved') {
+    void evictRemovedAccessDocument({
+      documentId,
+      persistence,
+      stopReconnect,
+      destroyProvider
+    })
     return
   }
 
@@ -42,6 +53,18 @@ export function applyAccessStateless(args: {
         ? { ...metadata, readOnly: Boolean(data.state) }
         : { ...metadata, isPrivate: Boolean(data.state) }
     setWorkspaceSetting('metadata', next)
+
+    if (data.type === 'readOnly') {
+      const lockedForViewer =
+        Boolean(data.state) &&
+        next.ownerId != null &&
+        !isDocumentOwner(next, authStore.getState().profile?.id)
+      if (lockedForViewer) {
+        setWorkspaceSetting('authorizedScope', 'readonly')
+      } else if (settings.authorizedScope === 'readonly') {
+        setWorkspaceSetting('authorizedScope', null)
+      }
+    }
   }
 
   if (data.type !== 'private' || data.state !== true) return
@@ -51,8 +74,10 @@ export function applyAccessStateless(args: {
   const ownerId = data.ownerId !== undefined ? data.ownerId : metadata.ownerId
   if (isDocumentOwner({ documentId, ownerId }, authStore.getState().profile?.id)) return
 
-  exitSealedDocument({
+  void exitSealedDocument({
     to: padUrl.link({ kind: 'document', slug }, 'path'),
+    documentId,
+    persistence,
     stopReconnect,
     destroyProvider
   })

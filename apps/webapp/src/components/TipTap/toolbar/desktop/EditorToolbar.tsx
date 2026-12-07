@@ -37,11 +37,7 @@ import ToolbarDivider from '../ToolbarDivider'
 import ToolbarSelect from '../ToolbarSelect'
 import { DocumentSettingsSkeleton } from './DocumentSettingsSkeleton'
 import { FilterSkeleton } from './FilterSkeleton'
-import {
-  documentSettingsOpenRequest,
-  filterOpenRequest,
-  insertMediaOpenRequest
-} from './popoverOpenRequest'
+import { filterOpenRequest, insertMediaOpenRequest } from './popoverOpenRequest'
 import StyleSelect from './StyleSelect'
 
 const MediaInsertPanel = dynamic(() => import('../../mediaPopovers/MediaInsertPanel'), {
@@ -82,7 +78,7 @@ const EditorToolbar = ({ qr, isHidden = false }: EditorToolbarProps) => {
   const isSignedIn = useAuthStore(selectIsSignedIn)
   const profileId = useAuthStore((state) => state.profile?.id)
   const editingLocked = useStore((state) => selectDocumentEditingLocked(state.settings, profileId))
-  const canComment = useStore((state) => selectCanComment(state.settings))
+  const canComment = useStore((state) => selectCanComment(state.settings, profileId))
   const inProgressBookmarks = useChatStore(selectInProgressBookmarkCount)
   const settings = useSettingsOpener()
 
@@ -412,7 +408,6 @@ const EditorToolbar = ({ qr, isHidden = false }: EditorToolbarProps) => {
             <PopoverContent className={popoverPanelClassName}>
               <DocumentSettingsPanel />
             </PopoverContent>
-            <documentSettingsOpenRequest.Listener />
           </Popover>
         </div>
       </div>

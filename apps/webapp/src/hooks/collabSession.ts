@@ -57,7 +57,10 @@ export function waitForLocalMirror(
   return { promise, cancel: finish }
 }
 
-const SELF_HEALING_CLOSE_CODES = new Set([1000, 1001, 1005, 1006, 4408])
+export const ACCESS_REMOVED_CLOSE_CODE = 4409
+export const ACCESS_CHANGED_CLOSE_CODE = 4410
+
+const SELF_HEALING_CLOSE_CODES = new Set([1000, 1001, 1005, 1006, 4408, ACCESS_CHANGED_CLOSE_CODE])
 
 export type AuthFailureResolution = 'rearm' | 'error' | 'unauthenticated'
 
@@ -72,6 +75,8 @@ export interface CollabSessionPorts {
   isSocketActive?: () => boolean
   onConnect?: () => void
   onDisconnect?: () => void
+  onAccessRemoved?: () => void
+  onAccessChangedSynced?: () => void
   hasUnpushedLocalState?: (serverSV: Uint8Array, serverUpdate: Uint8Array) => boolean
   onReportIssue?: (
     kind: CollabIssueKind,
@@ -189,6 +194,8 @@ export class CollabSession {
   private lastUnsyncedCount = 0
   private pendingServerSV: Uint8Array | null = null
   private authStopped = false
+  private permanentlyStopped = false
+  private accessRefreshPending = false
   private authRearmCount = 0
   private authFailedSeq = 0
   private tokenState: 'none' | 'anon' | 'session' = 'none'
@@ -257,7 +264,7 @@ export class CollabSession {
   }
 
   onSynced(unsyncedCount: number, hasUnsyncedChanges: boolean): void {
-    if (this.disposed) return
+    if (this.disposed || this.permanentlyStopped) return
     this.isSynced = true
     this.rescopePending = false
     this.authStopped = false
@@ -275,15 +282,30 @@ export class CollabSession {
     this.hasPendingLocalEdits = settled.keepPendingLocalEdits
     this.setStatus(settled.status)
     this.lastUnsyncedCount = unsyncedCount
+
+    if (this.accessRefreshPending) {
+      this.accessRefreshPending = false
+      this.ports.onAccessChangedSynced?.()
+    }
   }
 
   onDisconnect(closeCode?: number): void {
-    if (this.disposed) return
+    if (this.disposed || this.permanentlyStopped) return
     this.isSynced = false
     this.tokenState = 'none'
     this.lastUnsyncedCount = 0
     this.pendingServerSV = null
     this.clearSyncedTimer()
+
+    if (closeCode === ACCESS_REMOVED_CLOSE_CODE) {
+      this.stopReconnect()
+      this.ports.onAccessRemoved?.()
+      return
+    }
+
+    if (closeCode === ACCESS_CHANGED_CLOSE_CODE) {
+      this.accessRefreshPending = true
+    }
 
     // Reconnect from here, not back-to-back with disconnect(): connect()
     // early-returns while the status is still Connected, which would strand
@@ -427,7 +449,7 @@ export class CollabSession {
   }
 
   onReconnect(): void {
-    if (this.disposed || this.authStopped) return
+    if (this.disposed || this.authStopped || this.permanentlyStopped) return
     const current = this.status
     if (this.isSynced && (current === 'offline' || current === 'error')) {
       const settled = resolveSettledStatus({
@@ -443,7 +465,7 @@ export class CollabSession {
   }
 
   async onAuthFailed(reason: string, getHasSession: () => Promise<boolean>): Promise<void> {
-    if (this.disposed) return
+    if (this.disposed || this.permanentlyStopped) return
     const seq = ++this.authFailedSeq
     this.authStopped = true
     this.pendingServerSV = null
@@ -452,7 +474,7 @@ export class CollabSession {
     this.ports.onDisconnect?.()
 
     const hasSession = await getHasSession()
-    if (this.disposed || seq !== this.authFailedSeq) return
+    if (this.disposed || this.permanentlyStopped || seq !== this.authFailedSeq) return
 
     const resolution = resolveAuthFailure({
       hasSession,
@@ -464,7 +486,7 @@ export class CollabSession {
       this.clearAuthRearmTimer()
       this.authRearmTimer = setTimeout(() => {
         this.authRearmTimer = null
-        if (!this.disposed) this.ports.onConnect?.()
+        if (!this.disposed && !this.permanentlyStopped) this.ports.onConnect?.()
       }, AUTH_REARM_DELAY_MS)
       return
     }
@@ -474,7 +496,7 @@ export class CollabSession {
   }
 
   onAuthEvent(event: string): void {
-    if (this.disposed) return
+    if (this.disposed || this.permanentlyStopped) return
     if (event !== 'TOKEN_REFRESHED' && event !== 'SIGNED_IN') return
 
     if (this.authStopped) {
@@ -494,7 +516,7 @@ export class CollabSession {
   }
 
   onFirstSyncTimeout(): void {
-    if (this.disposed || this.isSynced) return
+    if (this.disposed || this.permanentlyStopped || this.isSynced) return
     const current = this.status
     if (current === 'offline' || current === 'unauthenticated') return
     this.clearErrorGraceTimer()
@@ -503,8 +525,12 @@ export class CollabSession {
   }
 
   stopReconnect(): void {
+    this.permanentlyStopped = true
     this.authStopped = true
+    this.accessRefreshPending = false
+    this.clearSyncedTimer()
     this.clearAuthRearmTimer()
+    this.clearErrorGraceTimer()
   }
 
   dispose(): void {
@@ -518,6 +544,8 @@ export class CollabSession {
     this.lastUnsyncedCount = 0
     this.pendingServerSV = null
     this.authStopped = false
+    this.permanentlyStopped = false
+    this.accessRefreshPending = false
     this.authRearmCount = 0
     this.tokenState = 'none'
     this.rescopePending = false

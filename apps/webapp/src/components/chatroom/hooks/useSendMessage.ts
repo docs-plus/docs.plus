@@ -10,6 +10,7 @@ import type { ChannelFeedMode } from '@components/chatroom/utils/channelFeedProj
 import { showOptimisticMessageInFeed } from '@components/chatroom/utils/channelFeedProjection'
 import { profileToMessageRowUserDetails } from '@components/chatroom/utils/chatUserDetails'
 import { persistChatMessage, retryChatMessage } from '@components/chatroom/utils/sendChatMessage'
+import { canCommentInDocument } from '@hooks/isDocumentEditingLocked'
 import { useAuthStore } from '@stores'
 import { trackEvent } from '@utils/analytics'
 import { generateClientMessageId } from '@utils/clientMessageId'
@@ -89,6 +90,7 @@ export const useSendMessage = ({
 
   const send = useCallback(
     async (draft: SendDraft): Promise<SendResult> => {
+      if (!canCommentInDocument()) return 'failed'
       const uid = readUid()
       if (!uid) {
         onAuthRequired()
@@ -151,6 +153,7 @@ export const useSendMessage = ({
 
   const retry = useCallback(
     async (clientId: string) => {
+      if (!canCommentInDocument()) return
       const uid = readUid()
       if (!uid) {
         onAuthRequired()

@@ -1,4 +1,5 @@
 import { computeSection } from '@components/TipTap/extensions/shared'
+import { canCommentInDocument } from '@hooks/isDocumentEditingLocked'
 import { headingChat } from '@services/headingChat'
 import { useChatStore, useStore } from '@stores'
 import { TIPTAP_NODES, TMsgRow, TRANSACTION_META } from '@types'
@@ -21,6 +22,7 @@ const createHeadingNodeJson = (messageContent: string, headingLevel: number) => 
 
 export const useReplyInThreadHandler = () => {
   const replyInThreadHandler = useCallback((message: TMsgRow) => {
+    if (!canCommentInDocument()) return
     const editor = useStore.getState().settings.editor.instance
     if (!editor || !message) return
 

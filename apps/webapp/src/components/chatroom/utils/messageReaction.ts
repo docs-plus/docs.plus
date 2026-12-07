@@ -1,5 +1,6 @@
 import { calculateEmojiPickerPosition } from '@components/chatroom/components/MessageCard/helpers'
 import { useComposerEmojiPanelStore } from '@components/chatroom/components/MessageComposer/stores/composerEmojiPanelStore'
+import { canCommentInDocument } from '@hooks/isDocumentEditingLocked'
 import { useChatStore, useSheetStore, useStore } from '@stores'
 import type { TMsgRow } from '@types'
 
@@ -15,6 +16,7 @@ function handoffComposerEmojiForReactionSheet(): void {
 }
 
 export function openMessageReaction(message: TMsgRow, position: EmojiPickerPosition): void {
+  if (!canCommentInDocument()) return
   const isMobile = useStore.getState().settings.editor.isMobile
   if (isMobile) handoffComposerEmojiForReactionSheet()
   useChatStore.getState().openEmojiPicker(position, 'reactToMessage', message)

@@ -128,7 +128,7 @@ export default function MediaControlsSheet({ data }: { data: SheetDataMap['media
   const closeSheet = useSheetStore((s) => s.closeSheet)
   const profileId = useAuthStore((state) => state.profile?.id)
   const editingLocked = useStore((state) => selectDocumentEditingLocked(state.settings, profileId))
-  const canComment = useStore((state) => selectCanComment(state.settings))
+  const canComment = useStore((state) => selectCanComment(state.settings, profileId))
   const [current, setCurrent] = useState<Record<string, unknown>>({})
   const [caption, setCaption] = useState('')
 

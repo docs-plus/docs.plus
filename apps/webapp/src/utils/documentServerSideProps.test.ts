@@ -1,4 +1,4 @@
-import { fetchDocument } from '@utils/fetchDocument'
+import { DocumentFetchError, fetchDocument } from '@utils/fetchDocument'
 import { captureGsspDocumentError } from '@utils/observability'
 import { createClient } from '@utils/supabase/server-props'
 import type { GetServerSidePropsContext } from 'next'
@@ -234,5 +234,53 @@ describe('documentServerSideProps markdown negotiation', () => {
     expect(r502.res.statusCode).toBe(502)
     expect(fetchDocument).not.toHaveBeenCalled()
     expect(captureGsspDocumentError).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('documentServerSideProps unavailable status handling', () => {
+  beforeEach(() => {
+    jest.clearAllMocks()
+  })
+
+  it.each([404, 410])(
+    'returns documentUnavailable prop with status %d, zero Sentry capture, and no /500 redirect',
+    async (status) => {
+      ;(fetchDocument as jest.Mock).mockRejectedValueOnce(
+        new DocumentFetchError('Document not found', { status })
+      )
+
+      const { context, res } = createMockContext({ slugs: ['trashed-doc'] })
+      const result = await documentServerSideProps(context)
+
+      expect(res.statusCode).toBe(status)
+      expect(captureGsspDocumentError).not.toHaveBeenCalled()
+      expect(result).toEqual({
+        props: {
+          documentUnavailable: true,
+          slug: 'trashed-doc',
+          docMetadata: null,
+          isMobile: false,
+          deviceType: 'desktop',
+          os: null
+        }
+      })
+    }
+  )
+
+  it('still reports 500 fetch errors to Sentry and redirects to /500', async () => {
+    ;(fetchDocument as jest.Mock).mockRejectedValueOnce(
+      new DocumentFetchError('Server failed', { status: 500 })
+    )
+
+    const { context } = createMockContext({ slugs: ['broken-doc'] })
+    const result = await documentServerSideProps(context)
+
+    expect(captureGsspDocumentError).toHaveBeenCalledTimes(1)
+    expect(result).toEqual({
+      redirect: {
+        destination: '/500?error=Server%20failed',
+        permanent: false
+      }
+    })
   })
 })

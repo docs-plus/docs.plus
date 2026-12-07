@@ -4,6 +4,7 @@ import DesktopHistory from '@components/pages/history/desktop/DesktopHistory'
 import { useHistoryHash } from '@components/pages/history/historyShareUrl'
 import PadTitle from '@components/TipTap/pad-title-section/PadTitle'
 import { PopoverInsideElementsProvider } from '@components/ui/Popover'
+import { canCommentInDocument } from '@hooks/isDocumentEditingLocked'
 import { headingChat } from '@services/headingChat'
 import { padOverlays } from '@services/padOverlays'
 import { useChatStore, useHistoryStore, useStore } from '@stores'
@@ -43,7 +44,7 @@ const DesktopLayout = () => {
     const chat = useChatStore.getState()
     const message = chat.emojiPicker.selectedMessage
     if (chat.emojiPicker.eventType === 'reactToMessage') {
-      if (message) emojiReaction(message, native)
+      if (message && canCommentInDocument()) emojiReaction(message, native)
     } else {
       chat.chatRoom.editorInstance?.commands.insertContent(native)
     }

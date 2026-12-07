@@ -71,45 +71,78 @@ export async function putDocumentMetadata({
   return json.data as UpdateDocMetadataResponse
 }
 
-const useUpdateDocMetadata = () => {
-  const { isPending, isSuccess, mutate, data } = useMutation<
-    UpdateDocMetadataResponse,
-    Error,
-    UpdateDocMetadataParams
-  >({
-    mutationKey: ['updateDocumentMetadata'],
-    // Offline saves pause and resume on reconnect. One scope runs them in order,
-    // so the last title typed is the last one saved.
-    scope: { id: 'updateDocumentMetadata' },
-    onMutate: () => {
-      if (!onlineManager.isOnline()) {
-        toast.Warning(
-          'You are offline. This change will save when you reconnect. Keep this page open.'
-        )
+export interface UseUpdateDocMetadataOptions {
+  /** Skip the offline warning toast when the caller shows inline paused status. */
+  silentOfflineToast?: boolean
+}
+
+const normalizeKeywords = (
+  raw: UpdateDocMetadataResponse['keywords'],
+  fallback: string[]
+): string[] => {
+  if (Array.isArray(raw)) return raw
+  if (typeof raw === 'string') {
+    return raw
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean)
+  }
+  return fallback
+}
+
+const useUpdateDocMetadata = (options: UseUpdateDocMetadataOptions = {}) => {
+  const { isPending, isPaused, isSuccess, isError, error, mutate, mutateAsync, reset, data } =
+    useMutation<UpdateDocMetadataResponse, Error, UpdateDocMetadataParams>({
+      mutationKey: ['updateDocumentMetadata'],
+      // Offline saves pause and resume on reconnect. One scope runs them in order,
+      // so the last title typed is the last one saved.
+      scope: { id: 'updateDocumentMetadata' },
+      onMutate: () => {
+        if (!options.silentOfflineToast && !onlineManager.isOnline()) {
+          toast.Warning(
+            'You are offline. This change will save when you reconnect. Keep this page open.'
+          )
+        }
+      },
+      mutationFn: putDocumentMetadata,
+      // Hook-level, so a save queued offline still relays after its dialog unmounts.
+      // Documents list uses optimistic updates — do NOT invalidate here (avoids flash).
+      onSuccess: (responseData, { documentId, title, description, keywords }) => {
+        // A PUT that creates a draft's row makes a signed-in caller its owner. The
+        // first edit then cedes and broadcasts nothing, so the pad learns it here.
+        if (responseData.ownerId) adoptOwner(documentId, responseData.ownerId)
+
+        if (title === undefined && description === undefined && keywords === undefined) return
+        const { settings, setWorkspaceSetting } = useStore.getState()
+        if (settings.metadata?.documentId !== documentId) return
+
+        const nextMetadata = { ...settings.metadata }
+        if (title !== undefined) {
+          nextMetadata.title = plainTitle(responseData.title ?? '')
+        }
+        if (description !== undefined) {
+          nextMetadata.description = responseData.description ?? ''
+        }
+        if (keywords !== undefined) {
+          nextMetadata.keywords = normalizeKeywords(responseData.keywords, keywords)
+        }
+        setWorkspaceSetting('metadata', nextMetadata)
+
+        if (title !== undefined) {
+          sendDocTitleStateless(settings.hocuspocusProvider)
+        }
       }
-    },
-    mutationFn: putDocumentMetadata,
-    // Hook-level, so a save queued offline still relays after its dialog unmounts.
-    // Documents list uses optimistic updates — do NOT invalidate here (avoids flash).
-    onSuccess: (data, { documentId, title }) => {
-      // A PUT that creates a draft's row makes a signed-in caller its owner. The
-      // first edit then cedes and broadcasts nothing, so the pad learns it here.
-      if (data.ownerId) adoptOwner(documentId, data.ownerId)
-
-      if (title === undefined) return
-      const { settings, setWorkspaceSetting } = useStore.getState()
-      if (settings.metadata?.documentId !== documentId) return
-
-      const next = plainTitle(data.title ?? '')
-      setWorkspaceSetting('metadata', { ...settings.metadata, title: next })
-      sendDocTitleStateless(settings.hocuspocusProvider)
-    }
-  })
+    })
 
   return {
     isPending,
+    isPaused,
     isSuccess,
+    isError,
+    error,
     mutate,
+    mutateAsync,
+    reset,
     data
   }
 }

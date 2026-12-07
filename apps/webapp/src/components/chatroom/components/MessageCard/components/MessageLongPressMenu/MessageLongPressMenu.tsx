@@ -1,6 +1,8 @@
 import { emojiReaction } from '@api'
 import { QuickReactionMenu } from '@components/chatroom/components/MessageCard/components/MessageLongPressMenu/components/QuickReactionMenu'
 import { modalBackdropClassName } from '@components/ui/Dialog'
+import { canCommentInDocument, selectCanComment } from '@hooks/isDocumentEditingLocked'
+import { useAuthStore, useStore } from '@stores'
 import { TMsgRow } from '@types'
 import {
   createContext,
@@ -38,6 +40,8 @@ type Props = {
 }
 
 export const MessageLongPressMenu = ({ children, message }: Props) => {
+  const profileId = useAuthStore((state) => state.profile?.id)
+  const canComment = useStore((state) => selectCanComment(state.settings, profileId))
   const { isLongPressMenuVisible, isMenuEnterAnimationActive, menuOverlayRef, showMenu, hideMenu } =
     useMenuVisibility()
 
@@ -151,6 +155,7 @@ export const MessageLongPressMenu = ({ children, message }: Props) => {
   }, [isMenuEnterAnimationActive])
 
   const handleEmojiReaction = (nativeEmoji: string) => {
+    if (!canCommentInDocument()) return
     emojiReaction(message, nativeEmoji)
   }
 
@@ -185,14 +190,16 @@ export const MessageLongPressMenu = ({ children, message }: Props) => {
                 messageBounds={adjustedMessageBounds || originalMessageBounds}
                 isVisible={isMenuEnterAnimationActive}
               />
-              <QuickReactionMenu
-                ref={quickReactionMenuRef}
-                position={quickReactionMenuPosition}
-                isVisible={isMenuEnterAnimationActive}
-                isInteractive={isLongPressCompleted}
-                onReactionSelect={handleEmojiReaction}
-                message={message}
-              />
+              {canComment && (
+                <QuickReactionMenu
+                  ref={quickReactionMenuRef}
+                  position={quickReactionMenuPosition}
+                  isVisible={isMenuEnterAnimationActive}
+                  isInteractive={isLongPressCompleted}
+                  onReactionSelect={handleEmojiReaction}
+                  message={message}
+                />
+              )}
               <ContextActionsMenu
                 ref={contextActionsMenuRef}
                 position={contextMenuPosition}

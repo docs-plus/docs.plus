@@ -41,4 +41,3 @@ function createPopoverOpenRequest(canOpen?: () => boolean): PopoverOpenRequest {
 // do not pull the whole toolbar into every editor bundle.
 export const insertMediaOpenRequest = createPopoverOpenRequest(() => !isDocumentEditingLocked())
 export const filterOpenRequest = createPopoverOpenRequest()
-export const documentSettingsOpenRequest = createPopoverOpenRequest()

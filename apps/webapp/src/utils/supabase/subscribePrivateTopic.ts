@@ -60,6 +60,7 @@ function createHubInternal(
   getClient: () => RealtimeClientPort | Promise<RealtimeClientPort>
 ): PrivateTopicSubscriber & {
   enqueueTopicOp(topic: string, op: RealtimeTopicOp): void
+  disconnectTopics(predicate: (topic: string) => boolean): Promise<void>
 } {
   const topics = new Map<string, TopicEntry>()
   const topicOps = new Map<string, Promise<void>>()
@@ -74,7 +75,7 @@ function createHubInternal(
   const enqueueInternal = (
     topic: string,
     op: (ctx: { client: RealtimeClientPort; removeLeftover: () => Promise<void> }) => Promise<void>
-  ): void => {
+  ): Promise<void> => {
     const prev = topicOps.get(topic) ?? Promise.resolve()
     const run = (): Promise<void> => {
       const maybe = getClient()
@@ -94,14 +95,15 @@ function createHubInternal(
         topicOps.delete(topic)
       }
     })
+    return next
   }
 
   const enqueueTopicOp = (topic: string, op: RealtimeTopicOp): void => {
-    enqueueInternal(topic, ({ removeLeftover }) => op({ removeLeftover }))
+    void enqueueInternal(topic, ({ removeLeftover }) => op({ removeLeftover }))
   }
 
   const enqueueSubscribe = (topic: string, entry: TopicEntry): void => {
-    enqueueInternal(topic, async ({ client, removeLeftover }) => {
+    void enqueueInternal(topic, async ({ client, removeLeftover }) => {
       if (entry.subscribers.size === 0) return
       if (entry.channel) {
         bindMissingEvents(entry, entry.channel)
@@ -125,8 +127,8 @@ function createHubInternal(
     })
   }
 
-  const enqueueTeardownIfEmpty = (topic: string, entry: TopicEntry): void => {
-    enqueueInternal(topic, async ({ client }) => {
+  const enqueueTeardownIfEmpty = (topic: string, entry: TopicEntry): Promise<void> => {
+    return enqueueInternal(topic, async ({ client }) => {
       if (entry.subscribers.size > 0) return
       const channel = entry.channel
       entry.channel = null
@@ -137,6 +139,16 @@ function createHubInternal(
         topics.delete(topic)
       }
     })
+  }
+
+  const disconnectTopics = async (predicate: (topic: string) => boolean): Promise<void> => {
+    const pending: Promise<void>[] = []
+    for (const [topic, entry] of Array.from(topics.entries())) {
+      if (!predicate(topic)) continue
+      entry.subscribers.clear()
+      pending.push(enqueueTeardownIfEmpty(topic, entry))
+    }
+    await Promise.all(pending)
   }
 
   return {
@@ -172,7 +184,7 @@ function createHubInternal(
         if (!currentEntry) return
         currentEntry.subscribers.delete(subscriber)
         if (currentEntry.subscribers.size === 0) {
-          enqueueTeardownIfEmpty(topic, currentEntry)
+          void enqueueTeardownIfEmpty(topic, currentEntry)
         }
       }
     },
@@ -189,7 +201,8 @@ function createHubInternal(
       return count
     },
 
-    enqueueTopicOp
+    enqueueTopicOp,
+    disconnectTopics
   }
 }
 
@@ -205,6 +218,7 @@ function createHubInternal(
  */
 export function createPrivateTopicHub(client: RealtimeClientPort): PrivateTopicSubscriber & {
   enqueueTopicOp(topic: string, op: RealtimeTopicOp): void
+  disconnectTopics(predicate: (topic: string) => boolean): Promise<void>
 } {
   return createHubInternal(() => client)
 }
@@ -232,4 +246,20 @@ export const privateTopicHub: PrivateTopicSubscriber = {
 
 export function enqueueRealtimeTopicOp(topic: string, op: RealtimeTopicOp): void {
   defaultHub.enqueueTopicOp(topic, op)
+}
+
+/** Leave all chatroom and workspace Realtime channels for an evicted document while keeping account topics intact. */
+export async function leaveDocumentRealtimeChannels(documentId?: string): Promise<void> {
+  await defaultHub.disconnectTopics((topic) => topic.startsWith('chatroom-read:'))
+  const client = await Promise.resolve(getProdClient())
+  const workspaceTopic = documentId ? `realtime:workspace:${documentId}` : null
+  const targets = client.getChannels().filter((ch) => {
+    const topic = ch.topic
+    return (
+      topic.startsWith('realtime:chatroom:') ||
+      topic.startsWith('realtime:chatroom-read:') ||
+      (workspaceTopic !== null && topic === workspaceTopic)
+    )
+  })
+  await Promise.all(targets.map((ch) => client.removeChannel(ch).catch(() => undefined)))
 }

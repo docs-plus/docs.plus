@@ -1,3 +1,4 @@
+import { HomepageLink, PageCard } from '@components/PageCard'
 import PrivateDocumentGate from '@components/pages/document/components/PrivateDocumentGate'
 import useAddDeviceTypeHtmlClass from '@components/pages/document/hooks/useAddDeviceTypeHtmlClass'
 import { SlugPageLoader } from '@components/skeleton/SlugPageLoader'
@@ -46,6 +47,7 @@ const Document = ({
   deviceType,
   isAuthed,
   gateVariant,
+  documentUnavailable,
   slug,
   gateTitle
 }: any) => {
@@ -61,6 +63,7 @@ const Document = ({
   // and survives the dynamic-chunk load without a remount. The skeleton unmounts exactly
   // when the real layout mounts (provider created), and returns on doc switch (provider destroyed).
   const hasProvider = useStore((state) => Boolean(state.settings.hocuspocusProvider))
+  const accessRemoved = useStore((state) => Boolean(state.settings.accessRemoved))
 
   // Blocked viewers short-circuit BEFORE SlugPageLoader/DocumentPage — no provider, no WS,
   // no private title/description/OG. Hooks run first so the order stays stable across navs.
@@ -80,10 +83,27 @@ const Document = ({
     )
   }
 
+  if (documentUnavailable) {
+    return (
+      <>
+        <Head>
+          <title>Document not available — docs.plus</title>
+          <meta name="robots" content="noindex, nofollow" />
+        </Head>
+        <PageCard
+          title="Document not available"
+          description="This document was deleted or is no longer available."
+          meta={slug ? `docs.plus/${slug}` : undefined}
+          actions={<HomepageLink />}
+        />
+      </>
+    )
+  }
+
   // Title and OG tags live in _app.tsx (DocumentHead).
   return (
     <>
-      {!hasProvider && <SlugPageLoader isMobile={isMobile} isAuthed={isAuthed} />}
+      {!hasProvider && !accessRemoved && <SlugPageLoader isMobile={isMobile} isAuthed={isAuthed} />}
 
       <DocumentPage
         docMetadata={docMetadata}

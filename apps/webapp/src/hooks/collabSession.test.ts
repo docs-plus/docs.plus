@@ -4,6 +4,8 @@ import type { ProviderStatus } from '@types'
 import * as Y from 'yjs'
 
 import {
+  ACCESS_CHANGED_CLOSE_CODE,
+  ACCESS_REMOVED_CLOSE_CODE,
   AUTH_REARM_DELAY_MS,
   CollabSession,
   DISCONNECT_ERROR_GRACE_MS,
@@ -88,6 +90,8 @@ describe('collabSession pure helpers', () => {
   it('classifies self-healing close codes and bounded auth failure recovery', () => {
     expect(isSelfHealingCloseCode(1006)).toBe(true)
     expect(isSelfHealingCloseCode(4408)).toBe(true)
+    expect(isSelfHealingCloseCode(4410)).toBe(true)
+    expect(isSelfHealingCloseCode(ACCESS_REMOVED_CLOSE_CODE)).toBe(false)
     expect(isSelfHealingCloseCode(4403)).toBe(false)
 
     expect(resolveAuthFailure({ hasSession: true, rearmCount: 0 })).toBe('rearm')
@@ -752,6 +756,58 @@ describe('CollabSession state machine', () => {
     expect(h.session.status).toBe('error')
 
     h.session.dispose()
+  })
+
+  it('permanently stops reconnects on 4409 access removal and triggers one access refresh on 4410 resync', async () => {
+    const onAccessRemoved = jest.fn()
+    const onAccessChangedSynced = jest.fn()
+    const onConnect = jest.fn()
+    const onReportIssue = jest.fn()
+
+    const shiftSession = new CollabSession({
+      onConnect,
+      onReportIssue,
+      onAccessRemoved,
+      onAccessChangedSynced
+    })
+
+    shiftSession.onSynced(0, false)
+    shiftSession.onDisconnect(ACCESS_CHANGED_CLOSE_CODE)
+    expect(onAccessChangedSynced).not.toHaveBeenCalled()
+    expect(onReportIssue).not.toHaveBeenCalled()
+
+    shiftSession.onSynced(0, false)
+    expect(onAccessChangedSynced).toHaveBeenCalledTimes(1)
+
+    // Subsequent ordinary syncs do not re-trigger the one-shot 4410 refresh.
+    shiftSession.onSynced(0, false)
+    expect(onAccessChangedSynced).toHaveBeenCalledTimes(1)
+    shiftSession.dispose()
+
+    const evictedSession = new CollabSession({
+      onConnect,
+      onReportIssue,
+      onAccessRemoved,
+      onAccessChangedSynced
+    })
+
+    evictedSession.onDisconnect(ACCESS_REMOVED_CLOSE_CODE)
+    expect(onAccessRemoved).toHaveBeenCalledTimes(1)
+    expect(evictedSession.status).toBe('saved')
+    expect(onReportIssue).not.toHaveBeenCalled()
+
+    // Terminal stop blocks online reconnect, auth recovery, and first-sync timeout errors.
+    evictedSession.onReconnect()
+    evictedSession.onAuthEvent('SIGNED_IN')
+    evictedSession.onAuthEvent('TOKEN_REFRESHED')
+    evictedSession.onFirstSyncTimeout()
+    await evictedSession.onAuthFailed('revoked', async () => true)
+    jest.advanceTimersByTime(Math.max(DISCONNECT_ERROR_GRACE_MS, AUTH_REARM_DELAY_MS))
+
+    expect(onConnect).not.toHaveBeenCalled()
+    expect(evictedSession.status).toBe('saved')
+    expect(onReportIssue).not.toHaveBeenCalled()
+    evictedSession.dispose()
   })
 })
 

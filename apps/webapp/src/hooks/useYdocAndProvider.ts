@@ -1,3 +1,4 @@
+import * as toast from '@components/toast'
 import {
   HocuspocusProvider,
   type HocuspocusProviderConfiguration,
@@ -5,6 +6,14 @@ import {
 } from '@hocuspocus/provider'
 import { authStore, useStore } from '@stores'
 import { applyAccessStateless } from '@utils/applyAccessStateless'
+import { evictRemovedAccessDocument } from '@utils/evictRemovedAccessDocument'
+import { DocumentFetchError, fetchDocument } from '@utils/fetchDocument'
+import {
+  canEditDocument,
+  type DocumentEffectiveRole,
+  formatAccessRoleLabel,
+  resolveEffectiveRole
+} from '@utils/isDocumentOwner'
 import { captureCollabIssueOnce, captureMessageOnce } from '@utils/observability'
 import {
   dispatchProviderStateless,
@@ -18,6 +27,7 @@ import { IndexeddbPersistence, storeState } from 'y-indexeddb'
 import * as Y from 'yjs'
 
 import {
+  ACCESS_CHANGED_CLOSE_CODE,
   CollabSession,
   FIRST_SYNC_TIMEOUT_MS,
   hasUnpushedLocalState,
@@ -75,6 +85,10 @@ const useYdocAndProvider = ({
     }
 
     let disposed = false
+    let accessEvicted = false
+    let pendingAccessRefreshRole: DocumentEffectiveRole | null = null
+    let accessRefreshSeq = 0
+    setWorkspaceSetting('accessRemoved', false)
     const collabReported = new Set<string>()
     const ydoc = new Y.Doc()
 
@@ -138,9 +152,62 @@ const useYdocAndProvider = ({
     }
 
     let provider: HocuspocusProvider | null = null
+    const destroyProviderNow = () => {
+      provider?.destroy()
+      provider = null
+    }
     const isReadOnlyConnection = () =>
       provider?.authorizedScope === 'readonly' ||
       isDocumentAccessReadOnly(useStore.getState().settings, authStore.getState().profile?.id)
+
+    const handleAccessRemoved = () => {
+      if (disposed || accessEvicted) return
+      accessEvicted = true
+      void evictRemovedAccessDocument({
+        documentId,
+        persistence,
+        stopReconnect: () => session.stopReconnect(),
+        destroyProvider: destroyProviderNow
+      })
+    }
+
+    const refreshAccessAfterShift = async () => {
+      if (disposed || accessEvicted) return
+      const previousRole = pendingAccessRefreshRole
+      const seq = ++accessRefreshSeq
+      try {
+        const { data: sessionData } = await supabaseClient.auth.getSession()
+        if (disposed || accessEvicted || seq !== accessRefreshSeq) return
+        const fresh = await fetchDocument(slugRef.current, sessionData.session)
+        if (disposed || accessEvicted || seq !== accessRefreshSeq) return
+        if (!fresh || fresh.documentId !== documentId) return
+
+        pendingAccessRefreshRole = null
+        const profileId = authStore.getState().profile?.id
+        const nextRole = resolveEffectiveRole(fresh, profileId)
+        const currentScope = useStore.getState().settings.authorizedScope
+        const nextScope = canEditDocument(nextRole)
+          ? currentScope === 'readonly'
+            ? provider?.authorizedScope === 'read-write'
+              ? 'read-write'
+              : null
+            : currentScope
+          : 'readonly'
+
+        useStore.getState().setWorkspaceSettings({
+          metadata: fresh,
+          authorizedScope: nextScope
+        })
+        if (previousRole !== null && nextRole !== previousRole) {
+          toast.Info(`Your access changed to ${formatAccessRoleLabel(nextRole)}`)
+        }
+      } catch (error) {
+        if (disposed || accessEvicted || seq !== accessRefreshSeq) return
+        if (error instanceof DocumentFetchError && error.status === 403) {
+          handleAccessRemoved()
+        }
+      }
+    }
 
     const session = new CollabSession({
       getStatus: () => useStore.getState().settings.providerStatus,
@@ -156,6 +223,10 @@ const useYdocAndProvider = ({
       },
       onConnect: () => provider?.connect(),
       onDisconnect: () => provider?.disconnect(),
+      onAccessRemoved: handleAccessRemoved,
+      onAccessChangedSynced: () => {
+        void refreshAccessAfterShift()
+      },
       hasUnpushedLocalState: (serverSV, serverUpdate) =>
         hasUnpushedLocalState(ydoc, serverSV, serverUpdate),
       onReportIssue: (kind, extra, level) =>
@@ -195,7 +266,10 @@ const useYdocAndProvider = ({
         })
       },
       onSynced: (data) => {
-        session.onSynced(provider?.unsyncedChanges ?? 0, Boolean(provider?.hasUnsyncedChanges))
+        if (accessEvicted) return
+        if (data?.state !== false) {
+          session.onSynced(provider?.unsyncedChanges ?? 0, Boolean(provider?.hasUnsyncedChanges))
+        }
 
         if (data?.state) {
           setWorkspaceEditorSetting('providerSyncing', false)
@@ -207,7 +281,17 @@ const useYdocAndProvider = ({
         }
       },
       onDisconnect: (data) => {
-        session.onDisconnect(data.event?.code)
+        const closeCode = data.event?.code
+        // Capture role before reconnect updates `authorizedScope` on `authenticated`.
+        if (closeCode === ACCESS_CHANGED_CLOSE_CODE && pendingAccessRefreshRole === null) {
+          const { settings } = useStore.getState()
+          pendingAccessRefreshRole = resolveEffectiveRole(
+            settings.metadata,
+            authStore.getState().profile?.id,
+            settings.authorizedScope
+          )
+        }
+        session.onDisconnect(closeCode)
       },
       onStateless: ({ payload }) => {
         const data = provider
@@ -228,15 +312,14 @@ const useYdocAndProvider = ({
 
         // applyAccessStateless owns the list of access types and ignores the rest.
         if (typeof data.type === 'string') {
+          if (data.type === 'accessRemoved') accessEvicted = true
           applyAccessStateless({
             documentId,
             slug: slugRef.current,
             data,
+            persistence,
             stopReconnect: () => session.stopReconnect(),
-            destroyProvider: () => {
-              provider?.destroy()
-              provider = null
-            }
+            destroyProvider: destroyProviderNow
           })
           if (data.type === 'readOnly') {
             session.onReadOnlyLock()
@@ -329,6 +412,7 @@ const useYdocAndProvider = ({
       document.removeEventListener('visibilitychange', handleVisibilityChange)
       persistence?.destroy()
       setWorkspaceSetting('mirrorWriteFailed', false)
+      setWorkspaceSetting('accessRemoved', false)
       provider?.off('message', handleProviderMessage)
       provider?.destroy()
       provider = null

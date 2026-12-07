@@ -1,10 +1,18 @@
 import { useChatroomContext } from '@components/chatroom/ChatroomContext'
+import { selectDocumentEffectiveRole } from '@hooks/isDocumentEditingLocked'
+import { Icons } from '@icons'
 import { useAuthStore, useChatStore, useStore } from '@stores'
+import { canCommentInDocument } from '@utils/isDocumentOwner'
 import { twMerge } from '@utils/twMerge'
 
 import MsgComposer from '../MessageComposer/MessageComposer'
 import { ChatroomComposerSkeleton } from '../skeleton'
-import { JoinBroadcastChannel, JoinDirectChannel, JoinGroupChannel } from './components'
+import {
+  ChannelInfoSurface,
+  JoinBroadcastChannel,
+  JoinDirectChannel,
+  JoinGroupChannel
+} from './components'
 
 export interface ChannelComposerProps {
   children?: React.ReactNode
@@ -18,6 +26,8 @@ const ChannelComposerWrapper = ({ children, className }: ChannelComposerProps) =
 const AccessControl = () => {
   const { channelId, error, isChannelDataLoaded, isFeedReady, variant } = useChatroomContext()
   const user = useAuthStore((state) => state.profile)
+  const effectiveRole = useStore((state) => selectDocumentEffectiveRole(state.settings, user?.id))
+  const isViewOnly = !canCommentInDocument(effectiveRole)
   const joinPending = useStore((state) => state.settings.workspaceJoin === 'pending')
   const channelSettings = useChatStore(
     (state) => state.workspaceSettings.channels.get(channelId) ?? null
@@ -27,6 +37,11 @@ const AccessControl = () => {
 
   const skeleton = <ChatroomComposerSkeleton variant={variant} />
   if (!isChannelDataLoaded) return skeleton
+  if (isViewOnly) {
+    return (
+      <ChannelInfoSurface icon={Icons.eye} message="You have view-only access to this document." />
+    )
+  }
   // While the workspace join is pending, a Join surface waits for the feed. With no channel
   // row (#402), it waits for the join itself, because the join's retry may create the row
   // (useHeadingChannel). A failed join ends both waits.

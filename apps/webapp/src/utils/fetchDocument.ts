@@ -1,5 +1,13 @@
 import type { FaceSource } from '@utils/avatarFace'
-import type { DocumentOwnerFields } from '@utils/isDocumentOwner'
+import type {
+  DocumentEffectiveRole,
+  DocumentGeneralAccess,
+  DocumentGrantRole,
+  DocumentOwnerFields
+} from '@utils/isDocumentOwner'
+
+export type DocumentAgentAccessPolicy =
+  'owner_only' | 'collaborators_edit' | 'read_only' | 'disabled'
 
 /** The fields the client reads from the slug read. An ownerless document has a null
  *  owner profile. A draft has no row yet, so it sends keywords as `''`. */
@@ -11,6 +19,10 @@ type DocumentData = DocumentOwnerFields & {
   keywords?: string[] | string
   isPrivate: boolean
   readOnly?: boolean
+  generalAccess?: DocumentGeneralAccess
+  effectiveRole?: DocumentEffectiveRole
+  storedGrantRole?: DocumentGrantRole | null
+  agentAccessPolicy?: DocumentAgentAccessPolicy
   ownerProfile?: (FaceSource & { default_avatar_url?: string | null }) | null
   /** Present only when the pad has a social preview card. */
   card?: DocumentCard

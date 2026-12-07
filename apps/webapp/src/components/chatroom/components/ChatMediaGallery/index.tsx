@@ -16,6 +16,7 @@ import {
   useRole,
   useTransitionStyles
 } from '@floating-ui/react'
+import { canCommentInDocument } from '@hooks/isDocumentEditingLocked'
 import { Icons } from '@icons'
 import { usePadOverlay } from '@services/overlayRegistry'
 import { useChatStore } from '@stores'
@@ -111,7 +112,7 @@ export function ChatMediaGallery() {
   }, [index, isOpen])
 
   const handleReply = useCallback(() => {
-    if (!originMessage) return
+    if (!originMessage || !canCommentInDocument()) return
 
     closeGallery()
     useChatStore.getState().setReplyMessageMemory(originMessage.channel_id, originMessage)

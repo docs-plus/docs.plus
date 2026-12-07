@@ -1,5 +1,9 @@
 import type { FaceSource } from '@utils/avatarFace'
-import { type DocumentOwnerFields, isDocumentOwner } from '@utils/isDocumentOwner'
+import {
+  type DocumentGeneralAccess,
+  type DocumentOwnerFields,
+  resolveGeneralAccess
+} from '@utils/isDocumentOwner'
 
 type DocumentSettingsRowsArgs = {
   userId?: string
@@ -7,6 +11,7 @@ type DocumentSettingsRowsArgs = {
   metadata: DocumentOwnerFields & {
     isPrivate?: boolean
     readOnly?: boolean
+    generalAccess?: DocumentGeneralAccess | null
     ownerProfile?: (FaceSource & { default_avatar_url?: string | null }) | null
   }
 }
@@ -27,19 +32,16 @@ export function documentSettingsRows({
   isAuthServiceAvailable,
   metadata
 }: DocumentSettingsRowsArgs) {
-  const isPrivate = Boolean(metadata.isPrivate)
-  const readOnly = Boolean(metadata.readOnly)
-  const isOwner = isDocumentOwner(metadata, userId)
-  // Hide Follow when nobody else can edit. The owner of a private or read-only pad is
-  // that case. A visitor still follows, because the owner can edit.
-  const showFollow =
-    Boolean(isAuthServiceAvailable && userId) && (!isOwner || (!isPrivate && !readOnly))
+  const generalAccess = resolveGeneralAccess(metadata)
+  const isOpenDocument = metadata.documentId != null && !metadata.ownerId
+  // Collaborators can hold edit grants on Invite only, Can view, and Can comment documents,
+  // so Follow stays available to every signed-in member including the owner.
+  const showFollow = Boolean(isAuthServiceAvailable && userId)
   // A signed-out visitor of a public pad gets one quiet row that leads to sign-in.
-  const showVisitorFollow = Boolean(isAuthServiceAvailable && !userId && !isPrivate)
+  const showVisitorFollow = Boolean(isAuthServiceAvailable && !userId && generalAccess !== 'invite')
   return {
-    isPrivate,
-    readOnly,
-    canManageAccess: isOwner && Boolean(isAuthServiceAvailable),
+    generalAccess,
+    isOpenDocument,
     showFollow,
     showVisitorFollow,
     identity: isAuthServiceAvailable ? metadata.ownerProfile : undefined

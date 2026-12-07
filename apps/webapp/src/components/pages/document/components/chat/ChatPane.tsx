@@ -2,6 +2,7 @@ import { useChatPaneGrabber } from '@components/chatroom/hooks/useChatPaneGrabbe
 import { useChatPaneHistory } from '@components/chatroom/hooks/useChatPaneHistory'
 import { useChatPaneMode } from '@components/chatroom/hooks/useChatPaneMode'
 import {
+  PAD_HEADER_SELECTOR,
   readChatPaneShell,
   resolveChatPaneHeight
 } from '@components/chatroom/utils/chatPaneGeometry'
@@ -91,8 +92,11 @@ const ChatPane = () => {
     }
 
     // `observe` fires an initial callback, so the first height needs no separate read.
+    // Also observe `.mobilePadTitleShell` so toggling the 40px access substrip updates reservedHeight.
     const observer = new ResizeObserver(apply)
     observer.observe(shell)
+    const padHeader = shell.querySelector<HTMLElement>(PAD_HEADER_SELECTOR)
+    if (padHeader) observer.observe(padHeader)
 
     return () => observer.disconnect()
   }, [isOpen, paneMode])

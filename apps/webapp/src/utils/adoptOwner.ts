@@ -8,6 +8,12 @@ export function adoptOwner(documentId: string, ownerId: string): void {
   if (metadata?.documentId !== documentId || metadata.ownerId === ownerId) return
 
   const profile = authStore.getState().profile
-  const ownerProfile = profile?.id === ownerId ? profile : metadata.ownerProfile
-  setWorkspaceSetting('metadata', { ...metadata, ownerId, ownerProfile })
+  const isSelf = profile?.id === ownerId
+  const ownerProfile = isSelf ? profile : metadata.ownerProfile
+  setWorkspaceSetting('metadata', {
+    ...metadata,
+    ownerId,
+    ownerProfile,
+    ...(isSelf ? { effectiveRole: 'owner' as const } : {})
+  })
 }

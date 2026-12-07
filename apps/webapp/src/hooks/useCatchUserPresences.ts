@@ -16,21 +16,22 @@ type ChannelMemberRow = {
 export const useCatchUserPresences = (enabled = true) => {
   const profileId = useAuthStore((state) => state.profile?.id)
   const workspaceId = useStore(selectDocumentId)
+  const accessRemoved = useStore((state) => Boolean(state.settings.accessRemoved))
 
   // Bumped on the `online` window event so the subscription effect re-runs
   // and rebuilds the channel after a network drop.
   const [reconnectTick, setReconnectTick] = useState(0)
 
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled || accessRemoved) return
 
     const handleOnline = () => setReconnectTick((tick) => tick + 1)
     window.addEventListener('online', handleOnline)
     return () => window.removeEventListener('online', handleOnline)
-  }, [enabled])
+  }, [enabled, accessRemoved])
 
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled || accessRemoved) return
     if (!workspaceId) return
 
     const topic = `workspace:${workspaceId}`
@@ -128,5 +129,5 @@ export const useCatchUserPresences = (enabled = true) => {
       window.removeEventListener('offline', teardown)
       teardown()
     }
-  }, [enabled, profileId, workspaceId, reconnectTick])
+  }, [enabled, accessRemoved, profileId, workspaceId, reconnectTick])
 }

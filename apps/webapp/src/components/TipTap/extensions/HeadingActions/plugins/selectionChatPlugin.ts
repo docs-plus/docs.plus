@@ -2,6 +2,7 @@ import { canCommentInDocument } from '@hooks/isDocumentEditingLocked'
 import { AddCommentSVG } from '@icons'
 import { buildTextCommentAnchorFromEditor } from '@services/commentAnchor'
 import { headingChat } from '@services/headingChat'
+import { useStore } from '@stores'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { type Editor, type EditorView, type Selection, TIPTAP_NODES } from '@types'
 import { logger } from '@utils/logger'
@@ -171,6 +172,15 @@ export function createSelectionChatPlugin(editor: Editor): Plugin {
         }
       }
 
+      // Live role shifts (e.g. 4410 downgrade to Can view) must immediately detach the selection chip.
+      let lastCanComment = canCommentInDocument()
+      const unsubscribeCanComment = useStore.subscribe(() => {
+        const next = canCommentInDocument()
+        if (next === lastCanComment) return
+        lastCanComment = next
+        reconcile(editorView)
+      })
+
       editorView.dom.addEventListener('mousedown', onMouseDown)
       editorView.dom.addEventListener('mouseup', onEditorMouseUp)
       editorView.dom.addEventListener('blur', onEditorBlur)
@@ -182,6 +192,7 @@ export function createSelectionChatPlugin(editor: Editor): Plugin {
           reconcile(view)
         },
         destroy() {
+          unsubscribeCanComment()
           editorView.dom.removeEventListener('mousedown', onMouseDown)
           editorView.dom.removeEventListener('mouseup', onEditorMouseUp)
           editorView.dom.removeEventListener('blur', onEditorBlur)

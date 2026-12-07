@@ -2,7 +2,7 @@ import { canCommentInDocument } from '@hooks/isDocumentEditingLocked'
 import { AddCommentSVG, ChatLeftSVG, ChatOutlineSVG } from '@icons'
 import { buildTextCommentAnchor } from '@services/commentAnchor'
 import { headingChat } from '@services/headingChat'
-import { useChatStore } from '@stores'
+import { useChatStore, useStore } from '@stores'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 import { type Editor, type ProseMirrorNode, TIPTAP_NODES } from '@types'
@@ -463,6 +463,15 @@ export function createHoverChatPlugin(editor: Editor): Plugin {
         if (!editorView.editable) updateSelectionState(editorView)
       }
 
+      // Live role shifts (e.g. 4410 downgrade to Can view) must hide an active heading selection tray.
+      let lastCanComment = canCommentInDocument()
+      const unsubscribeCanComment = useStore.subscribe(() => {
+        const next = canCommentInDocument()
+        if (next === lastCanComment) return
+        lastCanComment = next
+        updateSelectionState(editorView)
+      })
+
       editorView.dom.addEventListener('pointermove', onPointerMove)
       editorView.dom.addEventListener('focusin', onFocusChange)
       editorView.dom.addEventListener('focusout', onFocusChange)
@@ -474,6 +483,7 @@ export function createHoverChatPlugin(editor: Editor): Plugin {
         },
         destroy: () => {
           unsubscribeUnread()
+          unsubscribeCanComment()
           destroyListeners.delete(handleWidgetDestroyed)
           widgetRegistry.clear()
           editorView.dom.removeEventListener('pointermove', onPointerMove)

@@ -10,7 +10,7 @@ import { useReplyInThreadHandler } from '@components/chatroom/components/Message
 import { parseMessageMedias } from '@components/chatroom/utils/messageMediaPaths'
 import { isMessageBookmarked } from '@components/chatroom/utils/messagePresentation'
 import { openMessageReactionAt } from '@components/chatroom/utils/messageReaction'
-import { selectDocumentEditingLocked } from '@hooks/isDocumentEditingLocked'
+import { selectCanComment, selectDocumentEditingLocked } from '@hooks/isDocumentEditingLocked'
 import { Icons } from '@icons'
 import { selectDocumentId, useAuthStore, useChatStore, useStore } from '@stores'
 import { TMsgRow } from '@types'
@@ -33,6 +33,7 @@ export const useMessageActionMenuItems = (
   const editingLocked = useStore((state) =>
     selectDocumentEditingLocked(state.settings, profile?.id)
   )
+  const canComment = useStore((state) => selectCanComment(state.settings, profile?.id))
   const workspaceId = useStore(selectDocumentId)
   const headingId = useChatStore((state) => state.chatRoom.headingId)
   const headingPathLength = useChatStore((state) => state.chatRoom.headingPath.length)
@@ -60,7 +61,7 @@ export const useMessageActionMenuItems = (
         title: 'Reply',
         icon: <Icons.reply size={MESSAGE_MENU_ICON_SIZE} />,
         onClickFn: () => replyInMessageHandler(message),
-        display: true
+        display: canComment
       }
     ]
 
@@ -73,7 +74,7 @@ export const useMessageActionMenuItems = (
           if (!e?.target) return
           openMessageReactionAt(message, (e.target as HTMLElement).getBoundingClientRect())
         },
-        display: true
+        display: canComment
       })
     }
 
@@ -105,7 +106,7 @@ export const useMessageActionMenuItems = (
           <Icons.bookmarkPlus size={MESSAGE_MENU_ICON_SIZE} />
         ),
         onClickFn: () => bookmarkMessageHandler(message),
-        display: true,
+        display: Boolean(profile),
         separatorBefore: true
       },
       {
@@ -120,7 +121,7 @@ export const useMessageActionMenuItems = (
         title: 'Reply in thread',
         icon: <Icons.thread size={MESSAGE_MENU_ICON_SIZE} />,
         onClickFn: () => replyInThreadHandler(message),
-        display: true
+        display: canComment
       },
       {
         id: 'pin',
@@ -138,7 +139,7 @@ export const useMessageActionMenuItems = (
         title: 'Edit',
         icon: <Icons.edit size={MESSAGE_MENU_ICON_SIZE} />,
         onClickFn: () => editMessageHandler(message),
-        display: isOwner,
+        display: canComment && isOwner,
         separatorBefore: true
       },
       {
@@ -148,7 +149,7 @@ export const useMessageActionMenuItems = (
         onClickFn: () => {
           openDialog(<DeleteMessageConfirmationDialog message={message} />, { size: 'sm' })
         },
-        display: isOwner,
+        display: canComment && isOwner,
         variant: 'danger'
       },
       {
@@ -166,6 +167,7 @@ export const useMessageActionMenuItems = (
   }, [
     attachmentCount,
     bookmarkMessageHandler,
+    canComment,
     canCopyToDoc,
     copyMessageLinkHandler,
     copyMessageToDocHandler,
@@ -177,6 +179,7 @@ export const useMessageActionMenuItems = (
     isOwner,
     isPinned,
     pinMessageHandler,
+    profile,
     message,
     openDialog,
     replyInMessageHandler,

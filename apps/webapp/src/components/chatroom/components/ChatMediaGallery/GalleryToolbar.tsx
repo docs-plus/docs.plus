@@ -3,8 +3,9 @@ import type {
   GallerySourceContext
 } from '@components/chatroom/utils/galleryPlaylist'
 import { Avatar } from '@components/ui/Avatar'
+import { selectCanComment } from '@hooks/isDocumentEditingLocked'
 import { Icons } from '@icons'
-import { useStore } from '@stores'
+import { useAuthStore, useStore } from '@stores'
 import type { TMsgRow } from '@types'
 import { twMerge } from '@utils/twMerge'
 import { type CSSProperties } from 'react'
@@ -54,6 +55,8 @@ export function GalleryToolbar({
   onReply
 }: Props) {
   const isMobile = Boolean(useStore((state) => state.settings.editor.isMobile))
+  const profileId = useAuthStore((state) => state.profile?.id)
+  const canComment = useStore((state) => selectCanComment(state.settings, profileId))
   const layout = isMobile ? GALLERY_HEADER_LAYOUT.mobile : GALLERY_HEADER_LAYOUT.desktop
   const controlsHideClass = twMerge(
     'motion-safe:transition-opacity',
@@ -66,7 +69,7 @@ export function GalleryToolbar({
     isMobile,
     media,
     slideZoomed,
-    canReply: Boolean(originMessage),
+    canReply: Boolean(originMessage) && canComment,
     downloading,
     onDownload,
     onZoomIn,
