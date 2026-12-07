@@ -5,6 +5,8 @@ import type { TGroupedMsgRow } from '@types'
 import { twMerge } from '@utils/twMerge'
 import type { ReactNode } from 'react'
 
+import { isViaAgent, ViaAiBadge } from './ViaAiBadge'
+
 type Props = {
   index: number
   message: TGroupedMsgRow
@@ -47,6 +49,7 @@ function MobileMessageFooter({ children }: { children: ReactNode }) {
 
 /** Mobile chat-bubble shell; owner alignment comes from `MessageCardContext`. */
 export const MobileMessageBody = ({ index, message }: Props) => {
+  const viaAgent = isViaAgent(message.metadata)
   return (
     <MessageCard.LongPressMenu message={message}>
       <MessageCard message={message} index={index}>
@@ -75,6 +78,7 @@ export const MobileMessageBody = ({ index, message }: Props) => {
             </MessageCard.Footer.Reactions>
             <MessageCard.Footer.Indicators className="pr-0">
               <MessageCard.Footer.Indicators.EditedBadge />
+              {viaAgent ? <ViaAiBadge /> : null}
               <MessageCard.Footer.Indicators.ReplyCount />
               <MessageCard.Header.Timestamp />
               <MessageCard.Footer.Indicators.MessageSeen />

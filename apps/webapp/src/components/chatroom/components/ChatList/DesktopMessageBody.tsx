@@ -6,17 +6,19 @@ import { Icons } from '@icons'
 import type { TGroupedMsgRow } from '@types'
 
 import { MessageHoverMenu } from './MessageHoverMenu'
+import { isViaAgent, ViaAiBadge } from './ViaAiBadge'
 
 type Props = {
   index: number
   grouped: TGroupedMsgRow
 }
 
-function DesktopMessageFooter({ compact }: { compact: boolean }) {
+function DesktopMessageFooter({ compact, viaAgent }: { compact: boolean; viaAgent: boolean }) {
   const indicators = (
     <MessageCard.Footer.Indicators>
       <MessageCard.Footer.Indicators.ReplyCount />
       <MessageCard.Footer.Indicators.EditedBadge />
+      {compact && viaAgent ? <ViaAiBadge /> : null}
     </MessageCard.Footer.Indicators>
   )
   const reactions = (
@@ -47,6 +49,7 @@ function DesktopMessageFooter({ compact }: { compact: boolean }) {
 
 export const DesktopMessageBody = ({ index, grouped }: Props) => {
   const compact = !grouped.isGroupStart
+  const viaAgent = isViaAgent(grouped.metadata)
   return (
     <MessageCard index={index} message={grouped}>
       <div className="flex w-full items-start gap-2">
@@ -65,6 +68,7 @@ export const DesktopMessageBody = ({ index, grouped }: Props) => {
               <MessageCard.Header className="flex min-w-0 flex-1 items-center">
                 <MessageCard.Header.Username className="text-sm" />
                 <MessageCard.Header.Timestamp className="ml-1" />
+                {viaAgent ? <ViaAiBadge className="ml-1.5" /> : null}
               </MessageCard.Header>
             )}
             {/* Touch-desktop fallback (Windows/ChromeOS 2-in-1): invisible on hover-capable mice. */}
@@ -103,7 +107,7 @@ export const DesktopMessageBody = ({ index, grouped }: Props) => {
                 <MessageCard.Content.MessageBody />
               </MessageCard.Content>
               <MessageCard.FailedRow />
-              <DesktopMessageFooter compact={compact} />
+              <DesktopMessageFooter compact={compact} viaAgent={viaAgent} />
             </MessageHoverMenu>
           </div>
         </div>
