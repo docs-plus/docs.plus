@@ -1062,22 +1062,20 @@ The `excerpt` on a `modified` section is the single widest inserted run, not eve
 
 ### How sections are paired
 
-Identity is resolved in four steps, in this order.
+Identity is resolved in six steps, in this order.
 
 1. **The preamble, by position.** When both sides open with a `level: 0` preamble, those two pair. A preamble carries no `toc-id` and no name, so position is its only identity.
 2. **By `toc-id`.** Both sides must carry one. Inside each snapshot the first occurrence wins, so a duplicate id falls through to the next step. A stable id beats position. A reorder that keeps the text and the toc-id is `moved`. A toc-id rewrite that keeps the canonical form stays `unchanged`.
-3. **By longest common subsequence, as `unchanged`.** The key is the canonical hash of the whole section. An unstamped baseline section still matches a freshly stamped head section here, because the canonical form drops `toc-id`. That is what stops the editor's first-open pass reading as a whole new document.
-4. **By longest common subsequence, as `modified`.** A leftover removal is zipped with a leftover addition under two conditions. The two levels must be equal, and at least one of the two ids must be `null`.
-
-That last condition is deliberate. Two sections that both carry a `toc-id` and still did not match are two different sections. Merging them would hide a deletion and call a new section an edit. So a rename that also mints a new id reports one `removed` plus one `added`, never one `modified`. A heading whose text and level both changed comes out the same way, because the levels have to match for the zip.
-
-Every section is keyed with the same node type, so an adjacent removal and addition can reach the zip at all. Unbalanced runs keep their leftovers: extra removals stay `removed`, and extra additions stay `added`.
+3. **By longest common subsequence of canonical hashes, as `unchanged` or `moved`.** The key is the canonical hash of the whole section, which drops `toc-id`. Unchanged sections that kept their relative order stay `unchanged`; identical re-keyed sections that shifted position pair as `moved`.
+4. **By normalized heading title with a similarity guard.** Leftover sections pair across four descending title tiers: same level, title, and parent path; same title and parent path; same level and title; then same title across parents (guarded against cross-parent boilerplate swaps). When a section has body text, `sectionSimilarity` confirms meaningful body overlap so two unrelated sections that happen to share a generic heading never merge.
+5. **By strong non-boilerplate body overlap.** A section whose heading was renamed and whose `toc-id` changed still pairs when its non-boilerplate block fingerprints match strongly, surfacing `previousText` for the rename.
+6. **By longest common subsequence, as `modified`, for unstamped sections.** Any remaining adjacent removal and addition with equal level where at least one side lacks a `toc-id` zips in document order. Unbalanced runs keep their leftovers: extra removals stay `removed`, and extra additions stay `added`.
 
 There is no `coarse` field on this response, unlike the [versions diff](#get-apidocumentsdocumentidversionsversiondiff). The matcher's fallback needs about 1000 unpaired headings on each side, so no real document reaches it. Stop looking for the field.
 
 ### What this route does not tell you
 
-**A formatting-only edit reports `magnitude: null`.** The default token encoder reads neither marks nor attributes. Bold on existing words, a changed link address, and a heading level change all measure zero. The status still says `modified`: the edit happened, and only its size is unknown. A measurement that throws also reports `magnitude: null`, and the response cannot tell the two apart.
+**A formatting-only or media layout-only edit reports `magnitude: null`.** The default token encoder reads neither marks nor layout attributes. Bold on existing words, a changed link address, a heading level change, and pure media resize or alignment tweaks (width, height, float, alignment, margins, clear, or controls without replacing media `src` or editing captions) all measure zero with no `runs`. The status still says `modified`: the edit happened, and only its word size is empty. A measurement that throws also reports `magnitude: null`, and the response cannot tell the two apart.
 
 **Word counting is whitespace splitting.** It is not language-aware, so a script that does not separate words with spaces counts as one word.
 
@@ -1085,7 +1083,7 @@ There is no `coarse` field on this response, unlike the [versions diff](#get-api
 
 **A pure reorder of stamped sections reports `changed: false`.** The moved sections pair by `toc-id` and compare equal, so every status is `unchanged`. `scope=headings` still shows the new order, which is where a caller can see the move. Reordering sections that carry no `toc-id` is different: those fall to the matcher and can come back as `removed` plus `added`.
 
-**A caller that rotates every `toc-id` defeats pairing.** Nothing then matches by id, everything falls to the matcher, and an edited section reads `removed` plus `added` rather than `modified`. The webapp keeps its ids. A Settings replace carries each one by level, text and parent path, then by text alone, then by a unique unchanged section text. So a replace shows this only for a new heading, or a renamed one whose section text also changed. A REST caller can rotate every id, because `PATCH /content` stores a caller-supplied `toc-id` verbatim. The result is coarser, never false: the section is still reported as changed, and no edit is attributed to a section nobody touched.
+**Re-keyed sections still pair across replace writes.** Both Settings file replace and server `PATCH /content` (`mode: 'replace'`) carry over existing `toc-id`s via `@docs.plus/doc-diff/headingIds` (by level, title, and parent path, then title alone, then unique unchanged body). Even when a client rotates every `toc-id` (for example through select-all paste or a raw Yjs replace), `pairSections` still pairs edited sections through canonical hash, title-tier similarity, and strong non-boilerplate body overlap. Only a section whose heading was renamed and whose body was mostly rewritten at the same time reports `removed` plus `added`.
 
 **A `toc-id` or `keyId` rewrite on its own is `unchanged`.** The canonical form drops both attributes, so re-anchoring a heading or a picture is not an edit.
 

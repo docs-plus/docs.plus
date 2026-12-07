@@ -147,7 +147,7 @@ Three caps also apply: 5 MiB per payload, 50,000 nodes, and a nesting depth of 1
 
 Headings and tables carry a `toc-id`. The server assigns one wherever it is missing. That id is the address a heading's chat thread, its fold state, and its `?id=` deep link all hang off.
 
-**Round-trip the ids.** When you `GET` a document, edit it, and `replace` it, send the existing `toc-id` values back. Drop them and every heading gets a new address, which detaches its chat thread.
+**Round-trip the ids.** When you `GET` a document, edit it, and `replace` it, send the existing `toc-id` values back. When a `replace` omits `toc-id` (for example, Markdown input), the server carries over matching ids by heading level, title, and parent path (or by unique unchanged section body). Still send explicit ids when you rename a heading and rewrite its body at the same time, or its chat thread detaches.
 
 **On `append`, a duplicate id is permanent.** The server de-duplicates within one payload only, and never reads the live document's ids. So if you send an id a heading already owns, both headings end up sharing one chat thread and one anchor. Next step: omit `toc-id` on `append` and let the server mint one, or `GET` first and avoid the ids already in use.
 
@@ -161,7 +161,7 @@ Next step: prefer one `replace`, or a few large `append` calls, over many small 
 
 ## Retrying safely
 
-`replace` is safe to retry when every heading in it carries its `toc-id`. Sending it twice then leaves the same document. Without the ids, each retry mints new ones, so a heading's chat thread detaches again. Each retry also stores one more version.
+`replace` is safe to retry when every heading in it carries its `toc-id`. Sending it twice then leaves the same document. When `toc-id` is omitted, the server carries over matching ids for unchanged headings, though a renamed heading whose body also changed still mints a new id. Each retry also stores one more version.
 
 `append` is not. A timeout may mean the write landed anyway, so a blind retry can append twice. Next step: wait about a minute, then `GET` the document and check before retrying an `append`. `503 SAVE_NOT_CONFIRMED` means the write was applied. `503 DOCUMENT_BUSY` applied nothing; retry after a few seconds. Send writes to one document in sequence.
 
