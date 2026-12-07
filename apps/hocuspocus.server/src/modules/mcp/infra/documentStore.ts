@@ -33,16 +33,46 @@ export const findDocumentBySlug = (
 // Prisma sends `contains` to ILIKE unescaped, so a bare `%` matched every row.
 const escapeLike = (text: string): string => text.replace(/[\\%_]/g, (char) => `\\${char}`)
 
-/** `mine` is the caller's own live documents; `public` is anyone's, never a private one. */
+/**
+ * `mine` lists live AI-enabled documents the caller owns or holds an active `DocumentGrant` on
+ * (including Invite only); `public` lists anyone's non-Invite-only AI-enabled documents.
+ */
 export const listDocuments = (
   prisma: PrismaClient,
-  args: { scope: 'mine' | 'public'; ownerId: string; query?: string; limit: number }
-): Promise<DocumentListing[]> =>
-  prisma.documentMetadata.findMany({
+  args: {
+    scope: 'mine' | 'public'
+    callerId: string
+    isAnonymous?: boolean
+    query?: string
+    limit: number
+    now?: Date
+  }
+): Promise<DocumentListing[]> => {
+  if (args.scope === 'mine' && args.isAnonymous) return Promise.resolve([])
+  const now = args.now ?? new Date()
+  const scopeWhere =
+    args.scope === 'mine'
+      ? {
+          OR: [
+            { ownerId: args.callerId },
+            {
+              grants: {
+                some: {
+                  userId: args.callerId,
+                  revokedAt: null,
+                  OR: [{ expiresAt: null }, { expiresAt: { gt: now } }]
+                }
+              }
+            }
+          ]
+        }
+      : { generalAccess: { not: 'invite' as const } }
+
+  return prisma.documentMetadata.findMany({
     where: {
       deletedAt: null,
       agentAccessPolicy: { not: 'disabled' },
-      ...(args.scope === 'mine' ? { ownerId: args.ownerId } : { isPrivate: false }),
+      ...scopeWhere,
       ...(args.query
         ? { title: { contains: escapeLike(args.query), mode: 'insensitive' as const } }
         : {})
@@ -51,6 +81,7 @@ export const listDocuments = (
       slug: true,
       title: true,
       updatedAt: true,
+      generalAccess: true,
       isPrivate: true,
       readOnly: true,
       ownerId: true
@@ -58,6 +89,7 @@ export const listDocuments = (
     orderBy: { updatedAt: 'desc' },
     take: args.limit
   })
+}
 
 // slugify spells most scripts in Latin letters, but a Japanese title becomes ''.
 const FALLBACK_SLUG = 'untitled'

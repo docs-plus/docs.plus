@@ -78,4 +78,30 @@ describe('createChatStore', () => {
       }
     ])
   })
+
+  test('readLastVisit reads active workspace_members.last_connection_closed_at and parses stamp', async () => {
+    const eqCalls: Array<[string, unknown]> = []
+    const stubQuery = {
+      select: () => stubQuery,
+      eq: (col: string, val: unknown) => {
+        eqCalls.push([col, val])
+        return stubQuery
+      },
+      is: () => stubQuery,
+      maybeSingle: async () => ({
+        data: { last_connection_closed_at: '2026-10-15T09:30:00.000Z' },
+        error: null
+      })
+    }
+    const store = createChatStore({
+      from: () => stubQuery
+    } as unknown as SupabaseClient)
+
+    const stamp = await store.readLastVisit('doc-1', 'user-1')
+    expect(stamp?.toISOString()).toBe('2026-10-15T09:30:00.000Z')
+    expect(eqCalls).toEqual([
+      ['workspace_id', 'doc-1'],
+      ['member_id', 'user-1']
+    ])
+  })
 })

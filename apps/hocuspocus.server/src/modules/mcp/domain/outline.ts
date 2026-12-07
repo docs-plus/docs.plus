@@ -4,7 +4,7 @@ import type { JSONContent } from '@tiptap/core'
 import { headingLevel, sectionAt } from '../../document-content/domain/sections'
 import { TOC_ID_ATTR } from '../../document-content/types'
 import { CHARS_PER_TOKEN_ESTIMATE, type OutlineNode } from '../types'
-import { replaceLineBreaks } from './replaceLineBreaks'
+import { replaceLineBreaks } from './formatText'
 
 // Stored attrs are stranger-written, so an odd level must not break the tree.
 const clampLevel = (node: JSONContent): number => Math.min(6, Math.max(1, headingLevel(node) ?? 1))

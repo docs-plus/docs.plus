@@ -34,6 +34,13 @@ export interface CappedLines {
   truncated: boolean
 }
 
+export interface CappedTailLines {
+  startIndex: number
+  lines: string[]
+  dropped: number
+  truncated: boolean
+}
+
 export type VerifyToken = (token: string) => Promise<TokenVerifyOutcome>
 
 /** The person behind the OAuth grant. Every tool runs as this caller. */
@@ -71,8 +78,6 @@ export interface InitDeps {
   version: string
 }
 
-export type ReadLastVisit = (documentId: string, memberId: string) => Promise<Date | null>
-
 export interface ResolveChangesSinceInput {
   explicitSince?: string
   lastLeft: Date | null
@@ -103,7 +108,6 @@ export interface FormatChangesInput {
   fromLastLeft: boolean
   result: DocumentChangesResult
   callerSub: string
-  frameDocumentText: (slug: string, owned: boolean, text: string) => string
   maxChars?: number
 }
 
@@ -113,10 +117,8 @@ export interface ServerFactoryDeps {
   content: ContentClient
   budget: CallerBudget
   usage: RecordUsage
-  /** Null when Supabase is not configured; the chat tools then refuse. */
+  /** Null when Supabase is not configured; chat tools refuse and `get_changes` requires `since`. */
   chat: ChatStore | null
-  /** Null when Supabase is not configured; `get_changes` without `since` then asks for `since`. */
-  readLastVisit: ReadLastVisit | null
   computeChanges: ComputeDocumentChanges
   retentionDays: number
   appUrl: string
@@ -132,8 +134,8 @@ export interface ToolContext {
     tool: string,
     handler: (args: A) => Promise<CallToolResult>
   ) => (args: A) => Promise<CallToolResult>
-  /** `own` also refuses a document the caller can read but does not own. */
-  openDocument: (slug: string, need: 'read' | 'own') => Promise<DocumentRecord>
+  /** `write` also enforces the document's per-document Agent access write policy. */
+  openDocument: (slug: string, need: 'read' | 'write') => Promise<DocumentRecord>
   loadContent: (doc: DocumentRecord) => Promise<JSONContent>
 }
 
@@ -156,6 +158,7 @@ export interface DocumentListing {
   slug: string
   title: string | null
   updatedAt: Date
+  generalAccess?: GeneralAccess
   isPrivate: boolean
   readOnly: boolean
   ownerId: string | null
@@ -236,4 +239,6 @@ export interface ChatStore {
     content: string
     html: string
   }) => Promise<{ seq: number }>
+  /** Service-role reader for a member's `Last left` stamp on one document (#345). */
+  readLastVisit: (documentId: string, memberId: string) => Promise<Date | null>
 }

@@ -14,14 +14,15 @@ import type {
   WsApplyOutcome
 } from '../../../document-content/types'
 import { callerFrom, requestIdFrom } from '../../http/controller'
+import { parseCommentQuote } from '../../domain/formatText'
 import { registerChatTools } from '../../tools/chatTools'
 import { registerDocumentTools } from '../../tools/documentTools'
 import { createToolContext } from '../../tools/toolContext'
 import {
   type ChatStore,
+  type DocumentListing,
   type DocumentRecord,
   MAX_READ_CHARS,
-  type ReadLastVisit,
   type ServerFactoryDeps,
   type ToolOutcome
 } from '../../types'
@@ -86,16 +87,9 @@ const createToolHarness = (
     writeAccessMirror?: WriteAccessMirror
     readOutcome?: () => Promise<ContentReadOutcome>
     applyOutcome?: (request: ApplyRequest) => Promise<WsApplyOutcome>
-    chatOverrides?: Partial<ChatStore>
-    findManyRows?: (take: number) => Array<{
-      slug: string
-      title: string | null
-      updatedAt: Date
-      isPrivate: boolean
-      readOnly: boolean
-      ownerId: string | null
-    }>
-    readLastVisit?: ReadLastVisit | null
+    chatOverrides?: Partial<ChatStore> | null
+    findManyRows?: (take: number) => DocumentListing[]
+    readLastVisit?: ChatStore['readLastVisit'] | null
     computeChanges?: ComputeDocumentChanges
     retentionDays?: number
     requestId?: string
@@ -136,13 +130,18 @@ const createToolHarness = (
   const applied: ApplyRequest[] = []
   const usageCalls: Array<{ tool: string; outcome: ToolOutcome }> = []
   const { logger, infos, errors } = makeLogger()
-  const chat: ChatStore = {
-    listRooms: async () => [],
-    findRoom: async () => 'channel-1',
-    readThread: async () => ({ messages: [], hasMore: false }),
-    postMessage: async () => ({ seq: 1 }),
-    ...options.chatOverrides
-  }
+  const chat: ChatStore | null =
+    options.chatOverrides === null || options.readLastVisit === null
+      ? null
+      : {
+          listRooms: async () => [],
+          findRoom: async () => 'channel-1',
+          readThread: async () => ({ messages: [], hasMore: false }),
+          postMessage: async () => ({ seq: 1 }),
+          readLastVisit:
+            options.readLastVisit ?? (async () => new Date('2026-10-01T00:00:00.000Z')),
+          ...options.chatOverrides
+        }
 
   const deps: ServerFactoryDeps = {
     prisma,
@@ -164,10 +163,6 @@ const createToolHarness = (
       usageCalls.push({ tool, outcome })
     },
     chat,
-    readLastVisit:
-      options.readLastVisit !== undefined
-        ? options.readLastVisit
-        : async () => new Date('2026-10-01T00:00:00.000Z'),
     computeChanges: options.computeChanges ?? (async () => emptyChangesOutcome()),
     retentionDays: options.retentionDays ?? 30,
     appUrl: 'https://docs.example',
@@ -1079,7 +1074,7 @@ describe('MCP documentTools', () => {
                 type: 'comment',
                 isReply: false,
                 attachmentCount: 0,
-                comment: { kind: 'text', content: 'venue budget\n$10k' }
+                comment: parseCommentQuote('text', 'venue budget\n$10k')
               },
               {
                 seq: 2,

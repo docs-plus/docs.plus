@@ -624,7 +624,6 @@ describe('createTransportHandler & createRouter transport hardening', () => {
       budget: async () => ({ ok: true }),
       usage: () => {},
       chat: null,
-      readLastVisit: null,
       computeChanges: async () => ({ ok: false, reason: 'not-found' }),
       retentionDays: 30,
       appUrl: 'https://docs.example',

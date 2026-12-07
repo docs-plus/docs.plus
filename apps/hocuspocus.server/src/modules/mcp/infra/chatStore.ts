@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 
-import { parseCommentQuote } from '../domain/formatCommentQuote'
+import { parseLastVisitStamp } from '../../../lib/changeWindow'
+import { parseCommentQuote } from '../domain/formatText'
 import type { ChatStore } from '../types'
 
 // A room list past this is not a heading list any agent can use.
@@ -30,6 +31,10 @@ interface MessageRow {
   comment_kind: string | null
   comment_content: string | null
   author: { username: string | null } | { username: string | null }[] | null
+}
+
+interface LastVisitRow {
+  last_connection_closed_at: string | null
 }
 
 /**
@@ -117,5 +122,20 @@ export const createChatStore = (supabase: SupabaseClient): ChatStore => ({
       .single()
     if (error) throw failed('postMessage', error)
     return { seq: Number((data as { seq: number }).seq) }
+  },
+
+  // Mirrors `readDigestLastVisitsSingle` filters (`workspace_id`, `member_id`, `left_at is null`)
+  // without importing any worker-only module. Never mutates Last left.
+  readLastVisit: async (documentId, memberId) => {
+    const { data, error } = await supabase
+      .from('workspace_members')
+      .select('last_connection_closed_at')
+      .eq('workspace_id', documentId)
+      .eq('member_id', memberId)
+      .is('left_at', null)
+      .maybeSingle()
+    if (error) throw failed('readLastVisit', error)
+    const row = data as LastVisitRow | null
+    return parseLastVisitStamp(row?.last_connection_closed_at)
   }
 })

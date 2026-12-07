@@ -7,7 +7,7 @@ import {
   EMBED_NODE_TYPES,
   MEDIA_UPLOAD_PLACEHOLDER
 } from '../../document-conversion/domain/portableJson'
-import { replaceLineBreaks } from './replaceLineBreaks'
+import { replaceLineBreaks } from './formatText'
 
 const MAX_IMAGE_ALT_CHARS = 120
 // eslint-disable-next-line no-control-regex
