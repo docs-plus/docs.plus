@@ -16,6 +16,7 @@ This package is private and ships inside docs.plus, so each heading names the do
 - Adds a `"Review changes"` link (`reviewChangesUrl`) on the Change digest status bar. Clicking it opens `#history?compare=since` directly ([#860](https://github.com/docs-plus/docs.plus/issues/860)).
 - Adds a 15-minute `Undo` POST form in `unsubscribe.eta`. Readers can reverse one-click unsubscribe, `unfollow_doc`, or `weekly` actions right away ([#860](https://github.com/docs-plus/docs.plus/issues/860)).
 - Adds hidden preheaders (`buildDigestPreheader`), dark-mode `color-scheme` CSS, 375 px mobile rules, Outlook MSO table wrappers, and `dir="auto"` RTL text attributes ([#860](https://github.com/docs-plus/docs.plus/issues/860)).
+- Adds document invite and direct-grant email templates (`buildDocumentInviteEmail`, `document-invite.eta`) with role labels, inviter context, and fragment-based `/invite#` links ([#829](https://github.com/docs-plus/docs.plus/issues/829)).
 
 ### Changed
 
@@ -27,6 +28,10 @@ This package is private and ships inside docs.plus, so each heading names the do
 ### Fixed
 
 - Enforces `safeHttpUrl` across every link emitted by `walkDigest`, `resolveFooterItems`, and plain-text notification/new-document templates so malformed or non-HTTP URLs never appear in HTML or text mail ([#860](https://github.com/docs-plus/docs.plus/issues/860)).
+
+### Security
+
+- Validates email avatar URLs through shared `@docs.plus/pad-url` `trustedAvatarUrl` so untrusted hosts fall back to initials ([#640](https://github.com/docs-plus/docs.plus/issues/640)).
 
 ## [2.3.7] — 2026-11-30
 

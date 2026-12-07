@@ -32,6 +32,9 @@ historical Conventional Commits format. The project adheres to
   classes, excluded `data:image/svg+xml` in `isImageUrl`, gated `Image.parseHTML` and
   `HyperImagePastePlugin` through `isSafeMediaSrc`, and escaped backslashes alongside brackets
   when serializing image alt text to Markdown.
+- Unified host `HTMLAttributes` sanitization in `src/utils/mediaNodeDom.ts` (blocking `on*`,
+  `srcdoc`, `formaction`, and `xlink:href` across image, HTML media, and iframe embed node views)
+  and gated `Video` `poster` attributes through `isSafeMediaSrc`.
 
 ### Changed
 

@@ -37,6 +37,7 @@ This app is private and ships inside docs.plus, so each heading names the docs.p
   connection** action (`?probe=1`), and updated admin role grants/revokes to idempotent
   `PUT /api/admin/users/:id/admin`.
 - Adds adaptive `'auto'` digest grouping (`1–2` docs per-document, `3+` combined) and narrows digest HTML size bounds to `10–102 KB` in `DeliveryConfigTab`. Shows tri-state VAPID status (`Ready` / `Off` / `Invalid`) ([#857](https://github.com/docs-plus/docs.plus/issues/857), [#859](https://github.com/docs-plus/docs.plus/issues/859), [#860](https://github.com/docs-plus/docs.plus/issues/860)).
+- Switches avatar URL validation and storage URL construction to shared `@docs.plus/pad-url` (`trustedAvatarUrl`, `buildAvatarBucketUrl`), removing local `utils/trustedAvatarUrl.ts` ([#640](https://github.com/docs-plus/docs.plus/issues/640)).
 
 ### Fixed
 
@@ -60,6 +61,7 @@ This app is private and ships inside docs.plus, so each heading names the docs.p
 
 - `docker/Dockerfile.bun` copies `apps/github-relay/package.json` so `bun install --frozen-lockfile` resolves the workspace member.
 - `docker/Dockerfile.bun` copies `packages/doc-diff/package.json` so `bun install --frozen-lockfile` resolves `@docs.plus/doc-diff` ([#864](https://github.com/docs-plus/docs.plus/issues/864)).
+- Copies `packages/pad-url` into `docker/Dockerfile.bun`, transpiles `@docs.plus/pad-url` in `next.config.js`, and triggers admin CI on `packages/pad-url/*` changes ([#640](https://github.com/docs-plus/docs.plus/issues/640)).
 
 ## [2.3.8] — 2026-12-05
 
