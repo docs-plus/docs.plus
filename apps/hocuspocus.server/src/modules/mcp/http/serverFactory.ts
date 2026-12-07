@@ -11,8 +11,7 @@ import { callerFrom, requestIdFrom } from './controller'
 const MAX_TRANSPORT_ERROR_CHARS = 200
 
 /**
- * Logs an MCP SDK transport or protocol error without leaking a JSON-RPC body.
- * SDK messages can embed raw payloads, including document text.
+ * Logs an MCP SDK transport error without leaking JSON-RPC bodies.
  * Cuts `err.message` at `{` or 200 chars and never logs `err` whole.
  */
 export const logTransportError = (logger: Logger, err: unknown, requestId?: string): void => {

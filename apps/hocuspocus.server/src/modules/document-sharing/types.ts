@@ -221,3 +221,141 @@ export interface InitDeps {
 export interface InitResult {
   router: Hono
 }
+
+export type VerifiedInviteToken = { kind: 'link'; id: string } | { kind: 'email'; id: string }
+
+export type ReadDocumentPeopleOutcome =
+  | { status: 'ok'; data: DocumentSharingPeopleResult }
+  | { status: 'not-found' }
+  | { status: 'unavailable' }
+  | { status: 'private-denied'; access: 'sign-in-required' | 'denied' }
+
+export type UpdateGeneralAccessOutcome =
+  | {
+      status: 'ok'
+      data: {
+        documentId: string
+        generalAccess: GeneralAccess
+        isPrivate: boolean
+        readOnly: boolean
+      }
+    }
+  | { status: 'not-found' }
+  | { status: 'open-document' }
+  | { status: 'forbidden' }
+
+export type InviteOnlyOutcome =
+  | {
+      status: 'ok'
+      data: {
+        documentId: string
+        generalAccess: 'invite'
+        isPrivate: true
+        readOnly: false
+        keptUserIds: string[]
+      }
+    }
+  | { status: 'not-found' }
+  | { status: 'open-document' }
+  | { status: 'forbidden' }
+  | { status: 'grant-limit-exceeded' }
+
+export type UpsertGrantOutcome =
+  | {
+      status: 'ok'
+      data: {
+        documentId: string
+        userId: string
+        role: DocumentRole
+        effectiveRole: AllowedEffectiveRole
+        grantedBy: string
+        createdAt: string
+      }
+    }
+  | { status: 'not-found' }
+  | { status: 'open-document' }
+  | { status: 'unavailable' }
+  | { status: 'forbidden' }
+  | { status: 'owner-immutable' }
+  | { status: 'grant-limit-exceeded' }
+
+export type RevokeGrantOutcome =
+  | { status: 'ok'; data: { documentId: string; userId: string; revoked: true } }
+  | { status: 'not-found' }
+  | { status: 'grant-not-found' }
+  | { status: 'open-document' }
+  | { status: 'unavailable' }
+  | { status: 'forbidden' }
+  | { status: 'owner-immutable' }
+
+export type UpdateDocumentSettingsOutcome =
+  | { status: 'ok'; data: { agentAccessPolicy: AgentAccessPolicy } }
+  | { status: 'not-found' }
+  | { status: 'open-document' }
+  | { status: 'forbidden' }
+
+export type CreateOrGetInviteLinkOutcome =
+  | { status: 'ok'; data: DocumentInviteLinkView }
+  | { status: 'unconfigured' }
+  | { status: 'not-found' }
+  | { status: 'open-document' }
+  | { status: 'unavailable' }
+  | { status: 'forbidden' }
+  | { status: 'role-not-above-floor' }
+
+export type UpdateInviteLinkOutcome = CreateOrGetInviteLinkOutcome | { status: 'link-not-found' }
+
+export type ResetInviteLinkOutcome =
+  | CreateOrGetInviteLinkOutcome
+  | { status: 'rate-limited'; retryAfter: number }
+  | { status: 'rate-limit-unavailable' }
+
+export type PreviewInviteOutcome =
+  { status: 'ok'; data: InvitePreviewResult } | { status: 'unconfigured' } | { status: 'invalid' }
+
+export type RedeemInviteOutcome =
+  | { status: 'ok'; data: InviteRedeemResult }
+  | { status: 'unconfigured' }
+  | { status: 'invalid' }
+  | { status: 'document-unavailable' }
+  | { status: 'email-mismatch-forbidden' }
+  | { status: 'grant-limit-exceeded' }
+
+export type CreateEmailInvitesOutcome =
+  | { status: 'ok'; data: { results: EmailInviteItemResult[] } }
+  | { status: 'unconfigured' }
+  | { status: 'not-found' }
+  | { status: 'open-document' }
+  | { status: 'unavailable' }
+  | { status: 'forbidden' }
+  | { status: 'rate-limited'; retryAfter: number }
+  | { status: 'rate-limit-unavailable' }
+
+export type ResendEmailInviteOutcome =
+  | { status: 'ok'; data: EmailInviteSummary }
+  | { status: 'unconfigured' }
+  | { status: 'not-found' }
+  | { status: 'invite-not-found' }
+  | { status: 'open-document' }
+  | { status: 'unavailable' }
+  | { status: 'mail-unavailable' }
+  | { status: 'forbidden' }
+  | { status: 'suppressed' }
+  | { status: 'rate-limited'; retryAfter: number }
+  | { status: 'rate-limit-unavailable' }
+
+export type UpdateEmailInviteOutcome =
+  | { status: 'ok'; data: EmailInviteSummary }
+  | { status: 'not-found' }
+  | { status: 'invite-not-found' }
+  | { status: 'open-document' }
+  | { status: 'unavailable' }
+  | { status: 'forbidden' }
+
+export type RevokeEmailInviteOutcome =
+  | { status: 'ok'; data: { revoked: true } }
+  | { status: 'not-found' }
+  | { status: 'invite-not-found' }
+  | { status: 'open-document' }
+  | { status: 'unavailable' }
+  | { status: 'forbidden' }

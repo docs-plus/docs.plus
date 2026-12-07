@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 
+import type { Prisma } from '../../../generated/prisma/client'
 import { publishDocumentAccessEvent } from '../../../lib/accessRealtime'
 import { chunkIds } from '../../../lib/concurrency'
 import {
@@ -40,14 +41,19 @@ import {
   type DocumentGrantPerson,
   type DocumentInviteLinkView,
   type DocumentLastEdit,
-  type DocumentSharingPeopleResult,
   type GetUserEmails,
   type GetWorkspaceMembers,
   type InitDeps,
   type InviteLinkRole,
+  type InviteOnlyOutcome,
   type MatchedEmailUser,
   type PendingEmailInviteView,
+  type ReadDocumentPeopleOutcome,
+  type RevokeGrantOutcome,
   type SharingDirectory,
+  type UpdateDocumentSettingsOutcome,
+  type UpdateGeneralAccessOutcome,
+  type UpsertGrantOutcome,
   type WorkspaceMemberVisitRow
 } from '../types'
 
@@ -139,8 +145,8 @@ export const defaultLookupUsersByEmail = async (
       ).find((row) => row.email.trim().toLowerCase() === target && row.deleted_at == null)
       if (!exact) return null
 
-      // ADR-0005: only confirmed, non-anonymous auth accounts with a matching email receive
-      // instant DocumentGrant rows; unconfirmed accounts receive a pending email invite instead.
+      // ADR-0005: only confirmed non-anonymous accounts get direct grants.
+      // Unconfirmed accounts receive a pending email invite instead.
       let authResult: Awaited<ReturnType<typeof supabase.auth.admin.getUserById>>
       try {
         authResult = await supabase.auth.admin.getUserById(exact.id)
@@ -152,15 +158,7 @@ export const defaultLookupUsersByEmail = async (
         throw serviceUnavailable('User verification failed')
       }
 
-      const authUser = authResult.data?.user as
-        | {
-            email?: string | null
-            email_confirmed_at?: string | null
-            is_anonymous?: boolean
-            app_metadata?: Record<string, unknown>
-          }
-        | null
-        | undefined
+      const authUser = authResult.data?.user
       if (!authUser) return null
       const isAnon =
         authUser.is_anonymous === true || authUser.app_metadata?.provider === 'anonymous'
@@ -217,8 +215,8 @@ export const defaultGetSuppressedEmails = async (
     reenabledByEmail.set(email.trim().toLowerCase(), user.emailReenabledAt)
   }
 
-  // Resolve `email_reenabled_at` for bounced addresses absent from `matchedUsers`
-  // (e.g. unconfirmed accounts or resend flows) so admin bounce re-enable is always honored.
+  // Look up `email_reenabled_at` for bounced addresses outside `matchedUsers`.
+  // That keeps admin bounce re-enable honored for unconfirmed and resend flows.
   const unlookedUpBounced = [
     ...new Set(
       bounceRows
@@ -270,6 +268,17 @@ export const resolveSharingDirectory = (
   getSuppressedEmails: overrides?.getSuppressedEmails ?? defaultGetSuppressedEmails
 })
 
+export const loadInviterProfile = async (
+  directory: Pick<SharingDirectory, 'getProfiles'>,
+  userId: string
+): Promise<{ name: string; avatarUrl?: string }> => {
+  const profile = (await directory.getProfiles([userId]))[0]
+  return {
+    name: profile?.display_name || profile?.full_name || 'Someone',
+    avatarUrl: profile?.avatar_url ?? undefined
+  }
+}
+
 const sharingTransitionEffects = (deps: InitDeps): AccessTransitionEffects => ({
   mirror: deps.mirror,
   stampMembersLeft: deps.stampMembersLeft,
@@ -290,12 +299,6 @@ const loadProfilesMap = async (
   }
   return map
 }
-
-export type ReadDocumentPeopleOutcome =
-  | { status: 'ok'; data: DocumentSharingPeopleResult }
-  | { status: 'not-found' }
-  | { status: 'unavailable' }
-  | { status: 'private-denied'; access: 'sign-in-required' | 'denied' }
 
 export async function readDocumentPeople(
   deps: InitDeps,
@@ -435,7 +438,6 @@ export async function readDocumentPeople(
     ...grantUserIds
   ]
 
-  // Single deduplicated profile fetch across editors, owner-visible visitors, and grants.
   const [profileById, emailById] = await Promise.all([
     loadProfilesMap(allProfileIds, directory.getProfiles),
     includeEmails
@@ -536,19 +538,47 @@ export async function readDocumentPeople(
   }
 }
 
-export type UpdateGeneralAccessOutcome =
-  | {
-      status: 'ok'
-      data: {
-        documentId: string
-        generalAccess: GeneralAccess
-        isPrivate: boolean
-        readOnly: boolean
+const prepareOwnerAccessTransition =
+  (args: {
+    documentId: string
+    requesterId: string
+    nextGeneralAccess: GeneralAccess
+    keep?: readonly KeepGrantEntry[]
+  }) =>
+  async (tx: Prisma.TransactionClient) => {
+    const doc = await tx.documentMetadata.findUnique({
+      where: { documentId: args.documentId },
+      select: {
+        documentId: true,
+        slug: true,
+        ownerId: true,
+        generalAccess: true,
+        isPrivate: true,
+        readOnly: true,
+        deletedAt: true
       }
+    })
+    if (!doc || doc.deletedAt) {
+      return { proceed: false as const, value: { status: 'not-found' as const } }
     }
-  | { status: 'not-found' }
-  | { status: 'open-document' }
-  | { status: 'forbidden' }
+    if (isOpenDocument(doc)) {
+      return { proceed: false as const, value: { status: 'open-document' as const } }
+    }
+    if (!isDocumentOwner(doc, args.requesterId)) {
+      return { proceed: false as const, value: { status: 'forbidden' as const } }
+    }
+
+    return {
+      proceed: true as const,
+      existed: true,
+      slug: doc.slug,
+      ownerId: doc.ownerId,
+      prevGeneralAccess: resolveGeneralAccess(doc),
+      nextGeneralAccess: args.nextGeneralAccess,
+      ...(args.keep !== undefined ? { keep: args.keep, grantedBy: args.requesterId } : {}),
+      repairMirror: true
+    }
+  }
 
 export async function updateGeneralAccess(
   deps: InitDeps,
@@ -562,35 +592,11 @@ export async function updateGeneralAccess(
     documentId: args.documentId,
     now: (deps.now ?? (() => new Date()))(),
     effects: sharingTransitionEffects(deps),
-    prepare: async (tx) => {
-      const doc = await tx.documentMetadata.findUnique({
-        where: { documentId: args.documentId },
-        select: {
-          documentId: true,
-          slug: true,
-          ownerId: true,
-          generalAccess: true,
-          isPrivate: true,
-          readOnly: true,
-          deletedAt: true
-        }
-      })
-      if (!doc || doc.deletedAt) return { proceed: false, value: { status: 'not-found' } }
-      if (isOpenDocument(doc)) return { proceed: false, value: { status: 'open-document' } }
-      if (!isDocumentOwner(doc, args.requesterId)) {
-        return { proceed: false, value: { status: 'forbidden' } }
-      }
-
-      return {
-        proceed: true,
-        existed: true,
-        slug: doc.slug,
-        ownerId: doc.ownerId,
-        prevGeneralAccess: resolveGeneralAccess(doc),
-        nextGeneralAccess: args.generalAccess,
-        repairMirror: true
-      }
-    }
+    prepare: prepareOwnerAccessTransition({
+      documentId: args.documentId,
+      requesterId: args.requesterId,
+      nextGeneralAccess: args.generalAccess
+    })
   })
 
   if (outcome.status === 'aborted') return outcome.value
@@ -607,22 +613,6 @@ export async function updateGeneralAccess(
   }
 }
 
-export type InviteOnlyOutcome =
-  | {
-      status: 'ok'
-      data: {
-        documentId: string
-        generalAccess: 'invite'
-        isPrivate: true
-        readOnly: false
-        keptUserIds: string[]
-      }
-    }
-  | { status: 'not-found' }
-  | { status: 'open-document' }
-  | { status: 'forbidden' }
-  | { status: 'grant-limit-exceeded' }
-
 export async function transitionToInviteOnly(
   deps: InitDeps,
   args: { documentId: string; requesterId: string; keep: readonly KeepGrantEntry[] }
@@ -635,37 +625,12 @@ export async function transitionToInviteOnly(
     documentId: args.documentId,
     now: (deps.now ?? (() => new Date()))(),
     effects: sharingTransitionEffects(deps),
-    prepare: async (tx) => {
-      const doc = await tx.documentMetadata.findUnique({
-        where: { documentId: args.documentId },
-        select: {
-          documentId: true,
-          slug: true,
-          ownerId: true,
-          generalAccess: true,
-          isPrivate: true,
-          readOnly: true,
-          deletedAt: true
-        }
-      })
-      if (!doc || doc.deletedAt) return { proceed: false, value: { status: 'not-found' } }
-      if (isOpenDocument(doc)) return { proceed: false, value: { status: 'open-document' } }
-      if (!isDocumentOwner(doc, args.requesterId)) {
-        return { proceed: false, value: { status: 'forbidden' } }
-      }
-
-      return {
-        proceed: true,
-        existed: true,
-        slug: doc.slug,
-        ownerId: doc.ownerId,
-        prevGeneralAccess: resolveGeneralAccess(doc),
-        nextGeneralAccess: 'invite',
-        keep: args.keep,
-        grantedBy: args.requesterId,
-        repairMirror: true
-      }
-    }
+    prepare: prepareOwnerAccessTransition({
+      documentId: args.documentId,
+      requesterId: args.requesterId,
+      nextGeneralAccess: 'invite',
+      keep: args.keep
+    })
   })
 
   if (outcome.status === 'aborted') return outcome.value
@@ -682,25 +647,6 @@ export async function transitionToInviteOnly(
     }
   }
 }
-
-export type UpsertGrantOutcome =
-  | {
-      status: 'ok'
-      data: {
-        documentId: string
-        userId: string
-        role: DocumentRole
-        effectiveRole: AllowedEffectiveRole
-        grantedBy: string
-        createdAt: string
-      }
-    }
-  | { status: 'not-found' }
-  | { status: 'open-document' }
-  | { status: 'unavailable' }
-  | { status: 'forbidden' }
-  | { status: 'owner-immutable' }
-  | { status: 'grant-limit-exceeded' }
 
 export async function upsertDocumentGrant(
   deps: InitDeps,
@@ -766,15 +712,6 @@ export async function upsertDocumentGrant(
 
   return { status: 'ok', data: txResult.data }
 }
-
-export type RevokeGrantOutcome =
-  | { status: 'ok'; data: { documentId: string; userId: string; revoked: true } }
-  | { status: 'not-found' }
-  | { status: 'grant-not-found' }
-  | { status: 'open-document' }
-  | { status: 'unavailable' }
-  | { status: 'forbidden' }
-  | { status: 'owner-immutable' }
 
 export async function revokeDocumentGrant(
   deps: InitDeps,
@@ -875,12 +812,6 @@ export async function revokeDocumentGrant(
     data: { documentId: args.documentId, userId: args.targetUserId, revoked: true }
   }
 }
-
-export type UpdateDocumentSettingsOutcome =
-  | { status: 'ok'; data: { agentAccessPolicy: AgentAccessPolicy } }
-  | { status: 'not-found' }
-  | { status: 'open-document' }
-  | { status: 'forbidden' }
 
 export async function updateDocumentSettings(
   deps: InitDeps,

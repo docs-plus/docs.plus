@@ -238,6 +238,17 @@ export const getDocumentBySlug = async (prisma: PrismaClient, slug: string, with
   }
 }
 
+const assertMutableDocumentMetadata = (
+  existing: { ownerId: string | null; deletedAt: Date | null } | null,
+  tombstone: { documentId: string } | null,
+  requesterId?: string
+): void => {
+  if (existing?.deletedAt || tombstone) throw new NotFoundError('Document')
+  if (!isOpenDocument(existing) && !isDocumentOwner(existing, requesterId)) {
+    throw new AppError('Only the document owner can change its metadata', 403, 'FORBIDDEN')
+  }
+}
+
 export const updateDocument = async (
   prisma: PrismaClient,
   documentId: string,
@@ -256,7 +267,11 @@ export const updateDocument = async (
   if (title !== undefined) baseMetadataFields.title = title
   if (keywords !== undefined) baseMetadataFields.keywords = keywords.join(',')
   const anchorSlug = slug || title
-  const buildCreateData = (accessFields: Record<string, unknown> = {}) => ({
+  const buildCreateData = (
+    accessFields: Partial<
+      Pick<Prisma.DocumentMetadataCreateInput, 'generalAccess' | 'isPrivate' | 'readOnly'>
+    > = {}
+  ) => ({
     documentId,
     slug: anchorSlug ? normalizeSlug(anchorSlug) : documentId,
     title: title || documentId,
@@ -273,21 +288,17 @@ export const updateDocument = async (
 
     if (isPrivate === undefined && readOnly === undefined) {
       // Plain metadata update/create (no access flag change): no doc-access lock needed.
-      const existing = await prisma.documentMetadata.findUnique({
-        where: { documentId },
-        select: { ownerId: true, deletedAt: true, title: true }
-      })
-      if (existing?.deletedAt) throw new NotFoundError('Document')
-
-      const tombstone = await prisma.documentPurgeTombstone.findUnique({
-        where: { documentId },
-        select: { documentId: true }
-      })
-      if (tombstone) throw new NotFoundError('Document')
-
-      if (!isOpenDocument(existing) && !isDocumentOwner(existing, requesterId)) {
-        throw new AppError('Only the document owner can change its metadata', 403, 'FORBIDDEN')
-      }
+      const [existing, tombstone] = await Promise.all([
+        prisma.documentMetadata.findUnique({
+          where: { documentId },
+          select: { ownerId: true, deletedAt: true, title: true }
+        }),
+        prisma.documentPurgeTombstone.findUnique({
+          where: { documentId },
+          select: { documentId: true }
+        })
+      ])
+      assertMutableDocumentMetadata(existing, tombstone, requesterId)
 
       existingBefore = existing
       upsertedDoc = await prisma.documentMetadata.upsert({
@@ -321,17 +332,11 @@ export const updateDocument = async (
               title: true
             }
           })
-          if (existing?.deletedAt) throw new NotFoundError('Document')
-
           const tombstone = await tx.documentPurgeTombstone.findUnique({
             where: { documentId },
             select: { documentId: true }
           })
-          if (tombstone) throw new NotFoundError('Document')
-
-          if (!isOpenDocument(existing) && !isDocumentOwner(existing, requesterId)) {
-            throw new AppError('Only the document owner can change its metadata', 403, 'FORBIDDEN')
-          }
+          assertMutableDocumentMetadata(existing, tombstone, requesterId)
 
           const ownerAfterWrite = existing ? existing.ownerId : createOwnerId
           const mayMutateAccess = ownerAfterWrite != null && ownerAfterWrite === requesterId

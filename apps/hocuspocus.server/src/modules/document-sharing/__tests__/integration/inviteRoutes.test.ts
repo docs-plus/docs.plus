@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import type { SupabaseClient } from '@supabase/supabase-js'
 import { randomUUID } from 'crypto'
 import { Hono, type MiddlewareHandler } from 'hono'
 import type { Logger } from 'pino'
@@ -6,6 +7,7 @@ import type { Logger } from 'pino'
 import { createMockPrisma, TestServer } from '../../../../../tests/helpers/test-server'
 import type { AgentAccessPolicy, DocumentRole, GeneralAccess } from '../../../../lib/documentAccess'
 import type { DocumentInviteEmailRequest } from '../../../../types/email.types'
+import type { RedisClient } from '../../../../types/redis.types'
 import {
   signEmailInviteToken,
   signInviteLinkToken,
@@ -16,6 +18,7 @@ import * as documentSharing from '../../index'
 import { defaultLookupUsersByEmail } from '../../infra/sharingStore'
 import {
   type ConsumeInviteRateLimit,
+  type EmailInviteItemResult,
   type InitDeps,
   type InviteRateLimitBucket,
   MAX_PENDING_EMAIL_INVITES,
@@ -838,8 +841,8 @@ describe('document-sharing invite links, email invites, rate limits & settings',
       note: 'Welcome aboard'
     })
     expect(inviteRes.status).toBe(200)
-    const { results } = (await inviteRes.json()).data
-    expect(results.map((r: any) => [r.email, r.status])).toEqual([
+    const results = (await inviteRes.json()).data.results as EmailInviteItemResult[]
+    expect(results.map((r) => [r.email, r.status])).toEqual([
       ['owner@example.com', 'skipped-self'],
       ['existing@example.com', 'granted'],
       ['newperson@example.com', 'invited'],
@@ -859,8 +862,9 @@ describe('document-sharing invite links, email invites, rate limits & settings',
     // Zero raw dpe_ tokens in any queued BullMQ payload.
     expect(JSON.stringify(h.queuedEmails)).not.toContain('dpe_')
 
-    const pendingId = results.find((r: any) => r.email === 'newperson@example.com').inviteId
+    const pendingId = results.find((r) => r.email === 'newperson@example.com')?.inviteId
     expect(pendingId).toBeTruthy()
+    if (!pendingId) throw new Error('expected pendingId')
     expect(verifyEmailInviteToken(signEmailInviteToken(pendingId, SECRET), SECRET)).toBe(pendingId)
 
     // Resend succeeds once, then cooldown blocks a second resend within 5 minutes.
@@ -952,7 +956,7 @@ describe('document-sharing invite links, email invites, rate limits & settings',
       call: async () => {
         throw new Error('ECONNREFUSED')
       }
-    } as any
+    } as unknown as RedisClient
 
     for (const redis of [null, brokenRedis] as const) {
       const h = createInviteHarness({
@@ -1291,8 +1295,8 @@ describe('document-sharing invite links, email invites, rate limits & settings',
       role: 'edit'
     })
     expect(batchRes.status).toBe(200)
-    const batchResults = (await batchRes.json()).data.results
-    expect(batchResults.map((r: any) => [r.email, r.status])).toEqual([
+    const batchResults = (await batchRes.json()).data.results as EmailInviteItemResult[]
+    expect(batchResults.map((r) => [r.email, r.status])).toEqual([
       ['updated-self@example.com', 'skipped-self'],
       ['first@example.com', 'invited'],
       ['second@example.com', 'invited']
@@ -1423,7 +1427,7 @@ describe('document-sharing invite links, email invites, rate limits & settings',
             authById[id] ?? { data: { user: null }, error: { status: 404 } }
         }
       }
-    } as any
+    } as unknown as SupabaseClient
 
     const matched = await defaultLookupUsersByEmail(
       [
@@ -1448,7 +1452,7 @@ describe('document-sharing invite links, email invites, rate limits & settings',
           })
         }
       }
-    } as any
+    } as unknown as SupabaseClient
 
     await expect(
       defaultLookupUsersByEmail(['confirmed@example.com'], outageSupabase)

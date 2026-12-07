@@ -1,12 +1,12 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 
+import type { VerifiedInviteToken } from '../types'
+
 export const INVITE_TOKEN_SECRET_MIN_LEN = 32
 
 const HMAC_BYTE_LENGTH = 32
 const LINK_PREFIX = 'dpi_'
 const EMAIL_PREFIX = 'dpe_'
-
-export type VerifiedInviteToken = { kind: 'link'; id: string } | { kind: 'email'; id: string }
 
 /** Empty or short secrets fail closed so weak keys cannot mint or verify invites. */
 export function isUsableInviteSecret(secret: string | undefined | null): secret is string {

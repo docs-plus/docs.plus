@@ -7,7 +7,8 @@ import { searchDocuments } from '../../../../api/services/documentSearch.service
 import { setDocumentFavorite } from '../../../../api/services/documents.service'
 import { PrismaClient } from '../../../../generated/prisma/client'
 import { signInviteLinkToken } from '../../domain/inviteTokens'
-import { createOrGetInviteLink, redeemInvite, resetInviteLink } from '../../infra/inviteStore'
+import { createOrGetInviteLink, resetInviteLink } from '../../infra/inviteLinkStore'
+import { redeemInvite } from '../../infra/inviteRedeemStore'
 import { revokeDocumentGrant } from '../../infra/sharingStore'
 import type { InitDeps } from '../../types'
 

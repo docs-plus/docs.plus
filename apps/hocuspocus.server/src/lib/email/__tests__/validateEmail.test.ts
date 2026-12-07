@@ -1,14 +1,19 @@
 import { describe, expect, test } from 'bun:test'
 
-import { isHouseEmailFormat, validateEmailAddress, validateEmailBatch } from '../validateEmail'
+import {
+  isHouseEmailFormat,
+  type ResolveMxFn,
+  validateEmailAddress,
+  validateEmailBatch
+} from '../validateEmail'
 
 describe('validateEmailAddress & validateEmailBatch', () => {
   test('checks house syntax before DNS MX lookup', async () => {
     let lookups = 0
-    const resolveMx = (async () => {
+    const resolveMx: ResolveMxFn = async () => {
       lookups += 1
       return [{ exchange: 'mx.example.com', priority: 10 }]
-    }) as any
+    }
 
     expect(isHouseEmailFormat('alice@example.com')).toBe(true)
     expect(isHouseEmailFormat('not-an-email')).toBe(false)
@@ -23,7 +28,7 @@ describe('validateEmailAddress & validateEmailBatch', () => {
     let maxActive = 0
     const seenDomains: string[] = []
 
-    const resolveMx = (async (domain: string) => {
+    const resolveMx: ResolveMxFn = async (domain: string) => {
       seenDomains.push(domain)
       active += 1
       maxActive = Math.max(maxActive, active)
@@ -31,7 +36,7 @@ describe('validateEmailAddress & validateEmailBatch', () => {
       active -= 1
       if (domain === 'dead.example.com') return []
       return [{ exchange: `mx.${domain}`, priority: 10 }]
-    }) as any
+    }
 
     const emails = [
       'a@d1.example.com',
@@ -62,10 +67,10 @@ describe('validateEmailAddress & validateEmailBatch', () => {
   })
 
   test('fails closed when a lookup exceeds its per-lookup timeout or batch deadline', async () => {
-    const slowResolveMx = (async (domain: string) => {
+    const slowResolveMx: ResolveMxFn = async (domain: string) => {
       await Bun.sleep(domain === 'fast.example.com' ? 5 : 150)
       return [{ exchange: `mx.${domain}`, priority: 10 }]
-    }) as any
+    }
 
     const perLookup = await validateEmailAddress('slow@hang.example.com', {
       timeoutMs: 30,

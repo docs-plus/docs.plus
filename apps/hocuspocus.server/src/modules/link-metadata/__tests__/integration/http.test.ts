@@ -521,6 +521,7 @@ describe('routed fetch (integration)', () => {
       return { entries, logger }
     }
     interface ArchiveBody {
+      success?: boolean
       url?: string
       snapshot?: { url: string; timestamp: string } | null
       miss?: string
@@ -627,7 +628,7 @@ describe('routed fetch (integration)', () => {
         url: page,
         snapshot: null,
         miss: 'unreachable'
-      } as ArchiveBody)
+      })
 
       const rateLog = rateEntries.find((entry) => entry.msg === 'archive lookup completed')
       expect(rateLog).toMatchObject({

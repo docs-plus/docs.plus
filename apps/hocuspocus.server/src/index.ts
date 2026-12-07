@@ -101,7 +101,8 @@ const mcpLogger = logger.child({ module: 'mcp' })
 const mcpComputeChanges = createComputeDocumentChanges({
   prisma,
   logger: mcpLogger,
-  getOwnerProfiles
+  getOwnerProfiles,
+  fallbackOnPrunedBaseline: true
 })
 const mcpModule = mcp.init({
   prisma,

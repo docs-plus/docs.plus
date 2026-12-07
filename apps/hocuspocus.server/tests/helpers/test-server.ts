@@ -128,12 +128,12 @@ export const createMockPrisma = (): Partial<PrismaClient> => {
       findUnique: async () => null,
       findMany: async () => [],
       count: async () => 0,
-      upsert: async (data: any) => ({
+      upsert: async (args: { create?: Record<string, unknown> }) => ({
         createdAt: new Date(),
         updatedAt: new Date(),
-        ...data.create
+        ...args.create
       }),
-      update: async (data: any) => ({ ...data.data }),
+      update: async (args: { data?: Record<string, unknown> }) => ({ ...args.data }),
       updateMany: async () => ({ count: 0 }),
       deleteMany: async () => ({ count: 0 })
     },
@@ -141,14 +141,14 @@ export const createMockPrisma = (): Partial<PrismaClient> => {
       findUnique: async () => null,
       findFirst: async () => null,
       findMany: async () => [],
-      create: async (data: any) => ({
+      create: async (args: { data?: Record<string, unknown> }) => ({
         id: '00000000-0000-4000-8000-000000000001',
         createdAt: new Date(),
         revokedAt: null,
         useCount: 0,
-        ...data.data
+        ...args.data
       }),
-      update: async (data: any) => ({ ...data.data }),
+      update: async (args: { data?: Record<string, unknown> }) => ({ ...args.data }),
       updateMany: async () => ({ count: 0 }),
       deleteMany: async () => ({ count: 0 })
     },
@@ -157,15 +157,15 @@ export const createMockPrisma = (): Partial<PrismaClient> => {
       findFirst: async () => null,
       findMany: async () => [],
       count: async () => 0,
-      create: async (data: any) => ({
+      create: async (args: { data?: Record<string, unknown> }) => ({
         id: '00000000-0000-4000-8000-000000000002',
         createdAt: new Date(),
         acceptedAt: null,
         acceptedByUserId: null,
         revokedAt: null,
-        ...data.data
+        ...args.data
       }),
-      update: async (data: any) => ({ ...data.data }),
+      update: async (args: { data?: Record<string, unknown> }) => ({ ...args.data }),
       updateMany: async () => ({ count: 0 }),
       deleteMany: async () => ({ count: 0 })
     },

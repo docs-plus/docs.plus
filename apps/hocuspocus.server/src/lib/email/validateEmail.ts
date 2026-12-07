@@ -11,7 +11,6 @@ export const BATCH_MX_DEADLINE_MS = 5_000
 
 export type ResolveMxFn = typeof resolveMx
 
-/** True when `email` matches the house email syntax rule. */
 export function isHouseEmailFormat(email: string): boolean {
   return HOUSE_EMAIL_REGEX.test(email)
 }

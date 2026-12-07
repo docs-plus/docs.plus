@@ -1,4 +1,5 @@
 import type { Context } from 'hono'
+import type { ContentfulStatusCode } from 'hono/utils/http-status'
 
 import { authUnavailableResponse } from '../../../api/middleware/auth'
 import { fail, ok } from '../../../http/envelope'
@@ -6,18 +7,19 @@ import { clientAddress } from '../../../lib/clientAddress'
 import { isMirrorUnavailableError } from '../../../lib/documentAccessMirror'
 import { AppError, getErrorResponse } from '../../../lib/errors'
 import { captureHttpError } from '../../../lib/instrument'
-import { createFailClosedInviteRateLimiter } from '../infra/inviteRateLimit'
 import {
   createEmailInvites,
-  createOrGetInviteLink,
-  previewInvite,
-  redeemInvite,
   resendEmailInvite,
-  resetInviteLink,
   revokeEmailInvite,
-  updateEmailInviteRole,
+  updateEmailInviteRole
+} from '../infra/emailInviteStore'
+import {
+  createOrGetInviteLink,
+  resetInviteLink,
   updateInviteLinkExpiry
-} from '../infra/inviteStore'
+} from '../infra/inviteLinkStore'
+import { createFailClosedInviteRateLimiter } from '../infra/inviteRateLimit'
+import { previewInvite, redeemInvite } from '../infra/inviteRedeemStore'
 import {
   readDocumentPeople,
   revokeDocumentGrant,
@@ -46,8 +48,6 @@ import {
   type PutGeneralAccessInput
 } from './schema'
 
-const getValidJson = <T>(c: Context): T => (c.req as any).valid('json') as T
-
 type SharingErrorOutcome =
   | { status: 'unconfigured' }
   | { status: 'not-found' }
@@ -71,10 +71,15 @@ type SharingErrorOutcome =
 
 type OutcomeMessages = Partial<Record<'open-document' | 'forbidden' | 'owner-immutable', string>>
 
+interface RespondOutcomeOptions {
+  cacheControl?: string
+  messages?: OutcomeMessages
+}
+
 const respondOutcome = <T>(
   c: Context,
   outcome: { status: 'ok'; data: T } | SharingErrorOutcome,
-  options: { cacheControl?: string; messages?: OutcomeMessages } = {}
+  options: RespondOutcomeOptions = {}
 ): Response => {
   if (outcome.status === 'ok') {
     if (options.cacheControl) c.header('Cache-Control', options.cacheControl)
@@ -178,7 +183,7 @@ const handleSharingError = (
   }
   deps.logger.error({ err: error, ...context }, 'Document sharing operation failed')
   captureHttpError(error, { extra: context })
-  const status = (error instanceof AppError ? error.statusCode : 500) as 400 | 404 | 500 | 503
+  const status = (error instanceof AppError ? error.statusCode : 500) as ContentfulStatusCode
   return c.json(getErrorResponse(error instanceof Error ? error : new Error(String(error))), status)
 }
 
@@ -215,339 +220,330 @@ const EMAIL_INVITE_MESSAGES: OutcomeMessages = {
 export const createSharingHandlers = (deps: InitDeps) => {
   const consumeRateLimit = deps.consumeRateLimit ?? createFailClosedInviteRateLimiter(deps.redis)
 
+  const runOutcome = async <T>(
+    c: Context,
+    context: Record<string, unknown>,
+    work: () => Promise<{ status: 'ok'; data: T } | SharingErrorOutcome>,
+    options?: RespondOutcomeOptions
+  ): Promise<Response> => {
+    try {
+      return respondOutcome(c, await work(), options)
+    } catch (error) {
+      return handleSharingError(c, deps, error, context)
+    }
+  }
+
   return {
-    getPeople: async (c: Context): Promise<Response> => {
-      const documentId = c.req.param('documentId') as string
-      const requesterId = c.get('userId') as string
-      const isAnonymous = c.get('user')?.is_anonymous === true
+    getPeople: (c: Context, { documentId }: { documentId: string }) =>
+      runOutcome(
+        c,
+        { documentId },
+        () =>
+          readDocumentPeople(deps, {
+            documentId,
+            requesterId: c.get('userId') as string,
+            isAnonymous: c.get('user')?.is_anonymous === true
+          }),
+        { cacheControl: PRIVATE_NO_STORE }
+      ),
 
-      try {
-        const outcome = await readDocumentPeople(deps, { documentId, requesterId, isAnonymous })
-        return respondOutcome(c, outcome, { cacheControl: PRIVATE_NO_STORE })
-      } catch (error) {
-        return handleSharingError(c, deps, error, { documentId })
-      }
-    },
+    putGeneralAccess: (
+      c: Context,
+      { documentId }: { documentId: string },
+      { generalAccess }: PutGeneralAccessInput
+    ) =>
+      runOutcome(
+        c,
+        { documentId },
+        () =>
+          updateGeneralAccess(deps, {
+            documentId,
+            requesterId: c.get('userId') as string,
+            generalAccess
+          }),
+        { messages: { forbidden: 'Only the document owner can change general access' } }
+      ),
 
-    putGeneralAccess: async (c: Context): Promise<Response> => {
-      const documentId = c.req.param('documentId') as string
-      const requesterId = c.get('userId') as string
-      const { generalAccess } = getValidJson<PutGeneralAccessInput>(c)
-
-      try {
-        const outcome = await updateGeneralAccess(deps, { documentId, requesterId, generalAccess })
-        return respondOutcome(c, outcome, {
-          messages: { forbidden: 'Only the document owner can change general access' }
-        })
-      } catch (error) {
-        return handleSharingError(c, deps, error, { documentId })
-      }
-    },
-
-    postInviteOnly: async (c: Context): Promise<Response> => {
-      const documentId = c.req.param('documentId') as string
-      const requesterId = c.get('userId') as string
-      const { keep } = getValidJson<PostInviteOnlyInput>(c)
-
-      try {
-        const outcome = await transitionToInviteOnly(deps, { documentId, requesterId, keep })
-        return respondOutcome(c, outcome, {
+    postInviteOnly: (
+      c: Context,
+      { documentId }: { documentId: string },
+      { keep }: PostInviteOnlyInput
+    ) =>
+      runOutcome(
+        c,
+        { documentId },
+        () =>
+          transitionToInviteOnly(deps, {
+            documentId,
+            requesterId: c.get('userId') as string,
+            keep
+          }),
+        {
           messages: {
             'open-document': 'Cannot make an open document invite only',
             forbidden: 'Only the document owner can switch to invite only'
           }
-        })
-      } catch (error) {
-        return handleSharingError(c, deps, error, { documentId })
-      }
-    },
+        }
+      ),
 
-    patchGrant: async (c: Context): Promise<Response> => {
-      const documentId = c.req.param('documentId') as string
-      const targetUserId = c.req.param('userId') as string
+    patchGrant: (
+      c: Context,
+      { documentId, userId: targetUserId }: { documentId: string; userId: string },
+      { role }: PatchGrantInput
+    ) =>
+      runOutcome(
+        c,
+        { documentId, targetUserId },
+        () =>
+          upsertDocumentGrant(deps, {
+            documentId,
+            requesterId: c.get('userId') as string,
+            targetUserId,
+            role
+          }),
+        { messages: { 'open-document': 'Cannot manage access on an open document' } }
+      ),
+
+    deleteOwnGrant: (c: Context, { documentId }: { documentId: string }) => {
       const requesterId = c.get('userId') as string
-      const { role } = getValidJson<PatchGrantInput>(c)
-
-      try {
-        const outcome = await upsertDocumentGrant(deps, {
-          documentId,
-          requesterId,
-          targetUserId,
-          role
-        })
-        return respondOutcome(c, outcome, {
-          messages: { 'open-document': 'Cannot manage access on an open document' }
-        })
-      } catch (error) {
-        return handleSharingError(c, deps, error, { documentId, targetUserId })
-      }
-    },
-
-    deleteOwnGrant: async (c: Context): Promise<Response> => {
-      const documentId = c.req.param('documentId') as string
-      const requesterId = c.get('userId') as string
-
-      try {
-        const outcome = await revokeDocumentGrant(deps, {
-          documentId,
-          requesterId,
-          targetUserId: requesterId,
-          selfLeave: true
-        })
-        return respondOutcome(c, outcome, {
+      return runOutcome(
+        c,
+        { documentId, requesterId },
+        () =>
+          revokeDocumentGrant(deps, {
+            documentId,
+            requesterId,
+            targetUserId: requesterId,
+            selfLeave: true
+          }),
+        {
           messages: {
             'owner-immutable': 'The document owner cannot leave their own document',
             forbidden: 'Forbidden'
           }
-        })
-      } catch (error) {
-        return handleSharingError(c, deps, error, { documentId, requesterId })
-      }
+        }
+      )
     },
 
-    deleteGrant: async (c: Context): Promise<Response> => {
-      const documentId = c.req.param('documentId') as string
-      const targetUserId = c.req.param('userId') as string
-      const requesterId = c.get('userId') as string
-
-      try {
-        const outcome = await revokeDocumentGrant(deps, {
-          documentId,
-          requesterId,
-          targetUserId,
-          selfLeave: false
-        })
-        return respondOutcome(c, outcome, {
+    deleteGrant: (
+      c: Context,
+      { documentId, userId: targetUserId }: { documentId: string; userId: string }
+    ) =>
+      runOutcome(
+        c,
+        { documentId, targetUserId },
+        () =>
+          revokeDocumentGrant(deps, {
+            documentId,
+            requesterId: c.get('userId') as string,
+            targetUserId,
+            selfLeave: false
+          }),
+        {
           messages: {
             'open-document': 'Cannot manage access on an open document',
             'owner-immutable': 'Cannot remove the document owner'
           }
-        })
-      } catch (error) {
-        return handleSharingError(c, deps, error, { documentId, targetUserId })
-      }
-    },
+        }
+      ),
 
-    postInviteLink: async (c: Context): Promise<Response> => {
-      const documentId = c.req.param('documentId') as string
-      const requesterId = c.get('userId') as string
-      const { role, expiryDays } = getValidJson<PostInviteLinkInput>(c)
+    postInviteLink: (
+      c: Context,
+      { documentId }: { documentId: string },
+      { role, expiryDays }: PostInviteLinkInput
+    ) =>
+      runOutcome(
+        c,
+        { documentId, role },
+        () =>
+          createOrGetInviteLink(deps, {
+            documentId,
+            requesterId: c.get('userId') as string,
+            role,
+            expiryDays
+          }),
+        { cacheControl: PRIVATE_NO_STORE, messages: INVITE_LINK_MESSAGES }
+      ),
 
-      try {
-        const outcome = await createOrGetInviteLink(deps, {
-          documentId,
-          requesterId,
-          role,
-          expiryDays
-        })
-        return respondOutcome(c, outcome, {
-          cacheControl: PRIVATE_NO_STORE,
-          messages: INVITE_LINK_MESSAGES
-        })
-      } catch (error) {
-        return handleSharingError(c, deps, error, { documentId, role })
-      }
-    },
+    patchInviteLink: (
+      c: Context,
+      { documentId, role }: { documentId: string; role: InviteLinkRole },
+      { expiryDays }: PatchInviteLinkInput
+    ) =>
+      runOutcome(
+        c,
+        { documentId, role },
+        () =>
+          updateInviteLinkExpiry(deps, {
+            documentId,
+            requesterId: c.get('userId') as string,
+            role,
+            expiryDays
+          }),
+        { cacheControl: PRIVATE_NO_STORE, messages: INVITE_LINK_MESSAGES }
+      ),
 
-    patchInviteLink: async (c: Context): Promise<Response> => {
-      const documentId = c.req.param('documentId') as string
-      const role = c.req.param('role') as InviteLinkRole
-      const requesterId = c.get('userId') as string
-      const { expiryDays } = getValidJson<PatchInviteLinkInput>(c)
-
-      try {
-        const outcome = await updateInviteLinkExpiry(deps, {
-          documentId,
-          requesterId,
-          role,
-          expiryDays
-        })
-        return respondOutcome(c, outcome, {
-          cacheControl: PRIVATE_NO_STORE,
-          messages: INVITE_LINK_MESSAGES
-        })
-      } catch (error) {
-        return handleSharingError(c, deps, error, { documentId, role })
-      }
-    },
-
-    postResetInviteLink: async (c: Context): Promise<Response> => {
-      const documentId = c.req.param('documentId') as string
-      const role = c.req.param('role') as InviteLinkRole
-      const requesterId = c.get('userId') as string
-
+    postResetInviteLink: async (
+      c: Context,
+      { documentId, role }: { documentId: string; role: InviteLinkRole }
+    ): Promise<Response> => {
       const body = await parseOptionalResetExpiryDays(c)
       if (!body.ok) {
         return fail(c, 400, 'VALIDATION_ERROR', 'expiryDays must be 1, 7, or 30')
       }
-
-      try {
-        const outcome = await resetInviteLink(deps, {
-          documentId,
-          requesterId,
-          role,
-          expiryDays: body.expiryDays,
-          consumeResetBudget: (docId) => consumeRateLimit('linkReset', docId)
-        })
-        return respondOutcome(c, outcome, {
-          cacheControl: PRIVATE_NO_STORE,
-          messages: INVITE_LINK_MESSAGES
-        })
-      } catch (error) {
-        return handleSharingError(c, deps, error, { documentId, role })
-      }
+      return runOutcome(
+        c,
+        { documentId, role },
+        () =>
+          resetInviteLink(deps, {
+            documentId,
+            requesterId: c.get('userId') as string,
+            role,
+            expiryDays: body.expiryDays,
+            consumeResetBudget: (docId) => consumeRateLimit('linkReset', docId)
+          }),
+        { cacheControl: PRIVATE_NO_STORE, messages: INVITE_LINK_MESSAGES }
+      )
     },
 
-    postInvitePreview: async (c: Context): Promise<Response> => {
+    postInvitePreview: async (c: Context, { token }: PostInvitePreviewInput): Promise<Response> => {
       c.header('Cache-Control', 'no-store')
-      const ipKey = clientAddress(c) ?? 'loopback'
-      const budget = await consumeRateLimit('preview', ipKey)
-      if (budget.kind === 'unavailable')
+      const budget = await consumeRateLimit('preview', clientAddress(c) ?? 'loopback')
+      if (budget.kind === 'unavailable') {
         return respondOutcome(c, { status: 'rate-limit-unavailable' })
+      }
       if (budget.kind === 'limited') {
         return respondOutcome(c, { status: 'rate-limited', retryAfter: budget.retryAfter })
       }
 
-      const { token } = getValidJson<PostInvitePreviewInput>(c)
       const user = c.get('user')
-
-      try {
-        const outcome = await previewInvite(deps, {
+      return runOutcome(c, { route: 'invites/preview' }, () =>
+        previewInvite(deps, {
           token,
           callerEmail: user?.email ?? null,
           isAnonymous: user?.is_anonymous === true
         })
-        return respondOutcome(c, outcome)
-      } catch (error) {
-        return handleSharingError(c, deps, error, { route: 'invites/preview' })
-      }
+      )
     },
 
-    postInviteRedeem: async (c: Context): Promise<Response> => {
+    postInviteRedeem: async (
+      c: Context,
+      { token, confirmMismatch }: PostInviteRedeemInput
+    ): Promise<Response> => {
       c.header('Cache-Control', 'no-store')
       const callerId = c.get('userId') as string
-      const callerEmail = c.get('user')?.email ?? null
-
       const budget = await consumeRateLimit('redeem', callerId)
-      if (budget.kind === 'unavailable')
+      if (budget.kind === 'unavailable') {
         return respondOutcome(c, { status: 'rate-limit-unavailable' })
+      }
       if (budget.kind === 'limited') {
         return respondOutcome(c, { status: 'rate-limited', retryAfter: budget.retryAfter })
       }
 
-      const { token, confirmMismatch } = getValidJson<PostInviteRedeemInput>(c)
-
-      try {
-        const outcome = await redeemInvite(deps, {
-          token,
-          callerId,
-          callerEmail,
-          confirmMismatch
-        })
-        return respondOutcome(c, outcome)
-      } catch (error) {
-        return handleSharingError(c, deps, error, { route: 'invites/redeem', callerId })
-      }
+      const callerEmail = c.get('user')?.email ?? null
+      return runOutcome(c, { route: 'invites/redeem', callerId }, () =>
+        redeemInvite(deps, { token, callerId, callerEmail, confirmMismatch })
+      )
     },
 
-    postEmailInvites: async (c: Context): Promise<Response> => {
-      const documentId = c.req.param('documentId') as string
-      const requesterId = c.get('userId') as string
-      const requesterEmail = c.get('user')?.email ?? null
-      const { emails, role, note, notify } = getValidJson<PostEmailInvitesInput>(c)
-
-      try {
-        const outcome = await createEmailInvites(deps, {
-          documentId,
-          requesterId,
-          requesterEmail,
-          emails,
-          role,
-          note,
-          notify,
-          consumeRateLimit: (key, points) => consumeRateLimit('emailInvite', key, points)
-        })
-        return respondOutcome(c, outcome, {
+    postEmailInvites: (
+      c: Context,
+      { documentId }: { documentId: string },
+      { emails, role, note, notify }: PostEmailInvitesInput
+    ) =>
+      runOutcome(
+        c,
+        { documentId },
+        () =>
+          createEmailInvites(deps, {
+            documentId,
+            requesterId: c.get('userId') as string,
+            requesterEmail: c.get('user')?.email ?? null,
+            emails,
+            role,
+            note,
+            notify,
+            consumeRateLimit: (key, points) => consumeRateLimit('emailInvite', key, points)
+          }),
+        {
           messages: {
             'open-document': 'Cannot invite people to an open document',
             forbidden: 'Only the owner or full-access members can invite people'
           }
-        })
-      } catch (error) {
-        return handleSharingError(c, deps, error, { documentId })
-      }
-    },
+        }
+      ),
 
-    postResendEmailInvite: async (c: Context): Promise<Response> => {
-      const documentId = c.req.param('documentId') as string
-      const inviteId = c.req.param('inviteId') as string
-      const requesterId = c.get('userId') as string
+    postResendEmailInvite: (
+      c: Context,
+      { documentId, inviteId }: { documentId: string; inviteId: string }
+    ) =>
+      runOutcome(
+        c,
+        { documentId, inviteId },
+        () =>
+          resendEmailInvite(deps, {
+            documentId,
+            inviteId,
+            requesterId: c.get('userId') as string,
+            consumeCooldown: (id) => consumeRateLimit('emailResend', id)
+          }),
+        { messages: EMAIL_INVITE_MESSAGES }
+      ),
 
-      try {
-        const outcome = await resendEmailInvite(deps, {
-          documentId,
-          inviteId,
-          requesterId,
-          consumeCooldown: (id) => consumeRateLimit('emailResend', id)
-        })
-        return respondOutcome(c, outcome, { messages: EMAIL_INVITE_MESSAGES })
-      } catch (error) {
-        return handleSharingError(c, deps, error, { documentId, inviteId })
-      }
-    },
+    patchEmailInvite: (
+      c: Context,
+      { documentId, inviteId }: { documentId: string; inviteId: string },
+      { role }: PatchEmailInviteInput
+    ) =>
+      runOutcome(
+        c,
+        { documentId, inviteId },
+        () =>
+          updateEmailInviteRole(deps, {
+            documentId,
+            inviteId,
+            requesterId: c.get('userId') as string,
+            role
+          }),
+        { messages: EMAIL_INVITE_MESSAGES }
+      ),
 
-    patchEmailInvite: async (c: Context): Promise<Response> => {
-      const documentId = c.req.param('documentId') as string
-      const inviteId = c.req.param('inviteId') as string
-      const requesterId = c.get('userId') as string
-      const { role } = getValidJson<PatchEmailInviteInput>(c)
+    deleteEmailInvite: (
+      c: Context,
+      { documentId, inviteId }: { documentId: string; inviteId: string }
+    ) =>
+      runOutcome(
+        c,
+        { documentId, inviteId },
+        () =>
+          revokeEmailInvite(deps, {
+            documentId,
+            inviteId,
+            requesterId: c.get('userId') as string
+          }),
+        { messages: EMAIL_INVITE_MESSAGES }
+      ),
 
-      try {
-        const outcome = await updateEmailInviteRole(deps, {
-          documentId,
-          inviteId,
-          requesterId,
-          role
-        })
-        return respondOutcome(c, outcome, { messages: EMAIL_INVITE_MESSAGES })
-      } catch (error) {
-        return handleSharingError(c, deps, error, { documentId, inviteId })
-      }
-    },
-
-    deleteEmailInvite: async (c: Context): Promise<Response> => {
-      const documentId = c.req.param('documentId') as string
-      const inviteId = c.req.param('inviteId') as string
-      const requesterId = c.get('userId') as string
-
-      try {
-        const outcome = await revokeEmailInvite(deps, { documentId, inviteId, requesterId })
-        return respondOutcome(c, outcome, { messages: EMAIL_INVITE_MESSAGES })
-      } catch (error) {
-        return handleSharingError(c, deps, error, { documentId, inviteId })
-      }
-    },
-
-    putDocumentSettings: async (c: Context): Promise<Response> => {
-      const documentId = c.req.param('documentId') as string
-      const requesterId = c.get('userId') as string
-      const { agentAccessPolicy } = getValidJson<PutDocumentSettingsInput>(c)
-
-      try {
-        const outcome = await updateDocumentSettings(deps, {
-          documentId,
-          requesterId,
-          agentAccessPolicy
-        })
-        return respondOutcome(c, outcome, {
+    putDocumentSettings: (
+      c: Context,
+      { documentId }: { documentId: string },
+      { agentAccessPolicy }: PutDocumentSettingsInput
+    ) =>
+      runOutcome(
+        c,
+        { documentId },
+        () =>
+          updateDocumentSettings(deps, {
+            documentId,
+            requesterId: c.get('userId') as string,
+            agentAccessPolicy
+          }),
+        {
           messages: {
             'open-document': 'Cannot change settings on an open document',
             forbidden: 'Only the document owner can change document settings'
           }
-        })
-      } catch (error) {
-        return handleSharingError(c, deps, error, { documentId })
-      }
-    }
+        }
+      )
   }
 }

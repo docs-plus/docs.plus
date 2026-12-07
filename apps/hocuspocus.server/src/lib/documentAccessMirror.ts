@@ -100,10 +100,8 @@ export const writeDocumentAccessMirror = async (
 }
 
 /**
- * Mirrors an owned public `edit` document after creation without failing creation.
- * RLS open/post treats a missing row as live public `edit`, while owner-gated member
- * preview/roster RPCs depend on the row (repaired on the next access mutation or backfill),
- * so failures are logged at `warn` rather than swallowed silently.
+ * Mirrors an owned public `edit` doc after creation without failing creation.
+ * Logs at `warn` because owner-gated RPCs need the row until repaired.
  */
 export const mirrorOwnedDocumentAccessBestEffort = async (
   params: {
@@ -400,11 +398,8 @@ export type DocumentAccessTransitionOutcome<TResult, TAbort> =
     }
 
 /**
- * Unified locked cross-DB `generalAccess` transition (ADR-0003 & ADR-0004).
- * Acquires `doc-access` before any per-user `doc-grant` lock, enforces fail-closed mirror
- * ordering (mirror before Postgres on narrowing/invite-only; Postgres + below-floor invite-link
- * revocation before mirror on widening), stamps `left_at` on unkept chat members, forgets pad
- * cards on narrowing, and emits `invite-only` (`4409`/`4410`) or `access-changed` (`4410`).
+ * Locked cross-DB `generalAccess` transition (ADR-0003 & ADR-0004).
+ * Enforces `doc-access` before `doc-grant`, fail-closed mirroring, `left_at`, and Live seals.
  */
 export async function transitionDocumentAccess<TResult = void, TAbort = never>(args: {
   prisma: PrismaClient
@@ -539,7 +534,6 @@ export async function transitionDocumentAccess<TResult = void, TAbort = never>(a
       }
     }
 
-    // Public general access target (`edit`, `comment`, `view`).
     if (narrowing) {
       await mirror.writeDocumentAccess({
         documentId: args.documentId,
@@ -749,10 +743,8 @@ export async function upsertDocumentGrantInTx(
 }
 
 /**
- * Publishes the Live seal after a grant revocation (`DELETE /grants/me` or `DELETE /grants/:userId`).
- * Emits `access-removed` (`4409`) ONLY when a manager revokes access on an `Invite only` pad.
- * Public pads and voluntary `selfLeave` emit `access-changed` (`4410`, with `readOnly: true` on
- * Invite-only self-leave so other open tabs freeze writes and re-auth into terminal eviction).
+ * Publishes the Live seal after grant revocation.
+ * Only manager revocations on Invite-only pads emit `4409`; others emit `4410`.
  */
 export function publishGrantRevokedSeal(args: {
   documentId: string

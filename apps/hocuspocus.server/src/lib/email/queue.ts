@@ -27,10 +27,6 @@ import { bullmqConnectionOptions, createRedisConnection } from '../redis'
 import { emailQueueIds, sendEmailInline, updateSupabaseEmailStatuses } from './delivery'
 import { closeEmailProvider } from './providers'
 
-// ---------------------------------------------------------------------------
-// Job & key identity (pure)
-// ---------------------------------------------------------------------------
-
 export const EMAIL_QUEUE_NAME = 'email-notifications'
 export const EMAIL_DLQ_NAME = 'email-notifications-dlq'
 
@@ -53,10 +49,6 @@ export const sentLogKey = (jobId: string): string => `email:${jobId}`
 /** Namespaced by host, so staging and prod never share a provider key. */
 export const providerIdempotencyKey = (namespace: string, id: string): string =>
   `${namespace}/email/${id}`
-
-// ---------------------------------------------------------------------------
-// Lazy BullMQ producer queues
-// ---------------------------------------------------------------------------
 
 // Opened on first use so importing this module (e.g. from REST or tests) opens no Redis socket.
 let emailQueueConnection: ReturnType<typeof toBullMQConnection> | undefined

@@ -1,8 +1,7 @@
 #!/usr/bin/env bun
 /**
- * Backfills `DocumentEditor` rows from `Documents.contributors`, `Documents.triggeredBy`,
- * and non-anonymous `DocumentClientAuthor` rows. Dry run by default; pass `--apply` to write.
- * Run: bun --env-file=../../.env.local src/scripts/backfill-document-editors.ts [--apply]
+ * Backfills `DocumentEditor` rows from `Documents` history and `DocumentClientAuthor`.
+ * Dry run by default: `bun --env-file=../../.env.local src/scripts/backfill-document-editors.ts [--apply]`
  */
 import type { PrismaClient } from '../generated/prisma/client'
 import { prisma, shutdownDatabase } from '../lib/prisma'

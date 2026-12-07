@@ -1,20 +1,13 @@
 const DAY_MS = 24 * 60 * 60 * 1000
 
-/**
- * A missing or unparseable stamp is no Last left, and the caller then falls back
- * to the wider window. That widens the window rather than costing the reader
- * updates, which is the safe direction for a fact this cannot read.
- */
+/** Missing or unparseable stamps return null so callers widen the window instead of dropping updates. */
 export function parseLastVisitStamp(raw: string | null | undefined): Date | null {
   if (!raw) return null
   const at = new Date(raw)
   return Number.isNaN(at.getTime()) ? null : at
 }
 
-/**
- * Clamps a change-window start to the retention floor (when pruning is enabled)
- * and never past `now`. Shared by the change digest and MCP `get_changes` (#345).
- */
+/** Clamps a change-window start to the retention floor and never past `now` (#345). */
 export function clampChangeWindowStart(start: Date, now: Date, retentionDays: number): Date {
   // 0 disables pruning entirely (env.schema.ts), so there is no floor to clamp to.
   const floor =

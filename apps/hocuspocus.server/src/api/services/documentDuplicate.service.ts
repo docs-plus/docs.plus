@@ -2,6 +2,7 @@ import ShortUniqueId from 'short-unique-id'
 
 import type { PrismaClient } from '../../generated/prisma/client'
 import {
+  type DocumentGrantRecord,
   resolveCallerDocumentAccess,
   resolveDocumentAccess,
   resolveGeneralAccess
@@ -127,14 +128,7 @@ export const duplicateDocument = async (
             row.ownerId !== requesterId
         )
         .map((row) => row.documentId)
-      const grantByPrefixId = new Map<
-        string,
-        {
-          role: 'full' | 'edit' | 'comment' | 'view'
-          revokedAt: Date | null
-          expiresAt: Date | null
-        }
-      >()
+      const grantByPrefixId = new Map<string, DocumentGrantRecord>()
       if (invitePrefixIds.length > 0) {
         const prefixGrants = await prisma.documentGrant.findMany({
           where: { userId: requesterId, documentId: { in: invitePrefixIds } },

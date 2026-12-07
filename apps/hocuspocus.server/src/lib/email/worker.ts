@@ -45,10 +45,6 @@ import {
   sentLogKey
 } from './queue'
 
-// ---------------------------------------------------------------------------
-// Failure classification & DLQ disposition (pure)
-// ---------------------------------------------------------------------------
-
 export type EmailFailureAction = 'retry' | 'dead-letter'
 
 /** A template or Prisma error is not the provider's verdict, so time may fix it. */
@@ -99,10 +95,6 @@ export function shouldRecordSmtpBounce(err: unknown, delivery: EmailConfig): boo
     delivery.provider.name === 'smtp'
   )
 }
-
-// ---------------------------------------------------------------------------
-// Send-time privacy & opt-out gate (pure)
-// ---------------------------------------------------------------------------
 
 export interface SendTimeRecipient {
   deleted_at: string | null
@@ -189,8 +181,7 @@ export async function applySendTimeGate(
       return { action: 'skip', reason: 'Document missing or trashed' }
     }
 
-    // Direct-grant emails are transactional share notices (not gated on chat email_enabled),
-    // but must still confirm the recipient is not erased and still owns or holds an active grant.
+    // Transactional share notice: skips email_enabled, but still requires an active recipient and grant.
     if (isDirectGrant && recipientUserId) {
       if (!recipient || recipient.deleted_at !== null) {
         return { action: 'skip', reason: 'Recipient erased or missing' }
@@ -301,10 +292,6 @@ export async function applySendTimeGate(
   }
   return { action: 'send', data }
 }
-
-// ---------------------------------------------------------------------------
-// Worker runtime, DLQ handoff & startup config checks
-// ---------------------------------------------------------------------------
 
 const pendingDlqMoves = new Set<Promise<void>>()
 

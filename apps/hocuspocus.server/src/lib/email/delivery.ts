@@ -73,7 +73,6 @@ export function emailQueueIds(
   return source.queue_id ? [source.queue_id] : []
 }
 
-/** Returns recipient email address(es) for any EmailJobData variant. */
 export function emailJobRecipients(data: EmailJobData): string[] {
   switch (data.type) {
     case 'generic':

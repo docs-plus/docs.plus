@@ -169,7 +169,6 @@ export const createDocumentWithContent = async (
 
     const document = params.uniqueSlug ? await withUniqueSlug(newSlug, write) : await write(newSlug)
 
-    // Owned public docs mirror best-effort and log warnings on failure instead of swallowing errors.
     if (!isPrivate && params.ownerId) {
       await mirrorOwnedDocumentAccessBestEffort({
         documentId,

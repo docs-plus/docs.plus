@@ -30,9 +30,8 @@ const GENERAL_ACCESS_RANK: Readonly<Record<GeneralAccess, number>> = {
 }
 
 /**
- * Strict owner check for lifecycle, metadata, and general-access writes. Distinct from
- * `resolveDocumentAccess`, which admits grantees and public readers; ownerless or mismatched
- * docs never match.
+ * Strict owner check for lifecycle, metadata, and general-access writes.
+ * Ownerless or mismatched docs never match.
  */
 export function isDocumentOwner(
   existing: { ownerId?: string | null } | null | undefined,
@@ -232,10 +231,9 @@ export function resolveDocumentAccess(
     return { status: 'denied', generalAccess }
   }
 
-  const personalRole: EffectiveRole = storedGrantRole ?? 'none'
   const effectiveRole: AllowedEffectiveRole =
-    ROLE_RANK[personalRole] > ROLE_RANK[generalAccess]
-      ? (personalRole as AllowedEffectiveRole)
+    storedGrantRole && ROLE_RANK[storedGrantRole] > ROLE_RANK[generalAccess]
+      ? storedGrantRole
       : generalAccess
 
   return {
@@ -267,9 +265,8 @@ export function needsGrantLookup(
 }
 
 /**
- * True only when a Connected app (`/api/mcp`) request requires a `DocumentGrant` query.
- * Always returns `true` for non-owners on Invite-only docs (even if `agentAccessPolicy === 'disabled'`)
- * so private documents never leak existence via `ai-disabled` vs `not-found`.
+ * True when a Connected app request needs a `DocumentGrant` query.
+ * Always true for non-owners on Invite-only docs so private docs never leak existence.
  */
 export function needsAgentGrantLookup(
   meta: AgentDocumentAccessMeta | null | undefined,
@@ -305,8 +302,7 @@ export type AgentAccessResolution =
 
 /**
  * Pure Agent access resolver for `/api/mcp`.
- * Checks base `resolveDocumentAccess` before `agentAccessPolicy` so private documents never
- * leak existence, and enforces explicit `storedGrantRole >= 'edit'` for `collaborators_edit`.
+ * Checks base access before `agentAccessPolicy` so private docs never leak existence.
  */
 export function resolveAgentDocumentAccess(
   meta: AgentDocumentAccessMeta | null | undefined,
@@ -371,8 +367,8 @@ export async function loadCallerDocumentGrant(
 }
 
 /**
- * Unified async access gate: skips `DocumentGrant` when `needsGrantLookup` says the floor or
- * owner already settles access, otherwise loads the grant and fails closed on DB error.
+ * Skips `DocumentGrant` when the access floor or ownership settles access.
+ * Otherwise loads the grant and fails closed on DB errors.
  */
 export async function resolveCallerDocumentAccess(
   prisma: Pick<PrismaClient, 'documentGrant'>,

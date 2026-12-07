@@ -43,7 +43,7 @@ const flattenOutline = (nodes: OutlineNode[]): OutlineNode[] =>
 const renderChatMessage = (message: ChatMessage): string => {
   const commentTag = formatCommentQuote(message.comment)
   const typeTag =
-    commentTag && message.type === 'comment' ? null : message.type !== 'text' ? message.type : null
+    message.type === 'text' || (commentTag && message.type === 'comment') ? null : message.type
   const tags = [
     typeTag,
     commentTag,
