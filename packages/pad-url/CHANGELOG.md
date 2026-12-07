@@ -13,7 +13,7 @@ This package is private and ships inside docs.plus, so each heading names the do
 ### Added
 
 - Reserves `'invite'` in `RESERVED_SLUGS` so new pads cannot claim `/invite` ([#829](https://github.com/docs-plus/docs.plus/issues/829)).
-- Adds `src/trustedAvatarUrl.ts` (`trustedAvatarUrl`, `buildAvatarBucketUrl`, `parseAllowedStorageOrigin`, `isLocalhostHost`) as the shared avatar and storage-origin allowlist across `@docs.plus/webapp`, `@docs.plus/hocuspocus`, `@docs.plus/admin-dashboard`, and `@docs.plus/email-templates` ([#640](https://github.com/docs-plus/docs.plus/issues/640)).
+- Adds `src/trustedAvatarUrl.ts` (`trustedAvatarUrl`, `buildAvatarBucketUrl`, `resolveUserAvatarUrl`, `UserAvatarInput`, `parseAllowedStorageOrigin`, `isLocalhostHost`) as the shared avatar resolver and storage-origin allowlist across `@docs.plus/webapp`, `@docs.plus/hocuspocus`, `@docs.plus/admin-dashboard`, and `@docs.plus/email-templates`, preferring uploaded `user_avatars/{id}/avatar.png?{avatar_updated_at}` before OAuth `avatar_url` ([#640](https://github.com/docs-plus/docs.plus/issues/640)).
 
 ### Changed
 

@@ -102,6 +102,7 @@ plus the house order in [`RELEASE_POLICY.md`](../../RELEASE_POLICY.md).
 
 - `docker/Dockerfile.bun` copies `apps/github-relay/package.json` so `bun install --frozen-lockfile` resolves the workspace member.
 - `docker/Dockerfile.bun` copies `packages/doc-diff` into the webapp builder so Next.js transpiles `@docs.plus/doc-diff` ([#864](https://github.com/docs-plus/docs.plus/issues/864)).
+- Delegates Settings replace `toc-id` carry-over in `applyImportedContent.ts` to shared `@docs.plus/doc-diff/headingIds` and removes the duplicate local `carryHeadingIds.ts` helper.
 
 ## [2.3.8] — 2026-12-05
 
