@@ -142,3 +142,27 @@ export function buildAvatarBucketUrl(
   const candidate = `${origin}${AVATAR_BUCKET_PREFIX}${encodeURIComponent(trimmedId)}/avatar.png${query}`
   return trustedAvatarUrl(candidate, origin, options)
 }
+
+export interface UserAvatarInput {
+  id?: string | null
+  avatarUrl?: string | null
+  avatarUpdatedAt?: string | number | null
+}
+
+/**
+ * Resolves a user's email- and browser-safe avatar URL with webapp `Avatar.tsx` parity:
+ * 1. Uploaded `user_avatars/{id}/avatar.png?{avatarUpdatedAt}` when `id` and `avatarUpdatedAt` exist.
+ * 2. Trusted `avatarUrl` (Google OAuth or configured Supabase `user_avatars` bucket).
+ * 3. `null` when no real user image is available.
+ */
+export function resolveUserAvatarUrl(
+  user: UserAvatarInput,
+  supabaseUrl?: string | null,
+  options?: StorageOriginOptions
+): string | null {
+  if (user.id && user.avatarUpdatedAt != null && String(user.avatarUpdatedAt).trim() !== '') {
+    const bucketUrl = buildAvatarBucketUrl(supabaseUrl, user.id, user.avatarUpdatedAt, options)
+    if (bucketUrl) return bucketUrl
+  }
+  return trustedAvatarUrl(user.avatarUrl, supabaseUrl, options)
+}

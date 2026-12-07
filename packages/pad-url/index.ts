@@ -4,6 +4,8 @@ export {
   buildAvatarBucketUrl,
   isLocalhostHost,
   parseAllowedStorageOrigin,
-  trustedAvatarUrl
+  resolveUserAvatarUrl,
+  trustedAvatarUrl,
+  type UserAvatarInput
 } from './src/trustedAvatarUrl'
 export type * from './src/types'

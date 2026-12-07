@@ -3,6 +3,7 @@ import { describe, expect, it } from 'bun:test'
 import {
   buildAvatarBucketUrl,
   parseAllowedStorageOrigin,
+  resolveUserAvatarUrl,
   trustedAvatarUrl
 } from './trustedAvatarUrl'
 
@@ -201,5 +202,43 @@ describe('buildAvatarBucketUrl', () => {
     expect(buildAvatarBucketUrl(PROD_SUPABASE, '../media', '1')).toBeNull()
     expect(buildAvatarBucketUrl(PROD_SUPABASE, 'a/b', '1')).toBeNull()
     expect(buildAvatarBucketUrl(PROD_SUPABASE, USER_ID, '123\n456')).toBeNull()
+  })
+})
+
+describe('resolveUserAvatarUrl', () => {
+  it('prefers uploaded user_avatars bucket URL when id and avatarUpdatedAt exist, falling back to trusted avatarUrl', () => {
+    const google = 'https://lh3.googleusercontent.com/a/real-photo'
+    const updatedAt = '2026-12-07T10:00:00.000Z'
+    const expectedBucket = `${PROD_SUPABASE}/storage/v1/object/public/user_avatars/${USER_ID}/avatar.png?${encodeURIComponent(updatedAt)}`
+
+    expect(
+      resolveUserAvatarUrl(
+        { id: USER_ID, avatarUrl: google, avatarUpdatedAt: updatedAt },
+        PROD_SUPABASE
+      )
+    ).toBe(expectedBucket)
+
+    expect(
+      resolveUserAvatarUrl(
+        { id: USER_ID, avatarUrl: null, avatarUpdatedAt: updatedAt },
+        PROD_SUPABASE
+      )
+    ).toBe(expectedBucket)
+
+    expect(
+      resolveUserAvatarUrl({ id: USER_ID, avatarUrl: google, avatarUpdatedAt: null }, PROD_SUPABASE)
+    ).toBe(google)
+
+    // Without configured supabaseUrl, falls through cleanly to trusted Google OAuth URL.
+    expect(
+      resolveUserAvatarUrl({ id: USER_ID, avatarUrl: google, avatarUpdatedAt: updatedAt }, null)
+    ).toBe(google)
+
+    expect(
+      resolveUserAvatarUrl(
+        { id: USER_ID, avatarUrl: 'https://tracker.evil.test/pixel.png', avatarUpdatedAt: null },
+        PROD_SUPABASE
+      )
+    ).toBeNull()
   })
 })
