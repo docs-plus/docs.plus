@@ -8,28 +8,30 @@ import {
 } from '@components/ui/ContextMenu'
 import { ContextMenuRowButton } from '@components/ui/ContextMenuRowButton'
 import { DropdownMenu } from '@components/ui/DropdownMenu'
-import Toggle from '@components/ui/Toggle'
 import { useCloseAfterHold } from '@hooks/useCloseAfterHold'
 import useCopyToClipboard from '@hooks/useCopyToClipboard'
-import { useDocumentAccessMutation } from '@hooks/useDocumentAccessMutation'
 import { Icons } from '@icons'
 import { useDocumentFollow } from '@services/documentFollow'
 import { padUrl } from '@services/padUrl'
 import { type SheetDataMap, useSheetStore, useStore } from '@stores'
+import { openLeaveDocumentConfirm } from '@utils/openLeaveDocumentConfirm'
 import { twMerge } from '@utils/twMerge'
-import { type MouseEvent, type ReactNode, useEffect, useId } from 'react'
+import { type MouseEvent, type ReactNode, useEffect } from 'react'
+import { LuLogOut } from 'react-icons/lu'
 
 import type { DocumentsListScope } from '../documentsQueryKey'
 import useDuplicateDocument from '../hooks/useDuplicateDocument'
+import useLeaveDocument from '../hooks/useLeaveDocument'
 import useToggleDocumentFavorite from '../hooks/useToggleDocumentFavorite'
 import type { OwnedDocument } from '../types'
 import { documentDisplayName } from '../utils/documentDisplayName'
+import { isInviteOnlyDocument, isSharedDocumentRow } from '../utils/documentRowState'
 
 export interface DocumentRowMenuProps {
   doc: OwnedDocument
   /** The open list. The menu writes every list of `scope.userId`. */
   scope: DocumentsListScope
-  /** A non-owned non-private row (joined or ownerless) offers Open in new tab, Copy link, and Duplicate. */
+  /** Owned rows show Rename/Delete; shared rows show Favorite/Leave; joined rows keep safe actions. */
   isOwner: boolean
   /** Menu delegates to the row/section (inline rename mode / rename dialog). */
   onRename?: () => void
@@ -49,42 +51,8 @@ type ActionRowProps = {
   onClick: (event: MouseEvent<HTMLElement>) => void
 }
 
-type CheckRowProps = {
-  icon: ReactNode
-  label: string
-  hint?: string
-  checked: boolean
-  disabled?: boolean
-  onToggle: () => void
-}
-
-/** The row owns the state, so the trailing `Toggle` is only a picture of it. */
-function useCheckRowParts({ label, hint, checked, disabled }: CheckRowProps) {
-  const hintId = useId()
-  return {
-    state: { 'aria-checked': checked, 'aria-describedby': hint ? hintId : undefined },
-    trailing: (
-      <span inert className="flex">
-        <Toggle size="sm" variant="primary" checked={checked} disabled={disabled} readOnly />
-      </span>
-    ),
-    // The hint is the row's description, not part of its name.
-    body: (
-      <span className="flex flex-col">
-        {label}
-        {hint && (
-          <span id={hintId} aria-hidden className="text-meta text-base-content/60 font-normal">
-            {hint}
-          </span>
-        )}
-      </span>
-    )
-  }
-}
-
 type RowSet = {
   Action: (props: ActionRowProps) => ReactNode
-  Check: (props: CheckRowProps) => ReactNode
   Divider: () => ReactNode
 }
 
@@ -97,20 +65,6 @@ const MENU_ROWS: RowSet = {
       </ContextMenuRow>
     </MenuItem>
   ),
-  Check: function MenuCheckRow(props) {
-    const { state, trailing, body } = useCheckRowParts(props)
-    return (
-      <MenuItem
-        role="menuitemcheckbox"
-        {...state}
-        disabled={props.disabled}
-        onClick={props.onToggle}>
-        <ContextMenuRow icon={props.icon} disabled={props.disabled} trailing={trailing}>
-          {body}
-        </ContextMenuRow>
-      </MenuItem>
-    )
-  },
   Divider: () => <ContextMenuDivider />
 }
 
@@ -127,21 +81,6 @@ const SHEET_ROWS: RowSet = {
       {children}
     </ContextMenuRowButton>
   ),
-  Check: function SheetCheckRow(props) {
-    const { state, trailing, body } = useCheckRowParts(props)
-    return (
-      <ContextMenuRowButton
-        role="switch"
-        {...state}
-        icon={props.icon}
-        disabled={props.disabled}
-        trailing={trailing}
-        rowClassName="min-h-12"
-        onClick={props.onToggle}>
-        {body}
-      </ContextMenuRowButton>
-    )
-  },
   Divider: () => <ContextMenuDivider as="div" />
 }
 
@@ -155,12 +94,17 @@ type RowMenuItemsProps = DocumentRowMenuProps & {
  * mutation options, so closing either surface mid-request drops nothing.
  */
 function RowMenuItems({ doc, scope, isOwner, onRename, onDelete, rows, close }: RowMenuItemsProps) {
-  const { Action, Check, Divider } = rows
-  const { documentId, slug, isPrivate, readOnly, isFavorite } = doc
+  const { Action, Divider } = rows
+  const { documentId, slug, isFavorite } = doc
   const docName = documentDisplayName(doc)
-  const canDuplicate = isOwner || !isPrivate
+  const isInviteOnly = isInviteOnlyDocument(doc)
+  const isShared = !isOwner && (isSharedDocumentRow(doc) || scope.scope === 'shared')
+  const canFavorite = isOwner || isShared
+  const canDuplicate = isOwner || isShared || !isInviteOnly
+  const canLeave = isShared
   const { duplicate, isPending: isDuplicating } = useDuplicateDocument(scope.userId)
   const { toggleFavorite, isPending: isFavoriting } = useToggleDocumentFavorite(scope.userId)
+  const { leaveDocument, isPending: isLeaving } = useLeaveDocument(scope.userId)
   const {
     following,
     isMember,
@@ -172,13 +116,6 @@ function RowMenuItems({ doc, scope, isOwner, onRename, onDelete, rows, close }: 
     enabled: Boolean(scope.userId)
   })
   const showFollowAction = Boolean(scope.userId) && isMember
-
-  const { setPrivate, setReadOnly, isControlDisabled } = useDocumentAccessMutation({
-    documentId,
-    userId: scope.userId,
-    isPrivate,
-    readOnly
-  })
 
   const { schedule, cancel } = useCloseAfterHold(close)
   const { copy, copied } = useCopyToClipboard({
@@ -208,31 +145,41 @@ function RowMenuItems({ doc, scope, isOwner, onRename, onDelete, rows, close }: 
     closeNow()
   }
 
+  const startLeave = () => {
+    closeNow()
+    openLeaveDocumentConfirm({
+      title: docName,
+      isInviteOnly,
+      onConfirm: () => leaveDocument({ documentId, name: docName })
+    })
+  }
+
+  const hasMiddleGroup = showFollowAction || isOwner || canDuplicate || canFavorite
+  const hasDangerGroup = isOwner || canLeave
+
   return (
     <>
       <Action icon={<Icons.externalLink size={16} />} onClick={openInNewTab}>
         Open in new tab
       </Action>
 
-      {!isPrivate && (
-        <Action
-          onClick={() => void copy(padUrl.link({ kind: 'document', slug }))}
-          ariaLabel={copied ? 'Copied!' : 'Copy link'}
-          icon={
-            <span className={twMerge('swap', copied && 'swap-active')} aria-hidden>
-              <Icons.check size={16} className="swap-on text-success" />
-              <Icons.link size={16} className="swap-off" />
-            </span>
-          }
-          rowClassName={copied ? 'text-[var(--success-ink)]' : undefined}>
+      <Action
+        onClick={() => void copy(padUrl.link({ kind: 'document', slug }))}
+        ariaLabel={copied ? 'Copied!' : 'Copy link'}
+        icon={
           <span className={twMerge('swap', copied && 'swap-active')} aria-hidden>
-            <span className="swap-on">Copied!</span>
-            <span className="swap-off">Copy link</span>
+            <Icons.check size={16} className="swap-on text-success" />
+            <Icons.link size={16} className="swap-off" />
           </span>
-        </Action>
-      )}
+        }
+        rowClassName={copied ? 'text-[var(--success-ink)]' : undefined}>
+        <span className={twMerge('swap', copied && 'swap-active')} aria-hidden>
+          <span className="swap-on">Copied!</span>
+          <span className="swap-off">Copy link</span>
+        </span>
+      </Action>
 
-      {(canDuplicate || showFollowAction) && <Divider />}
+      {hasMiddleGroup && <Divider />}
 
       {showFollowAction && (
         <Action
@@ -266,55 +213,36 @@ function RowMenuItems({ doc, scope, isOwner, onRename, onDelete, rows, close }: 
         </Action>
       )}
 
+      {canFavorite && (
+        <Action
+          icon={
+            <Icons.star size={16} className={isFavorite ? 'text-accent fill-accent' : undefined} />
+          }
+          disabled={isFavoriting}
+          onClick={() => {
+            cancel()
+            toggleFavorite({ documentId, favorite: !isFavorite })
+          }}>
+          {isFavorite ? 'Unfavorite' : 'Favorite'}
+        </Action>
+      )}
+
+      {hasDangerGroup && <Divider />}
+
       {isOwner && (
-        <>
-          <Action
-            icon={
-              <Icons.star
-                size={16}
-                className={isFavorite ? 'text-accent fill-accent' : undefined}
-              />
-            }
-            disabled={isFavoriting}
-            onClick={() => {
-              cancel()
-              toggleFavorite({ documentId, favorite: !isFavorite })
-            }}>
-            {isFavorite ? 'Unfavorite' : 'Favorite'}
-          </Action>
+        <Action icon={<Icons.trash size={16} />} variant="danger" onClick={removeDocument}>
+          Delete
+        </Action>
+      )}
 
-          <Divider />
-
-          <Check
-            icon={<Icons.lock size={16} />}
-            label="Private"
-            hint="Only you can open this document."
-            checked={isPrivate}
-            disabled={isControlDisabled('isPrivate')}
-            onToggle={() => {
-              cancel()
-              setPrivate(!isPrivate)
-            }}
-          />
-
-          <Check
-            icon={<Icons.eye size={16} />}
-            label="Read-only"
-            hint={isPrivate ? 'Not used while the document is private.' : undefined}
-            checked={readOnly}
-            disabled={isControlDisabled('readOnly')}
-            onToggle={() => {
-              cancel()
-              setReadOnly(!readOnly)
-            }}
-          />
-
-          <Divider />
-
-          <Action icon={<Icons.trash size={16} />} variant="danger" onClick={removeDocument}>
-            Delete
-          </Action>
-        </>
+      {canLeave && (
+        <Action
+          icon={<LuLogOut size={16} />}
+          variant="danger"
+          disabled={isLeaving}
+          onClick={startLeave}>
+          Leave document
+        </Action>
       )}
     </>
   )
@@ -363,14 +291,14 @@ export function DocumentRowMenuSheet({
 
 /**
  * Shared ⋮ actions menu for list rows and grid tiles — `DropdownMenu` ≥md, house bottom
- * sheet below md. Stays open while toggles flip; Copy link hides once Private is on.
+ * sheet below md. Keeps Copy link enabled on Invite only documents.
  */
 function DocumentRowMenu(props: DocumentRowMenuProps) {
   const { documentId } = props.doc
   const docName = documentDisplayName(props.doc)
   const isSheetOpen = useSheetStore((state) => isRowSheet(state, documentId))
 
-  // The registry renders a snapshot, so push fresh props or the toggles show stale state.
+  // The registry renders a snapshot, so push fresh props or open actions read stale state.
   // Never `openSheet` here: a late prop change after Delete would re-open the sheet.
   useEffect(() => {
     if (!isSheetOpen || !isRowSheet(useSheetStore.getState(), documentId)) return

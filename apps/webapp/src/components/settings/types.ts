@@ -1,5 +1,6 @@
 import type { LinkItem, LinkMetadata } from '@types'
 import { LinkType } from '@types'
+import type { DocumentGeneralAccess, DocumentGrantRole } from '@utils/isDocumentOwner'
 import type { IconType } from 'react-icons'
 
 export type { LinkItem, LinkMetadata }
@@ -35,19 +36,22 @@ export interface OwnedDocument {
   title: string | null
   readOnly: boolean
   isPrivate: boolean
+  generalAccess?: DocumentGeneralAccess
+  myRole?: DocumentGrantRole
   updatedAt: string
   createdAt: string
-  // Owned rows in an owner list only. A row the caller does not own never carries it.
+  // Owned rows in an owner list only. Non-owned rows omit or null it.
   lastOpenedAt?: string | null
   // Populated only in the Trash view (soft-deleted rows); null/absent on live docs.
   deletedAt?: string | null
-  // Owned rows in the live list only. Favorites sit first. Trash omits this.
+  // Owned and shared rows in live lists. Favorites sit first. Trash omits this.
   isFavorite?: boolean
   // Null on an ownerless pad. `isOwner` is ownerId === the caller; an old server omits it.
   ownerId?: string | null
   isOwner?: boolean
   // Set when the row has an owner whose profile resolves.
   owner?: DocumentOwner
+  ownerDisplay?: DocumentOwnerDisplay | null
   // Every live-list scope and Owner Trash. Omitted or null = never extracted. `{ heading: null, lines: [] }` = empty or failed extract.
   preview?: DocumentGridPreview | null
 }
@@ -58,6 +62,16 @@ export type DocumentOwner = {
   display_name: string | null
   avatar_url: string | null
   avatar_updated_at: string | null
+}
+
+/** Owner identity returned on shared document rows without exposing Visitor rosters. */
+export type DocumentOwnerDisplay = {
+  id: string
+  username?: string | null
+  full_name?: string | null
+  display_name?: string | null
+  avatar_url?: string | null
+  avatar_updated_at?: string | null
 }
 
 export type DocumentGridPreview = {

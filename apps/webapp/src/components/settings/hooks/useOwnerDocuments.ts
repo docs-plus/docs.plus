@@ -36,10 +36,8 @@ async function fetchDocumentsPage(
 }
 
 /**
- * The caller's live documents in one scope: owned, joined, or both. Sibling of
- * `useTrashedDocuments`. The page param is a ROW OFFSET, never a page index — see
- * `nextDocumentsOffset`. The scope must carry the DEBOUNCED search term, or the
- * optimistic patches miss this key.
+ * Live documents for one scope (`all`, `owned`, `shared`, or `joined`), paged by row offset.
+ * Pass the debounced search term so optimistic cache patches match this query key.
  */
 export function useOwnerDocuments(
   scope: DocumentsListScope,

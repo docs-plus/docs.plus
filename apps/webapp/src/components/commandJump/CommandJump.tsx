@@ -1,6 +1,10 @@
 import { useHistoryHash } from '@components/pages/history/historyShareUrl'
 import { useOwnerDocuments } from '@components/settings/hooks/useOwnerDocuments'
 import type { DocumentSortKey, OwnedDocument } from '@components/settings/types'
+import {
+  formatSharedRoleLabel,
+  isInviteOnlyDocument
+} from '@components/settings/utils/documentRowState'
 import { ContextMenuRow } from '@components/ui/ContextMenu'
 import { Modal, ModalContent, ModalHeading } from '@components/ui/Dialog'
 import { ListGroupLabel } from '@components/ui/ListGroupLabel'
@@ -26,6 +30,8 @@ import {
 
 // #247's Owner live list key: empty search under Last opened. Do not fork it.
 const PAD_SORT: DocumentSortKey = 'lastOpenedAt_desc'
+// Shared rows omit `lastOpenedAt`, so they query their own scope sorted by Last modified.
+const SHARED_PAD_SORT: DocumentSortKey = 'updatedAt_desc'
 const SEARCH_DEBOUNCE_MS = 350
 
 type JumpItem = {
@@ -33,6 +39,8 @@ type JumpItem = {
   label: string
   icon: IconType
   favorite?: boolean
+  roleLabel?: string | null
+  inviteOnly?: boolean
   unreadCount?: number
   run: () => void
 }
@@ -69,6 +77,18 @@ function CommandJumpPanel({ surface, places, headingGroup, userId, onPick, navig
     scope: 'owned',
     searchQuery: searchTerm,
     sortKey: PAD_SORT
+  })
+  const sharedLive = useOwnerDocuments({
+    userId,
+    scope: 'shared',
+    searchQuery: '',
+    sortKey: SHARED_PAD_SORT
+  })
+  const sharedSearched = useOwnerDocuments({
+    userId,
+    scope: 'shared',
+    searchQuery: searchTerm,
+    sortKey: SHARED_PAD_SORT
   })
 
   const term = query.trim().toLowerCase()
@@ -107,11 +127,28 @@ function CommandJumpPanel({ surface, places, headingGroup, userId, onPick, navig
       run: () => navigate(padUrl.link({ kind: 'document', slug: doc.slug }, 'path'))
     }))
 
-  const items = [...placeItems, ...headingItems, ...padItems]
+  const sharedPads: OwnedDocument[] =
+    sharedSearched.data?.pages[0]?.docs ?? sharedLive.data?.pages[0]?.docs ?? []
+  const sharedItems: JumpItem[] = sharedPads
+    .filter((doc) => matches(doc.title || doc.slug, term))
+    .map((doc) => ({
+      key: `shared:${doc.documentId}`,
+      label: doc.title || doc.slug,
+      icon: Icons.fileText,
+      favorite: doc.isFavorite,
+      roleLabel: formatSharedRoleLabel(doc.myRole),
+      inviteOnly: isInviteOnlyDocument(doc),
+      run: () => navigate(padUrl.link({ kind: 'document', slug: doc.slug }, 'path'))
+    }))
+
+  const items = [...placeItems, ...headingItems, ...padItems, ...sharedItems]
   // The debounce window counts as loading, or a pad beyond the live page reads as missing.
   const docsQuery = searchTerm ? searched : live
-  const isSearching = Boolean(userId) && (query.trim() !== searchTerm || docsQuery.isLoading)
-  const searchFailed = Boolean(userId) && docsQuery.isError
+  const sharedDocsQuery = searchTerm ? sharedSearched : sharedLive
+  const isSearching =
+    Boolean(userId) &&
+    (query.trim() !== searchTerm || docsQuery.isLoading || sharedDocsQuery.isLoading)
+  const searchFailed = Boolean(userId) && docsQuery.isError && sharedDocsQuery.isError
   // One live region reads this line, so nothing speaks twice.
   const emptyStatus = isSearching
     ? 'Searching…'
@@ -142,7 +179,7 @@ function CommandJumpPanel({ surface, places, headingGroup, userId, onPick, navig
 
   const renderGroup = (label: string, group: JumpItem[], offset: number) => {
     if (group.length === 0) return null
-    const headingId = `${baseId}-${label.toLowerCase()}`
+    const headingId = `${baseId}-${label.toLowerCase().replace(/\s+/g, '-')}`
     return (
       <div role="group" aria-labelledby={headingId} className="py-1">
         <ListGroupLabel as="div" id={headingId} className="px-3 pt-1 pb-1">
@@ -165,7 +202,7 @@ function CommandJumpPanel({ surface, places, headingGroup, userId, onPick, navig
               onClick={() => onPick(item.run)}
               className="mx-1.5">
               <ContextMenuRow active={isActive} icon={<Icon size={16} aria-hidden />}>
-                <span className="flex min-w-0 flex-1 items-center gap-2.5">
+                <span className="flex min-w-0 flex-1 items-center gap-2">
                   <span className="truncate">{item.label}</span>
                   {item.favorite && (
                     <Icons.star
@@ -173,6 +210,18 @@ function CommandJumpPanel({ surface, places, headingGroup, userId, onPick, navig
                       className="text-accent fill-accent shrink-0"
                       aria-label="Favorite"
                     />
+                  )}
+                  {item.inviteOnly && (
+                    <Icons.lock
+                      size={13}
+                      className="text-base-content/60 shrink-0"
+                      aria-label="Invite only"
+                    />
+                  )}
+                  {item.roleLabel && (
+                    <span className="badge badge-sm badge-soft ml-auto shrink-0">
+                      {item.roleLabel}
+                    </span>
                   )}
                   {item.unreadCount != null && item.unreadCount > 0 && (
                     <UnreadBadge
@@ -226,9 +275,14 @@ function CommandJumpPanel({ surface, places, headingGroup, userId, onPick, navig
           {renderGroup('Places', placeItems, 0)}
           {renderGroup(headingGroup.label, headingItems, placeItems.length)}
           {renderGroup('Documents', padItems, placeItems.length + headingItems.length)}
+          {renderGroup(
+            'Shared with me',
+            sharedItems,
+            placeItems.length + headingItems.length + padItems.length
+          )}
         </div>
         {/* The bones hold the Documents slot, under any Places rows, while a search shows no documents. */}
-        {isSearching && padItems.length === 0 ? (
+        {isSearching && padItems.length === 0 && sharedItems.length === 0 ? (
           <DocumentRowsSkeleton />
         ) : (
           items.length === 0 && (

@@ -1,3 +1,4 @@
+import { resolveGeneralAccess } from '@utils/isDocumentOwner'
 import { LuEye, LuLock, LuStar } from 'react-icons/lu'
 
 import type { DocumentsListScope } from '../documentsQueryKey'
@@ -7,6 +8,12 @@ import { openRenameDocumentDialog } from '../openRenameDocumentDialog'
 import type { OwnedDocument } from '../types'
 import { documentDisplayName } from '../utils/documentDisplayName'
 import { documentListDate } from '../utils/documentListDate'
+import {
+  formatSharedRoleLabel,
+  isOwnedDocumentRow,
+  isSharedDocumentRow,
+  resolveDocumentOwnerName
+} from '../utils/documentRowState'
 import DocumentMembersCluster from './DocumentMembersCluster'
 import DocumentPreviewPaper from './DocumentPreviewPaper'
 import DocumentRowMenu from './DocumentRowMenu'
@@ -39,9 +46,13 @@ function DocumentGridTile({
   const totalUnread = (unread?.direct ?? 0) + (unread?.passive ?? 0)
   const label = documentDisplayName(doc)
   const date = documentListDate(doc, scope.sortKey)
-  // An old server omits isOwner, and it answers the owned list only.
-  const isOwner = doc.isOwner !== false
-  const ownerName = isOwner ? null : doc.owner?.display_name
+  const isOwner = isOwnedDocumentRow(doc)
+  const isShared = isSharedDocumentRow(doc)
+  const generalAccess = resolveGeneralAccess(doc)
+  const isInviteOnly = generalAccess === 'invite'
+  const showReadOnlyIcon = !isShared && (generalAccess === 'comment' || generalAccess === 'view')
+  const ownerName = isOwner ? null : resolveDocumentOwnerName(doc)
+  const roleLabel = isShared ? formatSharedRoleLabel(doc.myRole) : null
 
   const { href, onClick: open } = useDocumentLink(doc.slug, onOpenDocument)
 
@@ -69,10 +80,10 @@ function DocumentGridTile({
               <LuStar size={14} className="text-accent fill-accent" aria-label="Favorite" />
             </span>
           )}
-          {(doc.isPrivate || doc.readOnly) && (
+          {(isInviteOnly || showReadOnlyIcon) && (
             <span className="text-base-content/60 absolute top-2 right-2 z-10 flex items-center gap-1">
-              {doc.isPrivate && <LuLock size={14} aria-label="Private" />}
-              {doc.readOnly && <LuEye size={14} aria-label="Read-only" />}
+              {isInviteOnly && <LuLock size={14} aria-label="Invite only" title="Invite only" />}
+              {showReadOnlyIcon && <LuEye size={14} aria-label="Read-only" />}
             </span>
           )}
         </span>
@@ -96,13 +107,17 @@ function DocumentGridTile({
 
       {/* The link's `after:` box covers the whole tile; footer buttons sit above it. */}
       <div className="mt-auto flex items-center gap-2 px-3 pt-1 pb-2 [&_button]:relative">
-        <DocumentMembersCluster
-          documentId={doc.documentId}
-          memberCount={members?.member_count ?? 0}
-          previews={members?.previews ?? []}
-          size="xs"
-          tabIndex={-1}
-        />
+        {isOwner ? (
+          <DocumentMembersCluster
+            documentId={doc.documentId}
+            memberCount={members?.member_count ?? 0}
+            previews={members?.previews ?? []}
+            size="xs"
+            tabIndex={-1}
+          />
+        ) : (
+          roleLabel && <span className="badge badge-sm badge-soft shrink-0">{roleLabel}</span>
+        )}
         <div className="ml-auto">
           <DocumentRowMenu
             doc={doc}

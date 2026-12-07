@@ -8,6 +8,7 @@ import type { DocumentsListScope } from '../documentsQueryKey'
 import { useDocumentMembers } from '../hooks/useDocumentMembers'
 import type { DocumentsListActions } from '../hooks/useDocumentsListActions'
 import type { OwnedDocument } from '../types'
+import { isOwnedDocumentRow } from '../utils/documentRowState'
 import { buildDocumentsListItems, type DocumentsListItem } from '../utils/documentsListItems'
 import DocumentGridTile from './DocumentGridTile'
 import DocumentListRow from './DocumentListRow'
@@ -39,7 +40,11 @@ function DocumentsList({
 }: DocumentsListProps) {
   const items = useMemo(() => buildDocumentsListItems(docs, scope.sortKey), [docs, scope.sortKey])
   const docIds = useMemo(() => docs.map((d) => d.documentId), [docs])
-  const { data: membersMap } = useDocumentMembers(docIds, !!scope.userId)
+  const ownedDocIds = useMemo(
+    () => docs.filter(isOwnedDocumentRow).map((d) => d.documentId),
+    [docs]
+  )
+  const { data: membersMap } = useDocumentMembers(ownedDocIds, !!scope.userId)
   const { countsByWorkspace } = useWorkspaceNotificationCounts(docIds, { enabled: !!scope.userId })
   const { bindListRef, activeIndex, setActiveIndex, handleListKeyDown, handleDelete } = actions
 

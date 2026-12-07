@@ -21,11 +21,12 @@ const SORT_OPTIONS: Option<DocumentSortKey>[] = [
 const LIST_SCOPE_OPTIONS: Option<DocumentsScope>[] = [
   { value: 'all', label: 'All documents' },
   { value: 'owned', label: 'Owned by me' },
+  { value: 'shared', label: 'Shared with me' },
   { value: 'joined', label: 'Joined' }
 ]
 
-// Last opened is the owner's stamp, so a joined-only list has no order for it.
-const JOINED_SORT_OPTIONS = SORT_OPTIONS.filter((o) => o.value !== 'lastOpenedAt_desc')
+// Last opened is owner-only, so shared and joined lists omit it.
+const NON_OWNED_SORT_OPTIONS = SORT_OPTIONS.filter((o) => o.value !== 'lastOpenedAt_desc')
 
 const DEFAULT_SCOPE: DocumentsScope = 'all'
 const DEFAULT_SORT: DocumentSortKey = 'updatedAt_desc'
@@ -76,14 +77,14 @@ const readSort = () => readStored(DOCUMENTS_SORT_STORAGE_KEY, SORT_OPTIONS, DEFA
 export function useDocumentsListPrefs() {
   const listScope = useSyncExternalStore(subscribe, readScope, () => DEFAULT_SCOPE)
   const storedSort = useSyncExternalStore(subscribe, readSort, () => DEFAULT_SORT)
-  const isJoined = listScope === 'joined'
+  const hidesLastOpened = listScope === 'shared' || listScope === 'joined'
 
   return {
     listScope,
-    // The stored sort stays as chosen, so it returns when the scope leaves Joined.
-    sortKey: isJoined && storedSort === 'lastOpenedAt_desc' ? DEFAULT_SORT : storedSort,
+    // Keep the stored sort intact so it returns when leaving Shared with me or Joined.
+    sortKey: hidesLastOpened && storedSort === 'lastOpenedAt_desc' ? DEFAULT_SORT : storedSort,
     scopeOptions: LIST_SCOPE_OPTIONS,
-    sortOptions: isJoined ? JOINED_SORT_OPTIONS : SORT_OPTIONS,
+    sortOptions: hidesLastOpened ? NON_OWNED_SORT_OPTIONS : SORT_OPTIONS,
     setListScope: (value: DocumentsScope) => writeStored(DOCUMENTS_SCOPE_STORAGE_KEY, value),
     setSortKey: (value: DocumentSortKey) => writeStored(DOCUMENTS_SORT_STORAGE_KEY, value)
   }

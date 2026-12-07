@@ -216,10 +216,10 @@ const DocumentsSection = ({ onOpenDocument }: DocumentsSectionProps) => {
                     </Button>
                   }
                 />
-              ) : listScope === 'joined' ? (
+              ) : listScope === 'shared' || listScope === 'joined' ? (
                 <EmptyState
                   icon={LuFileText}
-                  {...DOCUMENTS_EMPTY_TEXT.joined}
+                  {...DOCUMENTS_EMPTY_TEXT[listScope]}
                   className="max-md:flex-1 max-md:justify-center"
                 />
               ) : (

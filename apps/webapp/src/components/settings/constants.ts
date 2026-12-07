@@ -1,6 +1,6 @@
 import config from '@config'
 import type { ThemePreference } from '@stores'
-import { isMacOS } from '@tiptap/core'
+import { isApplePlatform } from '@utils/platform'
 import { isDocumentReportPath } from '@utils/reportContent'
 import type { IconType } from 'react-icons'
 import {
@@ -26,10 +26,10 @@ export const PAD_PASTE_TITLES_LABEL = 'Use pad titles for pasted pad links'
 
 /** The Link previews row and its skeleton share it. Settings renders in the browser only. */
 export const pasteTitlesHelp = (): string =>
-  `A pasted web link shows the page title. ${isMacOS() ? '⌘+⇧+V' : 'Ctrl+Shift+V'} pastes the address as is.`
+  `A pasted web link shows the page title. ${isApplePlatform() ? '⌘+⇧+V' : 'Ctrl+Shift+V'} pastes the address as is.`
 
 export const PAD_PASTE_TITLES_HELP =
-  'A pasted link to another pad shows its title. A link to a Private pad keeps its address.'
+  'A pasted link to another pad shows its title. A link to an Invite only pad keeps its address.'
 
 export type DocumentViewMode = 'list' | 'grid'
 export const DOCUMENTS_VIEW_STORAGE_KEY = 'docsplus:my-docs-view'
@@ -63,15 +63,18 @@ export const DARK_THEMES: ThemeChoice[] = [
   { value: 'dark-hc', label: 'High contrast' }
 ]
 
-/** The `scope` the documents list sends. Settings and Home default to `all`; Command
- *  jump reads `owned`. An unknown stored value falls back to `all`. */
-export type DocumentsScope = 'all' | 'owned' | 'joined'
+/** Scope sent by the documents list; unknown stored values fall back to `all`. */
+export type DocumentsScope = 'all' | 'owned' | 'shared' | 'joined'
 export const DOCUMENTS_SCOPE_STORAGE_KEY = 'docsplus:my-docs-scope'
 export const DOCUMENTS_SORT_STORAGE_KEY = 'docsplus:my-docs-sort'
 
-// Settings and the Home card show one text for an empty pick. All and Owned share `owned`.
+// Settings and the Home card share one empty text per scope. All and Owned share `owned`.
 export const DOCUMENTS_EMPTY_TEXT = {
   owned: { title: 'No documents yet.', body: 'Documents you create will appear here.' },
+  shared: {
+    title: 'No shared documents yet.',
+    body: 'Documents shared with you appear here.'
+  },
   joined: {
     title: 'No joined documents yet.',
     body: 'Documents you open while signed in appear here.'

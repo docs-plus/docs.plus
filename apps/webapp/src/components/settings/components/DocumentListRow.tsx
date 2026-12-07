@@ -10,6 +10,7 @@ import { openRenameDocumentDialog } from '../openRenameDocumentDialog'
 import type { OwnedDocument } from '../types'
 import { documentDisplayName } from '../utils/documentDisplayName'
 import { documentListDate } from '../utils/documentListDate'
+import { isOwnedDocumentRow, resolveDocumentOwnerName } from '../utils/documentRowState'
 import DocumentMembersCluster from './DocumentMembersCluster'
 import DocumentRowLabel from './DocumentRowLabel'
 import DocumentRowMenu from './DocumentRowMenu'
@@ -48,10 +49,9 @@ function DocumentListRow({
   const totalUnread = (unread?.direct ?? 0) + (unread?.passive ?? 0)
   const label = documentDisplayName(doc)
   const date = documentListDate(doc, scope.sortKey)
-  // Another person's row names its owner. An ownerless row has no name to show.
-  // An old server omits isOwner, and it answers the owned list only.
-  const isOwner = doc.isOwner !== false
-  const ownerName = isOwner ? null : doc.owner?.display_name
+  // Non-owned rows show the owner's name and hide Visitor rosters.
+  const isOwner = isOwnedDocumentRow(doc)
+  const ownerName = isOwner ? null : resolveDocumentOwnerName(doc)
 
   const { commit } = useCommitDocumentRename(scope)
   const [isRenaming, setIsRenaming] = useState(false)
@@ -182,12 +182,14 @@ function DocumentListRow({
           </span>
         </a>
 
-        <DocumentMembersCluster
-          documentId={doc.documentId}
-          memberCount={members?.member_count ?? 0}
-          previews={members?.previews ?? []}
-          tabIndex={-1}
-        />
+        {isOwner && (
+          <DocumentMembersCluster
+            documentId={doc.documentId}
+            memberCount={members?.member_count ?? 0}
+            previews={members?.previews ?? []}
+            tabIndex={-1}
+          />
+        )}
         <span className="text-meta text-base-content/60 hidden shrink-0 sm:block">{date}</span>
 
         <DocumentRowMenu
