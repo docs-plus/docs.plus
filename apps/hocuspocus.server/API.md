@@ -1026,6 +1026,7 @@ A named checkpoint of an unchanged document mints a row whose bytes duplicate it
 | `status`         | One of `added`, `removed`, `modified`, `moved`, `unchanged` — see [Section status](#section-status)  |
 | `magnitude`      | `{ wordsAdded, wordsRemoved, blocksBefore, blocksAfter }`, or `null` when nothing countable moved    |
 | `previousLevel`  | The baseline heading level. Set only on a `modified` section whose level changed                     |
+| `previousText`   | The baseline heading text. Set only on a paired heading whose visible title changed                  |
 | `excerpt`        | Up to 140 characters of the text that arrived. The key is omitted when there is nothing to show      |
 | `removedExcerpt` | Up to 140 characters of the text that left. A removed section puts its body here. Omitted when empty |
 | `runs`           | Ordered same, removed, and added text around each edit. A `gap` run (no text) marks skipped context  |
