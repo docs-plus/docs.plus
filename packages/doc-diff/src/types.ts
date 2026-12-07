@@ -85,6 +85,8 @@ export interface SectionInput {
 export interface SectionPrints {
   v: string
   s: Record<string, string>
+  /** SHA-256 hash of ordered section keys so pure reorders differ in Postgres JSONB equality. */
+  o?: string
 }
 
 export interface ComputeSectionPrintsOptions {

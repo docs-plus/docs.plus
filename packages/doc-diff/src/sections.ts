@@ -1,4 +1,4 @@
-import { isRecord } from './internal'
+import { isRecord, readHeadingLevel } from './internal'
 import type { SectionInput } from './types'
 
 export interface PmJsonNode {
@@ -39,9 +39,31 @@ const CONTROL_CHARS = /[\u0000-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]/g
 const clean = (value: string): string =>
   value.replace(WHITESPACE_RUN, ' ').replace(CONTROL_CHARS, '').trim()
 
+/** Counts Unicode code points (treating valid UTF-16 surrogate pairs as one). */
+export const countCodePoints = (value: string): number => {
+  let count = 0
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (
+      code >= 0xd800 &&
+      code <= 0xdbff &&
+      i + 1 < value.length &&
+      value.charCodeAt(i + 1) >= 0xdc00 &&
+      value.charCodeAt(i + 1) <= 0xdfff
+    ) {
+      i += 1
+    }
+    count += 1
+  }
+  return count
+}
+
 /** Truncates by Unicode code points so surrogate pairs (emoji, astral CJK) are never split. */
-const sliceCodePoints = (value: string, maxCodePoints: number): { text: string; count: number } => {
-  if (maxCodePoints <= 0) return { text: '', count: 0 }
+export const sliceCodePoints = (
+  value: string,
+  maxCodePoints: number
+): { text: string; count: number; nextIndex: number } => {
+  if (maxCodePoints <= 0) return { text: '', count: 0, nextIndex: 0 }
   let count = 0
   let i = 0
   while (i < value.length && count < maxCodePoints) {
@@ -55,7 +77,7 @@ const sliceCodePoints = (value: string, maxCodePoints: number): { text: string; 
     i += nextIsLow ? 2 : 1
     count += 1
   }
-  return { text: value.slice(0, i), count }
+  return { text: value.slice(0, i), count, nextIndex: i }
 }
 
 /**
@@ -110,12 +132,6 @@ const readTocId = (value: unknown, maxChars: number): string | null => {
   return cleanId.length > 0 ? cleanId : null
 }
 
-/** An unclamped level nests the tree that deep, and 20,000 levels overflow `JSON.stringify`. */
-const readLevel = (value: unknown): number =>
-  typeof value === 'number' && Number.isFinite(value)
-    ? Math.min(6, Math.max(1, Math.trunc(value)))
-    : 1
-
 /**
  * Flat `heading block*` in, one section per heading out. Keeps the raw `heading`
  * node intact so `computeSectionPrints` validates raw `attrs['toc-id']` via `isUsableTocId`.
@@ -138,7 +154,7 @@ export function segmentSections(
       const attrs = isRecord(node.attrs) ? node.attrs : {}
       current = {
         tocId: readTocId(attrs['toc-id'], maxHeadingChars),
-        level: readLevel(attrs.level),
+        level: readHeadingLevel(attrs.level),
         headingText: includeText ? sanitizePlainText(blockText([node], ' '), maxHeadingChars) : '',
         heading: node,
         nodes: []

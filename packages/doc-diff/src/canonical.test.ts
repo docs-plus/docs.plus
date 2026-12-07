@@ -7,6 +7,7 @@ import {
   computeSectionPrints,
   hashSectionPrint,
   isUsableTocId,
+  parseSectionPrints,
   PREAMBLE_SECTION_KEY,
   SECTION_PRINT_FORMAT_REV,
   SECTION_PRINT_VERSION,
@@ -223,5 +224,37 @@ describe('canonicalSection and computeSectionPrints', () => {
     expect(({} as Record<string, unknown>).polluted).toBeUndefined()
 
     expect(computeSectionPrints(sections, { maxSections: 3 })).toBeNull()
+  })
+
+  test('computeSectionPrints emits order hash o so pure reorders differ and parseSectionPrints accepts optional o', () => {
+    const a: SectionInput = {
+      tocId: 'sec-a',
+      heading: heading(2, 'Alpha', 'sec-a'),
+      nodes: [para(textNode('First'))]
+    }
+    const b: SectionInput = {
+      tocId: 'sec-b',
+      heading: heading(2, 'Beta', 'sec-b'),
+      nodes: [para(textNode('Second'))]
+    }
+
+    const ab = computeSectionPrints([a, b])
+    const ba = computeSectionPrints([b, a])
+    expect(ab?.o).toBeTruthy()
+    expect(ba?.o).toBeTruthy()
+    expect(ab?.s).toEqual(ba?.s)
+    expect(ab?.o).not.toBe(ba?.o)
+
+    expect(parseSectionPrints({ v: SECTION_PRINT_VERSION, s: { 'sec-a': 'hash-a' } })).toEqual({
+      v: SECTION_PRINT_VERSION,
+      s: { 'sec-a': 'hash-a' }
+    })
+    expect(parseSectionPrints(ab)).toEqual(ab)
+    expect(
+      parseSectionPrints({ v: SECTION_PRINT_VERSION, s: { 'sec-a': 'hash-a' }, o: '' })
+    ).toBeNull()
+    expect(
+      parseSectionPrints({ v: SECTION_PRINT_VERSION, s: { 'sec-a': 'hash-a' }, o: 42 })
+    ).toBeNull()
   })
 })

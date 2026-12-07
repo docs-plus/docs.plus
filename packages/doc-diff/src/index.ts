@@ -12,6 +12,15 @@ export {
   parseSectionPrints,
   sectionNodes
 } from './canonical'
+export {
+  carryHeadingIds,
+  type HeadingDocLike,
+  headingIdPlan,
+  type HeadingRecord,
+  headingRecords,
+  pickHeadingIds,
+  type PickHeadingIdsOptions
+} from './headingIds'
 export { matchBlocks } from './matchBlocks'
 export {
   collectCompleteMermaidBlocks,
@@ -19,26 +28,31 @@ export {
   collectTrackedLeaves,
   hasLegacyMediaNodes,
   humanizeNodeType,
+  isMediaLayoutOnlyChange,
   isMediaSourceReplaced,
   isMermaidCodeBlock,
   isPMNode,
   isTrackedNonTextLeaf,
   LEGACY_MEDIA_NODE_RENAMES,
+  MEDIA_LAYOUT_ATTRS,
   type NodeHit,
   NON_TEXT_NODE_LABELS,
   normalizeLegacyMediaJson,
+  readMediaSource,
   readNodeDetail,
   SILENT_LEAF_NODE_TYPES
 } from './nodeSummary'
 export { buildBlockRanges, diffDocRanges, matchDocBlocks } from './prosemirrorDiff'
 export {
   blockText,
+  countCodePoints,
   type DocumentSection,
   type PmJsonDoc,
   type PmJsonNode,
   sanitizePlainText,
   segmentSections,
-  type SegmentSectionsOptions
+  type SegmentSectionsOptions,
+  sliceCodePoints
 } from './sections'
 export { base64UrlEncode, sha256Base64Url, sha256Bytes } from './sha256'
 export { buildDiffTokenEncoder } from './tokenEncoder'

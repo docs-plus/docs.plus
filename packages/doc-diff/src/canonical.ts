@@ -186,7 +186,7 @@ const isEmptySection = (section: SectionInput): boolean => {
 }
 
 /**
- * Computes versioned Section prints (`{ v, s }`), including non-empty Preamble
+ * Computes versioned Section prints (`{ v, s, o }`), including non-empty Preamble
  * under `PREAMBLE_SECTION_KEY`. Returns null when the Section cap is exceeded.
  */
 export const computeSectionPrints = (
@@ -206,11 +206,13 @@ export const computeSectionPrints = (
   }
 
   const s: Record<string, string> = {}
+  const orderedKeys: string[] = []
   for (const section of sections) {
     if (isEmptySection(section)) continue
 
     if (section.heading === null) {
       s[PREAMBLE_SECTION_KEY] = hashSectionPrint(section)
+      orderedKeys.push(PREAMBLE_SECTION_KEY)
       continue
     }
 
@@ -224,9 +226,14 @@ export const computeSectionPrints = (
       writable: true,
       configurable: true
     })
+    orderedKeys.push(rawId)
   }
 
-  return { v: SECTION_PRINT_VERSION, s }
+  return {
+    v: SECTION_PRINT_VERSION,
+    s,
+    o: sha256Base64Url(JSON.stringify(orderedKeys), 16)
+  }
 }
 
 /** Runtime guard for stored `Documents.sectionPrints` JSONB. */
@@ -234,6 +241,7 @@ export const parseSectionPrints = (raw: unknown): SectionPrints | null => {
   if (!isRecord(raw)) return null
   if (typeof raw.v !== 'string' || raw.v.length === 0) return null
   if (!isRecord(raw.s)) return null
+  if (raw.o !== undefined && (typeof raw.o !== 'string' || raw.o.length === 0)) return null
 
   const s: Record<string, string> = {}
   for (const [key, value] of Object.entries(raw.s)) {
@@ -245,7 +253,7 @@ export const parseSectionPrints = (raw: unknown): SectionPrints | null => {
       configurable: true
     })
   }
-  return { v: raw.v, s }
+  return raw.o !== undefined ? { v: raw.v, s, o: raw.o } : { v: raw.v, s }
 }
 
 const collectUnmatchedAnchorHashes = (

@@ -1,5 +1,6 @@
 import type { Node as PMNode } from '@tiptap/pm/model'
 
+import { canonicalizeAttrs } from './canonical'
 import { sanitizePlainText } from './sections'
 
 /** Legacy PascalCase HyperMultimedia node names written before v2.0. */
@@ -108,7 +109,8 @@ function readSafeSrcLabel(rawSrc: string, maxChars: number): string {
   }
 }
 
-function readMediaSource(attrs: Record<string, unknown> | null | undefined): string {
+/** Reads the primary media/embed URL attribute (`src`, `url`, or `href`) if non-empty. */
+export function readMediaSource(attrs: Record<string, unknown> | null | undefined): string {
   if (!attrs) return ''
   for (const key of ['src', 'url', 'href'] as const) {
     const value = attrs[key]
@@ -148,6 +150,19 @@ export function readNodeDetail(
   return ''
 }
 
+/** Presentation-only layout attrs on media/embed nodes (resize, float, alignment). */
+export const MEDIA_LAYOUT_ATTRS: ReadonlySet<string> = new Set([
+  'width',
+  'height',
+  'maxwidth',
+  'display',
+  'float',
+  'clear',
+  'margin',
+  'justifyContent',
+  'align'
+])
+
 /**
  * True when two same-type leaf nodes replaced their underlying asset/source URL
  * (e.g. image/video/audio/embed `src`/`url`/`href` swapped), distinguishing a
@@ -156,6 +171,40 @@ export function readNodeDetail(
 export function isMediaSourceReplaced(nodeA: PMNode, nodeB: PMNode): boolean {
   if (!nodeA.isLeaf || !nodeB.isLeaf || nodeA.type.name !== nodeB.type.name) return false
   return readMediaSource(nodeA.attrs) !== readMediaSource(nodeB.attrs)
+}
+
+function splitMediaAttrs(attrs: Record<string, unknown> | null | undefined): {
+  content: Record<string, unknown>
+  layout: Record<string, unknown>
+} {
+  const canonical = canonicalizeAttrs(attrs)
+  const content: Record<string, unknown> = {}
+  const layout: Record<string, unknown> = {}
+  if (!canonical) return { content, layout }
+  for (const [key, value] of Object.entries(canonical)) {
+    if (MEDIA_LAYOUT_ATTRS.has(key)) layout[key] = value
+    else content[key] = value
+  }
+  return { content, layout }
+}
+
+/**
+ * True when a known media/embed leaf changed only presentation/layout attributes
+ * (`width`, `height`, `maxwidth`, `display`, `float`, `clear`, `margin`, `justifyContent`, `align`).
+ * Uses `canonicalizeAttrs` so `VOLATILE_BLOCK_ATTRS` (`keyId`), nullish attrs, and deep objects
+ * compare consistently. Treated like inline formatting in digests (neutral `Edited` badge).
+ */
+export function isMediaLayoutOnlyChange(nodeA: PMNode, nodeB: PMNode): boolean {
+  if (!isTrackedNonTextLeaf(nodeA) || !isTrackedNonTextLeaf(nodeB)) return false
+  if (nodeA.type.name !== nodeB.type.name) return false
+  const canonical = LEGACY_MEDIA_NODE_RENAMES[nodeA.type.name] ?? nodeA.type.name
+  if (canonical === 'horizontalRule' || !Object.hasOwn(NON_TEXT_NODE_LABELS, canonical))
+    return false
+
+  const a = splitMediaAttrs(nodeA.attrs)
+  const b = splitMediaAttrs(nodeB.attrs)
+  if (JSON.stringify(a.content) !== JSON.stringify(b.content)) return false
+  return JSON.stringify(a.layout) !== JSON.stringify(b.layout)
 }
 
 export interface NodeHit {

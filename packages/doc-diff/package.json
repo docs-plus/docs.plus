@@ -6,7 +6,8 @@
   "type": "module",
   "main": "index.ts",
   "exports": {
-    ".": "./index.ts"
+    ".": "./index.ts",
+    "./headingIds": "./src/headingIds.ts"
   },
   "scripts": {
     "test": "bun test",

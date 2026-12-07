@@ -7,11 +7,13 @@ import {
   collectTrackedLeaves,
   hasLegacyMediaNodes,
   humanizeNodeType,
+  isMediaLayoutOnlyChange,
   isMediaSourceReplaced,
   isMermaidCodeBlock,
   isPMNode,
   isTrackedNonTextLeaf,
   normalizeLegacyMediaJson,
+  readMediaSource,
   readNodeDetail
 } from './nodeSummary'
 
@@ -27,7 +29,15 @@ const schema = new Schema({
       group: 'inline',
       inline: true,
       atom: true,
-      attrs: { src: { default: null }, alt: { default: null }, caption: { default: null } }
+      attrs: {
+        src: { default: null },
+        alt: { default: null },
+        caption: { default: null },
+        width: { default: null },
+        align: { default: null },
+        keyId: { default: null },
+        meta: { default: null }
+      }
     },
     chartWidget: {
       group: 'block',
@@ -218,5 +228,48 @@ describe('nodeSummary', () => {
     expect(isPMNode(pmDoc)).toBe(true)
     expect(isPMNode(modernDoc)).toBe(false)
     expect(isPMNode(null)).toBe(false)
+  })
+
+  test('isMediaLayoutOnlyChange checks canonical layout attrs, ignores identical/volatile-only diffs, and excludes horizontalRule', () => {
+    const base = schema.nodes.image.create({
+      src: 'https://cdn.test/a.png',
+      width: 300,
+      align: 'left',
+      keyId: 'k1',
+      meta: { a: 1, b: 2 }
+    })
+    const resized = schema.nodes.image.create({
+      src: 'https://cdn.test/a.png',
+      width: 640,
+      align: 'center',
+      keyId: 'k2',
+      meta: { b: 2, a: 1 }
+    })
+    const identical = schema.nodes.image.create({
+      src: 'https://cdn.test/a.png',
+      width: 300,
+      align: 'left',
+      keyId: 'k9',
+      meta: { b: 2, a: 1 }
+    })
+    const captionChanged = schema.nodes.image.create({
+      src: 'https://cdn.test/a.png',
+      width: 640,
+      caption: 'Updated'
+    })
+    const hrA = schema.nodes.horizontalRule.create()
+    const hrB = schema.nodes.horizontalRule.create()
+
+    expect(isMediaLayoutOnlyChange(base, resized)).toBe(true)
+    expect(isMediaLayoutOnlyChange(base, identical)).toBe(false)
+    expect(isMediaLayoutOnlyChange(base, captionChanged)).toBe(false)
+    expect(isMediaLayoutOnlyChange(hrA, hrB)).toBe(false)
+
+    expect(readMediaSource({ src: '', url: 'https://cdn.test/video.mp4' })).toBe(
+      'https://cdn.test/video.mp4'
+    )
+    expect(readMediaSource({ src: '   ', href: 'https://cdn.test/doc.pdf' })).toBe(
+      'https://cdn.test/doc.pdf'
+    )
   })
 })
