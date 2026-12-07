@@ -1,4 +1,3 @@
-import { getUserById, updateNotificationPreferences } from '@api'
 import { useAuthStore } from '@stores'
 import { type QueryClient, useQueryClient } from '@tanstack/react-query'
 import type { Profile } from '@types'
@@ -8,6 +7,8 @@ import isEqual from 'lodash/isEqual'
 import pick from 'lodash/pick'
 import { useEffect } from 'react'
 
+import { updateNotificationPreferences } from '../api/rpc/updateNotificationPreferences'
+import { getUserById } from '../api/users/getUserById'
 import {
   fetchNotificationPreferences,
   notificationPreferencesKey

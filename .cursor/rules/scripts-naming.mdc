@@ -18,7 +18,7 @@ Authoritative source: [.cursor/docs/scripts-naming-convention.md](../docs/script
 
 - **Modifiers:** `:fix`, `:ci`, `:watch`, `:coverage`, `:dry`.
 - **Environments:** `:prod`, `:stage`, `:dev`.
-- **Scopes:** `:unit`, `:e2e`, `:webapp`, `:admin`, `:backend`, `:rest`, `:ws`, `:worker`, `:styles`, `:family`, `:screenshots`, `:nested-to-flat`.
+- **Scopes:** `:unit`, `:e2e`, `:webapp`, `:admin`, `:backend`, `:rest`, `:ws`, `:worker`, `:styles`, `:family`, `:screenshots`, `:nested-to-flat`, `:agent-docs`, `:bundle`.
 - **Lifecycle hooks:** `prepare`, `postinstall`, `pretest`, `prepack`, `prepublishOnly`, plus generic `pre<verb>`/`post<verb>` over the reserved verb list. Do not invent new ones (no `prebuild`, `postlint`).
 
 ## Banned

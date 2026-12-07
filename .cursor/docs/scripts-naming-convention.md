@@ -127,7 +127,7 @@ Six rules. Together they prevent the `scripts/archive/` graveyard from refilling
 - Test scopes: `:unit`, `:e2e`.
 - Workspace scopes: `:webapp`, `:admin`, `:backend`.
 - Process scopes: `:rest`, `:ws`, `:worker`.
-- Tool/asset scopes: `:styles` (Stylelint sub-axis of `lint`), `:family` (lockstep release), `:screenshots` (docs scope), `:nested-to-flat` (migration scope), `:agent-docs` (agent-doc reference gate).
+- Tool/asset scopes: `:styles` (Stylelint sub-axis of `lint`), `:family` (lockstep release), `:screenshots` (docs scope), `:nested-to-flat` (migration scope), `:agent-docs` (agent-doc reference gate), `:bundle` (webapp route bundle budget gate).
 
 ### Allowed lifecycle hooks (closed list)
 

@@ -334,6 +334,7 @@ if (failed) {
 
 if (destBlock) {
   record('webapp build:ci', 'skip', destBlock)
+  record('webapp bundle budget', 'skip', destBlock)
   if (failed) {
     record('admin build:ci', 'skip', 'earlier gate failed')
   } else {
@@ -350,17 +351,29 @@ if (destBlock) {
   }
 } else if (failed) {
   record('webapp build:ci', 'skip', 'earlier gate failed')
+  record('webapp bundle budget', 'skip', 'earlier gate failed')
   record('admin build:ci', 'skip', 'earlier gate failed')
 } else {
   console.log('\n── Next build:ci (parallel)')
   const [webappOk, adminOk] = await Promise.all([
     (async () => {
       try {
-        return await runParallelGate(
+        const built = await runParallelGate(
           'webapp build:ci',
           ['bun', 'run', '--filter', '@docs.plus/webapp', 'build:ci'],
           { env: BUILD_CI_ENV }
         )
+        if (!built) {
+          record('webapp bundle budget', 'skip', 'webapp build:ci failed')
+          return false
+        }
+        return await runParallelGate('webapp bundle budget', [
+          'bun',
+          'run',
+          '--filter',
+          '@docs.plus/webapp',
+          'check:bundle'
+        ])
       } finally {
         discardNextBuild('apps/webapp')
       }

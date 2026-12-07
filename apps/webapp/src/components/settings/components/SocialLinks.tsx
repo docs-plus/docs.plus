@@ -1,4 +1,3 @@
-import { fetchLinkMetadata } from '@api'
 import * as toast from '@components/toast'
 import Button from '@components/ui/Button'
 import { EmptyState } from '@components/ui/EmptyState'
@@ -9,6 +8,7 @@ import { getFormattedHref, getSiteIconUrl } from '@utils/link-helpers'
 import { useCallback, useId, useMemo, useState } from 'react'
 import { LuExternalLink, LuLink, LuMail, LuPhone, LuPlus, LuTrash2 } from 'react-icons/lu'
 
+import { fetchLinkMetadata } from '../../../api/users/fetchLinkMetadata'
 import { MAX_LINKS, MIN_PHONE_DIGITS } from '../constants'
 import type { useProfileUpdate } from '../hooks/useProfileUpdate'
 import type { LinkItem, LinkMetadata } from '../types'

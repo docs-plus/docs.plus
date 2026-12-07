@@ -1,4 +1,3 @@
-export * from './fetchLinkMetadata'
 export * from './getPublicUserProfile'
 export * from './getSimilarUsername'
 export * from './getUserById'

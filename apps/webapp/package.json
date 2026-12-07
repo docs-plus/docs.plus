@@ -9,6 +9,7 @@
     "dev:coverage": "CYPRESS_COVERAGE=true COVERAGE=true next dev -p 3001",
     "build": "dotenv -e ../../.env.production -- next build",
     "build:ci": "next build",
+    "check:bundle": "bun scripts/check-bundle-budget.ts",
     "start": "dotenv -e ../../.env.local -- node .next/standalone/apps/webapp/server.js",
     "start:prod": "PORT=3001 bun .next/standalone/apps/webapp/server.js",
     "start:stage": "PORT=3000 bun .next/standalone/apps/webapp/server.js",

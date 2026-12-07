@@ -1,4 +1,3 @@
-import { getPublicUserProfile } from '@api'
 import { Avatar } from '@components/ui/Avatar'
 import Button from '@components/ui/Button'
 import { ModalHeading } from '@components/ui/Dialog'
@@ -7,6 +6,7 @@ import { useAuthStore, useStore } from '@stores'
 import type { PostgrestError } from '@supabase/supabase-js'
 import { useCallback, useEffect, useMemo } from 'react'
 
+import { getPublicUserProfile } from '../../../api/users/getPublicUserProfile'
 import { ProfileDialogShell } from './ProfileDialogShell'
 import { ProfileLinkRow } from './ProfileLinkRow'
 import { isNonEmptyString, sanitizeProfileLinks } from './profileLinks'

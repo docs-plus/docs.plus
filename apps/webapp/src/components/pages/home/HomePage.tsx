@@ -1,5 +1,4 @@
 import { ChunkLoadFallback } from '@components/ChunkLoadFallback'
-import { CommandJump } from '@components/commandJump/CommandJump'
 import {
   notificationBellAriaLabel,
   NotificationBellBadge
@@ -50,6 +49,12 @@ import { SkipLink } from './SkipLink'
 const HomeDocuments = dynamic(() => import('./HomeDocuments').then((m) => m.HomeDocuments), {
   ssr: false
 })
+
+// Client-only keyboard modal; dynamic keeps ProseMirror/Tiptap out of Home's first-load JS.
+const CommandJump = dynamic(
+  () => import('@components/commandJump/CommandJump').then((m) => m.CommandJump),
+  { ssr: false }
+)
 
 const NotificationPanel = dynamic(
   () => import('@components/notificationPanel/NotificationPanel').then((m) => m.NotificationPanel),

@@ -8,8 +8,11 @@ import NotificationsSection from './NotificationsSection'
 
 const updateNotificationPreferences = jest.fn(async () => ({ data: {}, error: null }))
 
+jest.mock('../../../api/rpc/getNotificationPreferences', () => ({
+  getNotificationPreferences: async () => ({ data: {}, error: null })
+}))
+
 jest.mock('@api', () => ({
-  getNotificationPreferences: async () => ({ data: {}, error: null }),
   updateNotificationPreferences: (patch: Record<string, unknown>) =>
     updateNotificationPreferences(patch)
 }))

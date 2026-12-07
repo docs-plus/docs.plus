@@ -1,7 +1,8 @@
-import { getNotificationPreferences } from '@api'
 import { useAuthStore } from '@stores'
 import { useQuery } from '@tanstack/react-query'
 import type { NotificationPreferences } from '@types'
+
+import { getNotificationPreferences } from '../api/rpc/getNotificationPreferences'
 
 /** Keyed by user, so one person never sees another's cached settings. */
 export const notificationPreferencesKey = (userId: string | undefined) =>
