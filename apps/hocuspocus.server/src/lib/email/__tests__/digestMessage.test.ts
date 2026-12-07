@@ -306,9 +306,10 @@ describe('enrichDigestDocuments — drops failed stub blocks', () => {
       retentionDays: 30,
       appUrl: APP
     })
-    expect(onRefused[0]?.content_changes).toBeUndefined()
-    expect(onRefused[0]?.reviewChangesUrl).toBeUndefined()
-    expect(onRefused[0]?.channels).toHaveLength(1)
+    expect(onRefused.deferReason).toBeNull()
+    expect(onRefused.documents[0]?.content_changes).toBeUndefined()
+    expect(onRefused.documents[0]?.reviewChangesUrl).toBeUndefined()
+    expect(onRefused.documents[0]?.channels).toHaveLength(1)
 
     const onThrow = await enrichDigestDocuments(built.documents, {
       computeChanges: async () => {
@@ -322,8 +323,115 @@ describe('enrichDigestDocuments — drops failed stub blocks', () => {
       retentionDays: 30,
       appUrl: APP
     })
-    expect(onThrow[0]?.content_changes).toBeUndefined()
-    expect(onThrow[0]?.reviewChangesUrl).toBeUndefined()
+    expect(onThrow.deferReason).toBeNull()
+    expect(onThrow.failedChangeDocIds).toEqual(['Doc1'])
+    expect(onThrow.documents[0]?.content_changes).toBeUndefined()
+    expect(onThrow.documents[0]?.reviewChangesUrl).toBeUndefined()
+
+    // On final attempt (allowDefer: false), a transient refusal drops only that doc's changes,
+    // keeps its chats intact, and reports the doc in failedChangeDocIds.
+    const onFinalBusy = await enrichDigestDocuments(built.documents, {
+      computeChanges: async () => ({ ok: false, reason: 'busy' }),
+      readLastVisits: async () => new Map(),
+      logger: silentLogger,
+      recipientId: STRANGER,
+      frequency: 'daily',
+      now: new Date('2026-12-02T12:00:00.000Z'),
+      retentionDays: 30,
+      appUrl: APP,
+      allowDefer: false
+    })
+    expect(onFinalBusy.deferReason).toBeNull()
+    expect(onFinalBusy.failedChangeDocIds).toEqual(['Doc1'])
+    expect(onFinalBusy.documents[0]?.content_changes).toBeUndefined()
+    expect(onFinalBusy.documents[0]?.channels).toHaveLength(1)
+
+    // When readLastVisits throws, frozen baseline_at still anchors compute cleanly.
+    const frozenIso = '2026-12-01T08:00:00.000Z'
+    const builtMultiCarrier = buildDigestDocuments(
+      [
+        { ...carrier('Doc1'), baseline_at: '2026-12-01T04:00:00.000Z' },
+        { ...carrier('Doc1'), baseline_at: frozenIso },
+        { ...carrier('Doc1'), baseline_at: 'not-a-date' }
+      ],
+      visibleDigestDocuments([row()], STRANGER),
+      APP
+    )
+    expect(builtMultiCarrier.baselineByDocument.get('Doc1')?.toISOString()).toBe(frozenIso)
+    const observedSince: string[] = []
+    const rescued = await enrichDigestDocuments(builtMultiCarrier.documents, {
+      computeChanges: async ({ since }) => {
+        observedSince.push(since.toISOString())
+        return {
+          ok: true,
+          result: {
+            documentId: 'Doc1',
+            since,
+            until: new Date('2026-12-02T12:00:00.000Z'),
+            baseline: null,
+            head: { version: 2, createdAt: new Date('2026-12-02T12:00:00.000Z') },
+            changed: true,
+            summary: {
+              sectionsAdded: 0,
+              sectionsRemoved: 0,
+              sectionsModified: 1,
+              sectionsMoved: 0,
+              wordsAdded: 2,
+              wordsRemoved: 0,
+              versions: 1,
+              triggers: [],
+              contributors: []
+            },
+            sections: [
+              {
+                tocId: 'intro',
+                level: 2,
+                text: 'Intro',
+                status: 'modified',
+                magnitude: { wordsAdded: 2, wordsRemoved: 0, blocksBefore: 1, blocksAfter: 1 },
+                children: []
+              }
+            ]
+          }
+        }
+      },
+      readLastVisits: async () => {
+        throw new Error('PostgREST timeout')
+      },
+      logger: silentLogger,
+      recipientId: STRANGER,
+      frequency: 'daily',
+      now: new Date('2026-12-02T12:00:00.000Z'),
+      retentionDays: 30,
+      appUrl: APP,
+      baselineByDocument: builtMultiCarrier.baselineByDocument
+    })
+    expect(observedSince).toEqual([frozenIso])
+    expect(rescued.failedChangeDocIds).toEqual([])
+    expect(rescued.documents[0]?.content_changes?.fromLastLeft).toBe(true)
+    expect(rescued.documents[0]?.content_changes?.sections).toHaveLength(1)
+
+    // Transient decode/retention refusals defer the digest instead of dropping changes.
+    for (const reason of ['busy', 'anchor-missing'] as const) {
+      const deferred = await enrichDigestDocuments(built.documents, {
+        computeChanges: async () => ({ ok: false, reason }),
+        readLastVisits: async () => new Map(),
+        logger: silentLogger,
+        recipientId: STRANGER,
+        frequency: 'daily',
+        now: new Date('2026-12-02T12:00:00.000Z'),
+        retentionDays: 30,
+        appUrl: APP
+      })
+      expect(deferred.deferReason).toBe(reason)
+      expect(
+        decideDigestOutcome({
+          documents: deferred.documents,
+          metaReadFailed: false,
+          enrichmentDeferred: deferred.deferReason !== null
+        })
+      ).toEqual({ kind: 'defer' })
+    }
   })
 })
 
@@ -440,7 +548,9 @@ describe('digest enrichment, Last left window & countDigestItems', () => {
   })
 
   test('encodes tocId, keeps removed headings in document order, and drops chat-only headings under fit', async () => {
-    const [ordered] = await enrichDigestDocuments(
+    const {
+      documents: [ordered]
+    } = await enrichDigestDocuments(
       [enrichableDoc()],
       enrichDeps({
         computeChanges: async () =>
@@ -494,7 +604,9 @@ describe('digest enrichment, Last left window & countDigestItems', () => {
         ]
       }
     ]
-    const [enriched] = await enrichDigestDocuments(
+    const {
+      documents: [enriched]
+    } = await enrichDigestDocuments(
       [docWithChats],
       enrichDeps({
         computeChanges: async () =>
@@ -520,25 +632,89 @@ describe('digest enrichment, Last left window & countDigestItems', () => {
     expect(fitted[0]!.content_changes?.sections?.[0]!.chats).toBeUndefined()
   })
 
-  test('tracks fromLastLeft accurately, drops unchanged blocks, and places heading chats under their heading', async () => {
-    const [unchanged] = await enrichDigestDocuments(
+  test('tracks fromLastLeft accurately, drops unchanged blocks, merges frozen baseline_at, and forwards previousText/magnitude', async () => {
+    const {
+      documents: [unchanged]
+    } = await enrichDigestDocuments(
       [enrichableDoc()],
       enrichDeps({ computeChanges: async () => changesResult({ changed: false, sections: [] }) })
     )
     expect(unchanged!.content_changes).toBeUndefined()
 
-    const [withVisit] = await enrichDigestDocuments(
+    const liveVisit = new Date(NOW.getTime() - 17 * 60 * 1000)
+    const {
+      documents: [withVisit]
+    } = await enrichDigestDocuments(
       [enrichableDoc()],
       enrichDeps({
         computeChanges: async () =>
-          changesResult({ sections: [section({ text: 'Intro', tocId: 'intro' })] }),
+          changesResult({
+            sections: [
+              section({
+                text: 'New Intro',
+                previousText: 'Old Intro',
+                tocId: 'intro',
+                magnitude: { wordsAdded: 5, wordsRemoved: 2, blocksBefore: 2, blocksAfter: 2 }
+              })
+            ]
+          }),
         readLastVisits: async (_r: string, ids: string[]) =>
-          new Map(ids.map((id) => [id, new Date(NOW.getTime() - 17 * 60 * 1000)]))
+          new Map(ids.map((id) => [id, liveVisit]))
       })
     )
     expect(withVisit!.content_changes?.fromLastLeft).toBe(true)
+    expect(withVisit!.reviewChangesUrl).toBe(
+      `${DOC_URL}#history?compare=since&since=${encodeURIComponent(liveVisit.toISOString())}`
+    )
+    expect(withVisit!.content_changes?.sections?.[0]?.previousText).toBe('Old Intro')
+    expect(withVisit!.content_changes?.sections?.[0]?.magnitude).toEqual({
+      wordsAdded: 5,
+      wordsRemoved: 2
+    })
 
-    const [clamped] = await enrichDigestDocuments(
+    // Frozen baseline_at anchors the diff when live Last left is absent; newer live visit wins when present.
+    const frozenAt = new Date(NOW.getTime() - 60 * 60 * 1000)
+    const builtWithBaseline = buildDigestDocuments(
+      [{ ...carrier(DOC_ID), baseline_at: frozenAt.toISOString() }],
+      new Map([[DOC_ID, { title: 'API docs', slug: 'api-docs' }]]),
+      APP
+    )
+    expect(builtWithBaseline.baselineByDocument.get(DOC_ID)?.toISOString()).toBe(
+      frozenAt.toISOString()
+    )
+    const {
+      documents: [fromFrozen]
+    } = await enrichDigestDocuments(
+      builtWithBaseline.documents,
+      enrichDeps({
+        baselineByDocument: builtWithBaseline.baselineByDocument,
+        computeChanges: async () =>
+          changesResult({ sections: [section({ text: 'Intro', tocId: 'intro' })] })
+      })
+    )
+    expect(fromFrozen!.content_changes?.fromLastLeft).toBe(true)
+    expect(fromFrozen!.content_changes?.since).toBe(frozenAt.toISOString())
+    expect(fromFrozen!.reviewChangesUrl).toBe(
+      `${DOC_URL}#history?compare=since&since=${encodeURIComponent(frozenAt.toISOString())}`
+    )
+
+    const {
+      documents: [liveWins]
+    } = await enrichDigestDocuments(
+      builtWithBaseline.documents,
+      enrichDeps({
+        baselineByDocument: builtWithBaseline.baselineByDocument,
+        readLastVisits: async (_r: string, ids: string[]) =>
+          new Map(ids.map((id) => [id, liveVisit])),
+        computeChanges: async () =>
+          changesResult({ sections: [section({ text: 'Intro', tocId: 'intro' })] })
+      })
+    )
+    expect(liveWins!.content_changes?.since).toBe(liveVisit.toISOString())
+
+    const {
+      documents: [clamped]
+    } = await enrichDigestDocuments(
       [enrichableDoc()],
       enrichDeps({
         computeChanges: async () =>

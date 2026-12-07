@@ -61,7 +61,10 @@ describe('Web Push and email server sinks filter untrusted avatar URLs', () => {
 
   it('strips untrusted sender_avatar_url in buildDigestDocuments and buildEmailMessage', () => {
     const visible = new Map([['Doc1', { title: 'Spec', slug: 'spec' }]])
-    const rawNotice = (sender_avatar_url: string | null): DigestRawNotification => ({
+    const rawNotice = (
+      sender_avatar_url: string | null,
+      extra?: Partial<DigestRawNotification>
+    ): DigestRawNotification => ({
       notification_type: 'mention',
       sender_name: 'Ada',
       sender_avatar_url,
@@ -69,14 +72,17 @@ describe('Web Push and email server sinks filter untrusted avatar URLs', () => {
       channel_id: 'ch-1',
       channel_name: 'General',
       workspace_id: 'Doc1',
-      created_at: '2026-10-01T10:00:00Z'
+      created_at: '2026-10-01T10:00:00Z',
+      ...extra
     })
 
+    const uploadStamp = '2026-12-07T08:00:00Z'
     const built = buildDigestDocuments(
       [
         rawNotice('https://tracker.evil.test/pixel.png'),
         rawNotice(GOOGLE_AVATAR),
-        rawNotice(STORAGE_AVATAR)
+        rawNotice(STORAGE_AVATAR),
+        rawNotice(null, { sender_id: 'sender-uuid', sender_avatar_updated_at: uploadStamp })
       ],
       visible,
       'https://docs.plus',
@@ -86,6 +92,9 @@ describe('Web Push and email server sinks filter untrusted avatar URLs', () => {
     expect(notices[0]!.sender_avatar_url).toBeUndefined()
     expect(notices[1]!.sender_avatar_url).toBe(GOOGLE_AVATAR)
     expect(notices[2]!.sender_avatar_url).toBe(STORAGE_AVATAR)
+    expect(notices[3]!.sender_avatar_url).toBe(
+      `${PROD_SUPABASE}/storage/v1/object/public/user_avatars/sender-uuid/avatar.png?${encodeURIComponent(uploadStamp)}`
+    )
 
     const notifMsg = buildEmailMessage(
       {
@@ -135,6 +144,7 @@ describe('Web Push and email server sinks filter untrusted avatar URLs', () => {
           to: 'reader@example.com',
           recipient_id: 'u-1',
           recipient_name: 'Reader',
+          recipient_avatar_url: STORAGE_AVATAR,
           frequency: 'daily',
           period_end: '2026-10-01T10:00:00Z',
           documents: [
@@ -199,5 +209,6 @@ describe('Web Push and email server sinks filter untrusted avatar URLs', () => {
     expect(digestMsg.html).not.toContain('tracker.evil.test')
     expect(digestMsg.html).not.toContain('googleusercontent.com.evil.test')
     expect(digestMsg.html).toContain(`src="${GOOGLE_AVATAR}"`)
+    expect(digestMsg.html).toContain(`class="dp-reader-avatar"><img src="${STORAGE_AVATAR}"`)
   })
 })

@@ -119,6 +119,7 @@ export interface DigestEmailRequest {
   to: string
   recipient_name: string
   recipient_id: string
+  recipient_avatar_url?: string
   frequency: DigestFrequency
   documents: DigestDocument[]
   period_end: string

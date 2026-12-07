@@ -1,5 +1,7 @@
+import { resolveUserAvatarUrl } from '@docs.plus/pad-url'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
+import { config } from '../../../config/env'
 import type { Prisma } from '../../../generated/prisma/client'
 import { publishDocumentAccessEvent } from '../../../lib/accessRealtime'
 import { chunkIds } from '../../../lib/concurrency'
@@ -275,7 +277,15 @@ export const loadInviterProfile = async (
   const profile = (await directory.getProfiles([userId]))[0]
   return {
     name: profile?.display_name || profile?.full_name || 'Someone',
-    avatarUrl: profile?.avatar_url ?? undefined
+    avatarUrl:
+      resolveUserAvatarUrl(
+        {
+          id: profile?.id,
+          avatarUrl: profile?.avatar_url,
+          avatarUpdatedAt: profile?.avatar_updated_at
+        },
+        config.supabase.url
+      ) ?? undefined
   }
 }
 

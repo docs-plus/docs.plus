@@ -3,6 +3,7 @@
  * post-commit task drain. Strictly `hocuspocus-worker`-only — NEVER import from `rest-api`.
  */
 
+import { resolveUserAvatarUrl } from '@docs.plus/pad-url'
 import { type Job, Worker } from 'bullmq'
 
 import { config } from '../config/env'
@@ -385,7 +386,15 @@ export const createDocumentWorker = () => {
                 creatorEmail: context.user?.email,
                 creatorId: context.user?.sub,
                 creatorName: userMeta?.full_name || userMeta?.name,
-                creatorAvatarUrl: userMeta?.avatar_url,
+                creatorAvatarUrl:
+                  resolveUserAvatarUrl(
+                    {
+                      id: context.user?.sub,
+                      avatarUrl: userMeta?.c_avatar_url ?? userMeta?.avatar_url,
+                      avatarUpdatedAt: userMeta?.avatar_updated_at
+                    },
+                    config.supabase.url
+                  ) ?? undefined,
                 createdAt: new Date()
               })
           )

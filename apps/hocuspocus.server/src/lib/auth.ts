@@ -17,6 +17,8 @@ export interface SupabaseUser {
     full_name?: string
     name?: string
     avatar_url?: string
+    c_avatar_url?: string | null
+    avatar_updated_at?: string | null
   }
 }
 

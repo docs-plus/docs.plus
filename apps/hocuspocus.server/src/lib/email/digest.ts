@@ -4,10 +4,15 @@
  * unit tests and schema modules can load it with no infrastructure configured.
  */
 
-import { trustedAvatarUrl } from '@docs.plus/pad-url'
+import { countDocumentItems } from '@docs.plus/email-templates'
+import { resolveUserAvatarUrl } from '@docs.plus/pad-url'
 import type { Logger } from 'pino'
 
-import type { ComputeDocumentChanges, SectionNode } from '../../modules/document-changes/types'
+import type {
+  ComputeDocumentChanges,
+  ComputeFailureReason,
+  SectionNode
+} from '../../modules/document-changes/types'
 import { parseCardData } from '../../modules/social-card/domain/storedData'
 import type {
   DigestChangedSection,
@@ -128,8 +133,16 @@ export interface DigestDocumentMeta {
   headBytes?: number
 }
 
-/**
- * Raw notification data from SQL compile_digest_emails. It also carries `workspace_name`
+/** Transient compute refusals that should defer pgmq delivery instead of dropping changes. */
+export type TransientComputeFailure = 'busy' | 'anchor-missing'
+
+export function isTransientComputeFailure(
+  reason: ComputeFailureReason
+): reason is TransientComputeFailure {
+  return reason === 'busy' || reason === 'anchor-missing'
+}
+
+/** Raw notification data from SQL compile_digest_emails. It also carries `workspace_name`
  * and `workspace_slug`, left untyped on purpose: both hold the raw or lowercased id.
  */
 export interface DigestRawNotification {
@@ -137,7 +150,9 @@ export interface DigestRawNotification {
   queue_id?: string
   notification_type: string
   sender_name: string
+  sender_id?: string | null
   sender_avatar_url: string | null
+  sender_avatar_updated_at?: string | null
   message_preview: string
   channel_id: string | null
   /** Absent on a message queued before #402. */
@@ -146,12 +161,16 @@ export interface DigestRawNotification {
   /** `channels.workspace_id`, the exact-case documentId; null when the channel row is gone. */
   workspace_id: string | null
   created_at: string
+  /** Frozen reader baseline stamped on `notifications.baseline_at` at fan-out time. */
+  baseline_at?: string | null
 }
 
 export interface BuiltDigest {
   documents: DigestDocument[]
   /** Each document's own email_queue ids, by documentId. Null when a notification has none. */
   queueIdsByDocument: Map<string, string[]> | null
+  /** Latest valid frozen `baseline_at` per documentId from `content_change` carriers. */
+  baselineByDocument: Map<string, Date>
 }
 
 /** Last left for every document in one digest. A missing id means no visit. */
@@ -173,6 +192,18 @@ export interface EnrichDigestOptions {
   now: Date
   retentionDays: number
   appUrl: string
+  /** Frozen carrier baselines from `buildDigestDocuments`, merged with live Last left. */
+  baselineByDocument?: ReadonlyMap<string, Date>
+  /** When false (final pgmq attempt), drop transient refusals per doc so surviving chats/siblings deliver. */
+  allowDefer?: boolean
+}
+
+export interface EnrichDigestResult {
+  documents: DigestDocument[]
+  /** Non-null when enrichment deferred on a transient decode or retention-race refusal. */
+  deferReason: TransientComputeFailure | null
+  /** Document IDs whose `content_changes` block failed to enrich (transient final-attempt refusal or throw). */
+  failedChangeDocIds: string[]
 }
 
 /** `defer` leaves the rows `processing` so pgmq redelivers; `skip` acks them. */
@@ -257,17 +288,16 @@ export function digestDocumentId(n: DigestRawNotification): string | null {
     : n.workspace_id
 }
 
-function countDocUnread(doc: Pick<DigestDocument, 'channels' | 'content_changes'>): number {
-  return (
-    doc.channels.reduce((sum, ch) => sum + ch.notifications.length, 0) +
-    (doc.content_changes?.sections ?? []).reduce((sum, s) => sum + (s.chats?.length ?? 0), 0) +
-    (doc.content_changes ? 1 : 0)
-  )
+function reviewChangesUrlFor(docUrl: string, sinceIso?: string | null): string {
+  const base = docUrl.split('#')[0]?.split('?')[0] ?? docUrl
+  return sinceIso
+    ? `${base}#history?compare=since&since=${encodeURIComponent(sinceIso)}`
+    : `${base}#history?compare=since`
 }
 
-function reviewChangesUrlFor(docUrl: string): string {
-  const base = docUrl.split('#')[0]?.split('?')[0] ?? docUrl
-  return `${base}#history?compare=since`
+function latestDate(a: Date | null | undefined, b: Date | null | undefined): Date | null {
+  if (a && b) return a.getTime() >= b.getTime() ? a : b
+  return a ?? b ?? null
 }
 
 /**
@@ -286,6 +316,7 @@ export function buildDigestDocuments(
     {
       meta: DigestDocumentMeta
       contentChanges?: DigestContentChanges
+      baselineAt?: Date
       channels: Map<string, Omit<DigestChannel, 'url'>>
       queueIds: string[]
     }
@@ -303,6 +334,10 @@ export function buildDigestDocuments(
     if (n.queue_id) doc.queueIds.push(n.queue_id)
 
     if (n.notification_type === CONTENT_CHANGE_TYPE) {
+      const parsedBaseline = parseLastVisitStamp(n.baseline_at)
+      if (parsedBaseline) {
+        doc.baselineAt = latestDate(doc.baselineAt, parsedBaseline) ?? parsedBaseline
+      }
       // Parse, not string compare: carrier timestamps can differ in fractional
       // digits or offset. An unparseable value loses on either side, so a bad
       // incoming row cannot overwrite a good earliest one.
@@ -333,7 +368,15 @@ export function buildDigestDocuments(
     doc.channels.get(chKey)!.notifications.push({
       type: normaliseNotificationType(n.notification_type),
       sender_name: n.sender_name,
-      sender_avatar_url: trustedAvatarUrl(n.sender_avatar_url, supabaseUrl) ?? undefined,
+      sender_avatar_url:
+        resolveUserAvatarUrl(
+          {
+            id: n.sender_id,
+            avatarUrl: n.sender_avatar_url,
+            avatarUpdatedAt: n.sender_avatar_updated_at
+          },
+          supabaseUrl
+        ) ?? undefined,
       message_preview: sanitizePlainText(n.message_preview, 200),
       action_url: '',
       created_at: n.created_at
@@ -360,17 +403,28 @@ export function buildDigestDocuments(
       workspace_id: documentId,
       channels,
       notificationsUrl: `${url}#notifications`,
-      docUnreadCount: countDocUnread({ channels, content_changes }),
-      ...(content_changes ? { content_changes, reviewChangesUrl: reviewChangesUrlFor(url) } : {})
+      docUnreadCount: countDocumentItems({ channels, content_changes }),
+      ...(content_changes
+        ? {
+            content_changes,
+            reviewChangesUrl: reviewChangesUrlFor(url, doc.baselineAt?.toISOString())
+          }
+        : {})
     }
   })
+
+  const baselineByDocument = new Map<string, Date>()
+  for (const [documentId, doc] of documents) {
+    if (doc.baselineAt) baselineByDocument.set(documentId, doc.baselineAt)
+  }
 
   const perDocument = notifications.every((n) => n.queue_id)
   return {
     documents: built,
     queueIdsByDocument: perDocument
       ? new Map([...documents].map(([documentId, doc]) => [documentId, doc.queueIds]))
-      : null
+      : null,
+    baselineByDocument
   }
 }
 
@@ -444,11 +498,13 @@ export function decideDigestOutcome(input: {
   documents: DigestDocument[]
   /** The metadata read threw, so no document has a slug or an audience answer. */
   metaReadFailed: boolean
+  /** Change compute hit a transient refusal (`busy` or `anchor-missing`) and must retry. */
+  enrichmentDeferred?: boolean
 }): DigestOutcome {
   // Ahead of the empty arm, and that order is the rule. A failed read leaves every
   // document out, so the digest lands here reading empty. Acking it marks the
   // carriers read, and the 24-hour dedupe then eats the next fan-out.
-  if (input.metaReadFailed) return { kind: 'defer' }
+  if (input.metaReadFailed || input.enrichmentDeferred) return { kind: 'defer' }
 
   const documents = input.documents.filter(
     (doc) => doc.content_changes || doc.channels.some((ch) => ch.notifications.length > 0)
@@ -532,7 +588,16 @@ function placeSections(
           text: node.text,
           url: live ? padLink(doc.slug, { kind: 'heading', headingId: live }, appUrl) : doc.url,
           status: node.status,
+          ...(node.previousText ? { previousText: node.previousText } : {}),
           ...(node.previousLevel !== undefined ? { previousLevel: node.previousLevel } : {}),
+          ...(node.magnitude
+            ? {
+                magnitude: {
+                  wordsAdded: node.magnitude.wordsAdded,
+                  wordsRemoved: node.magnitude.wordsRemoved
+                }
+              }
+            : {}),
           ...(live ? { tocId: live } : {}),
           ...(node.runs?.length ? { runs: node.runs } : {}),
           ...(chats.length > 0 ? { chats } : {})
@@ -549,18 +614,26 @@ function placeSections(
   }
 }
 
-function dropContentChanges(doc: DigestDocument): DigestDocument {
+export function dropContentChanges(doc: DigestDocument): DigestDocument {
   const { content_changes: _dropped, reviewChangesUrl: _droppedReview, ...rest } = doc
-  return { ...rest, docUnreadCount: countDocUnread({ channels: rest.channels }) }
+  return { ...rest, docUnreadCount: countDocumentItems({ channels: rest.channels }) }
 }
 
 async function withSections(
   doc: DigestDocument,
   options: EnrichDigestOptions,
   lastVisit: Date | null
-): Promise<DigestDocument> {
+): Promise<
+  { kind: 'ok'; doc: DigestDocument } | { kind: 'defer'; reason: TransientComputeFailure }
+> {
   const documentId = doc.workspace_id
-  const since = resolveDigestSince(lastVisit, options.frequency, options.now, options.retentionDays)
+  const effectiveVisit = latestDate(options.baselineByDocument?.get(documentId) ?? null, lastVisit)
+  const since = resolveDigestSince(
+    effectiveVisit,
+    options.frequency,
+    options.now,
+    options.retentionDays
+  )
   const outcome = await options.computeChanges({
     documentId,
     since,
@@ -570,41 +643,48 @@ async function withSections(
 
   if (!outcome.ok) {
     options.logger.warn({ documentId, reason: outcome.reason }, 'Digest change compute refused')
-    return dropContentChanges(doc)
+    if (isTransientComputeFailure(outcome.reason)) {
+      return { kind: 'defer', reason: outcome.reason }
+    }
+    return { kind: 'ok', doc: dropContentChanges(doc) }
   }
 
   // `changed` is the summary's own answer. Dropping the block here is what stops
   // a card whose body reads "0 sections changed".
   if (!outcome.result.changed) {
-    return dropContentChanges(doc)
+    return { kind: 'ok', doc: dropContentChanges(doc) }
   }
 
   const placed = placeSections(outcome.result.sections ?? [], doc, options.appUrl)
-  if (placed.sections.length === 0) return dropContentChanges(doc)
+  if (placed.sections.length === 0) return { kind: 'ok', doc: dropContentChanges(doc) }
 
   // A floor, never a census: a service-role write carries no person, and a failed
   // profile lookup resolves to none. So 0 is a real answer and stays absent, and
   // the renderer never says "0 people".
   const contributorCount = outcome.result.summary.contributors.length
+  const sinceIso = since.toISOString()
   const content_changes: DigestContentChanges = {
     document_id: documentId,
     // Overwritten on the success path only, so the "changed since" line and the
     // rows beneath it describe one window.
-    since: since.toISOString(),
+    since: sinceIso,
     // Explicit false, never an omitted key: absent means enrichment never ran,
     // and the renderer must not read that as the frequency fallback.
     // The retention floor can clamp the start past Last left. The words "since you
     // left" would then name a date months after the real one, so the clamp wins.
-    fromLastLeft: lastVisit !== null && since.getTime() === lastVisit.getTime(),
+    fromLastLeft: effectiveVisit !== null && since.getTime() === effectiveVisit.getTime(),
     sections: placed.sections,
     ...(contributorCount > 0 ? { contributorCount } : {})
   }
   return {
-    ...doc,
-    channels: placed.channels,
-    content_changes,
-    reviewChangesUrl: reviewChangesUrlFor(doc.url),
-    docUnreadCount: countDocUnread({ channels: placed.channels, content_changes })
+    kind: 'ok',
+    doc: {
+      ...doc,
+      channels: placed.channels,
+      content_changes,
+      reviewChangesUrl: reviewChangesUrlFor(doc.url, sinceIso),
+      docUnreadCount: countDocumentItems({ channels: placed.channels, content_changes })
+    }
   }
 }
 
@@ -615,29 +695,50 @@ async function withSections(
 export async function enrichDigestDocuments(
   documents: DigestDocument[],
   options: EnrichDigestOptions
-): Promise<DigestDocument[]> {
-  const visits = await options.readLastVisits(
-    options.recipientId,
-    documents.map((doc) => doc.workspace_id)
-  )
+): Promise<EnrichDigestResult> {
+  let visits: Map<string, Date | null>
+  try {
+    visits = await options.readLastVisits(
+      options.recipientId,
+      documents.map((doc) => doc.workspace_id)
+    )
+  } catch (err) {
+    options.logger.warn(
+      { err, recipientId: options.recipientId },
+      'Digest last-visit read threw; falling back to carrier baselines'
+    )
+    visits = new Map()
+  }
+
+  const allowDefer = options.allowDefer !== false
   const enriched: DigestDocument[] = []
+  const failedChangeDocIds: string[] = []
 
   // Serial on purpose: a loaded room costs 16.5-17x its stored snapshot in heap,
   // and the profile read inside compute makes the loop I/O-bound anyway.
   for (const doc of documents) {
     const documentId = doc.workspace_id
-    // Per-document, so one bad snapshot costs its own block and not the digest.
-    // A section list is decoration, not the answer to a privacy question, so a
-    // failure logs and omits the detail; it never defers the message.
+    if (!doc.content_changes) {
+      enriched.push(doc)
+      continue
+    }
     try {
-      enriched.push(
-        doc.content_changes ? await withSections(doc, options, visits.get(documentId) ?? null) : doc
-      )
+      const result = await withSections(doc, options, visits.get(documentId) ?? null)
+      if (result.kind === 'defer') {
+        if (allowDefer) {
+          return { documents: [], deferReason: result.reason, failedChangeDocIds: [documentId] }
+        }
+        failedChangeDocIds.push(documentId)
+        enriched.push(dropContentChanges(doc))
+        continue
+      }
+      enriched.push(result.doc)
     } catch (err) {
       options.logger.warn({ err, documentId }, 'Digest change enrichment failed')
-      enriched.push(doc.content_changes ? dropContentChanges(doc) : doc)
+      failedChangeDocIds.push(documentId)
+      enriched.push(dropContentChanges(doc))
     }
   }
 
-  return enriched
+  return { documents: enriched, deferReason: null, failedChangeDocIds }
 }

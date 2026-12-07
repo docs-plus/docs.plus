@@ -38,9 +38,12 @@ export interface EmailQueuePayload {
   to?: string
   recipient_name?: string
   recipient_id?: string
+  recipient_avatar_url?: string | null
+  recipient_avatar_updated_at?: string | null
   sender_name?: string
   sender_id?: string
   sender_avatar_url?: string | null
+  sender_avatar_updated_at?: string | null
   notification_type?: string
   message_preview?: string
   channel_id?: string | null

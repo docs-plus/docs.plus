@@ -12,11 +12,16 @@
  * - Zero 5 s cross-batch push privacy cache
  * - Immediate per-message `PushSentLog.create` & `maxReadCount`/`onPoison` settlement
  */
+import { TiptapTransformer } from '@hocuspocus/transformer'
 import { describe, expect, it } from 'bun:test'
 import type { Logger } from 'pino'
+import * as Y from 'yjs'
 
+import type { TiptapDocJson } from '../../modules/document-content/types'
 import type { EmailJobData } from '../../types/email.types'
+import { buildEmailMessage } from '../email/delivery'
 import { createEmailPgmqConsumer, type EmailQueuePayload } from '../email/pgmqConsumer'
+import { migrationExtensions } from '../migration-extensions'
 import type { PadLinkRow } from '../padLink'
 import {
   cachedInBatch,
@@ -449,10 +454,11 @@ describe('createEmailPgmqConsumer batch prefetch & isolation', () => {
 
     await sendConsumer.pollOnce()
 
-    // First flight returned 'busy' and was evicted; recipient #3 re-ran computeChanges (call #2),
-    // succeeded, and queued with max_bytes = 72*1024 + Last left!
+    // First flight returned 'busy' and deferred msgs 10 & 11; recipient #3 re-ran computeChanges (call #2),
+    // succeeded, acked msg 12, and queued with max_bytes = 72*1024 + Last left!
     expect(computeCalls).toBe(2)
     expect(redisMgetCalls).toBe(1)
+    expect(sendFake.acked).toEqual([12])
     expect(queuedDigests).toHaveLength(1)
     expect(queuedDigests[0]?.type).toBe('digest')
     if (queuedDigests[0]?.type === 'digest') {
@@ -709,5 +715,388 @@ describe('createPushPgmqConsumer batch prefetch, deactivatedIds, immediate PushS
     )
     expect(second).toEqual({ ok: true, value: 42 })
     expect(calls).toBe(2)
+  })
+})
+
+describe('full vertical-slice digest pipeline (Y.Doc bytes -> computeDocumentChanges -> pgmqConsumer -> HTML)', () => {
+  it('pairs re-keyed >800-char Poster Template section, renders late word diff, heading rename, callouts, and frozen baseline_at', async () => {
+    const recipientId = uuidFor(88)
+    const documentId = 'PosterTemplate12345'
+    const frozenBaselineIso = '2026-12-01T10:00:00.000Z'
+    const baselineCreatedAt = new Date('2026-12-01T09:30:00.000Z')
+    const headCreatedAt = new Date('2026-12-04T10:00:00.000Z')
+
+    const encodeDoc = (content: TiptapDocJson): Buffer => {
+      const ydoc = TiptapTransformer.toYdoc(content, 'default', migrationExtensions)
+      try {
+        return Buffer.from(Y.encodeStateAsUpdate(ydoc))
+      } finally {
+        ydoc.destroy()
+      }
+    }
+
+    const p = (t: string) => ({ type: 'paragraph', content: [{ type: 'text', text: t }] })
+    const h = (level: number, t: string, tocId: string) => ({
+      type: 'heading',
+      attrs: { level, 'toc-id': tocId },
+      content: [{ type: 'text', text: t }]
+    })
+
+    const sharedPosterPrefix = [
+      p(
+        'STATE OF THE HOUSE · [Cohort name] [Headshot] [Your Name] [Role] · [Organisation or team] [you@email.com] · [linkedin.com/in/you] · [Slack handle] [QR code to your site] [yoursite.com]'
+      ),
+      p('TALK TO ME ABOUT... [Topic one] · [Topic two] · [Topic three]'),
+      p(
+        "WHAT I'M CURIOUS ABOUT [Something you keep reading about or can't stop thinking about] [A skill, field or idea you want to learn more about]"
+      ),
+      p(
+        "QUESTIONS I'M SITTING WITH [An open question you'd love input on?] [A problem you haven't cracked yet?] [Something you'd ask an expert over coffee?]"
+      ),
+      p(
+        "WHAT I'M BUILDING [Screenshot, sketch or photo of your prototype] [Prototype name] — [what it does and what stage it's at]"
+      ),
+      p(
+        'COMMUNITIES Part of: [Community] · [Network] · [Group] Interested in: [Community] · [Network]'
+      )
+    ]
+
+    const baselineBytes = encodeDoc({
+      type: 'doc',
+      content: [
+        h(1, 'State of House Cohort Posters Template', 'title-1'),
+        h(2, 'State of House, Posters Template', 'poster-old-id'),
+        ...sharedPosterPrefix,
+        p("PROJECTS I'D LOVE TO GET FEEDBACK ON [Project idea] — [One sentence summary]"),
+        h(2, 'API keys', 'keys-id'),
+        p('Rotate workspace keys every ninety days.'),
+        h(2, 'Legacy checklist', 'legacy-id'),
+        p(
+          'Archive every completed cohort slide deck, verify attendee email preferences, export speaker notes into the shared folder, confirm printing bleed margins on A1 sheets, and notify venue coordinators before Friday noon.'
+        )
+      ]
+    })
+
+    const headBytes = encodeDoc({
+      type: 'doc',
+      content: [
+        h(1, 'State of House Cohort Posters Template', 'title-1'),
+        // Re-keyed toc-id with edit landing past char 800 (the exact production Poster Template bug).
+        h(2, 'State of House, Posters Template', 'poster-rekeyed-id'),
+        ...sharedPosterPrefix,
+        p("PROJECTS I'D LOVE TO GET FEEDBACK ON [Project pitch] — [One sentence summary]"),
+        h(2, 'API tokens', 'keys-id'),
+        p('Rotate workspace keys every ninety days.'),
+        h(2, 'Print specs', 'print-id'),
+        p(
+          'Use 180gsm matte stock for all cohort wall posters, leave 12mm bleed on every edge, embed vector QR codes at 300 DPI, and deliver final PDFs to the print desk forty-eight hours before kickoff.'
+        )
+      ]
+    })
+
+    const storedRows = [
+      { id: 101, documentId, version: 1, createdAt: baselineCreatedAt, data: baselineBytes },
+      { id: 102, documentId, version: 2, createdAt: headCreatedAt, data: headBytes }
+    ]
+
+    const prisma = {
+      documentMetadata: {
+        findMany: async () => [
+          {
+            documentId,
+            slug: 'state-of-house-cohort-posters-template',
+            title: 'State of House Cohort Posters Template',
+            isPrivate: false,
+            ownerId: recipientId,
+            deletedAt: null
+          }
+        ],
+        findUnique: async () => ({ deletedAt: null })
+      },
+      documents: {
+        findFirst: async ({
+          where,
+          orderBy
+        }: {
+          where: { documentId: string; createdAt?: { lte: Date } }
+          orderBy: Array<{ createdAt?: 'asc' | 'desc'; version?: 'asc' | 'desc' }>
+        }) => {
+          const matching = storedRows.filter(
+            (r) =>
+              r.documentId === where.documentId &&
+              (!where.createdAt?.lte || r.createdAt.getTime() <= where.createdAt.lte.getTime())
+          )
+          const dir = orderBy[0]?.createdAt === 'asc' ? 1 : -1
+          matching.sort((a, b) => dir * (a.version - b.version))
+          const picked = matching[0]
+          return picked
+            ? { id: picked.id, version: picked.version, createdAt: picked.createdAt }
+            : null
+        },
+        findMany: async ({ where }: { where: { id: { in: number[] } } }) =>
+          storedRows
+            .filter((r) => where.id.in.includes(r.id))
+            .map((r) => ({ id: r.id, data: r.data }))
+      },
+      $queryRaw: async () => [{ versions: 1, triggers: ['debounce'], userIds: [] }]
+    } as unknown as Parameters<typeof createEmailPgmqConsumer>[0]['prisma']
+
+    const recipientAvatarUpdatedAt = '2026-12-03T12:00:00.000Z'
+    const testSupabaseUrl = 'https://proj.supabase.co'
+
+    const { client, acked } = createFakeSupabase({
+      readBatch: () => [
+        {
+          msg_id: 77,
+          read_ct: 1,
+          enqueued_at: FRESH_ISO,
+          payload: {
+            type: 'digest',
+            recipient_id: recipientId,
+            recipient_email: 'reader@example.com',
+            recipient_name: 'Ed',
+            recipient_avatar_url: null,
+            recipient_avatar_updated_at: recipientAvatarUpdatedAt,
+            frequency: 'daily',
+            queue_ids: [uuidFor(7701)],
+            enqueued_at: FRESH_ISO,
+            notifications: [
+              {
+                queue_id: uuidFor(7701),
+                notification_type: 'content_change',
+                sender_name: 'Editor',
+                sender_avatar_url: null,
+                message_preview: 'Document updated',
+                channel_id: documentId,
+                channel_name: 'General',
+                workspace_id: documentId,
+                created_at: '2026-12-04T10:05:00.000Z',
+                baseline_at: frozenBaselineIso
+              }
+            ]
+          } satisfies EmailQueuePayload
+        }
+      ],
+      onTableQuery: async () => ({ data: [], error: null })
+    })
+
+    const queued: EmailJobData[] = []
+    // Omit `computeChanges` so the consumer constructs the REAL production `createComputeDocumentChanges`.
+    const consumer = createEmailPgmqConsumer({
+      prisma,
+      redis: null,
+      getClient: () => client,
+      queueEmail: async (data) => {
+        queued.push(data)
+        return { jobId: 'job-e2e' }
+      },
+      settleStatuses: async () => {},
+      appUrl: 'https://docs.plus',
+      supabaseUrl: testSupabaseUrl,
+      now: () => NOW_MS,
+      logger: silentLogger
+    })
+
+    await consumer.pollOnce()
+    expect(acked).toEqual([77])
+    expect(queued).toHaveLength(1)
+
+    const digestJob = queued[0]!
+    expect(digestJob.type).toBe('digest')
+    if (digestJob.type !== 'digest') return
+
+    const doc = digestJob.payload.documents[0]!
+    expect(doc.content_changes?.since).toBe(frozenBaselineIso)
+    expect(doc.content_changes?.fromLastLeft).toBe(true)
+    expect(doc.reviewChangesUrl).toContain(`since=${encodeURIComponent(frozenBaselineIso)}`)
+    expect(doc.content_changes?.sections?.map((s) => [s.text, s.status])).toEqual([
+      ['State of House, Posters Template', 'modified'],
+      ['API tokens', 'modified'],
+      ['Legacy checklist', 'removed'],
+      ['Print specs', 'added']
+    ])
+
+    const message = buildEmailMessage(digestJob, {
+      from: 'docs.plus <notify@mail.docs.plus>',
+      appUrl: 'https://docs.plus',
+      supabaseUrl: testSupabaseUrl,
+      unsubscribeSecret: 'test-secret-0123456789abcdef0123456789abcdef',
+      apiOrigin: 'https://api.docs.plus'
+    })
+
+    const expectedRecipientAvatar = `${testSupabaseUrl}/storage/v1/object/public/user_avatars/${recipientId}/avatar.png?${encodeURIComponent(recipientAvatarUpdatedAt)}`
+    expect(digestJob.payload.recipient_avatar_url).toBe(expectedRecipientAvatar)
+    expect(message.html).toContain(`class="dp-reader-avatar"><img src="${expectedRecipientAvatar}"`)
+
+    // 1. Re-keyed Poster Template section renders ONCE in the visible sheet, shows only the late
+    //    edit past char 800, never strikes through the unchanged 800-char prefix, and never chops mid-word.
+    expect(message.html.match(/<bdi>State of House, Posters Template<\/bdi>/g)?.length).toBe(1)
+    expect(message.html).toContain('idea')
+    expect(message.html).toContain('pitch')
+    expect(message.html).not.toContain('STATE OF THE HOUSE')
+    expect(message.html).not.toContain('[Project id<')
+    expect(message.text).toContain('[-idea-] {+pitch+}')
+
+    // 2. Renamed heading renders inline Old -> New.
+    expect(message.html).toContain('<bdi>API keys</bdi></del>')
+    expect(message.html).toContain('&rarr;')
+    expect(message.html).toContain('<bdi>API tokens</bdi></ins>')
+    expect(message.text).toContain('[-API keys-] → {+API tokens+}')
+
+    // 3. Whole added and removed sections use callouts with word counts, never full-body <del>/<ins>.
+    expect(message.html).toContain('class="dp-pill-added"')
+    expect(message.html).toContain('class="dp-pill-removed"')
+    expect(message.html).toContain('class="dp-callout-added"')
+    expect(message.html).toContain('class="dp-callout-removed"')
+    expect(message.html).toContain('Legacy checklist')
+    expect(message.html).toContain('Print specs')
+    expect(message.html).toMatch(/36 words/)
+    expect(message.html).not.toMatch(/<del class="dp-removed"[^>]*>Archive every/)
+  })
+
+  it('on final pgmq attempt (read_ct=3), drops busy content_changes per doc so surviving chats and sibling docs deliver while failed pure-change rows settle failed', async () => {
+    const recipientId = uuidFor(91)
+    const busyDocId = 'BusyDoc123456789012'
+    const healthyDocId = 'HealthyDoc123456789'
+    const busyChangeQueueId = uuidFor(9101)
+    const healthyChangeQueueId = uuidFor(9102)
+
+    const prisma = {
+      documentMetadata: {
+        findMany: async () => [
+          {
+            documentId: busyDocId,
+            slug: 'busy-doc',
+            title: 'Busy Doc',
+            isPrivate: false,
+            ownerId: recipientId,
+            deletedAt: null
+          },
+          {
+            documentId: healthyDocId,
+            slug: 'healthy-doc',
+            title: 'Healthy Doc',
+            isPrivate: false,
+            ownerId: recipientId,
+            deletedAt: null
+          }
+        ]
+      }
+    } as unknown as Parameters<typeof createEmailPgmqConsumer>[0]['prisma']
+
+    const { client, acked } = createFakeSupabase({
+      readBatch: () => [
+        {
+          msg_id: 91,
+          read_ct: 3,
+          enqueued_at: FRESH_ISO,
+          payload: {
+            type: 'digest',
+            recipient_id: recipientId,
+            recipient_email: 'reader@example.com',
+            recipient_name: 'Ed',
+            frequency: 'daily',
+            queue_ids: [busyChangeQueueId, healthyChangeQueueId],
+            enqueued_at: FRESH_ISO,
+            notifications: [
+              {
+                queue_id: busyChangeQueueId,
+                notification_type: 'content_change',
+                sender_name: 'Editor',
+                sender_avatar_url: null,
+                message_preview: 'Document updated',
+                channel_id: busyDocId,
+                channel_name: 'General',
+                workspace_id: busyDocId,
+                created_at: FRESH_ISO
+              },
+              {
+                queue_id: healthyChangeQueueId,
+                notification_type: 'content_change',
+                sender_name: 'Editor',
+                sender_avatar_url: null,
+                message_preview: 'Document updated',
+                channel_id: healthyDocId,
+                channel_name: 'General',
+                workspace_id: healthyDocId,
+                created_at: FRESH_ISO
+              }
+            ]
+          } satisfies EmailQueuePayload
+        }
+      ],
+      onTableQuery: async () => ({ data: [], error: null })
+    })
+
+    const queued: EmailJobData[] = []
+    const settled: Array<{ ids: readonly string[]; status: string; error?: string }> = []
+    const consumer = createEmailPgmqConsumer({
+      prisma,
+      redis: null,
+      getClient: () => client,
+      computeChanges: async ({ documentId }) => {
+        if (documentId === busyDocId) return { ok: false, reason: 'busy' }
+        return {
+          ok: true,
+          result: {
+            documentId,
+            since: new Date(NOW_MS - 3_600_000),
+            until: new Date(NOW_MS),
+            baseline: null,
+            head: { version: 2, createdAt: new Date(NOW_MS) },
+            changed: true,
+            summary: {
+              sectionsAdded: 1,
+              sectionsRemoved: 0,
+              sectionsModified: 0,
+              sectionsMoved: 0,
+              wordsAdded: 5,
+              wordsRemoved: 0,
+              versions: 1,
+              triggers: [],
+              contributors: []
+            },
+            sections: [
+              {
+                tocId: 'sec-1',
+                level: 2,
+                text: 'Updated section',
+                status: 'added',
+                magnitude: { wordsAdded: 5, wordsRemoved: 0, blocksBefore: 0, blocksAfter: 1 },
+                children: []
+              }
+            ]
+          }
+        }
+      },
+      queueEmail: async (data) => {
+        queued.push(data)
+        return { jobId: 'job-partial' }
+      },
+      settleStatuses: async (ids, update) => {
+        if (ids.length > 0) {
+          settled.push({ ids, status: update.status, error: update.error_message })
+        }
+      },
+      appUrl: 'https://docs.plus',
+      now: () => NOW_MS,
+      logger: silentLogger
+    })
+
+    await consumer.pollOnce()
+    expect(acked).toEqual([91])
+    expect(queued).toHaveLength(1)
+    expect(queued[0]?.type).toBe('digest')
+    if (queued[0]?.type === 'digest') {
+      expect(queued[0].payload.documents.map((d) => d.workspace_id)).toEqual([healthyDocId])
+      expect(queued[0].payload.queue_ids).toEqual([healthyChangeQueueId])
+    }
+    expect(settled).toEqual([
+      {
+        ids: [busyChangeQueueId],
+        status: 'failed',
+        error: 'Digest change compute failed on final attempt'
+      }
+    ])
   })
 })

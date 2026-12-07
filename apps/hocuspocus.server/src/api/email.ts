@@ -125,7 +125,9 @@ emailRouter.post(
 /** Renders a template against hardcoded sample data, for visual testing only. */
 emailRouter.get('/preview/:type', requireServiceRole, (c) => {
   const type = c.req.param('type')
-  const html = renderEmailPreview(type, config.email.appUrl)
+  const html = renderEmailPreview(type, config.email.appUrl, {
+    supabaseUrl: config.supabase.url
+  })
   if (html === null) {
     return c.json({ error: `Unknown template type: ${type}. Use "notification" or "digest".` }, 400)
   }

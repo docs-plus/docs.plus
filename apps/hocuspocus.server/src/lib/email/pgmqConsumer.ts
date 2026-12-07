@@ -5,7 +5,7 @@
  * Strictly `hocuspocus-worker`-only — NEVER import from `rest-api`.
  */
 
-import { trustedAvatarUrl } from '@docs.plus/pad-url'
+import { resolveUserAvatarUrl } from '@docs.plus/pad-url'
 import type { Logger } from 'pino'
 
 import { config } from '../../config/env'
@@ -42,12 +42,15 @@ import {
   digestDocumentId,
   type DigestDocumentMeta,
   type DigestSettingsReader,
+  dropContentChanges,
   enrichDigestDocuments,
+  isTransientComputeFailure,
   normaliseDigestFrequency,
   normaliseNotificationType,
   planDigestMails,
   readDigestSettings,
   resolveHeadingLabel,
+  type TransientComputeFailure,
   visibleDigestDocuments
 } from './digest'
 import {
@@ -105,13 +108,13 @@ export function createEmailPgmqConsumer(deps: EmailPgmqConsumerDeps): PgmqConsum
       logger,
       getOwnerProfiles,
       decodeRoute: 'worker-digest-changes',
-      decodeWaitMs: WORKER_LARGE_DECODE_WAIT_MS
+      decodeWaitMs: WORKER_LARGE_DECODE_WAIT_MS,
+      fallbackOnPrunedBaseline: true
     })
 
   /**
    * Wraps `computeDocumentChanges` with a per-batch `(documentId, since, until, scope)` cache.
-   * Transient `'busy'` decode refusals are evicted via `shouldCache` so sibling recipients in
-   * the batch can still compute the document's change block.
+   * Transient `'busy'` and `'anchor-missing'` refusals are evicted so sibling recipients retry.
    */
   function createBatchComputeChanges(batchCache: Map<string, unknown>): ComputeDocumentChanges {
     return (request) => {
@@ -120,7 +123,7 @@ export function createEmailPgmqConsumer(deps: EmailPgmqConsumerDeps): PgmqConsum
         batchCache,
         cacheKey,
         () => computeDocumentChanges(request),
-        (outcome) => outcome.ok || outcome.reason !== 'busy'
+        (outcome) => outcome.ok || !isTransientComputeFailure(outcome.reason)
       )
     }
   }
@@ -186,16 +189,28 @@ export function createEmailPgmqConsumer(deps: EmailPgmqConsumerDeps): PgmqConsum
         metaReadFailed = true
       }
 
+      const supabaseUrl = resolveSupabaseUrl()
+      const recipientAvatarUrl =
+        resolveUserAvatarUrl(
+          {
+            id: recipientId,
+            avatarUrl: payload.recipient_avatar_url,
+            avatarUpdatedAt: payload.recipient_avatar_updated_at
+          },
+          supabaseUrl
+        ) ?? undefined
+
       // Pure and built before compute, so the enrichment fallback below still carries pad links.
-      const { documents: built, queueIdsByDocument } = buildDigestDocuments(
-        notifications,
-        metaById,
-        appUrl,
-        resolveSupabaseUrl()
-      )
+      const {
+        documents: built,
+        queueIdsByDocument,
+        baselineByDocument
+      } = buildDigestDocuments(notifications, metaById, appUrl, supabaseUrl)
       let enriched: DigestDocument[] = built
+      let deferReason: TransientComputeFailure | null = null
+      let failedChangeDocIds: string[] = []
       try {
-        enriched = await enrichDigestDocuments(built, {
+        const result = await enrichDigestDocuments(built, {
           computeChanges: createBatchComputeChanges(ctx.batchCache),
           readLastVisits: (reader, documentIds) => {
             const prefetched = ctx.batch?.lastVisitsByRecipient?.get(reader)
@@ -207,26 +222,48 @@ export function createEmailPgmqConsumer(deps: EmailPgmqConsumerDeps): PgmqConsum
           recipientId,
           frequency,
           now: anchorDate,
-          retentionDays: resolveRetentionDays()
+          retentionDays: resolveRetentionDays(),
+          baselineByDocument,
+          allowDefer: ctx.readCt < EMAIL_PGMQ_MAX_READ_COUNT
         })
+        enriched = result.documents
+        deferReason = result.deferReason
+        failedChangeDocIds = result.failedChangeDocIds
       } catch (err) {
-        // The section list is an extra, not the answer to a privacy question, so
-        // the digest still sends with the plain "changed since" line.
+        // Never ship an unverified stub content_changes card; keep surviving chats only.
         logger.warn({ err, msgId }, 'Digest content-change enrichment failed')
-        enriched = built
+        failedChangeDocIds = built
+          .filter((doc) => doc.content_changes)
+          .map((doc) => doc.workspace_id)
+        enriched = built.map(dropContentChanges)
       }
 
-      const outcome = decideDigestOutcome({ documents: enriched, metaReadFailed })
+      const outcome = decideDigestOutcome({
+        documents: enriched,
+        metaReadFailed,
+        enrichmentDeferred: deferReason !== null
+      })
 
       if (outcome.kind === 'defer') {
         logger.warn(
-          { msgId, to: maskEmail(recipientEmail) },
-          'Digest deferred; metadata read failed'
+          {
+            msgId,
+            reason: metaReadFailed ? 'metadata-read-failed' : deferReason,
+            to: maskEmail(recipientEmail)
+          },
+          'Digest deferred for retry'
         )
         return false
       }
 
       if (outcome.kind === 'skip') {
+        if (failedChangeDocIds.length > 0) {
+          logger.warn(
+            { msgId, failedChangeDocIds, readCt: ctx.readCt, to: maskEmail(recipientEmail) },
+            'Digest has no surviving content after change compute failure'
+          )
+          return false
+        }
         await settleStatuses(queueIds, {
           status: 'skipped',
           error_message: 'No digest content'
@@ -260,6 +297,7 @@ export function createEmailPgmqConsumer(deps: EmailPgmqConsumerDeps): PgmqConsum
           to: recipientEmail,
           recipient_name: payload.recipient_name || 'User',
           recipient_id: recipientId,
+          ...(recipientAvatarUrl ? { recipient_avatar_url: recipientAvatarUrl } : {}),
           frequency,
           documents,
           period_end: anchorIso,
@@ -282,7 +320,23 @@ export function createEmailPgmqConsumer(deps: EmailPgmqConsumerDeps): PgmqConsum
 
       // A mailed row stays 'processing' until the email worker hears from the provider.
       // Settled after the loop, so a failed enqueue leaves these rows in 'processing' for retry.
-      await settleStatuses(plan.leftOver, {
+      const failedQueueIdSet =
+        failedChangeDocIds.length > 0 && queueIdsByDocument
+          ? new Set(failedChangeDocIds.flatMap((docId) => queueIdsByDocument.get(docId) ?? []))
+          : null
+      const failedLeftOver = failedQueueIdSet
+        ? plan.leftOver.filter((id) => failedQueueIdSet.has(id))
+        : []
+      const skippedLeftOver = failedQueueIdSet
+        ? plan.leftOver.filter((id) => !failedQueueIdSet.has(id))
+        : plan.leftOver
+      if (failedLeftOver.length > 0) {
+        await settleStatuses(failedLeftOver, {
+          status: 'failed',
+          error_message: 'Digest change compute failed on final attempt'
+        })
+      }
+      await settleStatuses(skippedLeftOver, {
         status: 'skipped',
         error_message: 'Not in any digest mail'
       })
@@ -291,7 +345,8 @@ export function createEmailPgmqConsumer(deps: EmailPgmqConsumerDeps): PgmqConsum
           msgId,
           grouping,
           mails: plan.mails.length,
-          skipped: plan.leftOver.length,
+          skipped: skippedLeftOver.length,
+          failed: failedLeftOver.length,
           to: maskEmail(recipientEmail),
           notifications: notifications.length
         },
@@ -407,7 +462,14 @@ export function createEmailPgmqConsumer(deps: EmailPgmqConsumerDeps): PgmqConsum
         sender_name: payload.sender_name || 'Someone',
         sender_id: payload.sender_id,
         sender_avatar_url:
-          trustedAvatarUrl(payload.sender_avatar_url, resolveSupabaseUrl()) ?? undefined,
+          resolveUserAvatarUrl(
+            {
+              id: payload.sender_id,
+              avatarUrl: payload.sender_avatar_url,
+              avatarUpdatedAt: payload.sender_avatar_updated_at
+            },
+            resolveSupabaseUrl()
+          ) ?? undefined,
         notification_type: normaliseNotificationType(payload.notification_type),
         message_preview: payload.message_preview || '',
         document_id: link.documentId,

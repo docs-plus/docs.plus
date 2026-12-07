@@ -351,6 +351,8 @@ export function buildEmailMessage(
         : undefined
       const digest = buildDigestEmail({
         recipientName: payload.recipient_name,
+        recipientAvatarUrl:
+          trustedAvatarUrl(payload.recipient_avatar_url, supabaseUrl) ?? undefined,
         frequency: payload.frequency,
         documents: payload.documents,
         periodEnd: payload.period_end,

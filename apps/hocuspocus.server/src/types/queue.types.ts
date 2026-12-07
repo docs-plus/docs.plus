@@ -11,6 +11,8 @@ export interface StoreDocumentContext {
       full_name?: string
       name?: string
       avatar_url?: string
+      c_avatar_url?: string | null
+      avatar_updated_at?: string | null
     }
   }
   /** Names the next stored version without touching the live doc's bytes. */
