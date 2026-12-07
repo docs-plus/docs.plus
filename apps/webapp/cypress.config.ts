@@ -124,6 +124,7 @@ const documentDbTasks = {
     cardData?: SeedCardData | null
   }) {
     assertE2eSlug(meta.slug, 'insertPadMeta')
+    const generalAccess = meta.isPrivate ? 'invite' : 'edit'
     psql(
       [
         '-v',
@@ -133,11 +134,13 @@ const documentDbTasks = {
         '-v',
         `private=${meta.isPrivate}`,
         '-v',
+        `generalAccess=${generalAccess}`,
+        '-v',
         `owner=${meta.ownerId ?? ''}`,
         '-v',
         `cardData=${meta.cardData ? JSON.stringify(meta.cardData) : ''}`
       ],
-      `insert into "DocumentMetadata" (slug, title, "documentId", "isPrivate", "ownerId", "cardData", "updatedAt") values (:'slug', :'title', :'slug', :'private'::boolean, nullif(:'owner', ''), nullif(:'cardData', '')::jsonb, now())`
+      `insert into "DocumentMetadata" (slug, title, "documentId", "isPrivate", "generalAccess", "ownerId", "cardData", "updatedAt") values (:'slug', :'title', :'slug', :'private'::boolean, :'generalAccess'::"DocumentGeneralAccess", nullif(:'owner', ''), nullif(:'cardData', '')::jsonb, now())`
     )
     return null
   },

@@ -5,7 +5,7 @@
  * CI lane runs e2e/document/**, so run it deliberately with the stack up.
  */
 
-import { BASE, type DocRow, freshSlug, pad } from '../../support/documentStack'
+import { BASE, type DocRow, freshSlug, leaveAndDeletePad, pad } from '../../support/documentStack'
 
 const REST = 'http://localhost:4000/api' // hocuspocus REST under `make dev-local`
 
@@ -18,7 +18,7 @@ describe('draft first-edit anchor (full stack)', () => {
   })
 
   afterEach(() => {
-    cy.task('deleteDocBySlug', slug)
+    leaveAndDeletePad(slug)
   })
 
   it('survives a reload made before the content debounce', () => {

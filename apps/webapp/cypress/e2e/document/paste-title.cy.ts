@@ -42,7 +42,7 @@ describe('paste title on a live pad (full stack)', () => {
   })
 
   afterEach(() => {
-    leaveAndDeletePad(slug)
+    leaveAndDeletePad(slug, { expectFlush: true })
   })
 
   it('swaps a pasted URL for the page title; one undo restores the URL, a second removes it', () => {
@@ -92,7 +92,7 @@ describe('paste title for a link to another pad (full stack)', () => {
   })
 
   afterEach(() => {
-    leaveAndDeletePad(source)
+    leaveAndDeletePad(source, { expectFlush: true })
     cy.task('deleteDocBySlug', target)
   })
 

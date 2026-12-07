@@ -39,12 +39,21 @@ export const seedPad = (
   })
 }
 
+export interface LeaveAndDeleteOptions {
+  /** Set when the spec leaves an unflushed local edit so teardown waits for the disconnect flush. */
+  expectFlush?: boolean
+}
+
 /**
  * Leaves an open pad before deleting its database rows (#684).
  * Deleting while the pad stays mounted races the disconnect close flush, which
- * writes a fresh row after `deleteDocBySlug`.
+ * writes a fresh row after `deleteDocBySlug`. Skips polling on unanchored pads
+ * and caps clean/already-persisted pads so teardown never stalls 10 s.
  */
-export const leaveAndDeletePad = (slug: string): Cypress.Chainable =>
+export const leaveAndDeletePad = (
+  slug: string,
+  options: LeaveAndDeleteOptions = {}
+): Cypress.Chainable =>
   cy.window().then((win) => {
     if (win.location.href === 'about:blank') return cy.task('deleteDocBySlug', slug)
 
@@ -54,11 +63,12 @@ export const leaveAndDeletePad = (slug: string): Cypress.Chainable =>
           // Bypass cy.visit('about:blank'), which prepends baseUrl in Cypress.
           win.location.href = 'about:blank'
           cy.location('href').should('eq', 'about:blank')
+          if (!beforeRow) return cy.task('deleteDocBySlug', slug)
           return cy
             .task<boolean>('waitForDocVersion', {
               slug,
               minVersion: beforeVersions + 1,
-              maxTries: 40
+              maxTries: options.expectFlush ? 40 : 4
             })
             .then(() => cy.task('deleteDocBySlug', slug))
         }

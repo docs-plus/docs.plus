@@ -6,9 +6,10 @@
  */
 
 import {
-  PAST_PERSIST_DEBOUNCE_MS,
   freshSlug,
+  leaveAndDeletePad,
   pad,
+  PAST_PERSIST_DEBOUNCE_MS,
   rand,
   seedPad
 } from '../../support/documentStack'
@@ -24,8 +25,8 @@ describe('pad switch keeps each Y.Doc in its own room (full stack)', () => {
   })
 
   afterEach(() => {
+    leaveAndDeletePad(slugB)
     cy.task('deleteDocBySlug', slugA)
-    cy.task('deleteDocBySlug', slugB)
   })
 
   it('never syncs pad A text into pad B after a router switch', () => {

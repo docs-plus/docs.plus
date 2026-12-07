@@ -4,7 +4,7 @@
  * `--config baseUrl=http://localhost:3000` (or wherever the webapp is).
  */
 
-import { BASE, freshSlug, pad } from '../../support/documentStack'
+import { BASE, freshSlug, leaveAndDeletePad, pad } from '../../support/documentStack'
 
 const PREVIEW_EDIT = '.hyperlink-preview-popover button.edit'
 const EDIT_POPOVER = '[data-testid="hyperlink-edit-popover"]'
@@ -48,7 +48,7 @@ describe('hyperlink link icon Edit prefill (full stack)', () => {
   })
 
   afterEach(() => {
-    cy.task('deleteDocBySlug', slug)
+    leaveAndDeletePad(slug, { expectFlush: true })
   })
 
   it('fills the desktop Edit form with the link text only', () => {

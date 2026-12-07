@@ -5,7 +5,14 @@
  * Local-only: no CI lane runs e2e/document/**, so run it with the stack up.
  */
 
-import { freshSlug, pad, rand, seedPad, waitForHeadText } from '../../support/documentStack'
+import {
+  freshSlug,
+  leaveAndDeletePad,
+  pad,
+  rand,
+  seedPad,
+  waitForHeadText
+} from '../../support/documentStack'
 
 describe('a closed offline copy does not stop pad updates (full stack)', () => {
   let slug: string
@@ -16,7 +23,7 @@ describe('a closed offline copy does not stop pad updates (full stack)', () => {
   })
 
   afterEach(() => {
-    cy.task('deleteDocBySlug', slug)
+    leaveAndDeletePad(slug)
   })
 
   it('still syncs an edit after the IndexedDB database is deleted', () => {

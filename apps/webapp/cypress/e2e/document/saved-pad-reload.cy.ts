@@ -5,9 +5,10 @@
  */
 
 import {
-  PAST_PERSIST_DEBOUNCE_MS,
   freshSlug,
+  leaveAndDeletePad,
   pad,
+  PAST_PERSIST_DEBOUNCE_MS,
   rand,
   seedPad,
   waitForHeadText
@@ -51,7 +52,7 @@ describe('edits on a saved pad reach the Postgres head (full stack)', () => {
   afterEach(() => {
     // A stale offline flag breaks every later spec in this browser.
     if (Cypress.isBrowser({ family: 'chromium' })) setOffline(false)
-    cy.task('deleteDocBySlug', slug)
+    leaveAndDeletePad(slug)
   })
 
   it('keeps an edit made just before a reload', () => {
