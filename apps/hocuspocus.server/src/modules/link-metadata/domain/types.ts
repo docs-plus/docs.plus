@@ -87,6 +87,12 @@ export interface ArchiveSnapshot {
 /** `none`: the archive holds no copy. `unreachable`: the archive did not answer, so ask again later. */
 export type ArchiveMiss = 'none' | 'unreachable'
 
+/** Internal result of a Wayback Machine lookup. Sets `status` only on a non-OK HTTP reply. */
+export type ArchiveLookupResult =
+  | { outcome: 'hit'; snapshot: ArchiveSnapshot }
+  | { outcome: 'none' }
+  | { outcome: 'unreachable'; status?: number }
+
 export type ArchiveResponse =
   | { success: true; url: string; snapshot: ArchiveSnapshot }
   | { success: true; url: string; snapshot: null; miss: ArchiveMiss }

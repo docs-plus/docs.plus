@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 
 import { readApiJson } from './readApiJson'
 import { safeFetch } from './ssrf'
-import { type ArchiveMiss, type ArchiveSnapshot, LINK_PREVIEW_USER_AGENT } from './types'
+import { type ArchiveLookupResult, LINK_PREVIEW_USER_AGENT } from './types'
 
 const AVAILABILITY_ENDPOINT = 'https://archive.org/wayback/available'
 const SNAPSHOT_ORIGIN = 'https://web.archive.org'
@@ -54,21 +54,21 @@ const snapshotTime = (raw: unknown): string | null => {
 export const lookupSnapshot = async (
   pageUrl: string,
   controller: AbortController
-): Promise<ArchiveSnapshot | ArchiveMiss> => {
+): Promise<ArchiveLookupResult> => {
   try {
     const response = await safeFetch(availabilityUrl(pageUrl), {
       signal: controller.signal,
       headers: { Accept: 'application/json', 'User-Agent': LINK_PREVIEW_USER_AGENT }
     })
-    if (!response.ok) return 'unreachable'
+    if (!response.ok) return { outcome: 'unreachable', status: response.status }
     const data = await readApiJson<AvailabilityJson>(response, controller)
-    if (!data) return 'unreachable'
+    if (!data) return { outcome: 'unreachable' }
     const closest = data.archived_snapshots?.closest
-    if (closest?.available !== true) return 'none'
+    if (closest?.available !== true) return { outcome: 'none' }
     const url = snapshotUrl(closest.url)
     const timestamp = snapshotTime(closest.timestamp)
-    return url && timestamp ? { url, timestamp } : 'none'
+    return url && timestamp ? { outcome: 'hit', snapshot: { url, timestamp } } : { outcome: 'none' }
   } catch {
-    return 'unreachable'
+    return { outcome: 'unreachable' }
   }
 }

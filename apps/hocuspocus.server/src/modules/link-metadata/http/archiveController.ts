@@ -60,11 +60,17 @@ export const createArchiveController = (deps: ArchiveControllerDeps) => {
 
     // The host only: a pasted link's path or query can carry a secret.
     deps.logger.info(
-      { host: new URL(url).hostname, result: typeof result === 'string' ? result : 'hit' },
+      {
+        host: new URL(url).hostname,
+        result: result.outcome,
+        ...(result.outcome === 'unreachable' && result.status !== undefined
+          ? { status: result.status }
+          : {})
+      },
       'archive lookup completed'
     )
-    if (result === 'unreachable') return unreachable(c, url)
-    const snapshot = result === 'none' ? null : result
+    if (result.outcome === 'unreachable') return unreachable(c, url)
+    const snapshot = result.outcome === 'hit' ? result.snapshot : null
     await deps.archiveCache.set(key, snapshot, snapshot ? HIT_TTL_SECONDS : NONE_TTL_SECONDS)
     return answer(c, url, snapshot)
   }

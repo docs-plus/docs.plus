@@ -498,15 +498,27 @@ describe('routed fetch (integration)', () => {
     const closest = (snapshot: Record<string, unknown>) => () =>
       Response.json({ url: page, archived_snapshots: { closest: snapshot } })
     // One app per test, so a second request can hit the first one's cache.
-    const archiveApp = () => {
+    const archiveApp = (logger = silentLogger) => {
       const { router } = init({
         redis: createMemoryRedis(),
-        logger: silentLogger,
+        logger,
         padSlugOf: (url) => (new URL(url).hostname === 'docs.plus' ? 'pad' : null)
       })
       const app = new Hono().route('/api/metadata', router)
       return (url: string) =>
         app.request('http://localhost/api/metadata/archive?url=' + encodeURIComponent(url))
+    }
+    const captureLogger = () => {
+      const entries: Record<string, unknown>[] = []
+      const logger = pino(
+        { level: 'info' },
+        {
+          write: (line: string) => {
+            entries.push(JSON.parse(line) as Record<string, unknown>)
+          }
+        }
+      )
+      return { entries, logger }
     }
     interface ArchiveBody {
       url?: string
@@ -601,6 +613,45 @@ describe('routed fetch (integration)', () => {
       const response = await archiveApp()('https://docs.plus/secret-pad')
       expect(await readArchive(response)).toMatchObject({ snapshot: null, miss: 'none' })
       expect(fetchSpy).not.toHaveBeenCalled()
+    })
+
+    test('logs upstream status on 429 rate limit and omits status on 200', async () => {
+      const { entries: rateEntries, logger: rateLogger } = captureLogger()
+      routes[lookup(page)] = () => new Response('Too Many Requests', { status: 429 })
+      const rateResponse = await archiveApp(rateLogger)(page)
+
+      expect(rateResponse.status).toBe(200)
+      expect(rateResponse.headers.get('cache-control')).toBe('no-store')
+      expect(await readArchive(rateResponse)).toEqual({
+        success: true,
+        url: page,
+        snapshot: null,
+        miss: 'unreachable'
+      } as ArchiveBody)
+
+      const rateLog = rateEntries.find((entry) => entry.msg === 'archive lookup completed')
+      expect(rateLog).toMatchObject({
+        host: 'example.com',
+        result: 'unreachable',
+        status: 429
+      })
+
+      const { entries: okEntries, logger: okLogger } = captureLogger()
+      routes[lookup(page)] = closest({
+        status: '200',
+        available: true,
+        url: 'http://web.archive.org/web/20130919044612/http://example.com/post',
+        timestamp: '20130919044612'
+      })
+      const okResponse = await archiveApp(okLogger)(page)
+      expect(okResponse.status).toBe(200)
+
+      const okLog = okEntries.find((entry) => entry.msg === 'archive lookup completed')
+      expect(okLog).toMatchObject({
+        host: 'example.com',
+        result: 'hit'
+      })
+      expect(okLog?.status).toBeUndefined()
     })
   })
 
