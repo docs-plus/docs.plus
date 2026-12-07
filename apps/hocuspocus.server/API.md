@@ -23,8 +23,9 @@ The REST API runs from `src/index.ts` on a Hono app. This document covers the HT
 12. [Email](#email)
 13. [Admin](#admin)
 14. [Push notifications](#push-notifications)
-15. [Rate limiting](#rate-limiting)
-16. [WebSocket API](#websocket-api)
+15. [Web Vitals](#web-vitals)
+16. [Rate limiting](#rate-limiting)
+17. [WebSocket API](#websocket-api)
 
 ## Authentication
 
@@ -32,7 +33,7 @@ Three schemes apply, by route group:
 
 | Scheme                                | Used by                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Header                                                                    |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| None                                  | `/`, `/health/*`, `/openapi.json`, `/docs`, `GET /api/plugins/hypermultimedia/:documentId/:mediaId`, `DELETE /api/plugins/hypermultimedia/session`, `GET /api/documents/:documentId/card.png`, `/api/metadata`, `GET /api/metadata/icon`, `GET /api/metadata/image`, `GET /api/metadata/archive`, `GET`/`POST /api/email/unsubscribe`, `GET /api/email/health`, `GET /api/email/status`, `POST /api/email/validate`                                                                                                                                                                                                                                                                                                                                                                                                 | —                                                                         |
+| None                                  | `/`, `/health/*`, `/openapi.json`, `/docs`, `GET /api/plugins/hypermultimedia/:documentId/:mediaId`, `DELETE /api/plugins/hypermultimedia/session`, `GET /api/documents/:documentId/card.png`, `POST /api/documents/invites/preview`, `POST /api/web-vitals`, `/api/metadata`, `GET /api/metadata/icon`, `GET /api/metadata/image`, `GET /api/metadata/archive`, `GET`/`POST /api/email/unsubscribe`, `GET /api/email/health`, `GET /api/email/status`, `POST /api/email/validate`                                                                                                                                                                                                                                                                                                                                  | —                                                                         |
 | Optional Supabase user JWT            | `GET /api/documents` (list without `ownerId`), `GET /api/documents/:slug`, `GET /api/documents/:slug/markdown` (public docs only; fails closed with `404` on Private), `GET /api/documents/:docName/hovercard`, `PUT /api/documents/:docId`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | `Authorization: Bearer <jwt>` or `token: <jwt>`                           |
 | Required Supabase user JWT            | Owner lists (`GET /api/documents?ownerId=…`, `?deleted=true`, `?scope=…`), `GET /api/documents/titles`, and `POST /api/documents`. Document lifecycle (`DELETE /:id`, `/:id/restore`, `/:id/duplicate`, `/:id/favorite`, `/:id/opened`, `/:id/permanent`, `POST /trash/purge`, `/trash/restore`). Sharing, settings, and invites (`/:documentId/people`, `general-access`, `invite-only`, `grants/*`, `settings`, `invite-links/*`, `invites/email/*`, `invites/redeem`). Connected-app redirects (`GET /api/connected-apps/redirects`, `/clients/:clientId/redirects`) refuse anonymous users with `403`. Media session (`POST /api/plugins/hypermultimedia/session`) and uploads (`POST /api/plugins/hypermultimedia/:documentId`). Uploads refuse the service-role key because `requireUser` needs a user token. | `Authorization: Bearer <jwt>` or `token: <jwt>`                           |
 | Either of the two above               | `GET /api/documents/:documentId/export`, `POST /api/documents/:documentId/import` — the key passes every document, a user token is checked against the document's privacy and lock                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | `Authorization: Bearer <jwt>`, `token: <jwt>`, or the service-role bearer |
@@ -194,7 +195,7 @@ Lists access state, active collaborator grants, named editors, and visitors for 
 
 - Missing or soft-deleted documents return `404 NOT_FOUND`.
 - Invite only documents run `resolveDocumentAccess` and return `403` with `access: 'sign-in-required' | 'denied'` for blocked callers.
-- Returns `generalAccess`, `agentAccessPolicy`, `effectiveRole`, and `grants` (capped at `200` active grants). Each grant carries `userId`, `role`, `profile`, `grantedBy`, `createdAt`, and `effectiveRole`.
+- Returns `generalAccess`, `agentAccessPolicy`, `effectiveRole`, and `grants` (capped at `200` active grants). Each grant carries `userId`, `role`, `profile`, `grantedBy`, `createdAt`, `expiresAt`, and `effectiveRole`.
 - Grant `email` fields, active `inviteLinks`, and `pendingEmailInvites` appear only for `owner` and `full` callers.
 - `editors` lists the owner first with `isOwner: true`, then other editors by `lastEditAt` descending.
 - `visitors` appears only when the caller owns the document. Non-owners, including `full` access collaborators, receive `visitorCount` without `visitors`.
@@ -214,6 +215,7 @@ Lists access state, active collaborator grants, named editors, and visitors for 
         "profile": null,
         "grantedBy": "11111111-1111-4111-8111-111111111111",
         "createdAt": "2026-12-07T08:00:00.000Z",
+        "expiresAt": null,
         "effectiveRole": "edit"
       }
     ],
@@ -248,7 +250,7 @@ Changes public general access (`edit`, `comment`, or `view`). Requires a signed-
 
 - Refuses open documents (`ownerId: null`) with `400 BAD_REQUEST`.
 - Refuses non-owners (including `full` access) with `403 FORBIDDEN`.
-- Writes `isPrivate` and `readOnly` in lockstep and mirrors to `public.document_access`. Narrowing writes the mirror first and forgets cached link cards. Affected WebSocket clients close with code `4410`.
+- Writes `isPrivate` and `readOnly` in lockstep and mirrors to `public.document_access`. Narrowing writes the mirror first and forgets cached link cards; widening revokes below-floor invite links inside the locked transaction before updating the mirror. Affected WebSocket clients close with code `4410`.
 
 ### POST /api/documents/:documentId/invite-only
 
@@ -270,14 +272,14 @@ Grants or updates one collaborator role (`full`, `edit`, `comment`, or `view`). 
 Revokes the caller's own active grant (self-leave). Requires a signed-in non-anonymous user.
 
 - Refuses the document owner with `400 BAD_REQUEST`.
-- Acquires a per-grant advisory lock, deletes the Supabase mirror first, and stamps `revokedAt` in Prisma. It then stamps `left_at` on `workspace_members` and `channel_members`. Caller sockets receive `{ type: 'accessRemoved' }` and close with code `4409`.
+- Acquires advisory locks (`doc-access` then `doc-grant`), deletes the Supabase mirror first, and stamps `revokedAt` in Prisma. It then stamps `left_at` on `workspace_members` and `channel_members`. Caller sockets close with code `4410` so open tabs re-authenticate on public pads or leave cleanly on Invite only pads.
 
 ### DELETE /api/documents/:documentId/grants/:userId
 
 Revokes another user's active grant. Requires a signed-in non-anonymous `owner` or `full` access caller.
 
 - Never removes the document owner (`400 BAD_REQUEST`).
-- Runs the same fail-closed advisory-locked cleanup and targeted `4409` eviction as `/grants/me`.
+- Runs the same fail-closed advisory-locked cleanup as `/grants/me`. Target sockets receive `{ type: 'accessRemoved' }` and close with `4409` on Invite only documents, or close with `4410` on public documents so their role drops to the public floor.
 
 ### PUT /api/documents/:documentId/settings
 
@@ -322,7 +324,7 @@ Invites up to `10` email addresses per request (`owner` or `full` access). Limit
 
 ### POST /api/documents/:documentId/invites/email/:inviteId/resend
 
-Resends a pending email invite (`owner` or `full` access; fail-closed `1/5 min` cooldown per invite), extending `expiresAt` by 14 days.
+Resends a pending email invite (`owner` or `full` access; fail-closed `1/5 min` cooldown per invite), honoring admin bounce re-enable, extending `expiresAt` by 14 days, and returning `503 SERVICE_UNAVAILABLE` if queuing fails.
 
 ### PATCH /api/documents/:documentId/invites/email/:inviteId
 
@@ -1725,6 +1727,15 @@ await supabase.rpc('unregister_push_subscription', { p_device_id: 'unique-device
 
 Admins read the gateway status on `GET /api/admin/push/gateway`: `vapid_configured`, `vapid_subject`, `queue_connected`, `pending_jobs`, `failed_jobs` and `sent_last_hour`. It always answers `200` with the status, even when push is not set up.
 
+## Web Vitals
+
+### POST /api/web-vitals
+
+Accepts anonymous Core Web Vitals beacons (`LCP`, `INP`, `CLS`, `FCP`, `TTFB`) from the webapp for Prometheus SLO histograms (`web_vitals_seconds`, `web_vitals_cls`). Requires no user credential.
+
+- Validates `Origin` against `ALLOWED_ORIGINS`, enforces a compact body cap (`MAX_BEACON_BODY_BYTES`), and applies a per-IP rate limit of `30` beacons per minute (`web-vitals`, failing closed on Redis outages and falling back to a bounded in-memory limiter when Redis is unconfigured).
+- Every accepted or dropped request returns `204 No Content` with an empty body (`web_vitals_dropped_total{reason}` counts drops). Logs never include client IP, User-Agent, or raw beacon payloads.
+
 ## Rate limiting
 
 Seven Redis-backed IP limiters (`src/middleware/index.ts`) cover non-`OPTIONS` requests except `/health`, `/health/*`, and verified `/api/mcp` calls. All seven are keyed on client IP alone, and **when Redis is unavailable, rate limiting is disabled** (requests pass). User-Agent is not part of the key: a client that varied that header earned a fresh budget on every request. Requests with no `x-forwarded-for` and no `x-real-ip` (direct/internal traffic) skip all seven.
@@ -1746,6 +1757,8 @@ The global limit is `RATE_LIMIT_MAX` requests (default `100`) per 15-minute wind
 `GET /api/connected-apps/clients/:clientId/redirects` also applies a per-user `mcp-client-redirects` bucket (`30` requests per `60` seconds per `userId`) after `requireUser`, and `POST /api/documents/:documentId/duplicate` applies a per-user `doc-duplicate` bucket (`10` requests per `15` minutes per `userId`) after `requireUser`.
 
 **Admin routes (`/api/admin/*`)** bypass the global IP limiter and enforce per-admin Redis buckets inside `adminAuthMiddleware`: `300` reads per 15 minutes (`rl-admin-read`) and `60` mutations per 15 minutes (`rl-admin-write`, failing closed with `503` when Redis is unavailable in production). `POST /api/admin/audit/ghost-accounts/:id/resend-confirmation` adds a fail-closed `5` requests per 15 minutes per-admin bucket (`rl-admin-resend`).
+
+**Invite routes and Web Vitals** declare explicit policies through `src/lib/rateLimitPolicy.ts`. Invite limiters fail closed (`503`) on Redis outages: `preview` (`30/min/IP`), `redeem` (`10/min/user`), `reset` (`10/hr/doc`), `email` (`30` recipients `/hr/caller`), and `resend` (`1/5 min/invite`). `POST /api/web-vitals` enforces `30/min/IP` (`204` on drop), failing closed on Redis outages and using a bounded in-memory limiter when Redis is unconfigured.
 
 A response that a limiter charges carries `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset` (ISO timestamp). A verified `/api/mcp` call carries none of them. A media read, an icon read, a link-preview read and a card read report their own limiter's numbers in those headers. On `429`, the body is the house envelope with code `RATE_LIMIT_EXCEEDED`, and a `Retry-After` header carries the seconds until the window resets.
 

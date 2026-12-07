@@ -110,6 +110,8 @@ Five shared IP limiters cover most requests except `/health`, `/health/*` and a 
 - Link previews have their own budget, ten times the global one. It covers every request to `/api/metadata`, `/api/metadata/image` and `/api/metadata/archive`.
 - The social card has its own budget, four times the global one. It covers every request to `/api/documents/:documentId/card.png`, so crawlers never spend a reader's budget.
 - Dedicated route limiters cover `GET /api/documents/:slug/markdown` (`60` requests per minute per IP), `POST /api/documents/:documentId/duplicate` (`10` requests per 15 minutes per user), and `GET /api/connected-apps/clients/:clientId/redirects` (`30` requests per minute per user).
+- Fail-closed invite limiters return `503` when Redis is unavailable: `preview` (`30/min/IP`), `redeem` (`10/min/user`), `reset` (`10/hr/doc`), `email` (`30` recipients `/hr/caller`), and `resend` (`1/5 min/invite`).
+- `POST /api/web-vitals` enforces `30` beacons per minute per IP (`204` on drop), failing closed on Redis outages and falling back to a bounded in-memory limiter when Redis is unconfigured.
 - Every other route spends from the global budget, and that includes the upload `POST` on the same media path.
 - An `/api/mcp` call with an accepted OAuth token spends no global budget. Its tool calls spend a per-person budget instead (see the [MCP reference](../mcp/reference.md)). A request without an accepted token still spends it. When an address has no budget left, every `/api/mcp` call from it gets a `429`, an accepted one too.
 - The media, favicon, link-preview and card multipliers are fixed in the source. No environment variable changes them.
@@ -118,7 +120,7 @@ Five shared IP limiters cover most requests except `/health`, `/health/*` and a 
 
 Every response that a limiter charges carries `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset`. A `429` also carries `Retry-After`, in seconds.
 
-Two behaviours to plan for. A request that arrives with neither `x-forwarded-for` nor `x-real-ip` skips all five limiters, which is why a direct local call is never limited. And when Redis is unavailable all five limiters pass every request rather than refusing them.
+Two behaviours to plan for. A request that arrives with neither `x-forwarded-for` nor `x-real-ip` skips the five shared IP limiters, which is why a direct local call is never limited. When Redis is unavailable, those shared IP limiters fail open, while admin mutations, invite routes, and `POST /api/web-vitals` fail closed.
 
 The limit is low for bulk work. Next step: prefer one large write over many small ones, and read [Quickstart](quickstart.md) before importing.
 

@@ -98,7 +98,9 @@ s3cmd setacl --acl-private --recursive s3://<BUCKET>/production/
 
 A CDN in front of the bucket keeps its cached copies until they expire, so set a short edge cache time first.
 
-**`MEDIA_COOKIE_SECRET`** must be 32 characters or more, for example `openssl rand -hex 32`. Empty means nobody can load a Private document's media.
+**`MEDIA_COOKIE_SECRET`** must be 32 characters or more, for example `openssl rand -hex 32`. Empty means nobody can load an Invite only document's media.
+
+**`INVITE_LINK_SECRET`** must be 32 characters or more, for example `openssl rand -hex 32`. Set the exact same value on `rest-api` and `hocuspocus-worker`. Empty fails invite links and email invites closed (`503`). Never reuse `MEDIA_COOKIE_SECRET` or `EMAIL_UNSUBSCRIBE_SECRET`.
 
 **`REDIS_PASSWORD`** must be 32 characters or more, for example `openssl rand -hex 32`. Redis runs with `--requirepass`, so other containers on the Docker network cannot read or write the queues without it. Empty stops `docker compose up`. `redis-exporter` reads its copy from `.env.observability`.
 
@@ -169,11 +171,11 @@ Next step: read [`apps/hocuspocus.server/Readme.md`](../../apps/hocuspocus.serve
 
 Most misconfiguration here fails quietly rather than loudly. [Install](install.md) lists the silent ones together. Three are worth repeating here.
 
-**Redis unavailable turns rate limiting off**, and every request passes. That is deliberate, because the other choice refused every request while Redis recovered. But a Redis problem then widens your exposure instead of narrowing it.
+**Redis unavailable affects rate limiters by surface.** Global IP limiters fail open so normal document reads keep working while Redis recovers. Abuse-sensitive routes fail closed (`503`) on Redis errors: admin mutations, ghost confirmation resends, invite preview/redeem/reset/email/resend, and `POST /api/web-vitals` (which uses a bounded in-memory fallback when Redis is unconfigured).
 
 **An upload cap under 1 MB is ignored** and floored to 10 MB, with a warning at startup. Next step: read the startup log after a cap change.
 
-**A Private document's images do not load** when `MEDIA_COOKIE_SECRET` is unset, or when the REST API is on a different site from the webapp. The browser sends the media cookie only to the same site, such as `docs.plus` and `prodback.docs.plus`. Next step: set the secret, keep both hosts under one domain, and read [ENV.md](../../apps/hocuspocus.server/ENV.md#private-media).
+**An Invite only document's images do not load** when `MEDIA_COOKIE_SECRET` is unset, or when the REST API is on a different site from the webapp. The browser sends the media cookie only to the same site, such as `docs.plus` and `prodback.docs.plus`. Only the owner and active `DocumentGrant` holders receive media on Invite only pads. Next step: set the secret, keep both hosts under one domain, and read [ENV.md](../../apps/hocuspocus.server/ENV.md#private-media).
 
 ## Email in 5 minutes
 

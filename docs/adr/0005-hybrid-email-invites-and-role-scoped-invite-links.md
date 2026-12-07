@@ -23,7 +23,7 @@ Tokens ride strictly in `/invite#<token>` URL fragments so browsers never send t
 ### 2. Role-scoped invite links (`DocumentInviteLink`)
 
 - Never grant `Full access` (enforced by Zod and Postgres `CHECK ("role" <> 'full')`).
-- Offer only roles strictly above the document's `generalAccess` floor.
+- Offer only roles strictly above the document's `generalAccess` floor. Widening `generalAccess` revokes active invite links that fall at or below the new floor inside the locked transaction, and preview and redeem also refuse links at or below the current floor.
 - Enforce one live link per `(documentId, role)` via a partial unique index `WHERE "revokedAt" IS NULL`.
 - Bounded expiration: `1`, `7` (default), or `30` days.
 - Removing a collaborator stamps `DocumentGrant.revokedAt`. Any link created on or before `revokedAt` cannot re-admit that user; resetting the link mints a new row with a newer `createdAt` that can.

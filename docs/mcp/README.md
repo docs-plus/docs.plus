@@ -202,27 +202,29 @@ Each Connect section above says which address to expect. If the address is not t
 
 You ask in your own words. To point at one document, paste its link or give its title. The AI app picks the tool, and it may show the tool name when it asks for your permission.
 
-| Tool                 | What it does                                                                | You could ask                                                          |
-| -------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `find_documents`     | Lists or finds your documents, or searches public ones, by title            | "Find my docs.plus document called Launch plan."                       |
-| `create_document`    | Makes a new public or **Invite only** document that you own                 | "Create a docs.plus document called Trip plan and write an outline."   |
-| `get_outline`        | Shows the headings of a document                                            | "Show me the TOC of my launch plan."                                   |
-| `read_document`      | Reads a whole document, or one section                                      | "Summarize the Budget section."                                        |
-| `append_to_document` | Adds text at the end of a document you own                                  | "Add a Next steps section at the end."                                 |
-| `replace_text`       | Changes words inside one paragraph, in a document you own                   | "In the Budget section, change 'high' to 'low'."                       |
-| `edit_blocks`        | Adds, replaces or removes paragraphs at one spot in a section you own       | "Add a paragraph about catering after the second paragraph of Budget." |
-| `move_block`         | Moves one paragraph, picture or video to another spot in the same section   | "In Budget, move the chart picture below the cost table."              |
-| `rewrite_section`    | Writes one section's text again and keeps its pictures, videos and files    | "Rewrite the Budget section in plain words. Keep its pictures."        |
-| `list_chat_rooms`    | Lists the headings that have a chat                                         | "Which sections have a discussion?"                                    |
-| `read_chat_thread`   | Reads the chat under one heading                                            | "What did people say about the Timeline?"                              |
-| `post_chat_message`  | Posts a message in the chat under one heading, as you, in your own document | "Post a short summary of this thread in its chat."                     |
+| Tool                 | What it does                                                                    | You could ask                                                          |
+| -------------------- | ------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `find_documents`     | Lists your own and shared documents, or searches public ones, by title          | "Find my docs.plus document called Launch plan."                       |
+| `create_document`    | Makes a new public or **Invite only** document that you own                     | "Create a docs.plus document called Trip plan and write a TOC."        |
+| `get_outline`        | Shows the headings of a document                                                | "Show me the TOC of my launch plan."                                   |
+| `read_document`      | Reads a whole document, or one section                                          | "Summarize the Budget section."                                        |
+| `get_changes`        | Summarizes sections that changed since your Last left time or a given timestamp | "What changed in Launch plan since I last read it?"                    |
+| `append_to_document` | Adds text at the end of a document you can write to                             | "Add a Next steps section at the end."                                 |
+| `replace_text`       | Changes words inside one paragraph                                              | "In the Budget section, change 'high' to 'low'."                       |
+| `edit_blocks`        | Adds, replaces or removes paragraphs at one spot in a section                   | "Add a paragraph about catering after the second paragraph of Budget." |
+| `move_block`         | Moves one paragraph, picture or video to another spot in the same section       | "In Budget, move the chart picture below the cost table."              |
+| `rewrite_section`    | Writes one section's text again and keeps its pictures, videos and files        | "Rewrite the Budget section in plain words. Keep its pictures."        |
+| `list_chat_rooms`    | Lists the headings that have a chat                                             | "Which sections have a discussion?"                                    |
+| `read_chat_thread`   | Reads the chat under one heading                                                | "What did people say about the Timeline?"                              |
+| `post_chat_message`  | Posts a message in the chat under one heading, as you (labeled `via AI`)        | "Post a short summary of this thread in its chat."                     |
 
 **If the AI app opens docs.plus in a browser instead,** stop it. That browser is not signed in as you, so a document it makes does not belong to you. Check that docs.plus is on for this chat: in Claude, **+ › Connectors**; in ChatGPT, the tools menu. Then ask it to use the docs.plus tools.
 
 ## What the AI app can and cannot do
 
-- It reads only documents you can open in docs.plus yourself. A private document opens for its owner only.
-- It writes and posts in chat only in documents you own. It refuses any other document, even a public one you can edit.
+- It reads only documents you can open in docs.plus yourself. An **Invite only** document opens for its owner and signed-in people with an active grant.
+- Each document carries an owner-set **Agent access** policy in Share: **Owner only** (default), **Collaborators who can edit**, **Read only**, or **Disabled**. Under **Owner only**, the AI app writes and posts only in documents you own. Under **Collaborators who can edit**, signed-in collaborators with **Full access** or **Can edit** may also write and post. **Read only** blocks all AI writes and posts, and **Disabled** blocks all AI access.
+- Every chat message posted through a connected app displays a `via AI` badge in heading chat, and document edits appear as Connected app in Version history.
 - It can create a new document. You own it. By default it is public (other people can find it by title, open it and edit it), or the AI app can create it as **Invite only** directly with `private: true`. You can also change access later in docs.plus.
 - It edits only the spot it names. It reads the section first, then changes words inside one paragraph, adds, replaces or removes whole paragraphs at one numbered position, or moves one block inside the section.
 - It can write the text of a whole section again. Every picture, video and file in that section stays as it is; the AI app only chooses where each one stands.
@@ -251,7 +253,7 @@ When a tool fails, docs.plus sends the AI app a message. The AI app may show it 
 
 | What you see                                                                                                                                          | What to do                                                                                                                                       |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `slug: "…" belongs to another person.`                                                                                                                | Make the change in docs.plus yourself. The AI app writes only in documents you own.                                                              |
+| `slug: "…" belongs to another person.`                                                                                                                | Make the change in docs.plus yourself, or ask the owner to set **Agent access** to **Collaborators who can edit**.                               |
 | `slug: "…" has no owner. A connected app can write and post only in documents you own. Make a copy in docs.plus, or make this change there.`          | Open the document in docs.plus and click **Duplicate** to make your own copy, or edit it in docs.plus directly.                                  |
 | `slug: no document "…" is open to you.`                                                                                                               | Paste the document link. The document may be private, deleted, or the title may not match.                                                       |
 | `section_id: no chat room "…" in this document yet.`                                                                                                  | Open that heading's chat in docs.plus once, then ask again.                                                                                      |

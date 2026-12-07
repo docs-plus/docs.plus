@@ -28,15 +28,15 @@ Never ship it to a browser, a mobile application, or any client you do not contr
 
 ## What each credential can call
 
-**No credential needed.** The health paths, `GET /api/metadata`, `GET /api/metadata/icon`, `GET /api/metadata/image`, `GET /api/metadata/archive`, `GET /api/documents/:documentId/card.png`, reading one media file, `DELETE /api/plugins/hypermultimedia/session`, the email unsubscribe pages, `GET /api/email/health`, `GET /api/email/status`, and `POST /api/email/validate`.
+**No credential needed.** The health paths, `GET /api/metadata`, `GET /api/metadata/icon`, `GET /api/metadata/image`, `GET /api/metadata/archive`, `GET /api/documents/:documentId/card.png`, reading one media file, `DELETE /api/plugins/hypermultimedia/session`, `POST /api/documents/invites/preview`, `POST /api/web-vitals` (origin-gated `204`), the email unsubscribe pages, `GET /api/email/health`, `GET /api/email/status`, and `POST /api/email/validate`.
 
-A Private document's media is the exception. It serves only with its owner's `dp_media` cookie, and without one it answers `404`.
+An Invite only document's media is the exception. It serves only with the owner's or an active grantee's `dp_media` cookie, and without one it answers `404`.
 
 The unsubscribe link carries its own `token`, and that token is its only credential. A `GET` of the link checks the token and shows a confirm page. It changes nothing, so a mail link scanner cannot unsubscribe a reader. The page's button posts `confirm=yes` and gets an HTML result. Any other `POST` body is the RFC 8058 one-click post from a mail client, and it gets JSON.
 
 **A user token, optional.** Listing documents without the `ownerId` filter, reading one document by slug, reading raw Markdown for a public document (`GET /api/documents/:slug/markdown`, public reads only), the link hovercard read `GET /api/documents/:docName/hovercard`, and updating document metadata with `PUT /api/documents/:docId`. Sending a token here changes what you see rather than whether the call works.
 
-**A user token, required.** Listing your own documents, the whole document lifecycle — delete, restore, duplicate (non-anonymous users only; anonymous sessions get `403`), favorite or unfavorite, Last opened (`POST /api/documents/:documentId/opened`), permanently delete, empty the trash. Uploading media also requires a user token. So does `POST /api/plugins/hypermultimedia/session`, which sets the Private media cookie. So do `GET /api/connected-apps/redirects` and `GET /api/connected-apps/clients/:clientId/redirects` (non-anonymous users only; anonymous sessions get `403`), which the Connected apps and OAuth consent pages read. Both refuse a connected app's own token.
+**A user token, required.** Listing your own and shared documents (`scope=all|owned|shared|joined`), the whole document lifecycle — delete, restore, duplicate (non-anonymous users only; anonymous sessions get `403`), favorite or unfavorite, Last opened (`POST /api/documents/:documentId/opened`), permanently delete, empty the trash. Sharing and invite routes also require a user token: `GET /api/documents/:documentId/people`, general access and `invite-only` transitions, collaborator grant updates and self-leave (`DELETE /grants/me`), `PUT /api/documents/:documentId/settings`, invite link and email invite management, and `POST /api/documents/invites/redeem`. Uploading media also requires a user token. So does `POST /api/plugins/hypermultimedia/session`, which sets the Invite only media cookie. So do `GET /api/connected-apps/redirects` and `GET /api/connected-apps/clients/:clientId/redirects` (non-anonymous users only; anonymous sessions get `403`), which the Connected apps and OAuth consent pages read. Both refuse a connected app's own token.
 
 **Service-role only.** Reading and writing document content, every document version route, and `GET /api/documents/:documentId/changes`. The service-role email send, preview and bounce routes. The `content` and `ownerId` fields when creating a document.
 
@@ -64,9 +64,9 @@ Next step: if you are automating media, upload through a real signed-in account,
 
 `AUTH_UNAVAILABLE` is not a rejection. Your token may be valid and the check itself failed. Next step: retry with a backoff, and do not treat it as a sign-out.
 
-## Private documents are owner-only
+## Invite only documents admit the owner and active grantees
 
-A private document admits its owner and nobody else. An anonymous visitor and a signed-in non-owner are both refused, and so is every request when the owner is not yet set on the row.
+An Invite only document (`generalAccess = 'invite'`) admits its owner and signed-in collaborators who hold an active `DocumentGrant`. Anonymous visitors and ungranted signed-in callers are refused, and so is every request when the row has no owner.
 
 The refusal carries a hint at the top level of the body, beside the error, so a client can choose the right prompt.
 
@@ -80,4 +80,4 @@ The refusal carries a hint at the top level of the body, beside the error, so a 
 
 `access` is `sign-in-required` when signing in could help, and `denied` when it cannot.
 
-**The service-role key does not open a private document by slug.** That route enforces the owner gate and ignores the key. So an automation cannot discover a private document from its slug. Next step: capture the `documentId` when you create the document, and store it. For a document that already exists, its owner has to read it and hand you the id.
+**The service-role key does not open an Invite only document by slug.** That route enforces the access gate and ignores the key. So an automation cannot discover an Invite only document from its slug. Next step: capture the `documentId` when you create the document, and store it. For a document that already exists, its owner has to read it and hand you the id.

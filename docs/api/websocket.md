@@ -55,29 +55,35 @@ A public document accepts a connection with no token at all. That is deliberate 
 
 Send a token when you have one. It is what gives the change an author, so version history can name who wrote what. Restore (`history.revert`) also needs that token and a writable connection. A visitor may read history. A visitor cannot restore.
 
-## Private documents admit the owner only
+## Invite only documents and four-tier access
 
-When a document is private, only its owner may connect. An anonymous visitor is refused, and so is a signed-in person who does not own it.
+Each document has a `generalAccess` floor (`edit`, `comment`, `view`, or `invite`) and optional per-user `DocumentGrant` roles (`full`, `edit`, `comment`, `view`). On connect, `onAuthenticate` loads metadata, purge tombstones, and the caller's active grant in one SQL query. Effective access is `max(generalAccess, personalRole)`.
 
-Two edge cases behave the way a careful reader would want, and both are intentional.
+When a document is **Invite only** (`generalAccess = 'invite'`), only its owner and signed-in collaborators with an active grant may connect. Anonymous visitors and ungranted signed-in callers are refused.
 
-A private document whose owner is not yet set refuses everyone. And when the server cannot look the document up, it refuses rather than assuming the document is public. Next step: treat a refusal as final, and do not retry it as though it were a network error.
+Two fail-closed rules stay intentional. An Invite only document with no owner refuses everyone. When the server cannot look up metadata or grants, it refuses rather than assuming the document is public. Next step: treat an access refusal as final, and do not retry it like a network drop.
 
-## Read-only documents
+## Read-only connections and live close codes
 
-When a document is marked read-only and you are not its owner, the connection is accepted and marked read-only. You receive changes and your writes do not apply.
+Hocuspocus keeps `authorizedScope` binary. Connections with effective role `owner`, `full`, or `edit` connect read-write. Connections with `comment` or `view` connect read-only: you receive updates, and document writes do not apply. Chat posting permissions are enforced separately in Supabase RLS.
 
-Next step: check the document's `readOnly` flag through the REST metadata read, so your interface can disable editing before somebody types.
+Two custom close codes handle live access changes while a socket is open:
+
+- **`4409` (`Document access removed`):** Preceded by stateless `{ "type": "accessRemoved" }`. Sent when a document moves to Invite only without keeping the caller or when an Invite only grant is revoked. Clients stop reconnecting and wipe local IndexedDB state.
+- **`4410` (`Document access changed`):** Sent when a caller's role or general access changes without eviction. Clients reconnect, re-authenticate, and refresh document metadata.
+
+Next step: read `generalAccess` and `effectiveRole` from the REST metadata response so your interface locks editing before anyone types.
 
 ## Version history messages
 
 History travels over the same socket as stateless messages. The client sends `{ msg: 'history', type, … }`. The server answers only that connection, with `{ msg: 'history.response', type, response }`.
 
-| `type`           | You send                   | `response`                                                                             |
-| ---------------- | -------------------------- | -------------------------------------------------------------------------------------- |
-| `history.list`   | `beforeVersion?`, `since?` | `{ versions, hasMore, nextBefore?, beforeVersion?, anchor?, profiles, clientAuthors }` |
-| `history.watch`  | `version`                  | That version with its Yjs bytes, or `null`                                             |
-| `history.revert` | `version`                  | `{ restoredFrom, backupVersion }`                                                      |
+| `type`            | You send                                   | `response`                                                                             |
+| ----------------- | ------------------------------------------ | -------------------------------------------------------------------------------------- |
+| `history.list`    | `beforeVersion?`, `since?`                 | `{ versions, hasMore, nextBefore?, beforeVersion?, anchor?, profiles, clientAuthors }` |
+| `history.watch`   | `version`                                  | That version with its Yjs bytes, or `null`                                             |
+| `history.revert`  | `version`                                  | `{ restoredFrom, backupVersion }`                                                      |
+| `history.section` | `mode` (`changed-toc` \| `heading-status`) | Changed heading IDs or one heading's last-change status since `since`                  |
 
 Every list and watch reply, success or failure, repeats the `since`, `version` and `beforeVersion` you sent. They sit at the top level of the frame, beside `response`. Use them to match a reply to its request.
 

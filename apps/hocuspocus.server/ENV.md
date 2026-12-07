@@ -159,25 +159,33 @@ Read by `src/lib/prisma.ts` from the validated config only. There are no runtime
 
 ## Storage
 
-| Variable                       | Type    | Default                  | Notes                                                                             |
-| ------------------------------ | ------- | ------------------------ | --------------------------------------------------------------------------------- |
-| `PERSIST_TO_LOCAL_STORAGE`     | boolean | `false`                  | `true` uses local disk; otherwise S3-compatible                                   |
-| `LOCAL_STORAGE_PATH`           | string  | `./temp/hypermultimedia` | The local adapter reads `process.env` directly, so the schema value is not used.  |
-| `DO_STORAGE_ENDPOINT`          | string  | `''`                     | S3-compatible endpoint (DigitalOcean Spaces)                                      |
-| `DO_STORAGE_REGION`            | string  | `us-east-1`              |                                                                                   |
-| `DO_STORAGE_BUCKET`            | string  | `''`                     |                                                                                   |
-| `DO_STORAGE_ACCESS_KEY_ID`     | string  | `''`                     |                                                                                   |
-| `DO_STORAGE_SECRET_ACCESS_KEY` | string  | `''`                     |                                                                                   |
-| `DO_STORAGE_MAX_FILE_SIZE`     | number  | `10485760` (10 MB)       | Max upload size for hypermultimedia (`/api/plugins/hypermultimedia/:documentId`). |
-| `MEDIA_COOKIE_SECRET`          | string  | `''`                     | Signs the media cookie for Private documents. Empty, or 32 characters or more.    |
+| Variable                       | Type    | Default                  | Notes                                                                                                       |
+| ------------------------------ | ------- | ------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| `PERSIST_TO_LOCAL_STORAGE`     | boolean | `false`                  | `true` uses local disk; otherwise S3-compatible                                                             |
+| `LOCAL_STORAGE_PATH`           | string  | `./temp/hypermultimedia` | The local adapter reads `process.env` directly, so the schema value is not used.                            |
+| `DO_STORAGE_ENDPOINT`          | string  | `''`                     | S3-compatible endpoint (DigitalOcean Spaces)                                                                |
+| `DO_STORAGE_REGION`            | string  | `us-east-1`              |                                                                                                             |
+| `DO_STORAGE_BUCKET`            | string  | `''`                     |                                                                                                             |
+| `DO_STORAGE_ACCESS_KEY_ID`     | string  | `''`                     |                                                                                                             |
+| `DO_STORAGE_SECRET_ACCESS_KEY` | string  | `''`                     |                                                                                                             |
+| `DO_STORAGE_MAX_FILE_SIZE`     | number  | `10485760` (10 MB)       | Max upload size for hypermultimedia (`/api/plugins/hypermultimedia/:documentId`).                           |
+| `MEDIA_COOKIE_SECRET`          | string  | `''`                     | Signs the media cookie for Invite only documents. Empty, or 32 characters or more.                          |
+| `INVITE_LINK_SECRET`           | string  | `''`                     | Signs role-scoped invite links (`dpi_`) and direct email invites (`dpe_`). Empty, or 32 characters or more. |
 
 ### Private media
 
-`MEDIA_COOKIE_SECRET` signs the `dp_media` cookie. The webapp asks for that cookie after sign-in, and the browser sends it on every media request. A Private document's media loads only for its owner, with a valid cookie.
+`MEDIA_COOKIE_SECRET` signs the `dp_media` cookie. The webapp asks for that cookie after sign-in, and the browser sends it on every media request. An Invite only document's media loads only for its owner and active `DocumentGrant` holders, with a valid cookie.
 
-- **Unset fails closed.** Nobody can load a Private document's media, `POST /api/plugins/hypermultimedia/session` answers `503`, and REST logs one warning at start. Public documents are not affected.
+- **Unset fails closed.** Nobody can load an Invite only document's media, `POST /api/plugins/hypermultimedia/session` answers `503`, and REST logs one warning at start. Public documents are not affected.
 - **REST must be same-site with the webapp**, for example `docs.plus` and `prodback.docs.plus`. A cookie from another site is not sent with an image request.
-- Set it on `rest-api`, then recreate that container. Never reuse `EMAIL_UNSUBSCRIBE_SECRET` here.
+- Set it on `rest-api`, then recreate that container. Never reuse `EMAIL_UNSUBSCRIBE_SECRET` or `INVITE_LINK_SECRET` here.
+
+### Invite links and direct email invites
+
+`INVITE_LINK_SECRET` signs domain-separated HMAC-SHA256 tokens for role-scoped invite links (`dpi:`) and direct email invites (`dpe:`). Generate one with `openssl rand -hex 32`.
+
+- **Unset fails closed.** The process boots, and invite routes and worker invite mail fail closed (`503`) until a secret of 32 characters or more is set.
+- **Provision identically on `rest-api` and `hocuspocus-worker`.** BullMQ carries `inviteId` only; the worker derives the `dpe_` HMAC token at send time, so a mismatch breaks email invite redemption. Never reuse `MEDIA_COOKIE_SECRET` or `EMAIL_UNSUBSCRIBE_SECRET` here.
 
 ## Link metadata
 
@@ -227,24 +235,28 @@ The rules:
 - SendGrid is not supported. `EMAIL_PROVIDER=sendgrid` is `invalid`. Use the SendGrid SMTP relay with `EMAIL_PROVIDER=smtp` instead. `SENDGRID_API_KEY` stays in the schema only so that a leftover key reads `invalid`.
 - There is no `SMTP_FROM_NAME`. Put a display name in `EMAIL_FROM`.
 
-| Variable                           | Type   | Default             |
-| ---------------------------------- | ------ | ------------------- |
-| `EMAIL_PROVIDER`                   | string | —                   |
-| `EMAIL_FROM`                       | string | —                   |
-| `RESEND_API_KEY`                   | string | —                   |
-| `RESEND_WEBHOOK_SECRET`            | string | —                   |
-| `SENDGRID_API_KEY`                 | string | —                   |
-| `SMTP_HOST`                        | string | `''`                |
-| `SMTP_PORT`                        | number | `587`               |
-| `SMTP_USER`                        | string | `''`                |
-| `SMTP_PASS`                        | string | `''`                |
-| `SMTP_SECURE`                      | string | —                   |
-| `NEW_DOCUMENT_NOTIFICATION_EMAILS` | list   | `[]`                |
-| `APP_URL`                          | string | `https://docs.plus` |
-| `EMAIL_UNSUBSCRIBE_SECRET`         | string | `''`                |
-| `EMAIL_WORKER_CONCURRENCY`         | number | `3`                 |
-| `EMAIL_RATE_LIMIT_MAX`             | number | `50`                |
-| `EMAIL_RATE_LIMIT_DURATION`        | number | `60000`             |
+| Variable                            | Type   | Default             |
+| ----------------------------------- | ------ | ------------------- |
+| `EMAIL_PROVIDER`                    | string | —                   |
+| `EMAIL_FROM`                        | string | —                   |
+| `EMAIL_REPLY_TO`                    | string | —                   |
+| `RESEND_API_KEY`                    | string | —                   |
+| `RESEND_WEBHOOK_SECRET`             | string | —                   |
+| `SENDGRID_API_KEY`                  | string | —                   |
+| `SMTP_HOST`                         | string | `''`                |
+| `SMTP_PORT`                         | number | `587`               |
+| `SMTP_USER`                         | string | `''`                |
+| `SMTP_PASS`                         | string | `''`                |
+| `SMTP_SECURE`                       | string | —                   |
+| `NEW_DOCUMENT_NOTIFICATION_EMAILS`  | list   | `[]`                |
+| `APP_URL`                           | string | `https://docs.plus` |
+| `EMAIL_UNSUBSCRIBE_SECRET`          | string | `''`                |
+| `EMAIL_UNSUBSCRIBE_SECRET_PREVIOUS` | string | `''`                |
+| `EMAIL_WORKER_CONCURRENCY`          | number | `3`                 |
+| `EMAIL_RATE_LIMIT_MAX`              | number | `50`                |
+| `EMAIL_RATE_LIMIT_DURATION`         | number | `60000`             |
+
+`EMAIL_REPLY_TO` sets an optional `Reply-To` header on outgoing notification and invite emails. `EMAIL_UNSUBSCRIBE_SECRET_PREVIOUS` holds a prior 32+ character signing key during rotation so existing 90-day unsubscribe links stay valid.
 
 Production also needs `EMAIL_UNSUBSCRIBE_SECRET` and `PUBLIC_RESTAPI_URL`. Without the URL, the one-click `List-Unsubscribe` header is dropped. The docs.plus deploy workflows refuse to deploy when any of these four is empty: `EMAIL_PROVIDER`, `EMAIL_FROM`, `EMAIL_UNSUBSCRIBE_SECRET` and `PUBLIC_RESTAPI_URL`.
 
