@@ -31,8 +31,9 @@ import { yUndoPluginKey } from '@tiptap/y-tiptap'
 import {
   canEditDocumentMetadata,
   isDocumentOwner,
-  resolveGeneralAccess
-} from '@utils/isDocumentOwner'
+  resolveGeneralAccess,
+  selectCallerUserId
+} from '@utils/documentAccessPolicy'
 import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
 import { releasePadEditMode } from '@utils/releasePadEditMode'
 import { plainTitle } from '@utils/titleWrite'
@@ -242,7 +243,7 @@ const MobilePadTitle = () => {
   const metadata = useStore((state) => state.settings.metadata)
   const openDialog = useStore((state) => state.openDialog)
   const isKeyboardOpen = useStore((state) => state.isKeyboardOpen)
-  const profileId = useAuthStore((state) => state.profile?.id ?? state.session?.id)
+  const profileId = useAuthStore(selectCallerUserId)
   const canEditMetadata = useStore((state) =>
     canEditDocumentMetadata(state.settings.metadata, profileId)
   )

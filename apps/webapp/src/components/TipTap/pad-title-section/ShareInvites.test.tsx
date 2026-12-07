@@ -93,7 +93,7 @@ import PadTitle from './PadTitle'
 import SharePopover from './SharePopover'
 import ShareSheet from './ShareSheet'
 import type { DocumentInviteLink, DocumentSharingData, PendingEmailInvite } from './types'
-import { getAllowedInviteLinkRoles } from './utils/shareConfig'
+import { formatShortExpiryDate, getAllowedInviteLinkRoles } from './utils/shareConfig'
 
 const OWNER_ID = '11111111-1111-4111-8111-111111111111'
 const COLLAB_ID = '22222222-2222-4222-8222-222222222222'
@@ -416,7 +416,7 @@ describe('Share invites and chip composer', () => {
       ).not.toBeInTheDocument()
     })
 
-    it('wires Copy invite link in desktop PadTitle quick menu for managers on Invite only docs', async () => {
+    it('wires Copy invite link in desktop PadTitle quick menu and fetches current links first on cold cache', async () => {
       const createdLink = makeInviteLink({ url: 'https://docs.plus/invite#dpi_quick.sig' })
       const requests: { url: string; method: string; body?: unknown }[] = []
       global.fetch = jest.fn(async (input, init) => {
@@ -424,6 +424,12 @@ describe('Share invites and chip composer', () => {
         const method = init?.method ?? 'GET'
         const body = init?.body ? JSON.parse(String(init.body)) : undefined
         requests.push({ url, method, body })
+        if (url.endsWith('/people')) {
+          return {
+            ok: true,
+            json: async () => ({ success: true, data: makePeoplePayload({ inviteLinks: [] }) })
+          } as Response
+        }
         return { ok: true, json: async () => ({ success: true, data: createdLink }) } as Response
       }) as unknown as typeof fetch
 
@@ -435,6 +441,13 @@ describe('Share invites and chip composer', () => {
 
       await waitFor(() =>
         expect(requests).toContainEqual({
+          url: 'http://rest.test/api/documents/doc-invite-1/people',
+          method: 'GET',
+          body: undefined
+        })
+      )
+      await waitFor(() =>
+        expect(requests).toContainEqual({
           url: 'http://rest.test/api/documents/doc-invite-1/invite-links',
           method: 'POST',
           body: { role: 'edit', expiryDays: 7 }
@@ -443,6 +456,61 @@ describe('Share invites and chip composer', () => {
       await waitFor(() =>
         expect(copyToClipboard).toHaveBeenCalledWith('https://docs.plus/invite#dpi_quick.sig')
       )
+    })
+
+    it('reuses existing lower-role or custom-expiry links on cold cache without overwriting or minting edit, and aborts on fetch failure', async () => {
+      const existingViewLink = makeInviteLink({
+        id: 'link-view-30d',
+        role: 'view',
+        expiresAt: futureIso(30),
+        url: 'https://docs.plus/invite#dpi_view30d.sig'
+      })
+      const postSpy = jest.fn()
+      global.fetch = jest.fn(async (input, init) => {
+        const url = String(input)
+        if (url.endsWith('/people')) {
+          return {
+            ok: true,
+            json: async () => ({
+              success: true,
+              data: makePeoplePayload({ inviteLinks: [existingViewLink] })
+            })
+          } as Response
+        }
+        postSpy(url, init?.method)
+        return { ok: true, json: async () => ({ success: true, data: {} }) } as Response
+      }) as unknown as typeof fetch
+
+      const { unmount } = renderWithProviders(<PadTitle />)
+      fireEvent.click(screen.getByRole('button', { name: 'More share options' }))
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Copy invite link' }))
+
+      await waitFor(() =>
+        expect(copyToClipboard).toHaveBeenCalledWith('https://docs.plus/invite#dpi_view30d.sig')
+      )
+      expect(postSpy).not.toHaveBeenCalled()
+
+      // When GET /people fails on cold cache, abort fail-closed with zero POST /invite-links.
+      unmount()
+      global.fetch = jest.fn(async (input, init) => {
+        const url = String(input)
+        if (url.endsWith('/people')) {
+          return {
+            ok: false,
+            status: 503,
+            json: async () => ({ success: false, error: { message: 'Service unavailable' } })
+          } as Response
+        }
+        postSpy(url, init?.method)
+        return { ok: true, json: async () => ({ success: true, data: {} }) } as Response
+      }) as unknown as typeof fetch
+
+      renderWithProviders(<PadTitle />)
+      fireEvent.click(screen.getByRole('button', { name: 'More share options' }))
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Copy invite link' }))
+
+      await waitFor(() => expect(toast.Error).toHaveBeenCalledWith('Service unavailable'))
+      expect(postSpy).not.toHaveBeenCalled()
     })
   })
 
@@ -715,7 +783,13 @@ describe('Share invites and chip composer', () => {
 
       const requests: { url: string; method: string; body?: unknown }[] = []
       const activeLink = makeInviteLink({ role: 'edit' })
+      const viewLink = makeInviteLink({
+        id: 'link-view-1',
+        role: 'view',
+        url: 'https://docs.plus/invite#dpi_link-view-1.sig'
+      })
       const pending = [makePendingInvite({ id: 'inv-m1', email: 'maya@example.com', role: 'view' })]
+      const expiringGrantDate = '2027-01-15T00:00:00.000Z'
 
       global.fetch = jest.fn(async (input, init) => {
         const url = String(input)
@@ -729,7 +803,19 @@ describe('Share invites and chip composer', () => {
               success: true,
               data: makePeoplePayload({
                 effectiveRole: 'full',
-                inviteLinks: [activeLink],
+                grants: [
+                  {
+                    userId: COLLAB_ID,
+                    role: 'comment',
+                    email: 'bob@example.com',
+                    profile: { id: COLLAB_ID, display_name: 'Bob Collab' },
+                    grantedBy: OWNER_ID,
+                    createdAt: '2026-12-01T12:00:00.000Z',
+                    expiresAt: expiringGrantDate,
+                    effectiveRole: 'comment'
+                  }
+                ],
+                inviteLinks: [activeLink, viewLink],
                 pendingEmailInvites: pending
               })
             })
@@ -754,8 +840,11 @@ describe('Share invites and chip composer', () => {
 
       const { container } = renderWithProviders(<ShareSheet />)
 
-      // Overview: People with access count excludes pending invites; sticky Copy invite link is sole btn-primary.
+      // Overview: People with access count excludes pending invites; grant expiry badge renders on mobile too; sticky Copy invite link is sole btn-primary.
       await waitFor(() => expect(screen.getByText('People with access · 2')).toBeInTheDocument())
+      expect(
+        screen.getByText(`Expires ${formatShortExpiryDate(expiringGrantDate)}`)
+      ).toBeInTheDocument()
       expect(container.querySelectorAll('.btn-primary')).toHaveLength(1)
       expect(screen.getByRole('button', { name: 'Copy invite link' }).className).toContain(
         'btn-primary'
@@ -779,8 +868,12 @@ describe('Share invites and chip composer', () => {
         expect(requests.some((r) => r.url.endsWith('/invite-links/edit/reset'))).toBe(true)
       )
 
-      // Back to overview, then drill into pendingDetail: email rendered ONCE (never duplicated).
+      // Select Can view, navigate Back, and verify overview preserves the selected role.
+      fireEvent.click(within(roleGroup).getByRole('radio', { name: 'Can view' }))
       fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+      expect(
+        screen.getByRole('button', { name: /Anyone with this link can view/i })
+      ).toBeInTheDocument()
       fireEvent.click(screen.getByRole('button', { name: /maya@example\.com/i }))
 
       expect(screen.getByRole('heading', { name: 'maya@example.com' })).toBeInTheDocument()

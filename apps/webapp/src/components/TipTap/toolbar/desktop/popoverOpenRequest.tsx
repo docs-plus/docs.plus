@@ -1,5 +1,5 @@
 import { usePopoverState } from '@components/ui/Popover'
-import { isDocumentEditingLocked } from '@hooks/isDocumentEditingLocked'
+import { isDocumentEditingLocked } from '@utils/documentAccessPolicy'
 import { useEffect } from 'react'
 
 export type PopoverOpenRequest = {
@@ -41,3 +41,4 @@ function createPopoverOpenRequest(canOpen?: () => boolean): PopoverOpenRequest {
 // do not pull the whole toolbar into every editor bundle.
 export const insertMediaOpenRequest = createPopoverOpenRequest(() => !isDocumentEditingLocked())
 export const filterOpenRequest = createPopoverOpenRequest()
+export const shareOpenRequest = createPopoverOpenRequest()

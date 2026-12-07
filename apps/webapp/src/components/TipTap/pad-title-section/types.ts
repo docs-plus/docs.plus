@@ -7,8 +7,8 @@ import type {
   DocumentVisitorPerson,
   PendingEmailInvite
 } from '@hooks/useDocumentPeople'
+import type { DocumentGeneralAccess, DocumentGrantRole } from '@utils/documentAccessPolicy'
 import type { DocumentAgentAccessPolicy } from '@utils/fetchDocument'
-import type { DocumentGeneralAccess, DocumentGrantRole } from '@utils/isDocumentOwner'
 import type { IconType } from 'react-icons'
 
 export type { DocumentInviteLink, DocumentSharingGrant, PendingEmailInvite }
@@ -109,4 +109,30 @@ export interface AgentAccessPolicyOption {
   value: DocumentAgentAccessPolicy
   label: string
   description: string
+}
+
+export interface ShareRadioOption<T extends string> {
+  value: T
+  label: string
+  description?: string
+  hint?: string
+  icon?: IconType
+}
+
+export type ShareSurfaceVariant = 'popover' | 'sheet'
+
+export interface ShareInviteLinkState {
+  allowedRoles: readonly InviteLinkRoleOption[]
+  primaryLink: DocumentInviteLink | null
+  activeRole: InviteLinkRole | null
+  activeLink: DocumentInviteLink | null
+  activeExpiry: InviteLinkExpiryDays
+  copied: boolean
+  busy: boolean
+  isCreating: boolean
+  isResetting: boolean
+  copy: () => Promise<boolean>
+  selectRole: (role: InviteLinkRole) => void
+  selectExpiry: (days: InviteLinkExpiryDays) => void
+  reset: () => void
 }

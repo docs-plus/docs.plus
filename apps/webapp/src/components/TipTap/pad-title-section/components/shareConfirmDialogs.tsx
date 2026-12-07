@@ -2,11 +2,9 @@ import Button from '@components/ui/Button'
 import { DialogActions, ModalBody, ModalDescription, ModalHeading } from '@components/ui/Dialog'
 import { openConfirmDialog } from '@components/ui/dialogs/ConfirmDialog'
 import Select from '@components/ui/Select'
-import { Icons } from '@icons'
 import { useStore } from '@stores'
 import { resolveDisplayName } from '@utils/avatarFace'
-import type { DocumentGeneralAccess } from '@utils/isDocumentOwner'
-import { twMerge } from '@utils/twMerge'
+import type { DocumentGeneralAccess } from '@utils/documentAccessPolicy'
 import { createElement, useState } from 'react'
 
 import type {
@@ -20,6 +18,7 @@ import {
   RECENT_EDITOR_OPTIONS,
   RECENT_VISITOR_OPTIONS
 } from '../utils/shareConfig'
+import { ShareRadioGroup } from './ShareRadioGroup'
 
 const MAKE_PUBLIC_BODY: Record<Exclude<DocumentGeneralAccess, 'invite'>, string> = {
   view: 'Anyone with the link will be able to view this document.',
@@ -73,56 +72,6 @@ function summarizeNames(
   if (names.length <= 2) return names.join(', ')
   const rest = names.length - 2
   return `${names[0]}, ${names[1]}, and ${rest} more`
-}
-
-interface InlineChoiceGroupProps<T extends string> {
-  label: string
-  options: readonly { value: T; label: string; hint?: string }[]
-  value: T
-  onChange: (value: T) => void
-  disabled?: boolean
-}
-
-function InlineChoiceGroup<T extends string>({
-  label,
-  options,
-  value,
-  onChange,
-  disabled
-}: InlineChoiceGroupProps<T>) {
-  return (
-    <div role="radiogroup" aria-label={label} className="flex flex-col gap-1">
-      {options.map((opt) => {
-        const selected = opt.value === value
-        return (
-          <button
-            key={opt.value}
-            type="button"
-            role="radio"
-            aria-checked={selected}
-            disabled={disabled}
-            onClick={() => onChange(opt.value)}
-            className={twMerge(
-              'rounded-field flex min-h-11 w-full items-center justify-between gap-2 border px-3 py-2 text-left text-sm transition-colors',
-              'focus-visible:ring-primary focus-visible:ring-2 focus-visible:outline-none',
-              selected
-                ? 'border-primary/40 bg-primary/10 font-medium text-[var(--primary-ink)]'
-                : 'border-base-300 text-base-content hover:bg-base-200'
-            )}>
-            <span className="flex min-w-0 items-center gap-2">
-              <span className="truncate">{opt.label}</span>
-              {opt.hint ? (
-                <span className="text-meta text-base-content/60 shrink-0">{opt.hint}</span>
-              ) : null}
-            </span>
-            {selected ? (
-              <Icons.check size={16} className="text-primary shrink-0" aria-hidden />
-            ) : null}
-          </button>
-        )
-      })}
-    </div>
-  )
 }
 
 interface SwitchToInviteOnlyFieldsProps {
@@ -180,12 +129,13 @@ export function SwitchToInviteOnlyFields({
               options={[...RECENT_EDITOR_OPTIONS]}
             />
           ) : (
-            <InlineChoiceGroup
+            <ShareRadioGroup
               label="Recent editors"
               value={editorChoice}
               disabled={disabled}
               onChange={onEditorChoiceChange}
               options={RECENT_EDITOR_OPTIONS}
+              className="gap-1"
             />
           )}
         </div>
@@ -211,12 +161,13 @@ export function SwitchToInviteOnlyFields({
               options={[...RECENT_VISITOR_OPTIONS]}
             />
           ) : (
-            <InlineChoiceGroup
+            <ShareRadioGroup
               label="Recent visitors"
               value={visitorChoice}
               disabled={disabled}
               onChange={onVisitorChoiceChange}
               options={RECENT_VISITOR_OPTIONS}
+              className="gap-1"
             />
           )}
         </div>

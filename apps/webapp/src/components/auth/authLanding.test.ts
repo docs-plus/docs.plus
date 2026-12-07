@@ -85,6 +85,10 @@ describe('isEmbeddedWebView', () => {
     expect(isEmbeddedWebView('Mozilla/5.0 Outlook/4.2401')).toBe(true)
     expect(isEmbeddedWebView('Mozilla/5.0 Instagram 310.0')).toBe(true)
     expect(isEmbeddedWebView('Mozilla/5.0 [FBAN/FBIOS;FBAV/440.0]')).toBe(true)
+    expect(isEmbeddedWebView('Mozilla/5.0 [FB_IAB/FB4A;FBAV/440.0]')).toBe(true)
+    expect(isEmbeddedWebView('Mozilla/5.0 WhatsApp/2.24.1')).toBe(true)
+    expect(isEmbeddedWebView('Mozilla/5.0 Gmail/6.0')).toBe(true)
+    expect(isEmbeddedWebView('Mozilla/5.0 Line/14.1.0')).toBe(true)
   })
 
   it('does not flag standard desktop or mobile browsers', () => {

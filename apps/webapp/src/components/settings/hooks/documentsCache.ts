@@ -33,9 +33,7 @@ export interface DocumentsCache {
   removeDocuments(documentIds: string[]): Promise<Rollback | null>
   patchDocument(documentId: string, fields: Partial<OwnedDocument>): Promise<Rollback | null>
   setFavorite(documentId: string, isFavorite: boolean): Promise<Rollback | null>
-  /** The copy's place is the server's to decide, so this only marks the list stale. */
-  addDuplicate(): void
-  /** Refetch all lists under this prefix after membership changes such as leaving a grant. */
+  /** Refetch all lists under this prefix when the server owns row order (duplicates, membership). */
   invalidate(): void
 }
 
@@ -101,13 +99,9 @@ function useDocumentPagesCache(prefix: QueryKey): DocumentsCache {
         edit((pages) => patchDocumentInPages(pages, documentId, fields)),
       setFavorite: (documentId, isFavorite) =>
         edit((pages) => setFavoriteInPages(pages, documentId, isFavorite)),
-      addDuplicate() {
-        // Refetch, never patch. A copy has no `lastOpenedAt`, so under `lastOpenedAt_desc`
-        // the server sorts it last, past the loaded window. A patch put it near the top and
-        // the refetch then removed it, so the row flashed and vanished.
-        queryClient.invalidateQueries(filter)
-      },
       invalidate() {
+        // Refetch, never patch inserts: a copy has no `lastOpenedAt`, so under `lastOpenedAt_desc`
+        // the server sorts it last, past the loaded window.
         queryClient.invalidateQueries(filter)
       }
     }

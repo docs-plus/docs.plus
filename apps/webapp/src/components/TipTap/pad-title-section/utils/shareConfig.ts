@@ -1,10 +1,10 @@
 import { Icons } from '@icons'
-import type { DocumentAgentAccessPolicy } from '@utils/fetchDocument'
 import type {
   DocumentEffectiveRole,
   DocumentGeneralAccess,
   DocumentGrantRole
-} from '@utils/isDocumentOwner'
+} from '@utils/documentAccessPolicy'
+import type { DocumentAgentAccessPolicy } from '@utils/fetchDocument'
 import { BsReddit } from 'react-icons/bs'
 import { FaFacebook } from 'react-icons/fa'
 import { FaLinkedin, FaSquareXTwitter, FaWhatsapp } from 'react-icons/fa6'
@@ -30,6 +30,7 @@ import type {
 export const REMOVE_ACCESS_OPTION_VALUE = '__remove__'
 export const MAX_EMAIL_INVITES_PER_REQUEST = 10
 export const DEFAULT_INVITE_LINK_EXPIRY_DAYS: InviteLinkExpiryDays = 7
+export const SHARE_TABS = [{ label: 'Share' }, { label: 'Publish' }] as const
 
 /** Matches the server `HOUSE_EMAIL_REGEX` so client chip checks stay in lockstep with the API. */
 export const HOUSE_EMAIL_REGEX = /^[\w-]+(\.[\w-]+)*@([a-z\d-]+(\.[a-z\d-]+)*\.[a-z]{2,7})$/i
@@ -188,6 +189,51 @@ const GENERAL_FLOOR_RANK: Record<DocumentGeneralAccess, number> = {
 
 export function getGeneralAccessOption(access: DocumentGeneralAccess): GeneralAccessOption {
   return GENERAL_ACCESS_OPTIONS.find((item) => item.value === access) ?? GENERAL_ACCESS_OPTIONS[3]
+}
+
+export function getGeneralAccessIcon(access: DocumentGeneralAccess) {
+  switch (access) {
+    case 'invite':
+      return Icons.lock
+    case 'view':
+      return Icons.eye
+    case 'comment':
+      return Icons.comment
+    case 'edit':
+      return Icons.pencil
+  }
+}
+
+export function canUseWebShare(): boolean {
+  return typeof navigator !== 'undefined' && typeof navigator.share === 'function'
+}
+
+export function triggerNativeShare(args: { title: string; text?: string; url: string }): void {
+  if (!canUseWebShare()) return
+  navigator.share({ title: args.title, text: args.text, url: args.url }).catch(() => {})
+}
+
+/**
+ * Direction C P4: max ONE `btn-primary` per view. Footer Copy link steps down to `'cancel'`
+ * ONLY when another inline `btn-primary` is actually rendered in the active view
+ * (`OpenDocumentNotice` on Share tab, or `InviteLinkSection` on desktop Share tab for managers).
+ */
+export function resolveShareCopyLinkVariant(args: {
+  copied: boolean
+  surface: 'popover' | 'sheet'
+  visibleTab: 'Share' | 'Publish'
+  isOpenDocument: boolean
+  generalAccess: DocumentGeneralAccess
+  canManageAccess: boolean
+}): 'success' | 'cancel' | 'primary' {
+  if (args.copied) return 'success'
+  const hasInlineOpenNoticePrimary = args.visibleTab === 'Share' && args.isOpenDocument
+  const hasInlineInviteLinkPrimary =
+    args.surface === 'popover' &&
+    args.visibleTab === 'Share' &&
+    args.generalAccess === 'invite' &&
+    args.canManageAccess
+  return hasInlineOpenNoticePrimary || hasInlineInviteLinkPrimary ? 'cancel' : 'primary'
 }
 
 /** True when public General access grants a higher effective role than the stored grant. */

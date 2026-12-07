@@ -1,8 +1,4 @@
-import {
-  scrubInviteFragmentString,
-  scrubSentryBreadcrumb,
-  scrubSentryEvent
-} from './scrubInviteFragments'
+import { scrubInviteFragmentString, scrubSentryPayload } from './scrubInviteFragments'
 
 describe('scrubInviteFragments', () => {
   it('strips #dpi_, #dpe_, and #dpt_ fragments (raw and percent-encoded)', () => {
@@ -63,7 +59,7 @@ describe('scrubInviteFragments', () => {
       ]
     }
 
-    const scrubbed = scrubSentryEvent(event)
+    const scrubbed = scrubSentryPayload(event)
 
     expect(scrubbed.message).toBe('Failed on https://docs.plus/invite')
     expect(scrubbed.request.url).toBe('https://docs.plus/invite')
@@ -89,7 +85,7 @@ describe('scrubInviteFragments', () => {
         to: 'https://docs.plus/invite#dpe_4.secret4'
       }
     }
-    const scrubbed = scrubSentryBreadcrumb(inviteCrumb)
+    const scrubbed = scrubSentryPayload(inviteCrumb)
     expect(scrubbed).toEqual({
       category: 'navigation',
       message: 'Visited https://docs.plus/invite',
@@ -104,7 +100,7 @@ describe('scrubInviteFragments', () => {
       category: 'navigation',
       data: { from: '/doc-a#history?version=2', to: '/doc-b' }
     }
-    expect(scrubSentryBreadcrumb(safeCrumb)).toBe(safeCrumb)
+    expect(scrubSentryPayload(safeCrumb)).toBe(safeCrumb)
   })
 
   it('handles circular references safely without throwing', () => {
@@ -113,7 +109,7 @@ describe('scrubInviteFragments', () => {
     }
     cyclic.self = cyclic
 
-    const scrubbed = scrubSentryEvent(cyclic)
+    const scrubbed = scrubSentryPayload(cyclic)
     expect(scrubbed.url).toBe('https://docs.plus/invite')
   })
 })

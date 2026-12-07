@@ -1,12 +1,12 @@
 import '@testing-library/jest-dom'
 
-import InvitePage from '../../../pages/invite'
+import { isEmbeddedWebView } from '@components/auth/authLanding'
 import { useAuthStore } from '@stores'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { INVITE_TOKEN_STORAGE_KEY } from '@utils/inviteTokenStorage'
 import type { ReactNode } from 'react'
 
-import { isInAppBrowser } from './utils/inAppBrowser'
+import InvitePage from '../../../pages/invite'
 
 const routerReplace = jest.fn<Promise<boolean>, [string]>()
 const signInWithOAuth = jest.fn()
@@ -49,6 +49,10 @@ jest.mock('@components/toast', () => ({
 
 jest.mock('@hooks/mediaSession', () => ({
   clearMediaSession: (signal?: AbortSignal) => clearMediaSession(signal)
+}))
+
+jest.mock('@utils/observability', () => ({
+  captureUnknown: jest.fn()
 }))
 
 jest.mock('@utils/clipboard', () => ({
@@ -96,25 +100,28 @@ function setAuthState(options: {
   })
 }
 
-describe('isInAppBrowser', () => {
+describe('isEmbeddedWebView (invite coverage)', () => {
   it('detects common social, messaging, and mail embedded webviews', () => {
-    expect(isInAppBrowser('Mozilla/5.0 WhatsApp/2.24.1')).toBe(true)
-    expect(isInAppBrowser('Mozilla/5.0 Instagram 310.0')).toBe(true)
-    expect(isInAppBrowser('Mozilla/5.0 [FBAN/FBIOS;FBAV/440.0]')).toBe(true)
-    expect(isInAppBrowser('Mozilla/5.0 Line/14.1.0')).toBe(true)
-    expect(isInAppBrowser('Mozilla/5.0 Gmail/6.0')).toBe(true)
-    expect(isInAppBrowser('Mozilla/5.0 GSA/300.0 Mobile/15E148')).toBe(true)
-    expect(isInAppBrowser('Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) Chrome/120.0')).toBe(true)
+    expect(isEmbeddedWebView('Mozilla/5.0 WhatsApp/2.24.1')).toBe(true)
+    expect(isEmbeddedWebView('Mozilla/5.0 Instagram 310.0')).toBe(true)
+    expect(isEmbeddedWebView('Mozilla/5.0 [FBAN/FBIOS;FBAV/440.0]')).toBe(true)
+    expect(isEmbeddedWebView('Mozilla/5.0 [FB_IAB/FB4A;FBAV/440.0]')).toBe(true)
+    expect(isEmbeddedWebView('Mozilla/5.0 Line/14.1.0')).toBe(true)
+    expect(isEmbeddedWebView('Mozilla/5.0 Gmail/6.0')).toBe(true)
+    expect(isEmbeddedWebView('Mozilla/5.0 GSA/300.0 Mobile/15E148')).toBe(true)
+    expect(isEmbeddedWebView('Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) Chrome/120.0')).toBe(
+      true
+    )
   })
 
   it('does not flag standard desktop or mobile browsers', () => {
     expect(
-      isInAppBrowser(
+      isEmbeddedWebView(
         'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36'
       )
     ).toBe(false)
     expect(
-      isInAppBrowser(
+      isEmbeddedWebView(
         'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 Version/17.5 Mobile/15E148 Safari/604.1'
       )
     ).toBe(false)
@@ -494,5 +501,140 @@ describe('InvitePage', () => {
     await waitFor(() => expect(signOut).toHaveBeenCalledTimes(1))
     expect(await screen.findByRole('button', { name: 'Continue with Google' })).toBeInTheDocument()
     expect(window.sessionStorage.getItem(INVITE_TOKEN_STORAGE_KEY)).toContain(EMAIL_TOKEN)
+  })
+
+  it('recovers busy latches on redeem or switch throws and uses profile full_name via resolveDisplayName', async () => {
+    useAuthStore.setState({
+      loading: false,
+      session: { id: 'user-3', email: 'carol@example.com' } as never,
+      profile: {
+        id: 'user-3',
+        username: 'carol',
+        display_name: null,
+        full_name: 'Carol Danvers',
+        avatar_url: null
+      } as never,
+      profileError: false
+    })
+    getSession.mockResolvedValue({ data: { session: { access_token: 'bearer-jwt-3' } } })
+    window.history.replaceState(null, '', `/invite#${EMAIL_TOKEN}`)
+
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/documents/invites/preview')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            data: {
+              kind: 'email',
+              documentId: 'doc-5',
+              slug: 'ops-plan',
+              title: 'Ops Plan',
+              role: 'edit',
+              inviterName: 'Alice',
+              email: 'carol@example.com',
+              expiresAt: '2026-12-20T00:00:00.000Z'
+            }
+          })
+        }
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          success: true,
+          data: { status: 'granted', documentId: 'doc-5', slug: 'ops-plan', role: 'edit' }
+        })
+      }
+    }) as unknown as typeof fetch
+
+    routerReplace.mockRejectedValueOnce(new Error('navigation aborted'))
+
+    render(<InvitePage />)
+
+    expect(await screen.findByText('Carol Danvers')).toBeInTheDocument()
+    const joinBtn = screen.getByRole('button', { name: 'Join document' })
+    fireEvent.click(joinBtn)
+
+    await waitFor(() =>
+      expect(
+        screen.getByText('Could not accept this invitation right now. Try again shortly.')
+      ).toBeInTheDocument()
+    )
+    expect(joinBtn).toBeEnabled()
+  })
+
+  it('recovers switchBusy latch when signOut throws during Switch account', async () => {
+    setAuthState({ loading: false, user: { id: 'user-2', email: 'bob@example.com' } })
+    getSession.mockResolvedValue({ data: { session: { access_token: 'bearer-jwt-2' } } })
+    window.history.replaceState(null, '', `/invite#${EMAIL_TOKEN}`)
+
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        success: true,
+        data: {
+          kind: 'email',
+          documentId: 'doc-4',
+          slug: 'finance-plan',
+          title: 'Finance Plan',
+          role: 'full',
+          inviterName: 'Alice',
+          email: 'alice@example.com',
+          emailMismatch: true,
+          allowMismatchClaim: false,
+          expiresAt: '2026-12-20T00:00:00.000Z'
+        }
+      })
+    })) as unknown as typeof fetch
+
+    signOut.mockRejectedValueOnce(new Error('network reset'))
+
+    render(<InvitePage />)
+
+    const switchBtn = await screen.findByRole('button', { name: 'Switch account' })
+    fireEvent.click(switchBtn)
+
+    await waitFor(() =>
+      expect(screen.getByText("Couldn't sign out. Try again.")).toBeInTheDocument()
+    )
+    expect(switchBtn).toBeEnabled()
+  })
+
+  it('restores focus to the email input when clicking Use a different email after sending a magic link', async () => {
+    window.history.replaceState(null, '', `/invite#${EMAIL_TOKEN}`)
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/email/validate')) {
+        return { ok: true, status: 200, json: async () => ({ isValid: true }) }
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          success: true,
+          data: {
+            kind: 'email',
+            documentId: 'doc-6',
+            slug: 'launch-doc',
+            title: 'Launch Doc',
+            role: 'edit',
+            inviterName: 'Alice',
+            email: 'dana@example.com',
+            expiresAt: '2026-12-20T00:00:00.000Z'
+          }
+        })
+      }
+    }) as unknown as typeof fetch
+
+    render(<InvitePage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Send magic link' }))
+    const backBtn = await screen.findByRole('button', { name: 'Use a different email' })
+    fireEvent.click(backBtn)
+
+    const emailInput = await screen.findByLabelText('Email')
+    expect(emailInput).toHaveFocus()
   })
 })

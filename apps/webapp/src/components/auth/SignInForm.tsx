@@ -64,11 +64,30 @@ interface SignInFormProps {
   returnTo?: string
   /** Sheet host: taller touch targets for the buttons and the field. */
   touch?: boolean
+  /** Pre-filled email address and OAuth `login_hint` (e.g. direct email invites). */
+  initialEmail?: string
+  /** Pass `prompt=select_account` on Google OAuth (e.g. after switching accounts). */
+  promptSelectAccount?: boolean
+  /** Omit the remembered last-signed-in account card and its `login_hint`. */
+  hideRememberedAccount?: boolean
+  /** Runs right before `signInWithOtp` (e.g. cross-tab invite token mirroring). */
+  onBeforeEmailSignIn?: () => void
+  /** Overrides the second bullet in the post-send checklist. */
+  sentFollowUpText?: string
   children: (parts: SignInParts) => ReactNode
 }
 
-const SignInForm = ({ returnTo, touch = false, children }: SignInFormProps) => {
-  const [magicLinkEmail, setMagicLinkEmail] = useState('')
+const SignInForm = ({
+  returnTo,
+  touch = false,
+  initialEmail,
+  promptSelectAccount = false,
+  hideRememberedAccount = false,
+  onBeforeEmailSignIn,
+  sentFollowUpText = 'It signs you in wherever it opens, even inside your mail app.',
+  children
+}: SignInFormProps) => {
+  const [magicLinkEmail, setMagicLinkEmail] = useState(initialEmail ?? '')
   const [emailError, setEmailError] = useState('')
   const [googleBusy, setGoogleBusy] = useState(false)
   const [emailBusy, setEmailBusy] = useState(false)
@@ -84,9 +103,15 @@ const SignInForm = ({ returnTo, touch = false, children }: SignInFormProps) => {
   const [lastAccount, setLastAccount] = useState<LastSignedInAccount | null>(null)
   const [inEmbeddedWebView, setInEmbeddedWebView] = useState(false)
   useEffect(() => {
-    setLastAccount(readSignedInAccount())
+    setLastAccount(hideRememberedAccount ? null : readSignedInAccount())
     setInEmbeddedWebView(isEmbeddedWebView())
-  }, [])
+  }, [hideRememberedAccount])
+
+  useEffect(() => {
+    if (initialEmail) {
+      setMagicLinkEmail((prev) => (prev ? prev : initialEmail))
+    }
+  }, [initialEmail])
 
   const useAnotherAccount = () => {
     forgetSignedInAccount()
@@ -114,11 +139,16 @@ const SignInForm = ({ returnTo, touch = false, children }: SignInFormProps) => {
 
     try {
       const authCallbackURL = encodeNextHashRedirect(resolveReturnTarget(), window.location.origin)
+      const queryParams: Record<string, string> = {}
+      const loginHint = initialEmail ?? (!hideRememberedAccount ? lastAccount?.email : undefined)
+      if (loginHint) queryParams.login_hint = loginHint
+      if (promptSelectAccount) queryParams.prompt = 'select_account'
+
       const { error } = await signInWithOAuth({
         provider: 'google',
         options: {
           redirectTo: authCallbackURL.href,
-          ...(lastAccount?.email ? { queryParams: { login_hint: lastAccount.email } } : {}),
+          ...(Object.keys(queryParams).length > 0 ? { queryParams } : {}),
           scopes:
             'https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile'
         }
@@ -136,6 +166,7 @@ const SignInForm = ({ returnTo, touch = false, children }: SignInFormProps) => {
 
   /** One send for the first link and every resend; it owns the result state. True when a new link left. */
   const sendLink = async (email: string): Promise<boolean> => {
+    onBeforeEmailSignIn?.()
     // Preserve deep-link params and target `#hash` via `next_hash` because the mail appends `#token_hash=`.
     const redirectBase =
       process.env.NEXT_PUBLIC_SUPABASE_OTP_EMAIL_REDIRECT || window.location.origin
@@ -232,7 +263,7 @@ const SignInForm = ({ returnTo, touch = false, children }: SignInFormProps) => {
         <>
           We sent a sign-in link to{' '}
           <span className="text-base-content font-semibold [overflow-wrap:anywhere]">
-            {magicLinkEmail}
+            {magicLinkEmail.trim()}
           </span>
           .
         </>
@@ -242,7 +273,7 @@ const SignInForm = ({ returnTo, touch = false, children }: SignInFormProps) => {
           {sentNotice ? <Banner tone="info">{sentNotice}</Banner> : null}
           <ul className="text-base-content/70 flex list-disc flex-col gap-1 ps-5 text-sm">
             <li>The link works once, for {LINK_LIFETIME}.</li>
-            <li>It signs you in wherever it opens, even inside your mail app.</li>
+            <li>{sentFollowUpText}</li>
             <li>No email after a minute? Check your spam folder.</li>
           </ul>
           {emailError ? (
@@ -332,7 +363,7 @@ const SignInForm = ({ returnTo, touch = false, children }: SignInFormProps) => {
     title: 'Sign in',
     body: (
       <>
-        {lastAccount ? (
+        {!hideRememberedAccount && lastAccount ? (
           <PageCardIdentity>
             <PageCardIdentityRow
               leading={

@@ -1,6 +1,5 @@
 import {
   clearStashedInviteToken,
-  consumeStashedInviteToken,
   extractInviteTokenFromHash,
   hasInviteFragmentPrefix,
   INVITE_TOKEN_STORAGE_KEY,
@@ -78,14 +77,8 @@ describe('inviteTokenStorage', () => {
     expect(window.localStorage.getItem(INVITE_TOKEN_STORAGE_KEY)).toBeNull()
   })
 
-  it('clears both sessionStorage and localStorage on consume and explicit clear', () => {
+  it('clears both sessionStorage and localStorage on explicit clear', () => {
     const now = 1_700_000_000_000
-    mirrorInviteTokenForEmailSignIn(VALID_EMAIL_TOKEN, now)
-
-    expect(consumeStashedInviteToken(now + 1000)).toBe(VALID_EMAIL_TOKEN)
-    expect(window.sessionStorage.getItem(INVITE_TOKEN_STORAGE_KEY)).toBeNull()
-    expect(window.localStorage.getItem(INVITE_TOKEN_STORAGE_KEY)).toBeNull()
-
     mirrorInviteTokenForEmailSignIn(VALID_LINK_TOKEN, now)
     clearStashedInviteToken()
     expect(window.sessionStorage.getItem(INVITE_TOKEN_STORAGE_KEY)).toBeNull()

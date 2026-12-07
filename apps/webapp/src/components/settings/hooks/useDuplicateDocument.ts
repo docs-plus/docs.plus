@@ -109,7 +109,7 @@ const useDuplicateDocument = (userId?: string) => {
     },
     onMutate: () => ({ toastId: toast.Loading('Duplicating…') }),
     onSuccess: (copy, { name }, { toastId }) => {
-      if (userId) cache.addDuplicate()
+      if (userId) cache.invalidate()
       toast.Success(`Copy of “${name}” created`, {
         id: toastId,
         actionLabel: 'Open in new tab',

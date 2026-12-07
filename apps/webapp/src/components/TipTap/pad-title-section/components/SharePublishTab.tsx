@@ -1,11 +1,11 @@
 import Button from '@components/ui/Button'
 import { EmptyState } from '@components/ui/EmptyState'
 import { Icons } from '@icons'
-import type { DocumentGeneralAccess } from '@utils/isDocumentOwner'
+import type { DocumentGeneralAccess } from '@utils/documentAccessPolicy'
 import { twMerge } from '@utils/twMerge'
 
 import { InlineQrPreview } from '../PresentQrCode'
-import { SHARE_TARGETS } from '../utils/shareConfig'
+import { canUseWebShare, SHARE_TARGETS, triggerNativeShare } from '../utils/shareConfig'
 
 interface SharePublishTabProps {
   generalAccess: DocumentGeneralAccess
@@ -30,7 +30,7 @@ export function SharePublishTab({
   onChangeGeneralAccess
 }: SharePublishTabProps) {
   const isSheet = variant === 'sheet'
-  const hasWebShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function'
+  const hasWebShare = canUseWebShare()
 
   if (generalAccess === 'invite') {
     return (
@@ -50,7 +50,7 @@ export function SharePublishTab({
   }
 
   const handleNativeShare = () => {
-    navigator.share({ title, text: description, url: shareUrl }).catch(() => {})
+    triggerNativeShare({ title, text: description, url: shareUrl })
   }
 
   return (

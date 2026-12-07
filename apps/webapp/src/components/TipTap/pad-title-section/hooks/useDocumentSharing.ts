@@ -1,40 +1,15 @@
 import * as toast from '@components/toast'
-import { documentPeopleKey, useDocumentPeople } from '@hooks/useDocumentPeople'
+import {
+  documentPeopleKey,
+  refuseOfflineShareMutation,
+  requestDocumentAccessApi
+} from '@hooks/useDocumentPeople'
 import { useStore } from '@stores'
-import { onlineManager, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import type { DocumentGeneralAccess, DocumentGrantRole } from '@utils/documentAccessPolicy'
 import type { DocumentAgentAccessPolicy, DocumentMetadata } from '@utils/fetchDocument'
-import type { DocumentGeneralAccess, DocumentGrantRole } from '@utils/isDocumentOwner'
-import { supabaseClient } from '@utils/supabase'
 
 import type { DocumentSharingData, SwitchInviteOnlyKeepEntry } from '../types'
-
-export const OFFLINE_ERROR_MESSAGE = 'You are offline. This change was not saved.'
-
-/** Security and sharing writes fail fast offline so stale access flips never queue silently. */
-export function refuseOfflineShareMutation(): boolean {
-  if (onlineManager.isOnline()) return false
-  toast.Error(OFFLINE_ERROR_MESSAGE)
-  return true
-}
-
-export async function getAuthHeaders(): Promise<Record<string, string>> {
-  const {
-    data: { session }
-  } = await supabaseClient.auth.getSession()
-  if (!session?.access_token) {
-    throw new Error('Authentication required')
-  }
-  return {
-    'Content-Type': 'application/json',
-    token: session.access_token
-  }
-}
-
-export async function readErrorMessage(response: Response, fallback: string): Promise<string> {
-  const body = await response.json().catch(() => null)
-  const msg = body?.error?.message
-  return typeof msg === 'string' && msg.trim().length > 0 ? msg : fallback
-}
 
 function patchOpenDocumentMetadata(documentId: string, patch: Partial<DocumentMetadata>): void {
   const { settings, setWorkspaceSetting } = useStore.getState()
@@ -42,11 +17,7 @@ function patchOpenDocumentMetadata(documentId: string, patch: Partial<DocumentMe
   setWorkspaceSetting('metadata', { ...settings.metadata, ...patch })
 }
 
-/** Reads `GET /api/documents/:documentId/people`, sharing cache with DocumentPeopleSection. */
-export function useDocumentSharing(documentId: string | undefined, enabled: boolean) {
-  return useDocumentPeople(documentId, enabled)
-}
-
+/** Offline-guarded mutations for general access, grants, Invite only switch, and AI policy. */
 export function useDocumentSharingMutations(documentId: string | undefined, slug?: string) {
   const queryClient = useQueryClient()
 
@@ -55,28 +26,29 @@ export function useDocumentSharingMutations(documentId: string | undefined, slug
     void queryClient.invalidateQueries({ queryKey: documentPeopleKey(documentId) })
   }
 
+  const requireDocumentId = () => {
+    if (!documentId) throw new Error('Missing document ID')
+    return encodeURIComponent(documentId)
+  }
+
   const generalAccessMutation = useMutation({
     mutationKey: ['documentSharing', 'generalAccess', documentId],
     networkMode: 'always',
     mutationFn: async (generalAccess: DocumentGeneralAccess) => {
-      if (!documentId) throw new Error('Missing document ID')
-      if (!onlineManager.isOnline()) throw new Error(OFFLINE_ERROR_MESSAGE)
-      const headers = await getAuthHeaders()
-      const url = `${process.env.NEXT_PUBLIC_RESTAPI_URL}/documents/${encodeURIComponent(documentId)}/general-access`
+      const encodedId = requireDocumentId()
       const body: Record<string, unknown> = { generalAccess }
       if (slug) body.slug = slug
-      const response = await fetch(url, {
+      const data = await requestDocumentAccessApi<{
+        generalAccess?: DocumentGeneralAccess
+        isPrivate?: boolean
+        readOnly?: boolean
+      }>(`/documents/${encodedId}/general-access`, {
         method: 'PUT',
-        headers,
-        body: JSON.stringify(body)
+        body,
+        requireOnline: true,
+        requireEnvelopeData: false,
+        fallbackError: 'Couldn’t update General access'
       })
-      if (!response.ok) {
-        throw new Error(await readErrorMessage(response, 'Couldn’t update General access'))
-      }
-      const json = await response.json().catch(() => null)
-      const data = json?.data as
-        | { generalAccess?: DocumentGeneralAccess; isPrivate?: boolean; readOnly?: boolean }
-        | undefined
       return {
         generalAccess: data?.generalAccess ?? generalAccess,
         isPrivate: data?.isPrivate ?? generalAccess === 'invite',
@@ -103,21 +75,16 @@ export function useDocumentSharingMutations(documentId: string | undefined, slug
     mutationKey: ['documentSharing', 'inviteOnly', documentId],
     networkMode: 'always',
     mutationFn: async (keep: SwitchInviteOnlyKeepEntry[]) => {
-      if (!documentId) throw new Error('Missing document ID')
-      if (!onlineManager.isOnline()) throw new Error(OFFLINE_ERROR_MESSAGE)
-      const headers = await getAuthHeaders()
-      const url = `${process.env.NEXT_PUBLIC_RESTAPI_URL}/documents/${encodeURIComponent(documentId)}/invite-only`
+      const encodedId = requireDocumentId()
       const body: Record<string, unknown> = { keep }
       if (slug) body.slug = slug
-      const response = await fetch(url, {
+      return requestDocumentAccessApi(`/documents/${encodedId}/invite-only`, {
         method: 'POST',
-        headers,
-        body: JSON.stringify(body)
+        body,
+        requireOnline: true,
+        requireEnvelopeData: false,
+        fallbackError: 'Couldn’t switch to Invite only'
       })
-      if (!response.ok) {
-        throw new Error(await readErrorMessage(response, 'Couldn’t switch to Invite only'))
-      }
-      return response.json().catch(() => ({ success: true }))
     },
     onSuccess: () => {
       if (documentId) {
@@ -139,19 +106,17 @@ export function useDocumentSharingMutations(documentId: string | undefined, slug
     mutationKey: ['documentSharing', 'updateGrant', documentId],
     networkMode: 'always',
     mutationFn: async ({ userId, role }: { userId: string; role: DocumentGrantRole }) => {
-      if (!documentId) throw new Error('Missing document ID')
-      if (!onlineManager.isOnline()) throw new Error(OFFLINE_ERROR_MESSAGE)
-      const headers = await getAuthHeaders()
-      const url = `${process.env.NEXT_PUBLIC_RESTAPI_URL}/documents/${encodeURIComponent(documentId)}/grants/${encodeURIComponent(userId)}`
-      const response = await fetch(url, {
-        method: 'PATCH',
-        headers,
-        body: JSON.stringify({ role })
-      })
-      if (!response.ok) {
-        throw new Error(await readErrorMessage(response, 'Couldn’t update access'))
-      }
-      return response.json().catch(() => ({ success: true }))
+      const encodedId = requireDocumentId()
+      return requestDocumentAccessApi(
+        `/documents/${encodedId}/grants/${encodeURIComponent(userId)}`,
+        {
+          method: 'PATCH',
+          body: { role },
+          requireOnline: true,
+          requireEnvelopeData: false,
+          fallbackError: 'Couldn’t update access'
+        }
+      )
     },
     onSuccess: () => {
       invalidatePeople()
@@ -166,15 +131,16 @@ export function useDocumentSharingMutations(documentId: string | undefined, slug
     mutationKey: ['documentSharing', 'removeGrant', documentId],
     networkMode: 'always',
     mutationFn: async (userId: string) => {
-      if (!documentId) throw new Error('Missing document ID')
-      if (!onlineManager.isOnline()) throw new Error(OFFLINE_ERROR_MESSAGE)
-      const headers = await getAuthHeaders()
-      const url = `${process.env.NEXT_PUBLIC_RESTAPI_URL}/documents/${encodeURIComponent(documentId)}/grants/${encodeURIComponent(userId)}`
-      const response = await fetch(url, { method: 'DELETE', headers })
-      if (!response.ok) {
-        throw new Error(await readErrorMessage(response, 'Couldn’t remove access'))
-      }
-      return response.json().catch(() => ({ success: true }))
+      const encodedId = requireDocumentId()
+      return requestDocumentAccessApi(
+        `/documents/${encodedId}/grants/${encodeURIComponent(userId)}`,
+        {
+          method: 'DELETE',
+          requireOnline: true,
+          requireEnvelopeData: false,
+          fallbackError: 'Couldn’t remove access'
+        }
+      )
     },
     onSuccess: () => {
       invalidatePeople()
@@ -185,54 +151,18 @@ export function useDocumentSharingMutations(documentId: string | undefined, slug
     }
   })
 
-  const leaveDocumentMutation = useMutation({
-    mutationKey: ['documentSharing', 'leave', documentId],
-    networkMode: 'always',
-    mutationFn: async () => {
-      if (!documentId) throw new Error('Missing document ID')
-      if (!onlineManager.isOnline()) throw new Error(OFFLINE_ERROR_MESSAGE)
-      const headers = await getAuthHeaders()
-      const url = `${process.env.NEXT_PUBLIC_RESTAPI_URL}/documents/${encodeURIComponent(documentId)}/grants/me`
-      const response = await fetch(url, { method: 'DELETE', headers })
-      if (!response.ok) {
-        throw new Error(await readErrorMessage(response, 'Couldn’t leave document'))
-      }
-      return response.json().catch(() => ({ success: true }))
-    },
-    onSuccess: () => {
-      if (documentId) {
-        const meta = useStore.getState().settings.metadata
-        const fallbackRole =
-          meta.generalAccess && meta.generalAccess !== 'invite' ? meta.generalAccess : 'view'
-        patchOpenDocumentMetadata(documentId, {
-          storedGrantRole: null,
-          effectiveRole: fallbackRole
-        })
-      }
-      invalidatePeople()
-      toast.Success('You left this document')
-    },
-    onError: (error) => {
-      toast.Error(error instanceof Error ? error.message : 'Couldn’t leave document')
-    }
-  })
-
   const agentPolicyMutation = useMutation({
     mutationKey: ['documentSharing', 'agentAccessPolicy', documentId],
     networkMode: 'always',
     mutationFn: async (agentAccessPolicy: DocumentAgentAccessPolicy) => {
-      if (!documentId) throw new Error('Missing document ID')
-      if (!onlineManager.isOnline()) throw new Error(OFFLINE_ERROR_MESSAGE)
-      const headers = await getAuthHeaders()
-      const url = `${process.env.NEXT_PUBLIC_RESTAPI_URL}/documents/${encodeURIComponent(documentId)}/settings`
-      const response = await fetch(url, {
+      const encodedId = requireDocumentId()
+      await requestDocumentAccessApi(`/documents/${encodedId}/settings`, {
         method: 'PUT',
-        headers,
-        body: JSON.stringify({ agentAccessPolicy })
+        body: { agentAccessPolicy },
+        requireOnline: true,
+        requireEnvelopeData: false,
+        fallbackError: 'Couldn’t update Connected AI apps'
       })
-      if (!response.ok) {
-        throw new Error(await readErrorMessage(response, 'Couldn’t update Connected AI apps'))
-      }
       return agentAccessPolicy
     },
     onSuccess: (agentAccessPolicy) => {
@@ -267,10 +197,6 @@ export function useDocumentSharingMutations(documentId: string | undefined, slug
       if (refuseOfflineShareMutation()) return null
       return removeGrantMutation.mutateAsync(userId)
     },
-    leaveDocument: async () => {
-      if (refuseOfflineShareMutation()) return null
-      return leaveDocumentMutation.mutateAsync()
-    },
     updateAgentAccessPolicy: async (agentAccessPolicy: DocumentAgentAccessPolicy) => {
       if (refuseOfflineShareMutation()) return null
       return agentPolicyMutation.mutateAsync(agentAccessPolicy)
@@ -279,7 +205,6 @@ export function useDocumentSharingMutations(documentId: string | undefined, slug
     isSwitchingToInviteOnly: switchToInviteOnlyMutation.isPending,
     isUpdatingGrant: updateGrantMutation.isPending,
     isRemovingGrant: removeGrantMutation.isPending,
-    isLeaving: leaveDocumentMutation.isPending,
     isUpdatingAgentPolicy: agentPolicyMutation.isPending
   }
 }

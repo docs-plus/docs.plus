@@ -10,22 +10,23 @@ import { ContextMenuRowButton } from '@components/ui/ContextMenuRowButton'
 import { DropdownMenu } from '@components/ui/DropdownMenu'
 import { useCloseAfterHold } from '@hooks/useCloseAfterHold'
 import useCopyToClipboard from '@hooks/useCopyToClipboard'
+import { refuseOfflineShareMutation, useLeaveDocumentGrant } from '@hooks/useDocumentPeople'
 import { Icons } from '@icons'
 import { useDocumentFollow } from '@services/documentFollow'
 import { padUrl } from '@services/padUrl'
 import { type SheetDataMap, useSheetStore, useStore } from '@stores'
 import { openLeaveDocumentConfirm } from '@utils/openLeaveDocumentConfirm'
 import { twMerge } from '@utils/twMerge'
+import Router from 'next/router'
 import { type MouseEvent, type ReactNode, useEffect } from 'react'
 import { LuLogOut } from 'react-icons/lu'
 
 import type { DocumentsListScope } from '../documentsQueryKey'
 import useDuplicateDocument from '../hooks/useDuplicateDocument'
-import useLeaveDocument from '../hooks/useLeaveDocument'
 import useToggleDocumentFavorite from '../hooks/useToggleDocumentFavorite'
 import type { OwnedDocument } from '../types'
 import { documentDisplayName } from '../utils/documentDisplayName'
-import { isInviteOnlyDocument, isSharedDocumentRow } from '../utils/documentRowState'
+import { projectDocumentRow } from '../utils/documentRowState'
 
 export interface DocumentRowMenuProps {
   doc: OwnedDocument
@@ -96,15 +97,18 @@ type RowMenuItemsProps = DocumentRowMenuProps & {
 function RowMenuItems({ doc, scope, isOwner, onRename, onDelete, rows, close }: RowMenuItemsProps) {
   const { Action, Divider } = rows
   const { documentId, slug, isFavorite } = doc
-  const docName = documentDisplayName(doc)
-  const isInviteOnly = isInviteOnlyDocument(doc)
-  const isShared = !isOwner && (isSharedDocumentRow(doc) || scope.scope === 'shared')
-  const canFavorite = isOwner || isShared
-  const canDuplicate = isOwner || isShared || !isInviteOnly
-  const canLeave = isShared
+  const {
+    displayName: docName,
+    isInviteOnly,
+    canRename,
+    canDelete,
+    canFavorite,
+    canDuplicate,
+    canLeave
+  } = projectDocumentRow(doc, { scope: scope.scope, isOwnerOverride: isOwner })
   const { duplicate, isPending: isDuplicating } = useDuplicateDocument(scope.userId)
   const { toggleFavorite, isPending: isFavoriting } = useToggleDocumentFavorite(scope.userId)
-  const { leaveDocument, isPending: isLeaving } = useLeaveDocument(scope.userId)
+  const { leaveDocument, isLeaving } = useLeaveDocumentGrant(scope.userId)
   const {
     following,
     isMember,
@@ -147,15 +151,21 @@ function RowMenuItems({ doc, scope, isOwner, onRename, onDelete, rows, close }: 
 
   const startLeave = () => {
     closeNow()
+    if (refuseOfflineShareMutation()) return
     openLeaveDocumentConfirm({
       title: docName,
       isInviteOnly,
-      onConfirm: () => leaveDocument({ documentId, name: docName })
+      onConfirm: async () => {
+        const res = await leaveDocument({ documentId, isInviteOnly, name: docName })
+        if (res.wasOpen && res.lostOpenAccess) {
+          void Router.push('/')
+        }
+      }
     })
   }
 
-  const hasMiddleGroup = showFollowAction || isOwner || canDuplicate || canFavorite
-  const hasDangerGroup = isOwner || canLeave
+  const hasMiddleGroup = showFollowAction || canRename || canDuplicate || canFavorite
+  const hasDangerGroup = canDelete || canLeave
 
   return (
     <>
@@ -195,7 +205,7 @@ function RowMenuItems({ doc, scope, isOwner, onRename, onDelete, rows, close }: 
         </Action>
       )}
 
-      {isOwner && (
+      {canRename && (
         <Action icon={<Icons.pencilLine size={16} />} onClick={startRename}>
           Rename
         </Action>
@@ -229,7 +239,7 @@ function RowMenuItems({ doc, scope, isOwner, onRename, onDelete, rows, close }: 
 
       {hasDangerGroup && <Divider />}
 
-      {isOwner && (
+      {canDelete && (
         <Action icon={<Icons.trash size={16} />} variant="danger" onClick={removeDocument}>
           Delete
         </Action>

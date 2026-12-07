@@ -7,6 +7,7 @@ import { NotificationPanelSkeleton } from '@components/notificationPanel/compone
 import { useFadeAfterFirstSync } from '@components/pages/document/hooks/useFadeAfterFirstSync'
 import { useSettingsOpener } from '@components/settings/hooks/useSettingsOpener'
 import { SettingsTakeover } from '@components/settings/SettingsTakeover'
+import { shareOpenRequest } from '@components/TipTap/toolbar/desktop/popoverOpenRequest'
 import { Avatar } from '@components/ui/Avatar'
 import Button from '@components/ui/Button'
 import { ContextMenuRow, MenuItem } from '@components/ui/ContextMenu'
@@ -22,28 +23,28 @@ import { DocsPlusIcon, Icons } from '@icons'
 import { useNotificationCounts } from '@services/notifications'
 import { padUrl } from '@services/padUrl'
 import { selectDocumentId, selectIsSignedIn, useAuthStore, useStore, useThemeStore } from '@stores'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   canManageDocumentAccess,
   isDocumentOwner,
   resolveEffectiveRole,
-  resolveGeneralAccess
-} from '@utils/isDocumentOwner'
+  resolveGeneralAccess,
+  selectCallerUserId
+} from '@utils/documentAccessPolicy'
 import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
 import { plainTitle } from '@utils/titleWrite'
 import { twMerge } from '@utils/twMerge'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useRef, useState } from 'react'
 
 import DocTitle from '../DocTitle'
+import { PrivateIndicator, ReadOnlyIndicator } from './DocumentAccessChip'
 import FilterBar from './FilterBar'
-import { useDocumentInvites } from './hooks/useDocumentInvites'
+import { copyOrCreateDocumentInviteLink } from './hooks/useDocumentInvites'
 import { PresentQrCodeDialog } from './PresentQrCode'
 import PresentUsers from './PresentUsers'
-import PrivateIndicator from './PrivateIndicator'
 import ProviderSyncStatus from './ProviderSyncStatus'
-import ReadOnlyIndicator from './ReadOnlyIndicator'
-import { shareOpenRequest } from './shareOpenRequest'
 import SharePopover from './SharePopover'
 
 const NotificationPanel = dynamic(
@@ -92,8 +93,9 @@ const DesktopNotificationBell = ({ open, onOpenChange }: DesktopNotificationBell
 }
 
 const PadTitle = () => {
+  const queryClient = useQueryClient()
   const user = useAuthStore((state) => state.profile)
-  const profileId = useAuthStore((state) => state.profile?.id ?? state.session?.id)
+  const profileId = useAuthStore(selectCallerUserId)
   const isSignedIn = useAuthStore(selectIsSignedIn)
   const [fadeIn] = useFadeAfterFirstSync()
   const themePreference = useThemeStore((state) => state.preference)
@@ -105,13 +107,10 @@ const PadTitle = () => {
   const [isNotificationsOpen, setNotificationsOpen] = useState(false)
   const shareButtonRef = useRef<HTMLButtonElement>(null)
   const { copy } = useCopyToClipboard({ successMessage: 'Link copied!' })
-  const invites = useDocumentInvites(metadata?.documentId)
 
   const openNotifications = useCallback(() => setNotificationsOpen(true), [])
   const openShare = useCallback(() => setShareOpen(true), [])
   const settings = useSettingsOpener({ hashIntake: { notifications: openNotifications } })
-
-  useEffect(() => shareOpenRequest.subscribe(openShare), [openShare])
 
   const isOwner = isDocumentOwner(metadata, profileId)
   const generalAccess = resolveGeneralAccess(metadata)
@@ -126,7 +125,10 @@ const PadTitle = () => {
     generalAccess === 'invite' && canManageAccess && Boolean(metadata?.documentId)
 
   const handleQuickCopyInviteLink = () => {
-    void invites.copyOrCreateInviteLink({ generalAccess })
+    void copyOrCreateDocumentInviteLink(queryClient, {
+      documentId: metadata?.documentId,
+      generalAccess
+    })
   }
 
   return (
@@ -166,6 +168,7 @@ const PadTitle = () => {
           {/* Split Share ▾ button */}
           <div className="join">
             <Popover placement="bottom-end" open={isShareOpen} onOpenChange={setShareOpen}>
+              <shareOpenRequest.Listener />
               <PopoverTrigger asChild>
                 <Button
                   ref={shareButtonRef}

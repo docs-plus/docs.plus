@@ -33,11 +33,12 @@ jest.mock('@utils/supabase', () => ({
 import PrivateDocumentGate from '@components/pages/document/components/PrivateDocumentGate'
 import { DocumentAccessWell } from '@components/TipTap/toolbar/desktop/DocumentAccessWell'
 import { documentSettingsRows } from '@components/TipTap/toolbar/desktop/documentSettingsRows'
+import { shareOpenRequest } from '@components/TipTap/toolbar/desktop/popoverOpenRequest'
+import { Popover } from '@components/ui/Popover'
 import { useStore } from '@stores'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 
 import { PrivateIndicator, ReadOnlyIndicator } from './DocumentAccessChip'
-import { shareOpenRequest } from './shareOpenRequest'
 
 const OWNER_ID = '11111111-1111-4111-8111-111111111111'
 
@@ -51,7 +52,6 @@ describe('DocumentAccessWell, header access chips, and Invite only gate copy', (
 
   it('retires binary Private/Read-only switches, shows General access + Open Share, and keeps Follow on Invite only and Can view docs', () => {
     const onOpenShare = jest.fn()
-    const unsubscribe = shareOpenRequest.subscribe(onOpenShare)
 
     const inviteRows = documentSettingsRows({
       userId: OWNER_ID,
@@ -94,10 +94,15 @@ describe('DocumentAccessWell, header access chips, and Invite only gate copy', (
     expect(commentRows.showFollow).toBe(true)
 
     render(
-      <DocumentAccessWell
-        rows={inviteRows}
-        follow={{ checked: true, disabled: false, onChange: jest.fn() }}
-      />
+      <>
+        <Popover open={false} onOpenChange={(next) => next && onOpenShare()}>
+          <shareOpenRequest.Listener />
+        </Popover>
+        <DocumentAccessWell
+          rows={inviteRows}
+          follow={{ checked: true, disabled: false, onChange: jest.fn() }}
+        />
+      </>
     )
 
     expect(screen.getByText('General access')).toBeInTheDocument()
@@ -109,7 +114,6 @@ describe('DocumentAccessWell, header access chips, and Invite only gate copy', (
 
     fireEvent.click(screen.getByRole('button', { name: 'Open Share' }))
     expect(onOpenShare).toHaveBeenCalledTimes(1)
-    unsubscribe()
   })
 
   it('renders clickable Invite only, Can comment, and Can view header chips with zero Private copy', () => {

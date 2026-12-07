@@ -188,4 +188,53 @@ describe('DocumentGridTile shared document display', () => {
     expect(screen.getByRole('button', { name: '4 people have this document' })).toBeInTheDocument()
     expect(screen.getByLabelText('Invite only')).toBeInTheDocument()
   })
+
+  it('distinguishes Can comment from Can view on non-shared list rows and grid tiles', () => {
+    const { rerender } = render(
+      <QueryClientProvider client={createClient()}>
+        <ul>
+          <DocumentListRow
+            doc={makeSharedDoc({
+              isOwner: true,
+              myRole: undefined,
+              isPrivate: false,
+              readOnly: true,
+              generalAccess: 'comment'
+            })}
+            scope={{ ...scope, scope: 'owned' }}
+            index={0}
+            isActive
+            onActivate={jest.fn()}
+            onDelete={jest.fn()}
+          />
+        </ul>
+      </QueryClientProvider>
+    )
+
+    expect(screen.getByLabelText('Can comment')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Read-only')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Can view')).not.toBeInTheDocument()
+
+    rerender(
+      <QueryClientProvider client={createClient()}>
+        <DocumentGridTile
+          doc={makeSharedDoc({
+            isOwner: true,
+            myRole: undefined,
+            isPrivate: false,
+            readOnly: true,
+            generalAccess: 'view'
+          })}
+          scope={{ ...scope, scope: 'owned' }}
+          index={0}
+          isActive
+          onActivate={jest.fn()}
+          onDelete={jest.fn()}
+        />
+      </QueryClientProvider>
+    )
+
+    expect(screen.getByLabelText('Can view')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Read-only')).not.toBeInTheDocument()
+  })
 })

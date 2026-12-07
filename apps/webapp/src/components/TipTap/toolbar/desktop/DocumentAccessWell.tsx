@@ -1,4 +1,3 @@
-import { shareOpenRequest } from '@components/TipTap/pad-title-section/shareOpenRequest'
 import { getGeneralAccessOption } from '@components/TipTap/pad-title-section/utils/shareConfig'
 import { Avatar } from '@components/ui/Avatar'
 import Button from '@components/ui/Button'
@@ -10,6 +9,7 @@ import { useSheetStore } from '@stores'
 import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
 
 import { type DocumentSettingsRows, followIntentReturnTo } from './documentSettingsRows'
+import { shareOpenRequest } from './popoverOpenRequest'
 
 type SwitchState = { checked: boolean; disabled: boolean; onChange: () => void }
 

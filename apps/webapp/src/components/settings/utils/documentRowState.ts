@@ -1,10 +1,18 @@
 import {
+  type DocumentGeneralAccess,
   type DocumentGrantRole,
   formatAccessRoleLabel,
   resolveGeneralAccess
-} from '@utils/isDocumentOwner'
+} from '@utils/documentAccessPolicy'
 
-import type { OwnedDocument } from '../types'
+import type { DocumentsScope } from '../constants'
+import type {
+  DocumentRowAccessBadge,
+  DocumentRowProjection,
+  DocumentRowSource,
+  OwnedDocument
+} from '../types'
+import { documentDisplayName } from './documentDisplayName'
 
 const nonEmpty = (value?: string | null): string | null => {
   const trimmed = value?.trim()
@@ -15,15 +23,7 @@ const nonEmpty = (value?: string | null): string | null => {
 export const isOwnedDocumentRow = (doc: Pick<OwnedDocument, 'isOwner'>): boolean =>
   doc.isOwner !== false
 
-/** Non-owned row where the caller holds an explicit grant (`myRole`). */
-export const isSharedDocumentRow = (doc: Pick<OwnedDocument, 'isOwner' | 'myRole'>): boolean =>
-  !isOwnedDocumentRow(doc) && Boolean(doc.myRole)
-
-export const isInviteOnlyDocument = (
-  doc: Pick<OwnedDocument, 'isPrivate' | 'generalAccess'>
-): boolean => resolveGeneralAccess(doc) === 'invite'
-
-export const resolveDocumentOwnerName = (
+const resolveDocumentOwnerName = (
   doc: Pick<OwnedDocument, 'owner' | 'ownerDisplay'>
 ): string | null =>
   nonEmpty(doc.ownerDisplay?.display_name) ??
@@ -31,5 +31,44 @@ export const resolveDocumentOwnerName = (
   nonEmpty(doc.ownerDisplay?.username) ??
   nonEmpty(doc.owner?.display_name)
 
-export const formatSharedRoleLabel = (role?: DocumentGrantRole | null): string | null =>
+const formatSharedRoleLabel = (role?: DocumentGrantRole | null): string | null =>
   role ? formatAccessRoleLabel(role) : null
+
+function resolveAccessBadge(
+  generalAccess: DocumentGeneralAccess,
+  isShared: boolean
+): DocumentRowAccessBadge {
+  if (generalAccess === 'invite') return { kind: 'invite', label: 'Invite only' }
+  if (isShared) return null
+  if (generalAccess === 'comment') return { kind: 'comment', label: 'Can comment' }
+  if (generalAccess === 'view') return { kind: 'view', label: 'Can view' }
+  return null
+}
+
+/** Single pure row projection shared by Settings list/grid/menu, Home rows, and CommandJump. */
+export function projectDocumentRow(
+  doc: DocumentRowSource,
+  options?: { scope?: DocumentsScope; isOwnerOverride?: boolean }
+): DocumentRowProjection {
+  const isOwner = options?.isOwnerOverride ?? isOwnedDocumentRow(doc)
+  const isShared = !isOwner && (Boolean(doc.myRole) || options?.scope === 'shared')
+  const generalAccess = resolveGeneralAccess(doc)
+  const isInviteOnly = generalAccess === 'invite'
+
+  return {
+    displayName: documentDisplayName(doc),
+    isOwner,
+    isShared,
+    generalAccess,
+    isInviteOnly,
+    accessBadge: resolveAccessBadge(generalAccess, isShared),
+    roleLabel: isShared ? formatSharedRoleLabel(doc.myRole) : null,
+    ownerName: isOwner ? null : resolveDocumentOwnerName(doc),
+    isFavorite: Boolean(doc.isFavorite),
+    canRename: isOwner,
+    canDelete: isOwner,
+    canFavorite: isOwner || isShared,
+    canDuplicate: isOwner || isShared || !isInviteOnly,
+    canLeave: isShared
+  }
+}

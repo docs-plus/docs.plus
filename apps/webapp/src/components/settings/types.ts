@@ -1,6 +1,6 @@
 import type { LinkItem, LinkMetadata } from '@types'
 import { LinkType } from '@types'
-import type { DocumentGeneralAccess, DocumentGrantRole } from '@utils/isDocumentOwner'
+import type { DocumentGeneralAccess, DocumentGrantRole } from '@utils/documentAccessPolicy'
 import type { IconType } from 'react-icons'
 
 export type { LinkItem, LinkMetadata }
@@ -82,6 +82,43 @@ export type DocumentGridPreview = {
 }
 
 export type DocumentsPage = { docs: OwnedDocument[]; total: number }
+
+export type DocumentRowAccessBadge =
+  | { kind: 'invite'; label: 'Invite only' }
+  | { kind: 'comment'; label: 'Can comment' }
+  | { kind: 'view'; label: 'Can view' }
+  | null
+
+export type DocumentRowSource = Pick<
+  OwnedDocument,
+  | 'title'
+  | 'slug'
+  | 'isFavorite'
+  | 'isPrivate'
+  | 'readOnly'
+  | 'generalAccess'
+  | 'myRole'
+  | 'isOwner'
+> &
+  Partial<Pick<OwnedDocument, 'owner' | 'ownerDisplay'>>
+
+export interface DocumentRowProjection {
+  displayName: string
+  isOwner: boolean
+  isShared: boolean
+  generalAccess: DocumentGeneralAccess
+  isInviteOnly: boolean
+  /** Distinct access icon badge: Invite only on any row; Can comment / Can view on non-shared rows. */
+  accessBadge: DocumentRowAccessBadge
+  roleLabel: string | null
+  ownerName: string | null
+  isFavorite: boolean
+  canRename: boolean
+  canDelete: boolean
+  canFavorite: boolean
+  canDuplicate: boolean
+  canLeave: boolean
+}
 
 export interface SettingsPanelProps {
   defaultTab?: TabType

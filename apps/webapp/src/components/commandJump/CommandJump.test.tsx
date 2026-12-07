@@ -133,4 +133,29 @@ describe('CommandJump shared documents group', () => {
 
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/team-spec'))
   })
+
+  it('shows Invite only lock on owned Invite only pads and surfaces single-scope load errors', () => {
+    mockUseOwnerDocuments.mockImplementation((scope: DocumentsListScope) => {
+      if (scope.scope === 'owned') {
+        return {
+          data: {
+            pages: [{ docs: [{ ...ownedDoc, isPrivate: true, generalAccess: 'invite' }], total: 1 }]
+          },
+          isLoading: false,
+          isError: false
+        }
+      }
+      if (scope.scope === 'shared') {
+        return { data: undefined, isLoading: false, isError: true }
+      }
+      return { data: undefined, isLoading: false, isError: false }
+    })
+
+    render(<CommandJump surface="home" />)
+    openCommandJump()
+
+    const ownedGroup = screen.getByRole('group', { name: 'Documents' })
+    expect(within(ownedGroup).getByLabelText('Invite only')).toBeInTheDocument()
+    expect(screen.getByText('Could not load shared documents.')).toBeInTheDocument()
+  })
 })

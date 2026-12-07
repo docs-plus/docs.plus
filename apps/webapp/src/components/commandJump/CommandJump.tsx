@@ -1,10 +1,12 @@
 import { useHistoryHash } from '@components/pages/history/historyShareUrl'
+import { DocumentRowAccessIcon } from '@components/settings/components/DocumentRowLabel'
 import { useOwnerDocuments } from '@components/settings/hooks/useOwnerDocuments'
-import type { DocumentSortKey, OwnedDocument } from '@components/settings/types'
-import {
-  formatSharedRoleLabel,
-  isInviteOnlyDocument
-} from '@components/settings/utils/documentRowState'
+import type {
+  DocumentRowAccessBadge,
+  DocumentSortKey,
+  OwnedDocument
+} from '@components/settings/types'
+import { projectDocumentRow } from '@components/settings/utils/documentRowState'
 import { ContextMenuRow } from '@components/ui/ContextMenu'
 import { Modal, ModalContent, ModalHeading } from '@components/ui/Dialog'
 import { ListGroupLabel } from '@components/ui/ListGroupLabel'
@@ -40,7 +42,7 @@ type JumpItem = {
   icon: IconType
   favorite?: boolean
   roleLabel?: string | null
-  inviteOnly?: boolean
+  accessBadge?: DocumentRowAccessBadge
   unreadCount?: number
   run: () => void
 }
@@ -119,27 +121,34 @@ function CommandJumpPanel({ surface, places, headingGroup, userId, onPick, navig
   const pads: OwnedDocument[] = searched.data?.pages[0]?.docs ?? live.data?.pages[0]?.docs ?? []
   const padItems: JumpItem[] = pads
     .filter((doc) => matches(doc.title || doc.slug, term))
-    .map((doc) => ({
-      key: `pad:${doc.documentId}`,
-      label: doc.title || doc.slug,
-      icon: Icons.fileText,
-      favorite: doc.isFavorite,
-      run: () => navigate(padUrl.link({ kind: 'document', slug: doc.slug }, 'path'))
-    }))
+    .map((doc) => {
+      const row = projectDocumentRow(doc, { scope: 'owned', isOwnerOverride: true })
+      return {
+        key: `pad:${doc.documentId}`,
+        label: doc.title || doc.slug,
+        icon: Icons.fileText,
+        favorite: row.isFavorite,
+        accessBadge: row.accessBadge,
+        run: () => navigate(padUrl.link({ kind: 'document', slug: doc.slug }, 'path'))
+      }
+    })
 
   const sharedPads: OwnedDocument[] =
     sharedSearched.data?.pages[0]?.docs ?? sharedLive.data?.pages[0]?.docs ?? []
   const sharedItems: JumpItem[] = sharedPads
     .filter((doc) => matches(doc.title || doc.slug, term))
-    .map((doc) => ({
-      key: `shared:${doc.documentId}`,
-      label: doc.title || doc.slug,
-      icon: Icons.fileText,
-      favorite: doc.isFavorite,
-      roleLabel: formatSharedRoleLabel(doc.myRole),
-      inviteOnly: isInviteOnlyDocument(doc),
-      run: () => navigate(padUrl.link({ kind: 'document', slug: doc.slug }, 'path'))
-    }))
+    .map((doc) => {
+      const row = projectDocumentRow(doc, { scope: 'shared', isOwnerOverride: false })
+      return {
+        key: `shared:${doc.documentId}`,
+        label: doc.title || doc.slug,
+        icon: Icons.fileText,
+        favorite: row.isFavorite,
+        roleLabel: row.roleLabel,
+        accessBadge: row.accessBadge,
+        run: () => navigate(padUrl.link({ kind: 'document', slug: doc.slug }, 'path'))
+      }
+    })
 
   const items = [...placeItems, ...headingItems, ...padItems, ...sharedItems]
   // The debounce window counts as loading, or a pad beyond the live page reads as missing.
@@ -148,13 +157,18 @@ function CommandJumpPanel({ surface, places, headingGroup, userId, onPick, navig
   const isSearching =
     Boolean(userId) &&
     (query.trim() !== searchTerm || docsQuery.isLoading || sharedDocsQuery.isLoading)
-  const searchFailed = Boolean(userId) && docsQuery.isError && sharedDocsQuery.isError
-  // One live region reads this line, so nothing speaks twice.
-  const emptyStatus = isSearching
-    ? 'Searching…'
-    : searchFailed
+  const ownedFailed = Boolean(userId) && docsQuery.isError
+  const sharedFailed = Boolean(userId) && sharedDocsQuery.isError
+  const loadErrorMessage =
+    ownedFailed && sharedFailed
       ? 'Could not load documents.'
-      : 'No matches.'
+      : ownedFailed
+        ? 'Could not load your documents.'
+        : sharedFailed
+          ? 'Could not load shared documents.'
+          : null
+  // One live region reads this line, so nothing speaks twice.
+  const emptyStatus = isSearching ? 'Searching…' : (loadErrorMessage ?? 'No matches.')
   const activeIndex = items.length === 0 ? -1 : Math.min(active, items.length - 1)
   const optionId = useCallback((index: number) => `${baseId}-option-${index}`, [baseId])
 
@@ -211,13 +225,7 @@ function CommandJumpPanel({ surface, places, headingGroup, userId, onPick, navig
                       aria-label="Favorite"
                     />
                   )}
-                  {item.inviteOnly && (
-                    <Icons.lock
-                      size={13}
-                      className="text-base-content/60 shrink-0"
-                      aria-label="Invite only"
-                    />
-                  )}
+                  <DocumentRowAccessIcon badge={item.accessBadge ?? null} size={13} />
                   {item.roleLabel && (
                     <span className="badge badge-sm badge-soft ml-auto shrink-0">
                       {item.roleLabel}
@@ -284,10 +292,17 @@ function CommandJumpPanel({ surface, places, headingGroup, userId, onPick, navig
         {/* The bones hold the Documents slot, under any Places rows, while a search shows no documents. */}
         {isSearching && padItems.length === 0 && sharedItems.length === 0 ? (
           <DocumentRowsSkeleton />
+        ) : items.length === 0 ? (
+          <p aria-hidden className="text-base-content/60 px-3 py-6 text-center text-sm">
+            {emptyStatus}
+          </p>
         ) : (
-          items.length === 0 && (
-            <p aria-hidden className="text-base-content/60 px-3 py-6 text-center text-sm">
-              {emptyStatus}
+          !isSearching &&
+          loadErrorMessage && (
+            <p
+              aria-hidden
+              className="text-meta text-base-content/60 border-base-300 border-t px-3 py-2 text-center">
+              {loadErrorMessage}
             </p>
           )
         )}
@@ -295,9 +310,7 @@ function CommandJumpPanel({ surface, places, headingGroup, userId, onPick, navig
       <p className="sr-only" aria-live="polite">
         {items.length === 0
           ? emptyStatus
-          : items.length === 1
-            ? '1 result'
-            : `${items.length} results`}
+          : `${items.length === 1 ? '1 result' : `${items.length} results`}${!isSearching && loadErrorMessage ? `. ${loadErrorMessage}` : ''}`}
       </p>
     </>
   )

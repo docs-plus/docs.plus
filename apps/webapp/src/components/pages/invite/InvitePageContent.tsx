@@ -1,5 +1,7 @@
 import { signOut } from '@api'
+import { isEmbeddedWebView } from '@components/auth/authLanding'
 import { forgetSignedInAccount } from '@components/auth/lastSignedInAccount'
+import SignInForm from '@components/auth/SignInForm'
 import { PageCard, PageCardIdentity, PageCardIdentityRow } from '@components/PageCard'
 import { Avatar } from '@components/ui/Avatar'
 import { Banner } from '@components/ui/Banner'
@@ -9,7 +11,9 @@ import { clearMediaSession } from '@hooks/mediaSession'
 import { Icons } from '@icons'
 import { padUrl } from '@services/padUrl'
 import { useAuthStore } from '@stores'
+import { resolveDisplayName } from '@utils/avatarFace'
 import { copyToClipboard } from '@utils/clipboard'
+import { formatAccessRoleLabel } from '@utils/documentAccessPolicy'
 import {
   clearStashedInviteToken,
   extractInviteTokenFromHash,
@@ -18,16 +22,13 @@ import {
   readStashedInviteToken,
   stashInviteToken
 } from '@utils/inviteTokenStorage'
-import { formatAccessRoleLabel } from '@utils/isDocumentOwner'
 import { supabaseClient } from '@utils/supabase'
 import Head from 'next/head'
 import Link from 'next/link'
 import { useRouter } from 'next/router'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 
-import { InviteSignInSection } from './components/InviteSignInSection'
 import type { InvitePreviewData, InviteView } from './types'
-import { isInAppBrowser } from './utils/inAppBrowser'
 import { previewInviteToken, redeemInviteToken } from './utils/inviteApi'
 
 const hasTokenHashFragment = (hash: string): boolean =>
@@ -76,16 +77,19 @@ export function InvitePageContent() {
 
   const skipNextAnonPreviewRef = useRef(false)
   const copyTimerRef = useRef<number | null>(null)
+  const mountedRef = useRef(true)
 
   useEffect(() => {
+    mountedRef.current = true
     return () => {
+      mountedRef.current = false
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
     }
   }, [])
 
   useEffect(() => {
     const captureFromLocation = () => {
-      setInAppBrowser(isInAppBrowser())
+      setInAppBrowser(isEmbeddedWebView())
       const rawHash = window.location.hash
 
       // Keep `#token_hash=` intact for `handleAuthLanding` to verify OTP and reload.
@@ -216,74 +220,77 @@ export function InvitePageContent() {
     setRedeemBusy(true)
     setActionError(null)
 
-    const { data } = await supabaseClient.auth.getSession()
-    const accessToken = data.session?.access_token
-    if (!accessToken) {
-      setActionError('Your sign-in has ended. Sign in again to join this document.')
-      setRedeemBusy(false)
-      return
-    }
-
-    const outcome = await redeemInviteToken({ token, accessToken, confirmMismatch })
-
-    if (outcome.kind === 'ok') {
-      if (outcome.data.status === 'granted' || outcome.data.status === 'already-granted') {
-        clearStashedInviteToken()
-        const target = padUrl.link({ kind: 'document', slug: outcome.data.slug }, 'path')
-        await router.replace(target)
+    try {
+      const { data } = await supabaseClient.auth.getSession()
+      if (!mountedRef.current) return
+      const accessToken = data.session?.access_token
+      if (!accessToken) {
+        setActionError('Your sign-in has ended. Sign in again to join this document.')
         return
       }
 
-      setView((prev) => {
-        if (prev.kind !== 'ready') return prev
-        const nextPreview: InvitePreviewData = {
-          ...prev.preview,
-          email: outcome.data.invitedEmail ?? prev.preview.email,
-          emailMismatch: true,
-          allowMismatchClaim:
-            outcome.data.allowMismatchClaim !== false && prev.preview.role !== 'full'
+      const outcome = await redeemInviteToken({ token, accessToken, confirmMismatch })
+      if (!mountedRef.current) return
+
+      if (outcome.kind === 'ok') {
+        if (outcome.data.status === 'granted' || outcome.data.status === 'already-granted') {
+          clearStashedInviteToken()
+          const target = padUrl.link({ kind: 'document', slug: outcome.data.slug }, 'path')
+          await router.replace(target)
+          return
         }
-        return { kind: 'ready', preview: nextPreview }
-      })
-      setRedeemBusy(false)
-      return
-    }
 
-    if (outcome.kind === 'document-unavailable') {
-      clearStashedInviteToken()
-      setView({ kind: 'document-unavailable' })
-      setRedeemBusy(false)
-      return
-    }
+        setView((prev) => {
+          if (prev.kind !== 'ready') return prev
+          const nextPreview: InvitePreviewData = {
+            ...prev.preview,
+            email: outcome.data.invitedEmail ?? prev.preview.email,
+            emailMismatch: true,
+            allowMismatchClaim:
+              outcome.data.allowMismatchClaim !== false && prev.preview.role !== 'full'
+          }
+          return { kind: 'ready', preview: nextPreview }
+        })
+        return
+      }
 
-    if (outcome.kind === 'invalid') {
-      clearStashedInviteToken()
-      setView({ kind: 'invalid' })
-      setRedeemBusy(false)
-      return
-    }
+      if (outcome.kind === 'document-unavailable') {
+        clearStashedInviteToken()
+        setView({ kind: 'document-unavailable' })
+        return
+      }
 
-    if (outcome.kind === 'email-mismatch-forbidden') {
-      setView((prev) =>
-        prev.kind === 'ready'
-          ? {
-              kind: 'ready',
-              preview: { ...prev.preview, emailMismatch: true, allowMismatchClaim: false }
-            }
-          : prev
-      )
-      setRedeemBusy(false)
-      return
-    }
+      if (outcome.kind === 'invalid') {
+        clearStashedInviteToken()
+        setView({ kind: 'invalid' })
+        return
+      }
 
-    if (outcome.kind === 'unauthorized') {
-      setActionError('Your session expired. Sign in again to join this document.')
-      setRedeemBusy(false)
-      return
-    }
+      if (outcome.kind === 'email-mismatch-forbidden') {
+        setView((prev) =>
+          prev.kind === 'ready'
+            ? {
+                kind: 'ready',
+                preview: { ...prev.preview, emailMismatch: true, allowMismatchClaim: false }
+              }
+            : prev
+        )
+        return
+      }
 
-    setActionError(outcome.message)
-    setRedeemBusy(false)
+      if (outcome.kind === 'unauthorized') {
+        setActionError('Your session expired. Sign in again to join this document.')
+        return
+      }
+
+      setActionError(outcome.message)
+    } catch {
+      if (mountedRef.current) {
+        setActionError('Could not accept this invitation right now. Try again shortly.')
+      }
+    } finally {
+      if (mountedRef.current) setRedeemBusy(false)
+    }
   }
 
   const handleSwitchAccount = async () => {
@@ -295,36 +302,42 @@ export function InvitePageContent() {
     forgetSignedInAccount()
     skipNextAnonPreviewRef.current = true
 
-    const { error } = await signOut()
-    if (error) {
-      const { data } = await supabaseClient.auth.getSession()
-      if (data.session) {
-        skipNextAnonPreviewRef.current = false
-        setActionError("Couldn't sign out. Try again.")
-        setSwitchBusy(false)
-        return
-      }
-    }
-
     try {
-      const signal =
-        typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-          ? AbortSignal.timeout(3000)
-          : undefined
-      await clearMediaSession(signal)
-    } catch {
-      // Best-effort cookie cleanup; never block switching accounts.
-    }
+      const { error } = await signOut()
+      if (error) {
+        const { data } = await supabaseClient.auth.getSession()
+        if (data.session) {
+          skipNextAnonPreviewRef.current = false
+          if (mountedRef.current) setActionError("Couldn't sign out. Try again.")
+          return
+        }
+      }
 
-    setSelectAccount(true)
-    setView((prev) =>
-      prev.kind === 'ready'
-        ? { kind: 'ready', preview: { ...prev.preview, emailMismatch: false } }
-        : prev
-    )
-    useAuthStore.getState().setSession(null)
-    useAuthStore.getState().setProfile(null)
-    setSwitchBusy(false)
+      try {
+        const signal =
+          typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+            ? AbortSignal.timeout(3000)
+            : undefined
+        await clearMediaSession(signal)
+      } catch {
+        // Best-effort cookie cleanup; never block switching accounts.
+      }
+
+      if (!mountedRef.current) return
+      setSelectAccount(true)
+      setView((prev) =>
+        prev.kind === 'ready'
+          ? { kind: 'ready', preview: { ...prev.preview, emailMismatch: false } }
+          : prev
+      )
+      useAuthStore.getState().setSession(null)
+      useAuthStore.getState().setProfile(null)
+    } catch {
+      skipNextAnonPreviewRef.current = false
+      if (mountedRef.current) setActionError("Couldn't sign out. Try again.")
+    } finally {
+      if (mountedRef.current) setSwitchBusy(false)
+    }
   }
 
   const footerActions = (
@@ -437,14 +450,30 @@ export function InvitePageContent() {
           description={`Role: ${roleLabel}`}
           actions={footerActions}>
           {noteBlock}
-          <InviteSignInSection
-            invitedEmail={preview.kind === 'email' ? preview.email : undefined}
-            selectAccount={selectAccount}
-            inAppBrowser={inAppBrowser}
+          <SignInForm
+            returnTo="/invite"
+            initialEmail={preview.kind === 'email' ? preview.email : undefined}
+            promptSelectAccount={selectAccount}
+            hideRememberedAccount
             onBeforeEmailSignIn={() => {
               if (token) mirrorInviteTokenForEmailSignIn(token)
             }}
-          />
+            sentFollowUpText="After you sign in, you will return here to join the document.">
+            {({ sent, title, description, body, back }) => (
+              <div className="flex flex-col gap-4" role={sent ? 'status' : undefined}>
+                {sent ? (
+                  <div className="flex flex-col gap-1">
+                    <h2 className="text-base-content text-base font-semibold">{title}</h2>
+                    {description ? (
+                      <p className="text-base-content/70 text-sm">{description}</p>
+                    ) : null}
+                  </div>
+                ) : null}
+                {body}
+                {back ? <div className="self-start">{back}</div> : null}
+              </div>
+            )}
+          </SignInForm>
         </PageCard>
       )
     } else if (preview.kind === 'email' && preview.emailMismatch) {
@@ -535,7 +564,7 @@ export function InvitePageContent() {
           <PageCardIdentity>
             <PageCardIdentityRow
               leading={<Avatar face={profile} size="md" clickable={false} edge="none" />}
-              name={profile?.display_name || profile?.username || currentEmail}
+              name={resolveDisplayName(profile) ?? currentEmail}
               meta={currentEmail || undefined}
             />
           </PageCardIdentity>

@@ -1,8 +1,13 @@
 import * as toast from '@components/toast'
-import { documentPeopleKey } from '@hooks/useDocumentPeople'
-import { onlineManager, useMutation, useQueryClient } from '@tanstack/react-query'
+import {
+  documentPeopleKey,
+  fetchDocumentPeople,
+  refuseOfflineShareMutation,
+  requestDocumentAccessApi
+} from '@hooks/useDocumentPeople'
+import { type QueryClient, useMutation, useQueryClient } from '@tanstack/react-query'
 import { copyToClipboard } from '@utils/clipboard'
-import type { DocumentGeneralAccess, DocumentGrantRole } from '@utils/isDocumentOwner'
+import type { DocumentGeneralAccess, DocumentGrantRole } from '@utils/documentAccessPolicy'
 
 import type {
   DocumentInviteLink,
@@ -19,20 +24,6 @@ import {
   getAllowedInviteLinkRoles,
   pickPrimaryInviteLink
 } from '../utils/shareConfig'
-import {
-  getAuthHeaders,
-  OFFLINE_ERROR_MESSAGE,
-  readErrorMessage,
-  refuseOfflineShareMutation
-} from './useDocumentSharing'
-
-async function parseEnvelopeData<T>(response: Response, fallbackError: string): Promise<T> {
-  const json = await response.json().catch(() => null)
-  if (!json?.success || !json?.data) {
-    throw new Error(fallbackError)
-  }
-  return json.data as T
-}
 
 function mergeInviteLink(
   links: readonly DocumentInviteLink[] | undefined,
@@ -41,6 +32,122 @@ function mergeInviteLink(
   const existing = links ?? []
   const filtered = existing.filter((link) => link.role !== next.role)
   return [...filtered, next]
+}
+
+function patchCachedInviteLinkInQuery(
+  queryClient: QueryClient,
+  documentId: string,
+  link: DocumentInviteLink
+): void {
+  queryClient.setQueryData<DocumentSharingData | undefined>(
+    documentPeopleKey(documentId),
+    (prev) => (prev ? { ...prev, inviteLinks: mergeInviteLink(prev.inviteLinks, link) } : prev)
+  )
+}
+
+async function createInviteLinkRequest(
+  documentId: string,
+  args: { role: InviteLinkRole; expiryDays?: InviteLinkExpiryDays }
+): Promise<DocumentInviteLink> {
+  const body: Record<string, unknown> = { role: args.role }
+  if (args.expiryDays !== undefined) body.expiryDays = args.expiryDays
+  return requestDocumentAccessApi<DocumentInviteLink>(
+    `/documents/${encodeURIComponent(documentId)}/invite-links`,
+    {
+      method: 'POST',
+      body,
+      requireOnline: true,
+      fallbackError: 'Couldn’t create invite link',
+      invalidResponseError: 'Invalid invite link response'
+    }
+  )
+}
+
+/**
+ * Copies an existing invite link or creates one only after confirming none exists on the server.
+ * Standalone so `PadTitle` can run it on demand without mounting 7 idle mutations.
+ * Fail-closed on cold cache (`inviteLinks === undefined`): fetches live `GET /people` first so
+ * an existing 1d/30d expiry is never overwritten and a lower-role link never mints an `edit` link.
+ */
+export async function copyOrCreateDocumentInviteLink(
+  queryClient: QueryClient,
+  args: {
+    documentId: string | undefined
+    generalAccess: DocumentGeneralAccess
+    inviteLinks?: readonly DocumentInviteLink[]
+    preferredRole?: InviteLinkRole
+    expiryDays?: InviteLinkExpiryDays
+    createLink?: (input: {
+      role: InviteLinkRole
+      expiryDays?: InviteLinkExpiryDays
+    }) => Promise<DocumentInviteLink | null>
+  }
+): Promise<boolean> {
+  const { documentId } = args
+  if (!documentId) return false
+  if (refuseOfflineShareMutation()) return false
+
+  let effectiveGeneralAccess = args.generalAccess
+  let links = args.inviteLinks
+
+  if (links === undefined) {
+    try {
+      const fresh = await queryClient.fetchQuery({
+        queryKey: documentPeopleKey(documentId),
+        queryFn: ({ signal }) => fetchDocumentPeople(documentId, signal),
+        staleTime: 0
+      })
+      if (!Array.isArray(fresh?.inviteLinks)) {
+        toast.Error('Couldn’t load invite link')
+        return false
+      }
+      links = fresh.inviteLinks
+      effectiveGeneralAccess = fresh.generalAccess ?? args.generalAccess
+    } catch (error) {
+      toast.Error(error instanceof Error ? error.message : 'Couldn’t load invite link')
+      return false
+    }
+  }
+
+  const allowed = getAllowedInviteLinkRoles(effectiveGeneralAccess)
+  if (allowed.length === 0) return false
+
+  const existing = args.preferredRole
+    ? findInviteLinkByRole(links, effectiveGeneralAccess, args.preferredRole)
+    : pickPrimaryInviteLink(links, effectiveGeneralAccess)
+
+  let targetUrl = existing?.url
+  if (!targetUrl) {
+    const targetRole =
+      args.preferredRole && allowed.some((opt) => opt.value === args.preferredRole)
+        ? args.preferredRole
+        : allowed[0].value
+    const expiryDays = args.expiryDays ?? DEFAULT_INVITE_LINK_EXPIRY_DAYS
+    try {
+      const created = args.createLink
+        ? await args.createLink({ role: targetRole, expiryDays })
+        : await createInviteLinkRequest(documentId, { role: targetRole, expiryDays })
+      if (!created) return false
+      if (!args.createLink) {
+        patchCachedInviteLinkInQuery(queryClient, documentId, created)
+        void queryClient.invalidateQueries({ queryKey: documentPeopleKey(documentId) })
+      }
+      targetUrl = created.url
+    } catch (error) {
+      if (!args.createLink) {
+        toast.Error(error instanceof Error ? error.message : 'Couldn’t create invite link')
+      }
+      return false
+    }
+  }
+
+  const copied = await copyToClipboard(targetUrl)
+  if (copied) {
+    toast.Success('Invite link copied')
+  } else {
+    toast.Error('Couldn’t copy invite link')
+  }
+  return copied
 }
 
 /** Offline-guarded mutations for role-scoped invite links and direct email invitations. */
@@ -52,42 +159,18 @@ export function useDocumentInvites(documentId: string | undefined) {
     void queryClient.invalidateQueries({ queryKey: documentPeopleKey(documentId) })
   }
 
-  const patchCachedInviteLink = (link: DocumentInviteLink) => {
-    if (!documentId) return
-    queryClient.setQueryData<DocumentSharingData | undefined>(
-      documentPeopleKey(documentId),
-      (prev) => (prev ? { ...prev, inviteLinks: mergeInviteLink(prev.inviteLinks, link) } : prev)
-    )
+  const requireDocumentId = () => {
+    if (!documentId) throw new Error('Missing document ID')
+    return documentId
   }
 
   const createInviteLinkMutation = useMutation({
     mutationKey: ['documentInvites', 'createLink', documentId],
     networkMode: 'always',
-    mutationFn: async ({
-      role,
-      expiryDays
-    }: {
-      role: InviteLinkRole
-      expiryDays?: InviteLinkExpiryDays
-    }) => {
-      if (!documentId) throw new Error('Missing document ID')
-      if (!onlineManager.isOnline()) throw new Error(OFFLINE_ERROR_MESSAGE)
-      const headers = await getAuthHeaders()
-      const url = `${process.env.NEXT_PUBLIC_RESTAPI_URL}/documents/${encodeURIComponent(documentId)}/invite-links`
-      const body: Record<string, unknown> = { role }
-      if (expiryDays !== undefined) body.expiryDays = expiryDays
-      const response = await fetch(url, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body)
-      })
-      if (!response.ok) {
-        throw new Error(await readErrorMessage(response, 'Couldn’t create invite link'))
-      }
-      return parseEnvelopeData<DocumentInviteLink>(response, 'Invalid invite link response')
-    },
+    mutationFn: async (args: { role: InviteLinkRole; expiryDays?: InviteLinkExpiryDays }) =>
+      createInviteLinkRequest(requireDocumentId(), args),
     onSuccess: (link) => {
-      patchCachedInviteLink(link)
+      if (documentId) patchCachedInviteLinkInQuery(queryClient, documentId, link)
       invalidatePeople()
     },
     onError: (error) => {
@@ -105,22 +188,20 @@ export function useDocumentInvites(documentId: string | undefined) {
       role: InviteLinkRole
       expiryDays: InviteLinkExpiryDays
     }) => {
-      if (!documentId) throw new Error('Missing document ID')
-      if (!onlineManager.isOnline()) throw new Error(OFFLINE_ERROR_MESSAGE)
-      const headers = await getAuthHeaders()
-      const url = `${process.env.NEXT_PUBLIC_RESTAPI_URL}/documents/${encodeURIComponent(documentId)}/invite-links/${encodeURIComponent(role)}`
-      const response = await fetch(url, {
-        method: 'PATCH',
-        headers,
-        body: JSON.stringify({ expiryDays })
-      })
-      if (!response.ok) {
-        throw new Error(await readErrorMessage(response, 'Couldn’t update link expiry'))
-      }
-      return parseEnvelopeData<DocumentInviteLink>(response, 'Invalid invite link response')
+      const id = encodeURIComponent(requireDocumentId())
+      return requestDocumentAccessApi<DocumentInviteLink>(
+        `/documents/${id}/invite-links/${encodeURIComponent(role)}`,
+        {
+          method: 'PATCH',
+          body: { expiryDays },
+          requireOnline: true,
+          fallbackError: 'Couldn’t update link expiry',
+          invalidResponseError: 'Invalid invite link response'
+        }
+      )
     },
     onSuccess: (link) => {
-      patchCachedInviteLink(link)
+      if (documentId) patchCachedInviteLinkInQuery(queryClient, documentId, link)
       invalidatePeople()
       toast.Success('Invite link expiry updated')
     },
@@ -139,22 +220,20 @@ export function useDocumentInvites(documentId: string | undefined) {
       role: InviteLinkRole
       expiryDays?: InviteLinkExpiryDays
     }) => {
-      if (!documentId) throw new Error('Missing document ID')
-      if (!onlineManager.isOnline()) throw new Error(OFFLINE_ERROR_MESSAGE)
-      const headers = await getAuthHeaders()
-      const url = `${process.env.NEXT_PUBLIC_RESTAPI_URL}/documents/${encodeURIComponent(documentId)}/invite-links/${encodeURIComponent(role)}/reset`
-      const response = await fetch(url, {
-        method: 'POST',
-        headers,
-        body: expiryDays !== undefined ? JSON.stringify({ expiryDays }) : undefined
-      })
-      if (!response.ok) {
-        throw new Error(await readErrorMessage(response, 'Couldn’t reset invite link'))
-      }
-      return parseEnvelopeData<DocumentInviteLink>(response, 'Invalid invite link response')
+      const id = encodeURIComponent(requireDocumentId())
+      return requestDocumentAccessApi<DocumentInviteLink>(
+        `/documents/${id}/invite-links/${encodeURIComponent(role)}/reset`,
+        {
+          method: 'POST',
+          body: expiryDays !== undefined ? { expiryDays } : undefined,
+          requireOnline: true,
+          fallbackError: 'Couldn’t reset invite link',
+          invalidResponseError: 'Invalid invite link response'
+        }
+      )
     },
     onSuccess: (link) => {
-      patchCachedInviteLink(link)
+      if (documentId) patchCachedInviteLinkInQuery(queryClient, documentId, link)
       invalidatePeople()
       toast.Success('Invite link reset. The old link no longer works.')
     },
@@ -177,22 +256,17 @@ export function useDocumentInvites(documentId: string | undefined) {
       note?: string
       notify: boolean
     }) => {
-      if (!documentId) throw new Error('Missing document ID')
-      if (!onlineManager.isOnline()) throw new Error(OFFLINE_ERROR_MESSAGE)
-      const headers = await getAuthHeaders()
-      const url = `${process.env.NEXT_PUBLIC_RESTAPI_URL}/documents/${encodeURIComponent(documentId)}/invites/email`
+      const id = encodeURIComponent(requireDocumentId())
       const trimmedNote = note?.trim()
       const body: Record<string, unknown> = { emails, role, notify }
       if (trimmedNote) body.note = trimmedNote
-      const response = await fetch(url, {
+      return requestDocumentAccessApi<SendEmailInvitesResponse>(`/documents/${id}/invites/email`, {
         method: 'POST',
-        headers,
-        body: JSON.stringify(body)
+        body,
+        requireOnline: true,
+        fallbackError: 'Couldn’t send invites',
+        invalidResponseError: 'Invalid invite response'
       })
-      if (!response.ok) {
-        throw new Error(await readErrorMessage(response, 'Couldn’t send invites'))
-      }
-      return parseEnvelopeData<SendEmailInvitesResponse>(response, 'Invalid invite response')
     },
     onSuccess: (data) => {
       invalidatePeople()
@@ -209,15 +283,16 @@ export function useDocumentInvites(documentId: string | undefined) {
     mutationKey: ['documentInvites', 'resendEmail', documentId],
     networkMode: 'always',
     mutationFn: async (inviteId: string) => {
-      if (!documentId) throw new Error('Missing document ID')
-      if (!onlineManager.isOnline()) throw new Error(OFFLINE_ERROR_MESSAGE)
-      const headers = await getAuthHeaders()
-      const url = `${process.env.NEXT_PUBLIC_RESTAPI_URL}/documents/${encodeURIComponent(documentId)}/invites/email/${encodeURIComponent(inviteId)}/resend`
-      const response = await fetch(url, { method: 'POST', headers })
-      if (!response.ok) {
-        throw new Error(await readErrorMessage(response, 'Couldn’t resend invite'))
-      }
-      return parseEnvelopeData<EmailInviteSummary>(response, 'Invalid resend response')
+      const id = encodeURIComponent(requireDocumentId())
+      return requestDocumentAccessApi<EmailInviteSummary>(
+        `/documents/${id}/invites/email/${encodeURIComponent(inviteId)}/resend`,
+        {
+          method: 'POST',
+          requireOnline: true,
+          fallbackError: 'Couldn’t resend invite',
+          invalidResponseError: 'Invalid resend response'
+        }
+      )
     },
     onSuccess: () => {
       invalidatePeople()
@@ -232,19 +307,17 @@ export function useDocumentInvites(documentId: string | undefined) {
     mutationKey: ['documentInvites', 'updatePendingRole', documentId],
     networkMode: 'always',
     mutationFn: async ({ inviteId, role }: { inviteId: string; role: DocumentGrantRole }) => {
-      if (!documentId) throw new Error('Missing document ID')
-      if (!onlineManager.isOnline()) throw new Error(OFFLINE_ERROR_MESSAGE)
-      const headers = await getAuthHeaders()
-      const url = `${process.env.NEXT_PUBLIC_RESTAPI_URL}/documents/${encodeURIComponent(documentId)}/invites/email/${encodeURIComponent(inviteId)}`
-      const response = await fetch(url, {
-        method: 'PATCH',
-        headers,
-        body: JSON.stringify({ role })
-      })
-      if (!response.ok) {
-        throw new Error(await readErrorMessage(response, 'Couldn’t update invite access'))
-      }
-      return parseEnvelopeData<EmailInviteSummary>(response, 'Invalid invite update response')
+      const id = encodeURIComponent(requireDocumentId())
+      return requestDocumentAccessApi<EmailInviteSummary>(
+        `/documents/${id}/invites/email/${encodeURIComponent(inviteId)}`,
+        {
+          method: 'PATCH',
+          body: { role },
+          requireOnline: true,
+          fallbackError: 'Couldn’t update invite access',
+          invalidResponseError: 'Invalid invite update response'
+        }
+      )
     },
     onSuccess: () => {
       invalidatePeople()
@@ -259,15 +332,16 @@ export function useDocumentInvites(documentId: string | undefined) {
     mutationKey: ['documentInvites', 'cancelEmail', documentId],
     networkMode: 'always',
     mutationFn: async (inviteId: string) => {
-      if (!documentId) throw new Error('Missing document ID')
-      if (!onlineManager.isOnline()) throw new Error(OFFLINE_ERROR_MESSAGE)
-      const headers = await getAuthHeaders()
-      const url = `${process.env.NEXT_PUBLIC_RESTAPI_URL}/documents/${encodeURIComponent(documentId)}/invites/email/${encodeURIComponent(inviteId)}`
-      const response = await fetch(url, { method: 'DELETE', headers })
-      if (!response.ok) {
-        throw new Error(await readErrorMessage(response, 'Couldn’t cancel invite'))
-      }
-      return parseEnvelopeData<{ revoked: boolean }>(response, 'Invalid cancel response')
+      const id = encodeURIComponent(requireDocumentId())
+      return requestDocumentAccessApi<{ revoked: boolean }>(
+        `/documents/${id}/invites/email/${encodeURIComponent(inviteId)}`,
+        {
+          method: 'DELETE',
+          requireOnline: true,
+          fallbackError: 'Couldn’t cancel invite',
+          invalidResponseError: 'Invalid cancel response'
+        }
+      )
     },
     onSuccess: () => {
       invalidatePeople()
@@ -286,51 +360,17 @@ export function useDocumentInvites(documentId: string | undefined) {
     return createInviteLinkMutation.mutateAsync(args)
   }
 
-  const copyOrCreateInviteLink = async (args: {
+  const copyOrCreateInviteLink = (args: {
     generalAccess: DocumentGeneralAccess
     inviteLinks?: readonly DocumentInviteLink[]
     preferredRole?: InviteLinkRole
     expiryDays?: InviteLinkExpiryDays
-  }): Promise<boolean> => {
-    const allowed = getAllowedInviteLinkRoles(args.generalAccess)
-    if (allowed.length === 0) return false
-
-    const cachedLinks =
-      args.inviteLinks ??
-      (documentId
-        ? queryClient.getQueryData<DocumentSharingData>(documentPeopleKey(documentId))?.inviteLinks
-        : undefined)
-
-    const existing = args.preferredRole
-      ? findInviteLinkByRole(cachedLinks, args.generalAccess, args.preferredRole)
-      : pickPrimaryInviteLink(cachedLinks, args.generalAccess)
-
-    let targetUrl = existing?.url
-    if (!targetUrl) {
-      const targetRole =
-        args.preferredRole && allowed.some((opt) => opt.value === args.preferredRole)
-          ? args.preferredRole
-          : allowed[0].value
-      try {
-        const created = await createInviteLink({
-          role: targetRole,
-          expiryDays: args.expiryDays ?? DEFAULT_INVITE_LINK_EXPIRY_DAYS
-        })
-        if (!created) return false
-        targetUrl = created.url
-      } catch {
-        return false
-      }
-    }
-
-    const copied = await copyToClipboard(targetUrl)
-    if (copied) {
-      toast.Success('Invite link copied')
-    } else {
-      toast.Error('Couldn’t copy invite link')
-    }
-    return copied
-  }
+  }) =>
+    copyOrCreateDocumentInviteLink(queryClient, {
+      documentId,
+      ...args,
+      createLink: createInviteLink
+    })
 
   return {
     createInviteLink,

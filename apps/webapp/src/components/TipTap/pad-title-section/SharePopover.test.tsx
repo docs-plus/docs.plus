@@ -9,12 +9,20 @@ jest.mock('next/router', () => ({
   })
 }))
 
-jest.mock('@utils/exitSealedDocument', () => ({
-  wipeSealedMirror: jest.fn(async () => {})
-}))
-
-jest.mock('@utils/supabase/subscribePrivateTopic', () => ({
-  leaveDocumentRealtimeChannels: jest.fn(async () => {})
+jest.mock('@utils/documentAccessLifecycle', () => ({
+  leaveOpenDocument: jest.fn(
+    async ({
+      isInviteOnly,
+      revokeGrant
+    }: {
+      documentId: string
+      isInviteOnly?: boolean
+      revokeGrant: () => Promise<void>
+    }) => {
+      await revokeGrant()
+      return { wasOpen: true, lostOpenAccess: Boolean(isInviteOnly) }
+    }
+  )
 }))
 
 jest.mock('@utils/openInlineSignInDialog', () => ({
@@ -57,6 +65,7 @@ jest.mock('./PresentQrCode', () => ({
   PresentQrCodeDialog: () => null
 }))
 
+import { makeDocumentsKey } from '@components/settings/documentsQueryKey'
 import * as toast from '@components/toast'
 import { GlobalDialog } from '@components/ui/GlobalDialog'
 import { Popover, PopoverContent, PopoverTrigger } from '@components/ui/Popover'
@@ -65,9 +74,8 @@ import { useAuthStore, useStore } from '@stores'
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { copyToClipboard } from '@utils/clipboard'
-import { wipeSealedMirror } from '@utils/exitSealedDocument'
+import { leaveOpenDocument } from '@utils/documentAccessLifecycle'
 import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
-import { leaveDocumentRealtimeChannels } from '@utils/supabase/subscribePrivateTopic'
 
 import SharePopover from './SharePopover'
 import type { DocumentSharingData } from './types'
@@ -423,9 +431,11 @@ describe('SharePopover', () => {
     )
     expect(screen.getByRole('button', { name: 'Copy link' }).className).not.toContain('btn-primary')
 
-    // Owner sees Publish empty state with Change General access action.
+    // Owner sees Publish empty state with Change General access action, and Copy link stays sole btn-primary.
     fireEvent.click(screen.getByRole('tab', { name: 'Publish' }))
     expect(screen.getByText('This document is Invite only.')).toBeInTheDocument()
+    expect(container.querySelectorAll('.btn-primary')).toHaveLength(1)
+    expect(screen.getByRole('button', { name: 'Copy link' }).className).toContain('btn-primary')
     fireEvent.click(screen.getByRole('button', { name: 'Change General access' }))
 
     fireEvent.click(screen.getByRole('combobox', { name: 'General access' }))
@@ -488,11 +498,29 @@ describe('SharePopover', () => {
       } as Response
     }) as unknown as typeof fetch
 
-    renderSharePopover()
+    const { container, queryClient } = renderSharePopover()
+    const sharedListKey = makeDocumentsKey({
+      userId: COLLAB_ID,
+      scope: 'shared',
+      searchQuery: '',
+      sortKey: 'updatedAt_desc'
+    })
+    queryClient.setQueryData(sharedListKey, {
+      pages: [
+        {
+          total: 1,
+          docs: [{ documentId: 'doc-share-1', slug: 'test-doc', title: 'Project Roadmap' }]
+        }
+      ],
+      pageParams: [0]
+    })
 
     await waitFor(() => expect(screen.getByText('People with access · 2')).toBeInTheDocument())
     expect(screen.queryByRole('tab', { name: 'Publish' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Sharing settings' })).not.toBeInTheDocument()
+    // Non-manager on Invite only has no InviteLinkSection, so Copy link stays the sole btn-primary.
+    expect(container.querySelectorAll('.btn-primary')).toHaveLength(1)
+    expect(screen.getByRole('button', { name: 'Copy link' }).className).toContain('btn-primary')
     expect(screen.getByText('(you)')).toBeInTheDocument()
     expect(
       screen.queryByRole('combobox', { name: /Access level for Bob Collab/i })
@@ -505,11 +533,10 @@ describe('SharePopover', () => {
     ).toBeInTheDocument()
 
     const order: string[] = []
-    jest.mocked(wipeSealedMirror).mockImplementationOnce(async () => {
-      order.push('wipe')
-    })
-    jest.mocked(leaveDocumentRealtimeChannels).mockImplementationOnce(async () => {
-      order.push('realtime')
+    jest.mocked(leaveOpenDocument).mockImplementationOnce(async ({ revokeGrant }) => {
+      await revokeGrant()
+      order.push('leave-teardown')
+      return { wasOpen: true, lostOpenAccess: true }
     })
     mockRouterPush.mockImplementationOnce(() => {
       order.push('push')
@@ -528,10 +555,16 @@ describe('SharePopover', () => {
       url: 'http://rest.test/api/documents/doc-share-1/grants/me',
       method: 'DELETE'
     })
-    expect(wipeSealedMirror).toHaveBeenCalledWith('doc-share-1', null)
-    expect(leaveDocumentRealtimeChannels).toHaveBeenCalledWith('doc-share-1')
-    expect(order.indexOf('wipe')).toBeLessThan(order.indexOf('push'))
-    expect(order.indexOf('realtime')).toBeLessThan(order.indexOf('push'))
+    expect(leaveOpenDocument).toHaveBeenCalledWith(
+      expect.objectContaining({ documentId: 'doc-share-1', isInviteOnly: true })
+    )
+    expect(order).toEqual(['leave-teardown', 'push'])
+    await waitFor(() =>
+      expect(
+        (queryClient.getQueryData(sharedListKey) as { pages: { docs: unknown[] }[] })?.pages[0].docs
+      ).toEqual([])
+    )
+    expect(queryClient.getQueryState(sharedListKey)?.isInvalidated).toBe(true)
   })
 
   it('updates Connected AI apps policy in Sharing settings via PUT /settings', async () => {

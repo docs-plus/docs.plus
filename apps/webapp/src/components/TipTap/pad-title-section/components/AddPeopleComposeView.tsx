@@ -7,7 +7,7 @@ import { FieldHelp, fieldLabelClassName } from '@components/ui/FieldHelp'
 import Select from '@components/ui/Select'
 import Textarea from '@components/ui/Textarea'
 import { Icons } from '@icons'
-import type { DocumentGrantRole } from '@utils/isDocumentOwner'
+import type { DocumentGrantRole } from '@utils/documentAccessPolicy'
 import { twMerge } from '@utils/twMerge'
 import {
   type ClipboardEvent,
@@ -25,6 +25,7 @@ import {
   MAX_EMAIL_INVITES_PER_REQUEST,
   parseEmailTokens
 } from '../utils/shareConfig'
+import { ShareRadioGroup } from './ShareRadioGroup'
 
 interface AddPeopleTriggerProps {
   variant: 'popover' | 'sheet'
@@ -263,32 +264,13 @@ export function AddPeopleComposeView({
       {isSheet ? (
         <div className="flex flex-col gap-1.5">
           <span className={fieldLabelClassName}>Access level</span>
-          <div role="radiogroup" aria-label="Access level" className="flex flex-col gap-1.5">
-            {COLLABORATOR_ROLE_OPTIONS.map((option) => {
-              const selected = option.value === role
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  disabled={isSending}
-                  onClick={() => setRole(option.value)}
-                  className={twMerge(
-                    'rounded-field flex min-h-11 w-full items-center justify-between gap-2 border px-3 py-2 text-left text-sm transition-colors',
-                    'focus-visible:ring-primary focus-visible:ring-2 focus-visible:outline-none',
-                    selected
-                      ? 'border-primary/40 bg-primary/10 font-medium text-[var(--primary-ink)]'
-                      : 'border-base-300 bg-base-100 text-base-content hover:bg-base-200'
-                  )}>
-                  <span>{option.label}</span>
-                  {selected ? (
-                    <Icons.check size={16} className="text-primary shrink-0" aria-hidden />
-                  ) : null}
-                </button>
-              )
-            })}
-          </div>
+          <ShareRadioGroup
+            label="Access level"
+            value={role}
+            disabled={isSending}
+            onChange={setRole}
+            options={COLLABORATOR_ROLE_OPTIONS}
+          />
         </div>
       ) : (
         <Select

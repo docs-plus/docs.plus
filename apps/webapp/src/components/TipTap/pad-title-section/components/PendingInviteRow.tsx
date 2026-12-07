@@ -2,12 +2,13 @@ import { SheetLayout } from '@components/SheetLayout'
 import Button, { dangerGhostClassName } from '@components/ui/Button'
 import Select from '@components/ui/Select'
 import { Icons } from '@icons'
-import { type DocumentGrantRole, formatAccessRoleLabel } from '@utils/isDocumentOwner'
+import { type DocumentGrantRole, formatAccessRoleLabel } from '@utils/documentAccessPolicy'
 import { twMerge } from '@utils/twMerge'
 import type { ReactNode } from 'react'
 
 import type { PendingEmailInvite } from '../types'
 import { COLLABORATOR_ROLE_OPTIONS, formatShortExpiryDate } from '../utils/shareConfig'
+import { ShareRadioGroup } from './ShareRadioGroup'
 
 interface PendingInviteDesktopRowProps {
   invite: PendingEmailInvite
@@ -167,38 +168,15 @@ export function PendingInviteDetailView({
         </p>
       ) : null}
 
-      <div
-        role="radiogroup"
-        aria-label={`Access level for ${invite.email}`}
-        className="flex flex-col gap-1.5">
-        {COLLABORATOR_ROLE_OPTIONS.map((option) => {
-          const selected = option.value === invite.role
-          return (
-            <button
-              key={option.value}
-              type="button"
-              role="radio"
-              aria-checked={selected}
-              disabled={busy}
-              onClick={() => {
-                if (selected) return
-                void onRoleChange(option.value)
-              }}
-              className={twMerge(
-                'rounded-field flex min-h-11 w-full items-center justify-between gap-2 border px-3 py-2 text-left text-sm transition-colors',
-                'focus-visible:ring-primary focus-visible:ring-2 focus-visible:outline-none',
-                selected
-                  ? 'border-primary/40 bg-primary/10 font-medium text-[var(--primary-ink)]'
-                  : 'border-base-300 bg-base-100 text-base-content hover:bg-base-200'
-              )}>
-              <span>{option.label}</span>
-              {selected ? (
-                <Icons.check size={16} className="text-primary shrink-0" aria-hidden />
-              ) : null}
-            </button>
-          )
-        })}
-      </div>
+      <ShareRadioGroup
+        label={`Access level for ${invite.email}`}
+        value={invite.role}
+        disabled={busy}
+        onChange={(nextRole) => {
+          void onRoleChange(nextRole)
+        }}
+        options={COLLABORATOR_ROLE_OPTIONS}
+      />
 
       <div className="border-base-300 flex flex-col gap-2 border-t pt-3">
         <Button

@@ -1,8 +1,12 @@
 const MAX_SCRUB_DEPTH = 8
 
+/** Shared secret-token prefix for invite links (`dpi_`), email invites (`dpe_`), and transfers (`dpt_`). */
+export const INVITE_SECRET_PREFIX_SOURCE = 'dp[iet]_'
+
 // Strips #dpi_, #dpe_, and #dpt_ secret fragments (raw or percent-encoded) before telemetry leaves the browser.
-const INVITE_FRAGMENT_TEST_RE = /(?:#|%23)dp[iet]_[^\s"'`<>)}\]]+/i
-const INVITE_FRAGMENT_REPLACE_RE = /(?:#|%23)dp[iet]_[^\s"'`<>)}\]]+/gi
+const INVITE_FRAGMENT_PATTERN = String.raw`(?:#|%23)${INVITE_SECRET_PREFIX_SOURCE}[^\s"'\x60<>)}\]]+`
+const INVITE_FRAGMENT_TEST_RE = new RegExp(INVITE_FRAGMENT_PATTERN, 'i')
+const INVITE_FRAGMENT_REPLACE_RE = new RegExp(INVITE_FRAGMENT_PATTERN, 'gi')
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   Object.prototype.toString.call(value) === '[object Object]'
@@ -41,12 +45,7 @@ function scrubUnknown(value: unknown, seen: WeakSet<object>, depth: number): unk
   return changed ? next : value
 }
 
-/** Deep-scrubs invite and transfer token fragments across a Sentry event payload. */
-export function scrubSentryEvent<T extends object>(event: T): T {
-  return scrubUnknown(event, new WeakSet<object>(), 0) as T
-}
-
-/** Deep-scrubs invite and transfer token fragments across a Sentry breadcrumb payload. */
-export function scrubSentryBreadcrumb<T extends object>(breadcrumb: T): T {
-  return scrubUnknown(breadcrumb, new WeakSet<object>(), 0) as T
+/** Deep-scrubs invite and transfer token fragments across a Sentry event or breadcrumb payload. */
+export function scrubSentryPayload<T extends object>(payload: T): T {
+  return scrubUnknown(payload, new WeakSet<object>(), 0) as T
 }

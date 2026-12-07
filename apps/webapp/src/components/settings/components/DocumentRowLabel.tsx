@@ -1,23 +1,26 @@
-import { resolveGeneralAccess } from '@utils/isDocumentOwner'
+import { Icons } from '@icons'
 import { twMerge } from '@utils/twMerge'
-import { LuEye, LuLock, LuStar } from 'react-icons/lu'
 
-import type { OwnedDocument } from '../types'
-import { documentDisplayName } from '../utils/documentDisplayName'
-import { formatSharedRoleLabel, isSharedDocumentRow } from '../utils/documentRowState'
+import type { DocumentRowAccessBadge, DocumentRowSource } from '../types'
+import { projectDocumentRow } from '../utils/documentRowState'
+
+export function DocumentRowAccessIcon({
+  badge,
+  size = 13,
+  className = 'text-base-content/60 shrink-0'
+}: {
+  badge: DocumentRowAccessBadge
+  size?: number
+  className?: string
+}) {
+  if (!badge) return null
+  const Icon =
+    badge.kind === 'invite' ? Icons.lock : badge.kind === 'comment' ? Icons.comment : Icons.eye
+  return <Icon size={size} className={className} aria-label={badge.label} title={badge.label} />
+}
 
 interface DocumentRowLabelProps {
-  doc: Pick<
-    OwnedDocument,
-    | 'title'
-    | 'slug'
-    | 'isFavorite'
-    | 'isPrivate'
-    | 'readOnly'
-    | 'generalAccess'
-    | 'myRole'
-    | 'isOwner'
-  >
+  doc: DocumentRowSource
   className?: string
 }
 
@@ -25,30 +28,16 @@ interface DocumentRowLabelProps {
  * Title and badges shared by the Settings list row and the Home Documents row.
  */
 function DocumentRowLabel({ doc, className }: DocumentRowLabelProps) {
-  const isShared = isSharedDocumentRow(doc)
-  const generalAccess = resolveGeneralAccess(doc)
-  const isInviteOnly = generalAccess === 'invite'
-  const showReadOnlyIcon = !isShared && (generalAccess === 'comment' || generalAccess === 'view')
-  const roleLabel = isShared ? formatSharedRoleLabel(doc.myRole) : null
+  const row = projectDocumentRow(doc)
 
   return (
     <span className={twMerge('flex min-w-0 items-center gap-1.5', className)}>
-      <span className="text-base-content truncate font-medium">{documentDisplayName(doc)}</span>
-      {doc.isFavorite && (
-        <LuStar size={13} className="text-accent fill-accent shrink-0" aria-label="Favorite" />
+      <span className="text-base-content truncate font-medium">{row.displayName}</span>
+      {row.isFavorite && (
+        <Icons.star size={13} className="text-accent fill-accent shrink-0" aria-label="Favorite" />
       )}
-      {isInviteOnly && (
-        <LuLock
-          size={13}
-          className="text-base-content/60 shrink-0"
-          aria-label="Invite only"
-          title="Invite only"
-        />
-      )}
-      {showReadOnlyIcon && (
-        <LuEye size={13} className="text-base-content/60 shrink-0" aria-label="Read-only" />
-      )}
-      {roleLabel && <span className="badge badge-sm badge-soft shrink-0">{roleLabel}</span>}
+      <DocumentRowAccessIcon badge={row.accessBadge} size={13} />
+      {row.roleLabel && <span className="badge badge-sm badge-soft shrink-0">{row.roleLabel}</span>}
     </span>
   )
 }

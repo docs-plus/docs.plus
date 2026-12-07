@@ -55,7 +55,7 @@ describe('useOwnerDocumentsCache', () => {
   it('marks the list stale for a duplicate and patches nothing', async () => {
     const { client, cache } = mount(onePage)
 
-    await act(async () => cache.addDuplicate())
+    await act(async () => cache.invalidate())
 
     const docs = client.getQueryData<typeof onePage>(key)!.pages[0].docs
     expect(docs.map((d) => d.documentId)).toEqual(['a', 'b'])

@@ -1,9 +1,12 @@
+import { INVITE_SECRET_PREFIX_SOURCE } from './scrubInviteFragments'
+
 export const INVITE_TOKEN_STORAGE_KEY = 'docsplus:pending-invite-token'
 export const INVITE_TOKEN_TTL_MS = 30 * 60 * 1000
 
 const MAX_INVITE_TOKEN_LENGTH = 256
+// Redeemable invite tokens are strictly `dpi_` (link) or `dpe_` (email); never accept `dpt_`.
 const INVITE_TOKEN_RE = /^dp[ie]_[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/
-const INVITE_FRAGMENT_PREFIX_RE = /^#?dp[iet]_/i
+const INVITE_FRAGMENT_PREFIX_RE = new RegExp(`^#?${INVITE_SECRET_PREFIX_SOURCE}`, 'i')
 
 interface StoredInviteToken {
   token: string
@@ -154,11 +157,4 @@ export function readStashedInviteToken(now = Date.now()): string | null {
 export function clearStashedInviteToken(): void {
   removeFromStorage('session')
   removeFromStorage('local')
-}
-
-/** Reads a valid invite token and clears both storage layers immediately. */
-export function consumeStashedInviteToken(now = Date.now()): string | null {
-  const token = readStashedInviteToken(now)
-  clearStashedInviteToken()
-  return token
 }

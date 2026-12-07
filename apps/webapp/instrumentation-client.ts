@@ -3,7 +3,7 @@ import * as Sentry from '@sentry/nextjs'
 import { sentryDataCollection } from './sentryDataCollection'
 import { matchesChunkError } from './src/utils/chunkErrorPatterns'
 import { isChunkRecoveryExhausted } from './src/utils/chunkLoadRecovery'
-import { scrubSentryBreadcrumb, scrubSentryEvent } from './src/utils/scrubInviteFragments'
+import { scrubSentryPayload } from './src/utils/scrubInviteFragments'
 
 // iOS Safari emits SW-lifecycle errors during an update check (network blip / browser
 // SW bug) with no app-side fix; chunk-load failures are auto-recovered by
@@ -54,10 +54,10 @@ if (dsn) {
     beforeSend(event) {
       const values = exceptionValues(event)
       if (isNonActionable(event, values)) return null
-      return scrubSentryEvent(event)
+      return scrubSentryPayload(event)
     },
     beforeBreadcrumb(breadcrumb) {
-      return scrubSentryBreadcrumb(breadcrumb)
+      return scrubSentryPayload(breadcrumb)
     }
   })
 } else if (process.env.NODE_ENV === 'production') {

@@ -1,4 +1,4 @@
-import type { DocumentEffectiveRole, DocumentGrantRole } from '@utils/isDocumentOwner'
+import type { DocumentEffectiveRole, DocumentGrantRole } from '@utils/documentAccessPolicy'
 
 export type InviteKind = 'link' | 'email'
 

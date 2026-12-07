@@ -1,6 +1,6 @@
 import { Icons } from '@icons'
 import { useStore } from '@stores'
-import { resolveGeneralAccess } from '@utils/isDocumentOwner'
+import { resolveGeneralAccess } from '@utils/documentAccessPolicy'
 import { twMerge } from '@utils/twMerge'
 import type { ComponentType } from 'react'
 

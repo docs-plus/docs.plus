@@ -8,9 +8,8 @@ import { useDocumentLink } from '../hooks/useDocumentLink'
 import { type DocumentMembersEntry } from '../hooks/useDocumentMembers'
 import { openRenameDocumentDialog } from '../openRenameDocumentDialog'
 import type { OwnedDocument } from '../types'
-import { documentDisplayName } from '../utils/documentDisplayName'
 import { documentListDate } from '../utils/documentListDate'
-import { isOwnedDocumentRow, resolveDocumentOwnerName } from '../utils/documentRowState'
+import { projectDocumentRow } from '../utils/documentRowState'
 import DocumentMembersCluster from './DocumentMembersCluster'
 import DocumentRowLabel from './DocumentRowLabel'
 import DocumentRowMenu from './DocumentRowMenu'
@@ -47,11 +46,12 @@ function DocumentListRow({
   renameInDialog
 }: DocumentListRowProps) {
   const totalUnread = (unread?.direct ?? 0) + (unread?.passive ?? 0)
-  const label = documentDisplayName(doc)
   const date = documentListDate(doc, scope.sortKey)
   // Non-owned rows show the owner's name and hide Visitor rosters.
-  const isOwner = isOwnedDocumentRow(doc)
-  const ownerName = isOwner ? null : resolveDocumentOwnerName(doc)
+  const row = projectDocumentRow(doc, { scope: scope.scope })
+  const label = row.displayName
+  const isOwner = row.isOwner
+  const ownerName = row.ownerName
 
   const { commit } = useCommitDocumentRename(scope)
   const [isRenaming, setIsRenaming] = useState(false)

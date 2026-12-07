@@ -13,12 +13,12 @@ import {
 export const NEXT_HASH_PARAM = 'next_hash'
 
 /**
- * Embedded mail and social in-app WebViews where Google rejects OAuth with
- * `403 disallowed_useragent` (iOS Google Search App `GSA/`, Android WebView `; wv)`,
- * Outlook/Office, Facebook `FBAN`/`FBAV`, Instagram).
+ * Embedded social, messaging, and mail in-app WebViews where Google rejects OAuth with
+ * `403 disallowed_useragent` (WhatsApp, Instagram, Facebook `FBAN`/`FBAV`/`FB_IAB`,
+ * Line, Gmail, iOS Google Search App `GSA/`, Android WebView `; wv)`, Outlook/Office).
  */
 const EMBEDDED_WEBVIEW_RE =
-  /\bGSA\/|;\s*wv\)|\bFBAN\b|\bFBAV\b|\bInstagram\b|\bOutlook\b|\bMicrosoft Office\b/i
+  /\bWhatsApp\b|\bInstagram\b|\bFBAN\b|\bFBAV\b|\bFB_IAB\b|\bLine\/|\bGmail\b|\bGSA\/|;\s*wv\)|\bOutlook\b|\bMicrosoft Office\b/i
 
 export function isEmbeddedWebView(userAgent?: string): boolean {
   const ua = userAgent ?? (typeof navigator !== 'undefined' ? navigator.userAgent : '')
