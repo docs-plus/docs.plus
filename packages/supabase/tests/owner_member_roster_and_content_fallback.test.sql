@@ -26,14 +26,7 @@ $$;
 
 select plan(27);
 
--- ============================================================================
--- Fixture users (832 prefix)
---   a1: document owner
---   a2: full grantee
---   a3: edit grantee
---   a4: view grantee
---   a5: ungranted active workspace visitor / revoked follower
--- ============================================================================
+-- Fixture users (832): a1=owner, a2=full, a3=edit, a4=view, a5=ungranted visitor.
 insert into auth.users (id, email) values
     ('83200000-0000-4000-8000-0000000000a1', 'owner-832@example.test'),
     ('83200000-0000-4000-8000-0000000000a2', 'full-832@example.test'),
@@ -41,13 +34,8 @@ insert into auth.users (id, email) values
     ('83200000-0000-4000-8000-0000000000a4', 'view-832@example.test'),
     ('83200000-0000-4000-8000-0000000000a5', 'visitor-832@example.test');
 
--- ============================================================================
--- Seed documents
---   d1: Invite-only doc owned by a1; a1..a4 are active workspace_members
---   d2: Public doc owned by a1; only visitor a5 is in workspace_members (owner not joined)
---   d3: Ownerless public doc (no document_access row); a5 is in workspace_members
---   d4: Invite-only doc owned by a1 with active grants for a2/a3; owner a1 has NO workspace_members row
--- ============================================================================
+-- Seed docs: d1 invite owned by a1 (a1..a4 members); d2 public owned by a1 (a5 only);
+-- d3 ownerless public (a5 only); d4 invite owned by a1 with a2/a3 grants (a1 unjoined).
 insert into public.workspaces (id, name, slug) values
     ('83200000-0000-4000-8000-0000000000d1', 'Owned Invite Doc', 'owned-invite-832'),
     ('83200000-0000-4000-8000-0000000000d2', 'Owned Public Doc', 'owned-public-832'),
@@ -84,9 +72,7 @@ insert into public.document_access_grants (document_id, user_id, role, expires_a
     ('83200000-0000-4000-8000-0000000000d4', '83200000-0000-4000-8000-0000000000a2', 'full', null),
     ('83200000-0000-4000-8000-0000000000d4', '83200000-0000-4000-8000-0000000000a3', 'edit', null);
 
--- ============================================================================
--- 1-2. Privilege isolation: anon has no EXECUTE on either roster RPC
--- ============================================================================
+-- 1-2. Privilege isolation: anon has no EXECUTE on either roster RPC.
 select is(
     has_function_privilege('anon', 'public.get_document_members(text)', 'EXECUTE'),
     false,
@@ -99,9 +85,7 @@ select is(
     'anon cannot execute get_document_member_previews'
 );
 
--- ============================================================================
--- 3-6. Owner receives member rows and previews on owned docs (and 0 on ownerless d3)
--- ============================================================================
+-- 3-6. Owner receives member rows and previews on owned docs (and 0 on ownerless d3).
 set local role authenticated;
 set local request.jwt.claims to '{"sub":"83200000-0000-4000-8000-0000000000a1","role":"authenticated"}';
 
@@ -137,9 +121,7 @@ select is(
     'owner calling get_document_member_previews receives previews for owned docs only and skips ownerless doc'
 );
 
--- ============================================================================
--- 7-15. Non-owners (full, edit, view, and public-doc visitor) receive 0 rows
--- ============================================================================
+-- 7-15. Non-owners (full, edit, view, and public-doc visitor) receive 0 rows.
 set local request.jwt.claims to '{"sub":"83200000-0000-4000-8000-0000000000a2","role":"authenticated"}';
 
 select is(
@@ -205,9 +187,7 @@ select is(
     'active workspace visitor calling get_document_member_previews receives 0 rows'
 );
 
--- ============================================================================
--- 16-17. Soft-deleted document (is_deleted = true) returns 0 rows even for owner
--- ============================================================================
+-- 16-17. Soft-deleted document (is_deleted = true) returns 0 rows even for owner.
 reset role;
 update public.document_access
    set is_deleted = true
@@ -228,9 +208,7 @@ select is(
     'soft-deleted document returns 0 rows from get_document_member_previews even for owner'
 );
 
--- ============================================================================
--- 18-27. Invite-only owner fallback in notify_document_content_change (p_only_user IS NULL)
--- ============================================================================
+-- 18-27. Invite-only owner fallback in notify_document_content_change (p_only_user IS NULL).
 reset role;
 
 -- 18-20. Owner a1 has NO workspace_members row on Invite-only doc d4 with active grants (a2, a3).

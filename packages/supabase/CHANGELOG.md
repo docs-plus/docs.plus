@@ -40,6 +40,9 @@ This package is private and ships inside docs.plus, so each heading names the do
 - `20261207160000_block_client_agent_metadata_spoof.sql` blocks client `messages_self_insert` rows carrying `metadata ? 'via_agent'` so only service-role MCP writes stamp AI provenance ([#826](https://github.com/docs-plus/docs.plus/issues/826)).
 - `20261207180000_owner_only_document_members_and_content_fallback.sql` limits `get_document_members` visitor rows to document owners and adds content-change notification fallback guards ([#620](https://github.com/docs-plus/docs.plus/issues/620)).
 - `20261207200000_unify_access_seams_and_harden_notif_mark_read.sql` extracts `internal.accessible_channels` (`security_invoker = true`) and `internal.can_access_notification_target`, converts `get_workspace_notifications` to generic-plan-safe `MergeAppend` (`UNION ALL` preserving partial index scans), gates `mark_workspace_notifications_as_read` on `internal.accessible_channels`, and flattens double `SECURITY DEFINER` hops into `internal.can_post_as_channel_member`. Paired with `scripts/`, regenerated `seed.sql`, and `apps/webapp/src/types/supabase.ts`.
+- `20261207220000_optimize_mark_read_and_email_category_gate.sql` deduplicates unread channels in `mark_workspace_notifications_as_read` via an `unread_channels` CTE, extracts `internal.is_email_category_enabled` (`IMMUTABLE`, `service_role` only) across the four email-category gates, and collapses `compile_digest_emails` into a single-pass CTE. Paired with `scripts/`, `check-functions-parity.ts`, and regenerated `seed.sql`.
+- `20261208120000_digest_baseline_at.sql` includes frozen `notifications.baseline_at` in `compile_digest_emails()` pgmq payloads so digest diff windows and `Review changes` deep links anchor even when live `Last left` reads fail. Paired with `scripts/07-5-email-notifications-pgmq.sql`, regenerated `seed.sql`, and pgTAP coverage.
+- `20261208130000_email_user_avatars.sql` exports `recipient_avatar_url`, `recipient_avatar_updated_at`, `sender_id`, and `sender_avatar_updated_at` in `compile_digest_emails()` and `sender_avatar_updated_at` in `process_email_queue()` so email headers and chat rows render real user photos. Paired with `scripts/07-5-email-notifications-pgmq.sql`, regenerated `seed.sql`, and pgTAP coverage.
 
 ### Changed
 
@@ -74,7 +77,8 @@ This package is private and ships inside docs.plus, so each heading names the do
   `packages/supabase/scripts/check-grants.sql` read-only against production.
 - Push all eight `20261202*` migrations (`20261202120000` through `20261202190000`) in the sequence listed in [`apps/hocuspocus.server/CHANGELOG.md`](../../apps/hocuspocus.server/CHANGELOG.md#migration). Run `packages/supabase/scripts/check-grants.sql` read-only after applying them ([#856](https://github.com/docs-plus/docs.plus/issues/856)–[#865](https://github.com/docs-plus/docs.plus/issues/865)).
 - Push `20261204120000_harden_message_counter_batch_worker.sql` with the next Supabase deploy and verify zero unexpected rows in `packages/supabase/scripts/check-grants.sql` ([#876](https://github.com/docs-plus/docs.plus/issues/876)).
-- Push all five `20261207*` migrations (`20261207120000` through `20261207200000`) in timestamp order before deploying `v2.4.0` sharing and invites, then run `packages/supabase/scripts/check-grants.sql` read-only and verify zero unexpected rows.
+- Push all six `20261207*` migrations (`20261207120000` through `20261207220000`) in timestamp order before deploying `v2.4.0` sharing and invites, then run `packages/supabase/scripts/check-grants.sql` read-only and verify zero unexpected rows.
+- Push `20261208120000_digest_baseline_at.sql` and `20261208130000_email_user_avatars.sql` in timestamp order with the next Supabase deploy (additive nullable JSON keys; rolling deploys with older workers ignore unknown fields) and verify `packages/supabase/scripts/check-grants.sql` returns zero unexpected rows.
 
 ## [2.3.7] — 2026-11-30
 

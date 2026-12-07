@@ -1534,11 +1534,9 @@ $$;
 grant execute on function public.advance_read_cursor(varchar, bigint) to authenticated;
 revoke execute on function public.advance_read_cursor(varchar, bigint) from anon, public;
 
--- mark_workspace_notifications_as_read: bulk-marks unread notifications for a
--- workspace (or all accessible workspaces when p_workspace_id IS NULL), including
--- account-wide rows (channel_id IS NULL), gated on internal.accessible_channels
--- so revoked, expired, trashed, or non-member rows stay untouched and never leak
--- counts. Suppresses per-row broadcasts and emits one BULK_READ (#858).
+-- Bulk-marks unread notifications for a workspace (or all accessible workspaces),
+-- including channel_id IS NULL alerts. Gates on internal.accessible_channels so
+-- revoked, expired, trashed, or non-member rows stay unread and never leak counts (#858).
 create or replace function public.mark_workspace_notifications_as_read(
   p_workspace_id varchar default null
 ) returns integer
@@ -1568,18 +1566,30 @@ begin
   v_prev_suppress := current_setting('app.suppress_notification_broadcast', true);
   perform set_config('app.suppress_notification_broadcast', 'on', true);
 
+  -- Deduplicate unread channel_ids before joining internal.accessible_channels so
+  -- access checks run once per distinct channel rather than once per notification row.
+  with unread_channels as (
+    select distinct n.channel_id
+      from public.notifications n
+     where n.receiver_user_id = v_uid
+       and n.readed_at is null
+       and n.channel_id is not null
+  ),
+  allowed_channels as (
+    select ac.channel_id
+      from unread_channels uc
+      join internal.accessible_channels ac
+        on ac.channel_id = uc.channel_id
+     where p_workspace_id is null
+        or ac.workspace_id = p_workspace_id
+  )
   update public.notifications n
      set readed_at = now()
    where n.receiver_user_id = v_uid
      and n.readed_at is null
      and (
        n.channel_id is null
-       or exists (
-         select 1
-           from internal.accessible_channels ac
-          where ac.channel_id = n.channel_id
-            and (p_workspace_id is null or ac.workspace_id = p_workspace_id)
-       )
+       or n.channel_id in (select channel_id from allowed_channels)
      );
 
   get diagnostics v_marked = row_count;

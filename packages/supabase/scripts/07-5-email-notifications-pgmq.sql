@@ -130,6 +130,29 @@ as $$
     where id = p_user_id;
 $$;
 
+-- Email category allowlist shared by queue trigger, immediate worker, and digest compiler.
+-- Excludes message, system_alert, and unallowlisted types (#857).
+create or replace function internal.is_email_category_enabled(
+    p_prefs jsonb,
+    p_type public.notification_category
+)
+returns boolean
+language sql
+immutable
+set search_path = public
+as $$
+    select case
+        when p_type::text in ('mention', 'channel_event') then coalesce((p_prefs->>'email_mentions')::boolean, true)
+        when p_type::text = 'reply' then coalesce((p_prefs->>'email_replies')::boolean, true)
+        when p_type::text = 'reaction' then coalesce((p_prefs->>'email_reactions')::boolean, false)
+        when p_type::text = 'content_change' then coalesce((p_prefs->>'email_content_changes')::boolean, true)
+        else false
+    end;
+$$;
+
+comment on function internal.is_email_category_enabled(jsonb, public.notification_category) is
+'Explicit email category allowlist and preference default resolver shared by queue_email_notification, process_email_queue, and compile_digest_emails.';
+
 
 -- Check if an email address is suppressed due to hard bounces or complaints
 -- (last 90 days, ignoring bounces older than the user's latest email_reenabled_at).
@@ -236,10 +259,12 @@ comment on function internal.clear_email_bounce_info(uuid) is
 -- Only definer code and the service role call these helpers (#469).
 revoke all on function internal.is_email_enabled(uuid) from public, anon, authenticated;
 revoke all on function internal.get_email_preferences(uuid) from public, anon, authenticated;
+revoke all on function internal.is_email_category_enabled(jsonb, public.notification_category) from public, anon, authenticated;
 revoke all on function internal.mask_email(text) from public, anon, authenticated;
 revoke all on function internal.is_email_suppressed(text) from public, anon, authenticated;
 revoke all on function internal.check_email_rate_limit(uuid, int, varchar, int) from public, anon, authenticated;
 revoke all on function internal.clear_email_bounce_info(uuid) from public, anon, authenticated;
+grant execute on function internal.is_email_category_enabled(jsonb, public.notification_category) to service_role;
 grant execute on function internal.is_email_suppressed(text) to service_role;
 grant execute on function internal.check_email_rate_limit(uuid, int, varchar, int) to service_role;
 grant execute on function internal.clear_email_bounce_info(uuid) to service_role;
@@ -334,7 +359,6 @@ as $$
 declare
     prefs jsonb;
     email_frequency text;
-    should_queue boolean := false;
     queue_type text;
     schedule_time timestamptz;
     user_tz text;
@@ -353,23 +377,7 @@ begin
         return new;
     end if;
 
-    -- Explicit allowlist: excludes system_alert and future v2.4.0 sharing types (#857).
-    case new.type::text
-        when 'mention', 'channel_event' then
-            should_queue := coalesce((prefs->>'email_mentions')::boolean, true);
-        when 'reply' then
-            should_queue := coalesce((prefs->>'email_replies')::boolean, true);
-        when 'reaction' then
-            should_queue := coalesce((prefs->>'email_reactions')::boolean, false);
-        when 'content_change' then
-            should_queue := coalesce((prefs->>'email_content_changes')::boolean, true);
-        when 'message' then
-            should_queue := false;
-        else
-            return new;
-    end case;
-
-    if not should_queue then
+    if not internal.is_email_category_enabled(prefs, new.type) then
         return new;
     end if;
 
@@ -490,7 +498,8 @@ begin
             u.notification_preferences as recipient_prefs,
             s.display_name as sender_name,
             s.id as sender_id,
-            s.avatar_url as sender_avatar_url
+            s.avatar_url as sender_avatar_url,
+            s.avatar_updated_at as sender_avatar_updated_at
         from public.email_queue eq
         join public.notifications n on n.id = eq.notification_id
         join public.users u on u.id = eq.user_id
@@ -525,13 +534,7 @@ begin
         end if;
 
         -- Skip if user disabled this notification category after queuing.
-        if (case
-            when pending_email.notification_type::text in ('mention', 'channel_event') then not coalesce((pending_email.recipient_prefs->>'email_mentions')::boolean, true)
-            when pending_email.notification_type::text = 'reply' then not coalesce((pending_email.recipient_prefs->>'email_replies')::boolean, true)
-            when pending_email.notification_type::text = 'reaction' then not coalesce((pending_email.recipient_prefs->>'email_reactions')::boolean, false)
-            when pending_email.notification_type::text = 'content_change' then not coalesce((pending_email.recipient_prefs->>'email_content_changes')::boolean, true)
-            else true
-        end) then
+        if not internal.is_email_category_enabled(pending_email.recipient_prefs, pending_email.notification_type) then
             update public.email_queue
             set status = 'skipped',
                 error_message = 'Notification type disabled by user'
@@ -624,6 +627,7 @@ begin
                 'sender_name', coalesce(pending_email.sender_name, 'Someone'),
                 'sender_id', pending_email.sender_id::text,
                 'sender_avatar_url', pending_email.sender_avatar_url,
+                'sender_avatar_updated_at', pending_email.sender_avatar_updated_at,
                 'notification_type', pending_email.notification_type,
                 'message_preview', coalesce(pending_email.message_preview, ''),
                 'channel_id', pending_email.channel_id,
@@ -736,6 +740,8 @@ begin
             du.user_id,
             u.email as recipient_email,
             u.display_name as recipient_name,
+            u.avatar_url as recipient_avatar_url,
+            u.avatar_updated_at as recipient_avatar_updated_at,
             u.deleted_at as recipient_deleted_at,
             u.notification_preferences as recipient_prefs,
             coalesce(
@@ -804,118 +810,95 @@ begin
             continue;
         end if;
 
-        -- Collect notification data for locked items (unread, live messages, unmuted docs, enabled categories)
+        -- Evaluate each locked row once, mark skipped rows via UPDATE ... FROM,
+        -- and aggregate surviving items for pgmq delivery.
+        with evaluated as (
+            select
+                eq.id as queue_id,
+                n.type as notification_type,
+                n.sender_user_id,
+                n.message_preview,
+                n.channel_id,
+                n.created_at,
+                n.baseline_at,
+                c.heading_id,
+                c.name as channel_name,
+                c.workspace_id as channel_workspace_id,
+                c.slug as channel_slug,
+                case
+                    when n.id is null then 'Notification already read'
+                    when not internal.can_access_notification_target(
+                        eq.user_id,
+                        n.channel_id,
+                        eq.workspace_id
+                    ) then 'Access revoked'
+                    when n.message_id is not null and m.deleted_at is not null then 'Message deleted'
+                    when exists (
+                        select 1
+                          from public.workspace_members wm
+                         where wm.workspace_id = coalesce(eq.workspace_id, c.workspace_id)
+                           and wm.member_id = eq.user_id
+                           and wm.left_at is null
+                           and (wm.follow_state = 'muted' or wm.content_email_muted_at is not null)
+                    ) then 'Document unfollowed'
+                    when not internal.is_email_category_enabled(v_user.recipient_prefs, n.type) then 'Notification type disabled by user'
+                    when n.readed_at is not null
+                      or (
+                          n.type <> 'reaction'
+                          and n.message_id is not null
+                          and exists (
+                              select 1
+                                from public.channel_members cm
+                               where cm.channel_id = n.channel_id
+                                 and cm.member_id = eq.user_id
+                                 and cm.last_read_seq >= m.seq
+                          )
+                      ) then 'Notification already read'
+                    else null
+                end as skip_reason
+            from public.email_queue eq
+            left join public.notifications n on n.id = eq.notification_id
+            left join public.messages m on m.id = n.message_id
+            left join public.channels c on c.id = n.channel_id
+            where eq.id = any(v_queue_ids)
+        ),
+        mark_skipped as (
+            update public.email_queue eq
+               set status = 'skipped',
+                   error_message = e.skip_reason
+              from evaluated e
+             where eq.id = e.queue_id
+               and e.skip_reason is not null
+        )
         select
-            array_agg(eq.id order by n.created_at),
+            array_agg(e.queue_id order by e.created_at),
             jsonb_agg(
                 jsonb_build_object(
                     -- The server settles each mail's own rows by this, not the whole list.
-                    'queue_id', eq.id,
-                    'notification_type', n.type,
+                    'queue_id', e.queue_id,
+                    'notification_type', e.notification_type,
                     'sender_name', coalesce(s.display_name, 'Someone'),
+                    'sender_id', e.sender_user_id::text,
                     'sender_avatar_url', s.avatar_url,
-                    'message_preview', coalesce(n.message_preview, ''),
-                    'channel_id', n.channel_id,
+                    'sender_avatar_updated_at', s.avatar_updated_at,
+                    'message_preview', coalesce(e.message_preview, ''),
+                    'channel_id', e.channel_id,
                     -- The digest places a heading chat by this, not by channel_id (#402).
-                    'heading_id', c.heading_id,
-                    'channel_name', coalesce(c.name, 'General'),
-                    'workspace_id', c.workspace_id,
-                    'workspace_name', coalesce(w.name, c.slug),
-                    'workspace_slug', coalesce(w.slug, c.slug),
-                    'created_at', n.created_at
+                    'heading_id', e.heading_id,
+                    'channel_name', coalesce(e.channel_name, 'General'),
+                    'workspace_id', e.channel_workspace_id,
+                    'workspace_name', coalesce(w.name, e.channel_slug),
+                    'workspace_slug', coalesce(w.slug, e.channel_slug),
+                    'created_at', e.created_at,
+                    'baseline_at', e.baseline_at
                 )
-                order by n.created_at
+                order by e.created_at
             )
         into v_compiled_queue_ids, v_notifications
-        from public.email_queue eq
-        join public.notifications n on n.id = eq.notification_id
-        left join public.messages m on m.id = n.message_id
-        left join public.users s on s.id = n.sender_user_id
-        left join public.channels c on c.id = n.channel_id
-        left join public.workspaces w on w.id = c.workspace_id
-        where eq.id = any(v_queue_ids)
-          and n.readed_at is null
-          and (n.message_id is null or m.deleted_at is null)
-          and internal.can_access_notification_target(
-              eq.user_id,
-              n.channel_id,
-              eq.workspace_id
-          )
-          and not (
-              n.type <> 'reaction'
-              and n.message_id is not null
-              and exists (
-                  select 1
-                    from public.channel_members cm
-                   where cm.channel_id = n.channel_id
-                     and cm.member_id = eq.user_id
-                     and cm.last_read_seq >= m.seq
-              )
-          )
-          and not exists (
-              select 1
-                from public.workspace_members wm
-               where wm.workspace_id = coalesce(eq.workspace_id, c.workspace_id)
-                 and wm.member_id = eq.user_id
-                 and wm.left_at is null
-                 and (wm.follow_state = 'muted' or wm.content_email_muted_at is not null)
-          )
-          and (case
-              when n.type::text in ('mention', 'channel_event') then coalesce((v_user.recipient_prefs->>'email_mentions')::boolean, true)
-              when n.type::text = 'reply' then coalesce((v_user.recipient_prefs->>'email_replies')::boolean, true)
-              when n.type::text = 'reaction' then coalesce((v_user.recipient_prefs->>'email_reactions')::boolean, false)
-              when n.type::text = 'content_change' then coalesce((v_user.recipient_prefs->>'email_content_changes')::boolean, true)
-              else false
-          end);
-
-        -- Mark any locked rows filtered out (revoked access, deleted, muted doc, disabled category, or already read) as skipped.
-        update public.email_queue eq
-        set status = 'skipped',
-            error_message = case
-                when exists (
-                    select 1
-                      from public.notifications n
-                     where n.id = eq.notification_id
-                       and not internal.can_access_notification_target(
-                           eq.user_id,
-                           n.channel_id,
-                           eq.workspace_id
-                       )
-                ) then 'Access revoked'
-                when exists (
-                    select 1
-                      from public.notifications n
-                      join public.messages m on m.id = n.message_id
-                     where n.id = eq.notification_id
-                       and m.deleted_at is not null
-                ) then 'Message deleted'
-                when exists (
-                    select 1
-                      from public.notifications n
-                      left join public.channels c on c.id = n.channel_id
-                      join public.workspace_members wm
-                        on wm.workspace_id = coalesce(eq.workspace_id, c.workspace_id)
-                       and wm.member_id = eq.user_id
-                       and wm.left_at is null
-                     where n.id = eq.notification_id
-                       and (wm.follow_state = 'muted' or wm.content_email_muted_at is not null)
-                ) then 'Document unfollowed'
-                when exists (
-                    select 1
-                      from public.notifications n
-                     where n.id = eq.notification_id
-                       and not (case
-                           when n.type::text in ('mention', 'channel_event') then coalesce((v_user.recipient_prefs->>'email_mentions')::boolean, true)
-                           when n.type::text = 'reply' then coalesce((v_user.recipient_prefs->>'email_replies')::boolean, true)
-                           when n.type::text = 'reaction' then coalesce((v_user.recipient_prefs->>'email_reactions')::boolean, false)
-                           when n.type::text = 'content_change' then coalesce((v_user.recipient_prefs->>'email_content_changes')::boolean, true)
-                           else false
-                       end)
-                ) then 'Notification type disabled by user'
-                else 'Notification already read'
-            end
-        where eq.id = any(v_queue_ids)
-          and not (eq.id = any(coalesce(v_compiled_queue_ids, '{}'::uuid[])));
+        from evaluated e
+        left join public.users s on s.id = e.sender_user_id
+        left join public.workspaces w on w.id = e.channel_workspace_id
+        where e.skip_reason is null;
 
         -- Skip if nothing to compile
         if v_notifications is null or jsonb_array_length(v_notifications) = 0 then
@@ -936,6 +919,8 @@ begin
                 'type', 'digest',
                 'recipient_email', v_user.recipient_email,
                 'recipient_name', coalesce(v_user.recipient_name, ''),
+                'recipient_avatar_url', v_user.recipient_avatar_url,
+                'recipient_avatar_updated_at', v_user.recipient_avatar_updated_at,
                 'recipient_id', v_user.user_id::text,
                 'frequency', v_user.frequency,
                 'queue_ids', to_jsonb(v_compiled_queue_ids),

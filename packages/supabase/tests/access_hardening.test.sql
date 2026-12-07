@@ -263,9 +263,8 @@ select isnt(
     'owner notification on Invite only document was stamped read by RPC'
 );
 
--- Seed a hidden GROUP-channel notification for departed member a2 (c3 has left_at set)
--- plus an account-wide system_alert (f2) and verify global mark_workspace_notifications_as_read(null)
--- marks ONLY the accessible alert and leaves both f1 (Invite only) and f6 (departed GROUP) unread.
+-- Seed a departed GROUP-channel notification (f6) alongside an account-wide alert (f2)
+-- to prove global mark_workspace_notifications_as_read skips hidden Invite-only and GROUP rows.
 update public.channel_members
    set left_at = null
  where channel_id = '82400000-0000-4000-8000-0000000000c3'

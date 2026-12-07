@@ -1,10 +1,7 @@
 #!/usr/bin/env bun
 /**
- * Script–migration function & view parity. Fails when a function or view lives in both trees
- * and its effective scripts/ body differs from its newest migrations/ body. A later DROP is a
- * drop. Migration-only objects print as info: prod-only RPCs and one-shot helpers live there.
- * It also fails when the Private read clauses, post write-gate clauses, or shared notification
- * and email-queue access seams drift out of sync.
+ * Script–migration function & view parity. Fails when an object in both trees drifts, or when
+ * the Private clauses, write-gate clauses, or shared notification/email seams fall out of sync.
  */
 
 import { readdir, readFile } from 'fs/promises'
@@ -211,8 +208,17 @@ const NOTIF_VIEW_CALLERS: [string, number][] = [
  */
 const NOTIF_TARGET_CALLERS: [string, number][] = [
   ['public.process_email_queue', 1],
-  ['public.compile_digest_emails', 2],
+  ['public.compile_digest_emails', 1],
   ['internal.skip_unopenable_notification', 1]
+]
+
+/**
+ * The 3 email pipeline functions consolidated onto `internal.is_email_category_enabled`.
+ */
+const EMAIL_CATEGORY_CALLERS: [string, number][] = [
+  ['public.queue_email_notification', 1],
+  ['public.process_email_queue', 1],
+  ['public.compile_digest_emails', 1]
 ]
 
 /** Every Private/write-gate clause in a normalized body, with its document and user expressions masked. */
@@ -282,35 +288,40 @@ function notifSeamDrift(scripts: Tree, views: Tree): string[] {
       failures.push('internal.accessible_channels is missing not da.is_deleted')
   }
 
-  for (const [key, count] of NOTIF_VIEW_CALLERS) {
-    const def = scripts.get(key)
-    if (!def) {
-      failures.push(`${key} is missing from scripts/`)
-      continue
+  const checkRefs = (
+    callers: [string, number][],
+    needle: string,
+    label: string,
+    forbidden?: [string, string]
+  ) => {
+    for (const [key, count] of callers) {
+      const def = scripts.get(key)
+      if (!def) {
+        failures.push(`${key} is missing from scripts/`)
+        continue
+      }
+      const refs = countOccurrences(def.sql, needle)
+      if (refs !== count) failures.push(`${key} has ${refs} ${label} ref(s), expected ${count}`)
+      if (forbidden && def.sql.includes(forbidden[0]))
+        failures.push(`${key} must use ${label} instead of ${forbidden[1]}`)
     }
-    const refs = countOccurrences(def.sql, 'internal.accessible_channels')
-    if (refs !== count)
-      failures.push(
-        `${key} references internal.accessible_channels ${refs} time(s), expected ${count}`
-      )
-    if (def.sql.includes('public.document_access'))
-      failures.push(
-        `${key} must use internal.accessible_channels instead of inline public.document_access`
-      )
   }
 
-  for (const [key, count] of NOTIF_TARGET_CALLERS) {
-    const def = scripts.get(key)
-    if (!def) {
-      failures.push(`${key} is missing from scripts/`)
-      continue
-    }
-    const refs = countOccurrences(def.sql, 'internal.can_access_notification_target(')
-    if (refs !== count)
-      failures.push(
-        `${key} calls internal.can_access_notification_target ${refs} time(s), expected ${count}`
-      )
-  }
+  checkRefs(NOTIF_VIEW_CALLERS, 'internal.accessible_channels', 'internal.accessible_channels', [
+    'public.document_access',
+    'inline public.document_access'
+  ])
+  checkRefs(
+    NOTIF_TARGET_CALLERS,
+    'internal.can_access_notification_target(',
+    'internal.can_access_notification_target'
+  )
+  checkRefs(
+    EMAIL_CATEGORY_CALLERS,
+    'internal.is_email_category_enabled(',
+    'internal.is_email_category_enabled',
+    ['email_content_changes', 'inline category CASE']
+  )
 
   return failures
 }
@@ -383,7 +394,7 @@ async function main(): Promise<void> {
   if (notifDrift.length > 0) {
     for (const line of notifDrift) console.error(`FAIL  notif-seam  ${line}`)
     console.error(
-      '\nKeep internal.accessible_channels and internal.can_access_notification_target seams intact.'
+      '\nKeep internal.accessible_channels, internal.can_access_notification_target, and internal.is_email_category_enabled seams intact.'
     )
   }
   if (drift.length > 0 || privateDrift.length > 0 || postDrift.length > 0 || notifDrift.length > 0)
@@ -392,13 +403,14 @@ async function main(): Promise<void> {
   const sharedViews = [...migrationViews].filter(([key, mig]) => mig && scriptViews.get(key)).length
   const totalNotifRefs = NOTIF_VIEW_CALLERS.reduce((sum, [, n]) => sum + n, 0)
   const totalTargetRefs = NOTIF_TARGET_CALLERS.reduce((sum, [, n]) => sum + n, 0)
+  const totalCategoryRefs = EMAIL_CATEGORY_CALLERS.reduce((sum, [, n]) => sum + n, 0)
   console.log(
     `PASS  ${shared} shared functions and ${sharedViews} shared view(s) match their newest migration.`
   )
   console.log(`PASS  ${PRIVATE_COPIES.length} Private clauses match.`)
   console.log(`PASS  ${POST_COPIES.length} write-gate clauses match.`)
   console.log(
-    `PASS  ${totalNotifRefs} notification view refs and ${totalTargetRefs} email/trigger target checks verified.`
+    `PASS  ${totalNotifRefs} notification view refs, ${totalTargetRefs} target checks, and ${totalCategoryRefs} email category checks verified.`
   )
 }
 

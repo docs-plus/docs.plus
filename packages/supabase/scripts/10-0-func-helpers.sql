@@ -359,16 +359,11 @@ $$;
 COMMENT ON FUNCTION internal.can_post_as_channel_member(varchar) IS
 'Single-hop active channel member + post-eligibility predicate (for chat media uploads): authenticated active channel member (left_at IS NULL), not soft-deleted, and post access via general_access (edit/comment), ownership, or an active can_post grant.';
 
--- =====================================================================
--- Shared non-hot-path notification access seams
--- =====================================================================
--- Defined after 08-channel_members.sql so SQL-language bodies and views
--- resolve public.channels, public.channel_members, public.document_access,
--- and public.document_access_grants cleanly on a fresh-volume seed.
+-- Shared non-hot-path notification access seams. Defined after 08-channel_members.sql
+-- so SQL bodies and views resolve channels, channel_members, and document_access on fresh seeds.
 
--- Shared channel/document access gate for definer email-queue workers and the
--- BEFORE INSERT notification trigger. Keeps SECURITY INVOKER so it adds no
--- extra definer boundary; delegates document checks to internal.can_open_document.
+-- Shared target access gate for definer email workers and skip_unopenable_notification.
+-- SECURITY INVOKER avoids an extra definer boundary and delegates document checks to can_open_document.
 CREATE OR REPLACE FUNCTION internal.can_access_notification_target(
   p_user_id uuid,
   p_channel_id varchar,
@@ -416,9 +411,8 @@ COMMENT ON FUNCTION internal.can_access_notification_target(uuid, varchar, varch
 
 REVOKE ALL ON FUNCTION internal.can_access_notification_target(uuid, varchar, varchar) FROM PUBLIC, anon, authenticated;
 
--- Shared security_invoker view for SECURITY DEFINER notification RPCs.
--- Postgres inlines this view into outer joins/EXISTS probes without
--- materializing public.channels; fails closed when auth.uid() IS NULL.
+-- Inlined security_invoker view for SECURITY DEFINER notification RPCs.
+-- Fails closed when auth.uid() is null and avoids materializing public.channels.
 CREATE OR REPLACE VIEW internal.accessible_channels
 WITH (security_invoker = true) AS
 SELECT

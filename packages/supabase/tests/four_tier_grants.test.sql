@@ -23,18 +23,9 @@ begin
 end
 $$;
 
-select plan(96);
+select plan(104);
 
--- ============================================================================
--- Fixture users (826 prefix)
---   a1: owner
---   a2: full grantee
---   a3: edit grantee
---   a4: comment grantee
---   a5: view grantee
---   a6: expired grantee (role = full, expires_at in the past)
---   a7: revoked / outsider (no grant row)
--- ============================================================================
+-- Fixture users (826 prefix): a1 owner, a2 full, a3 edit, a4 comment, a5 view, a6 expired, a7 revoked.
 insert into auth.users (id, email) values
     ('82600000-0000-4000-8000-0000000000a1', 'owner-826@example.test'),
     ('82600000-0000-4000-8000-0000000000a2', 'full-826@example.test'),
@@ -59,9 +50,7 @@ update public.users
      '82600000-0000-4000-8000-0000000000a7'
  );
 
--- ============================================================================
--- 1-6. Schema constraints, generated column, and privilege isolation
--- ============================================================================
+-- Schema constraints, generated column, and privilege isolation.
 select throws_ok(
     $$insert into public.document_access (document_id, is_private, general_access)
       values ('82600000-0000-4000-8000-0000000000x1', false, 'bogus')$$,
@@ -111,19 +100,26 @@ select is(
 );
 
 select is(
+    has_function_privilege('anon', 'internal.is_email_category_enabled(jsonb, public.notification_category)', 'EXECUTE')
+    or has_function_privilege('authenticated', 'internal.is_email_category_enabled(jsonb, public.notification_category)', 'EXECUTE'),
+    false,
+    'browser roles cannot execute internal.is_email_category_enabled'
+);
+
+select is(
+    has_function_privilege('service_role', 'internal.is_email_category_enabled(jsonb, public.notification_category)', 'EXECUTE'),
+    true,
+    'service_role holds EXECUTE on internal.is_email_category_enabled'
+);
+
+select is(
     has_table_privilege('anon', 'internal.accessible_channels', 'SELECT')
     or has_table_privilege('authenticated', 'internal.accessible_channels', 'SELECT'),
     false,
     'browser roles have no SELECT privilege on internal.accessible_channels'
 );
 
--- ============================================================================
--- Seed workspaces & channels
---   d1: Invite-only document (general_access='invite', is_private=true)
---   d2: Public Can-view document (general_access='view', is_private=false)
---   d3: Public Can-comment document (general_access='comment', is_private=false)
---   d4: Purge-target document
--- ============================================================================
+-- Seed workspaces & channels: d1 invite, d2 view, d3 comment, d4 purge target.
 insert into public.workspaces (id, name, slug) values
     ('82600000-0000-4000-8000-0000000000d1', 'Invite Doc', 'invite-doc-826'),
     ('82600000-0000-4000-8000-0000000000d2', 'View Doc', 'view-doc-826'),
@@ -225,9 +221,7 @@ insert into public.document_access_grants (document_id, user_id, role, expires_a
     ('82600000-0000-4000-8000-0000000000d4', '82600000-0000-4000-8000-0000000000a2', 'edit',    null),
     ('82600000-0000-4000-8000-0000000000d4', '82600000-0000-4000-8000-0000000000a5', 'view',    null);
 
--- ============================================================================
--- 7-8. Generated column can_post values
--- ============================================================================
+-- Generated column can_post values.
 select is(
     (select array_agg(role || ':' || can_post::text order by role)
        from public.document_access_grants
@@ -248,9 +242,7 @@ select is(
     'can_post_in_document returns false for NULL caller'
 );
 
--- ============================================================================
--- 9-24. Invite-only doc d1: full (a2), edit (a3), comment (a4) CAN write + see notifs
--- ============================================================================
+-- Invite-only doc d1: full (a2) can write and see all notification RPCs.
 set local storage.allow_delete_query to 'true';
 
 set local role authenticated;
@@ -362,9 +354,7 @@ select is(
     'full grantee get_workspace_notifications (p_is_read=null) defaults to unread Invite-only row'
 );
 
--- ============================================================================
--- 25-28. edit (a3, unexpired) and comment (a4) CAN write on Invite-only doc d1
--- ============================================================================
+-- edit (a3, unexpired) and comment (a4) can write on Invite-only doc d1.
 set local request.jwt.claims to '{"sub":"82600000-0000-4000-8000-0000000000a3","role":"authenticated"}';
 
 select lives_ok(
@@ -394,11 +384,7 @@ select results_eq(
     'comment grantee updates own message on Invite-only doc'
 );
 
--- ============================================================================
--- 29-46. view grantee (a5) on Invite-only doc d1:
---        CAN read, join_workspace, cursor, bookmarks, all 5 notif RPCs
---        CANNOT insert channel, insert/update message, react, or upload/update/delete media
--- ============================================================================
+-- view grantee (a5) on d1: reads, cursor, bookmarks, and notifs allowed; all chat/media writes blocked.
 set local request.jwt.claims to '{"sub":"82600000-0000-4000-8000-0000000000a5","role":"authenticated"}';
 
 select is(public.join_workspace('82600000-0000-4000-8000-0000000000d1'), true, 'view grantee can still join_workspace on Invite-only doc');
@@ -533,10 +519,7 @@ select is(
     'view grantee DELETE on own media affects 0 rows'
 );
 
--- ============================================================================
--- 47-56. Expired grantee (a6) & revoked user (a7) on Invite-only doc d1:
---        ALL reads, writes, bookmarks, media, and ALL 5 notification RPCs blocked
--- ============================================================================
+-- Expired grantee (a6) and revoked user (a7) on d1: all reads, writes, media, and notif RPCs blocked.
 set local role authenticated;
 set local request.jwt.claims to '{"sub":"82600000-0000-4000-8000-0000000000a6","role":"authenticated"}';
 
@@ -642,9 +625,7 @@ select is(
     'revoked user DELETE on own media on Invite-only doc affects 0 rows'
 );
 
--- ============================================================================
--- 57-61. Orthogonal general_access + personal grant (d2=view, d3=comment)
--- ============================================================================
+-- Orthogonal general_access + personal grant (d2=view, d3=comment) and single-hop membership guards.
 set local role authenticated;
 set local request.jwt.claims to '{"sub":"82600000-0000-4000-8000-0000000000a7","role":"authenticated"}';
 
@@ -725,9 +706,7 @@ select throws_ok(
     'single-hop can_post_as_channel_member refuses departed channel member upload (left_at set)'
 );
 
--- ============================================================================
--- 62-67. notify_document_content_change, process_email_queue, compile_digest_emails
--- ============================================================================
+-- Content-change fan-out, email queue, digest compilation, and category allowlist.
 reset role;
 
 -- On Invite-only doc d1: owner a1, full a2, edit a3, comment a4, view a5 are active & following (5 users);
@@ -773,8 +752,34 @@ select is(
     'notify_document_content_change (p_only_user=owner) reaches owner plus active granted followers'
 );
 
--- Test send-time revocation in process_email_queue() (immediate) and compile_digest_emails() (digest):
--- Queue due immediate + digest rows for a2 (active full) and a6 (expired) pointing at their d1 notifications.
+-- Test send-time revocation & single-pass category skip in process_email_queue() and compile_digest_emails():
+-- Queue due immediate + digest rows for a2 (active full) and a6 (expired) pointing at their d1 notifications,
+-- plus a reaction notification for a2 (email_reactions defaults false) to prove single-pass mixed compile + skip.
+insert into public.notifications (id, receiver_user_id, sender_user_id, channel_id, message_id, type, message_preview, readed_at, baseline_at)
+values
+    (
+        '82600000-0000-4000-8000-0000000000f7',
+        '82600000-0000-4000-8000-0000000000a2',
+        '82600000-0000-4000-8000-0000000000a1',
+        '82600000-0000-4000-8000-0000000000d1',
+        '82600000-0000-4000-8000-0000000000e1',
+        'reaction',
+        '👍 hi full',
+        null,
+        null
+    ),
+    (
+        '82600000-0000-4000-8000-0000000000f8',
+        '82600000-0000-4000-8000-0000000000a2',
+        '82600000-0000-4000-8000-0000000000a1',
+        '82600000-0000-4000-8000-0000000000d1',
+        null,
+        'content_change',
+        'Document updated',
+        null,
+        '2026-12-01T10:00:00Z'::timestamptz
+    );
+
 delete from public.email_queue
  where user_id in (
      '82600000-0000-4000-8000-0000000000a2',
@@ -785,7 +790,20 @@ insert into public.email_queue (id, notification_id, user_id, workspace_id, emai
     ('82600000-0000-4000-8000-000000000101', '82600000-0000-4000-8000-0000000000f1', '82600000-0000-4000-8000-0000000000a2', '82600000-0000-4000-8000-0000000000d1', 'immediate', 'pending', now() - interval '1 minute'),
     ('82600000-0000-4000-8000-000000000102', '82600000-0000-4000-8000-0000000000f5', '82600000-0000-4000-8000-0000000000a6', '82600000-0000-4000-8000-0000000000d1', 'immediate', 'pending', now() - interval '1 minute'),
     ('82600000-0000-4000-8000-000000000103', '82600000-0000-4000-8000-0000000000f1', '82600000-0000-4000-8000-0000000000a2', '82600000-0000-4000-8000-0000000000d1', 'digest',    'pending', now() - interval '1 minute'),
-    ('82600000-0000-4000-8000-000000000104', '82600000-0000-4000-8000-0000000000f5', '82600000-0000-4000-8000-0000000000a6', '82600000-0000-4000-8000-0000000000d1', 'digest',    'pending', now() - interval '1 minute');
+    ('82600000-0000-4000-8000-000000000104', '82600000-0000-4000-8000-0000000000f5', '82600000-0000-4000-8000-0000000000a6', '82600000-0000-4000-8000-0000000000d1', 'digest',    'pending', now() - interval '1 minute'),
+    ('82600000-0000-4000-8000-000000000105', '82600000-0000-4000-8000-0000000000f7', '82600000-0000-4000-8000-0000000000a2', '82600000-0000-4000-8000-0000000000d1', 'digest',    'pending', now() - interval '1 minute'),
+    ('82600000-0000-4000-8000-000000000106', '82600000-0000-4000-8000-0000000000f8', '82600000-0000-4000-8000-0000000000a2', '82600000-0000-4000-8000-0000000000d1', 'digest',    'pending', now() - interval '1 minute');
+
+-- Stamp real avatar metadata on sender (a1) and recipient (a2) to verify pgmq avatar payload propagation.
+update public.users
+   set avatar_url = 'https://lh3.googleusercontent.com/a/sender-a1',
+       avatar_updated_at = '2026-12-07T08:00:00Z'::timestamptz
+ where id = '82600000-0000-4000-8000-0000000000a1';
+
+update public.users
+   set avatar_url = 'https://lh3.googleusercontent.com/a/recipient-a2',
+       avatar_updated_at = '2026-12-07T09:00:00Z'::timestamptz
+ where id = '82600000-0000-4000-8000-0000000000a2';
 
 do $$
 begin
@@ -818,9 +836,85 @@ select is(
     'compile_digest_emails skips digest for expired Invite-only grantee'
 );
 
--- ============================================================================
--- 68-73. Trashed (is_deleted=true) blocks even active full grantee (a2) everywhere
--- ============================================================================
+select is(
+    (select array[status, error_message] from public.email_queue where id = '82600000-0000-4000-8000-000000000105'),
+    array['skipped', 'Notification type disabled by user'],
+    'compile_digest_emails single-pass CTE skips disabled reaction category alongside compiled row'
+);
+
+select is(
+    (select (item ->> 'baseline_at')::timestamptz
+       from pgmq.q_email_notifications_queue q,
+            lateral jsonb_array_elements(q.message -> 'notifications') item
+      where q.message ->> 'type' = 'digest'
+        and q.message ->> 'recipient_id' = '82600000-0000-4000-8000-0000000000a2'
+        and item ->> 'queue_id' = '82600000-0000-4000-8000-000000000106'
+      order by q.msg_id desc
+      limit 1),
+    '2026-12-01T10:00:00Z'::timestamptz,
+    'compile_digest_emails exports frozen baseline_at into pgmq digest notification payload'
+);
+
+select is(
+    (select array[
+        q.message ->> 'recipient_avatar_url',
+        ((q.message ->> 'recipient_avatar_updated_at')::timestamptz at time zone 'UTC')::text,
+        item ->> 'sender_id',
+        item ->> 'sender_avatar_url',
+        ((item ->> 'sender_avatar_updated_at')::timestamptz at time zone 'UTC')::text
+     ]
+       from pgmq.q_email_notifications_queue q,
+            lateral jsonb_array_elements(q.message -> 'notifications') item
+      where q.message ->> 'type' = 'digest'
+        and q.message ->> 'recipient_id' = '82600000-0000-4000-8000-0000000000a2'
+        and item ->> 'queue_id' = '82600000-0000-4000-8000-000000000103'
+      order by q.msg_id desc
+      limit 1),
+    array[
+        'https://lh3.googleusercontent.com/a/recipient-a2',
+        '2026-12-07 09:00:00',
+        '82600000-0000-4000-8000-0000000000a1',
+        'https://lh3.googleusercontent.com/a/sender-a1',
+        '2026-12-07 08:00:00'
+    ],
+    'compile_digest_emails exports recipient and sender avatar fields into pgmq payload'
+);
+
+select is(
+    (select ((q.message ->> 'sender_avatar_updated_at')::timestamptz at time zone 'UTC')::text
+       from pgmq.q_email_notifications_queue q
+      where q.message ->> 'queue_id' = '82600000-0000-4000-8000-000000000101'
+      order by q.msg_id desc
+      limit 1),
+    '2026-12-07 08:00:00',
+    'process_email_queue exports sender_avatar_updated_at into pgmq immediate payload'
+);
+
+select is(
+    array[
+        internal.is_email_category_enabled('{}'::jsonb, 'mention'),
+        internal.is_email_category_enabled('{}'::jsonb, 'channel_event'),
+        internal.is_email_category_enabled('{}'::jsonb, 'reply'),
+        internal.is_email_category_enabled('{}'::jsonb, 'content_change'),
+        internal.is_email_category_enabled('{}'::jsonb, 'reaction'),
+        internal.is_email_category_enabled('{}'::jsonb, 'message'),
+        internal.is_email_category_enabled('{}'::jsonb, 'system_alert')
+    ],
+    array[true, true, true, true, false, false, false],
+    'is_email_category_enabled enforces exact category defaults and allowlist'
+);
+
+select is(
+    array[
+        internal.is_email_category_enabled('{"email_mentions":false,"email_reactions":true}'::jsonb, 'mention'),
+        internal.is_email_category_enabled('{"email_mentions":false,"email_reactions":true}'::jsonb, 'reaction'),
+        internal.is_email_category_enabled('{"email_mentions":true,"email_replies":true,"email_reactions":true,"email_content_changes":true}'::jsonb, 'message')
+    ],
+    array[false, true, false],
+    'is_email_category_enabled honors per-category overrides while excluding non-allowlisted types'
+);
+
+-- Trashed (is_deleted=true) blocks even active full grantee (a2) everywhere.
 update public.document_access
    set is_deleted = true
  where document_id = '82600000-0000-4000-8000-0000000000d1';
@@ -909,9 +1003,7 @@ select is(
     'can_access_notification_target denies mismatched closed/trashed p_workspace_id on open channel'
 );
 
--- ============================================================================
--- 74-75. purge_document_footprint deletes document_access_grants for purged doc only
--- ============================================================================
+-- purge_document_footprint deletes document_access_grants for the purged doc only.
 reset role;
 do $$
 begin

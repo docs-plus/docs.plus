@@ -213,16 +213,10 @@ GRANT UPDATE (
 ) ON public.channel_members TO authenticated;
 
 
--- 2f. messages — visible iff channel is readable.
---     INSERT: as self into a postable channel. Clients write only the columns
---     granted at the top. INSERT allows only NULL metadata or a JSON object with
---     at most the `comment` key (#831). That blocks client spoofing of
---     server-managed keys such as `via_agent` and `pinned`.
---     UPDATE: own row (edit, soft delete) in a postable channel. The authenticated
---     UPDATE grant excludes `metadata` (#400), so clients cannot inject keys on
---     UPDATE. Keeping `messages_self_update` free of a metadata filter lets authors
---     edit or delete pinned, replied, and `via_agent` rows. Notice rows (type
---     notification) are server-only: definer and service-role writers skip RLS.
+-- 2f. messages — readable iff channel is readable; writes require can_post_in_channel.
+--     INSERT allows only NULL metadata or a JSON object with at most `comment` (#831).
+--     UPDATE excludes `metadata` at the column grant (#400), so authors can edit pinned
+--     or `via_agent` rows. Notice rows (`type = 'notification'`) are server-only.
 
 ALTER TABLE public.messages ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS messages_visible_select ON public.messages;
