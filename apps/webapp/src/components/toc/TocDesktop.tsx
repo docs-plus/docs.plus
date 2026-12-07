@@ -23,6 +23,7 @@ import { TocEmptyState } from './TocEmptyState'
 import { TocHeader } from './TocHeader'
 import { TocItemDesktop } from './TocItemDesktop'
 import { findNextUnreadChannelId } from './utils/channelNavigation'
+import { isTocMoveOffline } from './utils/tocMove'
 
 interface TocDesktopProps {
   className?: string
@@ -117,6 +118,8 @@ function TocDesktopComponent({ className = '' }: TocDesktopProps) {
   const profileId = useAuthStore((s) => s.profile?.id)
   const workspaceId = useStore(selectDocumentId)
   const locked = useStore((s) => selectDocumentEditingLocked(s.settings, profileId))
+  const isOffline = useStore((s) => isTocMoveOffline(s.settings.providerStatus))
+  const dragLocked = locked || isOffline
   const isFullChat = useDesktopPadGeometry((g) => g.effectiveLayout === 'full')
   const { state, activeItem, sensors, handlers } = useTocDrag(items, listRef)
   const { activeId, collapsedIds, line, sourceRect } = state
@@ -220,7 +223,7 @@ function TocDesktopComponent({ className = '' }: TocDesktopProps) {
               onToggle={toggleSection}
               activeId={activeId}
               collapsedIds={collapsedIds}
-              locked={locked}
+              dragLocked={dragLocked}
               isFullChat={isFullChat}
             />
           ))}

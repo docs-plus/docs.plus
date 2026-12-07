@@ -11,7 +11,7 @@ interface TocItemDesktopProps {
   onToggle: (id: string) => void
   activeId: string | null
   collapsedIds: Set<string>
-  locked: boolean
+  dragLocked: boolean
   isFullChat: boolean
 }
 
@@ -22,11 +22,11 @@ function TocItemDesktopComponent({
   onToggle,
   activeId,
   collapsedIds,
-  locked,
+  dragLocked,
   isFullChat
 }: TocItemDesktopProps) {
-  // R3: the Title never moves; a locked pad or Full Chat channel sidebar starts no drag.
-  const canDrag = !item.isTitle && !locked && !isFullChat
+  // R3: the Title never moves; a locked/offline pad or Full Chat channel sidebar starts no drag.
+  const canDrag = !item.isTitle && !dragLocked && !isFullChat
   const draggable = useDraggable({
     id: item.id,
     disabled: !canDrag || collapsedIds.has(item.id)
@@ -42,11 +42,11 @@ function TocItemDesktopComponent({
         onToggle={onToggle}
         activeId={activeId}
         collapsedIds={collapsedIds}
-        locked={locked}
+        dragLocked={dragLocked}
         isFullChat={isFullChat}
       />
     ),
-    [onToggle, activeId, collapsedIds, locked, isFullChat]
+    [onToggle, activeId, collapsedIds, dragLocked, isFullChat]
   )
 
   return (

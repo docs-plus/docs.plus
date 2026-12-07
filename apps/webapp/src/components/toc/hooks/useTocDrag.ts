@@ -14,7 +14,7 @@ import {
   toTocDropTarget
 } from '../dnd/utils'
 import { TOC_CLASSES, tocItemElement, tocRowElement } from '../tocClasses'
-import { commitTocMove, planTocMove } from '../utils/tocMove'
+import { commitTocMove, isTocMoveOffline, planTocMove } from '../utils/tocMove'
 
 interface DragState {
   activeId: string | null
@@ -159,6 +159,7 @@ export function useTocDrag(items: TocItem[], listRef: RefObject<HTMLElement | nu
 
   const handleDragStart = useCallback(
     (event: DragStartEvent) => {
+      if (isTocMoveOffline()) return
       const id = String(event.active.id)
       const root = listRef.current
       if (!root || !items.some((i) => i.id === id)) return

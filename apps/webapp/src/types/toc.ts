@@ -29,7 +29,14 @@ export interface TocTreeAddress {
 }
 
 export type TocTreeMoveRefusal =
-  'locked' | 'not-found' | 'title-fixed' | 'above-title' | 'inside-own-set' | 'no-room' | 'noop'
+  | 'locked'
+  | 'offline'
+  | 'not-found'
+  | 'title-fixed'
+  | 'above-title'
+  | 'inside-own-set'
+  | 'no-room'
+  | 'noop'
 
 /** Where a drag lets go: between two visible rows, or onto a row to nest inside it. */
 export type TocDropTarget =
