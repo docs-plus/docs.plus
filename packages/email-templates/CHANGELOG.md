@@ -17,7 +17,7 @@ This package is private and ships inside docs.plus, so each heading names the do
 - Adds a 15-minute `Undo` POST form in `unsubscribe.eta`. Readers can reverse one-click unsubscribe, `unfollow_doc`, or `weekly` actions right away ([#860](https://github.com/docs-plus/docs.plus/issues/860)).
 - Adds hidden preheaders (`buildDigestPreheader`), dark-mode `color-scheme` CSS, 375 px mobile rules, Outlook MSO table wrappers, and `dir="auto"` RTL text attributes ([#860](https://github.com/docs-plus/docs.plus/issues/860)).
 - Adds document invite and direct-grant email templates (`buildDocumentInviteEmail`, `document-invite.eta`) with role labels, inviter context, and fragment-based `/invite#` links ([#829](https://github.com/docs-plus/docs.plus/issues/829)).
-- Adds left-accent whole-section preview callouts with word-count badges, inline `<del>Old</del> → <ins>New</ins>` heading renames, stacked `gap` snippet rows, isolated Outlook `[data-ogsc]`/`[data-ogsb]` dark-mode `<style>` rules, frame-gated CSS (`sheet` vs `card`), real `recipientAvatarUrl` rendering in `digest.eta` sheet headers, and the exported `countDocumentItems` helper.
+- Adds left-accent whole-section preview callouts with word-count badges, inline `<del>Old</del> → <ins>New</ins>` heading renames, stacked `gap` snippet rows, isolated Outlook `[data-ogsc]`/`[data-ogsb]` dark-mode `<style>` rules, frame-gated CSS (`sheet` vs `card`), real `recipientAvatarUrl` rendering in `digest.eta` sheet headers, and the exported `countDocumentItems` helper ([#901](https://github.com/docs-plus/docs.plus/issues/901), [#903](https://github.com/docs-plus/docs.plus/issues/903)).
 
 ### Changed
 
@@ -25,7 +25,7 @@ This package is private and ships inside docs.plus, so each heading names the do
 - Updates aggregate digest headers, per-document unread badges (`docUnreadCount`), and the plain-text legal footer (`LEGAL_REASON`, `LEGAL_OPERATOR`, `LEGAL_POSTAL_ADDRESS`) ([#860](https://github.com/docs-plus/docs.plus/issues/860)).
 - Replaces linear trimming in `fitDigestDocuments` with deterministic binary search capped at `DIGEST_FIT_MAX_RENDERS = 9` renders using shared `prepareDigest` without per-probe `structuredClone`. Reserves `DIGEST_QP_HEADROOM_RATIO = 0.88` headroom so quoted-printable mail stays under Gmail's 102 KB clip ([#860](https://github.com/docs-plus/docs.plus/issues/860)).
 - Accepts optional `maxBytes` directly in `buildDigestEmail`, retaining the fitted `PreparedDigest` so callers render Change digest HTML once at send time with zero trailing re-render.
-- Scores `fitDigestDocuments` candidate mutations by actual rendered HTML bytes with monotonic binary search, keeping QP headroom without over-truncating unchanged sections.
+- Scores `fitDigestDocuments` candidate mutations by actual rendered HTML bytes with monotonic binary search, keeping QP headroom without over-truncating unchanged sections ([#901](https://github.com/docs-plus/docs.plus/issues/901)).
 
 ### Fixed
 
