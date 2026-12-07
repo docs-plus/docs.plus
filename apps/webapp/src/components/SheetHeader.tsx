@@ -3,6 +3,7 @@ import { twMerge } from '@utils/twMerge'
 import type { ReactNode } from 'react'
 
 type SheetHeaderProps = {
+  leading?: ReactNode
   onClose?: () => void
   className?: string
   children?: ReactNode
@@ -29,9 +30,10 @@ function SheetHeaderActions({ children, className }: { children: ReactNode; clas
   )
 }
 
-function SheetHeader({ onClose, className, children }: SheetHeaderProps) {
+function SheetHeader({ leading, onClose, className, children }: SheetHeaderProps) {
   return (
     <div className={twMerge('flex w-full items-center justify-between gap-2', className)}>
+      {leading ? <div className="shrink-0">{leading}</div> : null}
       {children}
       {onClose !== undefined && (
         <CloseButton

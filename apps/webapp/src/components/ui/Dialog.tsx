@@ -1,9 +1,11 @@
 import {
   FloatingFocusManager,
+  FloatingNode,
   FloatingOverlay,
   FloatingPortal,
   useDismiss,
   useFloating,
+  useFloatingNodeId,
   useInteractions,
   useMergeRefs,
   useRole,
@@ -20,21 +22,24 @@ import CloseButton from './CloseButton'
 interface ModalProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  dismissible?: boolean
 }
 
 type ModalRole = 'dialog' | 'alertdialog'
 
-function useModal({ open, onOpenChange }: ModalProps) {
+function useModal({ open, onOpenChange, dismissible = true }: ModalProps) {
   const [labelId, setLabelId] = React.useState<string>()
   const [descriptionId, setDescriptionId] = React.useState<string>()
   const [modalRole, setModalRole] = React.useState<ModalRole>('dialog')
+  const nodeId = useFloatingNodeId()
 
   const { refs, context } = useFloating({
+    nodeId,
     open,
     onOpenChange
   })
 
-  const dismiss = useDismiss(context, { outsidePressEvent: 'mousedown' })
+  const dismiss = useDismiss(context, { enabled: dismissible, outsidePressEvent: 'mousedown' })
   const role = useRole(context, { role: modalRole })
   const interactions = useInteractions([dismiss, role])
 
@@ -44,6 +49,7 @@ function useModal({ open, onOpenChange }: ModalProps) {
     () => ({
       open,
       setOpen: onOpenChange,
+      nodeId,
       refs,
       context,
       labelId,
@@ -53,7 +59,7 @@ function useModal({ open, onOpenChange }: ModalProps) {
       setModalRole,
       ...interactions
     }),
-    [open, onOpenChange, refs, context, interactions, labelId, descriptionId]
+    [open, onOpenChange, nodeId, refs, context, interactions, labelId, descriptionId]
   )
 }
 
@@ -72,14 +78,20 @@ const useModalContext = () => {
 export function Modal({
   children,
   open,
-  onOpenChange
+  onOpenChange,
+  dismissible = true
 }: {
   children: React.ReactNode
   open: boolean
   onOpenChange: (open: boolean) => void
+  dismissible?: boolean
 }) {
-  const modal = useModal({ open, onOpenChange })
-  return <ModalContext.Provider value={modal}>{children}</ModalContext.Provider>
+  const modal = useModal({ open, onOpenChange, dismissible })
+  return (
+    <FloatingNode id={modal.nodeId}>
+      <ModalContext.Provider value={modal}>{children}</ModalContext.Provider>
+    </FloatingNode>
+  )
 }
 
 export type ModalAlign = 'center' | 'top'

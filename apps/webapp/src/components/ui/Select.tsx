@@ -1,18 +1,23 @@
 import {
   autoUpdate,
   flip,
+  FloatingNode,
   FloatingPortal,
+  type FloatingPortalProps,
   offset,
   shift,
   size as floatingSize,
   useClick,
   useDismiss,
   useFloating,
+  useFloatingNodeId,
+  useFloatingParentNodeId,
   useInteractions
 } from '@floating-ui/react'
 import { Icons } from '@icons'
+import { usePadOverlay } from '@services/overlayRegistry'
 import { twMerge } from '@utils/twMerge'
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react'
 
 import { ContextMenuRow } from './ContextMenu'
 import { FieldHelp, fieldLabelClassName } from './FieldHelp'
@@ -29,6 +34,10 @@ export interface SelectOption {
   /** Quiet end-of-row note in the list only, such as "Default". */
   hint?: string
   disabled?: boolean
+  /** Renders a hairline divider above this option in the list. */
+  dividerBefore?: boolean
+  /** Uses error ink for destructive actions such as Remove access. */
+  danger?: boolean
 }
 
 export interface SelectProps {
@@ -52,6 +61,10 @@ export interface SelectProps {
   'aria-labelledby'?: string
   wrapperClassName?: string
   className?: string
+  /** Merged onto the portaled listbox panel, e.g. `z-[60]` when stacked on a floating surface. */
+  dropdownClassName?: string
+  /** Optional portal target for stacked floating contexts. */
+  portalRoot?: FloatingPortalProps['root']
 }
 
 /** Whole names, not `select-${size}`: Tailwind only emits classes it finds written out. */
@@ -86,7 +99,9 @@ const Select = ({
   'aria-label': ariaLabel,
   'aria-labelledby': ariaLabelledBy,
   wrapperClassName,
-  className
+  className,
+  dropdownClassName,
+  portalRoot
 }: SelectProps) => {
   const generatedId = useId()
   const id = _id || generatedId
@@ -103,10 +118,16 @@ const Select = ({
   const optionsRef = useRef(options)
   optionsRef.current = options
 
+  const nodeId = useFloatingNodeId()
+  const parentId = useFloatingParentNodeId()
+  const isNested = parentId != null
+
   const { refs, floatingStyles, context } = useFloating({
+    nodeId,
     open: isOpen,
     onOpenChange: setIsOpen,
     placement: 'bottom-start',
+    strategy: 'fixed',
     whileElementsMounted: autoUpdate,
     // left/top positioning — the overlay transition animates `transform: scale()`.
     transform: false,
@@ -117,7 +138,7 @@ const Select = ({
       floatingSize({
         apply({ rects, elements, availableHeight }) {
           Object.assign(elements.floating.style, {
-            width: `${rects.reference.width}px`,
+            minWidth: `${rects.reference.width}px`,
             maxHeight: `${Math.min(availableHeight - 16, maxHeight + 12)}px`
           })
         },
@@ -139,6 +160,11 @@ const Select = ({
   // Only one dropdown open at a time (shared across Select + SearchableSelect)
   const closeDropdown = useCallback(() => setIsOpen(false), [])
   useSelectExclusion(id, isOpen, closeDropdown)
+  usePadOverlay(isOpen, {
+    layer: 'menu',
+    dismissOnLayoutSwitch: true,
+    dismiss: closeDropdown
+  })
 
   useEffect(() => {
     if (!isOpen) return
@@ -205,6 +231,7 @@ const Select = ({
           break
         case 'Escape':
           e.preventDefault()
+          e.stopPropagation()
           setIsOpen(false)
           break
         case 'Tab':
@@ -231,11 +258,11 @@ const Select = ({
   useEffect(() => {
     if (!isOpen || highlightedIndex < 0) return
     const rafId = requestAnimationFrame(() => {
-      const el = listRef.current?.children[highlightedIndex] as HTMLElement | undefined
+      const el = document.getElementById(`${id}-option-${highlightedIndex}`)
       el?.scrollIntoView({ block: 'nearest' })
     })
     return () => cancelAnimationFrame(rafId)
-  }, [isOpen, highlightedIndex])
+  }, [id, isOpen, highlightedIndex])
 
   const activeOptionId =
     isOpen && highlightedIndex >= 0 && highlightedIndex < options.length
@@ -290,12 +317,17 @@ const Select = ({
   )
 
   const dropdown = isMounted && (
-    <FloatingPortal>
+    <FloatingPortal root={portalRoot}>
       <div
         ref={refs.setFloating}
         id={listboxId}
         style={{ ...floatingStyles, ...transitionStyles }}
-        className={twMerge(popoverPanelClassName, 'flex min-h-0 w-auto flex-col')}
+        className={twMerge(
+          popoverPanelClassName,
+          isNested && 'z-[60]',
+          'flex min-h-0 w-auto flex-col',
+          dropdownClassName
+        )}
         role="listbox"
         aria-labelledby={labelId ?? ariaLabelledBy ?? (!ariaLabel ? id : undefined)}
         aria-label={!labelId && !ariaLabelledBy ? ariaLabel : undefined}
@@ -306,35 +338,44 @@ const Select = ({
               const isSelected = option.value === value
 
               return (
-                <button
-                  key={option.value}
-                  id={`${id}-option-${index}`}
-                  type="button"
-                  tabIndex={-1}
-                  disabled={option.disabled}
-                  onClick={() => !option.disabled && handleSelect(option.value)}
-                  onMouseEnter={() => !option.disabled && setHighlightedIndex(index)}
-                  className="group block w-full text-left"
-                  role="option"
-                  aria-selected={isSelected}>
-                  <ContextMenuRow
-                    active={index === highlightedIndex}
+                <Fragment key={option.value}>
+                  {option.dividerBefore && (
+                    <div role="separator" className="bg-base-300 my-1 h-px" />
+                  )}
+                  <button
+                    id={`${id}-option-${index}`}
+                    type="button"
+                    tabIndex={-1}
                     disabled={option.disabled}
-                    trailing={
-                      (option.hint || isSelected) && (
-                        <span className="flex items-center gap-2">
-                          {option.hint && (
-                            <span className="text-meta text-base-content/60">{option.hint}</span>
-                          )}
-                          {isSelected && (
-                            <Icons.check size={16} className="text-primary" aria-hidden />
-                          )}
-                        </span>
-                      )
-                    }>
-                    <span className="block truncate">{option.label}</span>
-                  </ContextMenuRow>
-                </button>
+                    onClick={() => !option.disabled && handleSelect(option.value)}
+                    onMouseEnter={() => !option.disabled && setHighlightedIndex(index)}
+                    className="group block w-full text-left"
+                    role="option"
+                    aria-selected={isSelected}>
+                    <ContextMenuRow
+                      active={index === highlightedIndex}
+                      disabled={option.disabled}
+                      className={
+                        option.danger
+                          ? 'group-hover:bg-error/10 text-[var(--error-ink)]'
+                          : undefined
+                      }
+                      trailing={
+                        (option.hint || isSelected) && (
+                          <span className="flex items-center gap-2">
+                            {option.hint && (
+                              <span className="text-meta text-base-content/60">{option.hint}</span>
+                            )}
+                            {isSelected && (
+                              <Icons.check size={16} className="text-primary" aria-hidden />
+                            )}
+                          </span>
+                        )
+                      }>
+                      <span className="block truncate">{option.label}</span>
+                    </ContextMenuRow>
+                  </button>
+                </Fragment>
               )
             })}
           </div>
@@ -344,25 +385,27 @@ const Select = ({
   )
 
   return (
-    <div className={twMerge('flex w-full flex-col gap-1.5', wrapperClassName)}>
-      {labelPosition === 'floating' ? (
-        <label className="floating-label w-full">
-          {label && <span id={labelId}>{label}</span>}
-          {triggerButton}
-        </label>
-      ) : (
-        <>
-          {label && (
-            <label id={labelId} htmlFor={id} className={fieldLabelClassName}>
-              {label}
-            </label>
-          )}
-          {triggerButton}
-        </>
-      )}
-      {dropdown}
-      {helperTextEl}
-    </div>
+    <FloatingNode id={nodeId}>
+      <div className={twMerge('flex w-full flex-col gap-1.5', wrapperClassName)}>
+        {labelPosition === 'floating' ? (
+          <label className="floating-label w-full">
+            {label && <span id={labelId}>{label}</span>}
+            {triggerButton}
+          </label>
+        ) : (
+          <>
+            {label && (
+              <label id={labelId} htmlFor={id} className={fieldLabelClassName}>
+                {label}
+              </label>
+            )}
+            {triggerButton}
+          </>
+        )}
+        {dropdown}
+        {helperTextEl}
+      </div>
+    </FloatingNode>
   )
 }
 

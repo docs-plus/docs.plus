@@ -12,6 +12,7 @@ export type SheetBodyLayout = 'stack' | 'bare'
 type SheetLayoutProps = {
   title: string
   children: ReactNode
+  leading?: ReactNode
   footer?: ReactNode
   headerActions?: ReactNode
   onClose?: () => void
@@ -25,6 +26,7 @@ type SheetLayoutProps = {
 export function SheetLayout({
   title,
   children,
+  leading,
   footer,
   headerActions,
   onClose,
@@ -40,7 +42,7 @@ export function SheetLayout({
         fillHeight ? 'h-full min-h-0' : 'max-h-[min(85dvh,100%)]',
         className
       )}>
-      <SheetHeader className={sheetHeaderClassName} onClose={onClose}>
+      <SheetHeader className={sheetHeaderClassName} leading={leading} onClose={onClose}>
         <SheetHeader.Title>{title}</SheetHeader.Title>
         {headerActions ? <SheetHeader.Actions>{headerActions}</SheetHeader.Actions> : null}
       </SheetHeader>

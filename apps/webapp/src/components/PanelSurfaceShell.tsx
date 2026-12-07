@@ -9,9 +9,11 @@ type PanelSurfaceShellProps = {
   variant: PanelSurfaceVariant
   title: string
   children: ReactNode
+  leading?: ReactNode
   fillHeight?: boolean
   headerActions?: ReactNode
   footer?: ReactNode
+  onClose?: () => void
   /** Sheet only: passed to `SheetLayout`. */
   body?: SheetBodyLayout
   bodyClassName?: string
@@ -24,23 +26,27 @@ export function PanelSurfaceShell({
   variant,
   title,
   children,
+  leading,
   fillHeight = false,
   headerActions,
   footer,
+  onClose,
   body,
   bodyClassName,
   className
 }: PanelSurfaceShellProps) {
   const dismiss = useDismissPanel(variant)
+  const handleClose = onClose ?? dismiss
 
   if (variant === 'sheet') {
     return (
       <SheetLayout
         title={title}
+        leading={leading}
         fillHeight={fillHeight}
         headerActions={headerActions}
         footer={footer}
-        onClose={dismiss}
+        onClose={handleClose}
         body={body}
         bodyClassName={bodyClassName}>
         {children}
@@ -51,7 +57,12 @@ export function PanelSurfaceShell({
   return (
     <div className={twMerge('bg-base-100 flex min-h-0 w-full flex-col overflow-hidden', className)}>
       <div className="border-base-300 shrink-0 border-b px-4 py-3">
-        <PanelPopoverHeader title={title} actions={headerActions} onClose={dismiss} />
+        <PanelPopoverHeader
+          title={title}
+          leading={leading}
+          actions={headerActions}
+          onClose={handleClose}
+        />
       </div>
       {children}
       {footer ? <div className="border-base-300 shrink-0 border-t">{footer}</div> : null}

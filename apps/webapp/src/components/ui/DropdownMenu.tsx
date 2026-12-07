@@ -2,6 +2,7 @@ import {
   autoUpdate,
   flip,
   FloatingFocusManager,
+  FloatingNode,
   FloatingPortal,
   type FloatingPortalProps,
   offset,
@@ -10,6 +11,8 @@ import {
   useClick,
   useDismiss,
   useFloating,
+  useFloatingNodeId,
+  useFloatingParentNodeId,
   type useInteractions
 } from '@floating-ui/react'
 import { usePadOverlay } from '@services/overlayRegistry'
@@ -79,7 +82,12 @@ export function DropdownMenu({
     dismiss: () => setOpen(false)
   })
 
+  const nodeId = useFloatingNodeId()
+  const parentId = useFloatingParentNodeId()
+  const isNested = parentId != null
+
   const { refs, floatingStyles, context } = useFloating({
+    nodeId,
     placement,
     open,
     onOpenChange: setOpen,
@@ -100,7 +108,7 @@ export function DropdownMenu({
   ])
 
   return (
-    <>
+    <FloatingNode id={nodeId}>
       {trigger({ ref: refs.setReference, getProps: getReferenceProps })}
       {isMounted && (
         <FloatingPortal root={portalRoot}>
@@ -113,12 +121,16 @@ export function DropdownMenu({
               ref={refs.setFloating}
               style={{ ...floatingStyles, ...transitionStyles, maxWidth: '100%' }}
               {...getFloatingProps()}
-              className={twMerge(contextMenuPanelClassName, 'z-50', className)}>
+              className={twMerge(
+                contextMenuPanelClassName,
+                isNested ? 'z-[60]' : 'z-50',
+                className
+              )}>
               <MenuListProvider {...listProps}>{children}</MenuListProvider>
             </ul>
           </FloatingFocusManager>
         </FloatingPortal>
       )}
-    </>
+    </FloatingNode>
   )
 }

@@ -20,7 +20,7 @@ export function GlobalDialog() {
   }
 
   return (
-    <Modal open={isOpen} onOpenChange={handleOpenChange}>
+    <Modal open={isOpen} onOpenChange={handleOpenChange} dismissible={dismissible}>
       <ModalContent size={config.size} align={config.align} className={config.className}>
         {content}
       </ModalContent>

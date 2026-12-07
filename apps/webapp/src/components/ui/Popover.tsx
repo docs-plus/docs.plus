@@ -2,6 +2,7 @@ import {
   autoUpdate,
   flip,
   FloatingFocusManager,
+  FloatingNode,
   FloatingPortal,
   offset,
   Placement,
@@ -10,6 +11,7 @@ import {
   useClick,
   useDismiss,
   useFloating,
+  useFloatingNodeId,
   useInteractions,
   useMergeRefs,
   useRole
@@ -42,8 +44,10 @@ export function usePopover({
 
   const open = controlledOpen ?? uncontrolledOpen
   const setOpen = setControlledOpen ?? setUncontrolledOpen
+  const nodeId = useFloatingNodeId()
 
   const data = useFloating({
+    nodeId,
     placement,
     open,
     onOpenChange: setOpen,
@@ -94,6 +98,7 @@ export function usePopover({
     () => ({
       open,
       setOpen,
+      nodeId,
       ...interactions,
       ...data,
       modal,
@@ -102,7 +107,7 @@ export function usePopover({
       setLabelId,
       setDescriptionId
     }),
-    [open, setOpen, interactions, data, modal, labelId, descriptionId]
+    [open, setOpen, nodeId, interactions, data, modal, labelId, descriptionId]
   )
 }
 
@@ -159,7 +164,11 @@ export function Popover({
   children: React.ReactNode
 } & PopoverOptions) {
   const popover = usePopover({ modal, ...restOptions })
-  return <PopoverContext.Provider value={popover}>{children}</PopoverContext.Provider>
+  return (
+    <FloatingNode id={popover.nodeId}>
+      <PopoverContext.Provider value={popover}>{children}</PopoverContext.Provider>
+    </FloatingNode>
+  )
 }
 
 interface PopoverTriggerProps {
