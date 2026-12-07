@@ -1,9 +1,9 @@
-import { emojiReaction } from '@api'
 import { QuickReactionMenu } from '@components/chatroom/components/MessageCard/components/MessageLongPressMenu/components/QuickReactionMenu'
+import { addMessageReaction } from '@components/chatroom/utils/messageReactionWrite'
 import { modalBackdropClassName } from '@components/ui/Dialog'
-import { canCommentInDocument, selectCanComment } from '@hooks/isDocumentEditingLocked'
 import { useAuthStore, useStore } from '@stores'
 import { TMsgRow } from '@types'
+import { selectCallerUserId, selectCanComment } from '@utils/documentAccessPolicy'
 import {
   createContext,
   useCallback,
@@ -40,8 +40,8 @@ type Props = {
 }
 
 export const MessageLongPressMenu = ({ children, message }: Props) => {
-  const profileId = useAuthStore((state) => state.profile?.id)
-  const canComment = useStore((state) => selectCanComment(state.settings, profileId))
+  const callerUserId = useAuthStore(selectCallerUserId)
+  const canComment = useStore((state) => selectCanComment(state.settings, callerUserId))
   const { isLongPressMenuVisible, isMenuEnterAnimationActive, menuOverlayRef, showMenu, hideMenu } =
     useMenuVisibility()
 
@@ -155,8 +155,7 @@ export const MessageLongPressMenu = ({ children, message }: Props) => {
   }, [isMenuEnterAnimationActive])
 
   const handleEmojiReaction = (nativeEmoji: string) => {
-    if (!canCommentInDocument()) return
-    emojiReaction(message, nativeEmoji)
+    addMessageReaction(message, nativeEmoji)
   }
 
   return (

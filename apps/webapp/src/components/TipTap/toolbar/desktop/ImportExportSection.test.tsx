@@ -37,7 +37,7 @@ const renderSection = (
         documentTitle="My Pad"
         editingLocked={false}
         isOwner={false}
-        isPrivate={false}
+        canDuplicate={true}
         userId="u1"
         isSheet={false}
         onPrint={jest.fn()}
@@ -68,16 +68,16 @@ describe('ImportExportSection Duplicate action', () => {
     useAuthStore.setState(initialAuthState)
   })
 
-  it('shows Duplicate enabled on non-owned readable read-only pads', () => {
-    renderSection({ isOwner: false, isPrivate: false, editingLocked: true })
+  it('shows Duplicate enabled on non-owned readable read-only pads and granted Invite only pads', () => {
+    renderSection({ isOwner: false, canDuplicate: true, editingLocked: true })
 
     const duplicateButton = screen.getByRole('button', { name: /Duplicate/ })
     expect(duplicateButton).toBeEnabled()
     expect(screen.getByText('This document is read-only, so it can’t be replaced.')).toBeVisible()
   })
 
-  it('hides Duplicate on non-owned private pads', () => {
-    renderSection({ isOwner: false, isPrivate: true })
+  it('hides Duplicate when canDuplicate is false', () => {
+    renderSection({ isOwner: false, canDuplicate: false })
 
     expect(screen.queryByRole('button', { name: /Duplicate/ })).not.toBeInTheDocument()
   })

@@ -1,7 +1,7 @@
 import * as toast from '@components/toast'
 import { fitDimensionsToBounds, getEditorContentWidth } from '@docs.plus/extension-hypermultimedia'
-import { isDocumentEditingLocked } from '@hooks/isDocumentEditingLocked'
 import type { Editor } from '@tiptap/core'
+import { isDocumentEditingLocked } from '@utils/documentAccessPolicy'
 import { supabaseClient } from '@utils/supabase'
 
 import {

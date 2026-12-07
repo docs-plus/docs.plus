@@ -1,6 +1,7 @@
 import { useGalleryCarousel } from '@components/chatroom/hooks/useGalleryCarousel'
 import { useGalleryKeyboard } from '@components/chatroom/hooks/useGalleryKeyboard'
 import { useChatMediaGalleryStore } from '@components/chatroom/stores/chatMediaGalleryStore'
+import { beginReplyToMessage } from '@components/chatroom/utils/composerMemory'
 import { saveMediaFile } from '@components/chatroom/utils/galleryMediaActions'
 import { mediaKey } from '@components/chatroom/utils/galleryPlaylist'
 import { galleryChannelDiverged } from '@components/chatroom/utils/gallerySession'
@@ -16,7 +17,6 @@ import {
   useRole,
   useTransitionStyles
 } from '@floating-ui/react'
-import { canCommentInDocument } from '@hooks/isDocumentEditingLocked'
 import { Icons } from '@icons'
 import { usePadOverlay } from '@services/overlayRegistry'
 import { useChatStore } from '@stores'
@@ -112,11 +112,8 @@ export function ChatMediaGallery() {
   }, [index, isOpen])
 
   const handleReply = useCallback(() => {
-    if (!originMessage || !canCommentInDocument()) return
-
+    if (!beginReplyToMessage(originMessage)) return
     closeGallery()
-    useChatStore.getState().setReplyMessageMemory(originMessage.channel_id, originMessage)
-    document.dispatchEvent(new CustomEvent('editor:focus'))
   }, [closeGallery, originMessage])
 
   useEffect(() => {

@@ -1,7 +1,7 @@
 import { SheetLayout } from '@components/SheetLayout'
 import { PanelTabBar } from '@components/ui/PanelTabBar'
-import { selectDocumentEditingLocked } from '@hooks/isDocumentEditingLocked'
 import { type SheetDataMap, useAuthStore, useSheetStore, useStore } from '@stores'
+import { selectCallerUserId, selectDocumentEditingLocked } from '@utils/documentAccessPolicy'
 import { sheetBodyPadClassName } from '@utils/sheetBodyPadding'
 
 import { MEDIA_INSERT_TABS } from './mediaInsert'
@@ -11,8 +11,10 @@ import { useMediaInsert } from './useMediaInsert'
 
 export default function MediaInsertSheet({ data }: { data: SheetDataMap['mediaInsert'] }) {
   const closeSheet = useSheetStore((s) => s.closeSheet)
-  const profileId = useAuthStore((state) => state.profile?.id)
-  const editingLocked = useStore((state) => selectDocumentEditingLocked(state.settings, profileId))
+  const callerUserId = useAuthStore(selectCallerUserId)
+  const editingLocked = useStore((state) =>
+    selectDocumentEditingLocked(state.settings, callerUserId)
+  )
   const { tab, setTab, url, setUrl, detectedType, inserting, submitUrl, submitFile } =
     useMediaInsert(data.editor, { onInserted: closeSheet })
 

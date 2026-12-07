@@ -21,15 +21,16 @@ import {
   X_EMBED_THEME_OPTIONS,
   type XEmbedTheme
 } from '@docs.plus/extension-hypermultimedia'
-import {
-  isDocumentEditingLocked,
-  selectCanComment,
-  selectDocumentEditingLocked
-} from '@hooks/isDocumentEditingLocked'
 import { Icons } from '@icons'
 import { type SheetDataMap, useAuthStore, useSheetStore, useStore } from '@stores'
 import type { Editor } from '@tiptap/core'
 import type { Transaction } from '@tiptap/pm/state'
+import {
+  isDocumentEditingLocked,
+  selectCallerUserId,
+  selectCanComment,
+  selectDocumentEditingLocked
+} from '@utils/documentAccessPolicy'
 import { type ReactNode, useEffect, useId, useState } from 'react'
 
 import { findMediaNodePosByKeyId } from './findMediaNodePosByKeyId'
@@ -126,9 +127,11 @@ function ChoiceButton({
 export default function MediaControlsSheet({ data }: { data: SheetDataMap['mediaControls'] }) {
   const { editor, keyId, nodeType } = data
   const closeSheet = useSheetStore((s) => s.closeSheet)
-  const profileId = useAuthStore((state) => state.profile?.id)
-  const editingLocked = useStore((state) => selectDocumentEditingLocked(state.settings, profileId))
-  const canComment = useStore((state) => selectCanComment(state.settings, profileId))
+  const callerUserId = useAuthStore(selectCallerUserId)
+  const editingLocked = useStore((state) =>
+    selectDocumentEditingLocked(state.settings, callerUserId)
+  )
+  const canComment = useStore((state) => selectCanComment(state.settings, callerUserId))
   const [current, setCurrent] = useState<Record<string, unknown>>({})
   const [caption, setCaption] = useState('')
 

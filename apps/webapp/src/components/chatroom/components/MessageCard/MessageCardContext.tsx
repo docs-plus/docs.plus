@@ -1,11 +1,11 @@
 import { useChatroomContext } from '@components/chatroom/ChatroomContext'
+import { beginReplyToMessage } from '@components/chatroom/utils/composerMemory'
 import { FEED_COLUMN_MEDIA_CARD_CLASS } from '@components/chatroom/utils/feedAlbumLayout'
 import {
   deriveMessagePresentation,
   isMessageBookmarked,
   type MessageSurfaceLayout
 } from '@components/chatroom/utils/messagePresentation'
-import { useChatStore } from '@stores'
 import type { MessageMediaItem } from '@types'
 import { TGroupedMsgRow } from '@types'
 import { isOnlyEmoji } from '@utils/index'
@@ -51,15 +51,12 @@ export const MessageCardProvider: React.FC<{
   mode?: 'inline' | 'highlighted'
 }> = ({ message, children, index, className, mode = 'inline' }) => {
   const cardRef = useRef<MessageCardDesktopElement>(null)
-  const setReplyMessageMemory = useChatStore((state) => state.setReplyMessageMemory)
   const { variant } = useChatroomContext()
   const isHighlighted = mode === 'highlighted'
   const handleDoubleClick = useCallback(() => {
     if (isHighlighted) return
-    setReplyMessageMemory(message.channel_id, message)
-
-    document.dispatchEvent(new CustomEvent('editor:focus'))
-  }, [isHighlighted, message, setReplyMessageMemory])
+    beginReplyToMessage(message)
+  }, [isHighlighted, message])
 
   const isEmojiOnlyMessage = isOnlyEmoji(message?.content?.trim() || '')
   const isGroupStart = message.isGroupStart

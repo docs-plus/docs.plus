@@ -157,6 +157,21 @@ export function useTocDrag(items: TocItem[], listRef: RefObject<HTMLElement | nu
     if (items.length === 0 && stateRef.current.activeId) resetState()
   }, [items.length, resetState])
 
+  // Clear active drop affordances immediately if the collab socket goes offline mid-drag (#714).
+  useEffect(() => {
+    if (!state.activeId) return
+    const clearIfOffline = () => {
+      if (!isTocMoveOffline()) return
+      setState((prev) =>
+        prev.activeId && (prev.canDrop || prev.line || prev.dropParentId || prev.isHome)
+          ? { ...prev, canDrop: false, line: null, dropParentId: null, isHome: false }
+          : prev
+      )
+    }
+    clearIfOffline()
+    return useStore.subscribe(clearIfOffline)
+  }, [state.activeId])
+
   const handleDragStart = useCallback(
     (event: DragStartEvent) => {
       if (isTocMoveOffline()) return
@@ -184,6 +199,25 @@ export function useTocDrag(items: TocItem[], listRef: RefObject<HTMLElement | nu
       if (!prev.activeId) return prev
       const rows = rowsRef.current
       const target = findDropTarget(pointerY, rows, prev.target)
+      if (isTocMoveOffline()) {
+        if (
+          target === prev.target &&
+          !prev.canDrop &&
+          !prev.line &&
+          !prev.dropParentId &&
+          !prev.isHome
+        ) {
+          return prev
+        }
+        return {
+          ...prev,
+          target,
+          isHome: false,
+          canDrop: false,
+          line: null,
+          dropParentId: null
+        }
+      }
       if (target === prev.target) {
         // Same target, but a scroll may have moved the rows under the line.
         const line = prev.canDrop && target ? gapLine(rows, target) : null

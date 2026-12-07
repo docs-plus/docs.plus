@@ -1,8 +1,8 @@
 import { isVisitor } from '@components/auth/isVisitor'
 import { detectMediaType, type MediaNodeType } from '@docs.plus/extension-hypermultimedia'
-import { isDocumentEditingLocked } from '@hooks/isDocumentEditingLocked'
 import { useStore } from '@stores'
 import type { Editor } from '@tiptap/core'
+import { isDocumentEditingLocked } from '@utils/documentAccessPolicy'
 import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
 import { useState } from 'react'
 

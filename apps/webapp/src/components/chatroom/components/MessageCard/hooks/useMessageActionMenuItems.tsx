@@ -10,10 +10,14 @@ import { useReplyInThreadHandler } from '@components/chatroom/components/Message
 import { parseMessageMedias } from '@components/chatroom/utils/messageMediaPaths'
 import { isMessageBookmarked } from '@components/chatroom/utils/messagePresentation'
 import { openMessageReactionAt } from '@components/chatroom/utils/messageReaction'
-import { selectCanComment, selectDocumentEditingLocked } from '@hooks/isDocumentEditingLocked'
 import { Icons } from '@icons'
 import { selectDocumentId, useAuthStore, useChatStore, useStore } from '@stores'
 import { TMsgRow } from '@types'
+import {
+  selectCallerUserId,
+  selectCanComment,
+  selectDocumentEditingLocked
+} from '@utils/documentAccessPolicy'
 import { hasMetadataProperty } from '@utils/metadata'
 import { openReportMail } from '@utils/reportContent'
 import { useMemo } from 'react'
@@ -29,11 +33,12 @@ export const useMessageActionMenuItems = (
   { includeReaction = false }: Options = {}
 ) => {
   const openDialog = useStore((s) => s.openDialog)
-  const { profile } = useAuthStore()
+  const profile = useAuthStore((state) => state.profile)
+  const callerUserId = useAuthStore(selectCallerUserId)
   const editingLocked = useStore((state) =>
-    selectDocumentEditingLocked(state.settings, profile?.id)
+    selectDocumentEditingLocked(state.settings, callerUserId)
   )
-  const canComment = useStore((state) => selectCanComment(state.settings, profile?.id))
+  const canComment = useStore((state) => selectCanComment(state.settings, callerUserId))
   const workspaceId = useStore(selectDocumentId)
   const headingId = useChatStore((state) => state.chatRoom.headingId)
   const headingPathLength = useChatStore((state) => state.chatRoom.headingPath.length)
@@ -49,7 +54,7 @@ export const useMessageActionMenuItems = (
   const { copyMessageLinkHandler, copied: linkCopied, getMessageUrl } = useCopyMessageLinkHandler()
   const { downloadMessageMediaHandler } = useDownloadMessageMediaHandler()
 
-  const isOwner = message.user_id === profile?.id
+  const isOwner = Boolean(callerUserId && message.user_id === callerUserId)
   const isPinned = hasMetadataProperty(message.metadata, 'pinned')
   const isBookmarked = isMessageBookmarked(message)
   const attachmentCount = parseMessageMedias(message.medias).length
@@ -121,7 +126,7 @@ export const useMessageActionMenuItems = (
         title: 'Reply in thread',
         icon: <Icons.thread size={MESSAGE_MENU_ICON_SIZE} />,
         onClickFn: () => replyInThreadHandler(message),
-        display: canComment
+        display: !editingLocked
       },
       {
         id: 'pin',
@@ -173,6 +178,7 @@ export const useMessageActionMenuItems = (
     copyMessageToDocHandler,
     downloadMessageMediaHandler,
     editMessageHandler,
+    editingLocked,
     getMessageUrl,
     includeReaction,
     isBookmarked,

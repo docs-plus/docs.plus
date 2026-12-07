@@ -1,7 +1,7 @@
 import * as toast from '@components/toast'
 import { useStore } from '@stores'
 import { onlineManager, useMutation } from '@tanstack/react-query'
-import { adoptOwner } from '@utils/adoptOwner'
+import { adoptOwner } from '@utils/documentAccessLifecycle'
 import { supabaseClient } from '@utils/supabase'
 import { plainTitle, sendDocTitleStateless } from '@utils/titleWrite'
 
@@ -10,8 +10,6 @@ export interface UpdateDocMetadataParams {
   description?: string
   keywords?: string[]
   documentId: string
-  readOnly?: boolean
-  isPrivate?: boolean
   // URL slug — lets the backend anchor a never-persisted draft under the slug
   // reload resolves by, instead of slugify(title). Consumed only on row create.
   slug?: string
@@ -19,36 +17,29 @@ export interface UpdateDocMetadataParams {
 
 export interface UpdateDocMetadataResponse {
   documentId: string
-  readOnly: boolean
-  isPrivate: boolean
   ownerId?: string | null
   title?: string | null
   description?: string | null
   keywords?: string[] | string | null
 }
 
-/** PUT /documents/:documentId. The Title write and the Access mutation both send it. */
+/** PUT /documents/:documentId for title, description, and keywords writes. */
 export async function putDocumentMetadata({
   title,
   description,
   keywords,
   documentId,
-  readOnly,
-  isPrivate,
   slug
 }: UpdateDocMetadataParams): Promise<UpdateDocMetadataResponse> {
   const url = `${process.env.NEXT_PUBLIC_RESTAPI_URL}/documents/${documentId}`
 
-  // Send only defined fields — a default readOnly=false would clobber an owner's lock.
   const body: Partial<UpdateDocMetadataParams> = {}
   if (title !== undefined) body.title = title
   if (description !== undefined) body.description = description
   if (keywords !== undefined) body.keywords = keywords
-  if (readOnly !== undefined) body.readOnly = readOnly
-  if (isPrivate !== undefined) body.isPrivate = isPrivate
   if (slug !== undefined) body.slug = slug
 
-  // Send the Supabase token so the backend can owner-gate the readOnly/isPrivate flags
+  // Send the Supabase token so the backend can owner-gate metadata edits
   // (same `token` header convention as fetchDocument/uploadMediaFile).
   const {
     data: { session }

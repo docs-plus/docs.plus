@@ -1,6 +1,5 @@
 import { PanelSurfaceShell } from '@components/PanelSurfaceShell'
 import { ScrollArea } from '@components/ui/ScrollArea'
-import { selectDocumentEditingLocked } from '@hooks/isDocumentEditingLocked'
 import { useDismissPanel } from '@hooks/useDismissPanel'
 import { Icons } from '@icons'
 import { useDocumentFollow } from '@services/documentFollow'
@@ -9,8 +8,10 @@ import { type PanelSurfaceVariant } from '@types'
 import {
   canEditDocumentMetadata,
   isDocumentOwner,
-  resolveGeneralAccess
-} from '@utils/isDocumentOwner'
+  selectCallerUserId,
+  selectCanDuplicate,
+  selectDocumentEditingLocked
+} from '@utils/documentAccessPolicy'
 import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
 import React from 'react'
 
@@ -27,21 +28,23 @@ interface DocumentSettingsPanelProps {
 const DocumentSettingsPanel = ({ variant = 'popover' }: DocumentSettingsPanelProps) => {
   const dismissPanel = useDismissPanel(variant)
   const isSheet = variant === 'sheet'
-  const user = useAuthStore((state) => state.profile)
+  const callerUserId = useAuthStore(selectCallerUserId)
   const isSignedIn = useAuthStore(selectIsSignedIn)
   const editor = useStore((state) => state.settings.editor.instance)
   const isAuthServiceAvailable = useStore((state) => state.settings.isAuthServiceAvailable)
   const docMetadata = useStore((state) => state.settings.metadata)
   const joinedWorkspace = useStore((state) => state.settings.workspaceJoin === 'joined')
-  const editingLocked = useStore((state) => selectDocumentEditingLocked(state.settings, user?.id))
-  const profileId = useAuthStore((state) => state.profile?.id ?? state.session?.id)
-  const canEditMetadata = useStore((state) =>
-    canEditDocumentMetadata(state.settings.metadata, profileId)
+  const editingLocked = useStore((state) =>
+    selectDocumentEditingLocked(state.settings, callerUserId)
   )
-  const isOwner = useStore((state) => isDocumentOwner(state.settings.metadata, profileId))
+  const canEditMetadata = useStore((state) =>
+    canEditDocumentMetadata(state.settings.metadata, callerUserId)
+  )
+  const isOwner = useStore((state) => isDocumentOwner(state.settings.metadata, callerUserId))
+  const canDuplicate = useStore((state) => selectCanDuplicate(state.settings, callerUserId))
 
   const rows = documentSettingsRows({
-    userId: user?.id,
+    userId: callerUserId,
     isAuthServiceAvailable,
     metadata: docMetadata
   })
@@ -63,8 +66,6 @@ const DocumentSettingsPanel = ({ variant = 'popover' }: DocumentSettingsPanelPro
     dismissPanel()
     openInlineSignInDialog()
   }
-
-  const createdAt = (docMetadata as { createdAt?: string }).createdAt
 
   const softWell = (
     <DocumentAccessWell
@@ -93,7 +94,7 @@ const DocumentSettingsPanel = ({ variant = 'popover' }: DocumentSettingsPanelPro
           description={docMetadata.description || ''}
           keywords={docMetadata.keywords || []}
           ownerProfile={docMetadata.ownerProfile}
-          createdAt={createdAt}
+          createdAt={docMetadata.createdAt}
           canEdit={canEditMetadata}
         />
 
@@ -101,7 +102,7 @@ const DocumentSettingsPanel = ({ variant = 'popover' }: DocumentSettingsPanelPro
           key={docMetadata.documentId}
           documentId={docMetadata.documentId}
           isSignedIn={isSignedIn}
-          currentUserId={profileId}
+          currentUserId={callerUserId}
           onSignIn={handleSignIn}
         />
 
@@ -119,8 +120,8 @@ const DocumentSettingsPanel = ({ variant = 'popover' }: DocumentSettingsPanelPro
               documentTitle={docMetadata.title || ''}
               editingLocked={editingLocked}
               isOwner={isOwner}
-              isPrivate={resolveGeneralAccess(docMetadata) === 'invite'}
-              userId={profileId}
+              canDuplicate={canDuplicate}
+              userId={callerUserId}
               isSheet={isSheet}
               onPrint={handlePrint}
             />

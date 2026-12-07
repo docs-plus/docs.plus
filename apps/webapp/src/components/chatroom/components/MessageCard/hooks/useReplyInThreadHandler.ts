@@ -1,8 +1,8 @@
 import { computeSection } from '@components/TipTap/extensions/shared'
-import { canCommentInDocument } from '@hooks/isDocumentEditingLocked'
 import { headingChat } from '@services/headingChat'
 import { useChatStore, useStore } from '@stores'
 import { TIPTAP_NODES, TMsgRow, TRANSACTION_META } from '@types'
+import { isDocumentEditingLocked } from '@utils/documentAccessPolicy'
 import { useCallback } from 'react'
 
 const emptyParagraphs = Array(5).fill({
@@ -22,9 +22,9 @@ const createHeadingNodeJson = (messageContent: string, headingLevel: number) => 
 
 export const useReplyInThreadHandler = () => {
   const replyInThreadHandler = useCallback((message: TMsgRow) => {
-    if (!canCommentInDocument()) return
+    if (isDocumentEditingLocked()) return
     const editor = useStore.getState().settings.editor.instance
-    if (!editor || !message) return
+    if (!editor || editor.isDestroyed || !message) return
 
     const messageContent = message.content?.trim() || ''
     // The open room's heading. A channel id is not a toc-id (#402).
@@ -80,6 +80,7 @@ export const useReplyInThreadHandler = () => {
     insertAndUpdate()
 
     setTimeout(() => {
+      if (editor.isDestroyed) return
       const { doc } = editor.state
       let newHeadingId: string | null = null
 

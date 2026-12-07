@@ -1,12 +1,13 @@
 import Button from '@components/ui/Button'
 import { useModal } from '@components/ui/ModalDrawer'
-import {
-  isDocumentEditingLocked,
-  selectDocumentEditingLocked
-} from '@hooks/isDocumentEditingLocked'
 import { Icons } from '@icons'
 import { useAuthStore, useStore } from '@stores'
 import { TIPTAP_NODES } from '@types'
+import {
+  isDocumentEditingLocked,
+  selectCallerUserId,
+  selectDocumentEditingLocked
+} from '@utils/documentAccessPolicy'
 import { scrollToHeading } from '@utils/scrollToHeading'
 import React, { useCallback } from 'react'
 
@@ -50,8 +51,10 @@ const findNewHeadingId = (doc: any, insertPosition: number): string | null => {
 
 const AppendHeadingButton = ({ className }: { className: string }) => {
   const isMobile = useStore((state) => state.settings.editor.isMobile)
-  const profileId = useAuthStore((state) => state.profile?.id)
-  const editingLocked = useStore((state) => selectDocumentEditingLocked(state.settings, profileId))
+  const callerUserId = useAuthStore(selectCallerUserId)
+  const editingLocked = useStore((state) =>
+    selectDocumentEditingLocked(state.settings, callerUserId)
+  )
   const closeModal = useModal()?.close
 
   const appendHeadingToEnd = useCallback(() => {

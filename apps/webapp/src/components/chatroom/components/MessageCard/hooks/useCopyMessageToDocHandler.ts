@@ -4,13 +4,13 @@ import {
 } from '@components/chatroom/utils/copyChatMediaToDocument'
 import { computeSection } from '@components/TipTap/extensions/shared'
 import * as toast from '@components/toast'
-import { isDocumentEditingLocked } from '@hooks/isDocumentEditingLocked'
 import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
 import { padUrl } from '@services/padUrl'
 import { selectDocumentId, useChatStore, useStore } from '@stores'
 import { TIPTAP_NODES, TMsgRow, TRANSACTION_META } from '@types'
 import { arriveAtHeading } from '@utils/arriveAtHeading'
+import { isDocumentEditingLocked } from '@utils/documentAccessPolicy'
 import { useCallback } from 'react'
 
 const createParagraphNodeJson = (message: TMsgRow) => {

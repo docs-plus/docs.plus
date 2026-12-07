@@ -1,5 +1,5 @@
-import { isDocumentEditingLocked } from '@hooks/isDocumentEditingLocked'
 import { useStore } from '@stores'
+import { isDocumentEditingLocked } from '@utils/documentAccessPolicy'
 import { useEffect, useRef } from 'react'
 
 const useEditableDocControl = () => {

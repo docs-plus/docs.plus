@@ -4,7 +4,7 @@ import type {
   DocumentGeneralAccess,
   DocumentGrantRole,
   DocumentOwnerFields
-} from '@utils/isDocumentOwner'
+} from '@utils/documentAccessPolicy'
 
 export type DocumentAgentAccessPolicy =
   'owner_only' | 'collaborators_edit' | 'read_only' | 'disabled'
@@ -17,6 +17,7 @@ type DocumentData = DocumentOwnerFields & {
   title: string
   description?: string
   keywords?: string[] | string
+  createdAt?: string
   isPrivate: boolean
   readOnly?: boolean
   generalAccess?: DocumentGeneralAccess

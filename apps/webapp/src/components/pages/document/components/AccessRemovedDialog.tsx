@@ -8,7 +8,7 @@ import {
   ModalHeading,
   useModalRole
 } from '@components/ui/Dialog'
-import { waitForAccessRemovalCleanup } from '@utils/evictRemovedAccessDocument'
+import { waitForAccessRemovalCleanup } from '@utils/documentAccessLifecycle'
 import { useState } from 'react'
 
 const defaultNavigate = (to: string) => window.location.assign(to)

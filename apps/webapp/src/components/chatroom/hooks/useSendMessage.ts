@@ -10,10 +10,10 @@ import type { ChannelFeedMode } from '@components/chatroom/utils/channelFeedProj
 import { showOptimisticMessageInFeed } from '@components/chatroom/utils/channelFeedProjection'
 import { profileToMessageRowUserDetails } from '@components/chatroom/utils/chatUserDetails'
 import { persistChatMessage, retryChatMessage } from '@components/chatroom/utils/sendChatMessage'
-import { canCommentInDocument } from '@hooks/isDocumentEditingLocked'
 import { useAuthStore } from '@stores'
 import { trackEvent } from '@utils/analytics'
 import { generateClientMessageId } from '@utils/clientMessageId'
+import { canCommentInDocument } from '@utils/documentAccessPolicy'
 import type { VirtuosoMessageListMethods } from '@virtuoso.dev/message-list'
 import { useCallback } from 'react'
 

@@ -1,8 +1,8 @@
 import { calculateEmojiPickerPosition } from '@components/chatroom/components/MessageCard/helpers'
 import { useComposerEmojiPanelStore } from '@components/chatroom/components/MessageComposer/stores/composerEmojiPanelStore'
-import { canCommentInDocument } from '@hooks/isDocumentEditingLocked'
 import { useChatStore, useSheetStore, useStore } from '@stores'
 import type { TMsgRow } from '@types'
+import { canCommentInDocument } from '@utils/documentAccessPolicy'
 
 import type { EmojiPickerPosition } from '../../../stores/chat/emojiPickerStore'
 

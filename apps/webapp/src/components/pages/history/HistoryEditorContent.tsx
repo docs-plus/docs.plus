@@ -41,18 +41,16 @@ export function HistoryEditorContent({ variant }: { variant: HistoryEditorVarian
   const documentId = useStore((state) => state.settings.metadata?.documentId)
   const providerSyncing = useStore((state) => state.settings.editor.providerSyncing)
   const providerStatus = useStore((state) => state.settings.providerStatus)
-  const accessRemoved = useStore((state) => Boolean(state.settings.accessRemoved))
   const padTitleNotice = useLatestPadTitleChange(documentId)
 
   const scrollRootClass = SCROLL_ROOT[variant]
   const skeletonClass = SKELETON_CLASS[variant]
   const editorClass = EDITOR_CLASS[variant]
 
-  const needsAuth = !accessRemoved && isSessionExpired(providerStatus)
+  const needsAuth = isSessionExpired(providerStatus)
   const showSyncError =
-    !accessRemoved &&
-    ((providerSyncing && shouldShowSyncErrorWhileLoading(providerStatus)) ||
-      (loadingHistory && providerStatus === 'offline'))
+    (providerSyncing && shouldShowSyncErrorWhileLoading(providerStatus)) ||
+    (loadingHistory && providerStatus === 'offline')
   const hideEditor = showSyncError || loadingHistory || !editor
 
   // Keep TiptapEditorContent mounted with `hidden` while loading/offline so ProseMirror

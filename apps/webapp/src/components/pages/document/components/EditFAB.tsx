@@ -1,10 +1,10 @@
 import { selectPadOwnsKeyboard } from '@components/chatroom/utils/selectPadOwnsKeyboard'
 import { useFadeAfterFirstSync } from '@components/pages/document/hooks/useFadeAfterFirstSync'
 import Button from '@components/ui/Button'
-import { selectDocumentEditingLocked } from '@hooks/isDocumentEditingLocked'
 import { useEnableEditor } from '@hooks/useCaretPosition'
 import { Icons } from '@icons'
 import { useAuthStore, useChatStore, useStore } from '@stores'
+import { selectCallerUserId, selectDocumentEditingLocked } from '@utils/documentAccessPolicy'
 import { twMerge } from '@utils/twMerge'
 import React, { useCallback, useRef } from 'react'
 
@@ -14,8 +14,10 @@ import React, { useCallback, useRef } from 'react'
  * path and suppress the follow-up `click`.
  */
 const EditFAB = () => {
-  const profileId = useAuthStore((state) => state.profile?.id)
-  const editingLocked = useStore((state) => selectDocumentEditingLocked(state.settings, profileId))
+  const callerUserId = useAuthStore(selectCallerUserId)
+  const editingLocked = useStore((state) =>
+    selectDocumentEditingLocked(state.settings, callerUserId)
+  )
   const { isKeyboardOpen, enableAndFocus } = useEnableEditor()
   // This control is `fixed`, so without the gate it floats over an open pane.
   const padOwnsKeyboard = useChatStore(selectPadOwnsKeyboard)

@@ -186,8 +186,10 @@ export default function PrivacyPage() {
         <ul className="list-disc space-y-2 pl-5">
           <li>The app acts as you through docs.plus tools.</li>
           <li>
-            It can read the documents you can open. It can edit documents and post in chat only in
-            documents you own.
+            It can read the documents you can open, unless a document owner turns off AI apps for
+            that document. By default it can edit and post in chat only in documents you own. An
+            owner can also allow editors' AI apps to edit and chat, limit AI apps to reading, or
+            turn them off.
           </li>
           <li>It receives your name, profile photo and email address through the sign-in.</li>
           <li>

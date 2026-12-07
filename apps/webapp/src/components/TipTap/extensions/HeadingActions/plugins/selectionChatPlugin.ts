@@ -1,10 +1,9 @@
-import { canCommentInDocument } from '@hooks/isDocumentEditingLocked'
 import { AddCommentSVG } from '@icons'
 import { buildTextCommentAnchorFromEditor } from '@services/commentAnchor'
 import { headingChat } from '@services/headingChat'
-import { useStore } from '@stores'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { type Editor, type EditorView, type Selection, TIPTAP_NODES } from '@types'
+import { canCommentInDocument, subscribeCanCommentChange } from '@utils/documentAccessPolicy'
 import { logger } from '@utils/logger'
 
 import { HEADING_ACTIONS_CLASSES } from '../types'
@@ -173,11 +172,7 @@ export function createSelectionChatPlugin(editor: Editor): Plugin {
       }
 
       // Live role shifts (e.g. 4410 downgrade to Can view) must immediately detach the selection chip.
-      let lastCanComment = canCommentInDocument()
-      const unsubscribeCanComment = useStore.subscribe(() => {
-        const next = canCommentInDocument()
-        if (next === lastCanComment) return
-        lastCanComment = next
+      const unsubscribeCanComment = subscribeCanCommentChange(() => {
         reconcile(editorView)
       })
 

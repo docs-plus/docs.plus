@@ -1,10 +1,10 @@
 import { buildSectionPreview } from '@components/toc/utils/sectionPreviewClone'
 import Button from '@components/ui/Button'
-import { selectCanComment } from '@hooks/isDocumentEditingLocked'
 import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
 import { selectDocumentId, useAuthStore, useChatStore, useStore } from '@stores'
 import { arriveAtHeading } from '@utils/arriveAtHeading'
+import { selectCallerUserId, selectCanComment } from '@utils/documentAccessPolicy'
 import { useMemo } from 'react'
 
 /**
@@ -18,8 +18,8 @@ export const MessagesEmptyState = () => {
   const workspaceId = useStore(selectDocumentId)
   const docTitle = useStore((state) => state.settings.metadata?.title ?? '')
   const isMobile = useStore((state) => state.settings.editor.isMobile)
-  const profileId = useAuthStore((state) => state.profile?.id)
-  const canComment = useStore((state) => selectCanComment(state.settings, profileId))
+  const callerUserId = useAuthStore(selectCallerUserId)
+  const canComment = useStore((state) => selectCanComment(state.settings, callerUserId))
 
   const isWorkspaceChat = Boolean(headingId && headingId === workspaceId)
   const isFullChat = !isMobile && effectiveLayout === 'full'

@@ -25,6 +25,7 @@ import { pushDevice } from '@services/pushDevice'
 import { useChatStore } from '@stores'
 import type { Editor } from '@tiptap/react'
 import type { CommentMessageMemory, ComposerMessageMemory, MessageMediaItem } from '@types'
+import { canCommentInDocument } from '@utils/documentAccessPolicy'
 import { captureUnknown } from '@utils/observability'
 import { sanitizeChunk } from '@utils/sanitizeContent'
 import { useCallback, useRef } from 'react'
@@ -92,7 +93,7 @@ export const useComposerSubmit = ({
   const probingRef = useRef(false)
 
   const isSubmittable = useCallback(() => {
-    if (!user || !editor) return false
+    if (!user || !editor || !canCommentInDocument()) return false
     return composerSendGate({
       text: editor.getText(),
       readyAttachmentCount: getReadyAttachments().length,
@@ -140,6 +141,7 @@ export const useComposerSubmit = ({
     async (e?: { preventDefault?: () => void }) => {
       e?.preventDefault?.()
 
+      if (!canCommentInDocument()) return
       if (!user) {
         openComposerSignIn()
         return
@@ -191,6 +193,10 @@ export const useComposerSubmit = ({
       if (!storageReady) {
         restoreAttachments?.()
         toast.Error('Attachments are still uploading. Wait a moment and try again.')
+        return
+      }
+      if (!canCommentInDocument()) {
+        restoreAttachments?.()
         return
       }
 

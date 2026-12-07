@@ -2,8 +2,8 @@ import { useChatroomContext } from '@components/chatroom/ChatroomContext'
 import { isMessage } from '@components/chatroom/types/chat-items'
 import { parseMessageMedias } from '@components/chatroom/utils/messageMediaPaths'
 import { deleteChatMediaFromStorage } from '@components/chatroom/utils/uploadChatMedia'
-import { selectCanComment } from '@hooks/isDocumentEditingLocked'
 import { useAuthStore, useStore } from '@stores'
+import { selectCallerUserId, selectCanComment } from '@utils/documentAccessPolicy'
 import { twMerge } from '@utils/twMerge'
 
 import { useMessageCardContext } from '../MessageCardContext'
@@ -16,8 +16,8 @@ import { useMessageCardContext } from '../MessageCardContext'
 export const MessageFailedRow = ({ className }: { className?: string }) => {
   const { message } = useMessageCardContext()
   const { retry, listRef } = useChatroomContext()
-  const profileId = useAuthStore((state) => state.profile?.id)
-  const canComment = useStore((state) => selectCanComment(state.settings, profileId))
+  const callerUserId = useAuthStore(selectCallerUserId)
+  const canComment = useStore((state) => selectCanComment(state.settings, callerUserId))
 
   if (!message.isOwner) return null
   if (message.status !== 'failed') return null

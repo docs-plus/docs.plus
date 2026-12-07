@@ -1,7 +1,7 @@
 import { getChannelIdForHeading, upsertChannel } from '@api'
-import { selectCanComment } from '@hooks/isDocumentEditingLocked'
 import { channelUnread } from '@services/channelUnread'
 import { selectDocumentId, useAuthStore, useChatStore, useStore } from '@stores'
+import { selectCallerUserId, selectCanComment } from '@utils/documentAccessPolicy'
 import { useLayoutEffect, useState } from 'react'
 import slugify from 'slugify'
 
@@ -56,7 +56,7 @@ const adoptChannel = (headingId: string, channelId: string | null) => {
 export const useHeadingChannel = (): unknown => {
   const headingId = useChatStore((state) => state.chatRoom.headingId)
   const workspaceId = useStore(selectDocumentId)
-  const uid = useAuthStore((state) => state.profile?.id) ?? ''
+  const uid = useAuthStore(selectCallerUserId) ?? ''
   const canComment = useStore((state) => selectCanComment(state.settings, uid || undefined))
   const joinedWorkspace = useStore((state) => state.settings.workspaceJoin === 'joined')
   const canWrite = Boolean(uid && joinedWorkspace && canComment)

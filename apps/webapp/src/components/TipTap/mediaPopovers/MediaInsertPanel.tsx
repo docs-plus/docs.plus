@@ -1,8 +1,8 @@
 import { PanelSurfaceShell } from '@components/PanelSurfaceShell'
 import { PanelTabBar } from '@components/ui/PanelTabBar'
 import { usePopoverState } from '@components/ui/Popover'
-import { selectDocumentEditingLocked } from '@hooks/isDocumentEditingLocked'
 import { useAuthStore, useStore } from '@stores'
+import { selectCallerUserId, selectDocumentEditingLocked } from '@utils/documentAccessPolicy'
 import { useEffect, useRef } from 'react'
 
 import { MEDIA_INSERT_TABS } from './mediaInsert'
@@ -12,8 +12,10 @@ import { useMediaInsert } from './useMediaInsert'
 
 const MediaInsertPanel = () => {
   const editor = useStore((state) => state.settings.editor.instance)
-  const profileId = useAuthStore((state) => state.profile?.id)
-  const editingLocked = useStore((state) => selectDocumentEditingLocked(state.settings, profileId))
+  const callerUserId = useAuthStore(selectCallerUserId)
+  const editingLocked = useStore((state) =>
+    selectDocumentEditingLocked(state.settings, callerUserId)
+  )
   const { close } = usePopoverState()
   const { tab, setTab, url, setUrl, detectedType, inserting, submitUrl, submitFile } =
     useMediaInsert(editor ?? null, { onInserted: close })

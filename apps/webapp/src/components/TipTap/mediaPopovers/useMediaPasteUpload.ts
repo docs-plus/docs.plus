@@ -1,7 +1,7 @@
 import { isVisitor } from '@components/auth/isVisitor'
-import { isDocumentEditingLocked } from '@hooks/isDocumentEditingLocked'
 import { useStore } from '@stores'
 import type { Editor } from '@tiptap/core'
+import { isDocumentEditingLocked } from '@utils/documentAccessPolicy'
 import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
 import { useEffect } from 'react'
 

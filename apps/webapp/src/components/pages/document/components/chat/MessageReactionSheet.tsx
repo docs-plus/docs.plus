@@ -1,6 +1,6 @@
-import { emojiReaction } from '@api'
 import { EmojiPanel } from '@components/chatroom/components/EmojiPanel'
 import { closeMessageReaction } from '@components/chatroom/utils/messageReaction'
+import { addMessageReaction } from '@components/chatroom/utils/messageReactionWrite'
 import { SheetLayout } from '@components/SheetLayout'
 import { useChatStore } from '@stores'
 import { useCallback } from 'react'
@@ -8,7 +8,7 @@ import { useCallback } from 'react'
 const MessageReactionSheet = () => {
   const handleSelect = useCallback((native: string) => {
     const message = useChatStore.getState().emojiPicker.selectedMessage
-    if (message) emojiReaction(message, native)
+    addMessageReaction(message, native)
     closeMessageReaction()
   }, [])
 

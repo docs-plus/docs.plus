@@ -46,10 +46,13 @@ export function DocumentAboutSection({
   const [saveState, setSaveState] = useState<SaveState>('idle')
   const { isPaused, isPending, mutate } = useUpdateDocMetadata({ silentOfflineToast: true })
 
-  // Track submitted values and any failed fields so unmount flushes without duplicate PUTs.
+  // Track server-confirmed values, in-flight submissions, per-field sequences, and failed fields.
+  const savedRef = useRef({ description, keywords })
   const submittedRef = useRef({ description, keywords })
   const draftRef = useRef({ description, keywords })
-  const failedPatchRef = useRef<AboutPatch>({})
+  const failedFieldsRef = useRef({ description: false, keywords: false })
+  const fieldSeqRef = useRef({ description: 0, keywords: 0 })
+  const pendingCountRef = useRef(0)
   const contextRef = useRef({ documentId, slug, canEdit })
   const mutateRef = useRef(mutate)
   const mountedRef = useRef(true)
@@ -68,43 +71,92 @@ export function DocumentAboutSection({
     setDocDescription(description)
     setTags(keywords)
     setSaveState('idle')
+    savedRef.current = { description, keywords }
     submittedRef.current = { description, keywords }
     draftRef.current = { description, keywords }
-    failedPatchRef.current = {}
+    failedFieldsRef.current = { description: false, keywords: false }
+    fieldSeqRef.current = { description: 0, keywords: 0 }
+    pendingCountRef.current = 0
     // Only reset on document switch so in-progress local edits are not overwritten.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [documentId])
+
+  // Keep read view in sync with remote/store metadata refreshes while not actively editing.
+  useEffect(() => {
+    if (
+      isEditing ||
+      pendingCountRef.current > 0 ||
+      failedFieldsRef.current.description ||
+      failedFieldsRef.current.keywords
+    ) {
+      return
+    }
+    savedRef.current = { description, keywords }
+    submittedRef.current = { description, keywords }
+    draftRef.current = { description, keywords }
+    setDocDescription((prev) => (prev === description ? prev : description))
+    setTags((prev) => (arraysEqual(prev, keywords) ? prev : keywords))
+  }, [description, keywords, isEditing])
+
+  const hasAnyFailedField = () =>
+    failedFieldsRef.current.description || failedFieldsRef.current.keywords
 
   const sendPatch = useCallback((patch: AboutPatch) => {
     const { documentId: id, slug: docSlug, canEdit: editable } = contextRef.current
     if (!editable || !id) return
     if (patch.description === undefined && patch.keywords === undefined) return
 
+    const descSeq = patch.description !== undefined ? ++fieldSeqRef.current.description : undefined
+    const kwSeq = patch.keywords !== undefined ? ++fieldSeqRef.current.keywords : undefined
+
     submittedRef.current = {
       description: patch.description ?? submittedRef.current.description,
       keywords: patch.keywords ?? submittedRef.current.keywords
     }
+    pendingCountRef.current += 1
     if (mountedRef.current) setSaveState('saving')
 
     mutateRef.current(
       { documentId: id, slug: docSlug, ...patch },
       {
         onSuccess: () => {
-          if (patch.description !== undefined) delete failedPatchRef.current.description
-          if (patch.keywords !== undefined) delete failedPatchRef.current.keywords
-          if (mountedRef.current) setSaveState('saved')
+          pendingCountRef.current = Math.max(0, pendingCountRef.current - 1)
+          if (descSeq !== undefined && fieldSeqRef.current.description === descSeq) {
+            savedRef.current.description = patch.description!
+            failedFieldsRef.current.description = false
+          }
+          if (kwSeq !== undefined && fieldSeqRef.current.keywords === kwSeq) {
+            savedRef.current.keywords = patch.keywords!
+            failedFieldsRef.current.keywords = false
+          }
+          if (!mountedRef.current) return
+          if (hasAnyFailedField()) {
+            setSaveState('error')
+          } else if (pendingCountRef.current === 0) {
+            setSaveState('saved')
+          }
         },
         onError: () => {
-          failedPatchRef.current = { ...failedPatchRef.current, ...patch }
-          if (mountedRef.current) setSaveState('error')
+          pendingCountRef.current = Math.max(0, pendingCountRef.current - 1)
+          if (descSeq !== undefined && fieldSeqRef.current.description === descSeq) {
+            submittedRef.current.description = savedRef.current.description
+            failedFieldsRef.current.description = true
+          }
+          if (kwSeq !== undefined && fieldSeqRef.current.keywords === kwSeq) {
+            submittedRef.current.keywords = savedRef.current.keywords
+            failedFieldsRef.current.keywords = true
+          }
+          if (mountedRef.current && hasAnyFailedField()) {
+            setSaveState('error')
+          }
         }
       }
     )
   }, [])
 
   const flushChanges = useCallback(
-    (nextDescription: string, nextKeywords: string[], includeFailed = false) => {
-      const patch: AboutPatch = includeFailed ? { ...failedPatchRef.current } : {}
+    (nextDescription: string, nextKeywords: string[]) => {
+      const patch: AboutPatch = {}
       if (nextDescription !== submittedRef.current.description) {
         patch.description = nextDescription
       }
@@ -132,13 +184,14 @@ export function DocumentAboutSection({
 
   const handleDescriptionBlur = () => {
     const nextDescription = draftRef.current.description
-    const patch: AboutPatch = {}
-    if (failedPatchRef.current.description !== undefined) {
-      patch.description = nextDescription
-    } else if (nextDescription !== submittedRef.current.description) {
-      patch.description = nextDescription
+    if (nextDescription === submittedRef.current.description) {
+      if (failedFieldsRef.current.description && nextDescription === savedRef.current.description) {
+        failedFieldsRef.current.description = false
+        if (!hasAnyFailedField() && pendingCountRef.current === 0) setSaveState('idle')
+      }
+      return
     }
-    sendPatch(patch)
+    sendPatch({ description: nextDescription })
   }
 
   const handleTagsChange = (nextTags: string[]) => {
@@ -146,13 +199,14 @@ export function DocumentAboutSection({
     draftRef.current.keywords = nextTags
     if (saveState === 'saved') setSaveState('idle')
 
-    const patch: AboutPatch = {}
-    if (failedPatchRef.current.keywords !== undefined) {
-      patch.keywords = nextTags
-    } else if (!arraysEqual(nextTags, submittedRef.current.keywords)) {
-      patch.keywords = nextTags
+    if (arraysEqual(nextTags, submittedRef.current.keywords)) {
+      if (failedFieldsRef.current.keywords && arraysEqual(nextTags, savedRef.current.keywords)) {
+        failedFieldsRef.current.keywords = false
+        if (!hasAnyFailedField() && pendingCountRef.current === 0) setSaveState('idle')
+      }
+      return
     }
-    sendPatch(patch)
+    sendPatch({ keywords: nextTags })
   }
 
   const handleToggleEdit = () => {
@@ -165,7 +219,7 @@ export function DocumentAboutSection({
   }
 
   const handleRetry = () => {
-    flushChanges(draftRef.current.description, draftRef.current.keywords, true)
+    flushChanges(draftRef.current.description, draftRef.current.keywords)
   }
 
   const ownerName = resolveDisplayName(ownerProfile)

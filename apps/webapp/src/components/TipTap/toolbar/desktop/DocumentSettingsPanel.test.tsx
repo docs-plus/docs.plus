@@ -366,4 +366,169 @@ describe('DocumentSettingsPanel About autosave and People', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     await waitFor(() => expect(screen.getByText('People · 0')).toBeInTheDocument())
   })
+
+  it('keeps Duplicate enabled for granted collaborators on Invite only documents', async () => {
+    useAuthStore.setState({
+      loading: false,
+      profileError: false,
+      profile: { id: MEMBER_ID } as typeof initialAuth.profile,
+      session: { id: MEMBER_ID } as typeof initialAuth.session
+    })
+    seedWorkspace({
+      isPrivate: true,
+      generalAccess: 'invite',
+      storedGrantRole: 'view',
+      effectiveRole: 'view'
+    })
+
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        success: true,
+        data: { lastEdit: null, editors: [], visitorCount: 0 }
+      })
+    })) as unknown as typeof fetch
+
+    renderPanel()
+    expect(screen.getByRole('button', { name: /Duplicate/ })).toBeEnabled()
+  })
+
+  it('preserves failed About field state across sibling success and resyncs read view when not editing', async () => {
+    const putBodies: Record<string, unknown>[] = []
+    let failDescription = true
+    global.fetch = jest.fn(async (input, init) => {
+      const url = String(input)
+      if (url.endsWith('/people')) {
+        return {
+          ok: true,
+          json: async () => ({
+            success: true,
+            data: { lastEdit: null, editors: [], visitorCount: 0, visitors: [] }
+          })
+        } as Response
+      }
+      const parsed = JSON.parse(String(init?.body ?? '{}'))
+      putBodies.push(parsed)
+      if (parsed.description !== undefined && failDescription) {
+        return { ok: false, status: 500 } as Response
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          success: true,
+          data: {
+            documentId: 'doc-1',
+            description: parsed.description ?? 'Initial summary',
+            keywords: parsed.keywords ?? ['notes']
+          }
+        })
+      } as Response
+    }) as unknown as typeof fetch
+
+    renderPanel()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+
+    // 1. Description PUT fails.
+    const textarea = screen.getByLabelText('Description')
+    fireEvent.change(textarea, { target: { value: 'Failed description' } })
+    fireEvent.blur(textarea)
+    await waitFor(() => expect(screen.getByText('Couldn’t save.')).toBeInTheDocument())
+
+    // 2. Sibling keyword PUT succeeds — must NOT clear error or drop failed description.
+    const keywordInput = screen.getByLabelText('Keywords')
+    fireEvent.change(keywordInput, { target: { value: 'alpha' } })
+    fireEvent.keyDown(keywordInput, { key: 'Enter' })
+    await waitFor(() =>
+      expect(useStore.getState().settings.metadata.keywords).toEqual(['notes', 'alpha'])
+    )
+    expect(screen.getByText('Couldn’t save.')).toBeInTheDocument()
+    expect(screen.queryByText('Saved')).not.toBeInTheDocument()
+
+    // 3. Try again resends ONLY the failed description and flips to Saved.
+    failDescription = false
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(screen.getByText('Saved')).toBeInTheDocument())
+    expect(putBodies[putBodies.length - 1]).toEqual({
+      description: 'Failed description',
+      slug: 'my-pad'
+    })
+
+    // 4. Exiting Edit and receiving a store metadata refresh updates read view.
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    act(() => {
+      seedWorkspace({ description: 'Refreshed remotely', keywords: ['remote'] })
+    })
+    await waitFor(() => expect(screen.getByText('Refreshed remotely')).toBeInTheDocument())
+    expect(screen.getByText('remote')).toBeInTheDocument()
+  })
+
+  it('uses editor count on non-owner expand button and omits dangling owner Visitors heading when 5 editors fill initial slots', async () => {
+    const recentIso = new Date(Date.now() - 60_000).toISOString()
+    const sixEditors = Array.from({ length: 6 }, (_, i) => ({
+      userId: `ed-${i + 1}`,
+      profile: { id: `ed-${i + 1}`, display_name: `Editor ${i + 1}` },
+      lastEditAt: recentIso,
+      isOwner: i === 0
+    }))
+
+    // 1. Non-owner with 6 editors and 3 hidden visitors -> button reads "Show all 6 editors".
+    useAuthStore.setState({
+      loading: false,
+      profileError: false,
+      profile: { id: MEMBER_ID } as typeof initialAuth.profile,
+      session: { id: MEMBER_ID } as typeof initialAuth.session
+    })
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        success: true,
+        data: { lastEdit: null, editors: sixEditors, visitorCount: 3 }
+      })
+    })) as unknown as typeof fetch
+
+    const nonOwnerView = renderPanel()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Show all 6 editors' })).toBeInTheDocument()
+    )
+    nonOwnerView.unmount()
+
+    // 2. Owner with 6 editors and 2 visitors -> omits empty "Visitors · 2" subheading until expanded.
+    useAuthStore.setState({
+      loading: false,
+      profileError: false,
+      profile: { id: OWNER_ID } as typeof initialAuth.profile,
+      session: { id: OWNER_ID } as typeof initialAuth.session
+    })
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        success: true,
+        data: {
+          lastEdit: null,
+          editors: sixEditors,
+          visitorCount: 2,
+          visitors: [
+            {
+              userId: 'v-1',
+              profile: { id: 'v-1', display_name: 'Visitor One' },
+              lastSeenAt: recentIso
+            },
+            {
+              userId: 'v-2',
+              profile: { id: 'v-2', display_name: 'Visitor Two' },
+              lastSeenAt: recentIso
+            }
+          ]
+        }
+      })
+    })) as unknown as typeof fetch
+
+    renderPanel()
+    await waitFor(() => expect(screen.getByText('People · 8')).toBeInTheDocument())
+    expect(screen.queryByText('Visitors · 2')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 8 people' }))
+    expect(screen.getByText('Visitors · 2')).toBeInTheDocument()
+    expect(screen.getByText('Visitor One')).toBeInTheDocument()
+  })
 })

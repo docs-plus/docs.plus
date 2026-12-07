@@ -6,10 +6,13 @@ jest.mock('@utils/supabase', () => ({
 }))
 
 jest.mock('@api', () => ({
+  emojiReaction: jest.fn().mockResolvedValue({ error: null }),
   removeReaction: jest.fn().mockResolvedValue({ error: null }),
   toggleMessageBookmark: jest.fn().mockResolvedValue({ data: null, error: null }),
   pinMessage: jest.fn().mockResolvedValue({ data: null, error: null }),
-  deleteMessage: jest.fn().mockResolvedValue({ error: null })
+  deleteMessage: jest.fn().mockResolvedValue({ error: null }),
+  updateMessage: jest.fn().mockResolvedValue({ data: null, error: null }),
+  sendCommentMessage: jest.fn().mockResolvedValue({ data: null, error: null })
 }))
 
 jest.mock('@components/chatroom/ChatroomContext', () => ({
@@ -39,7 +42,13 @@ jest.mock('@components/ui/HoverMenu', () => ({
   )
 }))
 
-import { removeReaction } from '@api'
+import {
+  deleteMessage,
+  emojiReaction,
+  removeReaction,
+  sendCommentMessage,
+  updateMessage
+} from '@api'
 import { useChatroomContext } from '@components/chatroom/ChatroomContext'
 import ChannelComposer from '@components/chatroom/components/ChannelComposer/ChannelComposer'
 import { MessageCard } from '@components/chatroom/components/MessageCard/MessageCard'
@@ -47,13 +56,17 @@ import {
   AddReactionButton,
   ReactionList
 } from '@components/chatroom/components/MessageCard/components/MessageFooter/components/MessageReactions/components'
+import { useDeleteMessageHandler } from '@components/chatroom/components/MessageCard/hooks/useDeleteMessageHandler'
 import { useMessageActionMenuItems } from '@components/chatroom/components/MessageCard/hooks/useMessageActionMenuItems'
+import { useReplyInThreadHandler } from '@components/chatroom/components/MessageCard/hooks/useReplyInThreadHandler'
 import { MessageCardProvider } from '@components/chatroom/components/MessageCard/MessageCardContext'
+import { useComposerSubmit } from '@components/chatroom/components/MessageComposer/hooks/useComposerSubmit'
+import { addMessageReaction } from '@components/chatroom/utils/messageReactionWrite'
 import { authStore, useChatStore, useStore } from '@stores'
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import type { Profile, TGroupedMsgRow, TMsgRow } from '@types'
+import type { DocumentEffectiveRole, DocumentGeneralAccess } from '@utils/documentAccessPolicy'
 import type { DocumentMetadata } from '@utils/fetchDocument'
-import type { DocumentEffectiveRole, DocumentGeneralAccess } from '@utils/isDocumentOwner'
 
 const makeProfile = (id: string): Profile => ({
   id,
@@ -303,7 +316,8 @@ describe('Can view chatroom read-only lock', () => {
     expect(screen.queryByRole('button', { name: 'Reply in thread' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Bookmark' })).toBeTruthy()
 
-    // Can comment restores Reply, Add reaction, Reply in thread, Edit, and Delete for own message.
+    // Can comment restores Reply, Add reaction, Edit, and Delete, but keeps Reply in thread hidden
+    // because Reply in thread mutates the TipTap Y.Doc (`insertContentAt`).
     setDocumentAccess({
       profile: makeProfile('viewer-1'),
       generalAccess: 'comment',
@@ -316,7 +330,6 @@ describe('Can view chatroom read-only lock', () => {
       'copy-link',
       'download',
       'bookmark',
-      'reply-in-thread',
       'edit',
       'delete'
     ])
@@ -328,6 +341,138 @@ describe('Can view chatroom read-only lock', () => {
     )
     expect(screen.getByRole('button', { name: 'Add reaction' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Reply to message' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Reply in thread' })).toBeNull()
+
+    // Can edit unlocks Reply in thread in both menus.
+    setDocumentAccess({
+      profile: makeProfile('viewer-1'),
+      generalAccess: 'edit',
+      effectiveRole: 'edit'
+    })
+    viewMenu.rerender()
+    expect(viewMenu.result.current.items.filter((item) => item.display).map((i) => i.id)).toEqual([
+      'reply',
+      'add-reaction',
+      'copy-link',
+      'download',
+      'bookmark',
+      'reply-in-thread',
+      'edit',
+      'delete'
+    ])
+    rerender(
+      <MessageCardProvider message={ownMessage as TGroupedMsgRow} index={0}>
+        <MessageCard.Actions.HoverMenu />
+      </MessageCardProvider>
+    )
     expect(screen.getByRole('button', { name: 'Reply in thread' })).toBeTruthy()
+  })
+
+  it('agrees with useSendMessage on providerStatus error in ChannelComposer', () => {
+    setDocumentAccess({
+      profile: makeProfile('viewer-1'),
+      generalAccess: 'edit',
+      effectiveRole: 'edit'
+    })
+    seedChannelMembership('ch-1', 'viewer-1')
+    act(() => {
+      useStore.getState().setWorkspaceSetting('providerStatus', 'error')
+    })
+
+    render(<ChannelComposer />)
+    expect(screen.queryByTestId('live-composer')).toBeNull()
+    expect(
+      screen.getByText('Commenting is unavailable while the document is disconnected.')
+    ).toBeTruthy()
+  })
+
+  it('blocks Reply in thread handler on Can comment and closes all 3 Can view write bypasses', async () => {
+    const ownMessage = makeMessage({ user_id: 'viewer-1' }) as TGroupedMsgRow
+    const insertContentAt = jest.fn()
+    const fakeEditor = {
+      isDestroyed: false,
+      state: { doc: { content: { childCount: 0, size: 0 } } },
+      chain: () => ({ focus: () => ({ insertContentAt }) })
+    }
+    act(() => {
+      useStore.getState().setWorkspaceEditorSetting('instance', fakeEditor as never)
+    })
+
+    // 1. Reply in thread handler refuses to mutate TipTap Y.Doc in Can comment.
+    setDocumentAccess({
+      profile: makeProfile('viewer-1'),
+      generalAccess: 'comment',
+      effectiveRole: 'comment'
+    })
+    const threadHook = renderHook(() => useReplyInThreadHandler())
+    threadHook.result.current.replyInThreadHandler(ownMessage)
+    expect(insertContentAt).not.toHaveBeenCalled()
+
+    // Switch to Can view and test all 3 formerly-open bypasses.
+    setDocumentAccess({
+      profile: makeProfile('viewer-1'),
+      generalAccess: 'view',
+      effectiveRole: 'view'
+    })
+    seedChannelMembership('ch-1', 'viewer-1')
+
+    // Bypass 1: double-click reply on MessageCardProvider.
+    const { container } = render(
+      <MessageCardProvider message={ownMessage} index={0}>
+        <span>Hello world</span>
+      </MessageCardProvider>
+    )
+    fireEvent.doubleClick(container.querySelector('.message-card')!)
+    expect(
+      useChatStore.getState().workspaceSettings.channels.get('ch-1')?.replyMessageMemory
+    ).toBeFalsy()
+
+    // Bypass 2: mobile reaction sheet / addMessageReaction seam.
+    expect(addMessageReaction(ownMessage, '🔥')).toBe(false)
+    expect(emojiReaction).not.toHaveBeenCalled()
+
+    // Bypass 3a: direct delete handler.
+    const deleteHook = renderHook(() => useDeleteMessageHandler())
+    await act(async () => {
+      await deleteHook.result.current.deleteMessageHandler(ownMessage)
+    })
+    expect(deleteMessage).not.toHaveBeenCalled()
+
+    // Bypass 3b: direct composer edit & comment submit.
+    const composerEditor = {
+      isDestroyed: false,
+      isEmpty: false,
+      getHTML: () => '<p>Updated</p>',
+      getText: () => 'Updated',
+      view: { dom: document.createElement('div') },
+      chain: () => ({ clearContent: () => ({ run: jest.fn(), focus: () => ({ run: jest.fn() }) }) })
+    }
+    const contextSend = jest.fn().mockResolvedValue('sent')
+    const editSubmitHook = renderHook(() =>
+      useComposerSubmit({
+        channelId: 'ch-1',
+        workspaceId: 'doc-1',
+        user: { id: 'viewer-1' },
+        editor: composerEditor as never,
+        contextSend,
+        getReadyAttachments: () => [],
+        clearAttachments: jest.fn(),
+        releaseSentAttachments: () => jest.fn(),
+        flushRemovedPersistedStorage: jest.fn(),
+        replyMessageMemory: null,
+        editMessageMemory: ownMessage as never,
+        commentMessageMemory: null,
+        setReplyMsgMemory: jest.fn(),
+        setEditMsgMemory: jest.fn(),
+        setCommentMsgMemory: jest.fn(),
+        cancelPendingEditorDraftCapture: jest.fn()
+      })
+    )
+    await act(async () => {
+      await editSubmitHook.result.current.submitMessage()
+    })
+    expect(updateMessage).not.toHaveBeenCalled()
+    expect(sendCommentMessage).not.toHaveBeenCalled()
+    expect(contextSend).not.toHaveBeenCalled()
   })
 })

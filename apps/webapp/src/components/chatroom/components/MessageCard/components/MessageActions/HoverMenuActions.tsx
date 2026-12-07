@@ -3,14 +3,21 @@ import ContextMenuItems from '@components/chatroom/components/MessageCard/compon
 import { MessageCard } from '@components/chatroom/components/MessageCard/MessageCard'
 import { useMessageCardContext } from '@components/chatroom/components/MessageCard/MessageCardContext'
 import { HoverMenuDropdown } from '@components/ui/HoverMenu'
-import { selectCanComment } from '@hooks/isDocumentEditingLocked'
 import { Icons } from '@icons'
 import { useAuthStore, useStore } from '@stores'
+import {
+  selectCallerUserId,
+  selectCanComment,
+  selectDocumentEditingLocked
+} from '@utils/documentAccessPolicy'
 
 export const HoverMenuActions = () => {
   const { message } = useMessageCardContext()
-  const profileId = useAuthStore((state) => state.profile?.id)
-  const canComment = useStore((state) => selectCanComment(state.settings, profileId))
+  const callerUserId = useAuthStore(selectCallerUserId)
+  const canComment = useStore((state) => selectCanComment(state.settings, callerUserId))
+  const editingLocked = useStore((state) =>
+    selectDocumentEditingLocked(state.settings, callerUserId)
+  )
 
   return (
     <>
@@ -18,9 +25,9 @@ export const HoverMenuActions = () => {
         <>
           <MessageCard.Actions.EmojiReaction />
           <MessageCard.Actions.Reply />
-          <MessageCard.Actions.ReplyInThread />
         </>
       )}
+      {!editingLocked && <MessageCard.Actions.ReplyInThread />}
       <MessageCard.Actions.Bookmark />
 
       <HoverMenuDropdown

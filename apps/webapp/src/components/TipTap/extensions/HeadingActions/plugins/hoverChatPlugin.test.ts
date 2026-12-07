@@ -1,8 +1,9 @@
-import { useChatStore } from '@stores'
+import { useChatStore, useStore } from '@stores'
 import { Schema } from '@tiptap/pm/model'
-import { EditorState } from '@tiptap/pm/state'
+import { EditorState, TextSelection } from '@tiptap/pm/state'
 import { EditorView } from '@tiptap/pm/view'
 import type { Channel, Editor } from '@types'
+import type { DocumentMetadata } from '@utils/fetchDocument'
 
 import { createHoverChatPlugin } from './hoverChatPlugin'
 
@@ -87,5 +88,72 @@ describe('createHoverChatPlugin', () => {
 
     view.destroy()
     mount.remove()
+  })
+
+  it('reacts to live canComment changes via subscribeCanCommentChange and cleans up on view.destroy()', () => {
+    const initialSettings = useStore.getState().settings
+    useStore.getState().setWorkspaceSettings({
+      metadata: {
+        documentId: 'doc-1',
+        ownerId: 'owner-1',
+        generalAccess: 'edit',
+        effectiveRole: 'edit',
+        isPrivate: false,
+        readOnly: false,
+        keywords: [],
+        docClientId: 'public.doc-1',
+        slug: 'pad',
+        title: 'Pad'
+      } as DocumentMetadata,
+      providerStatus: 'saved',
+      authorizedScope: 'read-write',
+      accessRemoved: false
+    })
+
+    const doc = schema.node('doc', null, [
+      schema.node('heading', { level: 1, 'toc-id': 'h-1' }, [schema.text('Hello heading')])
+    ])
+    const mount = document.createElement('div')
+    document.body.appendChild(mount)
+
+    let view!: EditorView
+    const fakeEditor = {
+      get state() {
+        return view.state
+      },
+      commands: { setTextSelection: jest.fn() }
+    } as unknown as Editor
+
+    const state = EditorState.create({
+      doc,
+      selection: TextSelection.create(doc, 1, 6),
+      plugins: [createHoverChatPlugin(fakeEditor)]
+    })
+    view = new EditorView(mount, { state })
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1, 6)))
+
+    const wrap = mount.querySelector<HTMLElement>('[data-heading-id="h-1"]')
+    expect(wrap?.classList.contains('has-selection')).toBe(true)
+
+    // Live downgrade to Can view detaches has-selection immediately.
+    useStore.getState().setWorkspaceSetting('metadata', {
+      ...useStore.getState().settings.metadata,
+      generalAccess: 'view',
+      effectiveRole: 'view'
+    })
+    expect(wrap?.classList.contains('has-selection')).toBe(false)
+
+    // Destroying the view unsubscribes cleanly without throwing on subsequent store updates.
+    view.destroy()
+    expect(() => {
+      useStore.getState().setWorkspaceSetting('metadata', {
+        ...useStore.getState().settings.metadata,
+        generalAccess: 'edit',
+        effectiveRole: 'edit'
+      })
+    }).not.toThrow()
+
+    mount.remove()
+    useStore.setState({ settings: initialSettings })
   })
 })

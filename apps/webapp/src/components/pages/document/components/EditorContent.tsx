@@ -17,7 +17,6 @@ const EditorContent = ({ className }: { className?: string }) => {
   const loading = useStore((state) => state.settings.editor.loading)
   const providerSyncing = useStore((state) => state.settings.editor.providerSyncing)
   const providerStatus = useStore((state) => state.settings.providerStatus)
-  const accessRemoved = useStore((state) => Boolean(state.settings.accessRemoved))
   const isMobile = useStore((state) => state.settings.editor.isMobile)
   const isDesktopFullChat = useDesktopPadGeometry((g) => g.effectiveLayout === 'full')
   const isFullChat = !isMobile && isDesktopFullChat
@@ -42,7 +41,7 @@ const EditorContent = ({ className }: { className?: string }) => {
   const needsAuth = isSessionExpired(providerStatus)
 
   const cover =
-    providerSyncing && !accessRemoved && shouldShowSyncErrorWhileLoading(providerStatus) ? (
+    providerSyncing && shouldShowSyncErrorWhileLoading(providerStatus) ? (
       <SyncErrorCard
         offline={providerStatus === 'offline'}
         needsAuth={needsAuth}
@@ -58,9 +57,7 @@ const EditorContent = ({ className }: { className?: string }) => {
   // over the filled doc and rebuilds every block (four builds in dev, two in production).
   return (
     <>
-      {providerSyncing
-        ? cover
-        : needsAuth && !accessRemoved && !isFullChat && <SessionExpiredBanner />}
+      {providerSyncing ? cover : needsAuth && !isFullChat && <SessionExpiredBanner />}
       <TiptapEditor
         inputMode={'text'}
         enterKeyHint={'enter'}

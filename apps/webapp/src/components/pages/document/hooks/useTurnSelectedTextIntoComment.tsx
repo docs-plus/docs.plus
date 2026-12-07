@@ -1,7 +1,7 @@
-import { canCommentInDocument } from '@hooks/isDocumentEditingLocked'
 import { buildTextCommentAnchorFromEditor } from '@services/commentAnchor'
 import { headingChat } from '@services/headingChat'
 import { Editor } from '@tiptap/core'
+import { canCommentInDocument } from '@utils/documentAccessPolicy'
 import { useCallback } from 'react'
 
 const useTurnSelectedTextIntoComment = () => {

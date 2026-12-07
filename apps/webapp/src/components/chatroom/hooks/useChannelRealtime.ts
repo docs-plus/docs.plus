@@ -9,7 +9,7 @@ import {
   messageItemVisibleInFeed,
   shouldIncludeMessageInFeed
 } from '@components/chatroom/utils/channelFeedProjection'
-import { useChatStore, useStore } from '@stores'
+import { useChatStore } from '@stores'
 import type { RealtimeChannel } from '@supabase/supabase-js'
 import { captureMessageOnce } from '@utils/observability'
 import { supabaseClient } from '@utils/supabase'
@@ -87,7 +87,6 @@ export const useChannelRealtime = ({
   onTailAppend,
   feedMode = 'all'
 }: ChannelRealtimeArgs) => {
-  const accessRemoved = useStore((state) => Boolean(state.settings.accessRemoved))
   const feedModeRef = useRef(feedMode)
   feedModeRef.current = feedMode
   const onTailAppendRef = useRef(onTailAppend)
@@ -237,7 +236,7 @@ export const useChannelRealtime = ({
   }, [])
 
   useEffect(() => {
-    if (!channelId || accessRemoved) return
+    if (!channelId) return
 
     const arrivalBuffer = arrivalBufferRef.current
     const updateBuffer = updateBufferRef.current
@@ -455,13 +454,5 @@ export const useChannelRealtime = ({
         if (chToRemove) await supabaseClient.removeChannel(chToRemove)
       })
     }
-  }, [
-    channelId,
-    accessRemoved,
-    listRef,
-    newestSeqRef,
-    dataIncludesTailRef,
-    currentUserId,
-    scheduleFlush
-  ])
+  }, [channelId, listRef, newestSeqRef, dataIncludesTailRef, currentUserId, scheduleFlush])
 }

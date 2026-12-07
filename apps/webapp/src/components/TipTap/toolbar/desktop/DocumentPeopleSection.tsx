@@ -87,6 +87,7 @@ export function DocumentPeopleSection({
     )
   }
 
+  const hasVisitorList = Boolean(data && Array.isArray(data.visitors))
   const totalPeople = data ? data.editors.length + data.visitorCount : null
   const visibleRowTotal = data ? data.editors.length + (data.visitors?.length ?? 0) : 0
   const hasHiddenRows = !showAll && visibleRowTotal > INITIAL_VISIBLE_ROWS
@@ -103,6 +104,8 @@ export function DocumentPeopleSection({
         ? data.visitors
         : data.visitors.slice(0, remainingSlots)
       : undefined
+  const showVisitorsSection =
+    !hasVisitorList || data!.visitors!.length === 0 || (visibleVisitors?.length ?? 0) > 0
 
   return (
     <section className="rounded-box border-base-300 bg-base-100 flex flex-col gap-3 border p-4">
@@ -165,33 +168,37 @@ export function DocumentPeopleSection({
             )}
           </div>
 
-          <div className="flex flex-col gap-1">
-            <h4 className="text-meta text-base-content/60 font-semibold tabular-nums">
-              Visitors · {data.visitorCount}
-            </h4>
-            {Array.isArray(data.visitors) ? (
-              data.visitors.length === 0 ? (
-                <p className="text-meta text-base-content/60">No visitors yet.</p>
-              ) : visibleVisitors && visibleVisitors.length > 0 ? (
-                <ul role="list" className="flex flex-col">
-                  {visibleVisitors.map((visitor) => (
-                    <PersonRow
-                      key={visitor.userId}
-                      profile={visitor.profile}
-                      isYou={Boolean(currentUserId && visitor.userId === currentUserId)}
-                      subtitle={`Last seen ${formatTimeAgo(visitor.lastSeenAt)} ago`}
-                    />
-                  ))}
-                </ul>
-              ) : null
-            ) : (
-              <p className="text-meta text-base-content/60">Only the owner sees who visited.</p>
-            )}
-          </div>
+          {showVisitorsSection ? (
+            <div className="flex flex-col gap-1">
+              <h4 className="text-meta text-base-content/60 font-semibold tabular-nums">
+                Visitors · {data.visitorCount}
+              </h4>
+              {Array.isArray(data.visitors) ? (
+                data.visitors.length === 0 ? (
+                  <p className="text-meta text-base-content/60">No visitors yet.</p>
+                ) : visibleVisitors && visibleVisitors.length > 0 ? (
+                  <ul role="list" className="flex flex-col">
+                    {visibleVisitors.map((visitor) => (
+                      <PersonRow
+                        key={visitor.userId}
+                        profile={visitor.profile}
+                        isYou={Boolean(currentUserId && visitor.userId === currentUserId)}
+                        subtitle={`Last seen ${formatTimeAgo(visitor.lastSeenAt)} ago`}
+                      />
+                    ))}
+                  </ul>
+                ) : null
+              ) : (
+                <p className="text-meta text-base-content/60">Only the owner sees who visited.</p>
+              )}
+            </div>
+          ) : null}
 
           {hasHiddenRows ? (
             <Button variant="quiet" className="self-start" onClick={() => setShowAll(true)}>
-              Show all {totalPeople} people
+              {hasVisitorList
+                ? `Show all ${visibleRowTotal} people`
+                : `Show all ${data.editors.length} editors`}
             </Button>
           ) : null}
 

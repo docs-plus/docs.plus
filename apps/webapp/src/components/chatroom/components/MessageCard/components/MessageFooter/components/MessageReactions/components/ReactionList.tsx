@@ -1,9 +1,8 @@
-import { removeReaction } from '@api'
 import { useChatroomContext } from '@components/chatroom/ChatroomContext'
 import { useMessageCardContext } from '@components/chatroom/components/MessageCard/MessageCardContext'
-import { canCommentInDocument, selectCanComment } from '@hooks/isDocumentEditingLocked'
+import { removeMessageReaction } from '@components/chatroom/utils/messageReactionWrite'
 import { useAuthStore, useStore } from '@stores'
-import { captureUnknown } from '@utils/observability'
+import { selectCallerUserId, selectCanComment } from '@utils/documentAccessPolicy'
 import { twMerge } from '@utils/twMerge'
 import { useCallback, useMemo } from 'react'
 type Props = {
@@ -12,20 +11,17 @@ type Props = {
 const ReactionList = ({ className }: Props) => {
   const { variant } = useChatroomContext()
   const { message } = useMessageCardContext()
-  const currentUser = useAuthStore((state) => state.profile)
-  const canComment = useStore((state) => selectCanComment(state.settings, currentUser?.id))
+  const currentUserId = useAuthStore(selectCallerUserId)
+  const canComment = useStore((state) => selectCanComment(state.settings, currentUserId))
 
   const isUserReaction = useCallback(
-    (users: Array<{ user_id: string }>) => users.some(({ user_id }) => user_id === currentUser?.id),
-    [currentUser]
+    (users: Array<{ user_id: string }>) => users.some(({ user_id }) => user_id === currentUserId),
+    [currentUserId]
   )
 
   const handleReactionClick = useCallback(
     (emoji: string) => {
-      if (!canCommentInDocument()) return
-      void removeReaction(message, emoji).catch((error) =>
-        captureUnknown(error, { tags: { surface: 'chat-action' } })
-      )
+      removeMessageReaction(message, emoji)
     },
     [message]
   )

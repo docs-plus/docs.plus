@@ -6,10 +6,10 @@ import {
   type MediaActionsResolver,
   type MediaNodeType
 } from '@docs.plus/extension-hypermultimedia'
-import { canCommentInDocument } from '@hooks/isDocumentEditingLocked'
 import { buildMediaCommentAnchor, resolveHeadingIdForDocPos } from '@services/commentAnchor'
 import { headingChat } from '@services/headingChat'
 import type { Editor } from '@tiptap/core'
+import { canCommentInDocument } from '@utils/documentAccessPolicy'
 
 import { mediaHintFromInsertEntry } from './buildCommentPreview'
 import { MEDIA_INSERT_REGISTRY } from './mediaInsert'

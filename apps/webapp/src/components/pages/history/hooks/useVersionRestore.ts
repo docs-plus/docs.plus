@@ -1,5 +1,5 @@
-import { selectDocumentEditingLocked } from '@hooks/isDocumentEditingLocked'
 import { useAuthStore, useHistoryStore, useStore } from '@stores'
+import { selectCallerUserId, selectDocumentEditingLocked } from '@utils/documentAccessPolicy'
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 
@@ -8,7 +8,7 @@ import { countVersionsAfter } from '../helpers'
 import { historySession } from '../historySession'
 
 export const useVersionRestore = () => {
-  const userId = useAuthStore((state) => state.profile?.id)
+  const userId = useAuthStore(selectCallerUserId)
   const editingLocked = useStore((state) => selectDocumentEditingLocked(state.settings, userId))
   const { activeHistory, pendingWatchVersion, restoring } = useHistoryStore(
     useShallow((s) => ({

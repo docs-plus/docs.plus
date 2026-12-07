@@ -1,11 +1,11 @@
-import { canCommentInDocument } from '@hooks/isDocumentEditingLocked'
 import { AddCommentSVG, ChatLeftSVG, ChatOutlineSVG } from '@icons'
 import { buildTextCommentAnchor } from '@services/commentAnchor'
 import { headingChat } from '@services/headingChat'
-import { useChatStore, useStore } from '@stores'
+import { useChatStore } from '@stores'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 import { type Editor, type ProseMirrorNode, TIPTAP_NODES } from '@types'
+import { canCommentInDocument, subscribeCanCommentChange } from '@utils/documentAccessPolicy'
 import { formatCappedCount } from '@utils/formatCappedCount'
 import { formatHeadingChatAriaLabel, resolveHeadingUnreadCount } from '@utils/unreadDisplay'
 
@@ -464,11 +464,7 @@ export function createHoverChatPlugin(editor: Editor): Plugin {
       }
 
       // Live role shifts (e.g. 4410 downgrade to Can view) must hide an active heading selection tray.
-      let lastCanComment = canCommentInDocument()
-      const unsubscribeCanComment = useStore.subscribe(() => {
-        const next = canCommentInDocument()
-        if (next === lastCanComment) return
-        lastCanComment = next
+      const unsubscribeCanComment = subscribeCanCommentChange(() => {
         updateSelectionState(editorView)
       })
 

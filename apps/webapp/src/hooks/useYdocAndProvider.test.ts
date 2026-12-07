@@ -1,10 +1,8 @@
 import * as toast from '@components/toast'
-import { selectCanComment, selectDocumentEditingLocked } from '@hooks/isDocumentEditingLocked'
 import { authStore, type IAuthStore, type IWorkspaceStore, useStore } from '@stores'
 import { act, renderHook } from '@testing-library/react'
 import type { Profile } from '@types'
-import { applyAccessStateless } from '@utils/applyAccessStateless'
-import { evictRemovedAccessDocument } from '@utils/evictRemovedAccessDocument'
+import { selectCanComment, selectDocumentEditingLocked } from '@utils/documentAccessPolicy'
 import { DocumentFetchError, type DocumentMetadata, fetchDocument } from '@utils/fetchDocument'
 import { captureMessageOnce } from '@utils/observability'
 import { supabaseClient } from '@utils/supabase'
@@ -109,6 +107,7 @@ class FakeIndexeddbPersistence {
   destroy = jest.fn(() => {
     this._destroyed = true
   })
+  clearData = jest.fn().mockResolvedValue(undefined)
 
   constructor(
     public name: string,
@@ -208,8 +207,19 @@ jest.mock('@stores', () => {
         settings: { ...s.settings, editor: { ...s.settings.editor, [key]: value } }
       }))
   }))
-  return { authStore, useAuthStore: authStore, useStore }
+  const useSheetStore = { getState: () => ({ closeSheet: jest.fn() }) }
+  return { authStore, useAuthStore: authStore, useStore, useSheetStore }
 })
+
+jest.mock('@services/headingChat', () => ({
+  headingChat: { close: jest.fn() }
+}))
+jest.mock('@components/chatroom/stores/chatMediaGalleryStore', () => ({
+  useChatMediaGalleryStore: { getState: () => ({ closeGallery: jest.fn() }) }
+}))
+jest.mock('@utils/supabase/subscribePrivateTopic', () => ({
+  leaveDocumentRealtimeChannels: jest.fn().mockResolvedValue(undefined)
+}))
 
 jest.mock('@utils/supabase', () => ({
   supabaseClient: {
@@ -223,14 +233,6 @@ jest.mock('@utils/supabase', () => ({
   }
 }))
 
-jest.mock('@utils/applyAccessStateless', () => ({ applyAccessStateless: jest.fn() }))
-jest.mock('@utils/evictRemovedAccessDocument', () => ({
-  evictRemovedAccessDocument: jest.fn(({ stopReconnect, destroyProvider }) => {
-    stopReconnect()
-    destroyProvider()
-    return Promise.resolve()
-  })
-}))
 jest.mock('@utils/fetchDocument', () => {
   const actual = jest.requireActual<typeof import('@utils/fetchDocument')>('@utils/fetchDocument')
   return {
@@ -557,14 +559,8 @@ describe('useYdocAndProvider lifecycle and wiring', () => {
     })
 
     expect(onDocTitleStateless).toHaveBeenCalledTimes(1)
-    expect(applyAccessStateless).toHaveBeenCalledTimes(1)
-    expect(applyAccessStateless).toHaveBeenCalledWith(
-      expect.objectContaining({
-        documentId: 'doc-1',
-        slug: 'pad',
-        persistence
-      })
-    )
+    expect(useStore.getState().settings.metadata.readOnly).toBe(true)
+    expect(useStore.getState().settings.authorizedScope).toBe('readonly')
     expect(captureMessageOnce).toHaveBeenCalledWith(
       'idb:load',
       'idb:load',
@@ -686,13 +682,8 @@ describe('useYdocAndProvider lifecycle and wiring', () => {
       provider.emitDisconnect(ACCESS_REMOVED_CLOSE_CODE)
     })
 
-    expect(evictRemovedAccessDocument).toHaveBeenCalledTimes(1)
-    expect(evictRemovedAccessDocument).toHaveBeenCalledWith(
-      expect.objectContaining({
-        documentId: 'doc-1',
-        persistence
-      })
-    )
+    expect(useStore.getState().settings.accessRemoved).toBe(true)
+    expect(persistence.clearData).toHaveBeenCalledTimes(1)
     expect(provider.destroy).toHaveBeenCalledTimes(1)
 
     // Subsequent online, visibility, auth, and grace events must never reconnect or enter error state.
@@ -788,7 +779,43 @@ describe('useYdocAndProvider lifecycle and wiring', () => {
       await Promise.resolve()
     })
 
-    expect(evictRemovedAccessDocument).toHaveBeenCalledTimes(1)
+    expect(useStore.getState().settings.accessRemoved).toBe(true)
+    expect(provider.destroy).toHaveBeenCalledTimes(1)
+    unmount()
+  })
+
+  it('evicts immediately when WS onAuthenticationFailed rejects right after a 4410 access shift', async () => {
+    Object.defineProperty(window, 'indexedDB', { configurable: true, value: {} })
+    jest
+      .mocked(fetchDocument)
+      .mockRejectedValueOnce(new DocumentFetchError('Document is private', { status: 403 }))
+
+    const { unmount } = renderHook(() => useYdocAndProvider({ documentId: 'doc-1', slug: 'pad' }))
+    await act(async () => {})
+    const provider = latestProvider!
+    const persistence = latestPersistence!
+    act(() => jest.advanceTimersByTime(0))
+    provider.connect.mockClear()
+
+    act(() => {
+      provider.emitSynced(true)
+      provider.emitDisconnect(ACCESS_CHANGED_CLOSE_CODE)
+    })
+
+    await act(async () => {
+      provider.emitAuthFailed('Access denied')
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(fetchDocument).toHaveBeenCalledWith('pad', null)
+    expect(useStore.getState().settings.accessRemoved).toBe(true)
+    expect(persistence.clearData).toHaveBeenCalledTimes(1)
+    expect(provider.destroy).toHaveBeenCalledTimes(1)
+
+    // No auth-rearm reconnect timer should run after eviction.
+    act(() => jest.advanceTimersByTime(AUTH_REARM_DELAY_MS * 2))
+    expect(provider.connect).not.toHaveBeenCalled()
     unmount()
   })
 })

@@ -1,5 +1,5 @@
 import type { ProviderStatus } from '@types'
-import { isDocumentAccessReadOnly } from '@utils/isDocumentOwner'
+import { isDocumentAccessReadOnly } from '@utils/documentAccessPolicy'
 import { isProviderDisconnected } from '@utils/providerCollabStatus'
 import * as Y from 'yjs'
 
@@ -77,6 +77,7 @@ export interface CollabSessionPorts {
   onDisconnect?: () => void
   onAccessRemoved?: () => void
   onAccessChangedSynced?: () => void
+  onAccessChangedAuthFailed?: () => Promise<boolean>
   hasUnpushedLocalState?: (serverSV: Uint8Array, serverUpdate: Uint8Array) => boolean
   onReportIssue?: (
     kind: CollabIssueKind,
@@ -472,6 +473,14 @@ export class CollabSession {
     this.clearSyncedTimer()
     this.clearErrorGraceTimer()
     this.ports.onDisconnect?.()
+
+    if (this.accessRefreshPending) {
+      this.accessRefreshPending = false
+      const terminated = await this.ports.onAccessChangedAuthFailed?.()
+      if (terminated || this.disposed || this.permanentlyStopped || seq !== this.authFailedSeq) {
+        return
+      }
+    }
 
     const hasSession = await getHasSession()
     if (this.disposed || this.permanentlyStopped || seq !== this.authFailedSeq) return

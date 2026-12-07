@@ -19,7 +19,7 @@ import { Icons } from '@icons'
 import { useChatStore } from '@stores'
 import type { Editor } from '@tiptap/core'
 import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import type { IconType } from 'react-icons'
 
 import { applyImportedContent, planImportedHeadingIds } from './applyImportedContent'
@@ -33,7 +33,7 @@ interface ImportExportSectionProps {
   editingLocked: boolean
   /** Picks the cap copy only. The server decides who owns the document. */
   isOwner: boolean
-  isPrivate: boolean
+  canDuplicate: boolean
   userId?: string
   isSheet: boolean
   onPrint: () => void
@@ -172,7 +172,7 @@ const ImportExportSection = ({
   documentTitle,
   editingLocked,
   isOwner,
-  isPrivate,
+  canDuplicate,
   userId,
   isSheet,
   onPrint
@@ -181,9 +181,20 @@ const ImportExportSection = ({
   const [savedFormat, setSavedFormat] = useState<ExportFormat | null>(null)
   const [exportError, setExportError] = useState<string | null>(null)
   const [stage, setStage] = useState<ImportStage>({ step: 'idle' })
+  const savedFormatTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const { duplicate, isPending: isDuplicating } = useDuplicateDocument(userId)
 
-  const canDuplicate = Boolean(documentId) && (isOwner || !isPrivate)
+  useEffect(
+    () => () => {
+      if (savedFormatTimerRef.current !== null) {
+        clearTimeout(savedFormatTimerRef.current)
+        savedFormatTimerRef.current = null
+      }
+    },
+    []
+  )
+
+  const allowDuplicate = Boolean(documentId) && canDuplicate
   const duplicateName = documentTitle.trim() || documentSlug || 'Untitled'
   const canExport = Boolean(editor) && Boolean(documentTitle || !editor?.isEmpty)
   const touchHeight = isSheet ? 'min-h-11' : ''
@@ -193,7 +204,7 @@ const ImportExportSection = ({
       openInlineSignInDialog()
       return
     }
-    if (!canDuplicate) return
+    if (!allowDuplicate) return
     duplicate({ documentId, name: duplicateName })
   }
 
@@ -212,7 +223,11 @@ const ImportExportSection = ({
       if (result === 'cancelled') return
       if (result === 'shared') toast.Success('Shared')
       setSavedFormat(format)
-      setTimeout(() => setSavedFormat(null), 2000)
+      if (savedFormatTimerRef.current !== null) clearTimeout(savedFormatTimerRef.current)
+      savedFormatTimerRef.current = setTimeout(() => {
+        savedFormatTimerRef.current = null
+        setSavedFormat(null)
+      }, 2000)
     } catch (error) {
       setExportError(error instanceof Error ? error.message : 'Export failed.')
     } finally {
@@ -295,7 +310,7 @@ const ImportExportSection = ({
 
   return (
     <div className="flex flex-col gap-4">
-      {canDuplicate ? (
+      {allowDuplicate ? (
         <div className="rounded-field border-base-300 overflow-hidden border">
           <ActionRow
             icon={Icons.copy}
@@ -314,7 +329,7 @@ const ImportExportSection = ({
         </div>
       ) : null}
 
-      <div className={canDuplicate ? 'border-base-300 border-t pt-4' : undefined}>
+      <div className={allowDuplicate ? 'border-base-300 border-t pt-4' : undefined}>
         <p className="text-base-content/70 text-meta font-semibold">Export a copy</p>
         <div className="rounded-field border-base-300 divide-base-300 mt-2 divide-y overflow-hidden border">
           {EXPORT_ROWS.map((row) => (

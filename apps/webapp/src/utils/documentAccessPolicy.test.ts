@@ -1,24 +1,31 @@
-import { selectCanComment, selectDocumentEditingLocked } from '@hooks/isDocumentEditingLocked'
-import type { Workspace } from '@stores'
+import { authStore, useStore, type Workspace } from '@stores'
 
 import {
   canCommentInDocument,
+  canDuplicateDocument,
   canEditDocument,
   canEditDocumentMetadata,
   canManageDocumentAccess,
+  canRoleComment,
   type DocumentEffectiveRole,
   formatAccessRoleLabel,
+  getCallerUserId,
   isDocumentOwner,
   resolveEffectiveRole,
-  resolveGeneralAccess
-} from './isDocumentOwner'
+  resolveGeneralAccess,
+  selectCallerUserId,
+  selectCanComment,
+  selectCanDuplicate,
+  selectDocumentEditingLocked,
+  subscribeCanCommentChange
+} from './documentAccessPolicy'
 
 const ME = 'user-me'
 const OTHER = 'user-other'
 
 const lockFor = (
   metadata: Workspace['metadata'],
-  profileId?: string,
+  userId?: string,
   overrides?: Partial<Pick<Workspace, 'providerStatus' | 'authorizedScope' | 'accessRemoved'>>
 ) =>
   selectDocumentEditingLocked(
@@ -29,14 +36,14 @@ const lockFor = (
       accessRemoved: false,
       ...overrides
     } as Workspace,
-    profileId
+    userId
   )
 
 const canCommentFor = (
   overrides: Partial<
     Pick<Workspace, 'metadata' | 'providerStatus' | 'authorizedScope' | 'accessRemoved'>
   >,
-  profileId?: string
+  userId?: string
 ) =>
   selectCanComment(
     {
@@ -46,15 +53,35 @@ const canCommentFor = (
       accessRemoved: false,
       ...overrides
     } as Workspace,
-    profileId
+    userId
   )
 
 describe('pre-sync: the store seeds metadata without a documentId', () => {
   // A yes here flashed an editable title or owner controls on a pad the reader cannot change.
-  it('answers no owner and no retitle, even when ownerId matches', () => {
+  it('answers no owner, no retitle, and no duplicate before documentId lands', () => {
     expect(isDocumentOwner({ ownerId: ME }, ME)).toBe(false)
     expect(canEditDocumentMetadata({}, ME)).toBe(false)
     expect(canEditDocumentMetadata({ ownerId: null }, undefined)).toBe(false)
+    expect(canDuplicateDocument({ ownerId: ME }, ME)).toBe(false)
+  })
+})
+
+describe('caller identity resolution', () => {
+  const initialAuth = authStore.getState()
+
+  afterEach(() => {
+    authStore.setState(initialAuth)
+  })
+
+  it('prefers profile.id and falls back to session.id before profile finishes loading', () => {
+    expect(selectCallerUserId({ profile: null, session: null })).toBeUndefined()
+    expect(selectCallerUserId({ profile: null, session: { id: ME } as any })).toBe(ME)
+    expect(selectCallerUserId({ profile: { id: OTHER } as any, session: { id: ME } as any })).toBe(
+      OTHER
+    )
+
+    authStore.setState({ profile: null, session: { id: ME } as any })
+    expect(getCallerUserId()).toBe(ME)
   })
 })
 
@@ -72,6 +99,66 @@ describe('after documentId lands', () => {
     expect(isDocumentOwner({ documentId: 'd', ownerId: ME }, OTHER)).toBe(false)
     expect(canEditDocumentMetadata({ documentId: 'd', ownerId: ME }, OTHER)).toBe(false)
     expect(canEditDocumentMetadata({ documentId: 'd', ownerId: ME }, undefined)).toBe(false)
+  })
+})
+
+describe('canDuplicateDocument and selectCanDuplicate', () => {
+  it('allows owner, public/open pads, and granted Invite only collaborators, while blocking ungranted Invite only and removed access', () => {
+    // Public and open pads
+    expect(canDuplicateDocument({ documentId: 'd', ownerId: null, generalAccess: 'edit' })).toBe(
+      true
+    )
+    expect(
+      canDuplicateDocument({ documentId: 'd', ownerId: ME, generalAccess: 'view' }, OTHER)
+    ).toBe(true)
+
+    // Owner on Invite only
+    expect(
+      canDuplicateDocument({ documentId: 'd', ownerId: ME, generalAccess: 'invite' }, ME)
+    ).toBe(true)
+
+    // Granted collaborators on Invite only (all grant tiers including view)
+    for (const role of ['full', 'edit', 'comment', 'view'] as const) {
+      expect(
+        canDuplicateDocument(
+          {
+            documentId: 'd',
+            ownerId: ME,
+            generalAccess: 'invite',
+            storedGrantRole: role,
+            effectiveRole: role
+          },
+          OTHER
+        )
+      ).toBe(true)
+    }
+
+    // Non-owner on Invite only without any grant or effective role
+    expect(
+      canDuplicateDocument({ documentId: 'd', ownerId: ME, generalAccess: 'invite' }, OTHER)
+    ).toBe(false)
+    expect(canDuplicateDocument({ documentId: 'd', ownerId: ME, isPrivate: true }, OTHER)).toBe(
+      false
+    )
+
+    // Removed access always blocks duplicate
+    expect(
+      selectCanDuplicate(
+        {
+          metadata: {
+            documentId: 'd',
+            ownerId: ME,
+            generalAccess: 'invite',
+            storedGrantRole: 'edit',
+            effectiveRole: 'edit'
+          },
+          providerStatus: 'saved',
+          authorizedScope: null,
+          accessRemoved: true
+        } as Workspace,
+        OTHER
+      )
+    ).toBe(false)
   })
 })
 
@@ -126,7 +213,7 @@ describe('four-tier document access roles', () => {
   it('evaluates role capabilities, labels, editing lock, and comment gates across every tier', () => {
     for (const row of matrix) {
       expect(canEditDocument(row.role)).toBe(row.canEdit)
-      expect(canCommentInDocument(row.role)).toBe(row.canComment)
+      expect(canRoleComment(row.role)).toBe(row.canComment)
       expect(canManageDocumentAccess(row.role)).toBe(row.canManage)
       expect(formatAccessRoleLabel(row.role)).toBe(row.label)
 
@@ -188,5 +275,50 @@ describe('four-tier document access roles', () => {
     expect(resolveEffectiveRole(viewMeta, OTHER, 'readonly')).toBe('view')
     expect(lockFor(viewMeta, OTHER, { authorizedScope: 'readonly' })).toBe(true)
     expect(canCommentFor({ metadata: viewMeta, authorizedScope: 'readonly' }, OTHER)).toBe(false)
+  })
+})
+
+describe('subscribeCanCommentChange', () => {
+  const initialAuth = authStore.getState()
+  const initialWorkspace = useStore.getState().settings
+
+  afterEach(() => {
+    authStore.setState(initialAuth)
+    useStore.setState({ settings: initialWorkspace })
+  })
+
+  it('notifies on workspace and auth transitions and stops completely after unsubscribe', () => {
+    authStore.setState({ profile: null, session: null })
+    useStore.getState().setWorkspaceSettings({
+      metadata: {
+        documentId: 'doc-sub',
+        ownerId: ME,
+        generalAccess: 'view',
+        effectiveRole: 'view',
+        isPrivate: false,
+        readOnly: true
+      } as Workspace['metadata'],
+      providerStatus: 'saved',
+      authorizedScope: 'readonly',
+      accessRemoved: false
+    })
+    expect(canCommentInDocument()).toBe(false)
+
+    const seen: boolean[] = []
+    const unsubscribe = subscribeCanCommentChange((next) => seen.push(next))
+
+    // Auth arrival upgrades caller to owner -> canComment flips true.
+    authStore.setState({ profile: null, session: { id: ME } as any })
+    expect(seen).toEqual([true])
+
+    // Provider error flips canComment back to false.
+    useStore.getState().setWorkspaceSetting('providerStatus', 'error')
+    expect(seen).toEqual([true, false])
+
+    // Unsubscribe detaches both store listeners cleanly.
+    unsubscribe()
+    useStore.getState().setWorkspaceSetting('providerStatus', 'saved')
+    authStore.setState({ profile: null, session: null })
+    expect(seen).toEqual([true, false])
   })
 })
