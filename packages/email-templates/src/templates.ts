@@ -6,7 +6,13 @@
 
 import { type DigestFitParams, fitDigestDocumentsCore } from './digestFit'
 import { type DigestBlock, walkDigest } from './digestWalk'
-import { getEmailSubject, renderDigestEmail } from './engine'
+import {
+  buildDocumentInviteSubject,
+  getEmailSubject,
+  inviteRoleLabel,
+  renderDigestEmail,
+  renderDocumentInviteEmail
+} from './engine'
 import {
   DIGEST_PREVIEW_CHARS,
   type EmailFooter,
@@ -17,7 +23,13 @@ import {
   truncate
 } from './helpers'
 import { LEGAL_OPERATOR, LEGAL_POSTAL_ADDRESS, LEGAL_REASON, resolveAppUrl } from './tokens'
-import type { DigestChangeRun, DigestDocument, DigestFrequency, NotificationType } from './types'
+import type {
+  DigestChangeRun,
+  DigestDocument,
+  DigestFrequency,
+  DocumentInviteEmailParams,
+  NotificationType
+} from './types'
 
 // Plain text has no colour, so markers keep removed and added words apart.
 function markRun(kind: 'added' | 'removed', text: string): string {
@@ -79,6 +91,45 @@ ${LEGAL_REASON}
 ${LEGAL_OPERATOR}, ${LEGAL_POSTAL_ADDRESS}
 Privacy: ${baseUrl}/privacy
 `.trim()
+}
+
+export interface DocumentInviteEmail {
+  subject: string
+  html: string
+  text: string
+}
+
+/** Builds HTML, plain text, and subject for a document invitation or instant share email. */
+export function buildDocumentInviteEmail(params: DocumentInviteEmailParams): DocumentInviteEmail {
+  const subject = buildDocumentInviteSubject(params)
+  const html = renderDocumentInviteEmail(params)
+  const inviter = params.inviterName.trim() || 'Someone'
+  const title = params.documentTitle.trim() || 'Untitled document'
+  const roleLabel = inviteRoleLabel(params.role)
+  const cleanNote = (params.note || '').trim()
+  const baseUrl = resolveAppUrl(params.appUrl)
+  const safeActionUrl = safeHttpUrl(params.actionUrl) ?? baseUrl
+  const ctaLabel = params.isDirectGrant ? 'Open document' : 'Accept invitation'
+  const expiresDays = params.isDirectGrant ? undefined : (params.expiresDays ?? 14)
+
+  const lines = [
+    subject,
+    '',
+    `Access level: ${roleLabel}`,
+    ...(cleanNote ? ['', `"${truncate(cleanNote, 500)}"`] : []),
+    '',
+    `${ctaLabel}: ${safeActionUrl}`,
+    ...(expiresDays
+      ? ['', `This invitation expires in ${expiresDays} ${expiresDays === 1 ? 'day' : 'days'}.`]
+      : []),
+    '',
+    '---',
+    `You received this email because ${inviter} shared "${title}" with you on docs.plus.`,
+    `${LEGAL_OPERATOR}, ${LEGAL_POSTAL_ADDRESS}`,
+    `Privacy: ${baseUrl}/privacy`
+  ]
+
+  return { subject, html, text: lines.join('\n') }
 }
 
 export function buildNewDocumentEmailText(params: {
@@ -269,6 +320,7 @@ export function prepareDigest(params: DigestFitParams): PreparedDigest {
     blocks,
     footer: params.footer,
     appUrl: params.appUrl,
+    supabaseUrl: params.supabaseUrl,
     year: params.year,
     title: subject,
     preheader

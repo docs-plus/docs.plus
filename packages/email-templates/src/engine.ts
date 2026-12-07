@@ -5,9 +5,21 @@ import { dirname, join } from 'path'
 import { fileURLToPath } from 'url'
 
 import { countDocumentItems, type DigestBlock } from './digestWalk'
-import { type EmailFooter, escapeHtml, footerLinks, templateHelpers, truncate } from './helpers'
+import {
+  avatar,
+  type EmailFooter,
+  escapeHtml,
+  footerLinks,
+  templateHelpers,
+  truncate
+} from './helpers'
 import { APP_NAME, COLORS, LEGAL_REASON, resolveAppUrl } from './tokens'
-import type { DigestDocument, NotificationType } from './types'
+import type {
+  DigestDocument,
+  DocumentInviteEmailParams,
+  InviteEmailRole,
+  NotificationType
+} from './types'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const TEMPLATES_DIR = join(__dirname, '..', 'templates')
@@ -27,9 +39,23 @@ function adminFooterHtml(appUrl: string): string {
   return `<a href="${escapeHtml(appUrl)}" class="dp-link" style="color: ${COLORS.primaryInk}; font-weight: 600; text-decoration: none;">Go to ${APP_NAME}</a>`
 }
 
-function baseData(extra: Record<string, unknown> = {}, appUrl?: string, year?: number) {
+function baseData(
+  extra: Record<string, unknown> = {},
+  appUrl?: string,
+  year?: number,
+  supabaseUrl?: string
+) {
+  const resolvedSupabaseUrl =
+    supabaseUrl !== undefined
+      ? supabaseUrl
+      : process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL
   return {
-    h: { ...templateHelpers, APP_URL: resolveAppUrl(appUrl) },
+    h: {
+      ...templateHelpers,
+      avatar: (name: string, avatarUrl?: string, size?: number) =>
+        avatar(name, avatarUrl, size, resolvedSupabaseUrl),
+      APP_URL: resolveAppUrl(appUrl)
+    },
     year: typeof year === 'number' && Number.isFinite(year) ? year : new Date().getFullYear(),
     ...extra
   }
@@ -38,6 +64,7 @@ function baseData(extra: Record<string, unknown> = {}, appUrl?: string, year?: n
 interface LayoutOptions {
   frame?: 'card' | 'sheet'
   appUrl?: string
+  supabaseUrl?: string
   year?: number
   title?: string
   preheader?: string
@@ -63,7 +90,8 @@ function wrapInLayout(bodyHtml: string, footerHtml: string, options: LayoutOptio
           footerReason: options.footerReason
         },
         options.appUrl,
-        options.year
+        options.year,
+        options.supabaseUrl
       )
     )
   )
@@ -77,7 +105,7 @@ function renderWithLayout(
 ): string {
   const bodyHtml = eta.render(
     templateName,
-    baseData({ ...data, footerHtml }, options.appUrl, options.year)
+    baseData({ ...data, footerHtml }, options.appUrl, options.year, options.supabaseUrl)
   )
   return wrapInLayout(bodyHtml, footerHtml, options)
 }
@@ -93,9 +121,10 @@ export function renderNotificationEmail(params: {
   channelName?: string
   footer?: EmailFooter
   appUrl?: string
+  supabaseUrl?: string
   year?: number
 }): string {
-  const { footer, notificationType, appUrl, year, ...rest } = params
+  const { footer, notificationType, appUrl, supabaseUrl, year, ...rest } = params
   const subject = getEmailSubject(notificationType, params.senderName)
   const fullSubject = getEmailSubject(notificationType, params.senderName, params.documentName)
   const cleanPreview = (params.messagePreview || '').trim()
@@ -113,6 +142,7 @@ export function renderNotificationEmail(params: {
     {
       frame: 'card',
       appUrl,
+      supabaseUrl,
       year,
       title: fullSubject,
       preheader,
@@ -136,6 +166,7 @@ export function renderDigestEmail(params: {
   blocks: DigestBlock[]
   footer?: EmailFooter
   appUrl?: string
+  supabaseUrl?: string
   year?: number
   title?: string
   preheader?: string
@@ -147,6 +178,7 @@ export function renderDigestEmail(params: {
     {
       frame: 'sheet',
       appUrl: params.appUrl,
+      supabaseUrl: params.supabaseUrl,
       year: params.year,
       title: params.title,
       preheader: params.preheader,
@@ -165,14 +197,16 @@ export function renderNewDocumentEmail(params: {
   slug: string
   documentId: string
   appUrl?: string
+  supabaseUrl?: string
   year?: number
 }): string {
-  const { appUrl, year, ...rest } = params
+  const { appUrl, supabaseUrl, year, ...rest } = params
   const resolvedAppUrl = resolveAppUrl(appUrl)
   const preheader = `Created by ${params.creatorName}${params.creatorEmail ? ` (${params.creatorEmail})` : ''}`
   return renderWithLayout('new-document', rest, adminFooterHtml(resolvedAppUrl), {
     frame: 'card',
     appUrl: resolvedAppUrl,
+    supabaseUrl,
     year,
     title: `New document: ${params.documentName}`,
     preheader,
@@ -180,6 +214,70 @@ export function renderNewDocumentEmail(params: {
     footerReason:
       'Operational admin alert · Recipient list comes from EMAIL_NOTIFICATION_RECIPIENTS.'
   })
+}
+
+const INVITE_ROLE_LABELS: Record<InviteEmailRole, string> = {
+  full: 'Full access',
+  edit: 'Can edit',
+  comment: 'Can comment',
+  view: 'Can view'
+}
+
+export function inviteRoleLabel(role: InviteEmailRole): string {
+  return INVITE_ROLE_LABELS[role]
+}
+
+export function buildDocumentInviteSubject(params: {
+  inviterName: string
+  documentTitle: string
+  isDirectGrant?: boolean
+}): string {
+  const inviter = params.inviterName.trim() || 'Someone'
+  const title = params.documentTitle.trim() || 'Untitled document'
+  return params.isDirectGrant
+    ? `${inviter} shared "${title}" with you`
+    : `${inviter} invited you to "${title}"`
+}
+
+export function renderDocumentInviteEmail(params: DocumentInviteEmailParams): string {
+  const { appUrl, supabaseUrl, year, ...rest } = params
+  const resolvedAppUrl = resolveAppUrl(appUrl)
+  const inviter = params.inviterName.trim() || 'Someone'
+  const title = params.documentTitle.trim() || 'Untitled document'
+  const roleLabel = inviteRoleLabel(params.role)
+  const subject = buildDocumentInviteSubject(params)
+  const headline = params.isDirectGrant
+    ? `${inviter} shared "${title}" with you`
+    : `${inviter} invited you to "${title}"`
+  const ctaLabel = params.isDirectGrant ? 'Open document' : 'Accept invitation'
+  const expiresDays = params.isDirectGrant ? undefined : (params.expiresDays ?? 14)
+  const preheader = params.note?.trim()
+    ? `${roleLabel} — "${truncate(params.note.trim(), 100)}"`
+    : `${roleLabel} on ${title}`
+
+  return renderWithLayout(
+    'document-invite',
+    {
+      ...rest,
+      inviterName: inviter,
+      documentTitle: title,
+      roleLabel,
+      headline,
+      ctaLabel,
+      expiresDays
+    },
+    adminFooterHtml(resolvedAppUrl),
+    {
+      frame: 'card',
+      appUrl: resolvedAppUrl,
+      supabaseUrl,
+      year,
+      title: subject,
+      preheader,
+      headerMeta: params.isDirectGrant ? 'Document shared' : 'Invitation',
+      footerReason: `You received this email because ${inviter} shared a document with you on ${APP_NAME}.`
+    }
+  )
 }
 
 /** Unified card-frame HTML for the admin Email setup test send. */

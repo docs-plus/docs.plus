@@ -3,6 +3,7 @@ import { describe, expect, it } from 'bun:test'
 import type { DigestChangedSection, DigestDocument } from '../types'
 import {
   buildDigestEmail,
+  buildDocumentInviteEmail,
   buildListUnsubscribeHeaders,
   buildNotificationEmailText,
   DIGEST_FIT_MAX_RENDERS,
@@ -16,7 +17,15 @@ import {
 } from '../../index'
 import { fitDigestDocumentsCore } from '../digestFit'
 // Internal helpers tested directly inside the package.
-import { avatar, button, changeWindowLine, contributorLine, escapeHtml, truncate } from '../helpers'
+import {
+  avatar,
+  button,
+  changeWindowLine,
+  contributorLine,
+  escapeHtml,
+  safeAvatarSrc,
+  truncate
+} from '../helpers'
 import { prepareDigest } from '../templates'
 
 const NOTIFICATION_PARAMS = {
@@ -1477,5 +1486,178 @@ describe('safety, formatting, aggregate walk, and O(log N) digest fit', () => {
     })
     expect(unsubConfirm).toContain('>Switch to weekly</button>')
     expect(unsubConfirm).toContain('Weekly mode also batches chat notification emails')
+  })
+
+  it('enforces trusted avatar hosts in safeAvatarSrc and rendered email templates', () => {
+    const prodSupabase = 'https://tglymsfloxmouzjuoycu.supabase.co'
+    const localSupabase = 'http://localhost:54321'
+    const googleAvatar = 'https://lh3.googleusercontent.com/a/foo'
+    const storageAvatar = `${prodSupabase}/storage/v1/object/public/user_avatars/abc.png`
+    const localAvatar = `${localSupabase}/storage/v1/object/public/user_avatars/abc.png`
+
+    expect(safeAvatarSrc(googleAvatar, prodSupabase)).toBe(googleAvatar)
+    expect(safeAvatarSrc(storageAvatar, prodSupabase)).toBe(storageAvatar)
+    expect(safeAvatarSrc(localAvatar, localSupabase)).toBe(localAvatar)
+    expect(safeAvatarSrc(localAvatar, prodSupabase)).toBeUndefined()
+    expect(safeAvatarSrc(storageAvatar, undefined)).toBeUndefined()
+
+    const blocked: unknown[] = [
+      null,
+      undefined,
+      '',
+      'https://lh3.googleusercontent.com.evil.test/x.png',
+      'https://evil-lh3.googleusercontent.com/x.png',
+      'https://lh3.googleusercontent.com@evil.test/x.png',
+      'https://evil.test@lh3.googleusercontent.com/x.png',
+      'https://lh3.googleusercontent.com:8443/x.png',
+      'http://lh3.googleusercontent.com/x.png',
+      `${prodSupabase}/storage/v1/object/public/media/x.png`,
+      `${prodSupabase}/storage/v1/object/public/user_avatars/`,
+      `${prodSupabase}/storage/v1/object/public/user_avatars/../media/x.png`,
+      `${prodSupabase}/storage/v1/object/public/user_avatars/%2e%2e/media/x.png`,
+      `${prodSupabase}/storage/v1/object/public/user_avatars/a%2f..%2fmedia/x.png`,
+      `${prodSupabase}/storage/v1/object/public/user_avatars/..%5cmedia%5cx.png`,
+      `${prodSupabase}/storage/v1/object/public/user_avatars/..\\media\\x.png`,
+      `${prodSupabase}/storage/v1/object/public/user_avatars//abc.png`,
+      'javascript:alert(1)',
+      'javascript://lh3.googleusercontent.com/x.png',
+      'ftp://lh3.googleusercontent.com/x.png',
+      'data:image/svg+xml,<svg/>',
+      'data:text/plain,https://lh3.googleusercontent.com/x.png',
+      'https://tracker.evil.test/pixel.png'
+    ]
+    for (const candidate of blocked) {
+      expect(safeAvatarSrc(candidate, prodSupabase)).toBeUndefined()
+    }
+
+    expect(avatar('Ada', googleAvatar, 36, prodSupabase)).toContain(`src="${googleAvatar}"`)
+    expect(avatar('Ada', storageAvatar, 36, prodSupabase)).toContain(`src="${storageAvatar}"`)
+    expect(avatar('Ada', 'https://tracker.evil.test/pixel.png', 36, prodSupabase)).not.toContain(
+      '<img'
+    )
+
+    const notifUntrusted = renderNotificationEmail({
+      ...NOTIFICATION_PARAMS,
+      senderAvatarUrl: 'https://tracker.evil.test/pixel.png',
+      supabaseUrl: prodSupabase
+    })
+    expect(notifUntrusted).not.toContain('tracker.evil.test')
+
+    const notifTrusted = renderNotificationEmail({
+      ...NOTIFICATION_PARAMS,
+      senderAvatarUrl: storageAvatar,
+      supabaseUrl: prodSupabase
+    })
+    expect(notifTrusted).toContain(`src="${storageAvatar}"`)
+
+    const newDocUntrusted = renderNewDocumentEmail({
+      ...NEW_DOC_PARAMS,
+      creatorAvatarUrl: 'https://tracker.evil.test/pixel.png',
+      supabaseUrl: prodSupabase
+    })
+    expect(newDocUntrusted).not.toContain('tracker.evil.test')
+
+    const newDocTrusted = renderNewDocumentEmail({
+      ...NEW_DOC_PARAMS,
+      creatorAvatarUrl: googleAvatar,
+      supabaseUrl: prodSupabase
+    })
+    expect(newDocTrusted).toContain(`src="${googleAvatar}"`)
+
+    const digest = buildDigestEmail({
+      ...DIGEST_PARAMS,
+      supabaseUrl: prodSupabase,
+      documents: [
+        {
+          ...DIGEST_PARAMS.documents[0]!,
+          channels: [
+            {
+              ...DIGEST_PARAMS.documents[0]!.channels[0]!,
+              notifications: [
+                {
+                  ...DIGEST_PARAMS.documents[0]!.channels[0]!.notifications[0]!,
+                  sender_avatar_url: 'https://tracker.evil.test/pixel.png'
+                },
+                {
+                  ...DIGEST_PARAMS.documents[0]!.channels[0]!.notifications[1]!,
+                  sender_avatar_url: storageAvatar
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    })
+    expect(digest.html).not.toContain('tracker.evil.test')
+    expect(digest.html).toContain(`src="${storageAvatar}"`)
+  })
+})
+
+describe('buildDocumentInviteEmail', () => {
+  it('renders pending invitation HTML, plain text, role label, note, and expiry', () => {
+    const email = buildDocumentInviteEmail({
+      inviterName: 'Ada Lovelace',
+      documentTitle: 'Launch Plan',
+      role: 'edit',
+      actionUrl: 'https://docs.plus/invite#dpe_sample-id.signature',
+      note: 'Please review the rollout section.',
+      isDirectGrant: false,
+      appUrl: 'https://docs.plus',
+      year: 2026
+    })
+
+    expect(email.subject).toBe('Ada Lovelace invited you to "Launch Plan"')
+    expect(email.html).toContain('<!DOCTYPE html>')
+    expect(email.html).toContain('Accept invitation')
+    expect(email.html).toContain('Can edit')
+    expect(email.html).toContain('Please review the rollout section.')
+    expect(email.html).toContain('This invitation expires in 14 days.')
+    expect(email.html).toContain('https://docs.plus/invite#dpe_sample-id.signature')
+    expect(email.text).toContain('Access level: Can edit')
+    expect(email.text).toContain(
+      'Accept invitation: https://docs.plus/invite#dpe_sample-id.signature'
+    )
+    expect(email.text).toContain('This invitation expires in 14 days.')
+  })
+
+  it('renders direct grant share email without expiry line', () => {
+    const email = buildDocumentInviteEmail({
+      inviterName: 'Ada Lovelace',
+      documentTitle: 'Launch Plan',
+      role: 'full',
+      actionUrl: 'https://docs.plus/launch-plan',
+      isDirectGrant: true,
+      appUrl: 'https://docs.plus',
+      year: 2026
+    })
+
+    expect(email.subject).toBe('Ada Lovelace shared "Launch Plan" with you')
+    expect(email.html).toContain('Open document')
+    expect(email.html).toContain('Full access')
+    expect(email.html).not.toContain('This invitation expires')
+    expect(email.text).toContain('Open document: https://docs.plus/launch-plan')
+    expect(email.text).not.toContain('This invitation expires')
+  })
+
+  it('escapes HTML in inviter name, title, and note, and filters untrusted avatars and URLs', () => {
+    const prodSupabase = 'https://abc.supabase.co'
+    const email = buildDocumentInviteEmail({
+      inviterName: '<script>alert(1)</script>',
+      inviterAvatarUrl: 'https://tracker.evil.test/pixel.png',
+      documentTitle: '"><img src=x onerror=alert(1)>',
+      role: 'comment',
+      actionUrl: 'javascript:alert(1)',
+      note: '<b>hello</b>',
+      supabaseUrl: prodSupabase,
+      appUrl: 'https://docs.plus',
+      year: 2026
+    })
+
+    expect(email.html).not.toContain('<script>')
+    expect(email.html).not.toContain('<img src=x')
+    expect(email.html).not.toContain('tracker.evil.test')
+    expect(email.html).not.toContain('javascript:')
+    expect(email.html).toContain('&lt;b&gt;hello&lt;/b&gt;')
+    expect(email.text).not.toContain('javascript:')
   })
 })

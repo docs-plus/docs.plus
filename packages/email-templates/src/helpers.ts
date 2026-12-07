@@ -18,8 +18,76 @@ import {
 } from './tokens'
 import type { DigestChangeRun } from './types'
 
-// User-writable URLs (`avatar_url`, action links, footer URLs) must be http(s)
-// only so `javascript:` or malformed values can never land inside DKIM-signed mail.
+const OAUTH_AVATAR_HOST_PATTERN = /^lh\d+\.googleusercontent\.com$/i
+const AVATAR_BUCKET_PREFIX = '/storage/v1/object/public/user_avatars/'
+const ENCODED_TRAVERSAL_PATTERN = /%(?:2e|2f|5c|00)/i
+
+function hasControlOrBackslash(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f || code === 0x5c) return true
+  }
+  return false
+}
+
+function parseAllowedStorageOrigin(supabaseOrigin?: string | null): string | null {
+  if (typeof supabaseOrigin !== 'string') return null
+  const trimmed = supabaseOrigin.trim()
+  if (!trimmed || hasControlOrBackslash(trimmed)) return null
+
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.username || parsed.password) return null
+    if (parsed.protocol === 'https:') return parsed.origin
+    if (
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    ) {
+      return parsed.origin
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+function hasSafeBucketPath(rawPath: string, normalizedPath: string): boolean {
+  if (!rawPath.startsWith(AVATAR_BUCKET_PREFIX)) return false
+  if (!normalizedPath.startsWith(AVATAR_BUCKET_PREFIX)) return false
+  if (rawPath.includes('//') || normalizedPath.includes('//')) return false
+  if (rawPath.includes('..') || normalizedPath.includes('..')) return false
+  if (ENCODED_TRAVERSAL_PATTERN.test(rawPath) || ENCODED_TRAVERSAL_PATTERN.test(normalizedPath)) {
+    return false
+  }
+
+  const rawTail = rawPath.slice(AVATAR_BUCKET_PREFIX.length)
+  const normalizedTail = normalizedPath.slice(AVATAR_BUCKET_PREFIX.length)
+  if (!rawTail || !normalizedTail) return false
+
+  if (rawTail.split('/').some((seg) => !seg || seg === '.' || seg === '..')) return false
+  if (normalizedTail.split('/').some((seg) => !seg || seg === '.' || seg === '..')) return false
+
+  try {
+    const decoded = decodeURIComponent(normalizedTail)
+    if (
+      !decoded.trim() ||
+      hasControlOrBackslash(decoded) ||
+      decoded.includes('..') ||
+      decoded.includes('//') ||
+      ENCODED_TRAVERSAL_PATTERN.test(decoded)
+    ) {
+      return false
+    }
+    if (decoded.split('/').some((seg) => !seg.trim() || seg === '.' || seg === '..')) return false
+  } catch {
+    return false
+  }
+
+  return true
+}
+
+// Action links, footer links, and document URLs must be http(s) only so
+// `javascript:` or malformed values can never land inside DKIM-signed mail.
 export function safeHttpUrl(value: string | undefined): string | undefined {
   if (!value) return undefined
   try {
@@ -30,8 +98,56 @@ export function safeHttpUrl(value: string | undefined): string | undefined {
   }
 }
 
-export function avatar(name: string, avatarUrl?: string, size: number = 40): string {
-  const src = safeHttpUrl(avatarUrl)
+/** Allows only Google OAuth avatars and the configured Supabase `user_avatars` bucket. */
+export function safeAvatarSrc(value: unknown, supabaseOrigin?: string | null): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  if (!trimmed || hasControlOrBackslash(trimmed)) return undefined
+  if (!/^https?:\/\//i.test(trimmed)) return undefined
+
+  const schemeEnd = trimmed.indexOf('://')
+  if (schemeEnd === -1) return undefined
+  const afterScheme = trimmed.slice(schemeEnd + 3)
+  const authorityEnd = afterScheme.search(/[/?#]/)
+  const authority = authorityEnd === -1 ? afterScheme : afterScheme.slice(0, authorityEnd)
+  if (authority.includes('@')) return undefined
+
+  let url: URL
+  try {
+    url = new URL(trimmed)
+  } catch {
+    return undefined
+  }
+
+  if (url.username || url.password) return undefined
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined
+
+  if (
+    url.protocol === 'https:' &&
+    url.port === '' &&
+    OAUTH_AVATAR_HOST_PATTERN.test(url.hostname)
+  ) {
+    return url.href
+  }
+
+  const storageOrigin = parseAllowedStorageOrigin(supabaseOrigin)
+  if (!storageOrigin || url.origin !== storageOrigin) return undefined
+
+  if (authorityEnd === -1 || afterScheme[authorityEnd] !== '/') return undefined
+  const rawPathAndRest = afterScheme.slice(authorityEnd)
+  const queryOrHash = rawPathAndRest.search(/[?#]/)
+  const rawPath = queryOrHash === -1 ? rawPathAndRest : rawPathAndRest.slice(0, queryOrHash)
+
+  return hasSafeBucketPath(rawPath, url.pathname) ? url.href : undefined
+}
+
+export function avatar(
+  name: string,
+  avatarUrl?: string,
+  size: number = 40,
+  supabaseOrigin?: string | null
+): string {
+  const src = safeAvatarSrc(avatarUrl, supabaseOrigin)
   if (src) {
     return `<img src="${escapeHtml(src)}" width="${size}" height="${size}" alt="${escapeHtml(name)}" style="display: block; width: ${size}px; height: ${size}px; border-radius: 50%; object-fit: cover; border: 0;">`
   }

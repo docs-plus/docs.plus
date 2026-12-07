@@ -9,6 +9,7 @@ export interface DigestFitParams {
   periodEnd: string
   footer?: EmailFooter
   appUrl?: string
+  supabaseUrl?: string
   year?: number
 }
 

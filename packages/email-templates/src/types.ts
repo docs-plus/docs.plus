@@ -95,3 +95,20 @@ export interface DigestDocument {
   /** Per-document `#notifications` URL for aggregate mode. */
   notificationsUrl?: string
 }
+
+export type InviteEmailRole = 'full' | 'edit' | 'comment' | 'view'
+
+export interface DocumentInviteEmailParams {
+  inviterName: string
+  inviterAvatarUrl?: string
+  documentTitle: string
+  role: InviteEmailRole
+  actionUrl: string
+  note?: string
+  /** True when recipient already has an account and received a direct grant. */
+  isDirectGrant?: boolean
+  expiresDays?: number
+  appUrl?: string
+  supabaseUrl?: string
+  year?: number
+}

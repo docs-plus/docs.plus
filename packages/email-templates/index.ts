@@ -9,19 +9,23 @@ export {
   type DigestFitParams
 } from './src/digestFit'
 export {
+  buildDocumentInviteSubject,
   buildListUnsubscribeHeaders,
   countDigestItems,
   getEmailSubject,
+  inviteRoleLabel,
+  renderDocumentInviteEmail,
   renderNewDocumentEmail,
   renderNotificationEmail,
   renderTestEmail,
   renderUnsubscribePage
 } from './src/engine'
-export type { EmailFooter } from './src/helpers'
-export type { BuildDigestParams, DigestEmail } from './src/templates'
+export { type EmailFooter, safeAvatarSrc } from './src/helpers'
+export type { BuildDigestParams, DigestEmail, DocumentInviteEmail } from './src/templates'
 export {
   buildDigestEmail,
   buildDigestSubject,
+  buildDocumentInviteEmail,
   buildNewDocumentEmailText,
   buildNotificationEmailText,
   fitDigestDocuments
@@ -46,5 +50,7 @@ export type {
   DigestDocument,
   DigestFrequency,
   DigestNotification,
+  DocumentInviteEmailParams,
+  InviteEmailRole,
   NotificationType
 } from './src/types'
