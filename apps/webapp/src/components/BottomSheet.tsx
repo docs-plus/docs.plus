@@ -58,6 +58,14 @@ const DocumentSettingsPanel = dynamic(
   }
 )
 
+const ShareSheet = dynamic(
+  () => import('@components/TipTap/pad-title-section/ShareSheet').then((m) => m.ShareSheet),
+  {
+    ssr: false,
+    loading: (p) => <ChunkLoadFallback {...p} skeleton={<SheetBodySkeleton />} />
+  }
+)
+
 const LinkPreviewSheet = dynamic(() => import('./TipTap/hyperlinkPopovers/LinkPreviewSheet'), {
   ssr: false,
   loading: (p) => <ChunkLoadFallback {...p} skeleton={<SheetBodySkeleton />} />
@@ -163,6 +171,13 @@ const SHEETS: { [K in keyof SheetDataMap]: SheetEntry<K> } = {
     ariaLabel: 'Document settings',
     detent: 'default',
     render: () => <DocumentSettingsPanel variant="sheet" />
+  },
+  share: {
+    id: 'share_sheet',
+    ariaLabel: 'Share document',
+    detent: 'default',
+    escapeKey: false,
+    render: (data) => <ShareSheet {...data} />
   },
   linkPreview: {
     id: 'link_preview_sheet',

@@ -105,6 +105,17 @@ const TocModal = () => {
           </div>
         </header>
 
+        <div className="border-base-300 bg-base-100 shrink-0 border-b px-3 py-2">
+          <button
+            type="button"
+            onClick={() => closeTocThen(() => openSheet('share'))}
+            className="rounded-field text-base-content hover:bg-base-200 focus-visible:ring-primary flex min-h-11 w-full items-center gap-2.5 px-2.5 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none">
+            <Icons.share size={18} className="text-base-content/70 shrink-0" aria-hidden />
+            <span className="flex-1 text-left">Share</span>
+            <Icons.chevronRight size={16} className="text-base-content/50 shrink-0" aria-hidden />
+          </button>
+        </div>
+
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--pad-well)]">
           <TocHeader variant="mobile" />
           <ScrollArea className="h-0 min-h-0 flex-1" scrollbarSize="thin" hideScrollbar fade="both">

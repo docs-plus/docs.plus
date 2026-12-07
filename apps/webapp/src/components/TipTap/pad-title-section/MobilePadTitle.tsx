@@ -28,7 +28,11 @@ import {
 import { onlineManager } from '@tanstack/react-query'
 import type { Editor } from '@tiptap/core'
 import { yUndoPluginKey } from '@tiptap/y-tiptap'
-import { canEditDocumentMetadata } from '@utils/isDocumentOwner'
+import {
+  canEditDocumentMetadata,
+  isDocumentOwner,
+  resolveGeneralAccess
+} from '@utils/isDocumentOwner'
 import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
 import { releasePadEditMode } from '@utils/releasePadEditMode'
 import { plainTitle } from '@utils/titleWrite'
@@ -36,9 +40,7 @@ import { twMerge } from '@utils/twMerge'
 import React, { useCallback, useRef, useState, useSyncExternalStore } from 'react'
 
 import FilterBar from './FilterBar'
-import PrivateIndicator from './PrivateIndicator'
 import ProviderSyncStatus from './ProviderSyncStatus'
-import ReadOnlyIndicator from './ReadOnlyIndicator'
 
 interface UserProfileButtonProps {
   user: {
@@ -244,6 +246,8 @@ const MobilePadTitle = () => {
   const canEditMetadata = useStore((state) =>
     canEditDocumentMetadata(state.settings.metadata, profileId)
   )
+  const isOwner = useStore((state) => isDocumentOwner(state.settings.metadata, profileId))
+  const generalAccess = useStore((state) => resolveGeneralAccess(state.settings.metadata))
   const isSignedIn = useAuthStore(selectIsSignedIn)
   const isAuthServiceAvailable = useStore((state) => state.settings.isAuthServiceAvailable)
   const [fadeIn] = useFadeAfterFirstSync()
@@ -276,6 +280,20 @@ const MobilePadTitle = () => {
     focusTitleAfterExitRef.current = true
     releasePadEditMode()
   }, [])
+
+  const handleOpenShare = useCallback(() => {
+    dropKeyboard()
+    useSheetStore.getState().openSheet('share')
+  }, [dropKeyboard])
+
+  const accessSubstrip =
+    generalAccess === 'invite'
+      ? { icon: Icons.lock, label: 'Invite only' }
+      : generalAccess === 'view'
+        ? { icon: Icons.eye, label: 'Can view' }
+        : generalAccess === 'comment'
+          ? { icon: Icons.comment, label: 'Can comment' }
+          : null
 
   return (
     <>
@@ -318,8 +336,16 @@ const MobilePadTitle = () => {
 
             <div className="flex shrink-0 items-center gap-1">
               <ProviderSyncStatus compact />
-              <PrivateIndicator />
-              <ReadOnlyIndicator />
+              {/* Direction C P5: 32x32 btn-sm keeps 360px titles unclipped beside Bell / Sign in. */}
+              <Button
+                variant="ghost"
+                size="sm"
+                shape="square"
+                className="text-base-content/70 hover:text-base-content touch-manipulation"
+                onClick={handleOpenShare}
+                aria-label="Share document">
+                <Icons.share size={20} className="stroke-[1.75]" aria-hidden />
+              </Button>
               {isAuthServiceAvailable && isSignedIn && <NotificationButton />}
               <UserProfileButton
                 user={user}
@@ -333,6 +359,31 @@ const MobilePadTitle = () => {
             <FilterBar displayResetButton />
           </div>
         </div>
+
+        {/* Conditional 40px status substrip inside .mobilePadTitleShell (observed by ChatPane). */}
+        {accessSubstrip ? (
+          <div
+            data-testid="mobile-access-substrip"
+            className="border-base-300 bg-base-100 flex h-10 w-full items-center border-b px-3">
+            {isOwner ? (
+              <button
+                type="button"
+                onClick={handleOpenShare}
+                className="text-base-content/70 hover:text-base-content focus-visible:ring-primary rounded-field flex h-full w-full items-center justify-between gap-2 text-xs font-medium focus-visible:ring-2 focus-visible:outline-none">
+                <span className="flex items-center gap-1.5">
+                  <accessSubstrip.icon size={14} aria-hidden />
+                  <span>{accessSubstrip.label}</span>
+                </span>
+                <span className="font-semibold text-[var(--primary-ink)]">Manage</span>
+              </button>
+            ) : (
+              <div className="text-base-content/70 flex items-center gap-1.5 text-xs font-medium">
+                <accessSubstrip.icon size={14} aria-hidden />
+                <span>{accessSubstrip.label}</span>
+              </div>
+            )}
+          </div>
+        ) : null}
       </header>
 
       <SettingsTakeover {...settings.takeover} />

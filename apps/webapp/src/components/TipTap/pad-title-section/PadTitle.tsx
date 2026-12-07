@@ -9,29 +9,42 @@ import { useSettingsOpener } from '@components/settings/hooks/useSettingsOpener'
 import { SettingsTakeover } from '@components/settings/SettingsTakeover'
 import { Avatar } from '@components/ui/Avatar'
 import Button from '@components/ui/Button'
-import { Modal, ModalContent } from '@components/ui/Dialog'
+import { ContextMenuRow, MenuItem } from '@components/ui/ContextMenu'
+import { DropdownMenu } from '@components/ui/DropdownMenu'
 import {
   Popover,
   PopoverContent,
   popoverPanelClassName,
   PopoverTrigger
 } from '@components/ui/Popover'
+import useCopyToClipboard from '@hooks/useCopyToClipboard'
 import { DocsPlusIcon, Icons } from '@icons'
 import { useNotificationCounts } from '@services/notifications'
+import { padUrl } from '@services/padUrl'
 import { selectDocumentId, selectIsSignedIn, useAuthStore, useStore, useThemeStore } from '@stores'
+import {
+  canManageDocumentAccess,
+  isDocumentOwner,
+  resolveEffectiveRole,
+  resolveGeneralAccess
+} from '@utils/isDocumentOwner'
 import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
+import { plainTitle } from '@utils/titleWrite'
 import { twMerge } from '@utils/twMerge'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
-import React, { useCallback, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 
 import DocTitle from '../DocTitle'
 import FilterBar from './FilterBar'
+import { useDocumentInvites } from './hooks/useDocumentInvites'
+import { PresentQrCodeDialog } from './PresentQrCode'
 import PresentUsers from './PresentUsers'
 import PrivateIndicator from './PrivateIndicator'
 import ProviderSyncStatus from './ProviderSyncStatus'
 import ReadOnlyIndicator from './ReadOnlyIndicator'
-import ShareModal from './ShareModal'
+import { shareOpenRequest } from './shareOpenRequest'
+import SharePopover from './SharePopover'
 
 const NotificationPanel = dynamic(
   () =>
@@ -80,15 +93,41 @@ const DesktopNotificationBell = ({ open, onOpenChange }: DesktopNotificationBell
 
 const PadTitle = () => {
   const user = useAuthStore((state) => state.profile)
+  const profileId = useAuthStore((state) => state.profile?.id ?? state.session?.id)
   const isSignedIn = useAuthStore(selectIsSignedIn)
   const [fadeIn] = useFadeAfterFirstSync()
   const themePreference = useThemeStore((state) => state.preference)
   const setThemePreference = useThemeStore((state) => state.setPreference)
   const isAuthServiceAvailable = useStore((state) => state.settings.isAuthServiceAvailable)
-  const [isShareModalOpen, setShareModalOpen] = useState(false)
+  const metadata = useStore((state) => state.settings.metadata)
+  const [isShareOpen, setShareOpen] = useState(false)
+  const [isQrPresentOpen, setQrPresentOpen] = useState(false)
   const [isNotificationsOpen, setNotificationsOpen] = useState(false)
+  const shareButtonRef = useRef<HTMLButtonElement>(null)
+  const { copy } = useCopyToClipboard({ successMessage: 'Link copied!' })
+  const invites = useDocumentInvites(metadata?.documentId)
+
   const openNotifications = useCallback(() => setNotificationsOpen(true), [])
+  const openShare = useCallback(() => setShareOpen(true), [])
   const settings = useSettingsOpener({ hashIntake: { notifications: openNotifications } })
+
+  useEffect(() => shareOpenRequest.subscribe(openShare), [openShare])
+
+  const isOwner = isDocumentOwner(metadata, profileId)
+  const generalAccess = resolveGeneralAccess(metadata)
+  const effectiveRole = resolveEffectiveRole(metadata, profileId)
+  const canManageAccess =
+    Boolean(metadata?.documentId && metadata?.ownerId) && canManageDocumentAccess(effectiveRole)
+  const isPublic = generalAccess !== 'invite'
+  const shareUrl = padUrl.link({ kind: 'document' })
+  const documentTitle = plainTitle(metadata?.title || '') || 'Untitled'
+
+  const showQuickInviteCopy =
+    generalAccess === 'invite' && canManageAccess && Boolean(metadata?.documentId)
+
+  const handleQuickCopyInviteLink = () => {
+    void invites.copyOrCreateInviteLink({ generalAccess })
+  }
 
   return (
     <>
@@ -99,7 +138,7 @@ const PadTitle = () => {
           fadeIn && 'motion-safe:animate-[doc-region-in_220ms_ease-out_both]'
         )}>
         {/* Left section: Logo + Document info */}
-        <div className="flex flex-1 items-center gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
           {/* Logo */}
           <Link
             href="/"
@@ -115,8 +154,8 @@ const PadTitle = () => {
             <FilterBar displayResetButton={true} />
           </div>
 
-          <PrivateIndicator />
-          <ReadOnlyIndicator />
+          <PrivateIndicator onClick={isOwner ? openShare : undefined} />
+          <ReadOnlyIndicator onClick={isOwner ? openShare : undefined} />
         </div>
 
         {/* Right section: Actions */}
@@ -124,14 +163,56 @@ const PadTitle = () => {
           {/* Present users */}
           {isAuthServiceAvailable && <PresentUsers />}
 
-          {/* Share button */}
-          <Button
-            variant="primary"
-            btnStyle={isSignedIn ? 'outline' : undefined}
-            startIcon={Icons.share}
-            onClick={() => setShareModalOpen(true)}>
-            Share
-          </Button>
+          {/* Split Share ▾ button */}
+          <div className="join">
+            <Popover placement="bottom-end" open={isShareOpen} onOpenChange={setShareOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  ref={shareButtonRef}
+                  variant="primary"
+                  btnStyle={isSignedIn ? 'outline' : undefined}
+                  startIcon={Icons.share}
+                  className="join-item"
+                  onClick={() => setShareOpen((prev) => !prev)}>
+                  Share
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className={twMerge(popoverPanelClassName, 'w-[28rem]')}>
+                <SharePopover
+                  onClose={() => setShareOpen(false)}
+                  onPresentQr={() => setQrPresentOpen(true)}
+                />
+              </PopoverContent>
+            </Popover>
+
+            <DropdownMenu
+              placement="bottom-end"
+              trigger={({ ref, getProps }) => (
+                <Button
+                  ref={ref}
+                  variant="primary"
+                  btnStyle={isSignedIn ? 'outline' : undefined}
+                  className="join-item px-2"
+                  aria-label="More share options"
+                  {...getProps()}>
+                  <Icons.chevronDown size={16} aria-hidden />
+                </Button>
+              )}>
+              <MenuItem onClick={() => copy(shareUrl)}>
+                <ContextMenuRow icon={<Icons.copy size={16} />}>Copy link</ContextMenuRow>
+              </MenuItem>
+              {showQuickInviteCopy ? (
+                <MenuItem onClick={handleQuickCopyInviteLink}>
+                  <ContextMenuRow icon={<Icons.link size={16} />}>Copy invite link</ContextMenuRow>
+                </MenuItem>
+              ) : null}
+              {isPublic ? (
+                <MenuItem onClick={() => setQrPresentOpen(true)}>
+                  <ContextMenuRow icon={<Icons.qrCode size={16} />}>Show QR code</ContextMenuRow>
+                </MenuItem>
+              ) : null}
+            </DropdownMenu>
+          </div>
 
           {/* History is readable without a session. */}
           <Button
@@ -203,12 +284,16 @@ const PadTitle = () => {
         </div>
       </header>
 
-      {/* Share Modal */}
-      <Modal open={isShareModalOpen} onOpenChange={setShareModalOpen}>
-        <ModalContent size="2xl" className="p-0">
-          <ShareModal setIsOpen={setShareModalOpen} />
-        </ModalContent>
-      </Modal>
+      {/* Full-screen QR dialog hosted in PadTitle so closing SharePopover or quick menu never unmounts it. */}
+      {isPublic ? (
+        <PresentQrCodeDialog
+          open={isQrPresentOpen}
+          onOpenChange={setQrPresentOpen}
+          value={shareUrl}
+          title={documentTitle}
+          returnFocusRef={shareButtonRef}
+        />
+      ) : null}
 
       <SettingsTakeover {...settings.takeover} />
     </>

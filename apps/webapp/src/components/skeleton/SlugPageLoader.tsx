@@ -68,7 +68,7 @@ const DesktopSkeleton = ({ tocWidth, isAuthed }: { tocWidth: number; isAuthed: b
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-3">
-        <div className="skeleton rounded-field h-10 w-[97px]" />
+        <div className="skeleton rounded-field h-10 w-[132px]" />
         <div className="skeleton size-10 rounded-full" />
         <div className="skeleton size-10 rounded-full" />
         {isAuthed ? (
@@ -114,6 +114,7 @@ const MobileSkeleton = ({ isAuthed }: { isAuthed: boolean }) => (
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1">
+            <div className="skeleton rounded-field size-8" />
             {isAuthed ? (
               <>
                 <div className="skeleton rounded-field size-8" />

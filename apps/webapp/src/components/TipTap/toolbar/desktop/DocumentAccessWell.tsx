@@ -1,9 +1,10 @@
+import { shareOpenRequest } from '@components/TipTap/pad-title-section/shareOpenRequest'
+import { getGeneralAccessOption } from '@components/TipTap/pad-title-section/utils/shareConfig'
 import { Avatar } from '@components/ui/Avatar'
 import Button from '@components/ui/Button'
 import { usePopoverState } from '@components/ui/Popover'
 import { ToggleRow } from '@components/ui/ToggleRow'
 import { ToggleRowSkeleton } from '@components/ui/ToggleRowSkeleton'
-import type { useDocumentAccessMutation } from '@hooks/useDocumentAccessMutation'
 import { openOverlayHash } from '@hooks/useHashOverlay'
 import { useSheetStore } from '@stores'
 import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
@@ -44,18 +45,13 @@ function SwitchRow({
 
 interface DocumentAccessWellProps {
   rows: DocumentSettingsRows
-  /** Absent while the panel chunk loads, so the access switches draw as bones. */
-  access?: Pick<
-    ReturnType<typeof useDocumentAccessMutation>,
-    'setPrivate' | 'setReadOnly' | 'isControlDisabled'
-  >
   /** Absent while the chunk loads or the follow read is in flight. */
   follow?: SwitchState
 }
 
 /** The soft well of Document settings. The panel and its chunk loader both draw this one. */
-export function DocumentAccessWell({ rows, access, follow }: DocumentAccessWellProps) {
-  const { identity, isPrivate, readOnly } = rows
+export function DocumentAccessWell({ rows, follow }: DocumentAccessWellProps) {
+  const { identity, generalAccess, isOpenDocument } = rows
   const { close: closePopover } = usePopoverState()
 
   const closeSettingsSurface = () => {
@@ -63,6 +59,15 @@ export function DocumentAccessWell({ rows, access, follow }: DocumentAccessWellP
     if (useSheetStore.getState().activeSheet === 'documentSettings') {
       useSheetStore.getState().closeSheet()
     }
+  }
+
+  const handleOpenShare = () => {
+    if (useSheetStore.getState().activeSheet === 'documentSettings') {
+      useSheetStore.getState().switchSheet('share')
+      return
+    }
+    closePopover()
+    shareOpenRequest.request()
   }
 
   const handleOpenNotificationSettings = () => {
@@ -74,6 +79,10 @@ export function DocumentAccessWell({ rows, access, follow }: DocumentAccessWellP
     closeSettingsSurface()
     openInlineSignInDialog({ returnTo: followIntentReturnTo(window.location) })
   }
+
+  const accessSummary = isOpenDocument
+    ? 'Open document (anyone with the link can edit)'
+    : getGeneralAccessOption(generalAccess).label
 
   return (
     <div className="bg-base-200 border-base-300 flex flex-col border-b">
@@ -96,41 +105,16 @@ export function DocumentAccessWell({ rows, access, follow }: DocumentAccessWellP
         </>
       ) : null}
       <div className="flex flex-col px-4 py-2">
-        {rows.canManageAccess ? (
-          <>
-            <SwitchRow
-              label="Private"
-              description="Only you can open this document."
-              state={
-                access && {
-                  checked: isPrivate,
-                  disabled: access.isControlDisabled('isPrivate'),
-                  onChange: () => access.setPrivate(!isPrivate)
-                }
-              }
-            />
-            <SwitchRow
-              label="Read-only"
-              description={
-                isPrivate
-                  ? 'Not used while the document is private.'
-                  : 'Viewers can’t edit this document.'
-              }
-              state={
-                access && {
-                  checked: readOnly,
-                  disabled: access.isControlDisabled('readOnly'),
-                  onChange: () => access.setReadOnly(!readOnly)
-                }
-              }
-            />
-          </>
-        ) : (
-          <div className="flex flex-wrap gap-2 py-2">
-            <span className="badge badge-sm badge-soft">{isPrivate ? 'Private' : 'Public'}</span>
-            <span className="badge badge-sm badge-soft">{readOnly ? 'Read-only' : 'Editable'}</span>
+        <div className="flex min-h-11 items-center justify-between gap-3 py-2 sm:min-h-0">
+          <div className="min-w-0">
+            <p className="text-base-content text-sm font-medium">General access</p>
+            <p className="text-base-content/60 text-meta">{accessSummary}</p>
           </div>
-        )}
+          <Button variant="quiet" className="shrink-0" onClick={handleOpenShare}>
+            Open Share
+          </Button>
+        </div>
+
         {rows.showFollow ? (
           <div className="flex flex-col">
             <SwitchRow

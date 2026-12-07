@@ -1,24 +1,24 @@
 import { PanelSurfaceShell } from '@components/PanelSurfaceShell'
-import { SheetPrimaryFooter } from '@components/SheetPrimaryFooter'
-import * as toast from '@components/toast'
-import Button from '@components/ui/Button'
 import { ScrollArea } from '@components/ui/ScrollArea'
-import Textarea from '@components/ui/Textarea'
 import { selectDocumentEditingLocked } from '@hooks/isDocumentEditingLocked'
 import { useDismissPanel } from '@hooks/useDismissPanel'
-import { useDocumentAccessMutation } from '@hooks/useDocumentAccessMutation'
-import useUpdateDocMetadata from '@hooks/useUpdateDocMetadata'
 import { Icons } from '@icons'
 import { useDocumentFollow } from '@services/documentFollow'
-import { useAuthStore, useStore } from '@stores'
+import { selectIsSignedIn, useAuthStore, useStore } from '@stores'
 import { type PanelSurfaceVariant } from '@types'
-import { canEditDocumentMetadata, isDocumentOwner } from '@utils/isDocumentOwner'
-import React, { useState } from 'react'
+import {
+  canEditDocumentMetadata,
+  isDocumentOwner,
+  resolveGeneralAccess
+} from '@utils/isDocumentOwner'
+import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
+import React from 'react'
 
+import { DocumentAboutSection } from './DocumentAboutSection'
 import { DocumentAccessWell } from './DocumentAccessWell'
+import { DocumentPeopleSection } from './DocumentPeopleSection'
 import { documentSettingsRows } from './documentSettingsRows'
 import ImportExportSection from './ImportExportSection'
-import { KeywordTagsField } from './KeywordTagsField'
 
 interface DocumentSettingsPanelProps {
   variant?: PanelSurfaceVariant
@@ -28,6 +28,7 @@ const DocumentSettingsPanel = ({ variant = 'popover' }: DocumentSettingsPanelPro
   const dismissPanel = useDismissPanel(variant)
   const isSheet = variant === 'sheet'
   const user = useAuthStore((state) => state.profile)
+  const isSignedIn = useAuthStore(selectIsSignedIn)
   const editor = useStore((state) => state.settings.editor.instance)
   const isAuthServiceAvailable = useStore((state) => state.settings.isAuthServiceAvailable)
   const docMetadata = useStore((state) => state.settings.metadata)
@@ -38,16 +39,6 @@ const DocumentSettingsPanel = ({ variant = 'popover' }: DocumentSettingsPanelPro
     canEditDocumentMetadata(state.settings.metadata, profileId)
   )
   const isOwner = useStore((state) => isDocumentOwner(state.settings.metadata, profileId))
-
-  const [docDescription, setDocDescription] = useState(docMetadata.description || '')
-  const { isPending, mutate } = useUpdateDocMetadata()
-  const [tags, setTags] = useState<string[]>(docMetadata.keywords || [])
-  const { setPrivate, setReadOnly, isControlDisabled } = useDocumentAccessMutation({
-    documentId: docMetadata.documentId,
-    userId: user?.id,
-    isPrivate: Boolean(docMetadata.isPrivate),
-    readOnly: Boolean(docMetadata.readOnly)
-  })
 
   const rows = documentSettingsRows({
     userId: user?.id,
@@ -61,24 +52,6 @@ const DocumentSettingsPanel = ({ variant = 'popover' }: DocumentSettingsPanelPro
     enabled: rows.showFollow && joinedWorkspace
   })
 
-  const saveDescriptionHandler = () => {
-    mutate(
-      {
-        documentId: docMetadata.documentId,
-        description: docDescription,
-        keywords: tags,
-        slug: docMetadata.slug
-      },
-      {
-        onSuccess: () => toast.Success('Description and keywords updated')
-      }
-    )
-  }
-
-  const handleTagsChange = (newTags: string[]) => {
-    setTags(newTags)
-  }
-
   // Print snapshots the DOM the moment it is called, so let the surface finish closing first —
   // the sheet's spring runs longer than the popover's fade.
   const handlePrint = () => {
@@ -86,10 +59,16 @@ const DocumentSettingsPanel = ({ variant = 'popover' }: DocumentSettingsPanelPro
     setTimeout(() => window.print(), isSheet ? 320 : 100)
   }
 
+  const handleSignIn = () => {
+    dismissPanel()
+    openInlineSignInDialog()
+  }
+
+  const createdAt = (docMetadata as { createdAt?: string }).createdAt
+
   const softWell = (
     <DocumentAccessWell
       rows={rows}
-      access={{ setPrivate, setReadOnly, isControlDisabled }}
       // A pending read paints "on", so the switch is a bone while the read is in flight.
       follow={
         readPending
@@ -108,60 +87,26 @@ const DocumentSettingsPanel = ({ variant = 'popover' }: DocumentSettingsPanelPro
     <div className="flex flex-col">
       {softWell}
       <div className="flex flex-col gap-4 p-4">
-        <div className="collapse-arrow rounded-box border-base-300 bg-base-100 collapse border">
-          <input
-            type="radio"
-            className="peer"
-            name="gear-accordion"
-            aria-label="Document preferences"
-            defaultChecked
-          />
-          <div className="collapse-title text-base-content flex items-center gap-2 font-medium">
-            <Icons.fileText size={16} className="text-base-content/50" />
-            Document preferences
-          </div>
-          <div className="collapse-content border-base-300 px-4 peer-checked:border-t peer-checked:pt-4">
-            <div className="flex flex-col gap-4">
-              <Textarea
-                id="docDescription"
-                label="Description"
-                labelPosition="above"
-                value={docDescription}
-                onChange={(e) => setDocDescription(e.target.value)}
-                placeholder={
-                  canEditMetadata
-                    ? 'Enter document description...'
-                    : 'Only the owner can edit this document’s details.'
-                }
-                disabled={!canEditMetadata}
-                rows={3}
-              />
+        <DocumentAboutSection
+          documentId={docMetadata.documentId}
+          slug={docMetadata.slug}
+          description={docMetadata.description || ''}
+          keywords={docMetadata.keywords || []}
+          ownerProfile={docMetadata.ownerProfile}
+          createdAt={createdAt}
+          canEdit={canEditMetadata}
+        />
 
-              <KeywordTagsField
-                value={tags}
-                onChange={handleTagsChange}
-                disabled={!canEditMetadata}
-                placeholder={canEditMetadata ? 'Type a keyword…' : ''}
-              />
-
-              {isSheet ? null : (
-                <div className="flex justify-end pt-2">
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    loading={isPending}
-                    disabled={!canEditMetadata}
-                    onClick={saveDescriptionHandler}>
-                    Save details
-                  </Button>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
+        <DocumentPeopleSection
+          key={docMetadata.documentId}
+          documentId={docMetadata.documentId}
+          isSignedIn={isSignedIn}
+          currentUserId={profileId}
+          onSignIn={handleSignIn}
+        />
 
         <div className="collapse-arrow rounded-box border-base-300 bg-base-100 collapse border">
-          <input type="radio" className="peer" name="gear-accordion" aria-label="Import & export" />
+          <input type="checkbox" className="peer" aria-label="Import & export" />
           <div className="collapse-title text-base-content flex items-center gap-2 font-medium">
             <Icons.download size={16} className="text-base-content/50" />
             Import & export
@@ -174,7 +119,7 @@ const DocumentSettingsPanel = ({ variant = 'popover' }: DocumentSettingsPanelPro
               documentTitle={docMetadata.title || ''}
               editingLocked={editingLocked}
               isOwner={isOwner}
-              isPrivate={Boolean(docMetadata.isPrivate)}
+              isPrivate={resolveGeneralAccess(docMetadata) === 'invite'}
               userId={profileId}
               isSheet={isSheet}
               onPrint={handlePrint}
@@ -191,17 +136,7 @@ const DocumentSettingsPanel = ({ variant = 'popover' }: DocumentSettingsPanelPro
       title="Document settings"
       fillHeight
       bodyClassName="min-h-0 overflow-hidden"
-      className="max-h-[inherit]"
-      footer={
-        isSheet ? (
-          <SheetPrimaryFooter
-            label="Save details"
-            onClick={saveDescriptionHandler}
-            disabled={!canEditMetadata}
-            loading={isPending}
-          />
-        ) : undefined
-      }>
+      className="max-h-[inherit]">
       {isSheet ? (
         <ScrollArea
           className="min-h-0 flex-1"

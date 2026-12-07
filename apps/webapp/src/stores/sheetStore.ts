@@ -16,6 +16,8 @@ export interface SheetDataMap {
   filters: Record<string, never>
   bookmarks: Record<string, never>
   documentSettings: Record<string, never>
+  /** Mobile Share sheet with in-sheet drill-ins (zero nested floating dropdowns). */
+  share: { initialTab?: 'Share' | 'Publish' } | Record<string, never>
   /**
    * Mobile hyperlink preview sheet payload. `editor` and `nodePos` let the sheet
    * actions edit or unset the link, and let Back reopen the preview. A link outside
