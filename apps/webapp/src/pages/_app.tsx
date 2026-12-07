@@ -14,16 +14,16 @@ import {
 } from '@components/pages/home/homeMetadata'
 import { AppLiveAnnouncer } from '@components/ui/AppLiveAnnouncer'
 import { MutationCache, QueryCache, QueryClient } from '@tanstack/react-query'
-import { trackEvent } from '@utils/analytics'
 import { installChunkLoadRecovery } from '@utils/chunkLoadRecovery'
 import type { DocumentMetadata } from '@utils/fetchDocument'
 import { captureUnknown } from '@utils/observability'
 import { getRoutePolicy, isDocumentAsPath } from '@utils/routePolicy'
+import { lockWebVitalsRouteGroup, reportWebVital } from '@utils/webVitalsBeacon'
 import { MotionConfig } from 'motion/react'
-import type { NextWebVitalsMetric } from 'next/app'
 import dynamic from 'next/dynamic'
 import Head from 'next/head'
 import { useRouter } from 'next/router'
+import { useReportWebVitals } from 'next/web-vitals'
 import { type ComponentType, useEffect, useState } from 'react'
 import { Toaster } from 'react-hot-toast'
 
@@ -136,18 +136,6 @@ const DocumentHead = ({ docMetadata }: { docMetadata: DocumentHeadMetadata }) =>
   )
 }
 
-// Google's web-vitals → GA4 shape: CLS is unitless (x1000), the rest are ms.
-// Custom Next.js metrics are skipped — their hyphenated names are GA4-invalid.
-export function reportWebVitals(metric: NextWebVitalsMetric) {
-  if (metric.label !== 'web-vital') return
-  trackEvent(metric.name, {
-    value: Math.round(metric.name === 'CLS' ? metric.value * 1000 : metric.value),
-    metric_id: metric.id,
-    metric_rating: (metric as { rating?: string }).rating,
-    non_interaction: true
-  })
-}
-
 interface AppPageProps {
   isMobile?: boolean
   isAuthServiceAvailable?: boolean
@@ -184,6 +172,12 @@ export default function MyApp({
     !pageProps.gateVariant && pageProps.docMetadata && !pageProps.docMetadata.isPrivate
       ? pageProps.docMetadata
       : null
+
+  useEffect(() => {
+    lockWebVitalsRouteGroup(router.pathname)
+  }, [router.pathname])
+
+  useReportWebVitals(reportWebVital)
 
   useEffect(() => {
     if (!documentShell) return

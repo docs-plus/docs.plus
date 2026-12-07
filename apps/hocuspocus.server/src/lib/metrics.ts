@@ -713,6 +713,9 @@ export const seedRestAlertSeries = (): void => {
       pushPromptOutcomesTotal.inc({ outcome, platform }, 0)
     }
   }
+  for (const reason of WEB_VITALS_DROP_REASONS) {
+    webVitalsDroppedTotal.inc({ reason }, 0)
+  }
 }
 
 export const seedWorkerAlertSeries = (): void => {
@@ -826,6 +829,41 @@ export const pushPromptOutcomesTotal = new Counter({
   name: 'push_prompt_outcomes_total',
   help: 'Push permission prompt results reported by the webapp, by outcome and platform',
   labelNames: ['outcome', 'platform'] as const,
+  registers: [register]
+})
+
+// POST /api/web-vitals records real-user timings. Nineteen buckets cover every web.dev
+// threshold from 0.1 s to 30 s while capping Prometheus series count.
+export const WEB_VITALS_NAMES = ['LCP', 'INP', 'CLS', 'FCP', 'TTFB'] as const
+export const WEB_VITALS_ROUTE_GROUPS = ['home', 'pad', 'other'] as const
+export const WEB_VITALS_DEVICES = ['mobile', 'desktop'] as const
+export const WEB_VITALS_DROP_REASONS = ['origin', 'rate', 'parse', 'invalid', 'range'] as const
+export type WebVitalsName = (typeof WEB_VITALS_NAMES)[number]
+export type WebVitalsTimeName = Exclude<WebVitalsName, 'CLS'>
+export type WebVitalsRouteGroup = (typeof WEB_VITALS_ROUTE_GROUPS)[number]
+export type WebVitalsDevice = (typeof WEB_VITALS_DEVICES)[number]
+export type WebVitalsDropReason = (typeof WEB_VITALS_DROP_REASONS)[number]
+
+export const webVitalsSeconds = new Histogram({
+  name: 'web_vitals_seconds',
+  help: 'Real-user Web Vitals timings in seconds, by metric, route group, and device',
+  labelNames: ['name', 'route_group', 'device'] as const,
+  buckets: [0.1, 0.2, 0.25, 0.5, 0.8, 1, 1.5, 1.8, 2, 2.5, 3, 4, 5, 6, 7.5, 10, 15, 20, 30],
+  registers: [register]
+})
+
+export const webVitalsCls = new Histogram({
+  name: 'web_vitals_cls',
+  help: 'Real-user Cumulative Layout Shift score, by route group and device',
+  labelNames: ['route_group', 'device'] as const,
+  buckets: [0.01, 0.025, 0.05, 0.1, 0.15, 0.25, 0.5, 1],
+  registers: [register]
+})
+
+export const webVitalsDroppedTotal = new Counter({
+  name: 'web_vitals_dropped_total',
+  help: 'Web Vitals beacons dropped before observation, by reason',
+  labelNames: ['reason'] as const,
   registers: [register]
 })
 

@@ -50,6 +50,10 @@ export default function PrivacyPage() {
             Your first name, email address and profile photo, saved in your browser as
             docsplus:last-signed-in-account. The sign-in form uses it to suggest your last account.
           </li>
+          <li>
+            Anonymous page-speed timings (Web Vitals), collected first-party by our own server. They
+            carry no URLs, document IDs or user identifiers.
+          </li>
         </ul>
       </LegalSection>
 

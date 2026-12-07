@@ -7,6 +7,7 @@ import { RateLimiterRedis } from 'rate-limiter-flexible'
 
 import { HYPERMULTIMEDIA_MOUNT_PATH } from '../api/routers/hypermultimedia.router'
 import { config } from '../config/env'
+import { clientAddress } from '../lib/clientAddress'
 import { CONSUME_TIMEOUT_MS, consumeWithin, readWithin } from '../lib/consumeWithin'
 import { httpLogger } from '../lib/logger'
 import { rateLimitFailOpenTotal } from '../lib/metrics'
@@ -19,6 +20,7 @@ import {
   LINK_METADATA_MOUNT_PATH
 } from '../modules/link-metadata'
 import { isSocialCardPath } from '../modules/social-card'
+import { WEB_VITALS_MOUNT_PATH } from '../modules/web-vitals'
 import type { RedisClient } from '../types/redis.types'
 
 const redisClient = getRedisClient()
@@ -69,17 +71,6 @@ const LINK_METADATA_BUDGET_FACTOR = 10
 
 // Crawlers fetch the card from their own addresses, and one shared link brings several.
 const SOCIAL_CARD_BUDGET_FACTOR = 4
-
-// Genuine internal/direct traffic carries no proxy-forwarding headers — Traefik
-// always sets them for external requests, so this signal can't be spoofed from
-// the edge. Never trust a client-supplied x-internal-request / private-range IP.
-const clientAddress = (c: Context): string | null => {
-  const forwardedFor = c.req.header('x-forwarded-for')
-  const realIp = c.req.header('x-real-ip')
-  if (!forwardedFor && !realIp) return null
-  // x-real-ip is set by Traefik to the true client; fall back to the first XFF hop.
-  return realIp || forwardedFor!.split(',')[0]!.trim() || 'unknown'
-}
 
 export const setRateLimitHeaders = (
   c: Context,
@@ -256,10 +247,15 @@ export const emailValidateRateLimiter = createEmailValidateRateLimiter()
 
 export const pinoLogger = () => {
   return async (c: Context, next: Next) => {
+    const path = c.req.path
+    // Web Vitals beacons must never log client IP, user-agent, or beacon metadata.
+    if (c.req.method === 'POST' && path === WEB_VITALS_MOUNT_PATH) {
+      return next()
+    }
+
     const start = Date.now()
     const requestId = c.get('requestId')
     const method = c.req.method
-    const path = c.req.path
     const userAgent = c.req.header('user-agent')
     const ip = c.req.header('x-forwarded-for') || c.req.header('x-real-ip') || 'unknown'
 
@@ -451,6 +447,11 @@ export const setupMiddleware = (app: Hono, opts: MiddlewareOptions) => {
     // Skip rate limiting for health check endpoints (Traefik, k8s probes, etc.)
     const path = new URL(c.req.url).pathname
     if (path === '/health' || path.startsWith('/health/')) {
+      return next()
+    }
+
+    // Web Vitals beacons use their own 204-drop IP limiter, never the global pad pool.
+    if (c.req.method === 'POST' && path === WEB_VITALS_MOUNT_PATH) {
       return next()
     }
 

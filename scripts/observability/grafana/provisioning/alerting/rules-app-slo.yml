@@ -14,7 +14,7 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: REST API 5xx ratio >5% for 10m. Health probes and /metrics are left out, and the rule needs 20 or more requests in 10m.
+          summary: REST API 5xx ratio >5% for 10m. The rule skips health probes, /metrics, and /api/web-vitals. It needs 20 or more requests in 10m.
         data:
           - refId: A
             relativeTimeRange: { from: 600, to: 0 }
@@ -25,7 +25,7 @@ groups:
               # only caller and already counts the outer request, so the rule stays on rest-api.
               # Probes were 92.8% of requests (#710). Under 20 real requests, 1 error tops 5%,
               # so the guard drops those windows to no data.
-              expr: '(sum by (job) (rate(http_requests_total{job="rest-api",status=~"5..",route!~"/health.*|/metrics"}[5m])) / sum by (job) (rate(http_requests_total{job="rest-api",route!~"/health.*|/metrics"}[5m]))) and on() (sum(increase(http_requests_total{job="rest-api",route!~"/health.*|/metrics"}[10m])) >= 20)'
+              expr: '(sum by (job) (rate(http_requests_total{job="rest-api",status=~"5..",route!~"/health.*|/metrics|/api/web-vitals"}[5m])) / sum by (job) (rate(http_requests_total{job="rest-api",route!~"/health.*|/metrics|/api/web-vitals"}[5m]))) and on() (sum(increase(http_requests_total{job="rest-api",route!~"/health.*|/metrics|/api/web-vitals"}[10m])) >= 20)'
               instant: true
               intervalMs: 1000
               maxDataPoints: 43200
@@ -57,7 +57,7 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: REST API request p95 latency above 1s for 10m. Health probes, /metrics and /api/mcp are left out.
+          summary: REST API request p95 latency above 1s for 10m. Health probes, /metrics, /api/mcp and /api/web-vitals are left out.
         data:
           - refId: A
             relativeTimeRange: { from: 600, to: 0 }
@@ -65,8 +65,9 @@ groups:
             model:
               datasource: { type: prometheus, uid: prometheus }
               # rest-api and no probes, same reasons as slo-http-5xx-ratio. /api/mcp runs at
-              # seconds per call and alone fired this rule on 2026-11-09, so it has its own rule.
-              expr: 'histogram_quantile(0.95, sum by (le, job) (rate(http_request_duration_seconds_bucket{job="rest-api",route!~"/health.*|/metrics|/api/mcp"}[5m])))'
+              # seconds per call and has its own rule; /api/web-vitals sends fast 204 beacons
+              # that would dilute App p95 latency.
+              expr: 'histogram_quantile(0.95, sum by (le, job) (rate(http_request_duration_seconds_bucket{job="rest-api",route!~"/health.*|/metrics|/api/mcp|/api/web-vitals"}[5m])))'
               instant: true
               intervalMs: 1000
               maxDataPoints: 43200
