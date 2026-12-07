@@ -1,12 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 
-import {
-  loadWsDocumentAccess,
-  resolveWsAccess,
-  resolveWsDocumentAccess
-} from '../../src/lib/wsAccess'
+import { loadWsDocumentAccess, resolveWsDocumentAccess } from '../../src/lib/wsAccess'
 
-describe('resolveWsAccess', () => {
+describe('resolveWsDocumentAccess', () => {
   const owner = { sub: 'owner-1', is_anonymous: false }
   const nonOwner = { sub: 'other-1', is_anonymous: false }
   const anon = { sub: 'anon-1', is_anonymous: true }
@@ -14,110 +10,110 @@ describe('resolveWsAccess', () => {
 
   test('public doc allows anyone, including no user', () => {
     expect(
-      resolveWsAccess({
+      resolveWsDocumentAccess({
         isPrivate: false,
         ownerId: 'owner-1',
         user: null,
         lookupFailed: false,
         ...live
-      })
+      }).access
     ).toBe('allow')
     expect(
-      resolveWsAccess({
+      resolveWsDocumentAccess({
         isPrivate: false,
         ownerId: null,
         user: anon,
         lookupFailed: false,
         ...live
-      })
+      }).access
     ).toBe('allow')
   })
 
   test('private doc denies anonymous and no-user', () => {
     expect(
-      resolveWsAccess({
+      resolveWsDocumentAccess({
         isPrivate: true,
         ownerId: 'owner-1',
         user: null,
         lookupFailed: false,
         ...live
-      })
+      }).access
     ).toBe('deny')
     expect(
-      resolveWsAccess({
+      resolveWsDocumentAccess({
         isPrivate: true,
         ownerId: 'owner-1',
         user: anon,
         lookupFailed: false,
         ...live
-      })
+      }).access
     ).toBe('deny')
   })
 
   test('private doc allows the owner, denies a signed-in non-owner', () => {
     expect(
-      resolveWsAccess({
+      resolveWsDocumentAccess({
         isPrivate: true,
         ownerId: 'owner-1',
         user: owner,
         lookupFailed: false,
         ...live
-      })
+      }).access
     ).toBe('allow')
     expect(
-      resolveWsAccess({
+      resolveWsDocumentAccess({
         isPrivate: true,
         ownerId: 'owner-1',
         user: nonOwner,
         lookupFailed: false,
         ...live
-      })
+      }).access
     ).toBe('deny')
   })
 
   test('private ownerless doc denies even a signed-in user (sign-in wall until backfill)', () => {
     expect(
-      resolveWsAccess({
+      resolveWsDocumentAccess({
         isPrivate: true,
         ownerId: null,
         user: owner,
         lookupFailed: false,
         ...live
-      })
+      }).access
     ).toBe('deny')
   })
 
   test('lookup failure denies ahead of the public fast-path (fail closed)', () => {
     // A public doc + owner would otherwise allow; lookupFailed must short-circuit to deny.
     expect(
-      resolveWsAccess({
+      resolveWsDocumentAccess({
         isPrivate: false,
         ownerId: 'owner-1',
         user: owner,
         lookupFailed: true,
         ...live
-      })
+      }).access
     ).toBe('deny')
     expect(
-      resolveWsAccess({
+      resolveWsDocumentAccess({
         isPrivate: true,
         ownerId: 'owner-1',
         user: owner,
         lookupFailed: true,
         ...live
-      })
+      }).access
     ).toBe('deny')
   })
 
   test('soft-deleted docs deny even the owner on a public document', () => {
     expect(
-      resolveWsAccess({
+      resolveWsDocumentAccess({
         isPrivate: false,
         ownerId: 'owner-1',
         user: owner,
         lookupFailed: false,
         deleted: true
-      })
+      }).access
     ).toBe('deny')
   })
 

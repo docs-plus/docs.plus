@@ -3,6 +3,7 @@ import type { Context } from 'hono'
 import { authUnavailableResponse } from '../../../api/middleware/auth'
 import { fail, ok } from '../../../http/envelope'
 import { clientAddress } from '../../../lib/clientAddress'
+import { isMirrorUnavailableError } from '../../../lib/documentAccessMirror'
 import { AppError, getErrorResponse } from '../../../lib/errors'
 import { captureHttpError } from '../../../lib/instrument'
 import { createFailClosedInviteRateLimiter } from '../infra/inviteRateLimit'
@@ -14,15 +15,14 @@ import {
   resendEmailInvite,
   resetInviteLink,
   revokeEmailInvite,
-  updateDocumentSettings,
   updateEmailInviteRole,
   updateInviteLinkExpiry
 } from '../infra/inviteStore'
 import {
-  isMirrorUnavailableError,
   readDocumentPeople,
   revokeDocumentGrant,
   transitionToInviteOnly,
+  updateDocumentSettings,
   updateGeneralAccess,
   upsertDocumentGrant
 } from '../infra/sharingStore'
@@ -48,25 +48,123 @@ import {
 
 const getValidJson = <T>(c: Context): T => (c.req as any).valid('json') as T
 
-const privateGateResponse = (c: Context, access: 'sign-in-required' | 'denied') =>
-  c.json(
-    { success: false, error: { code: 'FORBIDDEN', message: 'This document is private' }, access },
-    403
-  )
+type SharingErrorOutcome =
+  | { status: 'unconfigured' }
+  | { status: 'not-found' }
+  | { status: 'link-not-found' }
+  | { status: 'invite-not-found' }
+  | { status: 'grant-not-found' }
+  | { status: 'unavailable' }
+  | { status: 'mail-unavailable' }
+  | { status: 'private-denied'; access: 'sign-in-required' | 'denied' }
+  | { status: 'open-document' }
+  | { status: 'forbidden' }
+  | { status: 'owner-immutable' }
+  | { status: 'role-not-above-floor' }
+  | { status: 'grant-limit-exceeded' }
+  | { status: 'invalid' }
+  | { status: 'document-unavailable' }
+  | { status: 'email-mismatch-forbidden' }
+  | { status: 'suppressed' }
+  | { status: 'rate-limit-unavailable' }
+  | { status: 'rate-limited'; retryAfter: number }
 
-const rateLimitedResponse = (c: Context, retryAfter: number) => {
-  c.header('Retry-After', retryAfter.toString())
-  return fail(c, 429, 'RATE_LIMIT_EXCEEDED', 'Too many requests; try again later')
+type OutcomeMessages = Partial<Record<'open-document' | 'forbidden' | 'owner-immutable', string>>
+
+const respondOutcome = <T>(
+  c: Context,
+  outcome: { status: 'ok'; data: T } | SharingErrorOutcome,
+  options: { cacheControl?: string; messages?: OutcomeMessages } = {}
+): Response => {
+  if (outcome.status === 'ok') {
+    if (options.cacheControl) c.header('Cache-Control', options.cacheControl)
+    return ok(c, outcome.data)
+  }
+
+  switch (outcome.status) {
+    case 'unconfigured':
+      return fail(c, 503, 'SERVICE_UNAVAILABLE', 'Invites are not configured')
+    case 'not-found':
+      return fail(c, 404, 'NOT_FOUND', 'Document not found')
+    case 'link-not-found':
+      return fail(c, 404, 'NOT_FOUND', 'Invite link not found')
+    case 'invite-not-found':
+      return fail(c, 404, 'NOT_FOUND', 'Pending invitation not found')
+    case 'grant-not-found':
+      return fail(c, 404, 'NOT_FOUND', 'Access grant not found')
+    case 'unavailable':
+      return authUnavailableResponse(c)
+    case 'mail-unavailable':
+      return fail(
+        c,
+        503,
+        'SERVICE_UNAVAILABLE',
+        'Invitation email could not be queued; retry shortly'
+      )
+    case 'private-denied':
+      return c.json(
+        {
+          success: false,
+          error: { code: 'FORBIDDEN', message: 'This document is private' },
+          access: outcome.access
+        },
+        403
+      )
+    case 'open-document':
+      return fail(
+        c,
+        400,
+        'BAD_REQUEST',
+        options.messages?.['open-document'] ?? 'Cannot change access on an open document'
+      )
+    case 'forbidden':
+      return fail(
+        c,
+        403,
+        'FORBIDDEN',
+        options.messages?.forbidden ?? 'Only the owner or full-access members can manage access'
+      )
+    case 'owner-immutable':
+      return fail(
+        c,
+        400,
+        'BAD_REQUEST',
+        options.messages?.['owner-immutable'] ?? 'Cannot change the document owner role'
+      )
+    case 'role-not-above-floor':
+      return fail(
+        c,
+        400,
+        'BAD_REQUEST',
+        'Invite link role must be higher than the document general access'
+      )
+    case 'grant-limit-exceeded':
+      return fail(
+        c,
+        400,
+        'BAD_REQUEST',
+        `A document can have at most ${MAX_DOCUMENT_GRANTS} people with access`
+      )
+    case 'invalid':
+      return fail(c, 404, 'NOT_FOUND', 'Invite link is invalid or has expired')
+    case 'document-unavailable':
+      return fail(c, 410, 'DOCUMENT_UNAVAILABLE', 'This document is no longer available')
+    case 'email-mismatch-forbidden':
+      return fail(
+        c,
+        403,
+        'EMAIL_MISMATCH_FORBIDDEN',
+        'Full access invitations require signing in with the invited email address'
+      )
+    case 'suppressed':
+      return fail(c, 400, 'BAD_REQUEST', 'Cannot send email to a suppressed address')
+    case 'rate-limit-unavailable':
+      return fail(c, 503, 'SERVICE_UNAVAILABLE', 'Rate limiter unavailable; retry shortly')
+    case 'rate-limited':
+      c.header('Retry-After', outcome.retryAfter.toString())
+      return fail(c, 429, 'RATE_LIMIT_EXCEEDED', 'Too many requests; try again later')
+  }
 }
-
-const rateLimitUnavailableResponse = (c: Context) =>
-  fail(c, 503, 'SERVICE_UNAVAILABLE', 'Rate limiter unavailable; retry shortly')
-
-const inviteUnconfiguredResponse = (c: Context) =>
-  fail(c, 503, 'SERVICE_UNAVAILABLE', 'Invites are not configured')
-
-const invalidInviteResponse = (c: Context) =>
-  fail(c, 404, 'NOT_FOUND', 'Invite link is invalid or has expired')
 
 const handleSharingError = (
   c: Context,
@@ -102,6 +200,18 @@ const parseOptionalResetExpiryDays = async (
   return checked.success ? { ok: true, expiryDays: checked.data } : { ok: false }
 }
 
+const PRIVATE_NO_STORE = 'private, no-store'
+
+const INVITE_LINK_MESSAGES: OutcomeMessages = {
+  'open-document': 'Cannot manage invite links on an open document',
+  forbidden: 'Only the owner or full-access members can manage invite links'
+}
+
+const EMAIL_INVITE_MESSAGES: OutcomeMessages = {
+  'open-document': 'Cannot manage invitations on an open document',
+  forbidden: 'Only the owner or full-access members can manage invitations'
+}
+
 export const createSharingHandlers = (deps: InitDeps) => {
   const consumeRateLimit = deps.consumeRateLimit ?? createFailClosedInviteRateLimiter(deps.redis)
 
@@ -113,12 +223,7 @@ export const createSharingHandlers = (deps: InitDeps) => {
 
       try {
         const outcome = await readDocumentPeople(deps, { documentId, requesterId, isAnonymous })
-        if (outcome.status === 'not-found') return fail(c, 404, 'NOT_FOUND', 'Document not found')
-        if (outcome.status === 'unavailable') return authUnavailableResponse(c)
-        if (outcome.status === 'private-denied') return privateGateResponse(c, outcome.access)
-
-        c.header('Cache-Control', 'private, no-store')
-        return ok(c, outcome.data)
+        return respondOutcome(c, outcome, { cacheControl: PRIVATE_NO_STORE })
       } catch (error) {
         return handleSharingError(c, deps, error, { documentId })
       }
@@ -131,14 +236,9 @@ export const createSharingHandlers = (deps: InitDeps) => {
 
       try {
         const outcome = await updateGeneralAccess(deps, { documentId, requesterId, generalAccess })
-        if (outcome.status === 'not-found') return fail(c, 404, 'NOT_FOUND', 'Document not found')
-        if (outcome.status === 'open-document') {
-          return fail(c, 400, 'BAD_REQUEST', 'Cannot change access on an open document')
-        }
-        if (outcome.status === 'forbidden') {
-          return fail(c, 403, 'FORBIDDEN', 'Only the document owner can change general access')
-        }
-        return ok(c, outcome.data)
+        return respondOutcome(c, outcome, {
+          messages: { forbidden: 'Only the document owner can change general access' }
+        })
       } catch (error) {
         return handleSharingError(c, deps, error, { documentId })
       }
@@ -151,22 +251,12 @@ export const createSharingHandlers = (deps: InitDeps) => {
 
       try {
         const outcome = await transitionToInviteOnly(deps, { documentId, requesterId, keep })
-        if (outcome.status === 'not-found') return fail(c, 404, 'NOT_FOUND', 'Document not found')
-        if (outcome.status === 'open-document') {
-          return fail(c, 400, 'BAD_REQUEST', 'Cannot make an open document invite only')
-        }
-        if (outcome.status === 'forbidden') {
-          return fail(c, 403, 'FORBIDDEN', 'Only the document owner can switch to invite only')
-        }
-        if (outcome.status === 'grant-limit-exceeded') {
-          return fail(
-            c,
-            400,
-            'BAD_REQUEST',
-            `A document can have at most ${MAX_DOCUMENT_GRANTS} people with access`
-          )
-        }
-        return ok(c, outcome.data)
+        return respondOutcome(c, outcome, {
+          messages: {
+            'open-document': 'Cannot make an open document invite only',
+            forbidden: 'Only the document owner can switch to invite only'
+          }
+        })
       } catch (error) {
         return handleSharingError(c, deps, error, { documentId })
       }
@@ -185,31 +275,9 @@ export const createSharingHandlers = (deps: InitDeps) => {
           targetUserId,
           role
         })
-        if (outcome.status === 'not-found') return fail(c, 404, 'NOT_FOUND', 'Document not found')
-        if (outcome.status === 'unavailable') return authUnavailableResponse(c)
-        if (outcome.status === 'open-document') {
-          return fail(c, 400, 'BAD_REQUEST', 'Cannot manage access on an open document')
-        }
-        if (outcome.status === 'forbidden') {
-          return fail(
-            c,
-            403,
-            'FORBIDDEN',
-            'Only the owner or full-access members can manage access'
-          )
-        }
-        if (outcome.status === 'owner-immutable') {
-          return fail(c, 400, 'BAD_REQUEST', 'Cannot change the document owner role')
-        }
-        if (outcome.status === 'grant-limit-exceeded') {
-          return fail(
-            c,
-            400,
-            'BAD_REQUEST',
-            `A document can have at most ${MAX_DOCUMENT_GRANTS} people with access`
-          )
-        }
-        return ok(c, outcome.data)
+        return respondOutcome(c, outcome, {
+          messages: { 'open-document': 'Cannot manage access on an open document' }
+        })
       } catch (error) {
         return handleSharingError(c, deps, error, { documentId, targetUserId })
       }
@@ -226,18 +294,12 @@ export const createSharingHandlers = (deps: InitDeps) => {
           targetUserId: requesterId,
           selfLeave: true
         })
-        if (outcome.status === 'not-found') return fail(c, 404, 'NOT_FOUND', 'Document not found')
-        if (outcome.status === 'owner-immutable') {
-          return fail(c, 400, 'BAD_REQUEST', 'The document owner cannot leave their own document')
-        }
-        if (outcome.status === 'grant-not-found') {
-          return fail(c, 404, 'NOT_FOUND', 'Access grant not found')
-        }
-        if (outcome.status === 'unavailable') return authUnavailableResponse(c)
-        if (outcome.status === 'open-document' || outcome.status === 'forbidden') {
-          return fail(c, 403, 'FORBIDDEN', 'Forbidden')
-        }
-        return ok(c, outcome.data)
+        return respondOutcome(c, outcome, {
+          messages: {
+            'owner-immutable': 'The document owner cannot leave their own document',
+            forbidden: 'Forbidden'
+          }
+        })
       } catch (error) {
         return handleSharingError(c, deps, error, { documentId, requesterId })
       }
@@ -255,26 +317,12 @@ export const createSharingHandlers = (deps: InitDeps) => {
           targetUserId,
           selfLeave: false
         })
-        if (outcome.status === 'not-found') return fail(c, 404, 'NOT_FOUND', 'Document not found')
-        if (outcome.status === 'unavailable') return authUnavailableResponse(c)
-        if (outcome.status === 'open-document') {
-          return fail(c, 400, 'BAD_REQUEST', 'Cannot manage access on an open document')
-        }
-        if (outcome.status === 'forbidden') {
-          return fail(
-            c,
-            403,
-            'FORBIDDEN',
-            'Only the owner or full-access members can manage access'
-          )
-        }
-        if (outcome.status === 'owner-immutable') {
-          return fail(c, 400, 'BAD_REQUEST', 'Cannot remove the document owner')
-        }
-        if (outcome.status === 'grant-not-found') {
-          return fail(c, 404, 'NOT_FOUND', 'Access grant not found')
-        }
-        return ok(c, outcome.data)
+        return respondOutcome(c, outcome, {
+          messages: {
+            'open-document': 'Cannot manage access on an open document',
+            'owner-immutable': 'Cannot remove the document owner'
+          }
+        })
       } catch (error) {
         return handleSharingError(c, deps, error, { documentId, targetUserId })
       }
@@ -292,33 +340,10 @@ export const createSharingHandlers = (deps: InitDeps) => {
           role,
           expiryDays
         })
-        if (outcome.status === 'unconfigured') return inviteUnconfiguredResponse(c)
-        if (outcome.status === 'not-found') return fail(c, 404, 'NOT_FOUND', 'Document not found')
-        if (outcome.status === 'unavailable') return authUnavailableResponse(c)
-        if (outcome.status === 'open-document') {
-          return fail(c, 400, 'BAD_REQUEST', 'Cannot create invite links on an open document')
-        }
-        if (outcome.status === 'forbidden') {
-          return fail(
-            c,
-            403,
-            'FORBIDDEN',
-            'Only the owner or full-access members can manage invite links'
-          )
-        }
-        if (outcome.status === 'role-not-above-floor') {
-          return fail(
-            c,
-            400,
-            'BAD_REQUEST',
-            'Invite link role must be higher than the document general access'
-          )
-        }
-        if (outcome.status === 'link-not-found') {
-          return fail(c, 404, 'NOT_FOUND', 'Invite link not found')
-        }
-        c.header('Cache-Control', 'private, no-store')
-        return ok(c, outcome.data)
+        return respondOutcome(c, outcome, {
+          cacheControl: PRIVATE_NO_STORE,
+          messages: INVITE_LINK_MESSAGES
+        })
       } catch (error) {
         return handleSharingError(c, deps, error, { documentId, role })
       }
@@ -337,33 +362,10 @@ export const createSharingHandlers = (deps: InitDeps) => {
           role,
           expiryDays
         })
-        if (outcome.status === 'unconfigured') return inviteUnconfiguredResponse(c)
-        if (outcome.status === 'not-found') return fail(c, 404, 'NOT_FOUND', 'Document not found')
-        if (outcome.status === 'link-not-found') {
-          return fail(c, 404, 'NOT_FOUND', 'Invite link not found')
-        }
-        if (outcome.status === 'unavailable') return authUnavailableResponse(c)
-        if (outcome.status === 'open-document') {
-          return fail(c, 400, 'BAD_REQUEST', 'Cannot change invite links on an open document')
-        }
-        if (outcome.status === 'forbidden') {
-          return fail(
-            c,
-            403,
-            'FORBIDDEN',
-            'Only the owner or full-access members can manage invite links'
-          )
-        }
-        if (outcome.status === 'role-not-above-floor') {
-          return fail(
-            c,
-            400,
-            'BAD_REQUEST',
-            'Invite link role must be higher than the document general access'
-          )
-        }
-        c.header('Cache-Control', 'private, no-store')
-        return ok(c, outcome.data)
+        return respondOutcome(c, outcome, {
+          cacheControl: PRIVATE_NO_STORE,
+          messages: INVITE_LINK_MESSAGES
+        })
       } catch (error) {
         return handleSharingError(c, deps, error, { documentId, role })
       }
@@ -387,36 +389,10 @@ export const createSharingHandlers = (deps: InitDeps) => {
           expiryDays: body.expiryDays,
           consumeResetBudget: (docId) => consumeRateLimit('linkReset', docId)
         })
-        if (outcome.status === 'unconfigured') return inviteUnconfiguredResponse(c)
-        if (outcome.status === 'not-found') return fail(c, 404, 'NOT_FOUND', 'Document not found')
-        if (outcome.status === 'link-not-found') {
-          return fail(c, 404, 'NOT_FOUND', 'Invite link not found')
-        }
-        if (outcome.status === 'unavailable') return authUnavailableResponse(c)
-        if (outcome.status === 'open-document') {
-          return fail(c, 400, 'BAD_REQUEST', 'Cannot reset invite links on an open document')
-        }
-        if (outcome.status === 'forbidden') {
-          return fail(
-            c,
-            403,
-            'FORBIDDEN',
-            'Only the owner or full-access members can manage invite links'
-          )
-        }
-        if (outcome.status === 'role-not-above-floor') {
-          return fail(
-            c,
-            400,
-            'BAD_REQUEST',
-            'Invite link role must be higher than the document general access'
-          )
-        }
-        if (outcome.status === 'rate-limit-unavailable') return rateLimitUnavailableResponse(c)
-        if (outcome.status === 'rate-limited') return rateLimitedResponse(c, outcome.retryAfter)
-
-        c.header('Cache-Control', 'private, no-store')
-        return ok(c, outcome.data)
+        return respondOutcome(c, outcome, {
+          cacheControl: PRIVATE_NO_STORE,
+          messages: INVITE_LINK_MESSAGES
+        })
       } catch (error) {
         return handleSharingError(c, deps, error, { documentId, role })
       }
@@ -426,8 +402,11 @@ export const createSharingHandlers = (deps: InitDeps) => {
       c.header('Cache-Control', 'no-store')
       const ipKey = clientAddress(c) ?? 'loopback'
       const budget = await consumeRateLimit('preview', ipKey)
-      if (budget.kind === 'unavailable') return rateLimitUnavailableResponse(c)
-      if (budget.kind === 'limited') return rateLimitedResponse(c, budget.retryAfter)
+      if (budget.kind === 'unavailable')
+        return respondOutcome(c, { status: 'rate-limit-unavailable' })
+      if (budget.kind === 'limited') {
+        return respondOutcome(c, { status: 'rate-limited', retryAfter: budget.retryAfter })
+      }
 
       const { token } = getValidJson<PostInvitePreviewInput>(c)
       const user = c.get('user')
@@ -438,9 +417,7 @@ export const createSharingHandlers = (deps: InitDeps) => {
           callerEmail: user?.email ?? null,
           isAnonymous: user?.is_anonymous === true
         })
-        if (outcome.status === 'unconfigured') return inviteUnconfiguredResponse(c)
-        if (outcome.status === 'invalid') return invalidInviteResponse(c)
-        return ok(c, outcome.data)
+        return respondOutcome(c, outcome)
       } catch (error) {
         return handleSharingError(c, deps, error, { route: 'invites/preview' })
       }
@@ -452,8 +429,11 @@ export const createSharingHandlers = (deps: InitDeps) => {
       const callerEmail = c.get('user')?.email ?? null
 
       const budget = await consumeRateLimit('redeem', callerId)
-      if (budget.kind === 'unavailable') return rateLimitUnavailableResponse(c)
-      if (budget.kind === 'limited') return rateLimitedResponse(c, budget.retryAfter)
+      if (budget.kind === 'unavailable')
+        return respondOutcome(c, { status: 'rate-limit-unavailable' })
+      if (budget.kind === 'limited') {
+        return respondOutcome(c, { status: 'rate-limited', retryAfter: budget.retryAfter })
+      }
 
       const { token, confirmMismatch } = getValidJson<PostInviteRedeemInput>(c)
 
@@ -464,28 +444,7 @@ export const createSharingHandlers = (deps: InitDeps) => {
           callerEmail,
           confirmMismatch
         })
-        if (outcome.status === 'unconfigured') return inviteUnconfiguredResponse(c)
-        if (outcome.status === 'invalid') return invalidInviteResponse(c)
-        if (outcome.status === 'document-unavailable') {
-          return fail(c, 410, 'DOCUMENT_UNAVAILABLE', 'This document is no longer available')
-        }
-        if (outcome.status === 'email-mismatch-forbidden') {
-          return fail(
-            c,
-            403,
-            'EMAIL_MISMATCH_FORBIDDEN',
-            'Full access invitations require signing in with the invited email address'
-          )
-        }
-        if (outcome.status === 'grant-limit-exceeded') {
-          return fail(
-            c,
-            400,
-            'BAD_REQUEST',
-            `A document can have at most ${MAX_DOCUMENT_GRANTS} people with access`
-          )
-        }
-        return ok(c, outcome.data)
+        return respondOutcome(c, outcome)
       } catch (error) {
         return handleSharingError(c, deps, error, { route: 'invites/redeem', callerId })
       }
@@ -508,23 +467,12 @@ export const createSharingHandlers = (deps: InitDeps) => {
           notify,
           consumeRateLimit: (key, points) => consumeRateLimit('emailInvite', key, points)
         })
-        if (outcome.status === 'unconfigured') return inviteUnconfiguredResponse(c)
-        if (outcome.status === 'not-found') return fail(c, 404, 'NOT_FOUND', 'Document not found')
-        if (outcome.status === 'unavailable') return authUnavailableResponse(c)
-        if (outcome.status === 'open-document') {
-          return fail(c, 400, 'BAD_REQUEST', 'Cannot invite people to an open document')
-        }
-        if (outcome.status === 'forbidden') {
-          return fail(
-            c,
-            403,
-            'FORBIDDEN',
-            'Only the owner or full-access members can invite people'
-          )
-        }
-        if (outcome.status === 'rate-limit-unavailable') return rateLimitUnavailableResponse(c)
-        if (outcome.status === 'rate-limited') return rateLimitedResponse(c, outcome.retryAfter)
-        return ok(c, outcome.data)
+        return respondOutcome(c, outcome, {
+          messages: {
+            'open-document': 'Cannot invite people to an open document',
+            forbidden: 'Only the owner or full-access members can invite people'
+          }
+        })
       } catch (error) {
         return handleSharingError(c, deps, error, { documentId })
       }
@@ -542,29 +490,7 @@ export const createSharingHandlers = (deps: InitDeps) => {
           requesterId,
           consumeCooldown: (id) => consumeRateLimit('emailResend', id)
         })
-        if (outcome.status === 'unconfigured') return inviteUnconfiguredResponse(c)
-        if (outcome.status === 'not-found') return fail(c, 404, 'NOT_FOUND', 'Document not found')
-        if (outcome.status === 'invite-not-found') {
-          return fail(c, 404, 'NOT_FOUND', 'Pending invitation not found')
-        }
-        if (outcome.status === 'unavailable') return authUnavailableResponse(c)
-        if (outcome.status === 'open-document') {
-          return fail(c, 400, 'BAD_REQUEST', 'Cannot resend invitations on an open document')
-        }
-        if (outcome.status === 'forbidden') {
-          return fail(
-            c,
-            403,
-            'FORBIDDEN',
-            'Only the owner or full-access members can manage invitations'
-          )
-        }
-        if (outcome.status === 'suppressed') {
-          return fail(c, 400, 'BAD_REQUEST', 'Cannot send email to a suppressed address')
-        }
-        if (outcome.status === 'rate-limit-unavailable') return rateLimitUnavailableResponse(c)
-        if (outcome.status === 'rate-limited') return rateLimitedResponse(c, outcome.retryAfter)
-        return ok(c, outcome.data)
+        return respondOutcome(c, outcome, { messages: EMAIL_INVITE_MESSAGES })
       } catch (error) {
         return handleSharingError(c, deps, error, { documentId, inviteId })
       }
@@ -583,23 +509,7 @@ export const createSharingHandlers = (deps: InitDeps) => {
           requesterId,
           role
         })
-        if (outcome.status === 'not-found') return fail(c, 404, 'NOT_FOUND', 'Document not found')
-        if (outcome.status === 'invite-not-found') {
-          return fail(c, 404, 'NOT_FOUND', 'Pending invitation not found')
-        }
-        if (outcome.status === 'unavailable') return authUnavailableResponse(c)
-        if (outcome.status === 'open-document') {
-          return fail(c, 400, 'BAD_REQUEST', 'Cannot edit invitations on an open document')
-        }
-        if (outcome.status === 'forbidden') {
-          return fail(
-            c,
-            403,
-            'FORBIDDEN',
-            'Only the owner or full-access members can manage invitations'
-          )
-        }
-        return ok(c, outcome.data)
+        return respondOutcome(c, outcome, { messages: EMAIL_INVITE_MESSAGES })
       } catch (error) {
         return handleSharingError(c, deps, error, { documentId, inviteId })
       }
@@ -612,23 +522,7 @@ export const createSharingHandlers = (deps: InitDeps) => {
 
       try {
         const outcome = await revokeEmailInvite(deps, { documentId, inviteId, requesterId })
-        if (outcome.status === 'not-found') return fail(c, 404, 'NOT_FOUND', 'Document not found')
-        if (outcome.status === 'invite-not-found') {
-          return fail(c, 404, 'NOT_FOUND', 'Pending invitation not found')
-        }
-        if (outcome.status === 'unavailable') return authUnavailableResponse(c)
-        if (outcome.status === 'open-document') {
-          return fail(c, 400, 'BAD_REQUEST', 'Cannot cancel invitations on an open document')
-        }
-        if (outcome.status === 'forbidden') {
-          return fail(
-            c,
-            403,
-            'FORBIDDEN',
-            'Only the owner or full-access members can manage invitations'
-          )
-        }
-        return ok(c, outcome.data)
+        return respondOutcome(c, outcome, { messages: EMAIL_INVITE_MESSAGES })
       } catch (error) {
         return handleSharingError(c, deps, error, { documentId, inviteId })
       }
@@ -645,14 +539,12 @@ export const createSharingHandlers = (deps: InitDeps) => {
           requesterId,
           agentAccessPolicy
         })
-        if (outcome.status === 'not-found') return fail(c, 404, 'NOT_FOUND', 'Document not found')
-        if (outcome.status === 'open-document') {
-          return fail(c, 400, 'BAD_REQUEST', 'Cannot change settings on an open document')
-        }
-        if (outcome.status === 'forbidden') {
-          return fail(c, 403, 'FORBIDDEN', 'Only the document owner can change document settings')
-        }
-        return ok(c, outcome.data)
+        return respondOutcome(c, outcome, {
+          messages: {
+            'open-document': 'Cannot change settings on an open document',
+            forbidden: 'Only the document owner can change document settings'
+          }
+        })
       } catch (error) {
         return handleSharingError(c, deps, error, { documentId })
       }

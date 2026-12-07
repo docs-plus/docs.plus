@@ -2,12 +2,10 @@ import type { CallToolResult } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 
 import {
-  type AgentAccessPolicy,
-  hasRoleAtLeast,
   loadCallerDocumentGrant,
-  resolveDocumentAccess
+  needsAgentGrantLookup,
+  resolveAgentDocumentAccess
 } from '../../../lib/documentAccess'
-import { isOpenDocument } from '../../../lib/ownerAccess'
 import { findDocumentBySlug } from '../infra/documentStore'
 import type { Caller, RefusalOutcome, ServerFactoryDeps, ToolContext, ToolOutcome } from '../types'
 
@@ -120,37 +118,49 @@ export const createToolContext = (
     const doc = await findDocumentBySlug(deps.prisma, slug)
     if (!doc) return refuse(notFoundText(slug))
     const accessCaller = { userId: caller.sub, isAnonymous: caller.isAnonymous }
-    const grantLookup = await loadCallerDocumentGrant(
-      deps.prisma,
-      doc.documentId,
-      accessCaller,
-      doc.ownerId
-    )
-    const resolution = resolveDocumentAccess(
+    const grantLookup = needsAgentGrantLookup(doc, accessCaller, need)
+      ? await loadCallerDocumentGrant(deps.prisma, doc.documentId, accessCaller, doc.ownerId)
+      : { ok: true as const, grant: null }
+    const resolution = resolveAgentDocumentAccess(
       doc,
       accessCaller,
+      need,
       grantLookup.ok ? grantLookup.grant : null,
       { grantLookupFailed: !grantLookup.ok }
     )
-    if (resolution.status !== 'allow') return refuse(notFoundText(slug))
-
-    const policy: AgentAccessPolicy = doc.agentAccessPolicy ?? 'owner_only'
-    if (policy === 'disabled') return refuse(aiDisabledText(slug))
-
-    if (need === 'own') {
-      if (policy === 'read_only') return refuse(aiReadOnlyText(slug))
-      if (isOpenDocument(doc)) return refuse(openDocumentText(slug))
-      if (policy === 'owner_only') {
-        if (resolution.effectiveRole !== 'owner') return refuse(notOwnerText(slug))
-      } else if (policy === 'collaborators_edit') {
-        const canCollaboratorEdit =
-          resolution.effectiveRole === 'owner' ||
-          (resolution.storedGrantRole !== null &&
-            hasRoleAtLeast(resolution.storedGrantRole, 'edit'))
-        if (!canCollaboratorEdit) return refuse(notCollaboratorEditorText(slug))
+    switch (resolution.status) {
+      case 'allow':
+        return doc
+      case 'not-found':
+        return refuse(notFoundText(slug))
+      case 'unavailable':
+        deps.logger.error(
+          {
+            ...(!grantLookup.ok && grantLookup.error ? { err: grantLookup.error } : {}),
+            documentId: doc.documentId,
+            ...(requestId ? { requestId } : {})
+          },
+          'MCP document access check unavailable'
+        )
+        return refuse(
+          'docs.plus could not check access to this document right now. Retry in a moment.',
+          'error'
+        )
+      case 'ai-disabled':
+        return refuse(aiDisabledText(slug))
+      case 'ai-read-only':
+        return refuse(aiReadOnlyText(slug))
+      case 'open-document':
+        return refuse(openDocumentText(slug))
+      case 'owner-only':
+        return refuse(notOwnerText(slug))
+      case 'collaborator-edit-required':
+        return refuse(notCollaboratorEditorText(slug))
+      default: {
+        const unhandled: never = resolution
+        return unhandled
       }
     }
-    return doc
   },
 
   loadContent: async (doc) => {

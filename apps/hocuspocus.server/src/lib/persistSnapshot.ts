@@ -200,7 +200,12 @@ export const persistSnapshot = async (
             guardMisses += 1
             continue
           }
-          await upsertDocumentEditors(tx, input.documentId, contributors, head.createdAt)
+          await upsertDocumentEditors(
+            tx,
+            input.documentId,
+            [...contributors, input.triggeredBy],
+            head.createdAt
+          )
           addPhase('insert', writeStarted)
           callbackDone = performance.now()
           return {
@@ -229,7 +234,7 @@ export const persistSnapshot = async (
         await upsertDocumentEditors(
           tx,
           input.documentId,
-          input.contributors,
+          [...input.contributors, input.triggeredBy],
           row.createdAt ?? new Date()
         )
         addPhase('insert', writeStarted)

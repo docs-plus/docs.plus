@@ -2,9 +2,13 @@ export { init } from './module'
 export {
   type AgentAccessPolicy,
   type ConsumeInviteRateLimit,
+  type DocumentEditorPerson,
   type DocumentGrantPerson,
   type DocumentInviteLinkView,
+  type DocumentLastEdit,
+  type DocumentPeopleResult,
   type DocumentSharingPeopleResult,
+  type DocumentVisitorPerson,
   EMAIL_INVITE_TTL_DAYS,
   type EmailInviteItemResult,
   type EmailInviteItemStatus,
@@ -23,5 +27,7 @@ export {
   MAX_EMAIL_INVITES_PER_HOUR,
   MAX_EMAIL_INVITES_PER_REQUEST,
   MAX_PENDING_EMAIL_INVITES,
-  type PendingEmailInviteView
+  type PendingEmailInviteView,
+  type SharingDirectory,
+  type WorkspaceMemberVisitRow
 } from './types'

@@ -1,8 +1,9 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/client'
 import { PUBLIC_METADATA_SELECT } from '../../../../lib/documentMetadataSelect'
 import { AppError, ValidationError } from '../../../../lib/errors'
+import { logger } from '../../../../lib/logger'
 import { createDocumentWithContent, type WriteAccessMirror } from '../../infra/contentStore'
 import type { TiptapDocJson } from '../../types'
 
@@ -187,5 +188,25 @@ describe('createDocumentWithContent', () => {
     expect((caught as AppError).statusCode).toBe(503)
     expect((caught as AppError).code).toBe('SERVICE_UNAVAILABLE')
     expect(metadataCreates).toHaveLength(0)
+  })
+
+  test('logs a warning via mirrorOwnedDocumentAccessBestEffort when a public owned doc mirror fails without throwing', async () => {
+    const { prisma } = makePrismaRecorder()
+    const warnSpy = spyOn(logger, 'warn').mockImplementation(() => {})
+    try {
+      const outcome = await createDocumentWithContent(prisma, {
+        slug: 'public-mirror-warn',
+        content: validContent,
+        ownerId: 'user-1',
+        writeAccessMirror: async () => {
+          throw new Error('supabase mirror outage')
+        }
+      })
+
+      expect(outcome.status).toBe('created')
+      expect(warnSpy).toHaveBeenCalled()
+    } finally {
+      warnSpy.mockRestore()
+    }
   })
 })

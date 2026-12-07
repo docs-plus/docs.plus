@@ -341,6 +341,123 @@ describe('applySendTimeGate', () => {
       )
     ).toEqual({ action: 'send', data: inviteJob })
   })
+
+  it('verifies recipient existence and live grant/ownership on direct-grant document-invite jobs without gating on chat email_enabled', async () => {
+    const now = new Date('2026-12-07T12:00:00.000Z')
+    const directJob: EmailJobData = {
+      type: 'document-invite',
+      payload: {
+        recipientUserId: READER,
+        documentId: 'doc-direct',
+        recipientEmail: 'reader@example.com',
+        inviterName: 'Alice',
+        documentTitle: 'Launch Plan',
+        documentSlug: 'launch-plan',
+        role: 'edit',
+        isDirectGrant: true
+      },
+      created_at: '2026-12-07T11:55:00.000Z'
+    }
+
+    // Active grant + email_enabled: false (chat default) still sends transactional share email.
+    expect(
+      await applySendTimeGate(
+        directJob,
+        makeDeps({
+          readRecipient: async () => ({
+            deleted_at: null,
+            notification_preferences: { email_enabled: false }
+          }),
+          readPadRows: async () => [
+            padRow({
+              documentId: 'doc-direct',
+              isPrivate: false,
+              grants: [
+                {
+                  userId: READER,
+                  role: 'edit',
+                  revokedAt: null,
+                  expiresAt: new Date(now.getTime() + 60_000)
+                }
+              ]
+            })
+          ],
+          now: () => now
+        })
+      )
+    ).toEqual({ action: 'send', data: directJob })
+
+    // Revoked grant skips even on a public document.
+    expect(
+      await applySendTimeGate(
+        directJob,
+        makeDeps({
+          readRecipient: async () => ({ deleted_at: null, notification_preferences: null }),
+          readPadRows: async () => [
+            padRow({
+              documentId: 'doc-direct',
+              isPrivate: false,
+              grants: [{ userId: READER, role: 'edit', revokedAt: now, expiresAt: null }]
+            })
+          ],
+          now: () => now
+        })
+      )
+    ).toEqual({ action: 'skip', reason: 'Recipient access revoked' })
+
+    // Expired grant skips.
+    expect(
+      await applySendTimeGate(
+        directJob,
+        makeDeps({
+          readRecipient: async () => ({ deleted_at: null, notification_preferences: null }),
+          readPadRows: async () => [
+            padRow({
+              documentId: 'doc-direct',
+              isPrivate: true,
+              grants: [{ userId: READER, role: 'edit', revokedAt: null, expiresAt: now }]
+            })
+          ],
+          now: () => now
+        })
+      )
+    ).toEqual({ action: 'skip', reason: 'Recipient access revoked' })
+
+    // Erased recipient skips even with an active grant.
+    expect(
+      await applySendTimeGate(
+        directJob,
+        makeDeps({
+          readRecipient: async () => ({
+            deleted_at: '2026-12-07T11:59:00.000Z',
+            notification_preferences: null
+          }),
+          readPadRows: async () => [
+            padRow({
+              documentId: 'doc-direct',
+              isPrivate: true,
+              grants: [{ userId: READER, role: 'edit', revokedAt: null, expiresAt: null }]
+            })
+          ],
+          now: () => now
+        })
+      )
+    ).toEqual({ action: 'skip', reason: 'Recipient erased or missing' })
+
+    // DB lookup error rethrows so BullMQ retries fail-closed.
+    await expect(
+      applySendTimeGate(
+        directJob,
+        makeDeps({
+          readRecipient: async () => {
+            throw new Error('supabase down')
+          },
+          readPadRows: async () => [padRow({ documentId: 'doc-direct' })],
+          now: () => now
+        })
+      )
+    ).rejects.toThrow('supabase down')
+  })
 })
 
 describe('processEmailJob (send-time digest fit, dedupe, SMTP bounce & DLQ)', () => {
@@ -587,13 +704,17 @@ describe('processEmailJob (send-time digest fit, dedupe, SMTP bounce & DLQ)', ()
     for (const c of cases) {
       let buildCalls = 0
       let deliverCalls = 0
+      const capturedSelects: Array<Record<string, unknown>> = []
       const prisma = {
         emailSentLog: {
           findUnique: async () => null,
           create: async (args: { data: Record<string, unknown> }) => args.data
         },
         documentMetadata: {
-          findMany: async () => [c.doc]
+          findMany: async (args: { select: Record<string, unknown> }) => {
+            capturedSelects.push(args.select)
+            return [c.doc]
+          }
         },
         documentEmailInvite: {
           findUnique: async () => c.invite
@@ -621,6 +742,8 @@ describe('processEmailJob (send-time digest fit, dedupe, SMTP bounce & DLQ)', ()
       expect(result).toEqual({ success: false, skipped: true, error: c.reason })
       expect(buildCalls).toBe(0)
       expect(deliverCalls).toBe(0)
+      expect(capturedSelects[0]).not.toHaveProperty('cardData')
+      expect(capturedSelects[0]).not.toHaveProperty('headBytes')
     }
   })
 

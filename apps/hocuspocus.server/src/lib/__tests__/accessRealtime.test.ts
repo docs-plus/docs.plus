@@ -140,15 +140,16 @@ describe('handleDocumentAccessEvent', () => {
     expect(anon.wsClosed).toHaveLength(2)
   })
 
-  test('evicts non-owner sockets via close instead of 4410 when isPrivate turns on alongside readOnly false', () => {
+  test('evicts non-owner sockets via close while sparing keptUserIds when legacy isPrivate turns on', () => {
     const owner = makeConnection('owner-1', false)
+    const kept = makeConnection('kept-1', false)
     const peer = makeConnection('peer-2', true)
-    const doc = makeDocument([owner, peer])
+    const doc = makeDocument([owner, kept, peer])
 
     handleDocumentAccessEvent(
       doc,
       'doc-access-1',
-      sampleEvent({ isPrivate: true, readOnly: false })
+      sampleEvent({ isPrivate: true, readOnly: false, keptUserIds: ['kept-1'] })
     )
 
     expect(peer.sent).toEqual([
@@ -157,6 +158,9 @@ describe('handleDocumentAccessEvent', () => {
     ])
     expect(peer.wsClosed).toEqual([])
     expect(peer.closed).toBe(1)
+    expect(kept.sent).toEqual([{ type: 'readOnly', state: false }])
+    expect(kept.wsClosed).toEqual([])
+    expect(kept.closed).toBe(0)
     expect(owner.wsClosed).toEqual([])
     expect(owner.closed).toBe(0)
   })

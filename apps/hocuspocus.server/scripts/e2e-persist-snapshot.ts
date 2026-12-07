@@ -441,11 +441,28 @@ try {
       '[7] keepHead branch upserts merged contributor and preserves monotonic lastEditAt'
     )
 
-    // Server write with empty contributors writes no DocumentEditor row.
+    // Server write with empty contributors and null triggeredBy writes no DocumentEditor row;
+    // MCP/revert write with triggeredBy credits that actor even when contributors is empty.
     const serverDocId = await newDocument()
-    await save(serverDocId, stateOf(doc), { trigger: 'api', contributors: [] })
+    await save(serverDocId, stateOf(doc), { trigger: 'api', contributors: [], triggeredBy: null })
     const serverEditors = await prisma.documentEditor.count({ where: { documentId: serverDocId } })
-    check(serverEditors === 0, '[7] server write with empty contributors writes no DocumentEditor')
+    check(
+      serverEditors === 0,
+      '[7] server write with empty contributors and null triggeredBy writes no DocumentEditor'
+    )
+
+    await save(serverDocId, stateOf(doc), {
+      trigger: 'mcp',
+      contributors: [],
+      triggeredBy: UUID_BOB
+    })
+    const mcpEditor = await prisma.documentEditor.findUnique({
+      where: { documentId_userId: { documentId: serverDocId, userId: UUID_BOB } }
+    })
+    check(
+      mcpEditor !== null,
+      '[7] MCP/revert write credits triggeredBy even with empty contributors'
+    )
 
     // createDocumentWithContent upserts DocumentEditor for non-anonymous creator UUID.
     const apiCreated = await createDocumentWithContent(prisma, {
@@ -479,6 +496,7 @@ try {
     // Backfill script: dry-run leaves table untouched, --apply writes contributor and fallback rows.
     const backfillDocId = await newDocument()
     const versionTime = new Date('2026-10-01T12:00:00.000Z')
+    const mcpTime = new Date('2026-10-02T12:00:00.000Z')
     const authorTime = new Date('2026-09-01T12:00:00.000Z')
     await prisma.documents.create({
       data: {
@@ -487,6 +505,17 @@ try {
         data: stripSnapshotMetadata(stateOf(doc)),
         contributors: [UUID_ALICE, UUID_ANON],
         createdAt: versionTime
+      }
+    })
+    await prisma.documents.create({
+      data: {
+        documentId: backfillDocId,
+        version: 2,
+        data: stripSnapshotMetadata(stateOf(doc)),
+        trigger: 'mcp',
+        triggeredBy: UUID_BOB,
+        contributors: [],
+        createdAt: mcpTime
       }
     })
     await prisma.documentClientAuthor.createMany({
@@ -510,12 +539,13 @@ try {
     })
     check(
       beforeApply === 0 &&
-        backfilled.length === 2 &&
+        backfilled.length === 3 &&
         backfilled.find((r) => r.userId === UUID_ALICE)?.lastEditAt.getTime() ===
           versionTime.getTime() &&
+        backfilled.find((r) => r.userId === UUID_BOB)?.lastEditAt.getTime() === mcpTime.getTime() &&
         backfilled.find((r) => r.userId === UUID_CLIENT_ONLY)?.lastEditAt.getTime() ===
           authorTime.getTime(),
-      '[7] backfill is dry-run by default and applies contributor + non-anonymous author fallback'
+      '[7] backfill is dry-run by default and applies contributor, triggeredBy, and non-anonymous author fallback'
     )
   }
 } finally {

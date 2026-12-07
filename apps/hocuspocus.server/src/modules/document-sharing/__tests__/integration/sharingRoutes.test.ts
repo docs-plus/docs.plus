@@ -45,7 +45,15 @@ interface HarnessOptions {
   generalAccess?: GeneralAccess
   ownerId?: string | null
   deletedAt?: Date | null
-  grants?: Array<{ userId: string; role: DocumentRole; revokedAt?: Date | null }>
+  grants?: Array<{
+    userId: string
+    role: DocumentRole
+    revokedAt?: Date | null
+    expiresAt?: Date | null
+  }>
+  editorRows?: Array<{ userId: string; lastEditAt: Date }>
+  workspaceMembers?: Array<{ member_id: string; created_at: string; updated_at: string | null }>
+  membersError?: Error
   failMirrorWrite?: boolean
   failMirrorUpsert?: boolean
   failMirrorDelete?: boolean
@@ -71,7 +79,7 @@ function createSharingHarness(options: HarnessOptions) {
       role: g.role,
       grantedBy: OWNER_ID,
       revokedAt: g.revokedAt ?? null,
-      expiresAt: null,
+      expiresAt: g.expiresAt ?? null,
       createdAt: NOW,
       updatedAt: NOW
     })
@@ -81,13 +89,32 @@ function createSharingHarness(options: HarnessOptions) {
   const publishedEvents: DocumentAccessEvent[] = []
   const forgottenSlugs: string[] = []
   const stampedLeft: Array<{ userIds?: readonly string[]; keepUserIds?: readonly string[] }> = []
+  const requestedProfileBatches: string[][] = []
+  const revokedLinkRoles: string[][] = []
+  const lockKeys: string[] = []
 
   const prisma = createMockPrisma() as any
+  prisma.$executeRaw = async (_strings: TemplateStringsArray, ...values: unknown[]) => {
+    const first = values[0]
+    if (
+      typeof first === 'string' &&
+      (first.startsWith('doc-access:') || first.startsWith('doc-grant:'))
+    ) {
+      lockKeys.push(values.map(String).join(':'))
+    }
+    return 0
+  }
   prisma.documentMetadata.findUnique = async () => ({ ...doc })
   prisma.documentMetadata.update = async (arg: { data: Record<string, unknown> }) => {
     events.push('prisma:metadata.update')
     Object.assign(doc, arg.data)
     return { ...doc }
+  }
+  prisma.documentInviteLink.updateMany = async (arg: { where?: { role?: { in?: string[] } } }) => {
+    const roles = arg.where?.role?.in ?? []
+    revokedLinkRoles.push(roles)
+    events.push(`prisma:links.revoke:${roles.join(',')}`)
+    return { count: roles.length }
   }
   prisma.documentGrant = {
     findUnique: async (arg: { where: { documentId_userId: { userId: string } } }) =>
@@ -139,7 +166,7 @@ function createSharingHarness(options: HarnessOptions) {
     }
   }
   prisma.documentEditor = {
-    findMany: async () => [{ userId: EDIT_ID, lastEditAt: NOW }]
+    findMany: async () => options.editorRows ?? [{ userId: EDIT_ID, lastEditAt: NOW }]
   }
 
   const auth: MiddlewareHandler = async (c, next) => {
@@ -163,20 +190,33 @@ function createSharingHarness(options: HarnessOptions) {
       logger: stubLogger,
       requireUser: auth,
       now: () => NOW,
-      getOwnerProfiles: async (ids) =>
-        ids.map((id): ProfileLite => ({
-          id,
-          avatar_url: null,
-          avatar_updated_at: null,
-          full_name: `User ${id.slice(0, 4)}`,
-          display_name: `u_${id.slice(0, 4)}`
-        })),
-      getWorkspaceMembers: async () => [
-        { member_id: OWNER_ID, created_at: NOW.toISOString(), updated_at: null },
-        { member_id: VISITOR_ID, created_at: NOW.toISOString(), updated_at: NOW.toISOString() }
-      ],
-      getUserEmails: async (ids) =>
-        new Map(ids.map((id) => [id, `${id.slice(0, 4)}@example.test`])),
+      directory: {
+        getProfiles: async (ids) => {
+          requestedProfileBatches.push([...ids])
+          return ids.map((id): ProfileLite => ({
+            id,
+            avatar_url: null,
+            avatar_updated_at: null,
+            full_name: `User ${id.slice(0, 4)}`,
+            display_name: `u_${id.slice(0, 4)}`
+          }))
+        },
+        getWorkspaceMembers: async () => {
+          if (options.membersError) throw options.membersError
+          return (
+            options.workspaceMembers ?? [
+              { member_id: OWNER_ID, created_at: NOW.toISOString(), updated_at: null },
+              {
+                member_id: VISITOR_ID,
+                created_at: NOW.toISOString(),
+                updated_at: NOW.toISOString()
+              }
+            ]
+          )
+        },
+        getUserEmails: async (ids) =>
+          new Map(ids.map((id) => [id, `${id.slice(0, 4)}@example.test`]))
+      },
       mirror: {
         writeDocumentAccess: async (params) => {
           events.push(`mirror:doc:${params.generalAccess}`)
@@ -218,14 +258,18 @@ function createSharingHarness(options: HarnessOptions) {
     events,
     publishedEvents,
     forgottenSlugs,
-    stampedLeft
+    stampedLeft,
+    requestedProfileBatches,
+    revokedLinkRoles,
+    lockKeys
   }
 }
 
 describe('document-sharing routes', () => {
-  test('GET /people scopes emails to Owner and Full access and keeps visitors strictly Owner-only', async () => {
+  test('GET /people batches one deduplicated profile lookup, exposes expiresAt, scopes emails/visitors, and handles 404/403/503', async () => {
+    const grantExpiry = new Date('2026-12-14T12:00:00.000Z')
     const baseGrants = [
-      { userId: FULL_ID, role: 'full' as const },
+      { userId: FULL_ID, role: 'full' as const, expiresAt: grantExpiry },
       { userId: EDIT_ID, role: 'edit' as const },
       { userId: VIEW_ID, role: 'view' as const }
     ]
@@ -238,10 +282,16 @@ describe('document-sharing routes', () => {
     const ownerRes = await ownerH.server.get(`/api/documents/${DOC_ID}/people`)
     const ownerBody = await ownerRes.json()
     expect(ownerRes.status).toBe(200)
+    expect(ownerRes.headers.get('cache-control')).toBe('private, no-store')
     expect(ownerBody.data.effectiveRole).toBe('owner')
     expect(ownerBody.data.visitors).toHaveLength(1)
     expect(ownerBody.data.grants).toHaveLength(3)
     expect(ownerBody.data.grants[0].email).toBe(`${FULL_ID.slice(0, 4)}@example.test`)
+    expect(ownerBody.data.grants[0].expiresAt).toBe(grantExpiry.toISOString())
+    expect(ownerBody.data.grants[1].expiresAt).toBeNull()
+    // Single deduplicated profile fetch across owner, editors, grants, and visitors.
+    expect(ownerH.requestedProfileBatches).toHaveLength(1)
+    expect(ownerBody.data.editors[0]).toMatchObject({ userId: OWNER_ID, isOwner: true })
 
     const fullH = createSharingHarness({
       callerId: FULL_ID,
@@ -253,6 +303,8 @@ describe('document-sharing routes', () => {
     expect(fullRes.status).toBe(200)
     expect(fullBody.data.effectiveRole).toBe('full')
     expect('visitors' in fullBody.data).toBe(false)
+    expect(fullH.requestedProfileBatches).toHaveLength(1)
+    expect(fullH.requestedProfileBatches[0]).not.toContain(VISITOR_ID)
     expect(fullBody.data.grants[0].email).toBe(`${FULL_ID.slice(0, 4)}@example.test`)
 
     const editH = createSharingHarness({
@@ -279,6 +331,24 @@ describe('document-sharing routes', () => {
     expect('email' in viewBody.data.grants[0]).toBe(false)
     expect('visitors' in viewBody.data).toBe(false)
 
+    // No named edits keeps owner first with lastEdit: null.
+    const noEditsH = createSharingHarness({
+      callerId: OWNER_ID,
+      generalAccess: 'edit',
+      editorRows: []
+    })
+    const noEditsBody = (
+      await (await noEditsH.server.get(`/api/documents/${DOC_ID}/people`)).json()
+    ).data
+    expect(noEditsBody.lastEdit).toBeNull()
+    expect(noEditsBody.editors).toEqual([
+      expect.objectContaining({ userId: OWNER_ID, lastEditAt: null, isOwner: true })
+    ])
+
+    // Trashed document -> 404; ungranted caller on Invite-only -> 403 denied; anonymous -> sign-in-required.
+    const trashedH = createSharingHarness({ callerId: OWNER_ID, deletedAt: NOW })
+    expect((await trashedH.server.get(`/api/documents/${DOC_ID}/people`)).status).toBe(404)
+
     const outsiderH = createSharingHarness({
       callerId: OUTSIDER_ID,
       generalAccess: 'invite',
@@ -287,6 +357,24 @@ describe('document-sharing routes', () => {
     const outsiderRes = await outsiderH.server.get(`/api/documents/${DOC_ID}/people`)
     expect(outsiderRes.status).toBe(403)
     expect((await outsiderRes.json()).access).toBe('denied')
+
+    const anonH = createSharingHarness({
+      callerId: OWNER_ID,
+      isAnonymous: true,
+      generalAccess: 'invite'
+    })
+    const anonRes = await anonH.server.get(`/api/documents/${DOC_ID}/people`)
+    expect(anonRes.status).toBe(403)
+    expect((await anonRes.json()).access).toBe('sign-in-required')
+
+    // Failed workspace_members read -> 503 SERVICE_UNAVAILABLE.
+    const errH = createSharingHarness({
+      callerId: OWNER_ID,
+      membersError: new AppError('Document people are unavailable', 503, 'SERVICE_UNAVAILABLE')
+    })
+    const errRes = await errH.server.get(`/api/documents/${DOC_ID}/people`)
+    expect(errRes.status).toBe(503)
+    expect((await errRes.json()).error.code).toBe('SERVICE_UNAVAILABLE')
   })
 
   test('PUT /general-access enforces Owner-only, refuses Open docs, narrows mirror-first, and emits 4410', async () => {
@@ -344,6 +432,20 @@ describe('document-sharing routes', () => {
       ).status
     ).toBe(503)
     expect(failH.doc.generalAccess).toBe('edit')
+
+    // Widening invite -> comment revokes below-floor (comment, view) invite links inside tx before mirror.
+    const widenH = createSharingHarness({ callerId: OWNER_ID, generalAccess: 'invite' })
+    const widenRes = await widenH.server.put(`/api/documents/${DOC_ID}/general-access`, {
+      generalAccess: 'comment'
+    })
+    expect(widenRes.status).toBe(200)
+    expect(widenH.revokedLinkRoles).toEqual([['comment', 'view']])
+    expect(widenH.events).toEqual([
+      'prisma:links.revoke:comment,view',
+      'prisma:metadata.update',
+      'mirror:doc:comment',
+      'ws:access-changed'
+    ])
   })
 
   test('POST /invite-only preserves active grants, skips owner, enforces fail-closed order, and caps at 200', async () => {
@@ -474,7 +576,7 @@ describe('document-sharing routes', () => {
     ).toBe(200)
   })
 
-  test('DELETE /grants/me resolves before /:userId, refuses owner, and revokes fail-closed with 4409', async () => {
+  test('DELETE /grants/me resolves before /:userId, refuses owner, and emits 4410 (never 4409) on self-leave', async () => {
     const ownerH = createSharingHarness({ callerId: OWNER_ID, generalAccess: 'invite' })
     expect((await ownerH.server.delete(`/api/documents/${DOC_ID}/grants/me`)).status).toBe(400)
 
@@ -493,11 +595,29 @@ describe('document-sharing routes', () => {
       `mirror:grant.delete:${EDIT_ID}`,
       `prisma:grant.revoke:${EDIT_ID}`,
       'supabase:stampLeft',
-      'ws:access-removed'
+      'ws:access-changed'
     ])
+    // ADR-0004 lock order: doc-access MUST precede doc-grant so revoke cannot race invite-only transitions.
+    expect(memberH.lockKeys).toEqual([`doc-access:${DOC_ID}`, `doc-grant:${DOC_ID}:${EDIT_ID}`])
     expect(memberH.publishedEvents[0]).toMatchObject({
-      action: 'access-removed',
-      userIds: [EDIT_ID]
+      action: 'access-changed',
+      userIds: [EDIT_ID],
+      readOnly: true
+    })
+
+    // Self-leave on a public edit pad emits 4410 with readOnly: false (floor remains edit).
+    const publicSelfLeaveH = createSharingHarness({
+      callerId: FULL_ID,
+      generalAccess: 'edit',
+      grants: [{ userId: FULL_ID, role: 'full' }]
+    })
+    expect(
+      (await publicSelfLeaveH.server.delete(`/api/documents/${DOC_ID}/grants/me`)).status
+    ).toBe(200)
+    expect(publicSelfLeaveH.publishedEvents[0]).toMatchObject({
+      action: 'access-changed',
+      userIds: [FULL_ID],
+      readOnly: false
     })
 
     // Mirror delete failure aborts before Prisma revoke (fail closed).
@@ -511,7 +631,7 @@ describe('document-sharing routes', () => {
     expect(failH.grants.get(EDIT_ID)?.revokedAt).toBeNull()
   })
 
-  test('DELETE /grants/:userId enforces Full access minimum and never removes owner', async () => {
+  test('DELETE /grants/:userId enforces Full access minimum, emits 4409 on Invite only, and emits 4410 on public pads', async () => {
     const viewH = createSharingHarness({
       callerId: VIEW_ID,
       generalAccess: 'invite',
@@ -536,6 +656,7 @@ describe('document-sharing routes', () => {
       400
     )
 
+    fullH.lockKeys.length = 0
     const delRes = await fullH.server.delete(`/api/documents/${DOC_ID}/grants/${EDIT_ID}`)
     expect(delRes.status).toBe(200)
     expect(fullH.grants.get(EDIT_ID)?.revokedAt).not.toBeNull()
@@ -545,5 +666,22 @@ describe('document-sharing routes', () => {
       'supabase:stampLeft',
       'ws:access-removed'
     ])
+    expect(fullH.lockKeys).toEqual([`doc-access:${DOC_ID}`, `doc-grant:${DOC_ID}:${EDIT_ID}`])
+
+    // Revoking an elevated grant on a public `view` pad emits 4410 (`access-changed`, readOnly: true), never 4409.
+    const publicRevokeH = createSharingHarness({
+      callerId: OWNER_ID,
+      generalAccess: 'view',
+      grants: [{ userId: EDIT_ID, role: 'edit' }]
+    })
+    const publicDelRes = await publicRevokeH.server.delete(
+      `/api/documents/${DOC_ID}/grants/${EDIT_ID}`
+    )
+    expect(publicDelRes.status).toBe(200)
+    expect(publicRevokeH.publishedEvents[0]).toMatchObject({
+      action: 'access-changed',
+      userIds: [EDIT_ID],
+      readOnly: true
+    })
   })
 })

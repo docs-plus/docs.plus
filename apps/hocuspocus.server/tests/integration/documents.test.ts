@@ -41,6 +41,7 @@ import {
   requireUser
 } from '../../src/api/middleware/auth'
 import { createDocumentsRouter } from '../../src/api/routers/documents.router'
+import { updateDocumentFlags } from '../../src/api/services/adminStats.service'
 import { getDocumentTitles } from '../../src/api/services/documents.service'
 import { searchDocuments } from '../../src/api/services/documentSearch.service'
 import { config } from '../../src/config/env'
@@ -1543,6 +1544,228 @@ describe('Documents API', () => {
         owner_id: 'user-123',
         is_deleted: false
       })
+    })
+
+    test('mirrors edit -> comment fail-closed before Postgres and mirrors new readOnly doc as comment (not edit)', async () => {
+      const events: string[] = []
+      const mirrorWrites: Array<Record<string, unknown>> = []
+      serviceRoleClient = {
+        from: (table: string) => ({
+          upsert: async (payload: Record<string, unknown>) => {
+            events.push(`mirror:${table}:${payload.general_access}`)
+            mirrorWrites.push(payload)
+            return { error: null }
+          }
+        })
+      }
+
+      // Existing public edit doc narrowed via legacy readOnly: true must mirror 'comment' BEFORE Prisma.
+      mockPrisma.documentMetadata.findUnique = async () => ({
+        slug: 'edit-doc',
+        ownerId: 'user-123',
+        generalAccess: 'edit',
+        readOnly: false,
+        isPrivate: false,
+        deletedAt: null,
+        title: 'Edit Doc'
+      })
+      mockPrisma.documentMetadata.upsert = async (data: any) => {
+        events.push(`prisma:upsert:${data.update.generalAccess}`)
+        return {
+          id: 1,
+          documentId: 'edit-doc-1',
+          slug: 'edit-doc',
+          ownerId: 'user-123',
+          generalAccess: data.update.generalAccess,
+          isPrivate: false,
+          readOnly: true,
+          keywords: ''
+        }
+      }
+
+      const narrowRes = await testServer.put(
+        '/api/documents/edit-doc-1',
+        { readOnly: true },
+        { token: 'valid-test-token' }
+      )
+      expect(narrowRes.status).toBe(200)
+      expect(events).toEqual(['mirror:document_access:comment', 'prisma:upsert:comment'])
+
+      // Brand-new doc created with readOnly: true must mirror 'comment' fail-closed, never 'edit'.
+      events.length = 0
+      mirrorWrites.length = 0
+      mockPrisma.documentMetadata.findUnique = async () => null
+      mockPrisma.documentMetadata.upsert = async (data: any) => {
+        events.push(`prisma:create:${data.create.generalAccess}`)
+        return {
+          id: 2,
+          documentId: 'new-ro-doc',
+          slug: data.create.slug,
+          ownerId: 'user-123',
+          generalAccess: data.create.generalAccess,
+          isPrivate: false,
+          readOnly: true,
+          keywords: ''
+        }
+      }
+
+      const createRoRes = await testServer.put(
+        '/api/documents/new-ro-doc',
+        { title: 'Read Only New', readOnly: true },
+        { token: 'valid-test-token' }
+      )
+      expect(createRoRes.status).toBe(200)
+      expect(events).toEqual(['mirror:document_access:comment', 'prisma:create:comment'])
+      expect(mirrorWrites).toHaveLength(1)
+      expect(mirrorWrites[0]).toMatchObject({ general_access: 'comment', is_private: false })
+    })
+
+    test('legacy isPrivate: true syncs existing active grants before mirror and preserves kept grantees', async () => {
+      const events: string[] = []
+      const syncedGrantBatches: unknown[] = []
+      const GRANTEE_ID = '22222222-2222-4222-8222-222222222222'
+      serviceRoleClient = {
+        from: (table: string) => ({
+          upsert: async (payload: unknown) => {
+            events.push(`mirror:${table}`)
+            if (table === 'document_access_grants') syncedGrantBatches.push(payload)
+            return { error: null }
+          },
+          select: () => ({
+            eq: () => ({
+              order: () => ({
+                range: async () => ({ data: [], error: null })
+              }),
+              is: () => ({
+                order: () => ({
+                  range: async () => ({ data: [], error: null })
+                })
+              })
+            })
+          })
+        })
+      }
+      mockPrisma.documentMetadata.findUnique = async () => ({
+        slug: 'shared-doc',
+        ownerId: 'user-123',
+        generalAccess: 'edit',
+        readOnly: false,
+        isPrivate: false,
+        deletedAt: null,
+        title: 'Shared Doc'
+      })
+      mockPrisma.documentGrant.findMany = async () => [
+        { userId: GRANTEE_ID, role: 'edit', expiresAt: null }
+      ]
+      mockPrisma.documentMetadata.upsert = async (data: any) => {
+        events.push('prisma:upsert')
+        return {
+          id: 1,
+          documentId: 'legacy-priv-1',
+          slug: 'shared-doc',
+          ownerId: 'user-123',
+          generalAccess: data.update.generalAccess,
+          isPrivate: true,
+          readOnly: false,
+          keywords: ''
+        }
+      }
+
+      const res = await testServer.put(
+        '/api/documents/legacy-priv-1',
+        { isPrivate: true },
+        { token: 'valid-test-token' }
+      )
+      expect(res.status).toBe(200)
+      expect(events).toEqual([
+        'mirror:document_access_grants',
+        'mirror:document_access',
+        'prisma:upsert'
+      ])
+      expect(syncedGrantBatches).toEqual([
+        [{ document_id: 'legacy-priv-1', user_id: GRANTEE_ID, role: 'edit', expires_at: null }]
+      ])
+    })
+
+    test('admin updateDocumentFlags handles idempotent isPrivate: true retry and empty no-op without throwing', async () => {
+      const mirrorCalls: Array<{ table: string; payload: unknown }> = []
+      const rawSqlQueries: string[] = []
+      const updatedAt = new Date('2026-12-01T00:00:00.000Z')
+      serviceRoleClient = {
+        from: (table: string) => ({
+          upsert: async (payload: unknown) => {
+            mirrorCalls.push({ table, payload })
+            return { error: null }
+          }
+        })
+      }
+
+      mockPrisma.documentMetadata.findUnique = async () => ({
+        id: 42,
+        documentId: 'admin-doc-42',
+        slug: 'admin-doc',
+        title: 'Admin Doc',
+        generalAccess: 'invite',
+        isPrivate: true,
+        readOnly: false,
+        ownerId: 'user-123',
+        deletedAt: null,
+        updatedAt
+      })
+      mockPrisma.$executeRaw = async (strings: TemplateStringsArray) => {
+        const sql = strings.join('?')
+        if (sql.includes('UPDATE "DocumentMetadata"')) rawSqlQueries.push(sql)
+        return 0
+      }
+
+      // Idempotent isPrivate: true retry repairs the Supabase mirror and returns sound result without SQL UPDATE.
+      const retryRes = await updateDocumentFlags(mockPrisma, 42, { isPrivate: true })
+      expect(retryRes).toEqual({
+        status: 'ok',
+        before: { generalAccess: 'invite', isPrivate: true, readOnly: false },
+        document: {
+          id: 42,
+          docId: 'admin-doc',
+          title: 'Admin Doc',
+          generalAccess: 'invite',
+          isPrivate: true,
+          readOnly: false,
+          updatedAt
+        }
+      })
+      expect(rawSqlQueries).toEqual([])
+      expect(mirrorCalls.some((c) => c.table === 'document_access')).toBe(true)
+
+      // Empty updateData {} also returns sound result without crashing or touching DB/mirror.
+      mirrorCalls.length = 0
+      mockPrisma.documentMetadata.findUnique = async () => ({
+        id: 42,
+        documentId: 'admin-doc-42',
+        slug: 'admin-doc',
+        title: 'Admin Doc',
+        generalAccess: 'edit',
+        isPrivate: false,
+        readOnly: false,
+        ownerId: 'user-123',
+        deletedAt: null,
+        updatedAt
+      })
+      const noopRes = await updateDocumentFlags(mockPrisma, 42, {})
+      expect(noopRes).toEqual({
+        status: 'ok',
+        before: { generalAccess: 'edit', isPrivate: false, readOnly: false },
+        document: {
+          id: 42,
+          docId: 'admin-doc',
+          title: 'Admin Doc',
+          generalAccess: 'edit',
+          isPrivate: false,
+          readOnly: false,
+          updatedAt
+        }
+      })
+      expect(rawSqlQueries).toEqual([])
+      expect(mirrorCalls).toEqual([])
     })
 
     test('should fail with invalid data types', async () => {

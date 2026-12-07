@@ -18,7 +18,7 @@ import { READING_MSG } from './extensions/document-occupancy.extension'
 import { decideStatelessRelay, MAX_STATELESS_RELAY_BYTES } from './extensions/statelessRelay'
 import { syncBytesExtension } from './extensions/syncBytes.extension'
 import { type SupabaseUser, verifyServiceRole, verifySupabaseTokenOutcome } from './lib/auth'
-import { type EffectiveRole, hasRoleAtLeast } from './lib/documentAccess'
+import { type EffectiveRole, firstEditOwner, hasRoleAtLeast } from './lib/documentAccess'
 import { mirrorOwnedDocumentAccessBestEffort } from './lib/documentAccessMirror'
 import { countActiveConnections } from './lib/health'
 import {
@@ -58,7 +58,6 @@ import {
   wsMessagesTotal,
   ydocUpdateBytes
 } from './lib/metrics'
-import { firstEditOwner } from './lib/ownerAccess'
 import { prisma, shutdownDatabase } from './lib/prisma'
 import { closeQueues, refreshPendingStateKeyTtls } from './lib/queue'
 import { disconnectRedis, getRedisClient } from './lib/redis'

@@ -3,7 +3,10 @@ import slugify from 'slugify'
 import * as Y from 'yjs'
 
 import type { PrismaClient } from '../../../generated/prisma/client'
-import { writeDocumentAccessMirror } from '../../../lib/documentAccessMirror'
+import {
+  mirrorOwnedDocumentAccessBestEffort,
+  writeDocumentAccessMirror
+} from '../../../lib/documentAccessMirror'
 import { PUBLIC_METADATA_SELECT } from '../../../lib/documentMetadataSelect'
 import { AppError, handlePrismaError, ValidationError } from '../../../lib/errors'
 import { upsertDocumentEditors } from '../../../lib/persistSnapshot'
@@ -166,19 +169,13 @@ export const createDocumentWithContent = async (
 
     const document = params.uniqueSlug ? await withUniqueSlug(newSlug, write) : await write(newSlug)
 
-    // Owned public docs mirror best-effort; missing rows default to public edit in RLS.
+    // Owned public docs mirror best-effort and log warnings on failure instead of swallowing errors.
     if (!isPrivate && params.ownerId) {
-      try {
-        await writeAccessMirror({
-          documentId,
-          generalAccess: 'edit',
-          isPrivate: false,
-          ownerId: params.ownerId,
-          isDeleted: false
-        })
-      } catch {
-        // Missing mirror rows have identical RLS semantics to live public edit.
-      }
+      await mirrorOwnedDocumentAccessBestEffort({
+        documentId,
+        ownerId: params.ownerId,
+        writeMirror: writeAccessMirror
+      })
     }
 
     return { status: 'created', document }

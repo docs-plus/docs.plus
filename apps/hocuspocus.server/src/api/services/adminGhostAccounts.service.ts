@@ -302,14 +302,32 @@ async function softDeleteUsers(
         .eq('id', id)
       if (error) return { id, status: 'failed', error: error.message }
 
+      // Fail-closed mirror-first grant erasure: never delete Prisma grants if the Supabase mirror fails.
+      const removeGrantsFailClosed = async (): Promise<
+        { stage: 'ok' } | { stage: 'mirror' | 'prisma'; error: unknown }
+      > => {
+        try {
+          const mirrorRes = await deleteMirrorGrantsForUser(client, id)
+          if (mirrorRes.error) return { stage: 'mirror', error: mirrorRes.error }
+        } catch (error) {
+          return { stage: 'mirror', error }
+        }
+        try {
+          await deleteGrantsForUser(prisma, id)
+          return { stage: 'ok' }
+        } catch (error) {
+          return { stage: 'prisma', error }
+        }
+      }
+
       const [
         avatars,
         ban,
         pushRows,
         queuedEmail,
         memberships,
-        mirrorGrants,
-        grants,
+        channelMemberships,
+        grantsOutcome,
         favorites,
         sentEmailLogs
       ] = await Promise.allSettled([
@@ -322,8 +340,12 @@ async function softDeleteUsers(
           .update({ left_at: now })
           .eq('member_id', id)
           .is('left_at', null),
-        deleteMirrorGrantsForUser(client, id),
-        deleteGrantsForUser(prisma, id),
+        client
+          .from('channel_members')
+          .update({ left_at: now })
+          .eq('member_id', id)
+          .is('left_at', null),
+        removeGrantsFailClosed(),
         deleteFavoritesForUser(prisma, id),
         scrubSentEmailLogs(prisma, email)
       ])
@@ -357,17 +379,34 @@ async function softDeleteUsers(
         )
         steps.push('workspace membership cleanup')
       }
-      const mirrorGrantError =
-        mirrorGrants.status === 'rejected' ? mirrorGrants.reason : mirrorGrants.value.error
-      if (mirrorGrantError) {
+      const channelMembershipError =
+        channelMemberships.status === 'rejected'
+          ? channelMemberships.reason
+          : channelMemberships.value.error
+      if (channelMembershipError) {
         adminLogger.error(
-          { err: mirrorGrantError, userId: id },
+          { err: channelMembershipError, userId: id },
+          'Failed to mark channel memberships left'
+        )
+        steps.push('channel membership cleanup')
+      }
+      if (grantsOutcome.status === 'rejected') {
+        adminLogger.error(
+          { err: grantsOutcome.reason, userId: id },
+          'Failed to remove document access grants'
+        )
+        steps.push('mirrored grant removal')
+      } else if (grantsOutcome.value.stage === 'mirror') {
+        adminLogger.error(
+          { err: grantsOutcome.value.error, userId: id },
           'Failed to remove mirrored document access grants'
         )
         steps.push('mirrored grant removal')
-      }
-      if (grants.status === 'rejected') {
-        adminLogger.error({ err: grants.reason, userId: id }, 'Failed to remove document grants')
+      } else if (grantsOutcome.value.stage === 'prisma') {
+        adminLogger.error(
+          { err: grantsOutcome.value.error, userId: id },
+          'Failed to remove document grants'
+        )
         steps.push('document grant removal')
       }
       if (favorites.status === 'rejected') {

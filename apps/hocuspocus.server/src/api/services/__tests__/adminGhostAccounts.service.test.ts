@@ -264,6 +264,7 @@ describe('supabaseAccountStore — erasure hygiene (#856)', () => {
   function makeDeps(
     overrides: {
       workspaceMembersError?: { message: string } | null
+      channelMembersError?: { message: string } | null
       mirrorGrantsError?: { message: string } | null
       grantsError?: Error
       favoritesError?: Error
@@ -276,6 +277,11 @@ describe('supabaseAccountStore — erasure hygiene (#856)', () => {
     let favoriteWhere: unknown
     let sentLogArgs: unknown
     let workspaceMembersFilter: {
+      update?: Record<string, unknown>
+      eq?: [string, unknown]
+      is?: [string, unknown]
+    } = {}
+    let channelMembersFilter: {
       update?: Record<string, unknown>
       eq?: [string, unknown]
       is?: [string, unknown]
@@ -360,6 +366,25 @@ describe('supabaseAccountStore — erasure hygiene (#856)', () => {
             }
           }
         }
+        if (table === 'channel_members') {
+          return {
+            update: (payload: Record<string, unknown>) => {
+              channelMembersFilter.update = payload
+              return {
+                eq: (col: string, val: unknown) => {
+                  channelMembersFilter.eq = [col, val]
+                  return {
+                    is: async (isCol: string, isVal: unknown) => {
+                      channelMembersFilter.is = [isCol, isVal]
+                      events.push('supabase:channel_members')
+                      return { error: overrides.channelMembersError ?? null }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
         return {
           update: () => ({
             eq: () => ({
@@ -384,7 +409,8 @@ describe('supabaseAccountStore — erasure hygiene (#856)', () => {
       getGrantWhere: () => grantWhere,
       getFavoriteWhere: () => favoriteWhere,
       getSentLogArgs: () => sentLogArgs,
-      getWorkspaceMembersFilter: () => workspaceMembersFilter
+      getWorkspaceMembersFilter: () => workspaceMembersFilter,
+      getChannelMembersFilter: () => channelMembersFilter
     }
   }
 
@@ -433,13 +459,19 @@ describe('supabaseAccountStore — erasure hygiene (#856)', () => {
     ])
   })
 
-  test('softDelete marks active workspace_members left, cleans grants and Prisma tables, and reports step errors without aborting siblings', async () => {
+  test('softDelete marks active workspace_members and channel_members left, removes grants mirror-first fail-closed, and reports step errors without aborting siblings', async () => {
     const ok = makeDeps()
     const [okRes] = await ok.store.softDelete([{ id: 'u1', email: 'Bob@Example.com' }])
     expect(okRes).toEqual({ id: 'u1', status: 'ok' })
     expect(ok.getWorkspaceMembersFilter().eq).toEqual(['member_id', 'u1'])
     expect(ok.getWorkspaceMembersFilter().is).toEqual(['left_at', null])
     expect(typeof ok.getWorkspaceMembersFilter().update?.left_at).toBe('string')
+    expect(ok.getChannelMembersFilter().eq).toEqual(['member_id', 'u1'])
+    expect(ok.getChannelMembersFilter().is).toEqual(['left_at', null])
+    expect(typeof ok.getChannelMembersFilter().update?.left_at).toBe('string')
+    expect(ok.events.indexOf('supabase:document_access_grants')).toBeLessThan(
+      ok.events.indexOf('prisma:grants')
+    )
     expect(ok.getGrantWhere()).toEqual({ userId: 'u1' })
     expect(ok.getFavoriteWhere()).toEqual({ userId: 'u1' })
     expect(ok.getSentLogArgs()).toEqual({
@@ -447,24 +479,35 @@ describe('supabaseAccountStore — erasure hygiene (#856)', () => {
       data: { recipient: '<erased>' }
     })
 
-    const partial = makeDeps({
+    // Mirror grant failure skips Prisma grant delete (fail-closed) while sibling steps still run.
+    const mirrorFail = makeDeps({
       workspaceMembersError: { message: 'wm failed' },
+      channelMembersError: { message: 'cm failed' },
       mirrorGrantsError: { message: 'mirror grant failed' },
-      grantsError: new Error('grant failed'),
       favoritesError: new Error('fav failed'),
       sentLogError: new Error('log failed')
     })
-    const [incRes] = await partial.store.softDelete([{ id: 'u1', email: 'Bob@Example.com' }])
-    expect(incRes).toEqual({
+    const [mirrorInc] = await mirrorFail.store.softDelete([{ id: 'u1', email: 'Bob@Example.com' }])
+    expect(mirrorFail.events).not.toContain('prisma:grants')
+    expect(mirrorInc).toEqual({
       id: 'u1',
       status: 'incomplete',
       steps: [
         'workspace membership cleanup',
+        'channel membership cleanup',
         'mirrored grant removal',
-        'document grant removal',
         'favorite removal',
         'sent email log scrub'
       ]
+    })
+
+    // Prisma grant failure after successful mirror delete reports document grant removal.
+    const prismaFail = makeDeps({ grantsError: new Error('grant failed') })
+    const [prismaInc] = await prismaFail.store.softDelete([{ id: 'u1', email: 'Bob@Example.com' }])
+    expect(prismaInc).toEqual({
+      id: 'u1',
+      status: 'incomplete',
+      steps: ['document grant removal']
     })
   })
 })

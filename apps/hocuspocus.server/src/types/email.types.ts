@@ -60,6 +60,8 @@ export interface GenericEmailRequest {
  */
 export interface DocumentInviteEmailRequest {
   inviteId?: string
+  /** Set on `isDirectGrant: true` jobs so the worker verifies live access at send time. */
+  recipientUserId?: string
   recipientEmail: string
   documentId: string
   documentTitle: string

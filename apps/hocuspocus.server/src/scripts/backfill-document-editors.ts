@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
- * Backfills `DocumentEditor` rows from `Documents.contributors` and non-anonymous
- * `DocumentClientAuthor` rows. Dry run by default; pass `--apply` to write.
+ * Backfills `DocumentEditor` rows from `Documents.contributors`, `Documents.triggeredBy`,
+ * and non-anonymous `DocumentClientAuthor` rows. Dry run by default; pass `--apply` to write.
  * Run: bun --env-file=../../.env.local src/scripts/backfill-document-editors.ts [--apply]
  */
 import type { PrismaClient } from '../generated/prisma/client'
@@ -31,8 +31,9 @@ export async function backfillDocumentEditors(
         u AS "userId",
         MAX(d."createdAt") AS "lastEditAt"
       FROM "Documents" d
-      CROSS JOIN LATERAL unnest(d.contributors) AS u
+      CROSS JOIN LATERAL unnest(array_append(d.contributors, d."triggeredBy")) AS u
       WHERE (${docFilter}::text IS NULL OR d."documentId" = ${docFilter})
+        AND u IS NOT NULL
         AND u ~* ${UUID_SQL_REGEX}
         AND NOT EXISTS (
           SELECT 1 FROM "DocumentClientAuthor" anon
@@ -94,8 +95,9 @@ export async function backfillDocumentEditors(
         u AS "userId",
         MAX(d."createdAt") AS "lastEditAt"
       FROM "Documents" d
-      CROSS JOIN LATERAL unnest(d.contributors) AS u
+      CROSS JOIN LATERAL unnest(array_append(d.contributors, d."triggeredBy")) AS u
       WHERE (${docFilter}::text IS NULL OR d."documentId" = ${docFilter})
+        AND u IS NOT NULL
         AND u ~* ${UUID_SQL_REGEX}
         AND NOT EXISTS (
           SELECT 1 FROM "DocumentClientAuthor" anon

@@ -13,6 +13,7 @@ import { config } from '../../config/env'
 import type { PrismaClient } from '../../generated/prisma/client'
 import type { EmailDLQData, EmailJobData, EmailResult } from '../../types/email.types'
 import { toBullMQConnection } from '../../types/redis.types'
+import { activeGrantRole } from '../documentAccess'
 import { captureUnknown } from '../instrument'
 import { emailLogger } from '../logger'
 import { maskEmailsIn } from '../maskEmail'
@@ -172,17 +173,46 @@ export async function applySendTimeGate(
 
   if (data.type === 'document-invite') {
     const now = (deps.now ?? (() => new Date()))()
-    const { documentId, inviteId } = data.payload
-    const [rows, invite] = await Promise.all([
+    const { documentId, inviteId, isDirectGrant, recipientUserId } = data.payload
+    const [rows, invite, recipient] = await Promise.all([
       documentId ? deps.readPadRows([documentId]) : Promise.resolve<PadLinkRow[]>([]),
       inviteId && deps.readEmailInvite
         ? deps.readEmailInvite(inviteId)
-        : Promise.resolve<SendTimeEmailInvite | null | undefined>(undefined)
+        : Promise.resolve<SendTimeEmailInvite | null | undefined>(undefined),
+      isDirectGrant && recipientUserId
+        ? deps.readRecipient(recipientUserId)
+        : Promise.resolve<SendTimeRecipient | null | undefined>(undefined)
     ])
 
     const doc = rows.find((row) => row.documentId === documentId)
     if (!doc || doc.deletedAt !== null) {
       return { action: 'skip', reason: 'Document missing or trashed' }
+    }
+
+    // Direct-grant emails are transactional share notices (not gated on chat email_enabled),
+    // but must still confirm the recipient is not erased and still owns or holds an active grant.
+    if (isDirectGrant && recipientUserId) {
+      if (!recipient || recipient.deleted_at !== null) {
+        return { action: 'skip', reason: 'Recipient erased or missing' }
+      }
+      const isOwner = doc.ownerId === recipientUserId
+      const hasActiveGrant = Boolean(
+        doc.grants?.some(
+          (grant) =>
+            grant.userId === recipientUserId &&
+            activeGrantRole(
+              {
+                role: grant.role ?? 'view',
+                revokedAt: grant.revokedAt,
+                expiresAt: grant.expiresAt
+              },
+              now
+            ) !== null
+        )
+      )
+      if (!isOwner && !hasActiveGrant) {
+        return { action: 'skip', reason: 'Recipient access revoked' }
+      }
     }
 
     if (inviteId) {
@@ -411,7 +441,9 @@ export async function processEmailJob(
     )
 
   const readPadRows =
-    deps.readPadRows ?? ((documentIds: string[]) => readPadLinkRows(deps.prisma, documentIds))
+    deps.readPadRows ??
+    ((documentIds: string[]) =>
+      readPadLinkRows(deps.prisma, documentIds, { includeCardData: false }))
   const settleSentAndSkipped = async (
     sentIds: readonly string[],
     skippedIds?: readonly string[]

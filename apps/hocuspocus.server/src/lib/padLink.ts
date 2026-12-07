@@ -33,24 +33,19 @@ export interface ContentChangeMetadata {
 export type ContentChangeAudience =
   | { kind: 'none'; reason: 'tombstoned' | 'private-no-owner' }
   | { kind: 'owner'; onlyUser: string }
-  | { kind: 'granted'; grantedUserIds: string[] }
+  | { kind: 'granted' }
   | { kind: 'all' }
 
-const activeGrantUserIds = (
-  grants: ReadonlyArray<PadLinkGrant> | undefined,
-  now: Date
-): string[] => {
-  if (!grants || grants.length === 0) return []
-  const ids: string[] = []
-  for (const grant of grants) {
-    const role = activeGrantRole(
-      { role: grant.role ?? 'view', revokedAt: grant.revokedAt, expiresAt: grant.expiresAt },
-      now
+const hasActiveGrant = (grants: ReadonlyArray<PadLinkGrant> | undefined, now: Date): boolean =>
+  Boolean(
+    grants?.some(
+      (grant) =>
+        activeGrantRole(
+          { role: grant.role ?? 'view', revokedAt: grant.revokedAt, expiresAt: grant.expiresAt },
+          now
+        ) !== null
     )
-    if (role !== null) ids.push(grant.userId)
-  }
-  return ids
-}
+  )
 
 /**
  * Decides who can receive a content-change alert. Tombstones outrank everything;
@@ -68,8 +63,7 @@ export function resolveContentChangeAudience(
   })
   if (generalAccess !== 'invite') return { kind: 'all' }
 
-  const grantedUserIds = activeGrantUserIds(meta.grants, now)
-  if (grantedUserIds.length > 0) return { kind: 'granted', grantedUserIds }
+  if (hasActiveGrant(meta.grants, now)) return { kind: 'granted' }
   if (!meta.ownerId) return { kind: 'none', reason: 'private-no-owner' }
   return { kind: 'owner', onlyUser: meta.ownerId }
 }
@@ -135,21 +129,27 @@ export interface PadLinkRow extends ContentChangeMetadata {
   headBytes?: number
 }
 
+export interface ReadPadLinkRowsOptions {
+  /** Include `cardData` and `headBytes` (default `true`). Pass `false` when only access/slug matter. */
+  includeCardData?: boolean
+}
+
 /** One batched read by exact-case documentId, including active collaborator grants. */
 export function readPadLinkRows(
   prisma: Pick<PrismaClient, 'documentMetadata'>,
-  documentIds: string[]
+  documentIds: string[],
+  options: ReadPadLinkRowsOptions = {}
 ): Promise<PadLinkRow[]> {
   if (documentIds.length === 0) return Promise.resolve([])
   const now = new Date()
+  const includeCardData = options.includeCardData ?? true
   return prisma.documentMetadata.findMany({
     where: { documentId: { in: documentIds } },
     select: {
       documentId: true,
       slug: true,
       title: true,
-      cardData: true,
-      headBytes: true,
+      ...(includeCardData ? { cardData: true, headBytes: true } : {}),
       generalAccess: true,
       isPrivate: true,
       ownerId: true,

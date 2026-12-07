@@ -203,9 +203,18 @@ export const documentSharingPaths: OpenApiPaths = {
                   profile: profileLiteSchema,
                   grantedBy: { type: 'string' },
                   createdAt: { type: 'string', format: 'date-time' },
+                  expiresAt: { type: ['string', 'null'], format: 'date-time' },
                   effectiveRole: effectiveRoleEnum
                 },
-                required: ['userId', 'role', 'profile', 'grantedBy', 'createdAt', 'effectiveRole']
+                required: [
+                  'userId',
+                  'role',
+                  'profile',
+                  'grantedBy',
+                  'createdAt',
+                  'expiresAt',
+                  'effectiveRole'
+                ]
               }
             },
             inviteLinks: {
@@ -279,7 +288,7 @@ export const documentSharingPaths: OpenApiPaths = {
       operationId: 'updateDocumentGeneralAccess',
       summary: 'Change public general access level',
       description:
-        'Owner-only. Widens an Invite only document to public (`edit`, `comment`, or `view`) or switches between public levels. Refuses open documents without an owner with 400. Writes legacy flags and Supabase mirror in lockstep, forgets cached link cards when narrowing, and closes affected WebSocket clients with code 4410.',
+        'Owner-only. Widens an Invite only document to public (`edit`, `comment`, or `view`) or switches between public levels. Refuses open documents without an owner with 400. Writes legacy flags and Supabase mirror in lockstep, revokes below-floor invite links when widening, forgets cached link cards when narrowing, and closes affected WebSocket clients with code 4410.',
       tags,
       security: requireUserSecurity,
       parameters: [pathParam('documentId', DOCUMENT_ID_NOTE)],
@@ -555,7 +564,7 @@ export const documentSharingPaths: OpenApiPaths = {
       operationId: 'leaveDocumentGrant',
       summary: 'Leave a shared document',
       description:
-        'Revokes the caller own access grant. Refuses the document owner with 400. Deletes the Supabase grant mirror before updating Postgres under an advisory lock, stamps left_at on workspace and channel memberships, and evicts caller sockets with 4409.',
+        'Revokes the caller own access grant (self-leave). Refuses the document owner with 400. Deletes the Supabase grant mirror before updating Postgres under an advisory lock, stamps left_at on workspace and channel memberships, and closes caller sockets with code 4410 so the open tab re-authenticates or exits cleanly.',
       tags,
       security: requireUserSecurity,
       parameters: [pathParam('documentId', DOCUMENT_ID_NOTE)],
@@ -615,7 +624,7 @@ export const documentSharingPaths: OpenApiPaths = {
       operationId: 'revokeDocumentGrant',
       summary: 'Revoke a collaborator grant',
       description:
-        'Owner or Full access only; never removes the document owner. Deletes the Supabase grant mirror before revoking in Postgres under an advisory lock, stamps left_at on workspace and channel memberships, and evicts target sockets with 4409.',
+        'Owner or Full access only; never removes the document owner. Deletes the Supabase grant mirror before revoking in Postgres under an advisory lock, stamps left_at on workspace and channel memberships, and closes target sockets with 4409 on Invite only documents or 4410 on public documents.',
       tags,
       security: requireUserSecurity,
       parameters: [

@@ -10,13 +10,19 @@ import type { ChatStore, DocumentRecord } from '../../types'
 const OWNER = 'owner-1'
 const CALLER = 'caller-2'
 
-const silentLogger = {
-  info: () => {},
-  warn: () => {},
-  error: () => {},
-  debug: () => {},
-  child: () => silentLogger
-} as unknown as Logger
+const makeLogger = () => {
+  const errors: Array<{ meta: Record<string, unknown>; msg: string }> = []
+  const logger = {
+    info: () => {},
+    warn: () => {},
+    error: (meta: Record<string, unknown>, msg: string) => {
+      errors.push({ meta, msg })
+    },
+    debug: () => {},
+    child: () => logger
+  } as unknown as Logger
+  return { logger, errors }
+}
 
 const sectionArgs = { section_id: 'h1', rev: '0123456789ab' }
 
@@ -56,32 +62,57 @@ interface Harness {
   writes: number
   changesCalls: number
   lastVisitCalls: number
+  grantLookups: number
+  usageOutcomes: Array<{ tool: string; outcome: string }>
+  errors: Array<{ meta: Record<string, unknown>; msg: string }>
   lastListWhere: Record<string, unknown> | null
 }
 
 const harness = (
   doc: DocumentRecord | null,
-  options?: { callerId?: string; grantRole?: 'full' | 'edit' | 'comment' | 'view' | null }
+  options?: {
+    callerId?: string
+    isAnonymous?: boolean
+    requestId?: string
+    grantRole?: 'full' | 'edit' | 'comment' | 'view' | null
+    grantLookupError?: Error
+    findManyRows?: Array<{
+      slug: string
+      title: string | null
+      updatedAt: Date
+      generalAccess?: 'edit' | 'comment' | 'view' | 'invite'
+      isPrivate: boolean
+      readOnly: boolean
+      ownerId: string | null
+    }>
+  }
 ): Harness => {
   const prisma = createMockPrisma() as any
   prisma.documentMetadata.findUnique = async () => doc
+  const { logger, errors } = makeLogger()
   const state = {
     reads: [] as string[],
     writes: 0,
     changesCalls: 0,
     lastVisitCalls: 0,
+    grantLookups: 0,
+    usageOutcomes: [] as Array<{ tool: string; outcome: string }>,
+    errors,
     lastListWhere: null as Record<string, unknown> | null
   }
   prisma.documentMetadata.findMany = async (args: { where: Record<string, unknown> }) => {
     state.lastListWhere = args.where
-    return []
+    return options?.findManyRows ?? []
   }
-  if (options?.grantRole) {
-    prisma.documentGrant.findUnique = async () => ({
+  prisma.documentGrant.findUnique = async () => {
+    state.grantLookups++
+    if (options?.grantLookupError) throw options.grantLookupError
+    if (!options?.grantRole) return null
+    return {
       role: options.grantRole,
       revokedAt: null,
       expiresAt: null
-    })
+    }
   }
   const chat: ChatStore = {
     listRooms: async () => [],
@@ -90,12 +121,16 @@ const harness = (
     postMessage: async () => {
       state.writes++
       return { seq: 1 }
+    },
+    readLastVisit: async () => {
+      state.lastVisitCalls++
+      return null
     }
   }
   const handler = createMcpHandler(
     createServerFactory({
       prisma,
-      logger: silentLogger,
+      logger,
       content: {
         read: async (documentId) => {
           state.reads.push(documentId)
@@ -119,12 +154,10 @@ const harness = (
         }
       },
       budget: async () => ({ ok: true }),
-      usage: () => {},
-      chat,
-      readLastVisit: async () => {
-        state.lastVisitCalls++
-        return null
+      usage: ({ tool, outcome }) => {
+        state.usageOutcomes.push({ tool, outcome })
       },
+      chat,
       computeChanges: async () => {
         state.changesCalls++
         return {
@@ -181,7 +214,11 @@ const harness = (
           token: 'unused',
           clientId: 'app',
           scopes: [],
-          extra: { sub: options?.callerId ?? CALLER, isAnonymous: false }
+          extra: {
+            sub: options?.callerId ?? CALLER,
+            isAnonymous: options?.isAnonymous === true,
+            ...(options?.requestId ? { requestId: options.requestId } : {})
+          }
         }
       }
     )
@@ -395,6 +432,112 @@ describe('MCP tool access', () => {
       expect(listRes.httpStatus).toBe(200)
       expect(listRes.isError).toBeUndefined()
       expect(ownerH.lastListWhere).toMatchObject({ agentAccessPolicy: { not: 'disabled' } })
+    })
+
+    test('skips DocumentGrant query on public reads and non-collaborators_edit writes, but logs error on unavailable grant lookup', async () => {
+      // Public read settles without touching DocumentGrant.
+      const pubReadH = harness(row({ generalAccess: 'edit', agentAccessPolicy: 'owner_only' }), {
+        callerId: CALLER
+      })
+      const pubRead = await pubReadH.call('get_outline', READ_TOOLS.get_outline)
+      expect(pubRead.isError).toBeUndefined()
+      expect(pubReadH.grantLookups).toBe(0)
+
+      // Public write under owner_only settles without touching DocumentGrant.
+      const pubWrite = await pubReadH.call('append_to_document', OWN_TOOLS.append_to_document)
+      expect(pubWrite.isError).toBe(true)
+      expect(pubReadH.grantLookups).toBe(0)
+
+      // Invite-only + disabled still queries DocumentGrant for non-owners (no existence leak).
+      const invDisabledH = harness(
+        row({ generalAccess: 'invite', isPrivate: true, agentAccessPolicy: 'disabled' }),
+        { callerId: CALLER }
+      )
+      const invDisabled = await invDisabledH.call('read_document', READ_TOOLS.read_document)
+      expect(invDisabled.text).toBe(notFoundText('garden'))
+      expect(invDisabledH.grantLookups).toBe(1)
+
+      // Grant DB failure logs once with requestId and returns outcome='error' with retry guidance.
+      const failingH = harness(row({ generalAccess: 'invite', isPrivate: true }), {
+        callerId: CALLER,
+        requestId: 'req-grant-fail',
+        grantLookupError: new Error('db connection dropped')
+      })
+      const failedRead = await failingH.call('read_document', READ_TOOLS.read_document)
+      expect(failedRead.isError).toBe(true)
+      expect(failedRead.text).not.toBe(notFoundText('garden'))
+      expect(failedRead.text).toContain('Retry in a moment.')
+      expect(failingH.usageOutcomes.at(-1)).toEqual({ tool: 'read_document', outcome: 'error' })
+      expect(failingH.errors).toHaveLength(1)
+      expect(failingH.errors[0]?.meta).toMatchObject({
+        documentId: 'doc-1',
+        requestId: 'req-grant-fail'
+      })
+    })
+
+    test('find_documents discovers shared Invite-only documents for grantees and formats canonical access tiers', async () => {
+      const h = harness(null, {
+        callerId: CALLER,
+        findManyRows: [
+          {
+            slug: 'shared-secret',
+            title: 'Team Roadmap',
+            updatedAt: new Date('2026-11-01T00:00:00.000Z'),
+            generalAccess: 'invite',
+            isPrivate: true,
+            readOnly: false,
+            ownerId: OWNER
+          },
+          {
+            slug: 'comment-doc',
+            title: 'RFC',
+            updatedAt: new Date('2026-11-02T00:00:00.000Z'),
+            generalAccess: 'comment',
+            isPrivate: false,
+            readOnly: true,
+            ownerId: CALLER
+          },
+          {
+            slug: 'view-doc',
+            title: 'Handbook',
+            updatedAt: new Date('2026-11-03T00:00:00.000Z'),
+            generalAccess: 'view',
+            isPrivate: false,
+            readOnly: true,
+            ownerId: CALLER
+          }
+        ]
+      })
+
+      const res = await h.call('find_documents', { scope: 'mine' })
+      expect(res.isError).toBeUndefined()
+      expect(h.lastListWhere).toMatchObject({
+        deletedAt: null,
+        agentAccessPolicy: { not: 'disabled' },
+        OR: [
+          { ownerId: CALLER },
+          {
+            grants: {
+              some: {
+                userId: CALLER,
+                revokedAt: null
+              }
+            }
+          }
+        ]
+      })
+      expect(res.text).toContain('shared-secret: Team Roadmap (shared with you, updated')
+      expect(res.text).toContain(', Invite only)')
+      expect(res.text).toContain(', Can comment)')
+      expect(res.text).toContain(', Can view)')
+      expect(res.text).not.toContain(', private)')
+      expect(res.text).not.toContain(', read-only)')
+
+      // Anonymous callers never query private/granted documents on scope=mine.
+      const anonH = harness(null, { callerId: 'anon-1', isAnonymous: true })
+      const anonRes = await anonH.call('find_documents', { scope: 'mine' })
+      expect(anonRes.text).toBe('No documents matched.')
+      expect(anonH.lastListWhere).toBeNull()
     })
   })
 })

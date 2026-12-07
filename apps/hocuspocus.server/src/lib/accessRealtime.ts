@@ -176,11 +176,15 @@ export function handleDocumentAccessEvent(
 
   if (data.isPrivate === true) {
     const ownerId = data.ownerId
-    const kept = new Set<string>(data.keptUserIds ?? [])
+    const keptGrantees = new Set<string>(data.keptUserIds ?? [])
+    const kept = new Set<string>(keptGrantees)
     if (ownerId) kept.add(ownerId)
-    sendToLocalConnections(document, { type: 'private', state: true, ownerId })
+    const privateFrame = JSON.stringify({ type: 'private', state: true, ownerId })
     for (const connection of document.getConnections()) {
       const sub = connection.context?.user?.sub
+      // Never send legacy `{ type: 'private', state: true }` to kept grantees (clients evict on it).
+      if (typeof sub === 'string' && keptGrantees.has(sub)) continue
+      connection.sendStateless(privateFrame)
       if (typeof sub !== 'string' || !kept.has(sub)) {
         connection.close()
       }

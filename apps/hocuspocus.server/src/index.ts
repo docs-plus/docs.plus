@@ -172,7 +172,8 @@ app.post(
 
 const webVitalsModule = webVitals.init({
   allowedOrigins: config.security.originAllowlist,
-  redis: redisClient
+  redis: redisClient,
+  logger: logger.child({ module: 'web-vitals' })
 })
 app.route(webVitals.WEB_VITALS_MOUNT_PATH, webVitalsModule.router)
 
@@ -224,8 +225,7 @@ const documentSharingModule = documentSharing.init({
   logger: logger.child({ module: 'document-sharing' }),
   redis: redisClient,
   inviteLinkSecret: config.security.inviteLinkSecret,
-  appUrl: config.email.appUrl,
-  getOwnerProfiles
+  appUrl: config.email.appUrl
 })
 app.route('/api/documents', documentSharingModule.router)
 if (!config.security.inviteLinkSecret) {

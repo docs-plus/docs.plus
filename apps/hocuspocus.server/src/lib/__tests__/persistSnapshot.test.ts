@@ -217,4 +217,40 @@ describe('persistSnapshot editor upserts', () => {
     expect(editorCalls[0]).toContainEqual([UUID_ALICE, UUID_BOB])
     expect(editorCalls[0]).toContain(headCreatedAt)
   })
+
+  test('credits triggeredBy in DocumentEditor even when contributors is empty (MCP/revert saves)', async () => {
+    const createdAt = new Date('2026-12-07T09:30:00.000Z')
+    const editorCalls: unknown[][] = []
+    const fakeTx = {
+      $queryRaw: async () => [],
+      $executeRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        if (strings.join('').includes('INSERT INTO "DocumentEditor"')) {
+          editorCalls.push(values)
+        }
+        return 1
+      },
+      documents: {
+        create: async () => ({ version: 1, createdAt })
+      }
+    }
+    const fakePrisma = {
+      $transaction: async (fn: (tx: typeof fakeTx) => Promise<unknown>) => fn(fakeTx)
+    } as never
+
+    const res = await persistSnapshot(fakePrisma, {
+      documentId: 'doc-mcp-1',
+      incoming: makeSnapshot('from mcp'),
+      commitMessage: '',
+      trigger: 'mcp',
+      triggeredBy: UUID_BOB,
+      contributors: [],
+      forced: false,
+      skipUnchanged: true
+    })
+
+    expect(res.outcome).toBe('inserted')
+    expect(editorCalls).toHaveLength(1)
+    expect(editorCalls[0]).toContainEqual([UUID_BOB])
+    expect(editorCalls[0]).toContain(createdAt)
+  })
 })

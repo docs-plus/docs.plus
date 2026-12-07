@@ -5,9 +5,9 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { config } from '../../config/env'
 import { fail, ok } from '../../http/envelope'
 import {
+  firstEditOwner,
   hasRoleAtLeast,
-  loadCallerDocumentGrant,
-  resolveDocumentAccess,
+  resolveCallerDocumentAccess,
   resolveGeneralAccess
 } from '../../lib/documentAccess'
 import { sendNewDocumentNotification } from '../../lib/email/newDocumentEmail'
@@ -22,7 +22,6 @@ import {
   signMediaSession,
   verifyMediaSession
 } from '../../lib/mediaSession'
-import { firstEditOwner } from '../../lib/ownerAccess'
 import { getOwnerProfile } from '../../lib/profiles'
 import { createDocumentWithContent } from '../../modules/document-content'
 import { attachCard, wantsCard } from '../../modules/social-card'
@@ -153,15 +152,9 @@ export const getDocumentBySlug = async (c: AppContext): Promise<Response> => {
     }
 
     const caller = { userId: requesterId, isAnonymous: user?.is_anonymous }
-    const grantLookup = await loadCallerDocumentGrant(prisma, doc.documentId, caller, doc.ownerId)
-    const resolution = resolveDocumentAccess(
-      doc,
-      caller,
-      grantLookup.ok ? grantLookup.grant : null,
-      {
-        grantLookupFailed: !grantLookup.ok
-      }
-    )
+    const resolution = await resolveCallerDocumentAccess(prisma, doc.documentId, doc, caller, {
+      want: 'full-resolution'
+    })
 
     if (resolution.status === 'not-found') {
       return fail(c, 404, 'NOT_FOUND', 'Document not found')
@@ -551,13 +544,12 @@ export const getMedia = async (c: AppContext): Promise<Response> => {
         value: getCookie(c, MEDIA_SESSION_COOKIE),
         secret: config.storage.mediaCookieSecret
       })
-      const caller = { userId: uid }
-      const grantLookup = await loadCallerDocumentGrant(prisma, documentId, caller, meta.ownerId)
-      const resolution = resolveDocumentAccess(
+      const resolution = await resolveCallerDocumentAccess(
+        prisma,
+        documentId,
         meta,
-        caller,
-        grantLookup.ok ? grantLookup.grant : null,
-        { grantLookupFailed: !grantLookup.ok }
+        { userId: uid },
+        { want: 'read' }
       )
       if (resolution.status !== 'allow') return fail(c, 404, 'NOT_FOUND', 'Document not found')
     }
@@ -623,16 +615,9 @@ export const uploadMedia = async (c: AppContext): Promise<Response> => {
       return fail(c, 404, 'NOT_FOUND', 'Document not found')
     }
     const caller = { userId, isAnonymous: user?.is_anonymous }
-    const needsGrant = resolveGeneralAccess(meta) !== 'edit'
-    const grantLookup = needsGrant
-      ? await loadCallerDocumentGrant(prisma, documentId, caller, meta.ownerId)
-      : { ok: true as const, grant: null }
-    const resolution = resolveDocumentAccess(
-      meta,
-      caller,
-      grantLookup.ok ? grantLookup.grant : null,
-      { grantLookupFailed: !grantLookup.ok }
-    )
+    const resolution = await resolveCallerDocumentAccess(prisma, documentId, meta, caller, {
+      want: 'write'
+    })
     if (resolution.status === 'not-found') {
       return fail(c, 404, 'NOT_FOUND', 'Document not found')
     }

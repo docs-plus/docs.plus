@@ -7,9 +7,10 @@ import { authUnavailableResponse } from '../../../api/middleware/auth'
 import type { PrismaClient } from '../../../generated/prisma/client'
 import { fail, ok } from '../../../http/envelope'
 import {
-  decideDocumentAccess,
   type GeneralAccess,
-  loadCallerDocumentGrant,
+  hasRoleAtLeast,
+  isDocumentOwner,
+  resolveCallerDocumentAccess,
   resolveGeneralAccess
 } from '../../../lib/documentAccess'
 import {
@@ -18,7 +19,6 @@ import {
   largeDecodeGate
 } from '../../../lib/largeDecodeGate'
 import { ydocToPmJson } from '../../../lib/nested-flat-migration'
-import { isDocumentOwner } from '../../../lib/ownerAccess'
 import { createSingleFlight } from '../../../lib/singleFlight'
 import { normalizeSlug } from '../../../lib/slug'
 import { findHeadRow } from '../../document-content/infra/contentStore'
@@ -94,18 +94,13 @@ const deny = async (
   if (c.get('serviceRole')) return null
 
   const caller = { userId: c.get('userId'), isAnonymous: c.get('user')?.is_anonymous }
-  const generalAccess = resolveGeneralAccess(meta)
-  const needsGrant = want === 'write' ? generalAccess !== 'edit' : generalAccess === 'invite'
-  const grantLookup = needsGrant
-    ? await loadCallerDocumentGrant(prisma, documentId, caller, meta.ownerId)
-    : { ok: true as const, grant: null }
+  const resolution = await resolveCallerDocumentAccess(prisma, documentId, meta, caller, { want })
 
-  switch (
-    decideDocumentAccess(meta, caller, want, grantLookup.ok ? grantLookup.grant : null, {
-      grantLookupFailed: !grantLookup.ok
-    })
-  ) {
+  switch (resolution.status) {
     case 'allow':
+      if (want === 'write' && !hasRoleAtLeast(resolution.effectiveRole, 'edit')) {
+        return fail(c, 403, 'FORBIDDEN', 'This document is read-only')
+      }
       return null
     case 'not-found':
       return fail(c, 404, 'NOT_FOUND', 'Document not found')
@@ -115,8 +110,6 @@ const deny = async (
       return fail(c, 401, 'UNAUTHORIZED', 'Sign in to access this document')
     case 'denied':
       return fail(c, 403, 'FORBIDDEN', 'This document is private')
-    case 'read-only':
-      return fail(c, 403, 'FORBIDDEN', 'This document is read-only')
   }
 }
 

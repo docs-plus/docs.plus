@@ -70,21 +70,6 @@ export function resolveWsDocumentAccess(a: {
   }
 }
 
-/** Pure WS allow/deny helper preserving the binary verdict for callers and unit tests. */
-export function resolveWsAccess(a: {
-  generalAccess?: GeneralAccess | null
-  isPrivate: boolean
-  readOnly?: boolean
-  ownerId: string | null
-  user: { sub?: string; is_anonymous?: boolean } | null
-  grant?: DocumentGrantRecord | null
-  lookupFailed: boolean
-  deleted: boolean
-  now?: Date
-}): WsAccess {
-  return resolveWsDocumentAccess(a).access
-}
-
 /**
  * Single-query WS auth lookup joining `DocumentMetadata`, `DocumentPurgeTombstone`,
  * and `DocumentGrant` to protect `DB_POOL_SIZE=5` from extra round trips.

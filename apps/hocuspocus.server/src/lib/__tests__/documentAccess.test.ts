@@ -2,10 +2,19 @@ import { describe, expect, test } from 'bun:test'
 
 import {
   type DocumentRole,
+  firstEditOwner,
   type GeneralAccess,
   generalAccessToLegacyFlags,
   hasRoleAtLeast,
+  inviteLinkRolesAtOrBelowFloor,
   isAccessNarrowing,
+  isDocumentOwner,
+  isInviteLinkRoleAboveFloor,
+  isOpenDocument,
+  needsAgentGrantLookup,
+  needsGrantLookup,
+  resolveAgentDocumentAccess,
+  resolveCallerDocumentAccess,
   resolveDocumentAccess,
   resolveNextAccessFromLegacyFlags
 } from '../documentAccess'
@@ -227,7 +236,7 @@ describe('padLink openableSlug and audience with active grants', () => {
       inviteRow([{ userId: USER_ID, role: 'comment', revokedAt: null, expiresAt: null }]),
       NOW
     )
-    expect(shared).toEqual({ kind: 'granted', grantedUserIds: [USER_ID] })
+    expect(shared).toEqual({ kind: 'granted' })
     if (shared.kind === 'none') throw new Error('expected granted audience')
 
     const rpc = buildContentChangeRpcParams({
@@ -240,5 +249,179 @@ describe('padLink openableSlug and audience with active grants', () => {
       occupantUserIds: []
     })
     expect(rpc.p_only_user).toBeNull()
+  })
+})
+
+describe('owner helpers, invite floor helpers, unified gate, and Agent access', () => {
+  test('owner helpers reject anonymous and missing users', () => {
+    expect(isDocumentOwner({ ownerId: OWNER_ID }, OWNER_ID)).toBe(true)
+    expect(isDocumentOwner({ ownerId: OWNER_ID }, USER_ID)).toBe(false)
+    expect(isDocumentOwner({ ownerId: null }, OWNER_ID)).toBe(false)
+    expect(isOpenDocument({ ownerId: null })).toBe(true)
+    expect(isOpenDocument({ ownerId: OWNER_ID })).toBe(false)
+
+    expect(firstEditOwner({ sub: OWNER_ID, email: 'a@b.test', is_anonymous: false })).toEqual({
+      ownerId: OWNER_ID,
+      email: 'a@b.test'
+    })
+    expect(firstEditOwner({ sub: OWNER_ID, email: 'a@b.test', is_anonymous: true })).toEqual({
+      ownerId: null,
+      email: null
+    })
+    expect(firstEditOwner(null)).toEqual({ ownerId: null, email: null })
+  })
+
+  test('inviteLinkRolesAtOrBelowFloor mirrors isInviteLinkRoleAboveFloor across every floor', () => {
+    expect(inviteLinkRolesAtOrBelowFloor('invite')).toEqual([])
+    expect(inviteLinkRolesAtOrBelowFloor('view')).toEqual(['view'])
+    expect(inviteLinkRolesAtOrBelowFloor('comment')).toEqual(['comment', 'view'])
+    expect(inviteLinkRolesAtOrBelowFloor('edit')).toEqual(['edit', 'comment', 'view'])
+
+    expect(isInviteLinkRoleAboveFloor('view', 'invite')).toBe(true)
+    expect(isInviteLinkRoleAboveFloor('view', 'view')).toBe(false)
+    expect(isInviteLinkRoleAboveFloor('comment', 'view')).toBe(true)
+    expect(isInviteLinkRoleAboveFloor('edit', 'comment')).toBe(true)
+    expect(isInviteLinkRoleAboveFloor('edit', 'edit')).toBe(false)
+  })
+
+  test('resolveCallerDocumentAccess skips DB query when floor or owner settles access and fails closed on DB error', async () => {
+    let grantQueries = 0
+    const prisma = {
+      documentGrant: {
+        findUnique: async () => {
+          grantQueries += 1
+          return { role: 'edit' as const, revokedAt: null, expiresAt: null }
+        }
+      }
+    } as never
+
+    // Public read skips DocumentGrant lookup.
+    expect(needsGrantLookup(makeMeta('view'), { userId: USER_ID }, 'read')).toBe(false)
+    const publicRead = await resolveCallerDocumentAccess(
+      prisma,
+      'doc-1',
+      makeMeta('view'),
+      { userId: USER_ID },
+      { want: 'read' }
+    )
+    expect(publicRead).toMatchObject({ status: 'allow', effectiveRole: 'view' })
+    expect(grantQueries).toBe(0)
+
+    // Public write on view floor needs grant lookup.
+    expect(needsGrantLookup(makeMeta('view'), { userId: USER_ID }, 'write')).toBe(true)
+    const publicWrite = await resolveCallerDocumentAccess(
+      prisma,
+      'doc-1',
+      makeMeta('view'),
+      { userId: USER_ID },
+      { want: 'write' }
+    )
+    expect(publicWrite).toMatchObject({
+      status: 'allow',
+      effectiveRole: 'edit',
+      storedGrantRole: 'edit'
+    })
+    expect(grantQueries).toBe(1)
+
+    // DB lookup failure fails closed to unavailable.
+    const brokenPrisma = {
+      documentGrant: {
+        findUnique: async () => {
+          throw new Error('db down')
+        }
+      }
+    } as never
+    expect(
+      await resolveCallerDocumentAccess(
+        brokenPrisma,
+        'doc-1',
+        makeMeta('invite'),
+        { userId: USER_ID },
+        { want: 'read' }
+      )
+    ).toEqual({ status: 'unavailable' })
+  })
+
+  test('Agent access checks base access before agentAccessPolicy, skips unnecessary grant reads, and enforces storedGrantRole on collaborators_edit', () => {
+    // Invite-only non-owner ALWAYS needs grant lookup even when disabled (no existence oracle).
+    expect(
+      needsAgentGrantLookup(
+        { ...makeMeta('invite'), agentAccessPolicy: 'disabled' },
+        { userId: USER_ID },
+        'read'
+      )
+    ).toBe(true)
+    // Public read and owner_only write skip grant lookup.
+    expect(
+      needsAgentGrantLookup(
+        { ...makeMeta('edit'), agentAccessPolicy: 'collaborators_edit' },
+        { userId: USER_ID },
+        'read'
+      )
+    ).toBe(false)
+    expect(
+      needsAgentGrantLookup(
+        { ...makeMeta('edit'), agentAccessPolicy: 'owner_only' },
+        { userId: USER_ID },
+        'write'
+      )
+    ).toBe(false)
+    expect(
+      needsAgentGrantLookup(
+        { ...makeMeta('edit'), agentAccessPolicy: 'collaborators_edit' },
+        { userId: USER_ID },
+        'write'
+      )
+    ).toBe(true)
+
+    // Unauthorized caller on disabled Invite-only doc gets not-found, never ai-disabled.
+    expect(
+      resolveAgentDocumentAccess(
+        { ...makeMeta('invite'), agentAccessPolicy: 'disabled' },
+        { userId: USER_ID },
+        'read',
+        null
+      )
+    ).toEqual({ status: 'not-found' })
+
+    // Lookup failure surfaces unavailable (never not-found).
+    expect(
+      resolveAgentDocumentAccess(
+        { ...makeMeta('invite'), agentAccessPolicy: 'owner_only' },
+        { userId: USER_ID },
+        'read',
+        null,
+        { grantLookupFailed: true }
+      )
+    ).toEqual({ status: 'unavailable' })
+
+    // collaborators_edit requires explicit storedGrantRole >= edit, even when public floor is edit.
+    expect(
+      resolveAgentDocumentAccess(
+        { ...makeMeta('edit'), agentAccessPolicy: 'collaborators_edit' },
+        { userId: USER_ID },
+        'write',
+        { role: 'comment', revokedAt: null, expiresAt: null }
+      )
+    ).toEqual({ status: 'collaborator-edit-required' })
+
+    expect(
+      resolveAgentDocumentAccess(
+        { ...makeMeta('edit'), agentAccessPolicy: 'collaborators_edit' },
+        { userId: USER_ID },
+        'write',
+        { role: 'edit', revokedAt: null, expiresAt: null }
+      )
+    ).toMatchObject({ status: 'allow', effectiveRole: 'edit', storedGrantRole: 'edit' })
+
+    // Open document refuses AI writes even under collaborators_edit.
+    expect(
+      resolveAgentDocumentAccess(
+        { ...makeMeta('edit', { ownerId: null }), agentAccessPolicy: 'collaborators_edit' },
+        { userId: USER_ID },
+        'write',
+        null
+      )
+    ).toEqual({ status: 'open-document' })
   })
 })

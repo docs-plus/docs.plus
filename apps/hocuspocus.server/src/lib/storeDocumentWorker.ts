@@ -11,6 +11,7 @@ import type { DeadLetterJobData, StoreDocumentData } from '../types'
 import { toBullMQConnection } from '../types/redis.types'
 import { enqueueChangeSummary } from './changeSummaryQueue'
 import { fanOutContentChange } from './contentChangeFanout'
+import { firstEditOwner } from './documentAccess'
 import { mirrorOwnedDocumentAccessBestEffort } from './documentAccessMirror'
 import { sendNewDocumentNotification } from './email/newDocumentEmail'
 import { captureUnknown } from './instrument'
@@ -25,7 +26,6 @@ import {
   storeJobPhaseSeconds,
   storeJobWaitSeconds
 } from './metrics'
-import { firstEditOwner } from './ownerAccess'
 import { type PersistOutcome, persistSnapshot, type PersistSnapshotResult } from './persistSnapshot'
 import { prisma } from './prisma'
 import { DeadLetterQueue, deleteStoreStateKey, readStoreStateBuffer } from './queue'

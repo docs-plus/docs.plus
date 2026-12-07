@@ -2,7 +2,7 @@ import ShortUniqueId from 'short-unique-id'
 
 import type { PrismaClient } from '../../generated/prisma/client'
 import {
-  loadCallerDocumentGrant,
+  resolveCallerDocumentAccess,
   resolveDocumentAccess,
   resolveGeneralAccess
 } from '../../lib/documentAccess'
@@ -63,15 +63,12 @@ export const duplicateDocument = async (
   if (!source || source.deletedAt) return { status: 'not-found' }
 
   const caller = { userId: requesterId }
-  const needsSourceGrant = resolveGeneralAccess(source) === 'invite'
-  const sourceGrantLookup = needsSourceGrant
-    ? await loadCallerDocumentGrant(prisma, sourceDocumentId, caller, source.ownerId)
-    : { ok: true as const, grant: null }
-  const sourceResolution = resolveDocumentAccess(
+  const sourceResolution = await resolveCallerDocumentAccess(
+    prisma,
+    sourceDocumentId,
     source,
     caller,
-    sourceGrantLookup.ok ? sourceGrantLookup.grant : null,
-    { grantLookupFailed: !sourceGrantLookup.ok }
+    { want: 'read' }
   )
   // Collapse missing, trashed, and unreadable Invite only docs to `not-found`.
   if (sourceResolution.status !== 'allow') return { status: 'not-found' }

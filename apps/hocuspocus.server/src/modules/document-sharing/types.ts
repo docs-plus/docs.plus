@@ -1,38 +1,69 @@
 import type { Hono, MiddlewareHandler } from 'hono'
 import type { Logger } from 'pino'
 
-import type {
-  DocumentPeopleResult,
-  GetWorkspaceMembers
-} from '../../api/services/documentPeople.service'
 import type { PrismaClient } from '../../generated/prisma/client'
 import type { DocumentAccessEvent } from '../../lib/accessRealtime'
-import type {
-  AgentAccessPolicy,
-  AllowedEffectiveRole,
-  DocumentRole,
-  GeneralAccess
+import {
+  type AgentAccessPolicy,
+  type AllowedEffectiveRole,
+  type DocumentRole,
+  type GeneralAccess,
+  type InviteLinkRole,
+  type KeepGrantEntry,
+  MAX_DOCUMENT_GRANTS
 } from '../../lib/documentAccess'
-import type {
-  deleteDocumentAccessGrant,
-  syncDocumentAccessGrants,
-  upsertDocumentAccessGrant,
-  writeDocumentAccessMirror
-} from '../../lib/documentAccessMirror'
+import type { AccessMirrorDeps, StampMembersLeft } from '../../lib/documentAccessMirror'
 import type { GetOwnerProfiles, ProfileLite } from '../../lib/profiles'
 import type { DocumentInviteEmailRequest } from '../../types/email.types'
 import type { RedisClient } from '../../types/redis.types'
 
-export const MAX_DOCUMENT_GRANTS = 200
+export {
+  type AgentAccessPolicy,
+  type InviteLinkRole,
+  type KeepGrantEntry,
+  MAX_DOCUMENT_GRANTS,
+  type StampMembersLeft
+}
+
 export const MAX_EMAIL_INVITES_PER_REQUEST = 10
 export const MAX_EMAIL_INVITES_PER_HOUR = 30
 export const MAX_PENDING_EMAIL_INVITES = 50
 export const EMAIL_INVITE_TTL_DAYS = 14
 export const INVITE_LINK_DEFAULT_EXPIRY_DAYS = 7
 
-export type { AgentAccessPolicy }
-export type InviteLinkRole = 'edit' | 'comment' | 'view'
 export type InviteLinkExpiryDays = 1 | 7 | 30
+
+export interface WorkspaceMemberVisitRow {
+  member_id: string
+  created_at: string
+  updated_at: string | null
+}
+
+export interface DocumentLastEdit {
+  userId: string
+  profile: ProfileLite | null
+  lastEditAt: string
+}
+
+export interface DocumentEditorPerson {
+  userId: string
+  profile: ProfileLite | null
+  lastEditAt: string | null
+  isOwner: boolean
+}
+
+export interface DocumentVisitorPerson {
+  userId: string
+  profile: ProfileLite | null
+  lastSeenAt: string
+}
+
+export interface DocumentPeopleResult {
+  lastEdit: DocumentLastEdit | null
+  editors: DocumentEditorPerson[]
+  visitorCount: number
+  visitors?: DocumentVisitorPerson[]
+}
 
 export interface DocumentGrantPerson {
   userId: string
@@ -41,6 +72,7 @@ export interface DocumentGrantPerson {
   profile: ProfileLite | null
   grantedBy: string
   createdAt: string
+  expiresAt: string | null
   effectiveRole: AllowedEffectiveRole
 }
 
@@ -117,11 +149,6 @@ export interface EmailInviteSummary {
   expiresAt: string
 }
 
-export interface KeepGrantEntry {
-  userId: string
-  role: DocumentRole
-}
-
 export type InviteRateLimitBucket =
   'linkReset' | 'preview' | 'redeem' | 'emailInvite' | 'emailResend'
 
@@ -140,6 +167,10 @@ export interface MatchedEmailUser {
   emailReenabledAt: string | null
 }
 
+export type GetWorkspaceMembers = (documentId: string) => Promise<WorkspaceMemberVisitRow[]>
+
+export type GetUserEmails = (userIds: string[]) => Promise<Map<string, string | null>>
+
 export type LookupUsersByEmail = (
   emails: readonly string[]
 ) => Promise<Map<string, MatchedEmailUser>>
@@ -157,21 +188,16 @@ export type EnqueueInviteEmail = (
   jobId?: string
 ) => Promise<unknown>
 
-export type GetUserEmails = (userIds: string[]) => Promise<Map<string, string | null>>
-
-export type StampMembersLeft = (args: {
-  documentId: string
-  userIds?: readonly string[]
-  keepUserIds?: readonly string[]
-  now: Date
-}) => Promise<void>
-
-export interface SharingMirrorDeps {
-  writeDocumentAccess: typeof writeDocumentAccessMirror
-  upsertGrant: typeof upsertDocumentAccessGrant
-  deleteGrant: typeof deleteDocumentAccessGrant
-  syncGrants: typeof syncDocumentAccessGrants
+/** Cohesive user-directory adapter for Supabase profile, membership, email, and suppression reads. */
+export interface SharingDirectory {
+  getProfiles: GetOwnerProfiles
+  getWorkspaceMembers: GetWorkspaceMembers
+  getUserEmails: GetUserEmails
+  lookupUsersByEmail: LookupUsersByEmail
+  getSuppressedEmails: GetSuppressedEmails
 }
+
+export type SharingMirrorDeps = AccessMirrorDeps
 
 export interface InitDeps {
   prisma: PrismaClient
@@ -182,11 +208,7 @@ export interface InitDeps {
   consumeRateLimit?: ConsumeInviteRateLimit
   inviteLinkSecret?: string
   appUrl?: string
-  getOwnerProfiles?: GetOwnerProfiles
-  getWorkspaceMembers?: GetWorkspaceMembers
-  getUserEmails?: GetUserEmails
-  lookupUsersByEmail?: LookupUsersByEmail
-  getSuppressedEmails?: GetSuppressedEmails
+  directory?: Partial<SharingDirectory>
   validateEmails?: ValidateEmailsFn
   enqueueInviteEmail?: EnqueueInviteEmail
   mirror?: Partial<SharingMirrorDeps>

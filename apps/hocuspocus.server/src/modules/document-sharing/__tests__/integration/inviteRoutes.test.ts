@@ -13,6 +13,7 @@ import {
   verifyInviteLinkToken
 } from '../../domain/inviteTokens'
 import * as documentSharing from '../../index'
+import { defaultLookupUsersByEmail } from '../../infra/sharingStore'
 import {
   type ConsumeInviteRateLimit,
   type InitDeps,
@@ -96,7 +97,11 @@ interface HarnessOptions {
   suppressedEmails?: string[]
   invalidEmails?: string[]
   onValidateEmails?: (emails: readonly string[]) => Promise<void> | void
-  onCheckSuppressed?: (emails: readonly string[]) => Promise<void> | void
+  onCheckSuppressed?: (
+    emails: readonly string[],
+    matchedUsers: ReadonlyMap<string, MatchedEmailUser>
+  ) => Promise<void> | void
+  failEnqueueEmailFor?: (request: DocumentInviteEmailRequest) => boolean
   now?: Date
 }
 
@@ -405,32 +410,36 @@ function createInviteHarness(options: HarnessOptions = {}) {
     redis: options.redis,
     consumeRateLimit:
       options.consumeRateLimit ?? (options.redis === undefined ? defaultRateLimiter : undefined),
-    getOwnerProfiles: async (ids) =>
-      ids.map((id) => ({
-        id,
-        username: id === OWNER_ID ? 'alice' : 'member',
-        full_name: id === OWNER_ID ? 'Alice Owner' : 'Member User',
-        display_name: id === OWNER_ID ? 'Alice Owner' : 'Member User',
-        avatar_url: null,
-        avatar_updated_at: null
-      })),
-    getWorkspaceMembers: async () => [],
-    getUserEmails: async () => new Map(),
-    lookupUsersByEmail: async (emails) => {
-      const out = new Map<string, MatchedEmailUser>()
-      for (const email of emails) {
-        const hit = matchedMap.get(email.toLowerCase())
-        if (hit) out.set(email.toLowerCase(), hit)
+    directory: {
+      getProfiles: async (ids) =>
+        ids.map((id) => ({
+          id,
+          username: id === OWNER_ID ? 'alice' : 'member',
+          full_name: id === OWNER_ID ? 'Alice Owner' : 'Member User',
+          display_name: id === OWNER_ID ? 'Alice Owner' : 'Member User',
+          avatar_url: null,
+          avatar_updated_at: null
+        })),
+      getWorkspaceMembers: async () => [],
+      getUserEmails: async () => new Map(),
+      lookupUsersByEmail: async (emails) => {
+        const out = new Map<string, MatchedEmailUser>()
+        for (const email of emails) {
+          const hit = matchedMap.get(email.toLowerCase())
+          if (hit) out.set(email.toLowerCase(), hit)
+        }
+        return out
+      },
+      getSuppressedEmails: async (emails, matchedUsers) => {
+        await options.onCheckSuppressed?.(emails, matchedUsers)
+        const out = new Set<string>()
+        for (const email of emails) {
+          const lower = email.toLowerCase()
+          const matched = matchedUsers.get(lower)
+          if (suppressedSet.has(lower) && !matched?.emailReenabledAt) out.add(lower)
+        }
+        return out
       }
-      return out
-    },
-    getSuppressedEmails: async (emails) => {
-      await options.onCheckSuppressed?.(emails)
-      const out = new Set<string>()
-      for (const email of emails) {
-        if (suppressedSet.has(email.toLowerCase())) out.add(email.toLowerCase())
-      }
-      return out
     },
     validateEmails: async (emails) => {
       await options.onValidateEmails?.(emails)
@@ -441,6 +450,9 @@ function createInviteHarness(options: HarnessOptions = {}) {
       return out
     },
     enqueueInviteEmail: async (request, jobId) => {
+      if (options.failEnqueueEmailFor?.(request)) {
+        throw new Error('redis queue unavailable')
+      }
       queuedEmails.push({ request, jobId })
     },
     mirror: {
@@ -840,6 +852,10 @@ describe('document-sharing invite links, email invites, rate limits & settings',
     expect(h.queuedEmails.some((q) => q.request.recipientEmail === 'bounced@example.com')).toBe(
       false
     )
+    // Direct-grant emails carry recipientUserId so the worker verifies live access at send time.
+    expect(
+      h.queuedEmails.find((q) => q.request.recipientEmail === 'existing@example.com')?.request
+    ).toMatchObject({ isDirectGrant: true, recipientUserId: EXISTING_USER_ID })
     // Zero raw dpe_ tokens in any queued BullMQ payload.
     expect(JSON.stringify(h.queuedEmails)).not.toContain('dpe_')
 
@@ -1174,5 +1190,268 @@ describe('document-sharing invite links, email invites, rate limits & settings',
     ).toBe(true)
     expect(raceHarness.emailInvites.get(liveId)?.expiresAt).toEqual(initialExpiry)
     expect(raceHarness.queuedEmails).toEqual([])
+  })
+
+  test('preview and redeem reject below-floor dpi_ invite links with uniform 404', async () => {
+    const now = new Date('2026-12-07T12:00:00.000Z')
+    const staleCommentLinkId = randomUUID()
+    const editLinkId = randomUUID()
+
+    const h = createInviteHarness({
+      callerId: TARGET_ID,
+      callerEmail: 'target@example.com',
+      generalAccess: 'comment',
+      now,
+      links: [
+        {
+          id: staleCommentLinkId,
+          documentId: DOC_ID,
+          role: 'comment',
+          createdBy: OWNER_ID,
+          createdAt: now,
+          expiresAt: new Date(now.getTime() + 86_400_000),
+          revokedAt: null,
+          useCount: 0
+        },
+        {
+          id: editLinkId,
+          documentId: DOC_ID,
+          role: 'edit',
+          createdBy: OWNER_ID,
+          createdAt: now,
+          expiresAt: new Date(now.getTime() + 86_400_000),
+          revokedAt: null,
+          useCount: 0
+        }
+      ]
+    })
+
+    const belowToken = signInviteLinkToken(staleCommentLinkId, SECRET)
+    expect(
+      (await h.server.post('/api/documents/invites/preview', { token: belowToken })).status
+    ).toBe(404)
+    expect(
+      (await h.server.post('/api/documents/invites/redeem', { token: belowToken })).status
+    ).toBe(404)
+    expect(h.grants.has(TARGET_ID)).toBe(false)
+
+    // Above-floor link still previews and redeems cleanly.
+    const aboveToken = signInviteLinkToken(editLinkId, SECRET)
+    expect(
+      (await h.server.post('/api/documents/invites/preview', { token: aboveToken })).status
+    ).toBe(200)
+    expect(
+      (await h.server.post('/api/documents/invites/redeem', { token: aboveToken })).status
+    ).toBe(200)
+  })
+
+  test('createEmailInvites skips matchedUser.id === requesterId, survives pending enqueue failure, and resend honors emailReenabledAt and returns 503 on queue failure', async () => {
+    const now = new Date('2026-12-07T12:00:00.000Z')
+    const inviteId = randomUUID()
+    let seenMatchedOnResend = 0
+
+    const h = createInviteHarness({
+      callerId: FULL_ID,
+      callerEmail: 'stale-jwt-email@example.com',
+      now,
+      grants: [{ userId: FULL_ID, role: 'full' }],
+      matchedUsers: [
+        { id: FULL_ID, email: 'updated-self@example.com', emailReenabledAt: null },
+        {
+          id: EXISTING_USER_ID,
+          email: 'reenabled@example.com',
+          emailReenabledAt: '2026-12-07T11:00:00.000Z'
+        }
+      ],
+      suppressedEmails: ['reenabled@example.com'],
+      onCheckSuppressed: (_emails, matchedUsers) => {
+        seenMatchedOnResend = matchedUsers.size
+      },
+      failEnqueueEmailFor: (req) => req.recipientEmail === 'first@example.com',
+      emailInvites: [
+        {
+          id: inviteId,
+          documentId: DOC_ID,
+          email: 'reenabled@example.com',
+          role: 'edit',
+          invitedBy: OWNER_ID,
+          note: null,
+          expiresAt: new Date(now.getTime() + 86_400_000),
+          acceptedAt: null,
+          acceptedByUserId: null,
+          revokedAt: null,
+          createdAt: now
+        }
+      ]
+    })
+
+    // Self-match by userId returns skipped-self; mid-batch queue failure on first@ does NOT 500 second@.
+    const batchRes = await h.server.post(`/api/documents/${DOC_ID}/invites/email`, {
+      emails: ['updated-self@example.com', 'first@example.com', 'second@example.com'],
+      role: 'edit'
+    })
+    expect(batchRes.status).toBe(200)
+    const batchResults = (await batchRes.json()).data.results
+    expect(batchResults.map((r: any) => [r.email, r.status])).toEqual([
+      ['updated-self@example.com', 'skipped-self'],
+      ['first@example.com', 'invited'],
+      ['second@example.com', 'invited']
+    ])
+    expect(h.queuedEmails.map((q) => q.request.recipientEmail)).toEqual(['second@example.com'])
+
+    // Resend looks up matched user so admin email_reenabled_at bypasses suppression.
+    const resendOk = await h.server.post(
+      `/api/documents/${DOC_ID}/invites/email/${inviteId}/resend`,
+      {}
+    )
+    expect(resendOk.status).toBe(200)
+    expect(seenMatchedOnResend).toBe(1)
+
+    // Resend returns 503 SERVICE_UNAVAILABLE when mail enqueue fails.
+    const failResendH = createInviteHarness({
+      callerId: OWNER_ID,
+      now,
+      failEnqueueEmailFor: () => true,
+      emailInvites: [
+        {
+          id: inviteId,
+          documentId: DOC_ID,
+          email: 'pending@example.com',
+          role: 'view',
+          invitedBy: OWNER_ID,
+          note: null,
+          expiresAt: new Date(now.getTime() + 86_400_000),
+          acceptedAt: null,
+          acceptedByUserId: null,
+          revokedAt: null,
+          createdAt: now
+        }
+      ]
+    })
+    const resendFail = await failResendH.server.post(
+      `/api/documents/${DOC_ID}/invites/email/${inviteId}/resend`,
+      {}
+    )
+    expect(resendFail.status).toBe(503)
+    expect((await resendFail.json()).error.code).toBe('SERVICE_UNAVAILABLE')
+  })
+
+  test('defaultLookupUsersByEmail enforces ADR-0005 confirmed non-anonymous auth accounts and fails closed with 503 on Auth outage', async () => {
+    const rowsByEmail: Record<string, Array<Record<string, unknown>>> = {
+      'confirmed@example.com': [
+        {
+          id: EXISTING_USER_ID,
+          email: 'confirmed@example.com',
+          deleted_at: null,
+          email_reenabled_at: null
+        }
+      ],
+      'unconfirmed@example.com': [
+        {
+          id: TARGET_ID,
+          email: 'unconfirmed@example.com',
+          deleted_at: null,
+          email_reenabled_at: null
+        }
+      ],
+      'anon@example.com': [
+        { id: EDIT_ID, email: 'anon@example.com', deleted_at: null, email_reenabled_at: null }
+      ],
+      'mismatch@example.com': [
+        { id: FULL_ID, email: 'mismatch@example.com', deleted_at: null, email_reenabled_at: null }
+      ]
+    }
+    const authById: Record<string, { data: { user: unknown }; error: unknown }> = {
+      [EXISTING_USER_ID]: {
+        data: {
+          user: {
+            email: 'confirmed@example.com',
+            email_confirmed_at: '2026-12-01T00:00:00Z',
+            is_anonymous: false
+          }
+        },
+        error: null
+      },
+      [TARGET_ID]: {
+        data: {
+          user: {
+            email: 'unconfirmed@example.com',
+            email_confirmed_at: null,
+            is_anonymous: false
+          }
+        },
+        error: null
+      },
+      [EDIT_ID]: {
+        data: {
+          user: {
+            email: 'anon@example.com',
+            email_confirmed_at: '2026-12-01T00:00:00Z',
+            is_anonymous: true
+          }
+        },
+        error: null
+      },
+      [FULL_ID]: {
+        data: {
+          user: {
+            email: 'different@example.com',
+            email_confirmed_at: '2026-12-01T00:00:00Z',
+            is_anonymous: false
+          }
+        },
+        error: null
+      }
+    }
+
+    const fakeSupabase = {
+      from: () => ({
+        select: () => ({
+          ilike: (_col: string, pattern: string) => ({
+            is: () => ({
+              limit: async () => ({
+                data: rowsByEmail[pattern.replace(/\\/g, '')] ?? [],
+                error: null
+              })
+            })
+          })
+        })
+      }),
+      auth: {
+        admin: {
+          getUserById: async (id: string) =>
+            authById[id] ?? { data: { user: null }, error: { status: 404 } }
+        }
+      }
+    } as any
+
+    const matched = await defaultLookupUsersByEmail(
+      [
+        'confirmed@example.com',
+        'unconfirmed@example.com',
+        'anon@example.com',
+        'mismatch@example.com'
+      ],
+      fakeSupabase
+    )
+    expect([...matched.keys()]).toEqual(['confirmed@example.com'])
+    expect(matched.get('confirmed@example.com')?.id).toBe(EXISTING_USER_ID)
+
+    // Transient Auth error fails closed with 503.
+    const outageSupabase = {
+      ...fakeSupabase,
+      auth: {
+        admin: {
+          getUserById: async () => ({
+            data: { user: null },
+            error: { status: 500, message: 'down' }
+          })
+        }
+      }
+    } as any
+
+    await expect(
+      defaultLookupUsersByEmail(['confirmed@example.com'], outageSupabase)
+    ).rejects.toMatchObject({ statusCode: 503 })
   })
 })

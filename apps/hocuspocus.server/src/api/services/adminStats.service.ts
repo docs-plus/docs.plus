@@ -1,14 +1,11 @@
 import type { PrismaClient } from '../../generated/prisma/client'
-import { publishDocumentAccessEvent } from '../../lib/accessRealtime'
 import {
   type GeneralAccess,
-  isAccessNarrowing,
   resolveGeneralAccess,
   resolveNextAccessFromLegacyFlags
 } from '../../lib/documentAccess'
-import { writeDocumentAccessMirror } from '../../lib/documentAccessMirror'
+import { isMirrorUnavailableError, transitionDocumentAccess } from '../../lib/documentAccessMirror'
 import { adminLogger } from '../../lib/logger'
-import { forgetPadCards } from '../../lib/padLinkCards'
 import { parseSupabaseArray, supabaseUsersArraySchema } from '../../schemas/supabase.schema'
 import { getSupabaseClient, supabaseRest } from '../utils/supabase'
 import { fetchByIds } from '../utils/supabaseFetchByIds'
@@ -421,123 +418,136 @@ export async function updateDocumentFlags(
   id: number,
   updateData: { isPrivate?: boolean; readOnly?: boolean }
 ): Promise<UpdateDocumentFlagsResult> {
-  const existing = await prisma.documentMetadata.findUnique({
+  const target = await prisma.documentMetadata.findUnique({
     where: { id },
-    select: {
-      id: true,
-      documentId: true,
-      slug: true,
-      title: true,
-      generalAccess: true,
-      isPrivate: true,
-      readOnly: true,
-      ownerId: true,
-      deletedAt: true,
-      updatedAt: true
-    }
+    select: { documentId: true }
   })
+  if (!target) return { status: 'not_found' }
 
-  if (!existing) return { status: 'not_found' }
-  if (existing.deletedAt !== null) {
-    return { status: 'conflict', message: 'Cannot change access flags on a trashed document' }
-  }
-  if (
-    existing.ownerId === null &&
-    (updateData.isPrivate === true || updateData.readOnly === true)
-  ) {
-    return {
-      status: 'conflict',
-      message: 'Cannot lock an ownerless document; assign an owner first'
-    }
-  }
+  try {
+    const outcome = await transitionDocumentAccess<
+      {
+        before: { generalAccess: GeneralAccess; isPrivate: boolean; readOnly: boolean }
+        document: { id: number; docId: string; title: string | null; updatedAt: Date }
+      },
+      Extract<UpdateDocumentFlagsResult, { status: 'not_found' | 'conflict' }>
+    >({
+      prisma,
+      documentId: target.documentId,
+      effects: { logger: adminLogger },
+      prepare: async (tx) => {
+        const existing = await tx.documentMetadata.findUnique({
+          where: { id },
+          select: {
+            id: true,
+            documentId: true,
+            slug: true,
+            title: true,
+            generalAccess: true,
+            isPrivate: true,
+            readOnly: true,
+            ownerId: true,
+            deletedAt: true,
+            updatedAt: true
+          }
+        })
+        if (!existing) return { proceed: false as const, value: { status: 'not_found' as const } }
+        if (existing.deletedAt !== null) {
+          return {
+            proceed: false as const,
+            value: {
+              status: 'conflict' as const,
+              message: 'Cannot change access flags on a trashed document'
+            }
+          }
+        }
+        if (
+          existing.ownerId === null &&
+          (updateData.isPrivate === true || updateData.readOnly === true)
+        ) {
+          return {
+            proceed: false as const,
+            value: {
+              status: 'conflict' as const,
+              message: 'Cannot lock an ownerless document; assign an owner first'
+            }
+          }
+        }
 
-  const prevGeneralAccess = resolveGeneralAccess(existing)
-  const next = resolveNextAccessFromLegacyFlags({
-    existing,
-    isPrivate: updateData.isPrivate,
-    readOnly: updateData.readOnly
-  })
-  const nextPrivate = next.isPrivate
-  const nextReadOnly = next.readOnly
-  const nextGeneralAccess = next.generalAccess
+        const prevGeneralAccess = resolveGeneralAccess(existing)
+        const next = resolveNextAccessFromLegacyFlags({
+          existing,
+          isPrivate: updateData.isPrivate,
+          readOnly: updateData.readOnly
+        })
+        const anyFlagChanged =
+          next.isPrivate !== existing.isPrivate ||
+          next.readOnly !== existing.readOnly ||
+          next.generalAccess !== prevGeneralAccess
+        const requestedFlagChange =
+          updateData.isPrivate !== undefined || updateData.readOnly !== undefined
 
-  const privateChanged = nextPrivate !== existing.isPrivate
-  const readOnlyChanged = nextReadOnly !== existing.readOnly
-  const generalAccessChanged = nextGeneralAccess !== prevGeneralAccess
-  const narrowing = isAccessNarrowing(prevGeneralAccess, nextGeneralAccess)
+        const metaResult = {
+          before: {
+            generalAccess: prevGeneralAccess,
+            isPrivate: existing.isPrivate,
+            readOnly: existing.readOnly
+          },
+          document: {
+            id: existing.id,
+            docId: existing.slug,
+            title: existing.title,
+            updatedAt: existing.updatedAt
+          }
+        }
 
-  // Narrowing writes the mirror before Postgres so a failed mirror leaves Prisma unchanged.
-  if (narrowing) {
-    try {
-      await writeDocumentAccessMirror({
-        documentId: existing.documentId,
-        generalAccess: nextGeneralAccess,
-        isPrivate: nextPrivate,
-        ownerId: existing.ownerId,
-        isDeleted: false
-      })
-    } catch (err) {
-      adminLogger.error({ err, documentId: existing.documentId }, 'Access mirror write failed')
-      return { status: 'mirror_unavailable', message: 'Failed to sync document access mirror' }
-    }
-  }
-
-  // Raw SQL so admin flag toggles never bump updatedAt (which would reset daysInactive in Stale Audit).
-  if (privateChanged || readOnlyChanged || generalAccessChanged) {
-    await prisma.$executeRaw`
-      UPDATE "DocumentMetadata"
-      SET
-        "generalAccess" = ${nextGeneralAccess}::"DocumentGeneralAccess",
-        "isPrivate" = ${nextPrivate},
-        "readOnly" = ${nextReadOnly}
-      WHERE id = ${id}
-    `
-  }
-
-  if (narrowing) void forgetPadCards(existing.slug)
-
-  if (privateChanged || readOnlyChanged || generalAccessChanged) {
-    void publishDocumentAccessEvent({
-      documentId: existing.documentId,
-      ...(generalAccessChanged ? { generalAccess: nextGeneralAccess } : {}),
-      ...(privateChanged ? { isPrivate: nextPrivate } : {}),
-      ...(readOnlyChanged ? { readOnly: nextReadOnly } : {}),
-      ownerId: existing.ownerId,
-      timestamp: new Date().toISOString()
+        return {
+          proceed: true as const,
+          existed: true,
+          slug: existing.slug,
+          ownerId: existing.ownerId,
+          prevGeneralAccess,
+          nextGeneralAccess: next.generalAccess,
+          repairMirror: requestedFlagChange,
+          writeMetadata: async (writeTx, flags) => {
+            // Raw SQL so admin flag toggles never bump updatedAt (which resets daysInactive in Stale Audit).
+            if (anyFlagChanged) {
+              await writeTx.$executeRaw`
+                UPDATE "DocumentMetadata"
+                SET
+                  "generalAccess" = ${flags.generalAccess}::"DocumentGeneralAccess",
+                  "isPrivate" = ${flags.isPrivate},
+                  "readOnly" = ${flags.readOnly}
+                WHERE id = ${id}
+              `
+            }
+            return { result: metaResult, slug: existing.slug, ownerId: existing.ownerId }
+          }
+        }
+      }
     })
-  }
 
-  if ((privateChanged || generalAccessChanged) && !narrowing) {
-    try {
-      await writeDocumentAccessMirror({
-        documentId: existing.documentId,
-        generalAccess: nextGeneralAccess,
-        isPrivate: nextPrivate,
-        ownerId: existing.ownerId,
-        isDeleted: false
-      })
-    } catch (err) {
-      adminLogger.error({ err, documentId: existing.documentId }, 'Access mirror write failed')
+    if (outcome.status === 'aborted') return outcome.value
+    if (outcome.status === 'grant-limit-exceeded') {
+      return { status: 'conflict', message: 'Document grant cap exceeded' }
+    }
+
+    return {
+      status: 'ok',
+      before: outcome.result.before,
+      document: {
+        ...outcome.result.document,
+        generalAccess: outcome.generalAccess,
+        isPrivate: outcome.isPrivate,
+        readOnly: outcome.readOnly
+      }
+    }
+  } catch (err) {
+    if (isMirrorUnavailableError(err)) {
+      adminLogger.error({ err, documentId: target.documentId }, 'Access mirror write failed')
       return { status: 'mirror_unavailable', message: 'Failed to sync document access mirror' }
     }
-  }
-
-  return {
-    status: 'ok',
-    before: {
-      generalAccess: prevGeneralAccess,
-      isPrivate: existing.isPrivate,
-      readOnly: existing.readOnly
-    },
-    document: {
-      id: existing.id,
-      docId: existing.slug,
-      title: existing.title,
-      generalAccess: nextGeneralAccess,
-      isPrivate: nextPrivate,
-      readOnly: nextReadOnly,
-      updatedAt: existing.updatedAt
-    }
+    throw err
   }
 }
 
