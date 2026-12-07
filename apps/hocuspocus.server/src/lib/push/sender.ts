@@ -16,6 +16,7 @@ import { pushSubscriptionsDeactivatedTotal } from '../metrics'
 import { readCappedBody } from '../readCappedBody'
 import { createPublicAddressResolver, isSafeUrl, type PublicAddressResolver } from '../ssrf'
 import { getServiceRoleClient } from '../supabase'
+import { trustedAvatarUrl } from '../trustedAvatarUrl'
 
 export const MAX_PUSH_PAYLOAD_BYTES = 3_000
 
@@ -215,13 +216,14 @@ function truncateUtf8Bytes(value: string, maxBytes: number): string {
  */
 export function buildPushPayload(
   request: PushNotificationRequest,
-  maxBytes = MAX_PUSH_PAYLOAD_BYTES
+  maxBytes = MAX_PUSH_PAYLOAD_BYTES,
+  allowedStorageOrigin = config.supabase.url
 ): string {
   const payload: Record<string, string | undefined> = {
     notification_id: request.notification_id,
     type: request.type,
     sender_name: request.sender_name,
-    sender_avatar: request.sender_avatar,
+    sender_avatar: trustedAvatarUrl(request.sender_avatar, allowedStorageOrigin) ?? undefined,
     message_preview: request.message_preview,
     action_url: request.action_url,
     channel_id: request.channel_id
@@ -245,7 +247,7 @@ export function buildPushPayload(
   trimField('message_preview')
   if (Buffer.byteLength(encoded, 'utf8') <= maxBytes) return encoded
 
-  // Huge avatar URLs (e.g. data URIs) can consume the entire budget; drop before names/links.
+  // Long avatar URLs can consume the payload budget; drop before names/links.
   if (payload.sender_avatar) {
     delete payload.sender_avatar
     encoded = JSON.stringify(payload)

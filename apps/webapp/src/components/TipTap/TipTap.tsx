@@ -24,6 +24,7 @@ import { TIPTAP_NODES, type Transaction } from '@types'
 import { type CaretUser, getCursorUser } from '@utils/getCursorUser'
 import { captureMessageOnce } from '@utils/observability'
 import { sanitizeDiagramSvg } from '@utils/sanitizeContent'
+import { trustedAvatarUrl } from '@utils/trustedAvatarUrl'
 import bash from 'highlight.js/lib/languages/bash'
 import css from 'highlight.js/lib/languages/css'
 import js from 'highlight.js/lib/languages/javascript'
@@ -243,7 +244,16 @@ const Editor = ({
       pasteTitle: provider ? padPasteTitle : undefined
     }),
     HyperMultimediaKit.configure({
-      Image: { inline: true, allowBase64: true },
+      Image: {
+        inline: true,
+        allowBase64: true,
+        HTMLAttributes: { loading: 'lazy', decoding: 'async' }
+      },
+      Youtube: { HTMLAttributes: { loading: 'lazy' } },
+      Vimeo: { HTMLAttributes: { loading: 'lazy' } },
+      Loom: { HTMLAttributes: { loading: 'lazy' } },
+      SoundCloud: { HTMLAttributes: { loading: 'lazy' } },
+      Spotify: { HTMLAttributes: { loading: 'lazy' } },
       // Host-agnostic toolbar: desktop floating toolbar, mobile bottom-sheet.
       mediaToolbar: getMediaToolbarFactory(!!isMobile),
       mediaToolbarIcons: createLucideToolbarIcons(),
@@ -340,8 +350,6 @@ const Editor = ({
 
 const USER_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const AVATAR_STAMP_PATTERN = /^[0-9TZ:.+\- ]{1,40}$/
-// Google is the only OAuth provider, and it serves profile photos from lhN hosts.
-const OAUTH_AVATAR_HOST_PATTERN = /^lh\d+\.googleusercontent\.com$/
 
 // Same face inputs as Avatar: bucket when id + avatarUpdatedAt, else OAuth src.
 const resolveCaretAvatarUrl = (caretUser: CaretUser): string | null => {
@@ -349,15 +357,7 @@ const resolveCaretAvatarUrl = (caretUser: CaretUser): string | null => {
   if (USER_ID_PATTERN.test(caretUser.id) && AVATAR_STAMP_PATTERN.test(stamp)) {
     return Config.app.profile.getAvatarURL(caretUser.id, stamp)
   }
-  if (!caretUser.avatarUrl) return null
-  try {
-    const url = new URL(caretUser.avatarUrl)
-    return url.protocol === 'https:' && OAUTH_AVATAR_HOST_PATTERN.test(url.hostname)
-      ? url.href
-      : null
-  } catch {
-    return null
-  }
+  return trustedAvatarUrl(caretUser.avatarUrl)
 }
 
 const getCollaborationCaretConfig = (provider: HocuspocusProvider) => {

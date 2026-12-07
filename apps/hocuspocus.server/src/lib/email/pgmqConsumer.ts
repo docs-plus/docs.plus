@@ -32,6 +32,7 @@ import {
   resolvePadRow
 } from '../pgmqConsumer'
 import { getOwnerProfiles } from '../profiles'
+import { trustedAvatarUrl } from '../trustedAvatarUrl'
 import { isUuid } from '../uuid'
 import { emailQueueIds, updateSupabaseEmailStatuses } from './delivery'
 import {
@@ -75,6 +76,7 @@ export interface EmailPgmqConsumerDeps {
   settleStatuses?: typeof updateSupabaseEmailStatuses
   computeChanges?: ComputeDocumentChanges
   appUrl?: string
+  supabaseUrl?: string
   retentionDays?: number
   now?: () => number
   logger?: Logger
@@ -93,6 +95,7 @@ export function createEmailPgmqConsumer(deps: EmailPgmqConsumerDeps): PgmqConsum
   const settleStatuses = deps.settleStatuses ?? updateSupabaseEmailStatuses
   const now = deps.now ?? Date.now
   const resolveAppUrl = () => deps.appUrl ?? config.email.appUrl
+  const resolveSupabaseUrl = () => deps.supabaseUrl ?? config.supabase.url
   const resolveRetentionDays = () => deps.retentionDays ?? config.worker.autosaveRetentionDays
 
   const computeDocumentChanges =
@@ -187,7 +190,8 @@ export function createEmailPgmqConsumer(deps: EmailPgmqConsumerDeps): PgmqConsum
       const { documents: built, queueIdsByDocument } = buildDigestDocuments(
         notifications,
         metaById,
-        appUrl
+        appUrl,
+        resolveSupabaseUrl()
       )
       let enriched: DigestDocument[] = built
       try {
@@ -402,7 +406,8 @@ export function createEmailPgmqConsumer(deps: EmailPgmqConsumerDeps): PgmqConsum
         recipient_id: payload.recipient_id || '',
         sender_name: payload.sender_name || 'Someone',
         sender_id: payload.sender_id,
-        sender_avatar_url: payload.sender_avatar_url || undefined,
+        sender_avatar_url:
+          trustedAvatarUrl(payload.sender_avatar_url, resolveSupabaseUrl()) ?? undefined,
         notification_type: normaliseNotificationType(payload.notification_type),
         message_preview: payload.message_preview || '',
         document_id: link.documentId,

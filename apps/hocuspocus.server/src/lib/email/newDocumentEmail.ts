@@ -11,6 +11,7 @@ import type { EmailJobData, GenericEmailRequest } from '../../types/email.types'
 import { emailLogger } from '../logger'
 import { padLink } from '../padLink'
 import { getRedisClient } from '../redis'
+import { trustedAvatarUrl } from '../trustedAvatarUrl'
 import { TIMED_OUT, withinTimeout } from '../withinTimeout'
 import { deterministicJobId, queueEmail } from './queue'
 
@@ -91,6 +92,7 @@ export const sendNewDocumentNotification = async (
   }
 
   const appUrl = config.email.appUrl
+  const supabaseUrl = config.supabase.url
   const documentUrl = padLink(params.slug, { kind: 'document' }, appUrl)
   const creatorDisplay = params.creatorName || params.creatorEmail || 'Anonymous'
   const createdIso = params.createdAt.toISOString()
@@ -100,11 +102,12 @@ export const sendNewDocumentNotification = async (
     documentUrl,
     creatorName: creatorDisplay,
     creatorEmail: params.creatorEmail,
-    creatorAvatarUrl: params.creatorAvatarUrl,
+    creatorAvatarUrl: trustedAvatarUrl(params.creatorAvatarUrl, supabaseUrl) ?? undefined,
     createdAt: createdIso,
     slug: params.slug,
     documentId: params.documentId,
     appUrl,
+    supabaseUrl,
     year: params.createdAt.getUTCFullYear()
   })
 

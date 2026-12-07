@@ -2,8 +2,6 @@ import { UserProfileDialog } from '@components/ui/dialogs/UserProfileDialog'
 import { userProfileDialogOpenConfig } from '@components/ui/dialogs/userProfileDialogOpenConfig'
 import { Tooltip } from '@components/ui/Tooltip'
 import Config from '@config'
-import { Avatar as DicebearAvatar, Style } from '@dicebear/core'
-import lorelei from '@dicebear/styles/lorelei.json' with { type: 'json' }
 import { Placement } from '@floating-ui/react'
 import { type IconName, Icons } from '@icons'
 import { useStore } from '@stores'
@@ -15,6 +13,7 @@ import {
   type AvatarSize,
   SIZE_CLASSES
 } from '@utils/avatarStackGeometry'
+import { trustedAvatarUrl } from '@utils/trustedAvatarUrl'
 import { twMerge } from '@utils/twMerge'
 import { forwardRef, type Ref, useCallback, useEffect, useMemo, useState } from 'react'
 
@@ -28,12 +27,46 @@ const ACTIVITY_ICONS: Record<PresenceActivity, IconName> = {
   recordingVoice: 'mic'
 }
 
-// Style validates and clones the definition; reuse it so each seed skips a re-parse.
-const loreleiStyle = new Style(lorelei)
+type FallbackAvatarRenderer = (seed: string) => string
 
-const createFallbackAvatarUri = (seed: string): string => {
-  const svg = new DicebearAvatar(loreleiStyle, { seed }).toString()
-  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`
+let cachedFallbackRenderer: FallbackAvatarRenderer | null = null
+let fallbackLoaderPromise: Promise<FallbackAvatarRenderer | null> | null = null
+
+function loadDicebearRenderer(): Promise<FallbackAvatarRenderer | null> {
+  return Promise.all([import('@dicebear/core'), import('@dicebear/styles/lorelei.json')])
+    .then(([{ Avatar: DicebearAvatar, Style }, loreleiModule]) => {
+      const lorelei = 'default' in loreleiModule ? loreleiModule.default : loreleiModule
+      // Style validates and clones the definition; reuse it so each seed skips a re-parse.
+      const loreleiStyle = new Style(lorelei)
+      cachedFallbackRenderer = (seed: string) => {
+        const svg = new DicebearAvatar(loreleiStyle, { seed }).toString()
+        return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`
+      }
+      return cachedFallbackRenderer
+    })
+    .catch(() => {
+      // Failed chunk load must not poison the cache so a later render can retry.
+      fallbackLoaderPromise = null
+      return null
+    })
+}
+
+function loadFallbackRendererOnIdle(): Promise<FallbackAvatarRenderer | null> {
+  if (cachedFallbackRenderer) return Promise.resolve(cachedFallbackRenderer)
+  if (fallbackLoaderPromise) return fallbackLoaderPromise
+
+  fallbackLoaderPromise = new Promise((resolve) => {
+    const run = () => {
+      void loadDicebearRenderer().then(resolve)
+    }
+    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+      window.requestIdleCallback(run, { timeout: 2000 })
+    } else {
+      setTimeout(run, 1)
+    }
+  })
+
+  return fallbackLoaderPromise
 }
 
 export type AvatarActivity = PresenceActivity | 'typing'
@@ -74,28 +107,55 @@ export const Avatar = forwardRef<HTMLElement, AvatarProps>(function Avatar(
 ) {
   const openDialog = useStore((state) => state.openDialog)
   const [imageSource, setImageSource] = useState<AvatarImageSource>('bucket')
+  const [dicebearReady, setDicebearReady] = useState(() => cachedFallbackRenderer !== null)
 
   const { id, src, avatarUpdatedAt, displayName } = resolveFace(face)
   const label = alt ?? displayName ?? 'User avatar'
 
   const bucketSrc = useMemo(() => {
     if (!id || !avatarUpdatedAt || !process.env.NEXT_PUBLIC_SUPABASE_URL) return null
-    return Config.app.profile.getAvatarURL(id, String(avatarUpdatedAt))
+    return trustedAvatarUrl(
+      Config.app.profile.getAvatarURL(id, String(avatarUpdatedAt)),
+      process.env.NEXT_PUBLIC_SUPABASE_URL
+    )
   }, [id, avatarUpdatedAt])
 
-  const remoteSrc = src?.trim() || null
+  const remoteSrc = useMemo(
+    () => trustedAvatarUrl(src, process.env.NEXT_PUBLIC_SUPABASE_URL),
+    [src]
+  )
 
   useEffect(() => {
     setImageSource('bucket')
   }, [id, bucketSrc, remoteSrc])
 
-  // DiceBear only runs once no real photo is available, so avatars with a
-  // bucket or OAuth image never pay for a generated SVG they discard.
+  const photoSrc =
+    imageSource === 'bucket' && bucketSrc
+      ? bucketSrc
+      : imageSource !== 'fallback' && remoteSrc
+        ? remoteSrc
+        : null
+
+  const needsFallback = photoSrc === null
+  const fallbackSeed = id || alt || displayName || FALLBACK_SEED
+
+  // Load DiceBear on idle only when no real photo is available or the photo failed.
+  useEffect(() => {
+    if (!needsFallback || dicebearReady) return
+    let cancelled = false
+    void loadFallbackRendererOnIdle().then((renderer) => {
+      if (!cancelled && renderer) setDicebearReady(true)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [needsFallback, dicebearReady])
+
   const imgSrc = useMemo(() => {
-    if (imageSource === 'bucket' && bucketSrc) return bucketSrc
-    if (imageSource !== 'fallback' && remoteSrc) return remoteSrc
-    return createFallbackAvatarUri(id || alt || displayName || FALLBACK_SEED)
-  }, [imageSource, bucketSrc, remoteSrc, id, alt, displayName])
+    if (photoSrc) return photoSrc
+    if (!dicebearReady || !cachedFallbackRenderer) return null
+    return cachedFallbackRenderer(fallbackSeed)
+  }, [photoSrc, dicebearReady, fallbackSeed])
 
   const handleError = useCallback(() => {
     setImageSource((current) =>
@@ -126,7 +186,7 @@ export const Avatar = forwardRef<HTMLElement, AvatarProps>(function Avatar(
     className
   )
 
-  const image = (
+  const image = imgSrc ? (
     <img
       alt={label}
       src={imgSrc}
@@ -137,6 +197,8 @@ export const Avatar = forwardRef<HTMLElement, AvatarProps>(function Avatar(
           'shadow-[inset_0_0_0_1px_color-mix(in_oklch,var(--color-base-content)_6%,transparent)]'
       )}
     />
+  ) : (
+    <span aria-hidden className="skeleton block size-full rounded-full" />
   )
 
   const ActivityIcon = activity && activity !== 'typing' ? Icons[ACTIVITY_ICONS[activity]] : null

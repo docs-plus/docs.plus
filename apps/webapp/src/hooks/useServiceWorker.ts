@@ -10,10 +10,47 @@ const reportSwIssue = (kind: string, detail: unknown) =>
     extra: { detail: detail instanceof Error ? detail.message : String(detail ?? '') }
   })
 
+const HTTPS_OR_HTTP_PREFIX = /^https?:\/\//i
+
+function hasControlOrBackslash(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f || code === 0x5c) return true
+  }
+  return false
+}
+
+/** Builds `/sw.js` with the configured Supabase origin for push avatar checks. */
+export function getServiceWorkerUrl(
+  supabaseUrl: string | undefined = process.env.NEXT_PUBLIC_SUPABASE_URL
+): string {
+  if (typeof supabaseUrl !== 'string') return '/sw.js'
+  const trimmed = supabaseUrl.trim()
+  if (!trimmed || hasControlOrBackslash(trimmed) || !HTTPS_OR_HTTP_PREFIX.test(trimmed)) {
+    return '/sw.js'
+  }
+  const afterScheme = trimmed.slice(trimmed.indexOf('://') + 3)
+  const authorityEnd = afterScheme.search(/[/?#]/)
+  const authority = authorityEnd === -1 ? afterScheme : afterScheme.slice(0, authorityEnd)
+  if (authority.includes('@')) return '/sw.js'
+
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.username || parsed.password) return '/sw.js'
+    const isHttps = parsed.protocol === 'https:'
+    const isLocalHttp =
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    if (!isHttps && !isLocalHttp) return '/sw.js'
+    return `/sw.js?supabaseOrigin=${encodeURIComponent(parsed.origin)}`
+  } catch {
+    return '/sw.js'
+  }
+}
+
 /**
- * Keeps PWA clients on the newest deploy: next-pwa registers sw.js, this hook
- * sends SKIP_WAITING when a new one installs and reloads when it replaces a controller.
- * Update checks run on load, visibilitychange, focus, online, and a 10-min poll.
+ * Registers `/sw.js` in production with the Supabase origin and keeps PWA clients updated.
+ * Sends SKIP_WAITING on install and reloads on controllerchange; checks run on load, focus, online, and 10m poll.
  */
 const useServiceWorker = () => {
   const activateWaitingWorker = useCallback(() => {
@@ -113,6 +150,10 @@ const useServiceWorker = () => {
     window.addEventListener('focus', checkForUpdates)
     window.addEventListener('online', checkForUpdates)
 
+    if (process.env.NODE_ENV === 'production' && process.env.NEXT_PUBLIC_E2E !== 'true') {
+      navigator.serviceWorker.register(getServiceWorkerUrl(), { scope: '/' }).catch(() => {})
+    }
+
     navigator.serviceWorker.ready
       .then((reg) => {
         if (disposed) return
@@ -126,6 +167,7 @@ const useServiceWorker = () => {
 
         registeredUpdateFoundHandler = () => handleUpdateFound(reg)
         reg.addEventListener('updatefound', registeredUpdateFoundHandler)
+        if (reg.installing) handleUpdateFound(reg)
 
         reg.update().catch(() => {})
       })

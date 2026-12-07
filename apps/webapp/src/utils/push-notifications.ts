@@ -1,3 +1,5 @@
+import { getServiceWorkerUrl } from '@hooks/useServiceWorker'
+
 import { getDevicePlatform } from './platform'
 
 const VAPID_PUBLIC_KEY = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY
@@ -67,13 +69,14 @@ const BROWSER_MATCHERS: readonly (readonly [matches: (ua: string) => boolean, la
   [(ua) => ua.includes('Edg'), 'Edge']
 ]
 
+// iPhone and iPad UAs contain "Mac OS X"; Android UAs contain "Linux", so match them first.
 const PLATFORM_MATCHERS: readonly (readonly [token: string, label: string])[] = [
-  ['Mac', 'Mac'],
-  ['Windows', 'Windows'],
-  ['Linux', 'Linux'],
   ['iPhone', 'iPhone'],
   ['iPad', 'iPad'],
-  ['Android', 'Android']
+  ['Mac', 'Mac'],
+  ['Windows', 'Windows'],
+  ['Android', 'Android'],
+  ['Linux', 'Linux']
 ]
 
 function getDeviceName(): string {
@@ -282,7 +285,7 @@ async function resolveActiveRegistration(): Promise<ServiceWorkerRegistration> {
     if (existing.active || (await waitForServiceWorkerActive(existing, 2_000))) return existing
   }
   try {
-    const newReg = await navigator.serviceWorker.register('/sw.js', { scope: '/' })
+    const newReg = await navigator.serviceWorker.register(getServiceWorkerUrl(), { scope: '/' })
     if (newReg.active || (await waitForServiceWorkerActive(newReg, 5_000))) return newReg
   } catch (err) {
     const classified = classifySubscribeError(err)

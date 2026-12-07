@@ -38,7 +38,8 @@ const withPWA = require('next-pwa')({
   dest: 'public',
   // Fixture suites need a stable page; worker activation otherwise reloads mid-test.
   disable: !isProduction || isE2E,
-  register: true,
+  // useServiceWorker registers /sw.js with ?supabaseOrigin=... for push avatar checks.
+  register: false,
   skipWaiting: false,
   // next-pwa defaults this on, and reloads the page the moment the network returns.
   // On a phone that costs the caret, the scroll spot and any unsent draft.
@@ -441,7 +442,7 @@ module.exports = withPWA({
 // build stays capture-only and byte-identical (no upload plugin activity).
 module.exports = withSentryConfig(module.exports, {
   silent: true,
-  bundleSizeOptimizations: { excludeDebugStatements: true },
+  bundleSizeOptimizations: { excludeDebugStatements: true, excludeTracing: true },
   ...(process.env.SENTRY_AUTH_TOKEN
     ? {
         telemetry: false,

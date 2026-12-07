@@ -17,6 +17,7 @@ import type {
 } from '../../types/email.types'
 import { openableSlug, padLink, type PadLinkRow } from '../padLink'
 import { sanitizePlainText } from '../sanitizePlainText'
+import { trustedAvatarUrl } from '../trustedAvatarUrl'
 import { RAW_OR_HYPHENATED_UUID_PATTERN } from '../uuid'
 
 export const DEFAULT_DIGEST_MAX_KB = 90
@@ -274,7 +275,8 @@ function reviewChangesUrlFor(docUrl: string): string {
 export function buildDigestDocuments(
   notifications: DigestRawNotification[],
   visible: Map<string, DigestDocumentMeta>,
-  appUrl: string
+  appUrl: string,
+  supabaseUrl?: string
 ): BuiltDigest {
   const documents = new Map<
     string,
@@ -328,7 +330,7 @@ export function buildDigestDocuments(
     doc.channels.get(chKey)!.notifications.push({
       type: normaliseNotificationType(n.notification_type),
       sender_name: n.sender_name,
-      sender_avatar_url: n.sender_avatar_url || undefined,
+      sender_avatar_url: trustedAvatarUrl(n.sender_avatar_url, supabaseUrl) ?? undefined,
       message_preview: sanitizePlainText(n.message_preview, 200),
       action_url: '',
       created_at: n.created_at
@@ -491,6 +493,19 @@ export function planDigestMails(
 }
 
 /**
+ * Clamps a change-window start to the retention floor (when pruning is enabled)
+ * and never past `now`. Shared by the change digest and MCP `get_changes` (#345).
+ */
+export function clampChangeWindowStart(start: Date, now: Date, retentionDays: number): Date {
+  // 0 disables pruning entirely (env.schema.ts), so there is no floor to clamp to.
+  const floor =
+    retentionDays > 0 ? now.getTime() - retentionDays * DAY_MS : Number.NEGATIVE_INFINITY
+  // A clock-skewed future visit would give compute a baseline newer than its own
+  // head, so the window never starts after it ends.
+  return new Date(Math.min(Math.max(start.getTime(), floor), now.getTime()))
+}
+
+/**
  * A reader with no last visit is common, not exceptional: the owner branch of
  * `notify_document_content_change` reaches owners who never joined. The floor
  * bounds a stale reader, because a `since` older than every surviving row makes
@@ -503,13 +518,8 @@ export function resolveDigestSince(
   retentionDays: number
 ): Date {
   const window = frequency === 'weekly' ? 7 * DAY_MS : DAY_MS
-  const start = lastVisit ? lastVisit.getTime() : now.getTime() - window
-  // 0 disables pruning entirely (env.schema.ts), so there is no floor to clamp to.
-  const floor =
-    retentionDays > 0 ? now.getTime() - retentionDays * DAY_MS : Number.NEGATIVE_INFINITY
-  // A clock-skewed future visit would give compute a baseline newer than its own
-  // head, so the window never starts after it ends.
-  return new Date(Math.min(Math.max(start, floor), now.getTime()))
+  const start = lastVisit ?? new Date(now.getTime() - window)
+  return clampChangeWindowStart(start, now, retentionDays)
 }
 
 /**
