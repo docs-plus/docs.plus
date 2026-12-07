@@ -45,14 +45,23 @@ export interface DigestChangeRun {
   text: string
 }
 
+export interface DigestSectionMagnitude {
+  wordsAdded: number
+  wordsRemoved: number
+}
+
 export interface DigestChangedSection {
   /** Heading text. Compute already sanitised and capped it. */
   text: string
   /** `${docUrl}?id=<tocId>`, or docUrl for the root, a removed section or a nameless one. */
   url: string
   status: 'added' | 'removed' | 'modified' | 'moved' | 'unchanged'
+  /** Baseline heading text. Set only when a paired heading was renamed. */
+  previousText?: string
   /** The baseline heading level. Set only on a modified heading whose level changed. */
   previousLevel?: number
+  /** Word totals from diffSections. Optional so legacy queued jobs stay valid. */
+  magnitude?: DigestSectionMagnitude
   runs?: DigestChangeRun[]
   /** Absent when the section was removed or has no name. */
   tocId?: string
@@ -111,6 +120,12 @@ export interface DocumentInviteEmailParams {
   appUrl?: string
   supabaseUrl?: string
   year?: number
+}
+
+export interface DocumentInviteEmail {
+  subject: string
+  html: string
+  text: string
 }
 
 export interface NormalizedDocumentInviteView {

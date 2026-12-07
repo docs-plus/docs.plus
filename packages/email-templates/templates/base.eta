@@ -13,22 +13,17 @@
       supported-color-schemes: light dark;
     }
     @media (prefers-color-scheme: dark) {
-      body, .dp-well { background-color: <%= it.h.DARK_COLORS.well %> !important; }
-      .dp-sheet { background-color: <%= it.h.DARK_COLORS.sheet %> !important; border-color: <%= it.h.DARK_COLORS.border %> !important; }
-      .dp-subcard { background-color: <%= it.h.DARK_COLORS.subcard %> !important; border-color: <%= it.h.DARK_COLORS.border %> !important; }
-      .dp-divider { border-color: <%= it.h.DARK_COLORS.border %> !important; }
-      .dp-text { color: <%= it.h.DARK_COLORS.text %> !important; }
-      .dp-muted, .dp-meta { color: <%= it.h.DARK_COLORS.muted %> !important; }
-      .dp-link { color: <%= it.h.DARK_COLORS.primary %> !important; }
-      .dp-btn { background-color: <%= it.h.DARK_COLORS.primary %> !important; color: <%= it.h.DARK_COLORS.primaryContent %> !important; }
-      .dp-code { background-color: <%= it.h.DARK_COLORS.codeBg %> !important; color: <%= it.h.DARK_COLORS.codeInk %> !important; }
-      .dp-tag { background-color: <%= it.h.DARK_COLORS.codeBg %> !important; color: <%= it.h.DARK_COLORS.muted %> !important; border-color: <%= it.h.DARK_COLORS.border %> !important; }
-      .dp-added { background-color: <%= it.h.DARK_COLORS.addedBg %> !important; color: <%= it.h.DARK_COLORS.addedInk %> !important; border-bottom-color: <%= it.h.DARK_COLORS.addedBorder %> !important; }
-      .dp-removed { background-color: <%= it.h.DARK_COLORS.removedBg %> !important; color: <%= it.h.DARK_COLORS.removedInk %> !important; }
+<%~ it.darkMediaCss %>
     }
+<% if (it.frame === 'sheet') { %>
+    @media (forced-colors: active) {
+      .dp-added { text-decoration: underline !important; }
+    }
+<% } %>
     @media only screen and (max-width: 600px) {
       .dp-outer-pad { padding: 16px 8px !important; }
       .dp-sheet-pad { padding: 20px 16px 16px !important; }
+<% if (it.frame === 'sheet') { %>
       .dp-status-table, .dp-status-table tbody, .dp-status-table tr, .dp-status-table td {
         display: block !important;
         width: 100% !important;
@@ -41,7 +36,11 @@
         line-height: 32px !important;
         font-size: 13px !important;
       }
+<% } %>
     }
+  </style>
+  <style type="text/css">
+<%~ it.darkOutlookCss %>
   </style>
   <!--[if mso]>
   <style type="text/css">

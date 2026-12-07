@@ -16,13 +16,12 @@
           </td>
         </tr>
       </table>
-<% const cleanNote = (it.note || '').trim(); %>
-<% if (cleanNote) { %>
+<% if (it.note) { %>
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top: 14px;">
         <tr>
           <td class="dp-divider" style="padding: 12px 0 0; border-top: 1px solid <%= it.h.COLORS.sheetBorder %>;">
             <p dir="auto" class="dp-muted" style="margin: 0; color: <%= it.h.COLORS.textMuted %>; font-size: 14px; line-height: 21px;">
-              "<%= it.h.truncate(cleanNote, 500) %>"
+              "<%= it.h.truncate(it.note, 500) %>"
             </p>
           </td>
         </tr>

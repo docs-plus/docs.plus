@@ -10,6 +10,7 @@ import {
   type EmailFooter,
   escapeHtml,
   footerLinks,
+  renderDarkThemeCss,
   safeHttpUrl,
   templateHelpers,
   truncate
@@ -77,6 +78,7 @@ interface LayoutOptions {
 
 function wrapInLayout(bodyHtml: string, footerHtml: string, options: LayoutOptions = {}): string {
   const frame = options.frame ?? 'card'
+  const { mediaDark, outlookDark } = renderDarkThemeCss(frame)
   return compactEmailHtml(
     eta.render(
       'base',
@@ -85,6 +87,8 @@ function wrapInLayout(bodyHtml: string, footerHtml: string, options: LayoutOptio
           body: bodyHtml,
           footerHtml,
           frame,
+          darkMediaCss: mediaDark,
+          darkOutlookCss: outlookDark,
           title: options.title,
           preheader: options.preheader,
           headerMeta: options.headerMeta,
@@ -137,9 +141,11 @@ export function renderNotificationEmail(params: {
     .filter(Boolean)
     .join(': ')
 
+  const resolvedAppUrl = resolveAppUrl(appUrl)
+  const safeActionUrl = safeHttpUrl(params.actionUrl) ?? resolvedAppUrl
   return renderWithLayout(
     'notification',
-    { ...rest, notificationType, subject },
+    { ...rest, actionUrl: safeActionUrl, notificationType, subject },
     footerLinks(footer, appUrl),
     {
       frame: 'card',
@@ -204,18 +210,24 @@ export function renderNewDocumentEmail(params: {
 }): string {
   const { appUrl, supabaseUrl, year, ...rest } = params
   const resolvedAppUrl = resolveAppUrl(appUrl)
+  const safeDocumentUrl = safeHttpUrl(params.documentUrl) ?? resolvedAppUrl
   const preheader = `Created by ${params.creatorName}${params.creatorEmail ? ` (${params.creatorEmail})` : ''}`
-  return renderWithLayout('new-document', rest, adminFooterHtml(resolvedAppUrl), {
-    frame: 'card',
-    appUrl: resolvedAppUrl,
-    supabaseUrl,
-    year,
-    title: `New document: ${params.documentName}`,
-    preheader,
-    headerTag: 'Admin alert',
-    footerReason:
-      'Operational admin alert · Recipient list comes from EMAIL_NOTIFICATION_RECIPIENTS.'
-  })
+  return renderWithLayout(
+    'new-document',
+    { ...rest, documentUrl: safeDocumentUrl },
+    adminFooterHtml(resolvedAppUrl),
+    {
+      frame: 'card',
+      appUrl: resolvedAppUrl,
+      supabaseUrl,
+      year,
+      title: `New document: ${params.documentName}`,
+      preheader,
+      headerTag: 'Admin alert',
+      footerReason:
+        'Operational admin alert · Recipient list comes from EMAIL_NOTIFICATION_RECIPIENTS.'
+    }
+  )
 }
 
 const INVITE_ROLE_LABELS: Record<InviteEmailRole, string> = {
@@ -225,34 +237,16 @@ const INVITE_ROLE_LABELS: Record<InviteEmailRole, string> = {
   view: 'Can view'
 }
 
-export function inviteRoleLabel(role: InviteEmailRole): string {
-  return INVITE_ROLE_LABELS[role]
-}
-
-export function buildDocumentInviteSubject(params: {
-  inviterName: string
-  documentTitle: string
-  isDirectGrant?: boolean
-}): string {
-  const inviter = params.inviterName.trim() || 'Someone'
-  const title = params.documentTitle.trim() || 'Untitled document'
-  return params.isDirectGrant
-    ? `${inviter} shared "${title}" with you`
-    : `${inviter} invited you to "${title}"`
-}
-
 /** Normalizes invite email fields once so HTML and plain-text copies never drift. */
 export function resolveDocumentInviteView(
   params: DocumentInviteEmailParams
 ): NormalizedDocumentInviteView {
   const inviter = params.inviterName.trim() || 'Someone'
   const title = params.documentTitle.trim() || 'Untitled document'
-  const roleLabel = inviteRoleLabel(params.role)
-  const subject = buildDocumentInviteSubject({
-    inviterName: inviter,
-    documentTitle: title,
-    isDirectGrant: params.isDirectGrant
-  })
+  const roleLabel = INVITE_ROLE_LABELS[params.role]
+  const subject = params.isDirectGrant
+    ? `${inviter} shared "${title}" with you`
+    : `${inviter} invited you to "${title}"`
   const ctaLabel = params.isDirectGrant ? 'Open document' : 'Accept invitation'
   const expiresDays = params.isDirectGrant ? undefined : (params.expiresDays ?? 14)
   const cleanNote = (params.note || '').trim()
@@ -291,6 +285,7 @@ export function renderDocumentInviteHtml(
       ...rest,
       inviterName: view.inviter,
       documentTitle: view.title,
+      actionUrl: view.safeActionUrl,
       note: view.cleanNote || undefined,
       roleLabel: view.roleLabel,
       headline: view.headline,
@@ -309,10 +304,6 @@ export function renderDocumentInviteHtml(
       footerReason: view.footerReason
     }
   )
-}
-
-export function renderDocumentInviteEmail(params: DocumentInviteEmailParams): string {
-  return renderDocumentInviteHtml(params)
 }
 
 /** Unified card-frame HTML for the admin Email setup test send. */

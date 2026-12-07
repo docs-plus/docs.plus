@@ -28,6 +28,7 @@ This package is private and ships inside docs.plus, so each heading names the do
 ### Fixed
 
 - Enforces `safeHttpUrl` across every link emitted by `walkDigest`, `resolveFooterItems`, and plain-text notification/new-document templates so malformed or non-HTTP URLs never appear in HTML or text mail ([#860](https://github.com/docs-plus/docs.plus/issues/860)).
+- Passes `view.safeActionUrl` into `renderDocumentInviteHtml` so HTML and plain-text invite emails emit identical sanitized action links, and prunes unused invite helper re-exports from the package barrel.
 
 ### Security
 

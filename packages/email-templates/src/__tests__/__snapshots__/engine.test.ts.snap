@@ -26,25 +26,23 @@ exports[`renderNotificationEmail snapshot 1`] = `
       .dp-btn { background-color: #6ea8ff !important; color: #0b1220 !important; }
       .dp-code { background-color: #1e293b !important; color: #cbd5e1 !important; }
       .dp-tag { background-color: #1e293b !important; color: #94a3b8 !important; border-color: #2d3f57 !important; }
-      .dp-added { background-color: #14532d !important; color: #dcfce7 !important; border-bottom-color: #22c55e !important; }
-      .dp-removed { background-color: #450a0a !important; color: #fecaca !important; }
     }
     @media only screen and (max-width: 600px) {
       .dp-outer-pad { padding: 16px 8px !important; }
       .dp-sheet-pad { padding: 20px 16px 16px !important; }
-      .dp-status-table, .dp-status-table tbody, .dp-status-table tr, .dp-status-table td {
-        display: block !important;
-        width: 100% !important;
-        text-align: left !important;
-      }
-      .dp-status-right { padding-top: 8px !important; }
-      .dp-reader-avatar table, .dp-reader-avatar td, .dp-reader-avatar img {
-        width: 32px !important;
-        height: 32px !important;
-        line-height: 32px !important;
-        font-size: 13px !important;
-      }
     }
+  </style>
+  <style type="text/css">
+    body[data-ogsb], [data-ogsb].dp-well, [data-ogsb] .dp-well { background-color: #070d18 !important; }
+    [data-ogsc] .dp-sheet, [data-ogsb] .dp-sheet { background-color: #0b1220 !important; border-color: #2d3f57 !important; }
+    [data-ogsc] .dp-subcard, [data-ogsb] .dp-subcard { background-color: #0f172a !important; border-color: #2d3f57 !important; }
+    [data-ogsc] .dp-divider, [data-ogsb] .dp-divider { border-color: #2d3f57 !important; }
+    [data-ogsc] .dp-text, [data-ogsb] .dp-text { color: #e5e7eb !important; }
+    [data-ogsc] .dp-muted, [data-ogsc] .dp-meta, [data-ogsb] .dp-muted, [data-ogsb] .dp-meta { color: #94a3b8 !important; }
+    [data-ogsc] .dp-link, [data-ogsb] .dp-link { color: #6ea8ff !important; }
+    [data-ogsc] .dp-btn, [data-ogsb] .dp-btn { background-color: #6ea8ff !important; color: #0b1220 !important; }
+    [data-ogsc] .dp-code, [data-ogsb] .dp-code { background-color: #1e293b !important; color: #cbd5e1 !important; }
+    [data-ogsc] .dp-tag, [data-ogsb] .dp-tag { background-color: #1e293b !important; color: #94a3b8 !important; border-color: #2d3f57 !important; }
   </style>
   <!--[if mso]>
   <style type="text/css">
@@ -120,7 +118,7 @@ exports[`renderNotificationEmail snapshot 1`] = `
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
   <tr>
     <td align="left" style="padding-top: 18px;">
-      <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse: separate;"><tr><td align="center" valign="middle" bgcolor="#1a73e8" class="dp-btn" style="background-color: #1a73e8; border-radius: 8px; padding: 10px 20px; "><a href="https://docs.plus/api-docs?chatroom=general" class="dp-btn" style="display: inline-block; color: #ffffff; text-decoration: none; font-family: Helvetica, Arial, sans-serif; font-size: 14px; font-weight: 600; line-height: 20px;">View message</a></td></tr></table>
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse: separate;"><tr><td align="center" valign="middle" bgcolor="#1a73e8" class="dp-btn" style="background-color: #1a73e8; border-radius: 8px; padding: 10px 20px;"><a href="https://docs.plus/api-docs?chatroom=general" class="dp-btn" style="display: inline-block; color: #ffffff; text-decoration: none; font-family: Helvetica, Arial, sans-serif; font-size: 14px; font-weight: 600; line-height: 20px;">View message</a></td></tr></table>
     </td>
   </tr>
 </table>
@@ -181,16 +179,21 @@ exports[`buildDigestEmail snapshot 1`] = `
     @media (prefers-color-scheme: dark) {
       body, .dp-well { background-color: #070d18 !important; }
       .dp-sheet { background-color: #0b1220 !important; border-color: #2d3f57 !important; }
-      .dp-subcard { background-color: #0f172a !important; border-color: #2d3f57 !important; }
       .dp-divider { border-color: #2d3f57 !important; }
       .dp-text { color: #e5e7eb !important; }
       .dp-muted, .dp-meta { color: #94a3b8 !important; }
       .dp-link { color: #6ea8ff !important; }
-      .dp-btn { background-color: #6ea8ff !important; color: #0b1220 !important; }
-      .dp-code { background-color: #1e293b !important; color: #cbd5e1 !important; }
-      .dp-tag { background-color: #1e293b !important; color: #94a3b8 !important; border-color: #2d3f57 !important; }
-      .dp-added { background-color: #14532d !important; color: #dcfce7 !important; border-bottom-color: #22c55e !important; }
+      .dp-snippet-sep { border-top-color: #2d3f57 !important; }
+      .dp-added { background-color: #14532d !important; color: #dcfce7 !important; }
       .dp-removed { background-color: #450a0a !important; color: #fecaca !important; }
+      .dp-callout-added { background-color: #0c1f17 !important; border-left-color: #22c55e !important; color: #e5e7eb !important; }
+      .dp-callout-removed { background-color: #231115 !important; border-left-color: #f87171 !important; color: #cbd5e1 !important; }
+      .dp-pill-added { background-color: #14532d !important; color: #dcfce7 !important; }
+      .dp-pill-removed { background-color: #450a0a !important; color: #fecaca !important; }
+      .dp-pill-neutral { background-color: #1e293b !important; color: #cbd5e1 !important; }
+    }
+    @media (forced-colors: active) {
+      .dp-added { text-decoration: underline !important; }
     }
     @media only screen and (max-width: 600px) {
       .dp-outer-pad { padding: 16px 8px !important; }
@@ -208,6 +211,22 @@ exports[`buildDigestEmail snapshot 1`] = `
         font-size: 13px !important;
       }
     }
+  </style>
+  <style type="text/css">
+    body[data-ogsb], [data-ogsb].dp-well, [data-ogsb] .dp-well { background-color: #070d18 !important; }
+    [data-ogsc] .dp-sheet, [data-ogsb] .dp-sheet { background-color: #0b1220 !important; border-color: #2d3f57 !important; }
+    [data-ogsc] .dp-divider, [data-ogsb] .dp-divider { border-color: #2d3f57 !important; }
+    [data-ogsc] .dp-text, [data-ogsb] .dp-text { color: #e5e7eb !important; }
+    [data-ogsc] .dp-muted, [data-ogsc] .dp-meta, [data-ogsb] .dp-muted, [data-ogsb] .dp-meta { color: #94a3b8 !important; }
+    [data-ogsc] .dp-link, [data-ogsb] .dp-link { color: #6ea8ff !important; }
+    [data-ogsc] .dp-snippet-sep, [data-ogsb] .dp-snippet-sep { border-top-color: #2d3f57 !important; }
+    [data-ogsc] .dp-added, [data-ogsb] .dp-added { background-color: #14532d !important; color: #dcfce7 !important; }
+    [data-ogsc] .dp-removed, [data-ogsb] .dp-removed { background-color: #450a0a !important; color: #fecaca !important; }
+    [data-ogsc] .dp-callout-added, [data-ogsb] .dp-callout-added { background-color: #0c1f17 !important; border-left-color: #22c55e !important; color: #e5e7eb !important; }
+    [data-ogsc] .dp-callout-removed, [data-ogsb] .dp-callout-removed { background-color: #231115 !important; border-left-color: #f87171 !important; color: #cbd5e1 !important; }
+    [data-ogsc] .dp-pill-added, [data-ogsb] .dp-pill-added { background-color: #14532d !important; color: #dcfce7 !important; }
+    [data-ogsc] .dp-pill-removed, [data-ogsb] .dp-pill-removed { background-color: #450a0a !important; color: #fecaca !important; }
+    [data-ogsc] .dp-pill-neutral, [data-ogsb] .dp-pill-neutral { background-color: #1e293b !important; color: #cbd5e1 !important; }
   </style>
   <!--[if mso]>
   <style type="text/css">
@@ -269,8 +288,8 @@ exports[`buildDigestEmail snapshot 1`] = `
     </td>
   </tr>
 </table>
-<p style="margin: 22px 0 0;">
-  <a href="https://docs.plus/api-docs?chatroom=ch-001" class="dp-text" style="color: #0f172a; font-size: 18px; font-weight: 700; line-height: 1.25; text-decoration: none;"><bdi># general</bdi></a>
+<p style="margin: 22px 0 0; font-size: 18px; font-weight: 700; line-height: 1.3;">
+  <a href="https://docs.plus/api-docs?chatroom=ch-001" class="dp-text" style="color: #0f172a; font-size: 18px; font-weight: 700; line-height: 1.3; text-decoration: none;"><bdi># general</bdi></a>
 </p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
   <tr>
@@ -378,16 +397,21 @@ exports[`buildDigestEmail snapshot — content changes 1`] = `
     @media (prefers-color-scheme: dark) {
       body, .dp-well { background-color: #070d18 !important; }
       .dp-sheet { background-color: #0b1220 !important; border-color: #2d3f57 !important; }
-      .dp-subcard { background-color: #0f172a !important; border-color: #2d3f57 !important; }
       .dp-divider { border-color: #2d3f57 !important; }
       .dp-text { color: #e5e7eb !important; }
       .dp-muted, .dp-meta { color: #94a3b8 !important; }
       .dp-link { color: #6ea8ff !important; }
-      .dp-btn { background-color: #6ea8ff !important; color: #0b1220 !important; }
-      .dp-code { background-color: #1e293b !important; color: #cbd5e1 !important; }
-      .dp-tag { background-color: #1e293b !important; color: #94a3b8 !important; border-color: #2d3f57 !important; }
-      .dp-added { background-color: #14532d !important; color: #dcfce7 !important; border-bottom-color: #22c55e !important; }
+      .dp-snippet-sep { border-top-color: #2d3f57 !important; }
+      .dp-added { background-color: #14532d !important; color: #dcfce7 !important; }
       .dp-removed { background-color: #450a0a !important; color: #fecaca !important; }
+      .dp-callout-added { background-color: #0c1f17 !important; border-left-color: #22c55e !important; color: #e5e7eb !important; }
+      .dp-callout-removed { background-color: #231115 !important; border-left-color: #f87171 !important; color: #cbd5e1 !important; }
+      .dp-pill-added { background-color: #14532d !important; color: #dcfce7 !important; }
+      .dp-pill-removed { background-color: #450a0a !important; color: #fecaca !important; }
+      .dp-pill-neutral { background-color: #1e293b !important; color: #cbd5e1 !important; }
+    }
+    @media (forced-colors: active) {
+      .dp-added { text-decoration: underline !important; }
     }
     @media only screen and (max-width: 600px) {
       .dp-outer-pad { padding: 16px 8px !important; }
@@ -405,6 +429,22 @@ exports[`buildDigestEmail snapshot — content changes 1`] = `
         font-size: 13px !important;
       }
     }
+  </style>
+  <style type="text/css">
+    body[data-ogsb], [data-ogsb].dp-well, [data-ogsb] .dp-well { background-color: #070d18 !important; }
+    [data-ogsc] .dp-sheet, [data-ogsb] .dp-sheet { background-color: #0b1220 !important; border-color: #2d3f57 !important; }
+    [data-ogsc] .dp-divider, [data-ogsb] .dp-divider { border-color: #2d3f57 !important; }
+    [data-ogsc] .dp-text, [data-ogsb] .dp-text { color: #e5e7eb !important; }
+    [data-ogsc] .dp-muted, [data-ogsc] .dp-meta, [data-ogsb] .dp-muted, [data-ogsb] .dp-meta { color: #94a3b8 !important; }
+    [data-ogsc] .dp-link, [data-ogsb] .dp-link { color: #6ea8ff !important; }
+    [data-ogsc] .dp-snippet-sep, [data-ogsb] .dp-snippet-sep { border-top-color: #2d3f57 !important; }
+    [data-ogsc] .dp-added, [data-ogsb] .dp-added { background-color: #14532d !important; color: #dcfce7 !important; }
+    [data-ogsc] .dp-removed, [data-ogsb] .dp-removed { background-color: #450a0a !important; color: #fecaca !important; }
+    [data-ogsc] .dp-callout-added, [data-ogsb] .dp-callout-added { background-color: #0c1f17 !important; border-left-color: #22c55e !important; color: #e5e7eb !important; }
+    [data-ogsc] .dp-callout-removed, [data-ogsb] .dp-callout-removed { background-color: #231115 !important; border-left-color: #f87171 !important; color: #cbd5e1 !important; }
+    [data-ogsc] .dp-pill-added, [data-ogsb] .dp-pill-added { background-color: #14532d !important; color: #dcfce7 !important; }
+    [data-ogsc] .dp-pill-removed, [data-ogsb] .dp-pill-removed { background-color: #450a0a !important; color: #fecaca !important; }
+    [data-ogsc] .dp-pill-neutral, [data-ogsb] .dp-pill-neutral { background-color: #1e293b !important; color: #cbd5e1 !important; }
   </style>
   <!--[if mso]>
   <style type="text/css">
@@ -466,19 +506,19 @@ exports[`buildDigestEmail snapshot — content changes 1`] = `
     </td>
   </tr>
 </table>
-<p style="margin: 22px 0 0;">
-  <a href="https://docs.plus/api-docs?id=rate-limiting" class="dp-text" style="color: #0f172a; font-size: 18px; font-weight: 700; line-height: 1.25; text-decoration: none;"><bdi>Rate limiting</bdi></a><span class="dp-meta" style="margin-left: 6px; color: #636a76; font-size: 12px; font-weight: 400;">Edited</span>
+<p style="margin: 22px 0 0; font-size: 18px; font-weight: 700; line-height: 1.3;">
+  <a href="https://docs.plus/api-docs?id=rate-limiting" class="dp-text" style="color: #0f172a; font-size: 18px; font-weight: 700; line-height: 1.3; text-decoration: none;"><bdi>Rate limiting</bdi></a> <span class="dp-pill-neutral" style="display:inline-block;margin-left:4px;padding:1px 7px;border:1px solid transparent;border-radius:999px;background-color:#eef1f6;color:#475569;font-size:11px;font-weight:600;line-height:16px;vertical-align:2px;">Edited</span>
 </p>
-<p style="margin: 22px 0 0;">
-  <a href="https://docs.plus/api-docs?id=retries" class="dp-text" style="color: #0f172a; font-size: 18px; font-weight: 700; line-height: 1.25; text-decoration: none;"><bdi>Retries</bdi></a>
+<p style="margin: 22px 0 0; font-size: 18px; font-weight: 700; line-height: 1.3;">
+  <a href="https://docs.plus/api-docs?id=retries" class="dp-text" style="color: #0f172a; font-size: 18px; font-weight: 700; line-height: 1.3; text-decoration: none;"><bdi>Retries</bdi></a>
 </p>
-<p dir="auto" class="dp-text" style="margin: 12px 0 0; color: #0f172a; font-size: 15px; line-height: 1.5;">Retries use <del class="dp-removed" style="background-color:#fee2e2;color:#4b5563;text-decoration:line-through;border-radius:2px;padding:0 2px;">a new</del> <ins class="dp-added" style="background-color:#d1fae5;color:#0f172a;text-decoration:none;border-bottom:2px solid #16a34a;border-radius:2px;padding:0 2px;">the same</ins> key.</p>
-<p style="margin: 22px 0 0;">
-  <a href="https://docs.plus/api-docs" class="dp-text" style="color: #0f172a; font-size: 18px; font-weight: 700; line-height: 1.25; text-decoration: none;"><del class="dp-removed" style="background-color:#fee2e2;color:#4b5563;text-decoration:line-through;border-radius:2px;padding:0 2px;"><bdi>Old limits</bdi></del></a>
+<p dir="auto" class="dp-text" style="margin:10px 0 0;color:#0f172a;font-size:15px;line-height:1.55;">Retries use <del class="dp-removed" style="background-color:#fee2e2;color:#7f1d1d;text-decoration:line-through;border-radius:2px;padding:0 2px;">a new</del> <ins class="dp-added" style="background-color:#d1fae5;color:#064e3b;text-decoration:none;border-radius:2px;padding:0 2px;">the same</ins> key.</p>
+<p style="margin: 22px 0 0; font-size: 18px; font-weight: 700; line-height: 1.3;">
+  <a href="https://docs.plus/api-docs" class="dp-muted" style="color: #475569; font-size: 18px; font-weight: 700; line-height: 1.3; text-decoration: line-through;"><del class="dp-muted" style="color: #475569; text-decoration: line-through;"><bdi>Old limits</bdi></del></a> <span class="dp-pill-removed" style="display:inline-block;margin-left:4px;padding:1px 7px;border:1px solid transparent;border-radius:999px;background-color:#fee2e2;color:#991b1b;font-size:11px;font-weight:600;line-height:16px;vertical-align:2px;">Removed</span>
 </p>
-<p dir="auto" class="dp-text" style="margin: 12px 0 0; color: #0f172a; font-size: 15px; line-height: 1.5;"><del class="dp-removed" style="background-color:#fee2e2;color:#4b5563;text-decoration:line-through;border-radius:2px;padding:0 2px;">Each key allows ten calls a minute.</del></p>
-<p style="margin: 22px 0 0;">
-  <a href="https://docs.plus/api-docs?chatroom=ch-001" class="dp-text" style="color: #0f172a; font-size: 18px; font-weight: 700; line-height: 1.25; text-decoration: none;"><bdi># general</bdi></a>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="padding-top:8px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td dir="auto" bgcolor="#fef2f2" class="dp-callout-removed" style="background-color:#fef2f2;border-left:3px solid #dc2626;border-radius:0 6px 6px 0;padding:10px 14px;color:#475569;font-size:14.5px;line-height:1.55;">Each key allows ten calls a minute.</td></tr></table></td></tr></table>
+<p style="margin: 22px 0 0; font-size: 18px; font-weight: 700; line-height: 1.3;">
+  <a href="https://docs.plus/api-docs?chatroom=ch-001" class="dp-text" style="color: #0f172a; font-size: 18px; font-weight: 700; line-height: 1.3; text-decoration: none;"><bdi># general</bdi></a>
 </p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
   <tr>
@@ -595,25 +635,23 @@ exports[`renderNewDocumentEmail snapshot 1`] = `
       .dp-btn { background-color: #6ea8ff !important; color: #0b1220 !important; }
       .dp-code { background-color: #1e293b !important; color: #cbd5e1 !important; }
       .dp-tag { background-color: #1e293b !important; color: #94a3b8 !important; border-color: #2d3f57 !important; }
-      .dp-added { background-color: #14532d !important; color: #dcfce7 !important; border-bottom-color: #22c55e !important; }
-      .dp-removed { background-color: #450a0a !important; color: #fecaca !important; }
     }
     @media only screen and (max-width: 600px) {
       .dp-outer-pad { padding: 16px 8px !important; }
       .dp-sheet-pad { padding: 20px 16px 16px !important; }
-      .dp-status-table, .dp-status-table tbody, .dp-status-table tr, .dp-status-table td {
-        display: block !important;
-        width: 100% !important;
-        text-align: left !important;
-      }
-      .dp-status-right { padding-top: 8px !important; }
-      .dp-reader-avatar table, .dp-reader-avatar td, .dp-reader-avatar img {
-        width: 32px !important;
-        height: 32px !important;
-        line-height: 32px !important;
-        font-size: 13px !important;
-      }
     }
+  </style>
+  <style type="text/css">
+    body[data-ogsb], [data-ogsb].dp-well, [data-ogsb] .dp-well { background-color: #070d18 !important; }
+    [data-ogsc] .dp-sheet, [data-ogsb] .dp-sheet { background-color: #0b1220 !important; border-color: #2d3f57 !important; }
+    [data-ogsc] .dp-subcard, [data-ogsb] .dp-subcard { background-color: #0f172a !important; border-color: #2d3f57 !important; }
+    [data-ogsc] .dp-divider, [data-ogsb] .dp-divider { border-color: #2d3f57 !important; }
+    [data-ogsc] .dp-text, [data-ogsb] .dp-text { color: #e5e7eb !important; }
+    [data-ogsc] .dp-muted, [data-ogsc] .dp-meta, [data-ogsb] .dp-muted, [data-ogsb] .dp-meta { color: #94a3b8 !important; }
+    [data-ogsc] .dp-link, [data-ogsb] .dp-link { color: #6ea8ff !important; }
+    [data-ogsc] .dp-btn, [data-ogsb] .dp-btn { background-color: #6ea8ff !important; color: #0b1220 !important; }
+    [data-ogsc] .dp-code, [data-ogsb] .dp-code { background-color: #1e293b !important; color: #cbd5e1 !important; }
+    [data-ogsc] .dp-tag, [data-ogsb] .dp-tag { background-color: #1e293b !important; color: #94a3b8 !important; border-color: #2d3f57 !important; }
   </style>
   <!--[if mso]>
   <style type="text/css">
@@ -714,7 +752,7 @@ exports[`renderNewDocumentEmail snapshot 1`] = `
   </tr>
   <tr>
     <td align="left">
-      <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse: separate;"><tr><td align="center" valign="middle" bgcolor="#1a73e8" class="dp-btn" style="background-color: #1a73e8; border-radius: 8px; padding: 10px 20px; "><a href="https://docs.plus/product-roadmap-q1" class="dp-btn" style="display: inline-block; color: #ffffff; text-decoration: none; font-family: Helvetica, Arial, sans-serif; font-size: 14px; font-weight: 600; line-height: 20px;">Open document</a></td></tr></table>
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse: separate;"><tr><td align="center" valign="middle" bgcolor="#1a73e8" class="dp-btn" style="background-color: #1a73e8; border-radius: 8px; padding: 10px 20px;"><a href="https://docs.plus/product-roadmap-q1" class="dp-btn" style="display: inline-block; color: #ffffff; text-decoration: none; font-family: Helvetica, Arial, sans-serif; font-size: 14px; font-weight: 600; line-height: 20px;">Open document</a></td></tr></table>
     </td>
   </tr>
 </table>

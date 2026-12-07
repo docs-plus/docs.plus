@@ -58,22 +58,17 @@ export function avatar(
   </table>`
 }
 
-export function button(
-  text: string,
-  url: string,
-  variant: 'primary' | 'secondary' = 'primary'
-): string {
-  const bgColor = variant === 'primary' ? COLORS.primary : COLORS.white
-  const textColor = variant === 'primary' ? COLORS.white : COLORS.primaryInk
-  const border = variant === 'secondary' ? `border: 1px solid ${COLORS.primary};` : ''
-  const cls = variant === 'primary' ? 'dp-btn' : 'dp-btn-secondary'
+export function button(text: string, url: string): string {
+  const bgColor = COLORS.primary
+  const textColor = COLORS.white
+  const cls = 'dp-btn'
   const safeUrl = safeHttpUrl(url)
   const label = escapeHtml(text)
   const content = safeUrl
     ? `<a href="${escapeHtml(safeUrl)}" class="${cls}" style="display: inline-block; color: ${textColor}; text-decoration: none; font-family: ${FONT_STACK}; font-size: 14px; font-weight: 600; line-height: 20px;">${label}</a>`
     : `<span class="${cls}" style="display: inline-block; color: ${textColor}; font-family: ${FONT_STACK}; font-size: 14px; font-weight: 600; line-height: 20px;">${label}</span>`
 
-  return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse: separate;"><tr><td align="center" valign="middle" bgcolor="${bgColor}" class="${cls}" style="background-color: ${bgColor}; border-radius: ${RADIUS.md}; padding: 10px 20px; ${border}">${content}</td></tr></table>`
+  return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse: separate;"><tr><td align="center" valign="middle" bgcolor="${bgColor}" class="${cls}" style="background-color: ${bgColor}; border-radius: ${RADIUS.md}; padding: 10px 20px;">${content}</td></tr></table>`
 }
 
 export function notificationIcon(type: string): string {
@@ -243,7 +238,7 @@ export function digestNotificationsUrl(
 /** Mail cannot mix colours, so the wash is a fixed hex close to the History ground. */
 export function changeRunStyle(kind: DigestChangeRun['kind']): string {
   if (kind === 'added') {
-    return `background-color:${COLORS.addedWash};color:${COLORS.text};text-decoration:none;border-bottom:2px solid ${COLORS.success};border-radius:2px;padding:0 2px;`
+    return `background-color:${COLORS.addedWash};color:${COLORS.addedInk};text-decoration:none;border-radius:2px;padding:0 2px;`
   }
   if (kind === 'removed') {
     return `background-color:${COLORS.removedWash};color:${COLORS.removedInk};text-decoration:line-through;border-radius:2px;padding:0 2px;`
@@ -251,8 +246,23 @@ export function changeRunStyle(kind: DigestChangeRun['kind']): string {
   return ''
 }
 
-export function runText(run: DigestChangeRun): string {
-  return run.kind === 'gap' ? ' … ' : run.text
+/** Splits runs on `gap` markers and drops whitespace-only groups so HTML and plain text stay aligned. */
+export function splitRunGroups(runs: readonly DigestChangeRun[]): DigestChangeRun[][] {
+  const groups: DigestChangeRun[][] = []
+  let current: DigestChangeRun[] = []
+  const flush = () => {
+    if (current.some((r) => r.text.trim().length > 0)) groups.push(current)
+    current = []
+  }
+  for (const run of runs) {
+    if (run.kind === 'gap') {
+      if (current.length > 0) flush()
+      continue
+    }
+    if (run.text.length > 0) current.push(run)
+  }
+  if (current.length > 0) flush()
+  return groups
 }
 
 /** Inserts one space between adjacent removed/added tokens when neither boundary has whitespace. */
@@ -265,22 +275,225 @@ export function needsRunSpace(prev: DigestChangeRun | undefined, curr: DigestCha
   return !/\s$/.test(prev.text) && !/^\s/.test(curr.text)
 }
 
-export function renderRunsHtml(runs: readonly DigestChangeRun[]): string {
+function renderInlineGroupHtml(group: readonly DigestChangeRun[]): string {
   let out = ''
-  for (let i = 0; i < runs.length; i++) {
-    const run = runs[i]!
-    if (needsRunSpace(runs[i - 1], run)) out += ' '
+  for (let i = 0; i < group.length; i++) {
+    const run = group[i]!
+    if (needsRunSpace(group[i - 1], run)) out += ' '
     if (run.kind === 'added') {
       out += `<ins class="dp-added" style="${changeRunStyle('added')}">${escapeHtml(run.text)}</ins>`
     } else if (run.kind === 'removed') {
       out += `<del class="dp-removed" style="${changeRunStyle('removed')}">${escapeHtml(run.text)}</del>`
-    } else if (run.kind === 'gap') {
-      out += `<span class="dp-meta" style="color:${COLORS.textMeta};"> … </span>`
     } else {
       out += escapeHtml(run.text)
     }
   }
   return out
+}
+
+/** Renders inline diff runs as one `<p>` or an Outlook-safe multi-row table split on `gap`. */
+export function renderRunsHtml(runs: readonly DigestChangeRun[]): string {
+  const groups = splitRunGroups(runs)
+  if (groups.length === 0) return ''
+  if (groups.length === 1) {
+    return `<p dir="auto" class="dp-text" style="margin:10px 0 0;color:${COLORS.text};font-size:15px;line-height:1.55;">${renderInlineGroupHtml(groups[0]!)}</p>`
+  }
+  const rows = groups
+    .map((group, idx) => {
+      const isFirst = idx === 0
+      const isLast = idx === groups.length - 1
+      const pad = isFirst ? '10px 0 8px' : isLast ? '8px 0 0' : '8px 0 8px'
+      const sepClass = isFirst ? 'dp-text' : 'dp-text dp-snippet-sep'
+      const border = isFirst ? '' : `border-top:1px dashed ${COLORS.sheetBorder};`
+      return `<tr><td dir="auto" class="${sepClass}" style="padding:${pad};${border}color:${COLORS.text};font-size:15px;line-height:1.55;">${renderInlineGroupHtml(group)}</td></tr>`
+    })
+    .join('')
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${rows}</table>`
+}
+
+/** Renders a whole added or removed section preview inside a left-accent callout table. */
+export function renderSectionCalloutHtml(
+  runs: readonly DigestChangeRun[],
+  mode: 'added' | 'removed'
+): string {
+  const groups = splitRunGroups(runs)
+  if (groups.length === 0) return ''
+  const isAdded = mode === 'added'
+  const bg = isAdded ? COLORS.addedCalloutBg : COLORS.removedCalloutBg
+  const border = isAdded ? COLORS.success : COLORS.error
+  const ink = isAdded ? COLORS.text : COLORS.textMuted
+  const cls = isAdded ? 'dp-callout-added' : 'dp-callout-removed'
+
+  const content =
+    groups.length === 1
+      ? escapeHtml(groups[0]!.map((r) => r.text).join(''))
+      : groups
+          .map((group, idx) => {
+            const margin = idx === 0 ? '0' : '8px 0 0'
+            return `<p dir="auto" style="margin:${margin};color:inherit;">${escapeHtml(group.map((r) => r.text).join(''))}</p>`
+          })
+          .join('')
+
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="padding-top:8px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td dir="auto" bgcolor="${bg}" class="${cls}" style="background-color:${bg};border-left:3px solid ${border};border-radius:0 6px 6px 0;padding:10px 14px;color:${ink};font-size:14.5px;line-height:1.55;">${content}</td></tr></table></td></tr></table>`
+}
+
+/** Renders a compact status pill beside a digest heading. */
+export function renderPillHtml(tone: 'added' | 'removed' | 'neutral', label: string): string {
+  const styles =
+    tone === 'added'
+      ? { cls: 'dp-pill-added', bg: COLORS.addedPillBg, ink: COLORS.addedPillInk }
+      : tone === 'removed'
+        ? { cls: 'dp-pill-removed', bg: COLORS.removedWash, ink: COLORS.removedPillInk }
+        : { cls: 'dp-pill-neutral', bg: COLORS.padWell, ink: COLORS.textMuted }
+  return `<span class="${styles.cls}" style="display:inline-block;margin-left:4px;padding:1px 7px;border:1px solid transparent;border-radius:999px;background-color:${styles.bg};color:${styles.ink};font-size:11px;font-weight:600;line-height:16px;vertical-align:2px;">${escapeHtml(label)}</span>`
+}
+
+interface DarkCssRule {
+  frame: 'both' | 'card' | 'sheet'
+  selectors: readonly string[]
+  outlookAttrs: readonly ('ogsc' | 'ogsb')[]
+  bodyRoot?: boolean
+  decls: string
+}
+
+const DARK_CSS_RULES: readonly DarkCssRule[] = [
+  {
+    frame: 'both',
+    selectors: ['.dp-well'],
+    outlookAttrs: ['ogsb'],
+    bodyRoot: true,
+    decls: `background-color: ${DARK_COLORS.well} !important;`
+  },
+  {
+    frame: 'both',
+    selectors: ['.dp-sheet'],
+    outlookAttrs: ['ogsc', 'ogsb'],
+    decls: `background-color: ${DARK_COLORS.sheet} !important; border-color: ${DARK_COLORS.border} !important;`
+  },
+  {
+    frame: 'card',
+    selectors: ['.dp-subcard'],
+    outlookAttrs: ['ogsc', 'ogsb'],
+    decls: `background-color: ${DARK_COLORS.subcard} !important; border-color: ${DARK_COLORS.border} !important;`
+  },
+  {
+    frame: 'both',
+    selectors: ['.dp-divider'],
+    outlookAttrs: ['ogsc', 'ogsb'],
+    decls: `border-color: ${DARK_COLORS.border} !important;`
+  },
+  {
+    frame: 'both',
+    selectors: ['.dp-text'],
+    outlookAttrs: ['ogsc', 'ogsb'],
+    decls: `color: ${DARK_COLORS.text} !important;`
+  },
+  {
+    frame: 'both',
+    selectors: ['.dp-muted', '.dp-meta'],
+    outlookAttrs: ['ogsc', 'ogsb'],
+    decls: `color: ${DARK_COLORS.muted} !important;`
+  },
+  {
+    frame: 'both',
+    selectors: ['.dp-link'],
+    outlookAttrs: ['ogsc', 'ogsb'],
+    decls: `color: ${DARK_COLORS.primary} !important;`
+  },
+  {
+    frame: 'card',
+    selectors: ['.dp-btn'],
+    outlookAttrs: ['ogsc', 'ogsb'],
+    decls: `background-color: ${DARK_COLORS.primary} !important; color: ${DARK_COLORS.primaryContent} !important;`
+  },
+  {
+    frame: 'card',
+    selectors: ['.dp-code'],
+    outlookAttrs: ['ogsc', 'ogsb'],
+    decls: `background-color: ${DARK_COLORS.codeBg} !important; color: ${DARK_COLORS.codeInk} !important;`
+  },
+  {
+    frame: 'card',
+    selectors: ['.dp-tag'],
+    outlookAttrs: ['ogsc', 'ogsb'],
+    decls: `background-color: ${DARK_COLORS.codeBg} !important; color: ${DARK_COLORS.muted} !important; border-color: ${DARK_COLORS.border} !important;`
+  },
+  {
+    frame: 'sheet',
+    selectors: ['.dp-snippet-sep'],
+    outlookAttrs: ['ogsc', 'ogsb'],
+    decls: `border-top-color: ${DARK_COLORS.border} !important;`
+  },
+  {
+    frame: 'sheet',
+    selectors: ['.dp-added'],
+    outlookAttrs: ['ogsc', 'ogsb'],
+    decls: `background-color: ${DARK_COLORS.addedBg} !important; color: ${DARK_COLORS.addedInk} !important;`
+  },
+  {
+    frame: 'sheet',
+    selectors: ['.dp-removed'],
+    outlookAttrs: ['ogsc', 'ogsb'],
+    decls: `background-color: ${DARK_COLORS.removedBg} !important; color: ${DARK_COLORS.removedInk} !important;`
+  },
+  {
+    frame: 'sheet',
+    selectors: ['.dp-callout-added'],
+    outlookAttrs: ['ogsc', 'ogsb'],
+    decls: `background-color: ${DARK_COLORS.addedCalloutBg} !important; border-left-color: ${DARK_COLORS.addedBorder} !important; color: ${DARK_COLORS.text} !important;`
+  },
+  {
+    frame: 'sheet',
+    selectors: ['.dp-callout-removed'],
+    outlookAttrs: ['ogsc', 'ogsb'],
+    decls: `background-color: ${DARK_COLORS.removedCalloutBg} !important; border-left-color: ${DARK_COLORS.removedBorder} !important; color: ${DARK_COLORS.removedCalloutInk} !important;`
+  },
+  {
+    frame: 'sheet',
+    selectors: ['.dp-pill-added'],
+    outlookAttrs: ['ogsc', 'ogsb'],
+    decls: `background-color: ${DARK_COLORS.addedBg} !important; color: ${DARK_COLORS.addedInk} !important;`
+  },
+  {
+    frame: 'sheet',
+    selectors: ['.dp-pill-removed'],
+    outlookAttrs: ['ogsc', 'ogsb'],
+    decls: `background-color: ${DARK_COLORS.removedBg} !important; color: ${DARK_COLORS.removedInk} !important;`
+  },
+  {
+    frame: 'sheet',
+    selectors: ['.dp-pill-neutral'],
+    outlookAttrs: ['ogsc', 'ogsb'],
+    decls: `background-color: ${DARK_COLORS.codeBg} !important; color: ${DARK_COLORS.codeInk} !important;`
+  }
+]
+
+/** Builds both `@media (prefers-color-scheme: dark)` and Outlook `[data-ogsc]/[data-ogsb]` CSS from one table. */
+export function renderDarkThemeCss(frame: 'card' | 'sheet'): {
+  mediaDark: string
+  outlookDark: string
+} {
+  const active = DARK_CSS_RULES.filter((r) => r.frame === 'both' || r.frame === frame)
+  const mediaDark = active
+    .map((rule) => {
+      const sel = rule.bodyRoot ? `body, ${rule.selectors.join(', ')}` : rule.selectors.join(', ')
+      return `      ${sel} { ${rule.decls} }`
+    })
+    .join('\n')
+  const outlookDark = active
+    .map((rule) => {
+      const sels: string[] = []
+      for (const attr of rule.outlookAttrs) {
+        if (rule.bodyRoot) sels.push(`body[data-${attr}]`)
+        for (const s of rule.selectors) {
+          if (rule.bodyRoot) sels.push(`[data-${attr}]${s}`)
+          sels.push(`[data-${attr}] ${s}`)
+        }
+      }
+      return `    ${sels.join(', ')} { ${rule.decls} }`
+    })
+    .join('\n')
+  return { mediaDark, outlookDark }
 }
 
 /** Code-point-safe truncation so emojis and non-BMP characters never split a surrogate pair. */
@@ -309,6 +522,8 @@ export const templateHelpers = {
   notificationIcon,
   changeRunStyle,
   renderRunsHtml,
+  renderSectionCalloutHtml,
+  renderPillHtml,
   truncate,
   DIGEST_PREVIEW_CHARS,
   COLORS,

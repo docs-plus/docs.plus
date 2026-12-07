@@ -515,21 +515,43 @@ describe('buildDigestEmail', () => {
       ...over
     })
 
-    it('washes a removed heading red and an added heading green with semantic del/ins', () => {
-      const removed = withSections([row({ status: 'removed', text: 'Old part' })])
+    it('renders added and removed headings with status pills and left-accent callout bodies', () => {
+      const removed = withSections([
+        row({
+          status: 'removed',
+          text: 'Old part',
+          magnitude: { wordsAdded: 0, wordsRemoved: 12 },
+          runs: [{ kind: 'removed', text: 'Legacy paragraph.' }]
+        })
+      ])
       expect(removed.html).toContain(
-        '<del class="dp-removed" style="background-color:#fee2e2;color:#4b5563;text-decoration:line-through;border-radius:2px;padding:0 2px;"><bdi>Old part</bdi></del></a>'
+        '<del class="dp-muted" style="color: #475569; text-decoration: line-through;"><bdi>Old part</bdi></del></a> <span class="dp-pill-removed"'
       )
-      expect(removed.text).toContain('    [-Old part-]\n')
+      expect(removed.html).toContain('>Removed</span>')
+      expect(removed.html).toContain('12 words')
+      expect(removed.html).toContain('class="dp-callout-removed"')
+      expect(removed.html).not.toContain('<del class="dp-removed"')
+      expect(removed.text).toContain('    Old part (Removed, 12 words)\n')
+      expect(removed.text).toContain('      - Legacy paragraph.')
 
-      const added = withSections([row({ status: 'added', text: 'New part' })])
-      expect(added.html).toContain(
-        '<ins class="dp-added" style="background-color:#d1fae5;color:#0f172a;text-decoration:none;border-bottom:2px solid #16a34a;border-radius:2px;padding:0 2px;"><bdi>New part</bdi></ins></a>'
-      )
-      expect(added.text).toContain('    {+New part+}\n')
+      const added = withSections([
+        row({
+          status: 'added',
+          text: 'New part',
+          magnitude: { wordsAdded: 1, wordsRemoved: 0 },
+          runs: [{ kind: 'added', text: 'Fresh paragraph.' }]
+        })
+      ])
+      expect(added.html).toContain('<bdi>New part</bdi></a> <span class="dp-pill-added"')
+      expect(added.html).toContain('>Added</span>')
+      expect(added.html).toContain('1 word')
+      expect(added.html).toContain('class="dp-callout-added"')
+      expect(added.html).not.toContain('<ins class="dp-added"')
+      expect(added.text).toContain('    New part (Added, 1 word)\n')
+      expect(added.text).toContain('      + Fresh paragraph.')
     })
 
-    it('labels a moved heading, an edit with no passage, and a level change', () => {
+    it('labels a moved heading, an edit with no passage, and a level change with neutral pills', () => {
       const cases: [Partial<DigestChangedSection>, string][] = [
         [{ status: 'moved' }, 'Moved'],
         [{ status: 'modified' }, 'Edited'],
@@ -538,7 +560,7 @@ describe('buildDigestEmail', () => {
       ]
       for (const [over, label] of cases) {
         const { html, text } = withSections([row(over)])
-        expect(html).toContain(`<bdi>Intro</bdi></a><span class="dp-meta" style="margin-left: 6px;`)
+        expect(html).toContain(`<bdi>Intro</bdi></a> <span class="dp-pill-neutral"`)
         expect(html).toContain(`>${label}</span>`)
         expect(text).toContain(`    Intro (${label})\n`)
       }
@@ -546,8 +568,8 @@ describe('buildDigestEmail', () => {
 
     it('names a heading with no text "Untitled heading"', () => {
       const { html, text } = withSections([row({ text: '', status: 'added' })])
-      expect(html).toContain('<bdi>Untitled heading</bdi></ins></a>')
-      expect(text).toContain('{+Untitled heading+}')
+      expect(html).toContain('<bdi>Untitled heading</bdi></a> <span class="dp-pill-added"')
+      expect(text).toContain('Untitled heading (Added)')
     })
 
     it('says the document changed when the block has no sections', () => {
@@ -1566,6 +1588,7 @@ describe('safety, formatting, aggregate walk, and O(log N) digest fit', () => {
 
     const digest = buildDigestEmail({
       ...DIGEST_PARAMS,
+      recipientAvatarUrl: googleAvatar,
       supabaseUrl: prodSupabase,
       documents: [
         {
@@ -1590,6 +1613,15 @@ describe('safety, formatting, aggregate walk, and O(log N) digest fit', () => {
     })
     expect(digest.html).not.toContain('tracker.evil.test')
     expect(digest.html).toContain(`src="${storageAvatar}"`)
+    expect(digest.html).toContain(`class="dp-reader-avatar"><img src="${googleAvatar}"`)
+
+    const untrustedRecipient = buildDigestEmail({
+      ...DIGEST_PARAMS,
+      recipientAvatarUrl: 'https://tracker.evil.test/reader.png',
+      supabaseUrl: prodSupabase
+    })
+    expect(untrustedRecipient.html).not.toContain('tracker.evil.test')
+    expect(untrustedRecipient.html).toContain('class="dp-reader-avatar"><table role="presentation"')
   })
 })
 
@@ -1663,7 +1695,252 @@ describe('buildDocumentInviteEmail', () => {
     expect(email.html).not.toContain('<img src=x')
     expect(email.html).not.toContain('tracker.evil.test')
     expect(email.html).not.toContain('javascript:')
+    expect(email.html).toContain('href="https://docs.plus"')
     expect(email.html).toContain('&lt;b&gt;hello&lt;/b&gt;')
     expect(email.text).not.toContain('javascript:')
+    expect(email.text).toContain('Accept invitation: https://docs.plus')
+  })
+})
+
+describe('digest layout improvements — snippet rows, renames, Outlook dark mode, and whole-section fit', () => {
+  it('splits gap-separated modified runs into distinct snippet rows in HTML and plain text', () => {
+    const base = DIGEST_CHANGES_PARAMS.documents[0]!
+    const digest = buildDigestEmail({
+      ...DIGEST_CHANGES_PARAMS,
+      documents: [
+        {
+          ...base,
+          content_changes: {
+            ...base.content_changes!,
+            sections: [
+              {
+                text: 'Rate limiting',
+                url: 'https://docs.plus/api-docs?id=rate-limiting',
+                status: 'modified',
+                runs: [
+                  { kind: 'same', text: 'First ' },
+                  { kind: 'removed', text: 'old' },
+                  { kind: 'added', text: 'new' },
+                  { kind: 'gap', text: '' },
+                  { kind: 'same', text: 'Second ' },
+                  { kind: 'added', text: 'line' }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    })
+
+    expect(digest.html).toContain('class="dp-text dp-snippet-sep"')
+    expect(digest.html).toContain('border-top:1px dashed')
+    expect(digest.html).not.toContain('border-bottom:2px solid')
+    expect(digest.text).toContain('      First [-old-] {+new+}\n      …\n      Second {+line+}')
+  })
+
+  it('renders heading renames with escaped previousText and skips redundant Edited pill', () => {
+    const base = DIGEST_CHANGES_PARAMS.documents[0]!
+    const digest = buildDigestEmail({
+      ...DIGEST_CHANGES_PARAMS,
+      documents: [
+        {
+          ...base,
+          content_changes: {
+            ...base.content_changes!,
+            sections: [
+              {
+                text: 'Access tokens',
+                previousText: '<script>API keys</script>',
+                url: 'https://docs.plus/api-docs?id=access-tokens',
+                status: 'modified'
+              },
+              {
+                text: 'Unchanged title',
+                previousText: 'Unchanged title',
+                url: 'https://docs.plus/api-docs?id=same',
+                status: 'modified'
+              }
+            ]
+          }
+        }
+      ]
+    })
+
+    expect(digest.html).not.toContain('<script>')
+    expect(digest.html).toContain('&lt;script&gt;API keys&lt;/script&gt;</bdi></del>')
+    expect(digest.html).toContain('&rarr;')
+    expect(digest.html).toContain('<bdi>Access tokens</bdi></ins></a>')
+    expect(digest.text).toContain('    [-<script>API keys</script>-] → {+Access tokens+}\n')
+    // Equal previousText is ignored and falls back to the Edited pill.
+    expect(digest.text).toContain('    Unchanged title (Edited)\n')
+  })
+
+  it('isolates Outlook [data-ogsc]/[data-ogsb] rules in a separate <style> block and gates frame CSS', () => {
+    const digest = buildDigestEmail(DIGEST_CHANGES_PARAMS)
+    const styleBlocks = digest.html.match(/<style type="text\/css">[\s\S]*?<\/style>/g) ?? []
+    expect(styleBlocks.length).toBeGreaterThanOrEqual(2)
+    expect(styleBlocks[0]).toContain('@media (prefers-color-scheme: dark)')
+    expect(styleBlocks[0]).not.toContain('[data-ogsc]')
+    expect(styleBlocks[0]).not.toContain('.dp-subcard')
+    expect(styleBlocks[0]).not.toContain('.dp-btn')
+    expect(styleBlocks[1]).toContain('body[data-ogsb]')
+    expect(styleBlocks[1]).toContain('[data-ogsc] .dp-callout-added')
+    expect(styleBlocks[1]).toContain('[data-ogsb] .dp-sheet')
+
+    const notif = renderNotificationEmail(NOTIFICATION_PARAMS)
+    expect(notif).not.toContain('.dp-callout-added')
+    expect(notif).not.toContain('.dp-pill-added')
+    expect(notif).not.toContain('.dp-status-table')
+  })
+
+  it('shrinks a >100 KB added/removed digest under 90 KB in <= 9 renders while keeping every heading', () => {
+    const sections: DigestChangedSection[] = Array.from({ length: 60 }, (_, i) => ({
+      text: `Section ${i + 1}`,
+      url: `https://docs.plus/spec?id=s${i + 1}`,
+      status: i % 2 === 0 ? 'added' : 'removed',
+      runs: [
+        {
+          kind: i % 2 === 0 ? 'added' : 'removed',
+          text: `Section ${i + 1} detailed preview 🚀 ` + 'word '.repeat(220)
+        }
+      ]
+    }))
+    const doc: DigestDocument = {
+      name: 'Large Spec',
+      slug: 'spec',
+      url: 'https://docs.plus/spec',
+      workspace_id: 'spec-1',
+      channels: [],
+      content_changes: {
+        document_id: 'spec-1',
+        since: '2026-12-01T00:00:00Z',
+        fromLastLeft: true,
+        sections
+      }
+    }
+
+    const baseParams = {
+      recipientName: 'Alex',
+      frequency: 'daily' as const,
+      documents: [doc],
+      periodEnd: '2026-12-02T09:00:00Z',
+      appUrl: 'https://docs.plus',
+      year: 2026
+    }
+    const unfitted = buildDigestEmail(baseParams)
+    expect(Buffer.byteLength(unfitted.html, 'utf8')).toBeGreaterThan(100 * 1024)
+
+    const maxBytes = 90 * 1024
+    let renders = 0
+    const { prepared } = fitDigestDocumentsCore(baseParams, maxBytes, (docs) => {
+      renders++
+      return prepareDigest({ ...baseParams, documents: docs })
+    })
+
+    expect(renders).toBeLessThanOrEqual(DIGEST_FIT_MAX_RENDERS)
+    expect(Buffer.byteLength(prepared.html, 'utf8')).toBeLessThanOrEqual(
+      Math.floor(maxBytes * DIGEST_QP_HEADROOM_RATIO)
+    )
+    expect(prepared.html).not.toContain('\ufffd')
+    for (let i = 1; i <= 60; i++) {
+      expect(prepared.html).toContain(`Section ${i}`)
+    }
+  })
+
+  it('keeps binary search monotonic when firstSentence would split a 1-row paragraph into a larger table, resets per gap, and ignores whitespace-only runs', () => {
+    const sections: DigestChangedSection[] = Array.from({ length: 15 }, (_, i) => ({
+      text: `Rule ${i + 1}`,
+      url: `https://docs.plus/rules?id=r${i + 1}`,
+      status: 'modified',
+      runs: [
+        { kind: 'added', text: `A${i}` },
+        { kind: 'same', text: '. Extra.' },
+        { kind: 'added', text: `B${i}` }
+      ]
+    }))
+    const chats = Array.from({ length: 5 }, (_, i) => ({
+      type: 'mention' as const,
+      sender_name: `User ${i}`,
+      message_preview: `Check rule ${i} `.repeat(6),
+      action_url: 'https://docs.plus/rules?chatroom=general',
+      created_at: new Date(Date.UTC(2026, 11, 1, 8, i)).toISOString()
+    }))
+    const baseDoc: DigestDocument = {
+      name: 'Rules',
+      slug: 'rules',
+      url: 'https://docs.plus/rules',
+      workspace_id: 'rules-1',
+      channels: [
+        {
+          name: 'general',
+          id: 'general',
+          url: 'https://docs.plus/rules?chatroom=general',
+          notifications: chats
+        }
+      ],
+      content_changes: {
+        document_id: 'rules-1',
+        since: '2026-12-01T00:00:00Z',
+        fromLastLeft: true,
+        sections
+      }
+    }
+    const baseParams = {
+      recipientName: 'Alex',
+      frequency: 'daily' as const,
+      documents: [baseDoc],
+      periodEnd: '2026-12-02T09:00:00Z',
+      appUrl: 'https://docs.plus',
+      year: 2026
+    }
+
+    const noChatsHtml = prepareDigest({
+      ...baseParams,
+      documents: [{ ...baseDoc, channels: [] }]
+    }).html
+    const noChatsBytes = Buffer.byteLength(noChatsHtml, 'utf8')
+    const maxBytes = Math.ceil((noChatsBytes + 400) / DIGEST_QP_HEADROOM_RATIO)
+
+    const fitted = fitDigestDocuments(baseParams, maxBytes)
+    // Dropping chats fits cleanly without destroying any of the 15 section diffs.
+    expect(fitted[0]!.channels).toHaveLength(0)
+    expect(fitted[0]!.content_changes?.sections?.every((s) => (s.runs?.length ?? 0) > 0)).toBe(true)
+
+    // Whitespace-only runs collapse to empty (Edited pill shown) and emptied heading drops rename arrow.
+    const edgeMail = buildDigestEmail({
+      ...baseParams,
+      documents: [
+        {
+          ...baseDoc,
+          channels: [],
+          content_changes: {
+            document_id: 'rules-1',
+            since: '2026-12-01T00:00:00Z',
+            fromLastLeft: true,
+            sections: [
+              {
+                text: 'Blank runs',
+                url: 'https://docs.plus/rules?id=blank',
+                status: 'modified',
+                runs: [{ kind: 'same', text: '   ' }]
+              },
+              {
+                text: '   ',
+                previousText: 'Cleared title',
+                url: 'https://docs.plus/rules?id=cleared',
+                status: 'modified'
+              }
+            ]
+          }
+        }
+      ]
+    })
+    expect(edgeMail.html).toContain('<bdi>Blank runs</bdi></a> <span class="dp-pill-neutral"')
+    expect(edgeMail.html).not.toContain('Cleared title</bdi></del>')
+    expect(edgeMail.html).toContain('<bdi>Untitled heading</bdi></a>')
+
+    // Invalid maxBytes returns documents untouched instead of stripping the whole digest.
+    expect(fitDigestDocuments(baseParams, Number.NaN)).toHaveLength(1)
+    expect(fitDigestDocuments(baseParams, 0)).toHaveLength(1)
   })
 })

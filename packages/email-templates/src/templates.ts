@@ -17,8 +17,8 @@ import {
   type EmailFooter,
   footerLinksText,
   needsRunSpace,
-  runText,
   safeHttpUrl,
+  splitRunGroups,
   truncate
 } from './helpers'
 import { LEGAL_OPERATOR, LEGAL_POSTAL_ADDRESS, LEGAL_REASON, resolveAppUrl } from './tokens'
@@ -26,6 +26,7 @@ import type {
   DigestChangeRun,
   DigestDocument,
   DigestFrequency,
+  DocumentInviteEmail,
   DocumentInviteEmailParams,
   NotificationType
 } from './types'
@@ -35,15 +36,24 @@ function markRun(kind: 'added' | 'removed', text: string): string {
   return kind === 'removed' ? `[-${text}-]` : `{+${text}+}`
 }
 
-function paintRuns(runs: readonly DigestChangeRun[]): string {
+function paintInlineGroup(group: readonly DigestChangeRun[]): string {
   let text = ''
-  for (let i = 0; i < runs.length; i++) {
-    const run = runs[i]!
-    if (needsRunSpace(runs[i - 1], run)) text += ' '
-    text +=
-      run.kind === 'removed' || run.kind === 'added' ? markRun(run.kind, run.text) : runText(run)
+  for (let i = 0; i < group.length; i++) {
+    const run = group[i]!
+    if (needsRunSpace(group[i - 1], run)) text += ' '
+    text += run.kind === 'removed' || run.kind === 'added' ? markRun(run.kind, run.text) : run.text
   }
   return text
+}
+
+function paintRuns(runs: readonly DigestChangeRun[], mode: 'diff' | 'added' | 'removed'): string {
+  const groups = splitRunGroups(runs)
+  if (groups.length === 0) return ''
+  if (mode === 'added' || mode === 'removed') {
+    const prefix = mode === 'added' ? '+ ' : '- '
+    return groups.map((group) => `      ${prefix}${group.map((r) => r.text).join('')}`).join('\n')
+  }
+  return groups.map((group) => `      ${paintInlineGroup(group)}`).join('\n      …\n')
 }
 
 export function buildNotificationEmailText(params: {
@@ -90,12 +100,6 @@ ${LEGAL_REASON}
 ${LEGAL_OPERATOR}, ${LEGAL_POSTAL_ADDRESS}
 Privacy: ${baseUrl}/privacy
 `.trim()
-}
-
-export interface DocumentInviteEmail {
-  subject: string
-  html: string
-  text: string
 }
 
 /** Builds HTML, plain text, and subject for a document invitation or instant share email. */
@@ -161,18 +165,21 @@ function paintDigestBlock(block: DigestBlock): string {
     case 'sheet':
       return `${block.name}\n${block.url}`
     case 'heading': {
-      const text = block.mark ? markRun(block.mark, block.text) : block.text
-      const label = block.label ? ` (${block.label})` : ''
-      return `    ${text}${label}\n      ${block.url}`
+      const title = block.previousText
+        ? `${markRun('removed', block.previousText)} → ${markRun('added', block.text)}`
+        : block.text
+      const meta: string[] = []
+      if (block.badge) meta.push(block.badge.label)
+      if (block.wordCount) meta.push(block.wordCount === 1 ? '1 word' : `${block.wordCount} words`)
+      const suffix = meta.length > 0 ? ` (${meta.join(', ')})` : ''
+      return `    ${title}${suffix}\n      ${block.url}`
     }
     case 'note':
       return `      ${block.text}`
     case 'notice':
       return `      ${block.notice.sender_name}: ${truncate(block.notice.message_preview, DIGEST_PREVIEW_CHARS)}\n      ${block.notice.action_url}`
-    case 'runs': {
-      const text = paintRuns(block.runs)
-      return text ? `      ${text}` : ''
-    }
+    case 'runs':
+      return paintRuns(block.runs, block.mode)
     case 'more':
       return `      +${block.count} more in this channel`
     case 'status': {
@@ -260,8 +267,9 @@ export function buildDigestPreheader(documents: ReadonlyArray<DigestDocument>): 
   const doc = documents[0]!
   const highlights: string[] = []
   for (const section of doc.content_changes?.sections ?? []) {
-    if (section.status !== 'unchanged' && section.text) {
-      highlights.push(section.text)
+    const trimmed = section.text.trim()
+    if (section.status !== 'unchanged' && trimmed) {
+      highlights.push(trimmed)
       if (highlights.length >= 2) break
     }
   }
@@ -308,6 +316,7 @@ export function prepareDigest(params: DigestFitParams): PreparedDigest {
     frequency: params.frequency,
     periodEnd: params.periodEnd,
     recipientName: params.recipientName,
+    recipientAvatarUrl: params.recipientAvatarUrl,
     appUrl: params.appUrl
   })
   const html = renderDigestEmail({

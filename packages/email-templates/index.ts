@@ -8,20 +8,18 @@ export {
   DIGEST_QP_HEADROOM_RATIO,
   type DigestFitParams
 } from './src/digestFit'
+export { countDocumentItems } from './src/digestWalk'
 export {
-  buildDocumentInviteSubject,
   buildListUnsubscribeHeaders,
   countDigestItems,
   getEmailSubject,
-  inviteRoleLabel,
-  renderDocumentInviteEmail,
   renderNewDocumentEmail,
   renderNotificationEmail,
   renderTestEmail,
   renderUnsubscribePage
 } from './src/engine'
-export { type EmailFooter, safeAvatarSrc } from './src/helpers'
-export type { BuildDigestParams, DigestEmail, DocumentInviteEmail } from './src/templates'
+export type { EmailFooter } from './src/helpers'
+export type { BuildDigestParams, DigestEmail } from './src/templates'
 export {
   buildDigestEmail,
   buildDigestSubject,
@@ -39,8 +37,7 @@ export {
   LEGAL_OPERATOR,
   LEGAL_POSTAL_ADDRESS,
   LEGAL_REASON,
-  RADIUS,
-  SPACING
+  RADIUS
 } from './src/tokens'
 export type {
   DigestChangedSection,
@@ -50,6 +47,8 @@ export type {
   DigestDocument,
   DigestFrequency,
   DigestNotification,
+  DigestSectionMagnitude,
+  DocumentInviteEmail,
   DocumentInviteEmailParams,
   InviteEmailRole,
   NotificationType

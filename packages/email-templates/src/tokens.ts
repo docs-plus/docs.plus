@@ -44,14 +44,19 @@ export const COLORS = {
   success: '#16a34a', // --color-success
   error: '#dc2626', // --color-error (unread badge & error ink)
 
-  // History compare uses a light wash. Mail cannot mix colours, so these are the washes.
+  // History compare uses a light wash. Mail cannot mix colours, so these are fixed hex pairs.
   addedWash: '#d1fae5',
+  addedInk: '#064e3b', // 8.57:1 on addedWash
+  addedCalloutBg: '#f0fdf4',
+  addedPillBg: '#dcfce7',
+  addedPillInk: '#166534', // 6.49:1 on addedPillBg
   removedWash: '#fee2e2',
-  // Close to History's base-content/70 on the wash; 6.2:1 on removedWash.
-  removedInk: '#4b5563'
+  removedInk: '#7f1d1d', // 8.20:1 on removedWash
+  removedCalloutBg: '#fef2f2',
+  removedPillInk: '#991b1b' // 6.80:1 on removedWash
 } as const
 
-/** docsplus-dark email theme overrides (`@media (prefers-color-scheme: dark)`). */
+/** docsplus-dark email theme overrides (`@media (prefers-color-scheme: dark)` and Outlook). */
 export const DARK_COLORS = {
   well: '#070d18',
   sheet: '#0b1220',
@@ -66,17 +71,12 @@ export const DARK_COLORS = {
   addedBg: '#14532d',
   addedInk: '#dcfce7',
   addedBorder: '#22c55e',
+  addedCalloutBg: '#0c1f17',
   removedBg: '#450a0a',
-  removedInk: '#fecaca'
-} as const
-
-export const SPACING = {
-  xs: '4px',
-  sm: '8px',
-  md: '12px',
-  lg: '16px',
-  xl: '24px',
-  xxl: '32px'
+  removedInk: '#fecaca',
+  removedBorder: '#f87171',
+  removedCalloutBg: '#231115',
+  removedCalloutInk: '#cbd5e1'
 } as const
 
 export const RADIUS = {

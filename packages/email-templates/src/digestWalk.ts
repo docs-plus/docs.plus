@@ -3,7 +3,8 @@ import {
   contributorLine,
   DIGEST_CHANNEL_LINES,
   digestNotificationsUrl,
-  safeHttpUrl
+  safeHttpUrl,
+  splitRunGroups
 } from './helpers'
 import { resolveAppUrl } from './tokens'
 import type {
@@ -23,7 +24,9 @@ function shownNotice(notice: DigestNotification, fallbackUrl: string): DigestNot
   return { ...notice, message_preview, action_url }
 }
 
-export function countDocumentItems(doc: DigestDocument): number {
+export function countDocumentItems(
+  doc: Pick<DigestDocument, 'channels' | 'content_changes'>
+): number {
   return (
     doc.channels.reduce((sum, ch) => sum + ch.notifications.length, 0) +
     (doc.content_changes?.sections ?? []).reduce((sum, s) => sum + (s.chats?.length ?? 0), 0) +
@@ -38,6 +41,11 @@ function resolveReviewChangesUrl(doc: DigestDocument, safeDocUrl: string): strin
   return `${base}#history?compare=since`
 }
 
+export interface DigestHeadingBadge {
+  tone: 'added' | 'removed' | 'neutral'
+  label: string
+}
+
 export type DigestBlock =
   | {
       kind: 'sheet'
@@ -45,31 +53,61 @@ export type DigestBlock =
       url: string
       badge: number
       recipientName: string
+      recipientAvatarUrl?: string
       notificationsUrl: string
       isFirst: boolean
     }
-  | { kind: 'heading'; text: string; url: string; mark?: 'added' | 'removed'; label?: string }
+  | {
+      kind: 'heading'
+      text: string
+      url: string
+      status: DigestChangedSection['status']
+      previousText?: string
+      badge?: DigestHeadingBadge
+      wordCount?: number
+    }
   | { kind: 'note'; text: string }
   | { kind: 'notice'; notice: DigestNotification }
-  | { kind: 'runs'; runs: DigestChangeRun[] }
+  | { kind: 'runs'; runs: DigestChangeRun[]; mode: 'diff' | 'added' | 'removed' }
   | { kind: 'more'; count: number }
   | { kind: 'status'; line: string; reviewChangesUrl?: string; showFooter: boolean }
   | { kind: 'home'; url: string }
 
-function headingTags(
+function resolveHeadingMeta(
   section: DigestChangedSection,
-  runs: DigestChangeRun[]
-): { mark?: 'added' | 'removed'; label?: string } {
-  const mark = section.status === 'added' || section.status === 'removed' ? section.status : null
-  const label =
-    section.previousLevel !== undefined
-      ? 'Heading level changed'
-      : section.status === 'moved'
-        ? 'Moved'
-        : section.status === 'modified' && runs.length === 0
-          ? 'Edited'
-          : null
-  return { ...(mark ? { mark } : {}), ...(label ? { label } : {}) }
+  trimmedText: string,
+  hasVisibleRuns: boolean
+): {
+  previousText?: string
+  badge?: DigestHeadingBadge
+  wordCount?: number
+} {
+  const rawPrev = section.previousText?.trim()
+  // Never render `Old -> Untitled heading` when a heading was emptied.
+  const previousText = rawPrev && trimmedText && rawPrev !== trimmedText ? rawPrev : undefined
+
+  let badge: DigestHeadingBadge | undefined
+  if (section.status === 'added') badge = { tone: 'added', label: 'Added' }
+  else if (section.status === 'removed') badge = { tone: 'removed', label: 'Removed' }
+  else if (section.previousLevel !== undefined)
+    badge = { tone: 'neutral', label: 'Heading level changed' }
+  else if (section.status === 'moved') badge = { tone: 'neutral', label: 'Moved' }
+  else if (section.status === 'modified' && !hasVisibleRuns && !previousText)
+    badge = { tone: 'neutral', label: 'Edited' }
+
+  const rawWords =
+    section.status === 'added'
+      ? section.magnitude?.wordsAdded
+      : section.status === 'removed'
+        ? section.magnitude?.wordsRemoved
+        : undefined
+  const wordCount = typeof rawWords === 'number' && rawWords > 0 ? rawWords : undefined
+
+  return {
+    ...(previousText ? { previousText } : {}),
+    ...(badge ? { badge } : {}),
+    ...(wordCount !== undefined ? { wordCount } : {})
+  }
 }
 
 export function walkDigest(input: {
@@ -77,6 +115,7 @@ export function walkDigest(input: {
   frequency: DigestFrequency
   periodEnd: string
   recipientName: string
+  recipientAvatarUrl?: string
   appUrl?: string
 }): DigestBlock[] {
   const fallback = resolveAppUrl(input.appUrl)
@@ -96,6 +135,7 @@ export function walkDigest(input: {
       url: docUrl,
       badge: doc.docUnreadCount ?? countDocumentItems(doc),
       recipientName: input.recipientName,
+      ...(input.recipientAvatarUrl ? { recipientAvatarUrl: input.recipientAvatarUrl } : {}),
       notificationsUrl: digestNotificationsUrl([doc], input.appUrl),
       isFirst: i === 0
     })
@@ -106,21 +146,34 @@ export function walkDigest(input: {
     }
     for (const section of sections) {
       const runs = section.runs ?? []
+      const hasVisibleRuns = splitRunGroups(runs).length > 0
       const sectionUrl = safeHttpUrl(section.url) ?? docUrl
+      const trimmedText = section.text.trim()
+      const displayText = trimmedText || 'Untitled heading'
       blocks.push({
         kind: 'heading',
-        text: section.text || 'Untitled heading',
+        text: displayText,
         url: sectionUrl,
-        ...headingTags(section, runs)
+        status: section.status,
+        ...resolveHeadingMeta(section, trimmedText, hasVisibleRuns)
       })
       for (const notice of section.chats ?? []) {
         blocks.push({ kind: 'notice', notice: shownNotice(notice, sectionUrl) })
       }
-      if (runs.length) blocks.push({ kind: 'runs', runs })
+      if (hasVisibleRuns) {
+        const mode =
+          section.status === 'added' ? 'added' : section.status === 'removed' ? 'removed' : 'diff'
+        blocks.push({ kind: 'runs', runs, mode })
+      }
     }
     for (const channel of doc.channels) {
       const channelUrl = safeHttpUrl(channel.url) ?? docUrl
-      blocks.push({ kind: 'heading', text: `# ${channel.name}`, url: channelUrl })
+      blocks.push({
+        kind: 'heading',
+        text: `# ${channel.name}`,
+        url: channelUrl,
+        status: 'unchanged'
+      })
       const shown = channel.notifications.slice(0, DIGEST_CHANNEL_LINES)
       for (const notice of shown) {
         blocks.push({ kind: 'notice', notice: shownNotice(notice, channelUrl) })
