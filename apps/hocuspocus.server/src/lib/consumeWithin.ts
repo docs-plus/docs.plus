@@ -24,10 +24,11 @@ export const CONSUME_TIMEOUT_MS = 500
 
 export const consumeWithin = async (
   limiter: RateLimiterAbstract,
-  key: string
+  key: string,
+  points = 1
 ): Promise<ConsumeOutcome> => {
   try {
-    const raced = await withinTimeout(limiter.consume(key), CONSUME_TIMEOUT_MS)
+    const raced = await withinTimeout(limiter.consume(key, points), CONSUME_TIMEOUT_MS)
     if (raced === TIMED_OUT) return { kind: 'unavailable', reason: 'timeout' }
     return { kind: 'allowed', res: raced }
   } catch (rejRes: unknown) {

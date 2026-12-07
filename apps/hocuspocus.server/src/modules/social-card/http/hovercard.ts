@@ -3,7 +3,11 @@ import type { Logger } from 'pino'
 
 import type { PrismaClient } from '../../../generated/prisma/client'
 import { fail, ok } from '../../../http/envelope'
-import { decideDocumentAccess } from '../../../lib/documentAccess'
+import {
+  decideDocumentAccess,
+  loadCallerDocumentGrant,
+  resolveGeneralAccess
+} from '../../../lib/documentAccess'
 import { captureHttpError } from '../../../lib/instrument'
 import { ydocToPmJson } from '../../../lib/nested-flat-migration'
 import { padName } from '../domain/eligibility'
@@ -184,13 +188,21 @@ export const createHovercardHandler = (deps: HovercardDeps) => {
 
     try {
       const doc = await reads.getPadAccessBySlug(deps.prisma, docName)
-      // No 503 here, unlike the slug read: an Auth outage attaches no user, so the lock shows.
+      if (!doc || doc.deletedAt) return fail(c, 404, 'NOT_FOUND', 'Document not found')
+      const caller = { userId: c.get('userId'), isAnonymous: c.get('user')?.is_anonymous }
+      const needsGrant = resolveGeneralAccess(doc) === 'invite'
+      const grantLookup = needsGrant
+        ? await loadCallerDocumentGrant(deps.prisma, doc.documentId, caller, doc.ownerId)
+        : { ok: true as const, grant: null }
+      // No 503 here: an Auth or grant lookup outage keeps the hovercard locked without leaks.
       const access = decideDocumentAccess(
         doc,
-        { userId: c.get('userId'), isAnonymous: c.get('user')?.is_anonymous },
-        'read'
+        caller,
+        'read',
+        grantLookup.ok ? grantLookup.grant : null,
+        { grantLookupFailed: !grantLookup.ok }
       )
-      if (!doc || access === 'not-found') return fail(c, 404, 'NOT_FOUND', 'Document not found')
+      if (access === 'not-found') return fail(c, 404, 'NOT_FOUND', 'Document not found')
       if (access !== 'allow') return ok(c, { locked: true } satisfies HovercardReply)
 
       const outline = await reads.getPadOutline(deps.prisma, doc.documentId)

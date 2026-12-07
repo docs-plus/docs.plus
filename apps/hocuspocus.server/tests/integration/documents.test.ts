@@ -106,6 +106,10 @@ describe('Documents API', () => {
     serviceRoleClient = null
   })
 
+  afterEach(() => {
+    serviceRoleClient = null
+  })
+
   describe('GET /api/documents', () => {
     test('should list all documents', async () => {
       mockPrisma.documentMetadata.findMany = async () => mockDocumentsList
@@ -326,19 +330,29 @@ describe('Documents API', () => {
   describe('GET /api/documents?scope', () => {
     // A small in-memory Prisma over the where shapes the scoped list writes. Comparisons
     // follow SQL: `{ not: x }` and `{ in }` are never true on NULL, which is the trap.
-    type Row = Record<string, any> & { favorites: { userId: string }[] }
+    type Row = Record<string, any> & {
+      favorites: { userId: string }[]
+      grants: { userId: string; role: string; revokedAt: Date | null; expiresAt: Date | null }[]
+    }
 
     const matches = (row: Record<string, any>, where: any): boolean =>
       Object.entries(where ?? {}).every(([key, cond]: [string, any]) => {
         if (key === 'AND') return cond.every((w: any) => matches(row, w))
         if (key === 'OR') return cond.some((w: any) => matches(row, w))
+        if (key === 'NOT')
+          return Array.isArray(cond) ? !cond.some((w: any) => matches(row, w)) : !matches(row, cond)
         if (key === 'favorites' && cond.some)
           return row.favorites.some((f: any) => matches(f, cond.some))
         if (key === 'favorites' && cond.none)
           return !row.favorites.some((f: any) => matches(f, cond.none))
+        if (key === 'grants' && cond.some)
+          return (row.grants ?? []).some((g: any) => matches(g, cond.some))
+        if (key === 'grants' && cond.none)
+          return !(row.grants ?? []).some((g: any) => matches(g, cond.none))
         const value = row[key]
         if (cond === null || typeof cond !== 'object') return value === cond
         if ('in' in cond) return value != null && cond.in.includes(value)
+        if ('gt' in cond) return value != null && value > cond.gt
         if ('not' in cond)
           return cond.not === null ? value != null : value != null && value !== cond.not
         if ('contains' in cond) return typeof value === 'string' && value.includes(cond.contains)
@@ -365,9 +379,18 @@ describe('Documents API', () => {
         Object.entries(select).flatMap(([key, on]: [string, any]) =>
           key === 'favorites'
             ? [[key, row.favorites.filter((f) => matches(f, on.where))]]
-            : on
-              ? [[key, row[key]]]
-              : []
+            : key === 'grants'
+              ? [
+                  [
+                    key,
+                    (row.grants ?? [])
+                      .filter((g) => matches(g, on.where))
+                      .slice(0, on.take ?? undefined)
+                  ]
+                ]
+              : on
+                ? [[key, row[key]]]
+                : []
         )
       )
 
@@ -401,7 +424,9 @@ describe('Documents API', () => {
       deletedAt: null,
       lastOpenedAt: null,
       preview: { heading: null, lines: [] },
+      generalAccess: 'edit',
       favorites: [],
+      grants: [],
       ...fields
     })
 
@@ -552,6 +577,41 @@ describe('Documents API', () => {
       expect(data.total).toBe(3)
     })
 
+    test('scope=shared lists active non-owner grants without touching joined-membership RPC', async () => {
+      const sharedRows: Row[] = [
+        row('shared-invite-only', {
+          ownerId: OTHER,
+          generalAccess: 'invite',
+          isPrivate: true,
+          lastOpenedAt: day(25),
+          grants: [{ userId: ME, role: 'edit', revokedAt: null, expiresAt: null }]
+        }),
+        row('shared-revoked', {
+          ownerId: OTHER,
+          generalAccess: 'invite',
+          isPrivate: true,
+          grants: [{ userId: ME, role: 'view', revokedAt: day(5), expiresAt: null }]
+        })
+      ]
+      const { count, findMany } = fakePrisma(sharedRows).documentMetadata
+      Object.assign(mockPrisma.documentMetadata, { count, findMany })
+
+      // Service-role client is null, proving scope=shared does not depend on joined-doc RPC.
+      const response = await testServer.get('/api/documents?scope=shared', {
+        token: 'valid-test-token'
+      })
+      expect(response.status).toBe(200)
+      const { data } = await response.json()
+      expect(slugs(data)).toEqual(['shared-invite-only'])
+      expect(data.docs[0]).toMatchObject({
+        myRole: 'edit',
+        generalAccess: 'invite',
+        isFavorite: false,
+        ownerDisplay: null
+      })
+      expect(data.docs[0]).not.toHaveProperty('lastOpenedAt')
+    })
+
     test("the owner live list pins only the caller's own favorites", async () => {
       // ME's star sits on the oldest row and OTHER's on the newest, so a plain sort fails.
       // The two dates disagree on the rest, so each sort has its own order.
@@ -623,6 +683,10 @@ describe('Documents API', () => {
         const value = row[key]
         if (cond === null || typeof cond !== 'object') return value === cond
         if ('in' in cond) return value != null && cond.in.includes(value)
+        if ('gt' in cond) return value != null && value > cond.gt
+        if ('some' in cond) {
+          return Array.isArray(value) && value.some((item) => matchesWhere(item, cond.some))
+        }
         throw new Error(`Unsupported filter on ${key}`)
       })
 
@@ -754,7 +818,7 @@ describe('Documents API', () => {
       expect(response.status).toBe(200)
       expect(response.headers.get('cache-control')).toBe('private, no-store')
       expect(slugLookups).toBe(0)
-      expect(captured).toEqual({
+      expect(captured).toMatchObject({
         where: {
           documentId: {
             in: [
@@ -769,7 +833,18 @@ describe('Documents API', () => {
             ]
           },
           deletedAt: null,
-          OR: [{ isPrivate: false }, { ownerId: 'user-123' }]
+          OR: [
+            { isPrivate: false },
+            { ownerId: 'user-123' },
+            {
+              grants: {
+                some: {
+                  userId: 'user-123',
+                  revokedAt: null
+                }
+              }
+            }
+          ]
         },
         select: {
           documentId: true,
@@ -1241,10 +1316,10 @@ describe('Documents API', () => {
       expect(data.success).toBe(true)
     })
 
-    test('drops a readOnly change on a signed-out create', async () => {
-      let upsertArgs: any
-      mockPrisma.documentMetadata.upsert = async (data: any) => {
-        upsertArgs = data
+    test('rejects a readOnly change on a signed-out create with 400', async () => {
+      let upserted = 0
+      mockPrisma.documentMetadata.upsert = async () => {
+        upserted += 1
         return { id: 1, documentId: 'abc123', readOnly: false }
       }
 
@@ -1253,19 +1328,18 @@ describe('Documents API', () => {
       })
       const data = await response.json()
 
-      expect(response.status).toBe(200)
-      expect(data.success).toBe(true)
-      // A signed-out create has no owner, so the lock is dropped, never written.
-      for (const payload of [upsertArgs.update, upsertArgs.create]) {
-        expect(payload).not.toHaveProperty('readOnly')
-        expect(payload).not.toHaveProperty('isPrivate')
-      }
+      expect(response.status).toBe(400)
+      expect(data.success).toBe(false)
+      expect(data.error).toHaveProperty('code', 'VALIDATION_ERROR')
+      expect(upserted).toBe(0)
     })
 
     test('prevents an anonymous Supabase session from claiming ownerId or setting locks on create', async () => {
       let upsertArgs: any
+      let upserted = 0
       const anonPrisma = createMockPrisma() as any
       anonPrisma.documentMetadata.upsert = async (data: any) => {
+        upserted += 1
         upsertArgs = data
         return {
           id: 1,
@@ -1303,15 +1377,22 @@ describe('Documents API', () => {
       )
       const anonServer = new TestServer(anonApp)
 
-      const response = await anonServer.put('/api/documents/anon-doc-1', {
+      const lockedRes = await anonServer.put('/api/documents/anon-doc-1', {
         title: 'Anon Draft',
         isPrivate: true,
         readOnly: true
       })
-      const data = await response.json()
+      const lockedData = await lockedRes.json()
+      expect(lockedRes.status).toBe(400)
+      expect(lockedData.error).toHaveProperty('code', 'VALIDATION_ERROR')
+      expect(upserted).toBe(0)
 
-      expect(response.status).toBe(200)
-      expect(data.success).toBe(true)
+      const openRes = await anonServer.put('/api/documents/anon-doc-1', {
+        title: 'Anon Draft'
+      })
+      const openData = await openRes.json()
+      expect(openRes.status).toBe(200)
+      expect(openData.success).toBe(true)
       expect(upsertArgs.create.ownerId).toBeNull()
       for (const payload of [upsertArgs.update, upsertArgs.create]) {
         expect(payload).not.toHaveProperty('readOnly')
@@ -1344,8 +1425,8 @@ describe('Documents API', () => {
       expect(upserted).toBe(0)
     })
 
-    // A lock on an ownerless row seals it against everyone, with nobody able to undo it.
-    test('drops a lock change on an open document, signed out or signed in', async () => {
+    // Locking an ownerless row seals it against everyone, with nobody able to undo it.
+    test('rejects a lock change on an open document with 400, signed out or signed in', async () => {
       mockPrisma.documentMetadata.findUnique = async () => ({
         ownerId: null,
         readOnly: false,
@@ -1353,9 +1434,9 @@ describe('Documents API', () => {
         deletedAt: null,
         title: 'Open'
       })
-      const upserts: any[] = []
-      mockPrisma.documentMetadata.upsert = async (data: any) => {
-        upserts.push(data)
+      let upserted = 0
+      mockPrisma.documentMetadata.upsert = async () => {
+        upserted += 1
         return { id: 1, documentId: 'abc123', ownerId: null, readOnly: false, isPrivate: false }
       }
 
@@ -1367,35 +1448,35 @@ describe('Documents API', () => {
       ] as const
       for (const [body, headers] of cases) {
         const response = await testServer.put('/api/documents/abc123', body, headers)
-        expect(response.status).toBe(200)
+        const data = await response.json()
+        expect(response.status).toBe(400)
+        expect(data.error).toHaveProperty('code', 'VALIDATION_ERROR')
       }
 
-      expect(upserts).toHaveLength(cases.length)
-      for (const { update, create } of upserts) {
-        for (const payload of [update, create]) {
-          expect(payload).not.toHaveProperty('readOnly')
-          expect(payload).not.toHaveProperty('isPrivate')
-        }
-      }
+      expect(upserted).toBe(0)
     })
 
-    test('should update isPrivate flag when owner', async () => {
+    test('should update isPrivate flag and clear readOnly when owner', async () => {
       serviceRoleClient = {
         from: () => ({ upsert: async () => ({ error: null }) })
       }
       mockPrisma.documentMetadata.findUnique = async () => ({
         ownerId: 'user-123',
-        readOnly: false,
+        readOnly: true,
         isPrivate: false
       })
-      mockPrisma.documentMetadata.upsert = async (data: any) => ({
-        id: 1,
-        documentId: 'abc123',
-        ownerId: 'user-123',
-        isPrivate: data.update.isPrivate,
-        readOnly: false,
-        keywords: ''
-      })
+      let capturedUpdate: any
+      mockPrisma.documentMetadata.upsert = async (data: any) => {
+        capturedUpdate = data.update
+        return {
+          id: 1,
+          documentId: 'abc123',
+          ownerId: 'user-123',
+          isPrivate: data.update.isPrivate,
+          readOnly: data.update.readOnly,
+          keywords: ''
+        }
+      }
 
       const response = await testServer.put(
         '/api/documents/abc123',
@@ -1407,6 +1488,61 @@ describe('Documents API', () => {
       expect(response.status).toBe(200)
       expect(data.success).toBe(true)
       expect(data.data.isPrivate).toBe(true)
+      expect(data.data.readOnly).toBe(false)
+      expect(capturedUpdate).toMatchObject({ isPrivate: true, readOnly: false })
+    })
+
+    test('writes document_access mirror with general_access edit when legacy readOnly false widens a view document', async () => {
+      const mirrorWrites: Array<{ table: string; payload: Record<string, unknown> }> = []
+      serviceRoleClient = {
+        from: (table: string) => ({
+          upsert: async (payload: Record<string, unknown>) => {
+            mirrorWrites.push({ table, payload })
+            return { error: null }
+          }
+        })
+      }
+      mockPrisma.documentMetadata.findUnique = async () => ({
+        ownerId: 'user-123',
+        generalAccess: 'view',
+        readOnly: true,
+        isPrivate: false,
+        deletedAt: null,
+        title: 'Spec'
+      })
+      let capturedUpdate: any
+      mockPrisma.documentMetadata.upsert = async (data: any) => {
+        capturedUpdate = data.update
+        return {
+          id: 1,
+          documentId: 'abc123',
+          ownerId: 'user-123',
+          generalAccess: data.update.generalAccess,
+          isPrivate: false,
+          readOnly: data.update.readOnly,
+          keywords: ''
+        }
+      }
+
+      const response = await testServer.put(
+        '/api/documents/abc123',
+        { readOnly: false },
+        { token: 'valid-test-token' }
+      )
+      const data = await response.json()
+
+      expect(response.status).toBe(200)
+      expect(data.success).toBe(true)
+      expect(capturedUpdate).toMatchObject({ generalAccess: 'edit', readOnly: false })
+      expect(mirrorWrites).toHaveLength(1)
+      expect(mirrorWrites[0]?.table).toBe('document_access')
+      expect(mirrorWrites[0]?.payload).toMatchObject({
+        document_id: 'abc123',
+        general_access: 'edit',
+        is_private: false,
+        owner_id: 'user-123',
+        is_deleted: false
+      })
     })
 
     test('should fail with invalid data types', async () => {
@@ -2383,6 +2519,39 @@ describe('Documents API', () => {
 
       expect(response.status).toBe(403)
       expect(data.error).toHaveProperty('code', 'FORBIDDEN')
+    })
+
+    test('allows an active non-expired grant holder and forbids once revoked', async () => {
+      mockPrisma.documentMetadata.findUnique = async () => ({
+        ownerId: 'other-user',
+        deletedAt: null
+      })
+      mockPrisma.documentGrant.findUnique = async () => ({
+        role: 'view',
+        revokedAt: null,
+        expiresAt: null
+      })
+      mockPrisma.documentFavorite.upsert = async (args: any) => args.create
+
+      const okRes = await testServer.put(
+        '/api/documents/doc-1/favorite',
+        { favorite: true },
+        { token: 'valid-test-token' }
+      )
+      expect(okRes.status).toBe(200)
+      expect((await okRes.json()).data).toEqual({ documentId: 'doc-1', isFavorite: true })
+
+      mockPrisma.documentGrant.findUnique = async () => ({
+        role: 'view',
+        revokedAt: new Date(),
+        expiresAt: null
+      })
+      const revokedRes = await testServer.put(
+        '/api/documents/doc-1/favorite',
+        { favorite: false },
+        { token: 'valid-test-token' }
+      )
+      expect(revokedRes.status).toBe(403)
     })
 
     test('returns 404 for a missing or soft-deleted document', async () => {

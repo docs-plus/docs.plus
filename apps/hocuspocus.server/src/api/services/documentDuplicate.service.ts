@@ -1,7 +1,12 @@
 import ShortUniqueId from 'short-unique-id'
 
 import type { PrismaClient } from '../../generated/prisma/client'
-import { decideDocumentAccess } from '../../lib/documentAccess'
+import {
+  loadCallerDocumentGrant,
+  resolveDocumentAccess,
+  resolveGeneralAccess
+} from '../../lib/documentAccess'
+import { mirrorOwnedDocumentAccessBestEffort } from '../../lib/documentAccessMirror'
 import {
   AppError,
   handlePrismaError,
@@ -11,7 +16,6 @@ import {
 } from '../../lib/errors'
 import { LARGE_DECODE_WAIT_MS, largeDecodeGate } from '../../lib/largeDecodeGate'
 import { documentsServiceLogger } from '../../lib/logger'
-import { resolvePrivateAccess } from '../../lib/privateAccess'
 import { rehostMediaUrls } from '../../lib/rehostMediaUrls'
 import { normalizeSlug, withUniqueSlug } from '../../lib/slug'
 import { MAX_DUPLICATE_MEDIA_OBJECTS } from '../../schemas/hypermultimedia.schema'
@@ -50,15 +54,27 @@ export const duplicateDocument = async (
       description: true,
       keywords: true,
       deletedAt: true,
+      generalAccess: true,
       isPrivate: true,
       readOnly: true
     }
   })
 
-  // Collapse missing, trashed, and unreadable Private docs to `not-found` so no
-  // non-owner can distinguish a Private document from an absent or trashed one.
-  const access = decideDocumentAccess(source, { userId: requesterId }, 'read')
-  if (!source || access !== 'allow') return { status: 'not-found' }
+  if (!source || source.deletedAt) return { status: 'not-found' }
+
+  const caller = { userId: requesterId }
+  const needsSourceGrant = resolveGeneralAccess(source) === 'invite'
+  const sourceGrantLookup = needsSourceGrant
+    ? await loadCallerDocumentGrant(prisma, sourceDocumentId, caller, source.ownerId)
+    : { ok: true as const, grant: null }
+  const sourceResolution = resolveDocumentAccess(
+    source,
+    caller,
+    sourceGrantLookup.ok ? sourceGrantLookup.grant : null,
+    { grantLookupFailed: !sourceGrantLookup.ok }
+  )
+  // Collapse missing, trashed, and unreadable Invite only docs to `not-found`.
+  if (sourceResolution.status !== 'allow') return { status: 'not-found' }
 
   const uid = new ShortUniqueId()
   const documentId = uid.stamp(19)
@@ -97,18 +113,46 @@ export const duplicateDocument = async (
       const prefixes = [...new Set(rehosted.references.map((ref) => ref.documentId))]
       const prefixRows = await prisma.documentMetadata.findMany({
         where: { documentId: { in: prefixes } },
-        select: { documentId: true, deletedAt: true, isPrivate: true, ownerId: true }
+        select: {
+          documentId: true,
+          deletedAt: true,
+          generalAccess: true,
+          isPrivate: true,
+          readOnly: true,
+          ownerId: true
+        }
       })
+      const invitePrefixIds = prefixRows
+        .filter(
+          (row) =>
+            row.deletedAt === null &&
+            resolveGeneralAccess(row) === 'invite' &&
+            row.ownerId !== requesterId
+        )
+        .map((row) => row.documentId)
+      const grantByPrefixId = new Map<
+        string,
+        {
+          role: 'full' | 'edit' | 'comment' | 'view'
+          revokedAt: Date | null
+          expiresAt: Date | null
+        }
+      >()
+      if (invitePrefixIds.length > 0) {
+        const prefixGrants = await prisma.documentGrant.findMany({
+          where: { userId: requesterId, documentId: { in: invitePrefixIds } },
+          select: { documentId: true, role: true, revokedAt: true, expiresAt: true }
+        })
+        for (const grant of prefixGrants) {
+          grantByPrefixId.set(grant.documentId, grant)
+        }
+      }
       const refusedIds = new Set(
         prefixRows
           .filter(
             (row) =>
-              row.deletedAt !== null ||
-              resolvePrivateAccess({
-                isPrivate: row.isPrivate,
-                ownerId: row.ownerId,
-                userId: requesterId
-              }) !== 'allow'
+              resolveDocumentAccess(row, caller, grantByPrefixId.get(row.documentId) ?? null)
+                .status !== 'allow'
           )
           .map((row) => row.documentId)
       )
@@ -150,6 +194,7 @@ export const duplicateDocument = async (
             keywords: source.keywords ?? '',
             ownerId: requesterId,
             email: email ?? null,
+            generalAccess: 'edit',
             isPrivate: false,
             readOnly: false,
             deletedAt: null
@@ -166,6 +211,11 @@ export const duplicateDocument = async (
         return meta
       })
     )
+
+    await mirrorOwnedDocumentAccessBestEffort({
+      documentId: created.documentId,
+      ownerId: requesterId
+    })
 
     documentsServiceLogger.info(
       { sourceDocumentId, documentId: created.documentId },

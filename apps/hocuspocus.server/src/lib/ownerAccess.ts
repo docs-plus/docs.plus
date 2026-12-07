@@ -1,9 +1,8 @@
 import type { StoreDocumentContext } from '../types'
 
-/** Strict owner check for lifecycle actions (delete/restore), for metadata
- *  writes, and for the Private/Read-only locks. Distinct from resolvePrivateAccess,
- *  which allows any signed-in caller on a non-private doc — here an ownerless or
- *  mismatched doc is never the caller's. */
+/** Strict owner check for lifecycle, metadata, and general-access writes. Distinct from
+ *  resolveDocumentAccess, which admits grantees and public readers; ownerless or mismatched
+ *  docs never match. */
 export function isDocumentOwner(
   existing: { ownerId?: string | null } | null | undefined,
   requesterId?: string | null
@@ -17,8 +16,8 @@ export function isOpenDocument(existing: { ownerId?: string | null } | null | un
   return !existing?.ownerId
 }
 
-/** Who a first-edit create makes owner. Only a signed-in, non-anonymous user, because
- *  resolvePrivateAccess turns an anonymous owner away from their own Private document. */
+/** First-edit owner candidate: only signed-in, non-anonymous users, because
+ *  resolveDocumentAccess turns anonymous callers away from Invite-only docs. */
 export function firstEditOwner(user: StoreDocumentContext['user'] | null): {
   ownerId: string | null
   email: string | null

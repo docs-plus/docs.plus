@@ -94,6 +94,11 @@ workerLogger.info({
 
 // Email worker (direct — no gateway wrapper). `invalid` holds mail and repeats the paging log line.
 logEmailConfig()
+if (!config.security.inviteLinkSecret) {
+  workerLogger.warn(
+    'INVITE_LINK_SECRET is not set: document-invite emails with dpe_ links will dead-letter'
+  )
+}
 const emailWorker = createEmailWorker({ prisma })
 void checkEmailProviderConnection().catch((err: unknown) => {
   workerLogger.error({ err }, 'Email connection check failed')

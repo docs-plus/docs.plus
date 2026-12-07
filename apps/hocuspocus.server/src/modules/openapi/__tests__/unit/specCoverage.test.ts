@@ -4,11 +4,13 @@ import type { Logger } from 'pino'
 import * as documentChanges from '../../../document-changes'
 import * as documentContent from '../../../document-content'
 import * as documentConversion from '../../../document-conversion'
+import * as documentSharing from '../../../document-sharing'
 import * as documentVersions from '../../../document-versions'
 import * as emailSetup from '../../../email-setup'
 import * as emailWebhooks from '../../../email-webhooks'
 import * as linkMetadata from '../../../link-metadata'
 import * as socialCard from '../../../social-card'
+import * as webVitals from '../../../web-vitals'
 import { buildOpenApiDocument } from '../../domain/document'
 import type { OpenApiOperation } from '../../types'
 
@@ -66,6 +68,13 @@ const mounted = (): Set<string> => {
         mediaCookieFor: () => null
       }).router
     ],
+    [
+      '/api/documents',
+      documentSharing.init({
+        prisma: stub,
+        logger
+      }).router
+    ],
     ['/api/metadata', linkMetadata.init({ redis: null as never, logger }).router],
     [
       '/api/documents',
@@ -102,6 +111,10 @@ const mounted = (): Set<string> => {
         redis: null,
         logger
       }).router
+    ],
+    [
+      webVitals.WEB_VITALS_MOUNT_PATH,
+      webVitals.init({ allowedOrigins: ['https://docs.plus'], redis: null }).router
     ]
   ] as const
 

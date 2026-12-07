@@ -8,10 +8,16 @@ import * as Y from 'yjs'
 
 import { resolveClientAuthors } from '../src/lib/client-authors'
 import { lockDocumentStore } from '../src/lib/lockDocumentStore'
-import { persistSnapshot, type PersistSnapshotInput } from '../src/lib/persistSnapshot'
+import {
+  persistSnapshot,
+  type PersistSnapshotInput,
+  upsertDocumentEditors
+} from '../src/lib/persistSnapshot'
 import { prisma } from '../src/lib/prisma'
 import { stripSnapshotMetadata } from '../src/lib/snapshotMetadata'
+import { createDocumentWithContent } from '../src/modules/document-content/infra/contentStore'
 import { appendBackupRow } from '../src/modules/document-versions/infra/versionsStore'
+import { backfillDocumentEditors } from '../src/scripts/backfill-document-editors'
 import { createTally, pollFor } from './lib/e2eHarness'
 
 const PREFIX = `e2e-persist-${Date.now()}`
@@ -374,6 +380,142 @@ try {
       last.getText('t').toString() === 'live hello!' &&
         last.getText('backup').toString() === 'pre-restore',
       '[6] the newer row holds both writes'
+    )
+  }
+
+  // [7] DocumentEditor upserts in create and keepHead branches, keeps monotonic GREATEST
+  // lastEditAt on DLQ replay, skips anonymous/non-UUID users, and backfills cleanly.
+  {
+    const UUID_ALICE = '11111111-1111-4111-8111-111111111111'
+    const UUID_BOB = '22222222-2222-4222-8222-222222222222'
+    const UUID_ANON = '33333333-3333-4333-8333-333333333333'
+    const UUID_CLIENT_ONLY = '44444444-4444-4444-8444-444444444444'
+
+    const { documentId, doc } = await seededRoom('editors')
+    await prisma.documentClientAuthor.create({
+      data: { documentId, clientId: 700n, userId: UUID_ANON, isAnonymous: true }
+    })
+
+    // Create branch: upserts Alice, ignores non-UUID and anonymous users.
+    doc.getText('t').insert(0, 'v3 ')
+    const created = await save(documentId, stateOf(doc), {
+      contributors: [UUID_ALICE, UUID_ANON, 'not-a-uuid']
+    })
+    const createdRow = await head(documentId)
+    const afterCreate = await prisma.documentEditor.findMany({
+      where: { documentId },
+      orderBy: { userId: 'asc' }
+    })
+    check(
+      created.outcome === 'inserted' &&
+        afterCreate.length === 1 &&
+        afterCreate[0]?.userId === UUID_ALICE &&
+        afterCreate[0]?.lastEditAt.getTime() === createdRow?.createdAt.getTime(),
+      '[7] create branch upserts valid UUID contributor and skips anonymous/non-UUID'
+    )
+
+    // Monotonic GREATEST: a future lastEditAt is never moved backward by a DLQ replay.
+    const futureTime = new Date(Date.now() + 60_000)
+    await upsertDocumentEditors(prisma, documentId, [UUID_ALICE], futureTime)
+    await upsertDocumentEditors(prisma, documentId, [UUID_ALICE], new Date(Date.now() - 60_000))
+    const afterReplay = await prisma.documentEditor.findUnique({
+      where: { documentId_userId: { documentId, userId: UUID_ALICE } }
+    })
+    check(
+      afterReplay?.lastEditAt.getTime() === futureTime.getTime(),
+      '[7] GREATEST prevents DLQ replay from moving lastEditAt backward'
+    )
+
+    // keepHead branch: unchanged save merges Bob and upserts DocumentEditor without regressing Alice.
+    const kept = await save(documentId, stateOf(doc), { contributors: [UUID_BOB] })
+    const afterKeep = await prisma.documentEditor.findMany({
+      where: { documentId },
+      orderBy: { userId: 'asc' }
+    })
+    const aliceKept = afterKeep.find((r) => r.userId === UUID_ALICE)
+    const bobKept = afterKeep.find((r) => r.userId === UUID_BOB)
+    check(
+      kept.outcome === 'unchanged' &&
+        aliceKept?.lastEditAt.getTime() === futureTime.getTime() &&
+        bobKept?.lastEditAt.getTime() === createdRow?.createdAt.getTime(),
+      '[7] keepHead branch upserts merged contributor and preserves monotonic lastEditAt'
+    )
+
+    // Server write with empty contributors writes no DocumentEditor row.
+    const serverDocId = await newDocument()
+    await save(serverDocId, stateOf(doc), { trigger: 'api', contributors: [] })
+    const serverEditors = await prisma.documentEditor.count({ where: { documentId: serverDocId } })
+    check(serverEditors === 0, '[7] server write with empty contributors writes no DocumentEditor')
+
+    // createDocumentWithContent upserts DocumentEditor for non-anonymous creator UUID.
+    const apiCreated = await createDocumentWithContent(prisma, {
+      slug: `${PREFIX}-created`,
+      title: 'Created',
+      ownerId: UUID_ALICE,
+      actor: { sub: UUID_ALICE },
+      content: {
+        type: 'doc',
+        content: [{ type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: 'Hi' }] }]
+      }
+    })
+    const createdEditor =
+      apiCreated.status === 'created'
+        ? await prisma.documentEditor.findUnique({
+            where: {
+              documentId_userId: { documentId: apiCreated.document.documentId, userId: UUID_ALICE }
+            }
+          })
+        : null
+    check(
+      apiCreated.status === 'created' && createdEditor !== null,
+      '[7] createDocumentWithContent upserts DocumentEditor for creator UUID'
+    )
+    if (apiCreated.status === 'created') {
+      await prisma.documentMetadata.deleteMany({
+        where: { documentId: apiCreated.document.documentId }
+      })
+    }
+
+    // Backfill script: dry-run leaves table untouched, --apply writes contributor and fallback rows.
+    const backfillDocId = await newDocument()
+    const versionTime = new Date('2026-10-01T12:00:00.000Z')
+    const authorTime = new Date('2026-09-01T12:00:00.000Z')
+    await prisma.documents.create({
+      data: {
+        documentId: backfillDocId,
+        version: 1,
+        data: stripSnapshotMetadata(stateOf(doc)),
+        contributors: [UUID_ALICE, UUID_ANON],
+        createdAt: versionTime
+      }
+    })
+    await prisma.documentClientAuthor.createMany({
+      data: [
+        { documentId: backfillDocId, clientId: 1n, userId: UUID_ANON, isAnonymous: true },
+        {
+          documentId: backfillDocId,
+          clientId: 2n,
+          userId: UUID_CLIENT_ONLY,
+          isAnonymous: false,
+          firstSeenAt: authorTime
+        }
+      ]
+    })
+    await backfillDocumentEditors(prisma, { apply: false, documentId: backfillDocId })
+    const beforeApply = await prisma.documentEditor.count({ where: { documentId: backfillDocId } })
+    await backfillDocumentEditors(prisma, { apply: true, documentId: backfillDocId })
+    const backfilled = await prisma.documentEditor.findMany({
+      where: { documentId: backfillDocId },
+      orderBy: { userId: 'asc' }
+    })
+    check(
+      beforeApply === 0 &&
+        backfilled.length === 2 &&
+        backfilled.find((r) => r.userId === UUID_ALICE)?.lastEditAt.getTime() ===
+          versionTime.getTime() &&
+        backfilled.find((r) => r.userId === UUID_CLIENT_ONLY)?.lastEditAt.getTime() ===
+          authorTime.getTime(),
+      '[7] backfill is dry-run by default and applies contributor + non-anonymous author fallback'
     )
   }
 } finally {

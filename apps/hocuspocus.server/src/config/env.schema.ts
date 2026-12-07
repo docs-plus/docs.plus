@@ -193,6 +193,14 @@ export const envSchema = z.object({
     .optional()
     .default(''),
 
+  // Signs role-scoped invite links (dpi_) and direct email invites (dpe_).
+  // Empty boots, and invite routes/worker fail closed until a 32+ char secret is set.
+  INVITE_LINK_SECRET: z
+    .string()
+    .refine((v) => v === '' || v.length >= 32, 'must be empty or at least 32 characters')
+    .optional()
+    .default(''),
+
   // Parsed only. Email decisions live in config/email.ts; providers read
   // config.email.delivery. Plain strings, so an odd value holds mail instead of
   // stopping every service. SENDGRID_API_KEY stays only to flag a leftover key.

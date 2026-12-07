@@ -246,6 +246,101 @@ describe('applySendTimeGate', () => {
     expect(outcome.action).toBe('send')
     expect(peakInFlight).toBe(2)
   })
+
+  it('skips document-invite jobs when the document is trashed or the invite is cancelled, accepted, or expired', async () => {
+    const now = new Date('2026-12-07T12:00:00.000Z')
+    const inviteJob: EmailJobData = {
+      type: 'document-invite',
+      payload: {
+        inviteId: 'inv-1',
+        documentId: 'doc-invite',
+        recipientEmail: 'guest@example.com',
+        inviterName: 'Alice',
+        documentTitle: 'Launch Plan',
+        documentSlug: 'launch-plan',
+        role: 'edit',
+        isDirectGrant: false
+      },
+      created_at: '2026-12-07T11:55:00.000Z'
+    }
+
+    const activeInvite = {
+      documentId: 'doc-invite',
+      acceptedAt: null,
+      revokedAt: null,
+      expiresAt: new Date(now.getTime() + 86_400_000)
+    }
+
+    expect(
+      await applySendTimeGate(
+        inviteJob,
+        makeDeps({
+          readPadRows: async () => [],
+          readEmailInvite: async () => activeInvite,
+          now: () => now
+        })
+      )
+    ).toEqual({ action: 'skip', reason: 'Document missing or trashed' })
+
+    expect(
+      await applySendTimeGate(
+        inviteJob,
+        makeDeps({
+          readPadRows: async () => [padRow({ documentId: 'doc-invite', deletedAt: now })],
+          readEmailInvite: async () => activeInvite,
+          now: () => now
+        })
+      )
+    ).toEqual({ action: 'skip', reason: 'Document missing or trashed' })
+
+    expect(
+      await applySendTimeGate(
+        inviteJob,
+        makeDeps({
+          readPadRows: async () => [padRow({ documentId: 'doc-invite', isPrivate: true })],
+          readEmailInvite: async () => ({ ...activeInvite, revokedAt: now }),
+          now: () => now
+        })
+      )
+    ).toEqual({ action: 'skip', reason: 'Invitation cancelled' })
+
+    expect(
+      await applySendTimeGate(
+        inviteJob,
+        makeDeps({
+          readPadRows: async () => [padRow({ documentId: 'doc-invite', isPrivate: true })],
+          readEmailInvite: async () => ({ ...activeInvite, acceptedAt: now }),
+          now: () => now
+        })
+      )
+    ).toEqual({ action: 'skip', reason: 'Invitation already accepted' })
+
+    expect(
+      await applySendTimeGate(
+        inviteJob,
+        makeDeps({
+          readPadRows: async () => [padRow({ documentId: 'doc-invite', isPrivate: true })],
+          readEmailInvite: async () => ({
+            ...activeInvite,
+            expiresAt: new Date(now.getTime() - 1000)
+          }),
+          now: () => now
+        })
+      )
+    ).toEqual({ action: 'skip', reason: 'Invitation expired' })
+
+    // Live Invite only document with an active invite proceeds.
+    expect(
+      await applySendTimeGate(
+        inviteJob,
+        makeDeps({
+          readPadRows: async () => [padRow({ documentId: 'doc-invite', isPrivate: true })],
+          readEmailInvite: async () => activeInvite,
+          now: () => now
+        })
+      )
+    ).toEqual({ action: 'send', data: inviteJob })
+  })
 })
 
 describe('processEmailJob (send-time digest fit, dedupe, SMTP bounce & DLQ)', () => {
@@ -275,6 +370,9 @@ describe('processEmailJob (send-time digest fit, dedupe, SMTP bounce & DLQ)', ()
       },
       documentMetadata: {
         findMany: async () => []
+      },
+      documentEmailInvite: {
+        findUnique: async () => null
       }
     } as unknown as Parameters<typeof processEmailJob>[1]['prisma']
     return { prisma, created }
@@ -422,6 +520,110 @@ describe('processEmailJob (send-time digest fit, dedupe, SMTP bounce & DLQ)', ()
     expect(settled).toEqual([{ ids: ['q-priv'], status: 'skipped' }])
   })
 
+  it('skips cancelled, accepted, expired, or trashed document-invite jobs in processEmailJob', async () => {
+    const now = new Date('2026-12-07T12:00:00.000Z')
+    const jobData: EmailJobData = {
+      type: 'document-invite',
+      payload: {
+        inviteId: 'inv-skip-1',
+        documentId: 'doc-invite',
+        recipientEmail: 'guest@example.com',
+        inviterName: 'Alice',
+        documentTitle: 'Launch Plan',
+        documentSlug: 'launch-plan',
+        role: 'edit',
+        isDirectGrant: false
+      },
+      created_at: '2026-12-07T11:55:00.000Z'
+    }
+
+    const cases = [
+      {
+        name: 'trashed',
+        doc: padRow({ documentId: 'doc-invite', deletedAt: now }),
+        invite: {
+          documentId: 'doc-invite',
+          acceptedAt: null,
+          revokedAt: null,
+          expiresAt: new Date(now.getTime() + 86_400_000)
+        },
+        reason: 'Document missing or trashed'
+      },
+      {
+        name: 'cancelled',
+        doc: padRow({ documentId: 'doc-invite', isPrivate: true }),
+        invite: {
+          documentId: 'doc-invite',
+          acceptedAt: null,
+          revokedAt: now,
+          expiresAt: new Date(now.getTime() + 86_400_000)
+        },
+        reason: 'Invitation cancelled'
+      },
+      {
+        name: 'accepted',
+        doc: padRow({ documentId: 'doc-invite', isPrivate: true }),
+        invite: {
+          documentId: 'doc-invite',
+          acceptedAt: now,
+          revokedAt: null,
+          expiresAt: new Date(now.getTime() + 86_400_000)
+        },
+        reason: 'Invitation already accepted'
+      },
+      {
+        name: 'expired',
+        doc: padRow({ documentId: 'doc-invite', isPrivate: true }),
+        invite: {
+          documentId: 'doc-invite',
+          acceptedAt: null,
+          revokedAt: null,
+          expiresAt: new Date(now.getTime() - 1000)
+        },
+        reason: 'Invitation expired'
+      }
+    ]
+
+    for (const c of cases) {
+      let buildCalls = 0
+      let deliverCalls = 0
+      const prisma = {
+        emailSentLog: {
+          findUnique: async () => null,
+          create: async (args: { data: Record<string, unknown> }) => args.data
+        },
+        documentMetadata: {
+          findMany: async () => [c.doc]
+        },
+        documentEmailInvite: {
+          findUnique: async () => c.invite
+        }
+      } as unknown as Parameters<typeof processEmailJob>[1]['prisma']
+
+      const result = await processEmailJob(
+        { id: `invite-${c.name}`, data: jobData, attemptsMade: 0 },
+        {
+          prisma,
+          delivery: resendReady,
+          now: () => now,
+          buildMessage: () => {
+            buildCalls += 1
+            throw new Error('must not render skipped document-invite')
+          },
+          deliver: async () => {
+            deliverCalls += 1
+            throw new Error('must not deliver skipped document-invite')
+          },
+          settleStatuses: async () => {}
+        }
+      )
+
+      expect(result).toEqual({ success: false, skipped: true, error: c.reason })
+      expect(buildCalls).toBe(0)
+      expect(deliverCalls).toBe(0)
+    }
+  })
+
   it('skips re-fitting legacy digest jobs with max_bytes === undefined and shrinks when max_bytes is set', () => {
     const oversizedDoc = heavyDigestDoc('doc-big', 'big-doc')
     const basePayload = {
@@ -525,6 +727,9 @@ describe('processEmailJob (send-time digest fit, dedupe, SMTP bounce & DLQ)', ()
       },
       documentMetadata: {
         findMany: async () => []
+      },
+      documentEmailInvite: {
+        findUnique: async () => null
       }
     } as unknown as Parameters<typeof processEmailJob>[1]['prisma']
 

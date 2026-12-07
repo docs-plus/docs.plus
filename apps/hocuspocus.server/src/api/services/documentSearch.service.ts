@@ -1,4 +1,5 @@
 import type { Prisma, PrismaClient } from '../../generated/prisma/client'
+import type { DocumentRole } from '../../lib/documentAccess'
 import {
   fillMissingDocumentPreviews,
   parseDocumentGridPreview
@@ -75,29 +76,52 @@ function favoritePinTiers(
   ]
 }
 
+const activeGrantWhere = (userId: string, now: Date): Prisma.DocumentGrantWhereInput => ({
+  userId,
+  revokedAt: null,
+  OR: [{ expiresAt: null }, { expiresAt: { gt: now } }]
+})
+
 /**
- * The `all` and `joined` scopes. A row the caller does not own must be public and live.
- * The tiers stand in for orderings Prisma cannot write: pin only the caller's own stars,
- * and sort a non-owned row as never opened. `ownerId: { not }` drops NULL, so say NULL too.
+ * The `all`, `shared`, and `joined` scopes. `shared` matches active non-owner grants
+ * (including Invite only); `joined` excludes active grants so the two never overlap.
  */
 function buildMemberScopeTiers(args: {
-  scope: 'all' | 'joined'
+  scope: 'all' | 'shared' | 'joined'
   userId: string
   documentIds: string[]
   searchClauses: DocumentWhere[] | null
   sort?: SearchDocumentsParams['sort']
+  now: Date
 }): ListTier[] {
-  const { userId, sort } = args
+  const { userId, sort, now } = args
+  const activeGrant = activeGrantWhere(userId, now)
+  const notOwned = notOwnedBy(userId)
+  const sharedArm: DocumentWhere = {
+    deletedAt: null,
+    ownerId: { not: null },
+    NOT: { ownerId: userId },
+    grants: { some: activeGrant }
+  }
   const joinedArm: DocumentWhere = {
     documentId: { in: args.documentIds },
     isPrivate: false,
-    deletedAt: null
+    deletedAt: null,
+    OR: notOwned,
+    grants: { none: activeGrant }
   }
-  const notOwned = notOwnedBy(userId)
-  const scopeWhere: DocumentWhere =
-    args.scope === 'all'
-      ? { OR: [{ ownerId: userId, deletedAt: null }, joinedArm] }
-      : { AND: [joinedArm, { OR: notOwned }] }
+
+  let scopeWhere: DocumentWhere
+  if (args.scope === 'shared') {
+    scopeWhere = sharedArm
+  } else if (args.scope === 'joined') {
+    scopeWhere = joinedArm
+  } else {
+    const arms: DocumentWhere[] = [{ ownerId: userId, deletedAt: null }, sharedArm]
+    if (args.documentIds.length > 0) arms.push(joinedArm)
+    scopeWhere = { OR: arms }
+  }
+
   const where = (...more: DocumentWhere[]): DocumentWhere => ({
     AND: [...(args.searchClauses ? [{ OR: args.searchClauses }] : []), scopeWhere, ...more]
   })
@@ -105,13 +129,40 @@ function buildMemberScopeTiers(args: {
   const orderBy = buildDocumentsOrderBy({ sort, ownerLiveList: false })
   if (args.scope === 'joined') return [{ where: where(), orderBy }]
 
-  if (sort !== 'lastOpenedAt_desc') return favoritePinTiers(where(), userId, orderBy)
-
   const mine = { userId }
+  if (args.scope === 'shared') {
+    return [
+      { where: where({ favorites: { some: mine } }), orderBy },
+      { where: where({ favorites: { none: mine } }), orderBy }
+    ]
+  }
+
+  const favoritable: DocumentWhere = {
+    OR: [{ ownerId: userId }, { grants: { some: activeGrant } }]
+  }
+  const notFavoritable: DocumentWhere = {
+    AND: [{ OR: notOwned }, { grants: { none: activeGrant } }]
+  }
+
+  if (sort !== 'lastOpenedAt_desc') {
+    return [
+      { where: where(favoritable, { favorites: { some: mine } }), orderBy },
+      { where: where({ OR: [notFavoritable, { favorites: { none: mine } }] }), orderBy }
+    ]
+  }
+
   return [
     {
       where: where({ ownerId: userId }, { favorites: { some: mine } }),
       orderBy: { lastOpenedAt: { sort: 'desc', nulls: 'last' } }
+    },
+    {
+      where: where(
+        { OR: notOwned },
+        { grants: { some: activeGrant } },
+        { favorites: { some: mine } }
+      ),
+      orderBy
     },
     {
       where: where(
@@ -122,7 +173,19 @@ function buildMemberScopeTiers(args: {
       orderBy: { lastOpenedAt: 'desc' }
     },
     {
-      where: where({ OR: [...notOwned, { favorites: { none: mine }, lastOpenedAt: null }] }),
+      where: where({
+        OR: [
+          { ownerId: userId, favorites: { none: mine }, lastOpenedAt: null },
+          {
+            AND: [
+              { OR: notOwned },
+              { grants: { some: activeGrant } },
+              { favorites: { none: mine } }
+            ]
+          },
+          notFavoritable
+        ]
+      }),
       orderBy
     }
   ]
@@ -238,6 +301,7 @@ export const searchDocuments = async (prisma: PrismaClient, params: SearchDocume
       ]
     }
 
+    const now = new Date()
     if (membership) {
       // The controller reads `membership` from token.sub, so it never comes without one.
       if (!requesterId) throw new Error('A membership list needs requesterId')
@@ -248,12 +312,25 @@ export const searchDocuments = async (prisma: PrismaClient, params: SearchDocume
         ...membership,
         userId: requesterId,
         searchClauses,
-        sort
+        sort,
+        now
       })
+      const grantSelect = {
+        where: activeGrantWhere(requesterId, now),
+        select: { role: true as const },
+        take: 1
+      }
       const memberSelect =
         membership.scope === 'all'
-          ? ownerFavoritesSelect
-          : { ...PUBLIC_METADATA_SELECT, preview: true as const }
+          ? { ...ownerFavoritesSelect, grants: grantSelect }
+          : membership.scope === 'shared'
+            ? {
+                ...PUBLIC_METADATA_SELECT,
+                preview: true as const,
+                favorites: { where: { userId: requesterId }, select: { userId: true as const } },
+                grants: grantSelect
+              }
+            : { ...PUBLIC_METADATA_SELECT, preview: true as const }
       ;[docs, total] = await findTieredPage(prisma, tiers, memberSelect, offset, limit)
     } else {
       const baseWhere: Prisma.DocumentMetadataWhereInput = {
@@ -284,21 +361,25 @@ export const searchDocuments = async (prisma: PrismaClient, params: SearchDocume
     const listed = docs.map((doc) => {
       const {
         favorites,
+        grants,
         keywords,
         preview: rawPreview,
         ...rest
       } = doc as typeof doc & {
         favorites?: { userId: string }[]
+        grants?: { role: DocumentRole }[]
         preview?: unknown
         lastOpenedAt?: Date | null
       }
       const isOwner = Boolean(requesterId) && rest.ownerId === requesterId
+      const myRole = !isOwner && Array.isArray(grants) ? (grants[0]?.role ?? null) : null
       // A row the caller does not own never carries the owner's open stamp.
       if (membership && !isOwner) delete rest.lastOpenedAt
       return {
         ...rest,
         isOwner,
-        ...(ownerLiveList || (membership && isOwner)
+        ...(myRole !== null ? { myRole } : {}),
+        ...(ownerLiveList || (membership && (isOwner || myRole !== null))
           ? { isFavorite: (favorites?.length ?? 0) > 0 }
           : {}),
         ...(previewList ? { preview: parseDocumentGridPreview(rawPreview) } : {}),
@@ -328,10 +409,24 @@ export const searchDocuments = async (prisma: PrismaClient, params: SearchDocume
     const ownerProfiles = await getOwnerProfiles(ownerIds)
 
     const docsWithOwners = formattedDocs.map((doc) => {
-      if (!doc.ownerId) return doc
+      const isSharedRow = 'myRole' in doc && doc.myRole != null
+      const ownerProfile = doc.ownerId
+        ? ownerProfiles.find((profile) => profile.id === doc.ownerId)
+        : undefined
+      const ownerDisplay = isSharedRow
+        ? ownerProfile
+          ? {
+              id: ownerProfile.id,
+              username: ownerProfile.username ?? null,
+              full_name: ownerProfile.full_name ?? null,
+              avatar_url: ownerProfile.avatar_url ?? null
+            }
+          : null
+        : undefined
 
-      const ownerProfile = ownerProfiles.find((profile) => profile.id === doc.ownerId)
-      if (!ownerProfile) return doc
+      if (!ownerProfile) {
+        return isSharedRow ? { ...doc, ownerDisplay } : doc
+      }
 
       // snake_case mirrors `public.users` so the FE consumes the same
       // shape it gets from every other user-profile fetch.
@@ -342,7 +437,8 @@ export const searchDocuments = async (prisma: PrismaClient, params: SearchDocume
           avatar_url: ownerProfile.avatar_url,
           avatar_updated_at: ownerProfile.avatar_updated_at,
           display_name: ownerProfile.display_name || ownerProfile.full_name
-        }
+        },
+        ...(isSharedRow ? { ownerDisplay } : {})
       }
     })
 

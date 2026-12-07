@@ -23,6 +23,7 @@ import { getServiceRoleClient } from '../supabase'
 import {
   buildEmailMessage,
   deliverEmail,
+  emailJobRecipients,
   emailQueueIds,
   readyEmailDelivery,
   recordEmailBounce,
@@ -107,9 +108,18 @@ export interface SendTimeRecipient {
   notification_preferences: Record<string, unknown> | null
 }
 
+export interface SendTimeEmailInvite {
+  documentId: string
+  acceptedAt: Date | null
+  revokedAt: Date | null
+  expiresAt: Date
+}
+
 export interface SendTimeGateDeps {
   readRecipient: (userId: string) => Promise<SendTimeRecipient | null>
   readPadRows: (documentIds: string[]) => Promise<PadLinkRow[]>
+  readEmailInvite?: (inviteId: string) => Promise<SendTimeEmailInvite | null>
+  now?: () => Date
 }
 
 export type SendTimeGateOutcome =
@@ -157,6 +167,42 @@ export async function applySendTimeGate(
   deps: SendTimeGateDeps
 ): Promise<SendTimeGateOutcome> {
   if (data.type === 'generic') {
+    return { action: 'send', data }
+  }
+
+  if (data.type === 'document-invite') {
+    const now = (deps.now ?? (() => new Date()))()
+    const { documentId, inviteId } = data.payload
+    const [rows, invite] = await Promise.all([
+      documentId ? deps.readPadRows([documentId]) : Promise.resolve<PadLinkRow[]>([]),
+      inviteId && deps.readEmailInvite
+        ? deps.readEmailInvite(inviteId)
+        : Promise.resolve<SendTimeEmailInvite | null | undefined>(undefined)
+    ])
+
+    const doc = rows.find((row) => row.documentId === documentId)
+    if (!doc || doc.deletedAt !== null) {
+      return { action: 'skip', reason: 'Document missing or trashed' }
+    }
+
+    if (inviteId) {
+      if (!deps.readEmailInvite) {
+        throw new Error('Email invite send-time lookup is not configured')
+      }
+      if (!invite || invite.documentId !== documentId) {
+        return { action: 'skip', reason: 'Invitation not found' }
+      }
+      if (invite.revokedAt !== null) {
+        return { action: 'skip', reason: 'Invitation cancelled' }
+      }
+      if (invite.acceptedAt !== null) {
+        return { action: 'skip', reason: 'Invitation already accepted' }
+      }
+      if (invite.expiresAt.getTime() <= now.getTime()) {
+        return { action: 'skip', reason: 'Invitation expired' }
+      }
+    }
+
     return { action: 'send', data }
   }
 
@@ -306,7 +352,7 @@ export async function checkEmailProviderConnection(): Promise<void> {
 }
 
 export interface EmailWorkerDeps {
-  prisma: Pick<PrismaClient, 'emailSentLog' | 'documentMetadata'>
+  prisma: Pick<PrismaClient, 'emailSentLog' | 'documentMetadata' | 'documentEmailInvite'>
   supabase?: SupabaseClient | null
 }
 
@@ -318,11 +364,13 @@ export interface EmailJobInput {
 }
 
 export interface ProcessEmailJobDeps {
-  prisma: Pick<PrismaClient, 'emailSentLog' | 'documentMetadata'>
+  prisma: Pick<PrismaClient, 'emailSentLog' | 'documentMetadata' | 'documentEmailInvite'>
   supabase?: SupabaseClient | null
   delivery?: EmailConfig
   readRecipient?: (userId: string) => Promise<SendTimeRecipient | null>
   readPadRows?: (documentIds: string[]) => Promise<PadLinkRow[]>
+  readEmailInvite?: (inviteId: string) => Promise<SendTimeEmailInvite | null>
+  now?: () => Date
   buildMessage?: (data: EmailJobData) => EmailMessage
   deliver?: typeof deliverEmail
   settleStatuses?: typeof updateSupabaseEmailStatuses
@@ -441,8 +489,20 @@ export async function processEmailJob(
 
     const readRecipient =
       deps.readRecipient ?? ((userId: string) => readRecipientForSendGate(userId, deps.supabase))
+    const readEmailInvite =
+      deps.readEmailInvite ??
+      ((inviteId: string) =>
+        deps.prisma.documentEmailInvite.findUnique({
+          where: { id: inviteId },
+          select: { documentId: true, acceptedAt: true, revokedAt: true, expiresAt: true }
+        }))
 
-    const gate = await applySendTimeGate(data, { readRecipient, readPadRows })
+    const gate = await applySendTimeGate(data, {
+      readRecipient,
+      readPadRows,
+      readEmailInvite,
+      now: deps.now
+    })
     if (gate.action === 'skip') {
       await settleQueueRows(data, 'skipped', gate.reason, { throwOnError: true })
       emailLogger.info(
@@ -463,9 +523,7 @@ export async function processEmailJob(
     })
 
     // Recorded before the settle, so a retry after a crash or settle error dedupes.
-    const recipient = Array.isArray(data.payload.to)
-      ? data.payload.to[0] || 'unknown'
-      : data.payload.to
+    const recipient = emailJobRecipients(data)[0] || 'unknown'
     await deps.prisma.emailSentLog
       .create({
         data: {
@@ -514,7 +572,7 @@ export async function processEmailJob(
 
     if (shouldRecordSmtpBounce(err, delivery)) {
       const recordBounce = deps.recordBounce ?? recordEmailBounce
-      const recipients = Array.isArray(data.payload.to) ? data.payload.to : [data.payload.to]
+      const recipients = emailJobRecipients(data)
       await Promise.all(
         recipients.filter(Boolean).map((recipient) =>
           recordBounce({

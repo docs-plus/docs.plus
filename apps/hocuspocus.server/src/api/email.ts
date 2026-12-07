@@ -4,8 +4,6 @@
  * the provider (SMTP or Resend). The worker delivers it, never a request to this router.
  */
 
-import { resolveMx } from 'node:dns/promises'
-
 import { renderUnsubscribePage } from '@docs.plus/email-templates'
 import { zValidator } from '@hono/zod-validator'
 import { type Context, Hono, type MiddlewareHandler } from 'hono'
@@ -16,6 +14,7 @@ import { houseEnvelopeHook } from '../http/envelope'
 import { verifyServiceRole } from '../lib/auth'
 import { recordEmailBounce } from '../lib/email/delivery'
 import { getEmailGatewayHealth, sendGenericEmail } from '../lib/email/queue'
+import { validateEmailAddress } from '../lib/email/validateEmail'
 import { isRecord } from '../lib/isRecord'
 import { emailLogger } from '../lib/logger'
 import { emailUnsubscribeActionsTotal } from '../lib/metrics'
@@ -26,7 +25,6 @@ import {
   type UnsubscribePayload,
   verifyUnsubscribeToken
 } from '../lib/unsubscribeToken'
-import { TIMED_OUT, withinTimeout } from '../lib/withinTimeout'
 import { emailValidateRateLimiter } from '../middleware'
 import {
   emailBounceSchema,
@@ -37,22 +35,11 @@ import { renderEmailPreview } from './emailPreview'
 
 const emailRouter = new Hono()
 
-/** Do not swap for `z.string().email()`. */
-const HOUSE_EMAIL_REGEX = /^[\w-]+(\.[\w-]+)*@([a-z\d-]+(\.[a-z\d-]+)*\.[a-z]{2,7})$/i
-const MX_LOOKUP_TIMEOUT_MS = 2_000
-
 const requireServiceRole: MiddlewareHandler = async (c, next) => {
   if (!verifyServiceRole(c.req.header('Authorization'))) {
     return c.json({ error: 'Unauthorized' }, 401)
   }
   await next()
-}
-
-/** Bounds DNS MX resolution so hanging resolvers cannot tie up a request slot. */
-async function resolveMxBounded(domain: string, timeoutMs = MX_LOOKUP_TIMEOUT_MS) {
-  const result = await withinTimeout(resolveMx(domain), timeoutMs)
-  if (result === TIMED_OUT) throw new Error('MX lookup timeout')
-  return result
 }
 
 emailRouter.post(
@@ -109,16 +96,8 @@ emailRouter.post(
   zValidator('json', validateEmailBody, houseEnvelopeHook),
   async (c) => {
     const { email } = c.req.valid('json')
-    if (!HOUSE_EMAIL_REGEX.test(email)) {
-      return c.json({ isValid: false })
-    }
-
-    try {
-      const records = await resolveMxBounded(email.slice(email.lastIndexOf('@') + 1))
-      return c.json({ isValid: records.length > 0 })
-    } catch {
-      return c.json({ isValid: false })
-    }
+    const isValid = await validateEmailAddress(email)
+    return c.json({ isValid })
   }
 )
 

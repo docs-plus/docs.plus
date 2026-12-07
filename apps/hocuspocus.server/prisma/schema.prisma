@@ -39,28 +39,51 @@ model Documents {
   @@index([createdAt])
 }
 
+enum DocumentGeneralAccess {
+  edit
+  comment
+  view
+  invite
+}
+
+enum DocumentRole {
+  full
+  edit
+  comment
+  view
+}
+
+enum AgentAccessPolicy {
+  owner_only
+  collaborators_edit
+  read_only
+  disabled
+}
+
 model DocumentMetadata {
-  id          Int       @id @default(autoincrement())
-  slug        String    @unique
-  title       String?
-  description String?
-  keywords    String?
-  isPrivate   Boolean   @default(false)
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
-  documentId  String    @unique
-  readOnly    Boolean   @default(false)
-  ownerId     String?
-  email       String?
-  deletedAt   DateTime? // Soft-delete tombstone; the reaper purges the footprint after retention.
+  id                Int                   @id @default(autoincrement())
+  slug              String                @unique
+  title             String?
+  description       String?
+  keywords          String?
+  generalAccess     DocumentGeneralAccess @default(edit)
+  agentAccessPolicy AgentAccessPolicy     @default(owner_only)
+  isPrivate         Boolean               @default(false)
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+  documentId    String                @unique
+  readOnly      Boolean               @default(false)
+  ownerId       String?
+  email         String?
+  deletedAt     DateTime? // Soft-delete tombstone; the reaper purges the footprint after retention.
   // First-page extract for the owner Documents grid. NULL = never extracted.
   // Application SQL writes this column without touching updatedAt.
-  preview Json?
+  preview       Json?
   // The social preview card's first blocks and outline. NULL = never extracted, or failed closed.
   // Application SQL writes this column without touching updatedAt.
-  cardData Json?
+  cardData      Json?
   // Owner pad open. Application SQL writes this column without touching updatedAt.
-  lastOpenedAt DateTime?
+  lastOpenedAt  DateTime?
   // Maintained by Postgres trigger on Documents without touching updatedAt.
   versionCount      Int    @default(0)
   headBytes         Int    @default(0)
@@ -69,6 +92,10 @@ model DocumentMetadata {
   documents     Documents[]
   clientAuthors DocumentClientAuthor[]
   favorites     DocumentFavorite[]
+  editors       DocumentEditor[]
+  grants        DocumentGrant[]
+  inviteLinks   DocumentInviteLink[]
+  emailInvites  DocumentEmailInvite[]
 
   @@index([ownerId])
   @@index([deletedAt])
@@ -117,6 +144,72 @@ model DocumentFavorite {
 
   @@id([documentId, userId])
   @@index([userId])
+}
+
+// Per-person last edit time. Survives autosave retention thinning.
+model DocumentEditor {
+  documentId String
+  userId     String
+  lastEditAt DateTime
+  metadata   DocumentMetadata @relation(fields: [documentId], references: [documentId], onDelete: Cascade)
+
+  @@id([documentId, userId])
+}
+
+// Per-user collaborator grants. Soft-delete keeps rows; purge cascade drops them.
+model DocumentGrant {
+  documentId    String
+  userId        String
+  role          DocumentRole
+  grantedBy     String
+  inviteLinkId  String?
+  emailInviteId String?
+  revokedAt     DateTime?
+  expiresAt     DateTime?
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+  metadata      DocumentMetadata     @relation(fields: [documentId], references: [documentId], onDelete: Cascade)
+  inviteLink    DocumentInviteLink?  @relation(fields: [inviteLinkId], references: [id], onDelete: SetNull)
+  emailInvite   DocumentEmailInvite? @relation(fields: [emailInviteId], references: [id], onDelete: SetNull)
+
+  @@id([documentId, userId])
+  @@index([userId])
+}
+
+// Role-scoped bearer invite links (dpi_). Never grants full (enforced by DB CHECK).
+model DocumentInviteLink {
+  id         String           @id @default(uuid())
+  documentId String
+  role       DocumentRole
+  createdBy  String
+  createdAt  DateTime         @default(now())
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  useCount   Int              @default(0)
+  metadata   DocumentMetadata @relation(fields: [documentId], references: [documentId], onDelete: Cascade)
+  grants     DocumentGrant[]
+
+  @@index([documentId])
+}
+
+// Direct email invitations (dpe_) for unregistered recipients.
+model DocumentEmailInvite {
+  id               String           @id @default(uuid())
+  documentId       String
+  email            String
+  role             DocumentRole
+  invitedBy        String
+  note             String?
+  expiresAt        DateTime
+  acceptedAt       DateTime?
+  acceptedByUserId String?
+  revokedAt        DateTime?
+  createdAt        DateTime         @default(now())
+  metadata         DocumentMetadata @relation(fields: [documentId], references: [documentId], onDelete: Cascade)
+  grants           DocumentGrant[]
+
+  @@index([documentId])
+  @@index([email])
 }
 
 // ============================================================================

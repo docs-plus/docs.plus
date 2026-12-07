@@ -18,6 +18,8 @@ import { READING_MSG } from './extensions/document-occupancy.extension'
 import { decideStatelessRelay, MAX_STATELESS_RELAY_BYTES } from './extensions/statelessRelay'
 import { syncBytesExtension } from './extensions/syncBytes.extension'
 import { type SupabaseUser, verifyServiceRole, verifySupabaseTokenOutcome } from './lib/auth'
+import { type EffectiveRole, hasRoleAtLeast } from './lib/documentAccess'
+import { mirrorOwnedDocumentAccessBestEffort } from './lib/documentAccessMirror'
 import { countActiveConnections } from './lib/health'
 import {
   handleHistoryStateless,
@@ -63,7 +65,11 @@ import { disconnectRedis, getRedisClient } from './lib/redis'
 import { createRevertCooldown } from './lib/revertCooldown'
 import { admitWatchBytes, watchOverBudget } from './lib/watchBudget'
 import { TIMED_OUT, withinTimeout } from './lib/withinTimeout'
-import { loadWsDocumentAccess, resolveWsAccess, type WsDocumentAccessState } from './lib/wsAccess'
+import {
+  loadWsDocumentAccess,
+  resolveWsDocumentAccess,
+  type WsDocumentAccessState
+} from './lib/wsAccess'
 import * as documentContent from './modules/document-content'
 import { MAX_WS_MESSAGE_BYTES } from './modules/document-content/types'
 import type { RevertOutcome, VersionFailureReason, VersionOps } from './modules/document-versions'
@@ -170,8 +176,13 @@ async function handleHistoryRevert(
   // MessageReceiver, where the readOnly drop is enforced. A viewer that reached
   // this op would otherwise rewrite the whole document with full privileges.
   const actorId: unknown = connection.context?.user?.sub
-  if (typeof actorId !== 'string' || !actorId) return refuse('unauthorized')
-  if (connection.readOnly !== false) return refuse('read-only')
+  if (typeof actorId !== 'string' || !actorId || connection.context?.user?.is_anonymous === true) {
+    return refuse('unauthorized')
+  }
+  const effectiveRole = connection.context?.effectiveRole as EffectiveRole | undefined
+  if (connection.readOnly !== false || (effectiveRole && !hasRoleAtLeast(effectiveRole, 'edit'))) {
+    return refuse('read-only')
+  }
 
   // `Documents.version` is int4: an out-of-range number would throw out of the
   // op before its own error handling and read back as a wedged persister.
@@ -529,6 +540,8 @@ const firstEditMetadataExtension = {
         email
       })
       if (created && ownerId) {
+        // Mirror every owned document into public.document_access for RLS parity.
+        void mirrorOwnedDocumentAccessBestEffort({ documentId: documentName, ownerId })
         // Every peer in the room, the creator included, holds a stale ownerId null.
         document.broadcastStateless(JSON.stringify({ type: 'owner', ownerId }))
         wsLogger.info({ documentName, ownerId }, 'First edit stamped owner')
@@ -684,33 +697,32 @@ const serverConfig = {
       }
     }
 
-    // Privacy is read authoritatively from the DB (never trust the client). "Private"
-    // means owner-only; anonymous and signed-in non-owners are rejected. A failed
-    // lookup leaves `access` null and fails CLOSED (deny) rather than admitting as
-    // public; a successful public-doc lookup still connects without auth.
+    // Access is read authoritatively from DB in one query (metadata, tombstone, and
+    // caller grant) to protect DB_POOL_SIZE=5. Failed lookups fail closed.
     let access: WsDocumentAccessState | null = null
+    const authUserId = user?.sub && user.is_anonymous !== true ? user.sub : null
     try {
-      // A tab that missed the purge close frame would reconnect on the old id and sync
-      // its erased IndexedDB mirror back up. One SQL query reads both metadata and
-      // tombstone, halving pool checkout pressure against DB_POOL_SIZE=5.
-      access = await loadWsDocumentAccess(prisma, documentName)
+      access = await loadWsDocumentAccess(prisma, documentName, authUserId)
     } catch (error) {
-      wsLogger.warn({ err: error, documentName }, 'Private-doc lookup failed; denying connection')
+      wsLogger.warn(
+        { err: error, documentName },
+        'Document access lookup failed; denying connection'
+      )
     }
 
     const lookupFailed = access === null
-    if (
-      resolveWsAccess({
-        isPrivate: access?.isPrivate ?? false,
-        ownerId: access?.ownerId ?? null,
-        user,
-        lookupFailed,
-        deleted: access?.deleted ?? false
-      }) === 'deny'
-    ) {
-      // Same precedence as resolveWsAccess, so the label names the arm that denied.
-      // `purged` splits out of `deleted` because a purged reconnect is a resurrection
-      // attempt, not a visit to a trashed document.
+    const wsDecision = resolveWsDocumentAccess({
+      generalAccess: access?.generalAccess ?? 'edit',
+      isPrivate: access?.isPrivate ?? false,
+      readOnly: access?.readOnly ?? false,
+      ownerId: access?.ownerId ?? null,
+      user,
+      grant: access?.grant ?? null,
+      lookupFailed,
+      deleted: access?.deleted ?? false
+    })
+    if (wsDecision.access === 'deny') {
+      // Same precedence as resolveWsDocumentAccess so the label names the denying arm.
       const reason = !access
         ? 'lookup-failed'
         : access.purged
@@ -732,14 +744,20 @@ const serverConfig = {
       throw new Error('Access denied for private document')
     }
 
-    // Enforce the admin readOnly lock on the WRITE path. The client editor
-    // honors it, but a raw WS client could otherwise write; owners keep edit
-    // rights. v3 renamed the payload field: connectionConfig, NOT connection.
-    if (access?.readOnly && user?.sub !== access.ownerId) {
+    // Keep authorizedScope binary: read-write for owner|full|edit, readonly for comment|view.
+    if (wsDecision.readOnly) {
       connectionConfig.readOnly = true
     }
 
-    return { user, slug, documentId: documentName, deviceType, tokenExp, arrivedAt: Date.now() }
+    return {
+      user,
+      slug,
+      documentId: documentName,
+      deviceType,
+      tokenExp,
+      effectiveRole: wsDecision.effectiveRole,
+      arrivedAt: Date.now()
+    }
   }
 }
 
@@ -798,6 +816,7 @@ wsLogger.info({
 const contentApply = documentContent.initWsApply({
   hocuspocus: server.hocuspocus,
   prisma,
+  redis: roomRegistryRedis,
   verifyServiceRole,
   logger: wsLogger.child({ module: 'document-content' })
 })
@@ -805,6 +824,7 @@ const contentApply = documentContent.initWsApply({
 const documentVersionOps = documentVersions.initWsOps({
   hocuspocus: server.hocuspocus,
   prisma,
+  redis: roomRegistryRedis,
   verifyServiceRole,
   logger: wsLogger.child({ module: 'document-versions' })
 })

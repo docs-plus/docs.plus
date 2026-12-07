@@ -5,6 +5,7 @@ import { MACHINE_VERSION_TRIGGERS } from '../types/versionTrigger'
 import { lockDocumentStore } from './lockDocumentStore'
 import type { StoreJobPhase } from './metrics'
 import { stripSnapshotMetadata } from './snapshotMetadata'
+import { isUuid } from './uuid'
 import { toBufferView, toUint8ArrayView } from './ydoc'
 
 export interface PersistSnapshotHead {
@@ -79,6 +80,43 @@ export const isUnchangedSave = (
 export const unionContributors = (head: string[], incoming: string[]): string[] => [
   ...new Set([...head, ...incoming])
 ]
+
+/** Keeps unique canonical UUIDs so anonymous or non-UUID tokens never enter DocumentEditor. */
+export const filterEditorUserIds = (userIds: readonly (string | null | undefined)[]): string[] => {
+  const valid = new Set<string>()
+  for (const id of userIds) {
+    if (isUuid(id)) valid.add(id)
+  }
+  return [...valid]
+}
+
+/**
+ * Upserts per-person last edit times in one SQL statement inside the active
+ * transaction. GREATEST keeps the newest time so a DLQ replay never moves it back.
+ */
+export const upsertDocumentEditors = async (
+  tx: Pick<Prisma.TransactionClient, '$executeRaw'>,
+  documentId: string,
+  userIds: readonly (string | null | undefined)[],
+  lastEditAt: Date
+): Promise<number> => {
+  const validUserIds = filterEditorUserIds(userIds)
+  if (validUserIds.length === 0) return 0
+
+  return tx.$executeRaw`
+    INSERT INTO "DocumentEditor" ("documentId", "userId", "lastEditAt")
+    SELECT ${documentId}, u, ${lastEditAt}
+    FROM unnest(${validUserIds}::text[]) AS u
+    WHERE NOT EXISTS (
+      SELECT 1 FROM "DocumentClientAuthor" dca
+      WHERE dca."documentId" = ${documentId}
+        AND dca."userId" = u
+        AND dca."isAnonymous" = true
+    )
+    ON CONFLICT ("documentId", "userId")
+    DO UPDATE SET "lastEditAt" = GREATEST("DocumentEditor"."lastEditAt", EXCLUDED."lastEditAt")
+  `
+}
 
 const readHead = async (
   tx: Prisma.TransactionClient,
@@ -157,11 +195,13 @@ export const persistSnapshot = async (
         if (head && guardMisses < 2 && isUnchangedSave(input, head, versionData)) {
           const contributors = unionContributors(head.contributors, input.contributors)
           const kept = await keepHead(tx, input.documentId, head, contributors)
-          addPhase('insert', writeStarted)
           if (!kept) {
+            addPhase('insert', writeStarted)
             guardMisses += 1
             continue
           }
+          await upsertDocumentEditors(tx, input.documentId, contributors, head.createdAt)
+          addPhase('insert', writeStarted)
           callbackDone = performance.now()
           return {
             outcome: 'unchanged' as const,
@@ -184,8 +224,14 @@ export const persistSnapshot = async (
             contributors: input.contributors
           },
           // The full row would send the snapshot back inside the lock.
-          select: { version: true }
+          select: { version: true, createdAt: true }
         })
+        await upsertDocumentEditors(
+          tx,
+          input.documentId,
+          input.contributors,
+          row.createdAt ?? new Date()
+        )
         addPhase('insert', writeStarted)
         callbackDone = performance.now()
         return {

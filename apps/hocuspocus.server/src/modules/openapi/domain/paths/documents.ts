@@ -105,7 +105,7 @@ export const documentsPaths: OpenApiPaths = {
       operationId: 'listDocuments',
       summary: 'List or search documents',
       description:
-        "Full-text search when any of `title` / `keywords` / `description` is present, otherwise a plain list. Without a verified `ownerId === token.sub` requester, private rows are clamped out of both the page and `total`. `deleted=true` is the caller's own Trash and requires a token. An Owner live list pins that user's Favorites first, then applies `sort`. Those rows include `isFavorite`, `preview`, and `lastOpenedAt`. Owner Trash includes `preview` and `lastOpenedAt` and omits `isFavorite`. The public fleet omits all three. `scope=all` adds the caller's joined rows, which are always public and live; `scope=joined` lists only those. A row the caller does not own never carries `lastOpenedAt` or `isFavorite`, and every row carries `isOwner`.",
+        "Full-text search when any of `title` / `keywords` / `description` is present, otherwise a plain list. Without a verified `ownerId === token.sub` requester, private rows are clamped out of both the page and `total`. `deleted=true` is the caller's own Trash and requires a token. `scope=owned` returns the caller's live docs; `scope=shared` returns non-owned live docs with an active `DocumentGrant` (including Invite only), carrying `myRole`, `generalAccess`, `ownerDisplay`, and `isFavorite` while omitting `lastOpenedAt`; `scope=joined` excludes every active grant doc; `scope=all` merges owned, shared, and joined with zero duplicates.",
       tags,
       security: optionalUserSecurity,
       parameters: toParameters(documentQuerySchema, 'query', {
@@ -188,7 +188,7 @@ export const documentsPaths: OpenApiPaths = {
       operationId: 'getDocumentBySlug',
       summary: 'Fetch one document by slug',
       description:
-        'An unmatched slug returns a synthesized draft with no `id` or `createdAt` rather than a 404, which is how a mistyped slug is detected. A *soft-deleted* slug is the one 404 case — drafting it would mint a new `documentId` under a still-unique slug and collide on persist. Public documents are open to anyone; private ones are owner-only. The 403 body carries a top-level `access` hint of `sign-in-required` (anonymous, or `ownerId: null`) or `denied` (signed-in non-owner).',
+        'An unmatched slug returns a synthesized draft with no `id` or `createdAt` rather than a 404. A soft-deleted slug returns 404. Public documents are open to anyone; Invite only documents admit the owner and active grant holders. Allowed replies include `generalAccess`, `agentAccessPolicy`, `effectiveRole`, and `storedGrantRole`. Blocked replies carry a top-level `access` hint of `sign-in-required` or `denied`.',
       tags,
       security: optionalUserSecurity,
       parameters: [
@@ -292,7 +292,7 @@ export const documentsPaths: OpenApiPaths = {
       operationId: 'setDocumentFavorite',
       summary: 'Favorite or unfavorite a document',
       description:
-        'Owner-only. Writes a `DocumentFavorite` row for the token subject. Soft-deleted documents are 404. The join row survives a later soft-delete so restore stays favorited.',
+        'Owner or active non-expired `DocumentGrant` holder (`403` once revoked). Writes a `DocumentFavorite` row for the token subject. Soft-deleted documents are 404. The join row survives a later soft-delete so restore stays favorited.',
       tags,
       security: requireUserSecurity,
       parameters: [pathParam('documentId', DOCUMENT_ID_NOTE)],

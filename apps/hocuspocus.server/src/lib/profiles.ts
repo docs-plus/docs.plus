@@ -8,6 +8,7 @@ import { getServiceRoleClient } from './supabase'
  */
 export interface ProfileLite {
   id: string
+  username?: string | null
   avatar_url: string | null
   avatar_updated_at: string | null
   full_name: string | null
@@ -17,7 +18,7 @@ export interface ProfileLite {
 export type GetOwnerProfiles = (userIds: string[]) => Promise<ProfileLite[]>
 
 /** The exact column list every attribution surface reads. Never add status or online_at (#434). */
-const OWNER_PROFILE_COLUMNS = 'id, avatar_url, avatar_updated_at, full_name, display_name'
+const OWNER_PROFILE_COLUMNS = 'id, username, avatar_url, avatar_updated_at, full_name, display_name'
 
 /**
  * Contractually fail-soft: `[]` rather than a throw. Attribution decorates a

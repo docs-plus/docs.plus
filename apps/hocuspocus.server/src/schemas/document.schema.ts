@@ -54,7 +54,7 @@ export const documentQuerySchema = z.object({
   // Trash view — the owner's soft-deleted docs, auto-scoped to the token subject.
   deleted: z.enum(['true', 'false']).optional(),
   // Settings list scope. No default: absent keeps the legacy owner or fleet list.
-  scope: z.enum(['all', 'owned', 'joined']).optional(),
+  scope: z.enum(['all', 'owned', 'shared', 'joined']).optional(),
   // Allowlisted sort — maps to a fixed Prisma orderBy in the service.
   sort: z
     .enum(['updatedAt_desc', 'createdAt_desc', 'lastOpenedAt_desc', 'title_asc', 'title_desc'])

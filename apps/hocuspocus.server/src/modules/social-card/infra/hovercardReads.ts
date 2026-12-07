@@ -37,6 +37,7 @@ export const getPadAccessBySlug = (prisma: PrismaClient, slug: string) =>
       documentId: true,
       slug: true,
       title: true,
+      generalAccess: true,
       isPrivate: true,
       readOnly: true,
       ownerId: true,

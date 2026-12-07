@@ -12,6 +12,7 @@ import { Queue } from 'bullmq'
 
 import { config } from '../../config/env'
 import type {
+  DocumentInviteEmailRequest,
   EmailDLQData,
   EmailGatewayHealth,
   EmailJobData,
@@ -138,7 +139,7 @@ export async function queueEmail(data: EmailJobData, jobId?: string): Promise<Qu
 
   const id = jobId ?? randomUUID()
   await queue.add('send-email', data, {
-    priority: data.type === 'notification' ? 1 : 2,
+    priority: data.type === 'notification' || data.type === 'document-invite' ? 1 : 2,
     jobId: id
   })
 
@@ -155,6 +156,21 @@ export async function sendGenericEmail(request: GenericEmailRequest): Promise<Em
     created_at: new Date().toISOString()
   })
   return 'jobId' in queued ? { success: true, message_id: queued.jobId } : queued.inline
+}
+
+/** Enqueues a transactional document invitation email (zero raw tokens in job data). */
+export async function queueDocumentInviteEmail(
+  request: DocumentInviteEmailRequest,
+  jobId?: string
+): Promise<QueuedEmail> {
+  return queueEmail(
+    {
+      type: 'document-invite',
+      payload: request,
+      created_at: new Date().toISOString()
+    },
+    jobId
+  )
 }
 
 /** Queue & provider health (replaces deleted `emailGateway.getHealth`). */

@@ -121,6 +121,54 @@ export const createMockPrisma = (): Partial<PrismaClient> => {
       upsert: async (data: any) => ({ ...data.create }),
       deleteMany: async () => ({ count: 0 })
     },
+    documentEditor: {
+      findMany: async () => []
+    },
+    documentGrant: {
+      findUnique: async () => null,
+      findMany: async () => [],
+      count: async () => 0,
+      upsert: async (data: any) => ({
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        ...data.create
+      }),
+      update: async (data: any) => ({ ...data.data }),
+      updateMany: async () => ({ count: 0 }),
+      deleteMany: async () => ({ count: 0 })
+    },
+    documentInviteLink: {
+      findUnique: async () => null,
+      findFirst: async () => null,
+      findMany: async () => [],
+      create: async (data: any) => ({
+        id: '00000000-0000-4000-8000-000000000001',
+        createdAt: new Date(),
+        revokedAt: null,
+        useCount: 0,
+        ...data.data
+      }),
+      update: async (data: any) => ({ ...data.data }),
+      updateMany: async () => ({ count: 0 }),
+      deleteMany: async () => ({ count: 0 })
+    },
+    documentEmailInvite: {
+      findUnique: async () => null,
+      findFirst: async () => null,
+      findMany: async () => [],
+      count: async () => 0,
+      create: async (data: any) => ({
+        id: '00000000-0000-4000-8000-000000000002',
+        createdAt: new Date(),
+        acceptedAt: null,
+        acceptedByUserId: null,
+        revokedAt: null,
+        ...data.data
+      }),
+      update: async (data: any) => ({ ...data.data }),
+      updateMany: async () => ({ count: 0 }),
+      deleteMany: async () => ({ count: 0 })
+    },
     documents: {
       findFirst: async () => null,
       findUnique: async () => null,

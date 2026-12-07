@@ -3,9 +3,15 @@ import { bodyLimit } from 'hono/body-limit'
 import type { Logger } from 'pino'
 import slugify from 'slugify'
 
+import { authUnavailableResponse } from '../../../api/middleware/auth'
 import type { PrismaClient } from '../../../generated/prisma/client'
 import { fail, ok } from '../../../http/envelope'
-import { decideDocumentAccess } from '../../../lib/documentAccess'
+import {
+  decideDocumentAccess,
+  type GeneralAccess,
+  loadCallerDocumentGrant,
+  resolveGeneralAccess
+} from '../../../lib/documentAccess'
 import {
   LARGE_DECODE_BYTES,
   LARGE_DECODE_WAIT_MS,
@@ -54,6 +60,7 @@ interface ConversionMeta {
   slug: string
   ownerId: string | null
   deletedAt: Date | null
+  generalAccess?: GeneralAccess | null
   isPrivate: boolean
   readOnly: boolean
 }
@@ -66,20 +73,44 @@ const findConversionMeta = (
 ): Promise<ConversionMeta | null> =>
   prisma.documentMetadata.findUnique({
     where: { documentId },
-    select: { slug: true, ownerId: true, deletedAt: true, isPrivate: true, readOnly: true }
+    select: {
+      slug: true,
+      ownerId: true,
+      deletedAt: true,
+      generalAccess: true,
+      isPrivate: true,
+      readOnly: true
+    }
   })
 
-/** Service-role passes. A user answers the same rule as the WS gate and the
- *  slug read. Write adds the admin lock, refused before any conversion CPU. */
-const deny = (c: Context, meta: ConversionMeta, want: 'read' | 'write'): Response | null => {
+/** Service-role passes. User tokens resolve orthogonal access and fail closed on lookup error. */
+const deny = async (
+  c: Context,
+  prisma: PrismaClient,
+  documentId: string,
+  meta: ConversionMeta,
+  want: 'read' | 'write'
+): Promise<Response | null> => {
   if (c.get('serviceRole')) return null
 
   const caller = { userId: c.get('userId'), isAnonymous: c.get('user')?.is_anonymous }
-  switch (decideDocumentAccess(meta, caller, want)) {
+  const generalAccess = resolveGeneralAccess(meta)
+  const needsGrant = want === 'write' ? generalAccess !== 'edit' : generalAccess === 'invite'
+  const grantLookup = needsGrant
+    ? await loadCallerDocumentGrant(prisma, documentId, caller, meta.ownerId)
+    : { ok: true as const, grant: null }
+
+  switch (
+    decideDocumentAccess(meta, caller, want, grantLookup.ok ? grantLookup.grant : null, {
+      grantLookupFailed: !grantLookup.ok
+    })
+  ) {
     case 'allow':
       return null
     case 'not-found':
       return fail(c, 404, 'NOT_FOUND', 'Document not found')
+    case 'unavailable':
+      return authUnavailableResponse(c)
     case 'sign-in-required':
       return fail(c, 401, 'UNAUTHORIZED', 'Sign in to access this document')
     case 'denied':
@@ -148,7 +179,7 @@ export const createGetExportHandler =
 
     const meta = await findConversionMeta(deps.prisma, documentId)
     if (!meta || meta.deletedAt) return fail(c, 404, 'NOT_FOUND', 'Document not found')
-    const denied = deny(c, meta, 'read')
+    const denied = await deny(c, deps.prisma, documentId, meta, 'read')
     if (denied) return denied
 
     const head = await findHeadRow(deps.prisma, documentId)
@@ -188,7 +219,9 @@ export const createGetExportHandler =
         // The gate above already allowed this read. The media route still needs the
         // owner's cookie, or a Private document exports with no images.
         const mediaCookie =
-          meta.isPrivate && meta.ownerId ? deps.mediaCookieFor(meta.ownerId) : null
+          resolveGeneralAccess(meta) === 'invite' && meta.ownerId
+            ? deps.mediaCookieFor(meta.ownerId)
+            : null
         try {
           const bytes = await renderExport(format, doc, title, deps.mediaPublicBaseUrl, mediaCookie)
           return { ok: true, bytes, title }
@@ -281,12 +314,13 @@ export const createGetMarkdownHandler = (deps: MarkdownReadControllerDeps) => {
       where: { slug },
       select: {
         documentId: true,
+        generalAccess: true,
         isPrivate: true,
         deletedAt: true
       }
     })
 
-    if (!meta || meta.isPrivate || meta.deletedAt) {
+    if (!meta || resolveGeneralAccess(meta) === 'invite' || meta.deletedAt) {
       return fail(c, 404, 'NOT_FOUND', 'Document not found')
     }
 
@@ -432,7 +466,7 @@ export const createPostImportHandler =
 
     const meta = await findConversionMeta(deps.prisma, documentId)
     if (!meta || meta.deletedAt) return fail(c, 404, 'NOT_FOUND', 'Document not found')
-    const denied = deny(c, meta, 'write')
+    const denied = await deny(c, deps.prisma, documentId, meta, 'write')
     if (denied) return denied
 
     // The owner flag comes from the stored `ownerId`, never from the client.

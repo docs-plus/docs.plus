@@ -1,0 +1,254 @@
+import type { Document } from '@hocuspocus/server'
+import { describe, expect, spyOn, test } from 'bun:test'
+
+import {
+  ACCESS_CHANGED_CLOSE_CODE,
+  ACCESS_CHANGED_CLOSE_REASON,
+  ACCESS_REMOVED_CLOSE_CODE,
+  ACCESS_REMOVED_CLOSE_REASON,
+  documentAccessChannel,
+  type DocumentAccessEvent,
+  handleDocumentAccessEvent,
+  publishDocumentAccessEvent,
+  sendToLocalConnections
+} from '../accessRealtime'
+import { redisLogger } from '../logger'
+
+type FakeConnection = {
+  context: { user?: { sub?: string } | null }
+  readOnly: boolean
+  sent: Record<string, unknown>[]
+  closed: number
+  wsClosed: Array<{ code: number; reason: string }>
+  sendStateless: (payload: string) => void
+  close: () => void
+  webSocket: { close: (code: number, reason: string) => void }
+}
+
+const makeConnection = (sub?: string, initialReadOnly = false): FakeConnection => {
+  const conn: FakeConnection = {
+    context: sub ? { user: { sub } } : {},
+    readOnly: initialReadOnly,
+    sent: [],
+    closed: 0,
+    wsClosed: [],
+    sendStateless: (payload: string) => {
+      conn.sent.push(JSON.parse(payload) as Record<string, unknown>)
+    },
+    close: () => {
+      conn.closed += 1
+    },
+    webSocket: {
+      close: (code: number, reason: string) => {
+        conn.wsClosed.push({ code, reason })
+      }
+    }
+  }
+  return conn
+}
+
+const makeDocument = (connections: FakeConnection[]): Document =>
+  ({ getConnections: () => connections }) as unknown as Document
+
+const sampleEvent = (overrides: Partial<DocumentAccessEvent> = {}): DocumentAccessEvent => ({
+  documentId: 'doc-access-1',
+  ownerId: 'owner-1',
+  timestamp: '2026-12-07T08:00:00.000Z',
+  ...overrides
+})
+
+describe('publishDocumentAccessEvent', () => {
+  test('returns delivered true after publishing JSON to the document access channel', async () => {
+    const published: Array<{ channel: string; message: string }> = []
+    const event = sampleEvent({ readOnly: true })
+
+    const result = await publishDocumentAccessEvent(event, {
+      publish: async (channel, message) => {
+        published.push({ channel, message })
+        return 1
+      }
+    })
+
+    expect(result).toEqual({ delivered: true })
+    expect(published).toEqual([
+      { channel: documentAccessChannel('doc-access-1'), message: JSON.stringify(event) }
+    ])
+  })
+
+  test('warns and returns delivered false when the Redis publisher is unavailable', async () => {
+    const warnSpy = spyOn(redisLogger, 'warn').mockImplementation(() => {})
+    try {
+      const result = await publishDocumentAccessEvent(sampleEvent({ readOnly: true }), null)
+
+      expect(result).toEqual({ delivered: false })
+      expect(warnSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      warnSpy.mockRestore()
+    }
+  })
+
+  test('warns and returns delivered false when Redis publish rejects', async () => {
+    const warnSpy = spyOn(redisLogger, 'warn').mockImplementation(() => {})
+    try {
+      const result = await publishDocumentAccessEvent(sampleEvent({ readOnly: true }), {
+        publish: async () => {
+          throw new Error('redis down')
+        }
+      })
+
+      expect(result).toEqual({ delivered: false })
+      expect(warnSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      warnSpy.mockRestore()
+    }
+  })
+})
+
+describe('handleDocumentAccessEvent', () => {
+  test('broadcasts readOnly frame and closes non-owner sockets with 4410 on readOnly lock and unlock', () => {
+    const owner = makeConnection('owner-1', false)
+    const peer = makeConnection('peer-2', false)
+    const anon = makeConnection(undefined, false)
+    const doc = makeDocument([owner, peer, anon])
+
+    handleDocumentAccessEvent(doc, 'doc-access-1', sampleEvent({ readOnly: true }))
+
+    expect(owner.sent).toEqual([{ type: 'readOnly', state: true }])
+    expect(peer.sent).toEqual([{ type: 'readOnly', state: true }])
+    expect(anon.sent).toEqual([{ type: 'readOnly', state: true }])
+    expect(owner.readOnly).toBe(false)
+    expect(owner.wsClosed).toEqual([])
+    expect(peer.readOnly).toBe(true)
+    expect(anon.readOnly).toBe(true)
+    expect(peer.wsClosed).toEqual([
+      { code: ACCESS_CHANGED_CLOSE_CODE, reason: ACCESS_CHANGED_CLOSE_REASON }
+    ])
+    expect(anon.wsClosed).toEqual([
+      { code: ACCESS_CHANGED_CLOSE_CODE, reason: ACCESS_CHANGED_CLOSE_REASON }
+    ])
+
+    handleDocumentAccessEvent(doc, 'doc-access-1', sampleEvent({ readOnly: false }))
+
+    expect(owner.wsClosed).toEqual([])
+    expect(peer.readOnly).toBe(false)
+    expect(anon.readOnly).toBe(false)
+    expect(peer.wsClosed).toHaveLength(2)
+    expect(peer.wsClosed[1]).toEqual({
+      code: ACCESS_CHANGED_CLOSE_CODE,
+      reason: ACCESS_CHANGED_CLOSE_REASON
+    })
+    expect(anon.wsClosed).toHaveLength(2)
+  })
+
+  test('evicts non-owner sockets via close instead of 4410 when isPrivate turns on alongside readOnly false', () => {
+    const owner = makeConnection('owner-1', false)
+    const peer = makeConnection('peer-2', true)
+    const doc = makeDocument([owner, peer])
+
+    handleDocumentAccessEvent(
+      doc,
+      'doc-access-1',
+      sampleEvent({ isPrivate: true, readOnly: false })
+    )
+
+    expect(peer.sent).toEqual([
+      { type: 'readOnly', state: false },
+      { type: 'private', state: true, ownerId: 'owner-1' }
+    ])
+    expect(peer.wsClosed).toEqual([])
+    expect(peer.closed).toBe(1)
+    expect(owner.wsClosed).toEqual([])
+    expect(owner.closed).toBe(0)
+  })
+
+  test('evicts targeted users with accessRemoved frame and 4409 while sparing owner and others', () => {
+    const owner = makeConnection('owner-1', false)
+    const target = makeConnection('peer-2', false)
+    const bystander = makeConnection('peer-3', false)
+    const doc = makeDocument([owner, target, bystander])
+
+    handleDocumentAccessEvent(
+      doc,
+      'doc-access-1',
+      sampleEvent({ action: 'access-removed', userIds: ['owner-1', 'peer-2'] })
+    )
+
+    expect(target.sent).toEqual([{ type: 'accessRemoved' }])
+    expect(target.readOnly).toBe(true)
+    expect(target.wsClosed).toEqual([
+      { code: ACCESS_REMOVED_CLOSE_CODE, reason: ACCESS_REMOVED_CLOSE_REASON }
+    ])
+    expect(owner.sent).toEqual([])
+    expect(owner.wsClosed).toEqual([])
+    expect(bystander.sent).toEqual([])
+    expect(bystander.wsClosed).toEqual([])
+  })
+
+  test('closes only targeted users with 4410 on access-changed events', () => {
+    const owner = makeConnection('owner-1', false)
+    const target = makeConnection('peer-2', false)
+    const bystander = makeConnection('peer-3', false)
+    const doc = makeDocument([owner, target, bystander])
+
+    handleDocumentAccessEvent(
+      doc,
+      'doc-access-1',
+      sampleEvent({ action: 'access-changed', userIds: ['peer-2'], readOnly: true })
+    )
+
+    expect(target.readOnly).toBe(true)
+    expect(target.wsClosed).toEqual([
+      { code: ACCESS_CHANGED_CLOSE_CODE, reason: ACCESS_CHANGED_CLOSE_REASON }
+    ])
+    expect(owner.wsClosed).toEqual([])
+    expect(bystander.wsClosed).toEqual([])
+  })
+
+  test('evicts unkept and anonymous sockets with 4409 and reconnects changed kept users with 4410 on invite-only', () => {
+    const owner = makeConnection('owner-1', false)
+    const keptChanged = makeConnection('kept-changed', false)
+    const keptSame = makeConnection('kept-same', false)
+    const removed = makeConnection('removed-1', false)
+    const anon = makeConnection(undefined, false)
+    const doc = makeDocument([owner, keptChanged, keptSame, removed, anon])
+
+    handleDocumentAccessEvent(
+      doc,
+      'doc-access-1',
+      sampleEvent({
+        action: 'invite-only',
+        generalAccess: 'invite',
+        isPrivate: true,
+        keptUserIds: ['kept-changed', 'kept-same'],
+        changedUserIds: ['kept-changed']
+      })
+    )
+
+    expect(owner.wsClosed).toEqual([])
+    expect(keptSame.wsClosed).toEqual([])
+    expect(keptSame.readOnly).toBe(false)
+    expect(keptChanged.readOnly).toBe(true)
+    expect(keptChanged.wsClosed).toEqual([
+      { code: ACCESS_CHANGED_CLOSE_CODE, reason: ACCESS_CHANGED_CLOSE_REASON }
+    ])
+    expect(removed.sent).toEqual([{ type: 'accessRemoved' }])
+    expect(removed.wsClosed).toEqual([
+      { code: ACCESS_REMOVED_CLOSE_CODE, reason: ACCESS_REMOVED_CLOSE_REASON }
+    ])
+    expect(anon.sent).toEqual([{ type: 'accessRemoved' }])
+    expect(anon.wsClosed).toEqual([
+      { code: ACCESS_REMOVED_CLOSE_CODE, reason: ACCESS_REMOVED_CLOSE_REASON }
+    ])
+  })
+
+  test('filters sendToLocalConnections by userIds when provided', () => {
+    const u1 = makeConnection('u-1')
+    const u2 = makeConnection('u-2')
+    const doc = makeDocument([u1, u2])
+
+    sendToLocalConnections(doc, { type: 'accessRemoved' }, ['u-2'])
+
+    expect(u1.sent).toEqual([])
+    expect(u2.sent).toEqual([{ type: 'accessRemoved' }])
+  })
+})

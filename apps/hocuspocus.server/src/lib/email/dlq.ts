@@ -11,6 +11,7 @@ import type {
   EmailJobData
 } from '../../types/email.types'
 import { maskEmail } from '../maskEmail'
+import { emailJobRecipients } from './delivery'
 import type { EmailErrorKind } from './providers/types'
 import { getEmailDeadLetterQueue, getEmailQueue, queueEmail } from './queue'
 
@@ -81,6 +82,8 @@ function toEmailJobData(data: EmailDLQData): EmailJobData {
       return { type: 'digest', payload: data.payload, created_at: data.created_at }
     case 'generic':
       return { type: 'generic', payload: data.payload, created_at: data.created_at }
+    case 'document-invite':
+      return { type: 'document-invite', payload: data.payload, created_at: data.created_at }
   }
 }
 
@@ -90,9 +93,8 @@ export function summarizeEmailDlqJob(
   now = Date.now()
 ): EmailDlqSummaryItem {
   const data = job.data as Partial<EmailDLQData> | undefined
-  const rawTo = data?.payload?.to ?? null
-  const maskedTo = [rawTo]
-    .flat()
+  const rawRecipients = data?.type && data.payload ? emailJobRecipients(data as EmailJobData) : []
+  const maskedTo = rawRecipients
     .filter((addr): addr is string => typeof addr === 'string' && addr.length > 0)
     .map(maskEmail)
 

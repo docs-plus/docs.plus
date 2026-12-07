@@ -51,25 +51,43 @@ const makePrismaRecorder = (opts: { collideFirst?: boolean } = {}) => {
 }
 
 describe('createDocumentWithContent', () => {
-  test('skips the access mirror and sets isPrivate false for public documents', async () => {
+  test('mirrors owned public documents after creation and skips mirror for ownerless documents', async () => {
     const { prisma, metadataCreates, metadataSelects } = makePrismaRecorder()
-    let mirrorCalls = 0
-    const mirror: WriteAccessMirror = async () => {
-      mirrorCalls += 1
+    const mirrorCalls: Array<Parameters<WriteAccessMirror>[0]> = []
+    const mirror: WriteAccessMirror = async (params) => {
+      mirrorCalls.push(params)
     }
 
-    const outcome = await createDocumentWithContent(prisma, {
+    const owned = await createDocumentWithContent(prisma, {
       slug: 'public-doc',
       content: validContent,
       ownerId: 'user-1',
       writeAccessMirror: mirror
     })
 
-    expect(outcome.status).toBe('created')
-    expect(mirrorCalls).toBe(0)
+    expect(owned.status).toBe('created')
+    expect(mirrorCalls).toEqual([
+      {
+        documentId: metadataCreates[0]?.documentId as string,
+        generalAccess: 'edit',
+        isPrivate: false,
+        ownerId: 'user-1',
+        isDeleted: false
+      }
+    ])
     expect(metadataCreates).toHaveLength(1)
     expect(metadataCreates[0]?.isPrivate).toBe(false)
+    expect(metadataCreates[0]?.generalAccess).toBe('edit')
     expect(metadataSelects[0]).toEqual(PUBLIC_METADATA_SELECT)
+
+    const open = await createDocumentWithContent(prisma, {
+      slug: 'open-doc',
+      content: validContent,
+      ownerId: null,
+      writeAccessMirror: mirror
+    })
+    expect(open.status).toBe('created')
+    expect(mirrorCalls).toHaveLength(1)
   })
 
   test('refuses isPrivate without an owner using ValidationError before mirror or database writes', async () => {
@@ -137,6 +155,7 @@ describe('createDocumentWithContent', () => {
     expect(mirrorCalls).toHaveLength(1)
     expect(mirrorCalls[0]).toEqual({
       documentId: metadataCreates[0]?.documentId as string,
+      generalAccess: 'invite',
       isPrivate: true,
       ownerId: 'user-1',
       isDeleted: false

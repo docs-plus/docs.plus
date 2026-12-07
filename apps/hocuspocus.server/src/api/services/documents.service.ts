@@ -2,7 +2,18 @@ import ShortUniqueId from 'short-unique-id'
 
 import type { PrismaClient } from '../../generated/prisma/client'
 import { publishDocumentAccessEvent } from '../../lib/accessRealtime'
-import { writeDocumentAccessMirror } from '../../lib/documentAccessMirror'
+import {
+  activeGrantRole,
+  type GeneralAccess,
+  isAccessNarrowing,
+  loadCallerDocumentGrant,
+  resolveGeneralAccess,
+  resolveNextAccessFromLegacyFlags
+} from '../../lib/documentAccess'
+import {
+  mirrorOwnedDocumentAccessBestEffort,
+  writeDocumentAccessMirror
+} from '../../lib/documentAccessMirror'
 import { resolveSlugDocumentId } from '../../lib/documentId'
 import { PUBLIC_METADATA_SELECT } from '../../lib/documentMetadataSelect'
 import { AppError, handlePrismaError, NotFoundError, ValidationError } from '../../lib/errors'
@@ -52,7 +63,12 @@ export const createDraftDocument = async (prisma: PrismaClient, slug: string) =>
     keywords: '',
     ownerId: null,
     email: null,
-    isPrivate: false
+    generalAccess: 'edit' as const,
+    agentAccessPolicy: 'owner_only' as const,
+    isPrivate: false,
+    readOnly: false,
+    effectiveRole: 'edit' as const,
+    storedGrantRole: null
   }
 }
 
@@ -103,13 +119,22 @@ export const createDocument = async (prisma: PrismaClient, params: CreateDocumen
       documentId,
       keywords: keywords.length > 0 ? keywords.join(', ') : '',
       ownerId: userId || null,
-      email: email || null
+      email: email || null,
+      generalAccess: 'edit' as const,
+      isPrivate: false,
+      readOnly: false
     }
 
     const doc = await prisma.documentMetadata.create({
       data: newDocumentMeta,
       select: PUBLIC_METADATA_SELECT
     })
+    if (doc.ownerId) {
+      await mirrorOwnedDocumentAccessBestEffort({
+        documentId: doc.documentId,
+        ownerId: doc.ownerId
+      })
+    }
     const ownerProfile = userId ? await getOwnerProfile(userId) : null
 
     documentsServiceLogger.info({ documentId, slug: newSlug }, 'Document created successfully')
@@ -133,9 +158,24 @@ export const getDocumentTitles = async (
 ): Promise<Record<string, DocumentTitleEntry>> => {
   if (ids.length === 0) return {}
 
+  const now = new Date()
   const accessFilter =
     requesterId && !isAnonymous
-      ? { OR: [{ isPrivate: false }, { ownerId: requesterId }] }
+      ? {
+          OR: [
+            { isPrivate: false },
+            { ownerId: requesterId },
+            {
+              grants: {
+                some: {
+                  userId: requesterId,
+                  revokedAt: null,
+                  OR: [{ expiresAt: null }, { expiresAt: { gt: now } }]
+                }
+              }
+            }
+          ]
+        }
       : { isPrivate: false }
 
   try {
@@ -215,7 +255,14 @@ export const updateDocument = async (
     // signed in or not — until the ownership handoff feature gives it an owner.
     const existing = await prisma.documentMetadata.findUnique({
       where: { documentId },
-      select: { ownerId: true, readOnly: true, isPrivate: true, deletedAt: true, title: true }
+      select: {
+        ownerId: true,
+        generalAccess: true,
+        readOnly: true,
+        isPrivate: true,
+        deletedAt: true,
+        title: true
+      }
     })
 
     if (existing?.deletedAt) throw new NotFoundError('Document')
@@ -231,7 +278,7 @@ export const updateDocument = async (
 
     // The route is optionalUser because an open document accepts an anonymous
     // retitle. An owned one refuses every caller who is not its owner, private or
-    // not, which is why resolvePrivateAccess is not consulted here any more.
+    // not, which is why resolveDocumentAccess is not consulted here.
     if (!isOpenDocument(existing) && !isDocumentOwner(existing, requesterId)) {
       throw new AppError('Only the document owner can change its metadata', 403, 'FORBIDDEN')
     }
@@ -240,6 +287,7 @@ export const updateDocument = async (
       description?: string
       title?: string
       keywords?: string
+      generalAccess?: GeneralAccess
       readOnly?: boolean
       isPrivate?: boolean
     } = {}
@@ -247,53 +295,62 @@ export const updateDocument = async (
     if (title !== undefined) updateData.title = title
     if (keywords !== undefined) updateData.keywords = keywords.join(',')
 
-    // On create the row does not exist yet, and `createOwnerId` decides it. A signed-in,
-    // non-anonymous creator may therefore set the locks in the same request. An open or
-    // anonymous document may not. With no owner, resolvePrivateAccess answers
-    // sign-in-required to everyone, so a flip would seal the row with nothing able to undo it.
     const ownerAfterWrite = existing ? existing.ownerId : createOwnerId
     const mayMutateAccess = ownerAfterWrite != null && ownerAfterWrite === requesterId
 
-    const readOnlyChanged = readOnly !== undefined && (!existing || readOnly !== existing.readOnly)
-    if (readOnlyChanged && mayMutateAccess) {
-      updateData.readOnly = readOnly
-    } else if (readOnlyChanged) {
-      documentsServiceLogger.warn(
-        { documentId, requesterId },
-        'Ignored readOnly change on an open document'
-      )
+    // Locking an ownerless document seals it against everyone, with nobody able to undo it.
+    if (ownerAfterWrite === null && (isPrivate === true || readOnly === true)) {
+      throw new ValidationError('Cannot lock an ownerless document; assign an owner first')
     }
 
+    const prevGeneralAccess = existing ? resolveGeneralAccess(existing) : 'edit'
+    const nextAccess = resolveNextAccessFromLegacyFlags({ existing, isPrivate, readOnly })
+
+    const readOnlyChanged =
+      (readOnly !== undefined || isPrivate === true) &&
+      (!existing || nextAccess.readOnly !== existing.readOnly)
     const privateChanged =
-      isPrivate !== undefined && (!existing || isPrivate !== existing.isPrivate)
-    if (privateChanged && mayMutateAccess) {
-      updateData.isPrivate = isPrivate
-      // CONTEXT.md invariant: turning Invite only (Private) on clears Read-only.
-      if (isPrivate === true) {
-        updateData.readOnly = false
+      isPrivate !== undefined && (!existing || nextAccess.isPrivate !== existing.isPrivate)
+    const generalAccessChanged =
+      (isPrivate !== undefined || readOnly !== undefined) &&
+      (!existing || nextAccess.generalAccess !== prevGeneralAccess)
+
+    if (mayMutateAccess && (readOnlyChanged || privateChanged || generalAccessChanged)) {
+      if (readOnlyChanged || privateChanged) {
+        updateData.readOnly = nextAccess.readOnly
       }
-    } else if (privateChanged) {
+      if (privateChanged) {
+        updateData.isPrivate = nextAccess.isPrivate
+      }
+      if (generalAccessChanged) {
+        updateData.generalAccess = nextAccess.generalAccess
+      }
+    } else if (readOnlyChanged || privateChanged) {
       documentsServiceLogger.warn(
         { documentId, requesterId },
-        'Ignored isPrivate change on an open document'
+        'Ignored access flag change on an open document'
       )
     }
 
-    // Private on writes the mirror first, so a failed write leaves Prisma and the chat public.
-    // A failed Prisma write after it leaves the mirror Private while Prisma is public or has no row,
-    // so the chat stays closed.
-    if (updateData.isPrivate === true) {
+    const narrowing =
+      mayMutateAccess &&
+      generalAccessChanged &&
+      isAccessNarrowing(prevGeneralAccess, nextAccess.generalAccess)
+
+    // Narrowing writes the mirror first so a failed write leaves Prisma and chat aligned.
+    const wroteMirrorBeforeUpsert =
+      updateData.isPrivate === true || (narrowing && nextAccess.generalAccess === 'view')
+    if (wroteMirrorBeforeUpsert) {
       await writeDocumentAccessMirror({
         documentId,
-        isPrivate: true,
+        generalAccess: nextAccess.generalAccess,
+        isPrivate: nextAccess.isPrivate,
         ownerId: ownerAfterWrite,
         isDeleted: false
       })
     }
 
-    // Anchor a draft under its URL slug when this PUT creates the row; without a
-    // slug, non-slug callers keep the prior slugify(title) behavior, unchanged.
-    // Never enters updateData — the update branch must not rename an existing doc.
+    // Anchor a draft under its URL slug when this PUT creates the row; never renames.
     const anchorSlug = slug || title
     const upsertedDoc = await prisma.documentMetadata.upsert({
       where: { documentId },
@@ -310,15 +367,14 @@ export const updateDocument = async (
       select: PUBLIC_METADATA_SELECT
     })
 
-    // A cached link card would show the title for 24 h after the pad turned Private.
-    if (updateData.isPrivate === true) void forgetPadCards(upsertedDoc.slug)
+    if (narrowing) void forgetPadCards(upsertedDoc.slug)
 
     if (updateData.isPrivate !== undefined || updateData.readOnly !== undefined) {
-      // Fire-and-forget seal; DB write already succeeded for new connects.
-      // Only include changed fields so a readOnly flip on an already-private doc
-      // does not re-broadcast private / re-kick.
       void publishDocumentAccessEvent({
         documentId,
+        ...(updateData.generalAccess !== undefined
+          ? { generalAccess: upsertedDoc.generalAccess }
+          : {}),
         ...(updateData.isPrivate !== undefined ? { isPrivate: upsertedDoc.isPrivate } : {}),
         ...(updateData.readOnly !== undefined ? { readOnly: upsertedDoc.readOnly } : {}),
         ownerId: upsertedDoc.ownerId,
@@ -343,15 +399,24 @@ export const updateDocument = async (
       })
     }
 
-    // Written even when the flag did not change, so a retry repairs a failed write.
-    // It runs after the seal and the title notice, so a throw here loses neither.
-    // A failed Private-off write leaves the chat closed.
-    if (isPrivate !== undefined && mayMutateAccess) {
+    // Sync mirror after access mutations (or best-effort when creating an owned public doc).
+    if (
+      (privateChanged || generalAccessChanged) &&
+      mayMutateAccess &&
+      !narrowing &&
+      updateData.isPrivate !== true
+    ) {
       await writeDocumentAccessMirror({
         documentId,
+        generalAccess: resolveGeneralAccess(upsertedDoc),
         isPrivate: upsertedDoc.isPrivate,
         ownerId: upsertedDoc.ownerId,
         isDeleted: false
+      })
+    } else if (!existing && upsertedDoc.ownerId && !wroteMirrorBeforeUpsert) {
+      await mirrorOwnedDocumentAccessBestEffort({
+        documentId,
+        ownerId: upsertedDoc.ownerId
       })
     }
 
@@ -392,20 +457,18 @@ const setDeletedAt = async (
 
   const existing = await prisma.documentMetadata.findUnique({
     where: { documentId },
-    select: { ownerId: true, isPrivate: true, slug: true }
+    select: { ownerId: true, generalAccess: true, isPrivate: true, readOnly: true, slug: true }
   })
   if (!existing || !isDocumentOwner(existing, requesterId)) return { authorized: false }
 
-  const isPrivate = Boolean(existing.isPrivate)
+  const generalAccess = resolveGeneralAccess(existing)
+  const isPrivate = generalAccess === 'invite'
 
-  // Fail closed (#856):
-  // - Soft-delete writes `isDeleted: true` before Prisma so chat closes before Trash lands.
-  // - Private restore writes `isPrivate: true, isDeleted: true` before Prisma (closing any
-  //   partial-purge gap safely if Prisma throws), then clears `isDeleted` after Prisma succeeds.
-  // - Public restore clears Prisma first, then clears `isDeleted` in the mirror.
+  // Fail closed: soft-delete and Invite-only restore write mirror before Prisma.
   if (deletedAt !== null || isPrivate) {
     await writeDocumentAccessMirror({
       documentId,
+      generalAccess,
       isPrivate,
       ownerId: existing.ownerId,
       isDeleted: true
@@ -415,7 +478,6 @@ const setDeletedAt = async (
   try {
     await prisma.documentMetadata.update({ where: { documentId }, data: { deletedAt } })
   } catch (error) {
-    // P2025 = row already gone (reaper/race); soft-delete + restore are idempotent.
     if ((error as { code?: string }).code === 'P2025') return { authorized: true }
     documentsServiceLogger.error({ err: error, documentId }, 'Error toggling document deletedAt')
     throw handlePrismaError(error)
@@ -423,8 +485,6 @@ const setDeletedAt = async (
 
   if (deletedAt !== null) void forgetPadCards(existing.slug)
 
-  // One publish covers soft delete and restore. Not on the P2025 path above —
-  // nothing changed there.
   void publishDocumentAccessEvent({
     documentId,
     deleted: deletedAt !== null,
@@ -435,6 +495,7 @@ const setDeletedAt = async (
   if (deletedAt === null) {
     await writeDocumentAccessMirror({
       documentId,
+      generalAccess,
       isPrivate,
       ownerId: existing.ownerId,
       isDeleted: false
@@ -457,12 +518,14 @@ export type SetFavoriteResult =
   | { status: 'ok'; documentId: string; isFavorite: boolean }
   | { status: 'forbidden' }
   | { status: 'not-found' }
+  | { status: 'unavailable' }
 
 export const setDocumentFavorite = async (
   prisma: PrismaClient,
   documentId: string,
   requesterId: string | undefined,
-  favorite: boolean
+  favorite: boolean,
+  isAnonymous = false
 ): Promise<SetFavoriteResult> => {
   if (!documentId || documentId.trim().length === 0) {
     throw new ValidationError('Document ID is required and cannot be empty')
@@ -474,7 +537,18 @@ export const setDocumentFavorite = async (
   })
 
   if (!existing || existing.deletedAt) return { status: 'not-found' }
-  if (!requesterId || !isDocumentOwner(existing, requesterId)) return { status: 'forbidden' }
+  if (!requesterId || isAnonymous) return { status: 'forbidden' }
+
+  if (!isDocumentOwner(existing, requesterId)) {
+    const grantLookup = await loadCallerDocumentGrant(
+      prisma,
+      documentId,
+      { userId: requesterId, isAnonymous },
+      existing.ownerId
+    )
+    if (!grantLookup.ok) return { status: 'unavailable' }
+    if (activeGrantRole(grantLookup.grant) === null) return { status: 'forbidden' }
+  }
 
   try {
     if (favorite) {

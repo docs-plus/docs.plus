@@ -7,6 +7,7 @@ import { createHash, randomUUID } from 'node:crypto'
 
 import {
   buildDigestEmail,
+  buildDocumentInviteEmail,
   buildListUnsubscribeHeaders,
   buildNotificationEmailText,
   type EmailFooter,
@@ -16,7 +17,14 @@ import {
 
 import type { EmailConfig } from '../../config/email'
 import { config } from '../../config/env'
+import {
+  buildInviteUrl,
+  isUsableInviteSecret,
+  signEmailInviteToken
+} from '../../modules/document-sharing/domain/inviteTokens'
 import type {
+  DigestDocument,
+  DigestNotification,
   EmailBounceEvent,
   EmailJobData,
   EmailResult,
@@ -27,8 +35,10 @@ import { chunkIds } from '../concurrency'
 import { emailLogger } from '../logger'
 import { maskEmail, maskEmailsIn } from '../maskEmail'
 import { emailBouncesTotal } from '../metrics'
+import { padLink } from '../padLink'
 import { sanitizePlainText } from '../sanitizePlainText'
 import { getServiceRoleClient } from '../supabase'
+import { trustedAvatarUrl } from '../trustedAvatarUrl'
 import { signUnsubscribeToken, type UnsubscribeAction } from '../unsubscribeToken'
 import { isUuid } from '../uuid'
 import { getEmailProvider } from './providers'
@@ -63,6 +73,19 @@ export function emailQueueIds(
   }
   if (source.type === 'digest') return source.queue_ids ? [...source.queue_ids] : []
   return source.queue_id ? [source.queue_id] : []
+}
+
+/** Returns recipient email address(es) for any EmailJobData variant. */
+export function emailJobRecipients(data: EmailJobData): string[] {
+  switch (data.type) {
+    case 'generic':
+      return data.payload.to.filter(Boolean)
+    case 'document-invite':
+      return data.payload.recipientEmail ? [data.payload.recipientEmail] : []
+    case 'notification':
+    case 'digest':
+      return data.payload.to ? [data.payload.to] : []
+  }
 }
 
 /** A send with no job never retries, so its key only has to be unique. */
@@ -233,9 +256,54 @@ export function readyEmailDelivery(): Extract<EmailConfig, { status: 'ready' }> 
 export interface BuildEmailMessageOptions {
   from?: string
   appUrl?: string
+  supabaseUrl?: string
   replyTo?: string
   unsubscribeSecret?: string
+  inviteLinkSecret?: string
   apiOrigin?: string | null
+}
+
+function sanitizeDigestNoticeAvatar(
+  notice: DigestNotification,
+  supabaseUrl: string
+): DigestNotification {
+  if (!notice.sender_avatar_url) return notice
+  const safe = trustedAvatarUrl(notice.sender_avatar_url, supabaseUrl) ?? undefined
+  return safe === notice.sender_avatar_url ? notice : { ...notice, sender_avatar_url: safe }
+}
+
+function sanitizeDigestDocumentAvatars(
+  documents: readonly DigestDocument[],
+  supabaseUrl: string
+): DigestDocument[] {
+  return documents.map((doc) => ({
+    ...doc,
+    channels: doc.channels.map((ch) => ({
+      ...ch,
+      notifications: ch.notifications.map((n) => sanitizeDigestNoticeAvatar(n, supabaseUrl))
+    })),
+    ...(doc.content_changes
+      ? {
+          content_changes: {
+            ...doc.content_changes,
+            ...(doc.content_changes.sections
+              ? {
+                  sections: doc.content_changes.sections.map((section) =>
+                    section.chats
+                      ? {
+                          ...section,
+                          chats: section.chats.map((n) =>
+                            sanitizeDigestNoticeAvatar(n, supabaseUrl)
+                          )
+                        }
+                      : section
+                  )
+                }
+              : {})
+          }
+        }
+      : {})
+  }))
 }
 
 /** Renders from the job data and its `created_at` only, so a retry sends the same body. */
@@ -245,6 +313,7 @@ export function buildEmailMessage(
 ): EmailMessage {
   const from = options?.from ?? readyEmailDelivery().from
   const appUrl = options?.appUrl ?? config.email.appUrl
+  const supabaseUrl = options?.supabaseUrl ?? config.supabase.url
   const defaultReplyTo = options && 'replyTo' in options ? options.replyTo : config.email.replyTo
   const unsubOverrides = {
     ...(options?.unsubscribeSecret !== undefined ? { secret: options.unsubscribeSecret } : {}),
@@ -290,11 +359,12 @@ export function buildEmailMessage(
           notificationType: payload.notification_type,
           messagePreview: payload.message_preview,
           actionUrl,
-          senderAvatarUrl: payload.sender_avatar_url,
+          senderAvatarUrl: trustedAvatarUrl(payload.sender_avatar_url, supabaseUrl) ?? undefined,
           documentName: payload.document_name,
           channelName: payload.channel_name,
           footer: unsub?.footer,
           appUrl,
+          supabaseUrl,
           year
         }),
         text: buildNotificationEmailText({
@@ -328,10 +398,11 @@ export function buildEmailMessage(
       const digest = buildDigestEmail({
         recipientName: payload.recipient_name,
         frequency: payload.frequency,
-        documents: payload.documents,
+        documents: sanitizeDigestDocumentAvatars(payload.documents, supabaseUrl),
         periodEnd: payload.period_end,
         footer: unsub?.footer,
         appUrl,
+        supabaseUrl,
         year,
         ...(payload.max_bytes !== undefined ? { maxBytes: payload.max_bytes } : {})
       })
@@ -362,6 +433,49 @@ export function buildEmailMessage(
         html: payload.html,
         text: payload.text || '',
         ...(replyTo ? { replyTo } : {}),
+        headers: { 'Auto-Submitted': 'auto-generated' },
+        tags
+      }
+    }
+
+    case 'document-invite': {
+      const { payload } = data
+      let actionUrl: string
+      if (payload.isDirectGrant) {
+        actionUrl = padLink(payload.documentSlug, { kind: 'document' }, appUrl)
+      } else {
+        const inviteSecret = options?.inviteLinkSecret ?? config.security.inviteLinkSecret
+        if (!payload.inviteId || !isUsableInviteSecret(inviteSecret)) {
+          throw new EmailSendError(
+            'operator',
+            'invite_secret_missing',
+            'INVITE_LINK_SECRET is not configured for invite emails'
+          )
+        }
+        const token = signEmailInviteToken(payload.inviteId, inviteSecret)
+        actionUrl = buildInviteUrl(appUrl, token)
+      }
+
+      const rendered = buildDocumentInviteEmail({
+        inviterName: payload.inviterName,
+        inviterAvatarUrl: trustedAvatarUrl(payload.inviterAvatarUrl, supabaseUrl) ?? undefined,
+        documentTitle: payload.documentTitle,
+        role: payload.role,
+        actionUrl,
+        note: payload.note,
+        isDirectGrant: payload.isDirectGrant,
+        appUrl,
+        supabaseUrl,
+        year
+      })
+
+      return {
+        from,
+        to: [payload.recipientEmail],
+        ...(defaultReplyTo ? { replyTo: defaultReplyTo } : {}),
+        subject: cleanSubject(rendered.subject),
+        html: rendered.html,
+        text: rendered.text,
         headers: { 'Auto-Submitted': 'auto-generated' },
         tags
       }

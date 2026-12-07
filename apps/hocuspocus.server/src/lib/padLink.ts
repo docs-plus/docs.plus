@@ -1,37 +1,80 @@
 /**
- * The server's one way to build a pad link, resolve content-change audience, and
- * build `notify_document_content_change` RPC payloads. Imports no Redis and no
- * database client at runtime, so unit tests and pure builders load it with zero infra.
+ * Builds pad links, resolves content-change audience, and builds
+ * `notify_document_content_change` RPC payloads with zero runtime infra imports.
  */
 import { type PadTarget, padUrlCore } from '@docs.plus/pad-url'
 
 import type { PrismaClient } from '../generated/prisma/client'
+import {
+  activeGrantRole,
+  type DocumentRole,
+  type GeneralAccess,
+  resolveDocumentAccess,
+  resolveGeneralAccess
+} from './documentAccess'
 import { isUuid } from './uuid'
 
-/** Live document metadata the audience rule reads, and nothing more. */
+export interface PadLinkGrant {
+  userId: string
+  role?: DocumentRole
+  revokedAt?: Date | null
+  expiresAt?: Date | null
+}
+
+/** Live document metadata and active grants read by the audience and openability gates. */
 export interface ContentChangeMetadata {
   deletedAt: Date | null
+  generalAccess?: GeneralAccess | null
   isPrivate: boolean
   ownerId: string | null
+  grants?: ReadonlyArray<PadLinkGrant>
 }
 
 export type ContentChangeAudience =
   | { kind: 'none'; reason: 'tombstoned' | 'private-no-owner' }
   | { kind: 'owner'; onlyUser: string }
+  | { kind: 'granted'; grantedUserIds: string[] }
   | { kind: 'all' }
 
+const activeGrantUserIds = (
+  grants: ReadonlyArray<PadLinkGrant> | undefined,
+  now: Date
+): string[] => {
+  if (!grants || grants.length === 0) return []
+  const ids: string[] = []
+  for (const grant of grants) {
+    const role = activeGrantRole(
+      { role: grant.role ?? 'view', revokedAt: grant.revokedAt, expiresAt: grant.expiresAt },
+      now
+    )
+    if (role !== null) ids.push(grant.userId)
+  }
+  return ids
+}
+
 /**
- * A tombstone outranks ownership, so a trashed document reaches nobody. A purge
- * leaves no metadata row at all, so it never reaches this rule.
+ * Decides who can receive a content-change alert. Tombstones outrank everything;
+ * Invite only documents with grants fan out through SQL `can_open_document`.
  */
-export function resolveContentChangeAudience(meta: ContentChangeMetadata): ContentChangeAudience {
+export function resolveContentChangeAudience(
+  meta: ContentChangeMetadata,
+  now: Date = new Date()
+): ContentChangeAudience {
   if (meta.deletedAt) return { kind: 'none', reason: 'tombstoned' }
-  if (!meta.isPrivate) return { kind: 'all' }
+  const generalAccess = resolveGeneralAccess({
+    generalAccess: meta.generalAccess,
+    isPrivate: meta.isPrivate,
+    readOnly: false
+  })
+  if (generalAccess !== 'invite') return { kind: 'all' }
+
+  const grantedUserIds = activeGrantUserIds(meta.grants, now)
+  if (grantedUserIds.length > 0) return { kind: 'granted', grantedUserIds }
   if (!meta.ownerId) return { kind: 'none', reason: 'private-no-owner' }
   return { kind: 'owner', onlyUser: meta.ownerId }
 }
 
-/** `p_editor_ids` and `p_occupant_ids` are uuid[], and one malformed entry raises 22P02 for the whole call. */
+/** `p_editor_ids` and `p_occupant_ids` are uuid[]; one malformed entry raises 22P02. */
 const uniqueValidUuids = (values: Iterable<string | null | undefined>): string[] => {
   const valid = new Set<string>()
   for (const id of values) {
@@ -60,10 +103,8 @@ export interface ContentChangeRpcParams {
 }
 
 /**
- * Pure builder for the 6-arg `notify_document_content_change` RPC payload.
- * Keeps confirmed editors (`p_editor_ids`, eligible for `follow_state = 'none' -> 'following'`
- * promotion + self-suppression) strictly separate from passive reading occupants
- * (`p_occupant_ids`, suppressed only, never promoted).
+ * Builds the 6-arg `notify_document_content_change` RPC payload.
+ * Keeps editors separate from passive occupants so viewers never auto-follow.
  */
 export function buildContentChangeRpcParams(input: ContentChangeRpcInput): ContentChangeRpcParams {
   const actorId = isUuid(input.actorId) ? input.actorId : null
@@ -75,23 +116,17 @@ export function buildContentChangeRpcParams(input: ContentChangeRpcInput): Conte
     p_editor_ids: editorIds,
     p_only_user: input.audience.kind === 'owner' ? input.audience.onlyUser : null,
     p_actor_id: actorId,
-    // Dormant in the digest: `compile_digest_emails` never selects it. The
-    // push trigger does copy it into the push payload, and content_change
-    // push is opt-in and off by default.
     p_action_url: `${padLink(input.slug, { kind: 'document' }, input.appUrl)}#history?compare=since`,
     p_occupant_ids: occupantIds
   }
 }
 
-/**
- * Prefixing `appUrl` to the path keeps any path inside `APP_URL`. With no `appUrl` the
- * link is relative, so the push service worker resolves it against its own scope.
- */
+/** Formats a pad link, prefixed with `appUrl` when given. */
 export function padLink(slug: string, target: PadTarget, appUrl = ''): string {
   return `${appUrl}${padUrlCore.format(target, { slug }, 'path')}`
 }
 
-/** The columns a link needs: the slug, display metadata, and the audience fields. */
+/** The columns a link needs: slug, display metadata, access state, and active grants. */
 export interface PadLinkRow extends ContentChangeMetadata {
   documentId: string
   slug: string
@@ -100,12 +135,13 @@ export interface PadLinkRow extends ContentChangeMetadata {
   headBytes?: number
 }
 
-/** One batched read by documentId, in exact case. A missing id has no row. */
+/** One batched read by exact-case documentId, including active collaborator grants. */
 export function readPadLinkRows(
   prisma: Pick<PrismaClient, 'documentMetadata'>,
   documentIds: string[]
 ): Promise<PadLinkRow[]> {
   if (documentIds.length === 0) return Promise.resolve([])
+  const now = new Date()
   return prisma.documentMetadata.findMany({
     where: { documentId: { in: documentIds } },
     select: {
@@ -114,18 +150,47 @@ export function readPadLinkRows(
       title: true,
       cardData: true,
       headBytes: true,
+      generalAccess: true,
       isPrivate: true,
       ownerId: true,
-      deletedAt: true
+      deletedAt: true,
+      grants: {
+        where: {
+          revokedAt: null,
+          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }]
+        },
+        select: { userId: true, role: true, revokedAt: true, expiresAt: true }
+      }
     }
   })
 }
 
-/** Null when the reader cannot open the pad: no row, trashed, or Private to someone else. */
-export function openableSlug(row: PadLinkRow | null | undefined, readerId: string): string | null {
+/** Null when the reader cannot open the pad: missing, trashed, or ungranted Invite only. */
+export function openableSlug(
+  row: PadLinkRow | null | undefined,
+  readerId: string,
+  now: Date = new Date()
+): string | null {
   if (!row) return null
-  const audience = resolveContentChangeAudience(row)
-  const mayOpen =
-    audience.kind === 'all' || (audience.kind === 'owner' && audience.onlyUser === readerId)
-  return mayOpen ? row.slug : null
+  const matching = row.grants?.find((grant) => grant.userId === readerId)
+  const grantRecord = matching
+    ? {
+        role: matching.role ?? ('view' as const),
+        revokedAt: matching.revokedAt ?? null,
+        expiresAt: matching.expiresAt ?? null
+      }
+    : null
+  const access = resolveDocumentAccess(
+    {
+      generalAccess: row.generalAccess,
+      isPrivate: row.isPrivate,
+      readOnly: false,
+      ownerId: row.ownerId,
+      deletedAt: row.deletedAt
+    },
+    { userId: readerId },
+    grantRecord,
+    { now }
+  )
+  return access.status === 'allow' ? row.slug : null
 }

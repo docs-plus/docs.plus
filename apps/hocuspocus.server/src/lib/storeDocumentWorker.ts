@@ -11,6 +11,7 @@ import type { DeadLetterJobData, StoreDocumentData } from '../types'
 import { toBullMQConnection } from '../types/redis.types'
 import { enqueueChangeSummary } from './changeSummaryQueue'
 import { fanOutContentChange } from './contentChangeFanout'
+import { mirrorOwnedDocumentAccessBestEffort } from './documentAccessMirror'
 import { sendNewDocumentNotification } from './email/newDocumentEmail'
 import { captureUnknown } from './instrument'
 import { LARGE_DECODE_BYTES, largeDecodeGate, WORKER_LARGE_DECODE_WAIT_MS } from './largeDecodeGate'
@@ -364,6 +365,14 @@ export const createDocumentWorker = () => {
         })
 
         if (persisted.isFirst && createdSlug) {
+          const { ownerId } = firstEditOwner(context.user)
+          if (ownerId) {
+            trackPostCommitTask(
+              'Failed to mirror owned document access on first save',
+              data.documentName,
+              () => mirrorOwnedDocumentAccessBestEffort({ documentId: data.documentName, ownerId })
+            )
+          }
           const userMeta = context.user?.user_metadata
           trackPostCommitTask(
             'Failed to send new document notification email',

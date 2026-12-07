@@ -1,6 +1,6 @@
 /**
- * Writes a Supabase `document_access` row for every Private or trashed document in Prisma (#396, #856).
- * Until it runs, their chat stays open. Dry run by default; `--apply` upserts, so re-runs are safe.
+ * Mirrors every owned, Invite-only, or trashed document in Prisma into Supabase `document_access`.
+ * Dry run by default; `--apply` upserts `general_access`, `is_private`, `owner_id`, and `is_deleted`.
  * Run: bun --env-file=../../.env.local scripts/backfill-document-access.ts [--apply]
  */
 import { writeDocumentAccessMirror } from '../src/lib/documentAccessMirror'
@@ -10,16 +10,22 @@ const APPLY = process.argv.includes('--apply')
 
 const rows = await prisma.documentMetadata.findMany({
   where: {
-    OR: [{ isPrivate: true }, { deletedAt: { not: null } }]
+    OR: [{ ownerId: { not: null } }, { isPrivate: true }, { deletedAt: { not: null } }]
   },
-  select: { documentId: true, isPrivate: true, ownerId: true, deletedAt: true },
+  select: {
+    documentId: true,
+    generalAccess: true,
+    isPrivate: true,
+    ownerId: true,
+    deletedAt: true
+  },
   orderBy: { documentId: 'asc' }
 })
 
-console.log(`Private or trashed documents in Prisma: ${rows.length}`)
+console.log(`Owned, Invite-only, or trashed documents in Prisma: ${rows.length}`)
 for (const row of rows) {
   console.log(
-    `  ${row.documentId} private=${row.isPrivate} deleted=${row.deletedAt !== null} owner=${row.ownerId ?? 'none'}`
+    `  ${row.documentId} general=${row.generalAccess} private=${row.isPrivate} deleted=${row.deletedAt !== null} owner=${row.ownerId ?? 'none'}`
   )
 }
 
@@ -34,6 +40,7 @@ for (const row of rows) {
   try {
     await writeDocumentAccessMirror({
       documentId: row.documentId,
+      generalAccess: row.generalAccess,
       isPrivate: row.isPrivate,
       ownerId: row.ownerId,
       isDeleted: row.deletedAt !== null

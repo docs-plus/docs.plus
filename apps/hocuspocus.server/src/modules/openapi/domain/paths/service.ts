@@ -1,4 +1,10 @@
-import { PUSH_PROMPT_OUTCOMES, PUSH_PROMPT_PLATFORMS } from '../../../../lib/metrics'
+import {
+  PUSH_PROMPT_OUTCOMES,
+  PUSH_PROMPT_PLATFORMS,
+  WEB_VITALS_DEVICES,
+  WEB_VITALS_NAMES,
+  WEB_VITALS_ROUTE_GROUPS
+} from '../../../../lib/metrics'
 import type { OpenApiPaths } from '../../types'
 import { rateLimitedRef } from '../components'
 
@@ -69,6 +75,43 @@ export const servicePaths: OpenApiPaths = {
         '403': { $ref: '#/components/responses/Forbidden' },
         '429': rateLimitedRef,
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
+      }
+    }
+  },
+  '/api/web-vitals': {
+    post: {
+      operationId: 'recordWebVital',
+      summary: 'Record a real-user Web Vitals beacon',
+      description:
+        'Observes one first-party Web Vitals sample (`LCP`, `INP`, `FCP`, `TTFB`, or `CLS`) in Prometheus histograms. Accepts a JSON string sent as `text/plain` by `navigator.sendBeacon`. Drops disallowed origins, over-limit IPs, bad labels, and out-of-range values with `204` and counts them in `web_vitals_dropped_total`.',
+      tags: ['Service'],
+      security: [{}],
+      requestBody: {
+        required: true,
+        content: {
+          'text/plain': {
+            schema: {
+              type: 'string',
+              description:
+                'JSON payload with `name`, `value`, `route_group`, and `device` (no URL, pad ID, or user ID).'
+            }
+          },
+          'application/json': {
+            schema: {
+              type: 'object',
+              properties: {
+                name: { type: 'string', enum: [...WEB_VITALS_NAMES] },
+                value: { type: 'number' },
+                route_group: { type: 'string', enum: [...WEB_VITALS_ROUTE_GROUPS] },
+                device: { type: 'string', enum: [...WEB_VITALS_DEVICES] }
+              },
+              required: ['name', 'value', 'route_group', 'device']
+            }
+          }
+        }
+      },
+      responses: {
+        '204': { description: 'Beacon accepted or silently dropped.' }
       }
     }
   },

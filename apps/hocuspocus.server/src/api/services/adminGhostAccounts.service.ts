@@ -255,6 +255,12 @@ export interface ErasureTarget {
 const deleteFavoritesForUser = (prisma: PrismaClient, userId: string) =>
   prisma.documentFavorite.deleteMany({ where: { userId } })
 
+const deleteGrantsForUser = (prisma: PrismaClient, userId: string) =>
+  prisma.documentGrant.deleteMany({ where: { userId } })
+
+const deleteMirrorGrantsForUser = (client: AdminClient, userId: string) =>
+  client.from('document_access_grants').delete().eq('user_id', userId)
+
 const scrubSentEmailLogs = (prisma: PrismaClient, email: string | null) =>
   email
     ? prisma.emailSentLog.updateMany({
@@ -296,20 +302,31 @@ async function softDeleteUsers(
         .eq('id', id)
       if (error) return { id, status: 'failed', error: error.message }
 
-      const [avatars, ban, pushRows, queuedEmail, memberships, favorites, sentEmailLogs] =
-        await Promise.allSettled([
-          removeAvatarObjects(client, id),
-          client.auth.admin.updateUserById(id, { ban_duration: '876600h' }),
-          client.from('push_subscriptions').delete().eq('user_id', id),
-          client.from('email_queue').delete().eq('user_id', id).eq('status', 'pending'),
-          client
-            .from('workspace_members')
-            .update({ left_at: now })
-            .eq('member_id', id)
-            .is('left_at', null),
-          deleteFavoritesForUser(prisma, id),
-          scrubSentEmailLogs(prisma, email)
-        ])
+      const [
+        avatars,
+        ban,
+        pushRows,
+        queuedEmail,
+        memberships,
+        mirrorGrants,
+        grants,
+        favorites,
+        sentEmailLogs
+      ] = await Promise.allSettled([
+        removeAvatarObjects(client, id),
+        client.auth.admin.updateUserById(id, { ban_duration: '876600h' }),
+        client.from('push_subscriptions').delete().eq('user_id', id),
+        client.from('email_queue').delete().eq('user_id', id).eq('status', 'pending'),
+        client
+          .from('workspace_members')
+          .update({ left_at: now })
+          .eq('member_id', id)
+          .is('left_at', null),
+        deleteMirrorGrantsForUser(client, id),
+        deleteGrantsForUser(prisma, id),
+        deleteFavoritesForUser(prisma, id),
+        scrubSentEmailLogs(prisma, email)
+      ])
       const steps: string[] = []
       if (avatars.status === 'rejected') {
         adminLogger.error({ err: avatars.reason, userId: id }, 'Failed to remove avatar objects')
@@ -339,6 +356,19 @@ async function softDeleteUsers(
           'Failed to mark workspace memberships left'
         )
         steps.push('workspace membership cleanup')
+      }
+      const mirrorGrantError =
+        mirrorGrants.status === 'rejected' ? mirrorGrants.reason : mirrorGrants.value.error
+      if (mirrorGrantError) {
+        adminLogger.error(
+          { err: mirrorGrantError, userId: id },
+          'Failed to remove mirrored document access grants'
+        )
+        steps.push('mirrored grant removal')
+      }
+      if (grants.status === 'rejected') {
+        adminLogger.error({ err: grants.reason, userId: id }, 'Failed to remove document grants')
+        steps.push('document grant removal')
       }
       if (favorites.status === 'rejected') {
         adminLogger.error(
@@ -413,6 +443,9 @@ export function supabaseAccountStore(client: AdminClient, prisma: PrismaClient):
     },
     softDelete: (targets) => softDeleteUsers(client, prisma, targets),
     async hardDelete({ id, email }) {
+      const mirrorResult = await deleteMirrorGrantsForUser(client, id)
+      if (mirrorResult.error) throw new Error(mirrorResult.error.message)
+      await deleteGrantsForUser(prisma, id)
       await deleteFavoritesForUser(prisma, id)
       await scrubSentEmailLogs(prisma, email)
       const { error } = await client.auth.admin.deleteUser(id)

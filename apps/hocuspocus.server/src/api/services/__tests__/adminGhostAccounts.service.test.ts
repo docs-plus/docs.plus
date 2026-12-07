@@ -264,12 +264,15 @@ describe('supabaseAccountStore — erasure hygiene (#856)', () => {
   function makeDeps(
     overrides: {
       workspaceMembersError?: { message: string } | null
+      mirrorGrantsError?: { message: string } | null
+      grantsError?: Error
       favoritesError?: Error
       sentLogError?: Error
     } = {}
   ) {
     const events: string[] = []
     let groupByWhere: unknown
+    let grantWhere: unknown
     let favoriteWhere: unknown
     let sentLogArgs: unknown
     let workspaceMembersFilter: {
@@ -283,6 +286,14 @@ describe('supabaseAccountStore — erasure hygiene (#856)', () => {
         groupBy: async (args: { where: unknown }) => {
           groupByWhere = args.where
           return [{ ownerId: 'u1', _count: { _all: 2 } }]
+        }
+      },
+      documentGrant: {
+        deleteMany: async (args: { where: unknown }) => {
+          events.push('prisma:grants')
+          grantWhere = args.where
+          if (overrides.grantsError) throw overrides.grantsError
+          return { count: 1 }
         }
       },
       documentFavorite: {
@@ -320,6 +331,16 @@ describe('supabaseAccountStore — erasure hygiene (#856)', () => {
         }
       },
       from: (table: string) => {
+        if (table === 'document_access_grants') {
+          return {
+            delete: () => ({
+              eq: async () => {
+                events.push('supabase:document_access_grants')
+                return { error: overrides.mirrorGrantsError ?? null }
+              }
+            })
+          }
+        }
         if (table === 'workspace_members') {
           return {
             update: (payload: Record<string, unknown>) => {
@@ -360,6 +381,7 @@ describe('supabaseAccountStore — erasure hygiene (#856)', () => {
       store: supabaseAccountStore(client, prisma),
       events,
       getGroupByWhere: () => groupByWhere,
+      getGrantWhere: () => grantWhere,
       getFavoriteWhere: () => favoriteWhere,
       getSentLogArgs: () => sentLogArgs,
       getWorkspaceMembersFilter: () => workspaceMembersFilter
@@ -373,36 +395,52 @@ describe('supabaseAccountStore — erasure hygiene (#856)', () => {
     expect(getGroupByWhere()).toEqual({ ownerId: { in: ['u1'] } })
   })
 
-  test('hardDelete removes favorites and scrubs EmailSentLog before auth.deleteUser, and aborts on scrub error', async () => {
+  test('hardDelete removes grants, favorites, and scrubs EmailSentLog before auth.deleteUser, and aborts on error', async () => {
     const ok = makeDeps()
     await ok.store.hardDelete({ id: 'u1', email: 'Alice@Example.com' })
-    expect(ok.events).toEqual(['prisma:favorites', 'prisma:emailSentLog', 'auth:deleteUser:u1'])
+    expect(ok.events).toEqual([
+      'supabase:document_access_grants',
+      'prisma:grants',
+      'prisma:favorites',
+      'prisma:emailSentLog',
+      'auth:deleteUser:u1'
+    ])
+    expect(ok.getGrantWhere()).toEqual({ userId: 'u1' })
     expect(ok.getFavoriteWhere()).toEqual({ userId: 'u1' })
     expect(ok.getSentLogArgs()).toEqual({
       where: { recipient: { equals: 'Alice@Example.com', mode: 'insensitive' } },
       data: { recipient: '<erased>' }
     })
 
-    // Missing email skips EmailSentLog update while still removing favorites before deleteUser.
     const noEmail = makeDeps()
     await noEmail.store.hardDelete({ id: 'u2', email: null })
-    expect(noEmail.events).toEqual(['prisma:favorites', 'auth:deleteUser:u2'])
+    expect(noEmail.events).toEqual([
+      'supabase:document_access_grants',
+      'prisma:grants',
+      'prisma:favorites',
+      'auth:deleteUser:u2'
+    ])
 
-    // Prisma scrub failure aborts before auth.deleteUser so retrying remains possible.
     const fail = makeDeps({ sentLogError: new Error('prisma down') })
     await expect(fail.store.hardDelete({ id: 'u3', email: 'a@b.test' })).rejects.toThrow(
       'prisma down'
     )
-    expect(fail.events).toEqual(['prisma:favorites', 'prisma:emailSentLog'])
+    expect(fail.events).toEqual([
+      'supabase:document_access_grants',
+      'prisma:grants',
+      'prisma:favorites',
+      'prisma:emailSentLog'
+    ])
   })
 
-  test('softDelete marks active workspace_members left, cleans Prisma tables, and reports step errors without aborting siblings', async () => {
+  test('softDelete marks active workspace_members left, cleans grants and Prisma tables, and reports step errors without aborting siblings', async () => {
     const ok = makeDeps()
     const [okRes] = await ok.store.softDelete([{ id: 'u1', email: 'Bob@Example.com' }])
     expect(okRes).toEqual({ id: 'u1', status: 'ok' })
     expect(ok.getWorkspaceMembersFilter().eq).toEqual(['member_id', 'u1'])
     expect(ok.getWorkspaceMembersFilter().is).toEqual(['left_at', null])
     expect(typeof ok.getWorkspaceMembersFilter().update?.left_at).toBe('string')
+    expect(ok.getGrantWhere()).toEqual({ userId: 'u1' })
     expect(ok.getFavoriteWhere()).toEqual({ userId: 'u1' })
     expect(ok.getSentLogArgs()).toEqual({
       where: { recipient: { equals: 'Bob@Example.com', mode: 'insensitive' } },
@@ -411,6 +449,8 @@ describe('supabaseAccountStore — erasure hygiene (#856)', () => {
 
     const partial = makeDeps({
       workspaceMembersError: { message: 'wm failed' },
+      mirrorGrantsError: { message: 'mirror grant failed' },
+      grantsError: new Error('grant failed'),
       favoritesError: new Error('fav failed'),
       sentLogError: new Error('log failed')
     })
@@ -418,7 +458,13 @@ describe('supabaseAccountStore — erasure hygiene (#856)', () => {
     expect(incRes).toEqual({
       id: 'u1',
       status: 'incomplete',
-      steps: ['workspace membership cleanup', 'favorite removal', 'sent email log scrub']
+      steps: [
+        'workspace membership cleanup',
+        'mirrored grant removal',
+        'document grant removal',
+        'favorite removal',
+        'sent email log scrub'
+      ]
     })
   })
 })

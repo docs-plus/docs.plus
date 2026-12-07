@@ -54,6 +54,23 @@ export interface GenericEmailRequest {
   tags?: string[]
 }
 
+/**
+ * Direct document invitation or instant-grant email payload.
+ * Never carries raw `dpe_` tokens; the worker derives the HMAC at render time.
+ */
+export interface DocumentInviteEmailRequest {
+  inviteId?: string
+  recipientEmail: string
+  documentId: string
+  documentTitle: string
+  documentSlug: string
+  inviterName: string
+  inviterAvatarUrl?: string
+  role: 'full' | 'edit' | 'comment' | 'view'
+  note?: string
+  isDirectGrant: boolean
+}
+
 export interface EmailResult {
   success: boolean
   message_id?: string
@@ -68,6 +85,7 @@ export type EmailJobData =
   | { type: 'notification'; payload: NotificationEmailRequest; created_at: string }
   | { type: 'generic'; payload: GenericEmailRequest; created_at: string }
   | { type: 'digest'; payload: DigestEmailRequest; created_at: string }
+  | { type: 'document-invite'; payload: DocumentInviteEmailRequest; created_at: string }
 
 export type EmailDLQData = EmailJobData & {
   originalJobId?: string

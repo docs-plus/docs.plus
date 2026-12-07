@@ -1,5 +1,11 @@
 import type { PrismaClient } from '../../generated/prisma/client'
 import { publishDocumentAccessEvent } from '../../lib/accessRealtime'
+import {
+  type GeneralAccess,
+  isAccessNarrowing,
+  resolveGeneralAccess,
+  resolveNextAccessFromLegacyFlags
+} from '../../lib/documentAccess'
 import { writeDocumentAccessMirror } from '../../lib/documentAccessMirror'
 import { adminLogger } from '../../lib/logger'
 import { forgetPadCards } from '../../lib/padLinkCards'
@@ -149,6 +155,7 @@ export async function listDocuments(prisma: PrismaClient, params: ListDocumentsP
         documentId: true,
         title: true,
         description: true,
+        generalAccess: true,
         isPrivate: true,
         readOnly: true,
         createdAt: true,
@@ -170,6 +177,7 @@ export async function listDocuments(prisma: PrismaClient, params: ListDocumentsP
     documentId: doc.documentId,
     title: doc.title,
     headline: doc.description,
+    generalAccess: doc.generalAccess,
     isPrivate: doc.isPrivate,
     readOnly: doc.readOnly,
     createdAt: doc.createdAt,
@@ -288,6 +296,7 @@ export async function getDocumentDetail(
       documentId: true,
       title: true,
       description: true,
+      generalAccess: true,
       isPrivate: true,
       readOnly: true,
       createdAt: true,
@@ -346,6 +355,7 @@ export async function getDocumentDetail(
     documentId: doc.documentId,
     title: doc.title,
     description: doc.description,
+    generalAccess: doc.generalAccess,
     isPrivate: doc.isPrivate,
     readOnly: doc.readOnly,
     createdAt: doc.createdAt,
@@ -391,11 +401,12 @@ export async function getDocumentDetail(
 export type UpdateDocumentFlagsResult =
   | {
       status: 'ok'
-      before: { isPrivate: boolean; readOnly: boolean }
+      before: { generalAccess: GeneralAccess; isPrivate: boolean; readOnly: boolean }
       document: {
         id: number
         docId: string
         title: string | null
+        generalAccess: GeneralAccess
         isPrivate: boolean
         readOnly: boolean
         updatedAt: Date
@@ -417,6 +428,7 @@ export async function updateDocumentFlags(
       documentId: true,
       slug: true,
       title: true,
+      generalAccess: true,
       isPrivate: true,
       readOnly: true,
       ownerId: true,
@@ -439,19 +451,28 @@ export async function updateDocumentFlags(
     }
   }
 
-  const nextPrivate = updateData.isPrivate ?? existing.isPrivate
-  // CONTEXT.md invariant: turning Invite only (Private) on clears Read-only.
-  const nextReadOnly = nextPrivate ? false : (updateData.readOnly ?? existing.readOnly)
+  const prevGeneralAccess = resolveGeneralAccess(existing)
+  const next = resolveNextAccessFromLegacyFlags({
+    existing,
+    isPrivate: updateData.isPrivate,
+    readOnly: updateData.readOnly
+  })
+  const nextPrivate = next.isPrivate
+  const nextReadOnly = next.readOnly
+  const nextGeneralAccess = next.generalAccess
 
   const privateChanged = nextPrivate !== existing.isPrivate
   const readOnlyChanged = nextReadOnly !== existing.readOnly
+  const generalAccessChanged = nextGeneralAccess !== prevGeneralAccess
+  const narrowing = isAccessNarrowing(prevGeneralAccess, nextGeneralAccess)
 
-  // Private on writes the mirror before Postgres, so a failed mirror leaves Prisma public.
-  if (privateChanged && nextPrivate === true) {
+  // Narrowing writes the mirror before Postgres so a failed mirror leaves Prisma unchanged.
+  if (narrowing) {
     try {
       await writeDocumentAccessMirror({
         documentId: existing.documentId,
-        isPrivate: true,
+        generalAccess: nextGeneralAccess,
+        isPrivate: nextPrivate,
         ownerId: existing.ownerId,
         isDeleted: false
       })
@@ -462,19 +483,23 @@ export async function updateDocumentFlags(
   }
 
   // Raw SQL so admin flag toggles never bump updatedAt (which would reset daysInactive in Stale Audit).
-  if (privateChanged || readOnlyChanged) {
+  if (privateChanged || readOnlyChanged || generalAccessChanged) {
     await prisma.$executeRaw`
       UPDATE "DocumentMetadata"
-      SET "isPrivate" = ${nextPrivate}, "readOnly" = ${nextReadOnly}
+      SET
+        "generalAccess" = ${nextGeneralAccess}::"DocumentGeneralAccess",
+        "isPrivate" = ${nextPrivate},
+        "readOnly" = ${nextReadOnly}
       WHERE id = ${id}
     `
   }
 
-  if (privateChanged && nextPrivate === true) void forgetPadCards(existing.slug)
+  if (narrowing) void forgetPadCards(existing.slug)
 
-  if (privateChanged || readOnlyChanged) {
+  if (privateChanged || readOnlyChanged || generalAccessChanged) {
     void publishDocumentAccessEvent({
       documentId: existing.documentId,
+      ...(generalAccessChanged ? { generalAccess: nextGeneralAccess } : {}),
       ...(privateChanged ? { isPrivate: nextPrivate } : {}),
       ...(readOnlyChanged ? { readOnly: nextReadOnly } : {}),
       ownerId: existing.ownerId,
@@ -482,11 +507,12 @@ export async function updateDocumentFlags(
     })
   }
 
-  if (privateChanged && nextPrivate === false) {
+  if ((privateChanged || generalAccessChanged) && !narrowing) {
     try {
       await writeDocumentAccessMirror({
         documentId: existing.documentId,
-        isPrivate: false,
+        generalAccess: nextGeneralAccess,
+        isPrivate: nextPrivate,
         ownerId: existing.ownerId,
         isDeleted: false
       })
@@ -498,11 +524,16 @@ export async function updateDocumentFlags(
 
   return {
     status: 'ok',
-    before: { isPrivate: existing.isPrivate, readOnly: existing.readOnly },
+    before: {
+      generalAccess: prevGeneralAccess,
+      isPrivate: existing.isPrivate,
+      readOnly: existing.readOnly
+    },
     document: {
       id: existing.id,
       docId: existing.slug,
       title: existing.title,
+      generalAccess: nextGeneralAccess,
       isPrivate: nextPrivate,
       readOnly: nextReadOnly,
       updatedAt: existing.updatedAt

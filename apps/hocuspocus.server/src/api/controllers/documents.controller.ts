@@ -4,6 +4,12 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status'
 
 import { config } from '../../config/env'
 import { fail, ok } from '../../http/envelope'
+import {
+  hasRoleAtLeast,
+  loadCallerDocumentGrant,
+  resolveDocumentAccess,
+  resolveGeneralAccess
+} from '../../lib/documentAccess'
 import { sendNewDocumentNotification } from '../../lib/email/newDocumentEmail'
 import { AppError, getErrorResponse } from '../../lib/errors'
 import * as instrument from '../../lib/instrument'
@@ -17,7 +23,6 @@ import {
   verifyMediaSession
 } from '../../lib/mediaSession'
 import { firstEditOwner } from '../../lib/ownerAccess'
-import { resolvePrivateAccess } from '../../lib/privateAccess'
 import { getOwnerProfile } from '../../lib/profiles'
 import { createDocumentWithContent } from '../../modules/document-content'
 import { attachCard, wantsCard } from '../../modules/social-card'
@@ -142,21 +147,45 @@ export const getDocumentBySlug = async (c: AppContext): Promise<Response> => {
       return fail(c, 404, 'NOT_FOUND', 'Document not found')
     }
 
-    if (doc.isPrivate) {
-      if (c.get('authUnavailable')) return authUnavailableResponse(c)
-      const access = resolvePrivateAccess({
-        isPrivate: true,
-        ownerId: doc.ownerId,
-        userId: requesterId,
-        isAnonymous: user?.is_anonymous
-      })
-      if (access !== 'allow') return privateGateResponse(c, access)
+    const generalAccess = resolveGeneralAccess(doc)
+    if (generalAccess === 'invite' && c.get('authUnavailable')) {
+      return authUnavailableResponse(c)
     }
 
-    return ok(
-      c,
-      await attachCard({ prisma, doc, req: c.req, kinds: config.socialCard.kinds, withCard })
+    const caller = { userId: requesterId, isAnonymous: user?.is_anonymous }
+    const grantLookup = await loadCallerDocumentGrant(prisma, doc.documentId, caller, doc.ownerId)
+    const resolution = resolveDocumentAccess(
+      doc,
+      caller,
+      grantLookup.ok ? grantLookup.grant : null,
+      {
+        grantLookupFailed: !grantLookup.ok
+      }
     )
+
+    if (resolution.status === 'not-found') {
+      return fail(c, 404, 'NOT_FOUND', 'Document not found')
+    }
+    if (resolution.status === 'unavailable') {
+      return authUnavailableResponse(c)
+    }
+    if (resolution.status === 'sign-in-required' || resolution.status === 'denied') {
+      return privateGateResponse(c, resolution.status)
+    }
+
+    const withCardDoc = await attachCard({
+      prisma,
+      doc,
+      req: c.req,
+      kinds: config.socialCard.kinds,
+      withCard
+    })
+    return ok(c, {
+      ...withCardDoc,
+      generalAccess: resolution.generalAccess,
+      effectiveRole: resolution.effectiveRole,
+      storedGrantRole: resolution.storedGrantRole
+    })
   } catch (error) {
     return handleError(c, error, { docName })
   }
@@ -196,7 +225,9 @@ export const listDocuments = async (c: AppContext): Promise<Response> => {
 
   // Read from the token subject only; a failed read is a 503, never an empty list.
   let membership: SearchDocumentsParams['membership']
-  if (requesterId && (scope === 'all' || scope === 'joined')) {
+  if (requesterId && scope === 'shared') {
+    membership = { scope: 'shared', documentIds: [] }
+  } else if (requesterId && (scope === 'all' || scope === 'joined')) {
     try {
       membership = { scope, documentIds: await getJoinedDocumentIds(requesterId) }
     } catch (error) {
@@ -410,6 +441,7 @@ export const setDocumentFavorite = async (c: AppContext): Promise<Response> => {
   const documentId = c.req.param('documentId')
   if (documentId === undefined) return c.json({ error: 'Missing document id' }, 400)
   const requesterId = c.get('userId') as string
+  const isAnonymous = c.get('user')?.is_anonymous === true
   const { favorite } = getValidJson<SetDocumentFavoriteInput>(c)
 
   try {
@@ -417,8 +449,10 @@ export const setDocumentFavorite = async (c: AppContext): Promise<Response> => {
       prisma,
       documentId,
       requesterId,
-      favorite
+      favorite,
+      isAnonymous
     )
+    if (result.status === 'unavailable') return authUnavailableResponse(c)
     if (result.status === 'forbidden') return forbiddenResponse(c)
     if (result.status === 'not-found') {
       return fail(c, 404, 'NOT_FOUND', 'Document not found')
@@ -499,25 +533,37 @@ export const getMedia = async (c: AppContext): Promise<Response> => {
     // media sits under ids that never had a row.
     const meta = await prisma.documentMetadata.findUnique({
       where: { documentId },
-      select: { deletedAt: true, isPrivate: true, ownerId: true }
+      select: {
+        deletedAt: true,
+        generalAccess: true,
+        isPrivate: true,
+        readOnly: true,
+        ownerId: true
+      }
     })
     if (meta?.deletedAt) {
       return fail(c, 404, 'NOT_FOUND', 'Document not found')
     }
 
-    // An image request carries no token, so the reader proves itself with the
-    // media cookie. A refusal answers like Trash, so the route reveals nothing.
-    if (meta?.isPrivate) {
+    const isInviteOnly = meta ? resolveGeneralAccess(meta) === 'invite' : false
+    if (meta && isInviteOnly) {
       const uid = verifyMediaSession({
         value: getCookie(c, MEDIA_SESSION_COOKIE),
         secret: config.storage.mediaCookieSecret
       })
-      const access = resolvePrivateAccess({ isPrivate: true, ownerId: meta.ownerId, userId: uid })
-      if (access !== 'allow') return fail(c, 404, 'NOT_FOUND', 'Document not found')
+      const caller = { userId: uid }
+      const grantLookup = await loadCallerDocumentGrant(prisma, documentId, caller, meta.ownerId)
+      const resolution = resolveDocumentAccess(
+        meta,
+        caller,
+        grantLookup.ok ? grantLookup.grant : null,
+        { grantLookupFailed: !grantLookup.ok }
+      )
+      if (resolution.status !== 'allow') return fail(c, 404, 'NOT_FOUND', 'Document not found')
     }
 
     const res = await mediaService.getMedia(documentId, mediaId, c)
-    if (meta?.isPrivate) res.headers.set('Cache-Control', 'private, no-cache')
+    if (isInviteOnly) res.headers.set('Cache-Control', 'private, no-cache')
     return res
   } catch (error) {
     return handleError(c, error, { documentId, mediaId })
@@ -565,19 +611,38 @@ export const uploadMedia = async (c: AppContext): Promise<Response> => {
     // that write by under a second 404s — allowing a row-less id reopens the hole.
     const meta = await prisma.documentMetadata.findUnique({
       where: { documentId },
-      select: { ownerId: true, deletedAt: true, isPrivate: true, readOnly: true }
+      select: {
+        ownerId: true,
+        deletedAt: true,
+        generalAccess: true,
+        isPrivate: true,
+        readOnly: true
+      }
     })
     if (!meta || meta.deletedAt) {
       return fail(c, 404, 'NOT_FOUND', 'Document not found')
     }
-    const access = resolvePrivateAccess({
-      isPrivate: meta.isPrivate,
-      ownerId: meta.ownerId,
-      userId,
-      isAnonymous: user?.is_anonymous
-    })
-    if (access !== 'allow') return privateGateResponse(c, access)
-    if (meta.readOnly && userId !== meta.ownerId) {
+    const caller = { userId, isAnonymous: user?.is_anonymous }
+    const needsGrant = resolveGeneralAccess(meta) !== 'edit'
+    const grantLookup = needsGrant
+      ? await loadCallerDocumentGrant(prisma, documentId, caller, meta.ownerId)
+      : { ok: true as const, grant: null }
+    const resolution = resolveDocumentAccess(
+      meta,
+      caller,
+      grantLookup.ok ? grantLookup.grant : null,
+      { grantLookupFailed: !grantLookup.ok }
+    )
+    if (resolution.status === 'not-found') {
+      return fail(c, 404, 'NOT_FOUND', 'Document not found')
+    }
+    if (resolution.status === 'unavailable') {
+      return authUnavailableResponse(c)
+    }
+    if (resolution.status === 'sign-in-required' || resolution.status === 'denied') {
+      return privateGateResponse(c, resolution.status)
+    }
+    if (!hasRoleAtLeast(resolution.effectiveRole, 'edit')) {
       return fail(c, 403, 'FORBIDDEN', 'This document is read-only')
     }
 

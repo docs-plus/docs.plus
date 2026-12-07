@@ -6,7 +6,9 @@ import type { PrismaClient } from '../../../generated/prisma/client'
 import { writeDocumentAccessMirror } from '../../../lib/documentAccessMirror'
 import { PUBLIC_METADATA_SELECT } from '../../../lib/documentMetadataSelect'
 import { AppError, handlePrismaError, ValidationError } from '../../../lib/errors'
+import { upsertDocumentEditors } from '../../../lib/persistSnapshot'
 import { withUniqueSlug } from '../../../lib/slug'
+import { isUuid } from '../../../lib/uuid'
 import { encodeContent } from '../domain/encodeContent'
 import type { ApplyActor, CreateOutcome, TiptapDocJson } from '../types'
 
@@ -107,6 +109,7 @@ export const createDocumentWithContent = async (
   const data = Buffer.from(Y.encodeStateAsUpdate(encoded.scratch))
   const newSlug = slugify(params.slug.toLowerCase(), { lower: true, strict: true })
   const isPrivate = Boolean(params.isPrivate)
+  const generalAccess = isPrivate ? ('invite' as const) : ('edit' as const)
 
   const write = (slug: string) =>
     prisma.$transaction(async (tx) => {
@@ -119,12 +122,14 @@ export const createDocumentWithContent = async (
           keywords: params.keywords?.length ? params.keywords.join(', ') : '',
           ownerId: params.ownerId ?? null,
           email: params.email ?? null,
-          isPrivate
+          generalAccess,
+          isPrivate,
+          readOnly: false
         },
         select: PUBLIC_METADATA_SELECT
       })
       // Same attribution rule as the apply route in http/controller.ts.
-      await tx.documents.create({
+      const versionRow = await tx.documents.create({
         data: {
           documentId,
           version: 1,
@@ -132,8 +137,18 @@ export const createDocumentWithContent = async (
           commitMessage: '',
           trigger: params.actor ? 'mcp' : 'api',
           triggeredBy: params.actor?.sub ?? null
-        }
+        },
+        select: { createdAt: true }
       })
+      const creatorId = params.actor?.sub ?? params.ownerId
+      if (isUuid(creatorId)) {
+        await upsertDocumentEditors(
+          tx,
+          documentId,
+          [creatorId],
+          versionRow?.createdAt ?? metadata.createdAt ?? new Date()
+        )
+      }
       return metadata
     })
 
@@ -142,6 +157,7 @@ export const createDocumentWithContent = async (
     if (isPrivate) {
       await writeAccessMirror({
         documentId,
+        generalAccess: 'invite',
         isPrivate: true,
         ownerId: params.ownerId ?? null,
         isDeleted: false
@@ -149,6 +165,21 @@ export const createDocumentWithContent = async (
     }
 
     const document = params.uniqueSlug ? await withUniqueSlug(newSlug, write) : await write(newSlug)
+
+    // Owned public docs mirror best-effort; missing rows default to public edit in RLS.
+    if (!isPrivate && params.ownerId) {
+      try {
+        await writeAccessMirror({
+          documentId,
+          generalAccess: 'edit',
+          isPrivate: false,
+          ownerId: params.ownerId,
+          isDeleted: false
+        })
+      } catch {
+        // Missing mirror rows have identical RLS semantics to live public edit.
+      }
+    }
 
     return { status: 'created', document }
   } catch (error) {

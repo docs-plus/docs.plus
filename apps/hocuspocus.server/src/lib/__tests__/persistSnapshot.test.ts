@@ -1,6 +1,15 @@
 import { describe, expect, test } from 'bun:test'
+import * as Y from 'yjs'
 
-import { isUnchangedSave, type SaveFacts, unionContributors } from '../persistSnapshot'
+import {
+  filterEditorUserIds,
+  isUnchangedSave,
+  persistSnapshot,
+  type SaveFacts,
+  unionContributors,
+  upsertDocumentEditors
+} from '../persistSnapshot'
+import { stripSnapshotMetadata } from '../snapshotMetadata'
 
 // The row-level cases (the lock, the guard, a real merge) need Postgres. They live in
 // scripts/e2e-persist-snapshot.ts. These pin the decision the worker makes from them.
@@ -56,5 +65,156 @@ describe('unionContributors', () => {
     expect(
       unionContributors(['alice', 'bob', 'alice'], ['bob', 'carol', 'alice', 'carol'])
     ).toEqual(['alice', 'bob', 'carol'])
+  })
+})
+
+const UUID_ALICE = '11111111-1111-4111-8111-111111111111'
+const UUID_BOB = '22222222-2222-4222-8222-222222222222'
+
+describe('filterEditorUserIds', () => {
+  test('keeps unique canonical UUIDs and drops empty, null, or non-UUID values', () => {
+    expect(
+      filterEditorUserIds([UUID_ALICE, 'alice', '', null, undefined, UUID_BOB, UUID_ALICE])
+    ).toEqual([UUID_ALICE, UUID_BOB])
+  })
+})
+
+describe('upsertDocumentEditors', () => {
+  test('skips SQL when no valid UUID contributors exist', async () => {
+    let calls = 0
+    const tx = {
+      $executeRaw: async () => {
+        calls += 1
+        return 1
+      }
+    } as never
+    const written = await upsertDocumentEditors(tx, 'doc-1', ['', 'not-a-uuid'], new Date())
+    expect(written).toBe(0)
+    expect(calls).toBe(0)
+  })
+
+  test('executes one batched GREATEST upsert with deduplicated UUIDs', async () => {
+    const executed: { sql: string; values: unknown[] }[] = []
+    const tx = {
+      $executeRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        executed.push({ sql: strings.join('?'), values })
+        return 2
+      }
+    } as never
+    const editedAt = new Date('2026-12-07T10:00:00.000Z')
+    const written = await upsertDocumentEditors(
+      tx,
+      'doc-1',
+      [UUID_ALICE, 'anon', UUID_BOB, UUID_ALICE],
+      editedAt
+    )
+
+    expect(written).toBe(2)
+    expect(executed).toHaveLength(1)
+    expect(executed[0]?.sql).toContain('INSERT INTO "DocumentEditor"')
+    expect(executed[0]?.sql).toContain('GREATEST("DocumentEditor"."lastEditAt"')
+    expect(executed[0]?.values).toContainEqual([UUID_ALICE, UUID_BOB])
+    expect(executed[0]?.values).toContain(editedAt)
+  })
+})
+
+describe('persistSnapshot editor upserts', () => {
+  const makeSnapshot = (text: string) => {
+    const doc = new Y.Doc()
+    doc.clientID = 1
+    doc.getText('t').insert(0, text)
+    return Y.encodeStateAsUpdate(doc)
+  }
+
+  test('upserts DocumentEditor in the create branch with the new row timestamp', async () => {
+    const createdAt = new Date('2026-12-07T09:00:00.000Z')
+    const editorCalls: unknown[][] = []
+    const fakeTx = {
+      $queryRaw: async () => [],
+      $executeRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        if (strings.join('').includes('INSERT INTO "DocumentEditor"')) {
+          editorCalls.push(values)
+        }
+        return 1
+      },
+      documents: {
+        create: async () => ({ version: 1, createdAt })
+      }
+    }
+    const fakePrisma = {
+      $transaction: async (fn: (tx: typeof fakeTx) => Promise<unknown>) => fn(fakeTx)
+    } as never
+
+    const res = await persistSnapshot(fakePrisma, {
+      documentId: 'doc-create-1',
+      incoming: makeSnapshot('hello'),
+      commitMessage: '',
+      trigger: 'websocket',
+      triggeredBy: UUID_ALICE,
+      contributors: [UUID_ALICE],
+      forced: false,
+      skipUnchanged: true
+    })
+
+    expect(res.outcome).toBe('inserted')
+    expect(editorCalls).toHaveLength(1)
+    expect(editorCalls[0]).toContainEqual([UUID_ALICE])
+    expect(editorCalls[0]).toContain(createdAt)
+  })
+
+  test('upserts DocumentEditor for merged contributors in the keepHead branch', async () => {
+    const raw = makeSnapshot('hello')
+    const stripped = stripSnapshotMetadata(raw)
+    const headCreatedAt = new Date('2026-12-07T08:00:00.000Z')
+    const editorCalls: unknown[][] = []
+    const fakeTx = {
+      $queryRaw: async (strings: TemplateStringsArray) => {
+        if (strings.join('').includes('FROM "Documents" d')) {
+          return [
+            {
+              id: 2,
+              version: 2,
+              data: stripped,
+              contributors: [UUID_ALICE],
+              commitMessage: '',
+              trigger: 'websocket',
+              createdAt: headCreatedAt,
+              hasOlder: true
+            }
+          ]
+        }
+        return []
+      },
+      $executeRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        if (strings.join('').includes('INSERT INTO "DocumentEditor"')) {
+          editorCalls.push(values)
+        }
+        return 1
+      },
+      documents: {
+        create: async () => {
+          throw new Error('should not insert a new version on unchanged head')
+        }
+      }
+    }
+    const fakePrisma = {
+      $transaction: async (fn: (tx: typeof fakeTx) => Promise<unknown>) => fn(fakeTx)
+    } as never
+
+    const res = await persistSnapshot(fakePrisma, {
+      documentId: 'doc-keep-1',
+      incoming: raw,
+      commitMessage: '',
+      trigger: 'websocket',
+      triggeredBy: UUID_BOB,
+      contributors: [UUID_BOB],
+      forced: false,
+      skipUnchanged: true
+    })
+
+    expect(res.outcome).toBe('unchanged')
+    expect(editorCalls).toHaveLength(1)
+    expect(editorCalls[0]).toContainEqual([UUID_ALICE, UUID_BOB])
+    expect(editorCalls[0]).toContain(headCreatedAt)
   })
 })

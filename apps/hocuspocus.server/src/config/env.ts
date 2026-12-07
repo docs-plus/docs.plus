@@ -115,7 +115,8 @@ export const config = {
       env.ADMIN_ALLOWED_ORIGINS.length > 0
         ? env.ADMIN_ALLOWED_ORIGINS
         : ['https://admin.docs.plus'],
-    rateLimitMax: env.RATE_LIMIT_MAX
+    rateLimitMax: env.RATE_LIMIT_MAX,
+    inviteLinkSecret: env.INVITE_LINK_SECRET
   },
 
   email: {

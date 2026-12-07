@@ -9,6 +9,8 @@ export const PUBLIC_METADATA_SELECT = {
   documentId: true,
   keywords: true,
   ownerId: true,
+  generalAccess: true,
+  agentAccessPolicy: true,
   readOnly: true,
   isPrivate: true,
   createdAt: true,
