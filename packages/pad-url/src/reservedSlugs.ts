@@ -12,6 +12,7 @@ const RESERVED_SLUGS = new Set([
   'llms.txt',
   'oauth',
   'c',
+  'invite',
   'unsubscribe',
   '404',
   '500',

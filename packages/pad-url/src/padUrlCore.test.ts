@@ -180,6 +180,8 @@ describe('isReservedSlug', () => {
     expect(isReservedSlug('MCP')).toBe(true)
     expect(isReservedSlug('new')).toBe(true)
     expect(isReservedSlug('editor')).toBe(true)
+    expect(isReservedSlug('invite')).toBe(true)
+    expect(isReservedSlug('INVITE')).toBe(true)
     expect(isReservedSlug('api')).toBe(true)
     expect(isReservedSlug('_next')).toBe(true)
     expect(isReservedSlug('.well-known/oauth-protected-resource')).toBe(true)
