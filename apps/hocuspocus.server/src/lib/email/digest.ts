@@ -1,73 +1,45 @@
 /**
- * Deep Change digest delivery module: owns enqueue-time digest planning,
- * Last left / baseline_at merging, serial change enrichment with transient
- * deferral, single visibility & opt-out gating (enqueue + send time),
- * adaptive grouping, email_queue ID partitioning/settlement, and Redis settings.
- *
- * Imports ZERO Redis, Prisma, Supabase, BullMQ, or env values so `rest-api`
- * (`admin.controller`, `admin.schema`) and pure unit tests load it with zero
- * worker infrastructure configured.
+ * Zero-infra Change digest orchestration and Redis runtime settings.
+ * Pure projection, grouping, and visibility rules live in `./digestModel.ts`.
  */
-
-import { createHash } from 'node:crypto'
 
 import { countDocumentItems } from '@docs.plus/email-templates'
 import { resolveUserAvatarUrl } from '@docs.plus/pad-url'
 import type { Logger } from 'pino'
 
+import type { ComputeDocumentChanges } from '../../modules/document-changes/types'
 import type {
-  ComputeDocumentChanges,
-  ComputeFailureReason,
-  SectionNode
-} from '../../modules/document-changes/types'
-import { parseCardData } from '../../modules/social-card/domain/storedData'
-import type {
-  DigestChangedSection,
-  DigestChannel,
   DigestContentChanges,
   DigestDocument,
   DigestEmailRequest,
-  EmailJobData,
-  NotificationType
+  EmailJobData
 } from '../../types/email.types'
-import { clampChangeWindowStart, parseLastVisitStamp } from '../changeWindow'
-import { openableSlug, padLink, type PadLinkRow } from '../padLink'
-import { sanitizePlainText } from '../sanitizePlainText'
-import { RAW_OR_HYPHENATED_UUID_PATTERN } from '../uuid'
+import type { PadLinkRow } from '../padLink'
+import {
+  buildDigestDocuments,
+  checkRecipientEmailEnabled,
+  digestDocumentId,
+  type DigestDocumentMeta,
+  type DigestGrouping,
+  type DigestRawNotification,
+  dropContentChanges,
+  isTransientComputeFailure,
+  latestDate,
+  normaliseDigestFrequency,
+  placeSections,
+  planDigestMails,
+  reconcileDigestSendRows,
+  resolveAnchorDate,
+  resolveDigestSince,
+  reviewChangesUrlFor,
+  type SendTimeRecipient,
+  type TransientComputeFailure,
+  visibleDigestDocuments
+} from './digestModel'
 
 export const DEFAULT_DIGEST_MAX_KB = 90
 export const DIGEST_MAX_KB_MIN = 10
 export const DIGEST_MAX_KB_MAX = 102
-
-const DAY_MS = 24 * 60 * 60 * 1000
-
-/** notification_category value written by notify_document_content_change. */
-export const CONTENT_CHANGE_TYPE = 'content_change'
-
-/** Shared skip reason when a document is private/trashed/missing for a recipient. */
-export const DOC_NOT_OPENABLE_REASON = 'Document not openable by the reader'
-
-/** Maps raw SQL `notifications.type` strings onto the known union (fallback `'message'`). */
-export function normaliseNotificationType(raw: string | null | undefined): NotificationType {
-  switch (raw) {
-    case 'mention':
-    case 'reply':
-    case 'reaction':
-    case 'message':
-    case 'thread_message':
-    case 'channel_event':
-    case 'content_change':
-      return raw
-    default:
-      return 'message'
-  }
-}
-
-/**
- * Adaptive `'auto'` sends per-document pad-clone digests for 1–2 active documents
- * and one combined `'aggregate'` email at 3+ active documents.
- */
-export type DigestGrouping = 'auto' | 'document' | 'aggregate'
 
 export interface DigestSettings {
   grouping: DigestGrouping
@@ -98,8 +70,8 @@ function parseDigestMaxKb(raw: string | null | undefined): number {
 }
 
 /**
- * Reads runtime digest grouping and HTML byte cap in a single Redis `MGET`.
- * Missing Redis, read failures, or invalid values stay on `{ grouping: 'auto', maxKb: 90 }`.
+ * Reads digest grouping and HTML byte cap in one Redis `MGET`.
+ * Missing Redis, read failures, or invalid values fall back to defaults.
  */
 export async function readDigestSettings(
   redis: DigestSettingsReader | null
@@ -122,66 +94,13 @@ export async function writeDigestSettings(
   patch: Partial<DigestSettings>
 ): Promise<DigestSettings> {
   const writes: Promise<unknown>[] = []
-  if (patch.grouping !== undefined) {
-    writes.push(redis.set(DIGEST_GROUPING_KEY, patch.grouping))
-  }
-  if (patch.maxKb !== undefined) {
-    writes.push(redis.set(DIGEST_MAX_KB_KEY, String(patch.maxKb)))
-  }
+  if (patch.grouping !== undefined) writes.push(redis.set(DIGEST_GROUPING_KEY, patch.grouping))
+  if (patch.maxKb !== undefined) writes.push(redis.set(DIGEST_MAX_KB_KEY, String(patch.maxKb)))
   if (writes.length > 0) await Promise.all(writes)
   if (patch.grouping !== undefined && patch.maxKb !== undefined) {
     return { grouping: patch.grouping, maxKb: patch.maxKb }
   }
   return readDigestSettings(redis)
-}
-
-/** The human fields behind a documentId. `workspaces` holds none of them. */
-export interface DigestDocumentMeta {
-  title: string | null
-  slug: string
-  cardData?: unknown
-  headBytes?: number
-}
-
-/** Transient compute refusals that should defer pgmq delivery instead of dropping changes. */
-export type TransientComputeFailure = 'busy' | 'anchor-missing'
-
-export function isTransientComputeFailure(
-  reason: ComputeFailureReason
-): reason is TransientComputeFailure {
-  return reason === 'busy' || reason === 'anchor-missing'
-}
-
-/**
- * Raw notification data from SQL `compile_digest_emails`. It also carries `workspace_name`
- * and `workspace_slug`, left untyped on purpose: both hold the raw or lowercased id.
- */
-export interface DigestRawNotification {
-  /** The email_queue row id. Absent on a message from the SQL before per-mail settling. */
-  queue_id?: string
-  notification_type: string
-  sender_name: string
-  sender_id?: string | null
-  sender_avatar_url: string | null
-  sender_avatar_updated_at?: string | null
-  message_preview: string
-  channel_id: string | null
-  /** Absent on a message queued before #402. */
-  heading_id?: string | null
-  channel_name: string
-  /** `channels.workspace_id`, the exact-case documentId; null when the channel row is gone. */
-  workspace_id: string | null
-  created_at: string
-  /** Frozen reader baseline stamped on `notifications.baseline_at` at fan-out time. */
-  baseline_at?: string | null
-}
-
-export interface BuiltDigest {
-  documents: DigestDocument[]
-  /** Each document's own email_queue ids, by documentId. Null when a notification has none. */
-  queueIdsByDocument: Map<string, string[]> | null
-  /** Latest valid frozen `baseline_at` per documentId from `content_change` carriers. */
-  baselineByDocument: Map<string, Date>
 }
 
 export interface DigestQueueStatusUpdate {
@@ -201,18 +120,19 @@ export interface DigestDeliveryInput {
   enqueuedAt?: string
   queueIds: readonly string[]
   notifications: readonly DigestRawNotification[]
-  /** When false (final pgmq attempt), drop transient refusals per doc so surviving chats/siblings deliver. */
+  /** When false (final pgmq attempt), drop transient refusals per doc so surviving content delivers. */
   allowDefer: boolean
   /** Optional transport trace fields (e.g. `msgId`, `readCt`) forwarded to structured logs. */
   logContext?: Record<string, unknown>
 }
 
-/** Storage, compute, settings, enqueue, and settlement ports for Change digest preparation. */
+/** Storage, compute, settings, job-id, enqueue, and settlement ports for digest delivery. */
 export interface DigestDeliveryPorts {
   readPadRows: (documentIds: string[]) => Promise<PadLinkRow[]>
   readLastVisits: (recipientId: string, documentIds: string[]) => Promise<Map<string, Date | null>>
   computeChanges: ComputeDocumentChanges
   readSettings: () => Promise<DigestSettings>
+  buildJobId: (...fields: (string | undefined)[]) => string
   enqueueMail: (data: EmailJobData, jobId: string) => Promise<unknown>
   settleStatuses: (
     queueIds: readonly string[],
@@ -235,11 +155,6 @@ export type DigestDeliveryOutcome =
       failedChangeDocIds?: string[]
     }
 
-export interface SendTimeRecipient {
-  deleted_at: string | null
-  notification_preferences: Record<string, unknown> | null
-}
-
 /** Storage port for send-time digest access and opt-out re-checks. */
 export interface DigestSendGatePorts {
   readRecipient: (userId: string) => Promise<SendTimeRecipient | null>
@@ -251,393 +166,14 @@ export type DigestSendGateOutcome =
   | { action: 'send'; payload: DigestEmailRequest; skippedQueueIds?: string[] }
   | { action: 'skip'; reason: string }
 
-export interface DigestAccessReconciliation {
-  allowedDocuments: DigestDocument[]
-  keptQueueIds: string[]
-  droppedQueueIds: string[]
-  keptQueueIdsByDoc: Record<string, string[]> | undefined
-}
-
-/** Single opt-out & erasure gate shared by send-time digest and notification checks. */
-export function checkRecipientEmailEnabled(recipient: SendTimeRecipient | null): string | null {
-  if (!recipient || recipient.deleted_at !== null) return 'Recipient erased or missing'
-  const enabled = recipient.notification_preferences?.email_enabled
-  if (enabled !== true && enabled !== 'true') return 'Email disabled by user'
-  return null
-}
-
-function isRawChannelId(
-  name: string,
-  headingId?: string | null,
-  channelId?: string | null
-): boolean {
-  const trimmed = name.trim()
-  if (!trimmed) return true
-  if (RAW_OR_HYPHENATED_UUID_PATTERN.test(trimmed)) return true
-  if (headingId && trimmed === headingId) return true
-  if (channelId && trimmed === channelId) return true
-  return false
-}
-
-/**
- * Resolves a human heading/chat label from `DocumentMetadata.cardData.outline`
- * without decoding `Y.Doc` or emitting raw UUID `channels.name` strings.
- *
- * Order:
- * 1. Workspace chat (`headingId === documentId`) -> `"Workspace chat"`
- * 2. Legacy `cardData == null` / absent outline -> `null` (never falsely `"Removed section"`)
- * 3. Title heading (`outline.titleId === headingId`) -> `outline.title || "Title"`
- * 4. TOC heading (`outline.items`) -> `item.text`
- * 5. Truncated TOC (`outline.truncated === true`) -> `null` (heading may live past cap)
- * 6. Full TOC without match -> `"Removed section"`
- */
-export function resolveHeadingLabel(
-  cardData: unknown,
-  documentId: string,
-  headingId: string | null | undefined
-): string | null {
-  if (!headingId) return null
-  if (headingId === documentId) return 'Workspace chat'
-
-  const outline = parseCardData(cardData)?.outline ?? null
-  if (!outline) return null
-
-  if (outline.titleId && outline.titleId === headingId) {
-    return outline.title || 'Title'
-  }
-
-  const item = outline.items.find((entry) => entry.id === headingId)
-  if (item) return item.text
-
-  if (outline.truncated === true) return null
-
-  return 'Removed section'
-}
-
-function resolveDigestChannelName(
-  meta: DigestDocumentMeta,
-  documentId: string,
-  n: DigestRawNotification
-): string {
-  const headingKey = n.heading_id ?? n.channel_id
-  const fromOutline = resolveHeadingLabel(meta.cardData, documentId, headingKey)
-  if (fromOutline) return fromOutline
-
-  const raw = n.channel_name || ''
-  if (!isRawChannelId(raw, n.heading_id, n.channel_id)) {
-    const clean = sanitizePlainText(raw, 80)
-    if (clean) return clean
-  }
-  return 'Section'
-}
-
-/** A heading channel's id is not the documentId (#402); a carrier's channel id is. */
-export function digestDocumentId(n: DigestRawNotification): string | null {
-  return n.notification_type === CONTENT_CHANGE_TYPE
-    ? n.channel_id || n.workspace_id
-    : n.workspace_id
-}
-
-function reviewChangesUrlFor(docUrl: string, sinceIso?: string | null): string {
-  const base = docUrl.split('#')[0]?.split('?')[0] ?? docUrl
-  return sinceIso
-    ? `${base}#history?compare=since&since=${encodeURIComponent(sinceIso)}`
-    : `${base}#history?compare=since`
-}
-
-function latestDate(a: Date | null | undefined, b: Date | null | undefined): Date | null {
-  if (a && b) return a.getTime() >= b.getTime() ? a : b
-  return a ?? b ?? null
-}
-
-/** Matches `deterministicJobId('digest', ...fields)` in `queue.ts` so rolling deploys dedupe. */
-function digestJobId(...fields: (string | undefined)[]): string {
-  const digest = createHash('sha256').update(fields.join('|')).digest('hex').slice(0, 32)
-  return `digest-${digest}`
-}
-
-/**
- * Single document-visibility rule shared across enqueue-time planning, send-time gating,
- * and `EmailSentLog` dedupe retry settlement. Missing, trashed, or ungranted Invite only
- * documents leave the digest whole so private titles never escape.
- */
-function visibleDigestDocuments(
-  rows: readonly PadLinkRow[],
-  recipientId: string,
-  now?: Date
-): Map<string, DigestDocumentMeta> {
-  const visible = new Map<string, DigestDocumentMeta>()
-  for (const row of rows) {
-    const slug = openableSlug(row, recipientId, now)
-    if (slug) {
-      visible.set(row.documentId, {
-        title: row.title,
-        slug,
-        ...(row.cardData !== undefined ? { cardData: row.cardData } : {}),
-        ...(row.headBytes !== undefined ? { headBytes: row.headBytes } : {})
-      })
-    }
-  }
-  return visible
-}
-
-/**
- * Leaves out every document the reader cannot open: `visible` holds only those, from
- * `visibleDigestDocuments`. Links use the pad slug, never `workspace_slug`, which is a
- * lowercased id that mints a junk draft pad. A carrier seeds the block, never a chat line.
- */
-export function buildDigestDocuments(
-  notifications: readonly DigestRawNotification[],
-  visible: Map<string, DigestDocumentMeta>,
-  appUrl: string,
-  supabaseUrl?: string
-): BuiltDigest {
-  const documents = new Map<
-    string,
-    {
-      meta: DigestDocumentMeta
-      contentChanges?: DigestContentChanges
-      baselineAt?: Date
-      channels: Map<string, Omit<DigestChannel, 'url'>>
-      queueIds: string[]
-    }
-  >()
-
-  for (const n of notifications) {
-    const documentId = digestDocumentId(n)
-    const meta = documentId ? visible.get(documentId) : undefined
-    if (!documentId || !meta) continue
-
-    if (!documents.has(documentId)) {
-      documents.set(documentId, { meta, channels: new Map(), queueIds: [] })
-    }
-    const doc = documents.get(documentId)!
-    if (n.queue_id) doc.queueIds.push(n.queue_id)
-
-    if (n.notification_type === CONTENT_CHANGE_TYPE) {
-      const parsedBaseline = parseLastVisitStamp(n.baseline_at)
-      if (parsedBaseline) {
-        doc.baselineAt = latestDate(doc.baselineAt, parsedBaseline) ?? parsedBaseline
-      }
-      // Parse, not string compare: carrier timestamps can differ in fractional
-      // digits or offset. An unparseable value loses on either side, so a bad
-      // incoming row cannot overwrite a good earliest one.
-      const since = doc.contentChanges?.since
-      const incoming = Date.parse(n.created_at)
-      const prior = since ? Date.parse(since) : NaN
-      const keepPrior = !Number.isNaN(prior) && (Number.isNaN(incoming) || prior <= incoming)
-      doc.contentChanges = {
-        document_id: documentId,
-        // A carrier time is not a Last left, so the email must not say "since you left".
-        fromLastLeft: false,
-        since: keepPrior ? since! : n.created_at
-      }
-      continue
-    }
-
-    const chKey = n.channel_id || 'general'
-
-    if (!doc.channels.has(chKey)) {
-      doc.channels.set(chKey, {
-        name: resolveDigestChannelName(meta, documentId, n),
-        id: n.channel_id || '',
-        heading_id: n.heading_id || undefined,
-        notifications: []
-      })
-    }
-
-    doc.channels.get(chKey)!.notifications.push({
-      type: normaliseNotificationType(n.notification_type),
-      sender_name: n.sender_name,
-      sender_avatar_url:
-        resolveUserAvatarUrl(
-          {
-            id: n.sender_id,
-            avatarUrl: n.sender_avatar_url,
-            avatarUpdatedAt: n.sender_avatar_updated_at
-          },
-          supabaseUrl
-        ) ?? undefined,
-      message_preview: sanitizePlainText(n.message_preview, 200),
-      action_url: '',
-      created_at: n.created_at
-    })
-  }
-
-  const built = Array.from(documents.entries()).map(([documentId, doc]): DigestDocument => {
-    const { slug } = doc.meta
-    const url = padLink(slug, { kind: 'document' }, appUrl)
-    const channels = Array.from(doc.channels.values()).map((ch): DigestChannel => {
-      const channelUrl = ch.id ? padLink(slug, { kind: 'chat', linkId: ch.id }, appUrl) : url
-      return {
-        ...ch,
-        url: channelUrl,
-        notifications: ch.notifications.map((item) => ({ ...item, action_url: channelUrl }))
-      }
-    })
-    const content_changes = doc.contentChanges
-    return {
-      // A blank title is the same failure as the raw id, so it falls through to the slug.
-      name: doc.meta.title?.trim() || slug,
-      slug,
-      url,
-      workspace_id: documentId,
-      channels,
-      notificationsUrl: `${url}#notifications`,
-      docUnreadCount: countDocumentItems({ channels, content_changes }),
-      ...(content_changes
-        ? {
-            content_changes,
-            reviewChangesUrl: reviewChangesUrlFor(url, doc.baselineAt?.toISOString())
-          }
-        : {})
-    }
-  })
-
-  const baselineByDocument = new Map<string, Date>()
-  for (const [documentId, doc] of documents) {
-    if (doc.baselineAt) baselineByDocument.set(documentId, doc.baselineAt)
-  }
-
-  const perDocument = notifications.every((n) => n.queue_id)
-  return {
-    documents: built,
-    queueIdsByDocument: perDocument
-      ? new Map([...documents].map(([documentId, doc]) => [documentId, doc.queueIds]))
-      : null,
-    baselineByDocument
-  }
-}
-
-function groupDigestDocuments(
-  documents: DigestDocument[],
-  grouping: DigestGrouping = 'auto'
-): DigestDocument[][] {
-  if (documents.length <= 1) return [documents]
-  if (grouping === 'aggregate') return [documents]
-  if (grouping === 'auto' && documents.length >= 3) return [documents]
-  return documents.map((document) => [document])
-}
-
-function planDigestMails(
-  documents: DigestDocument[],
-  input: {
-    grouping: DigestGrouping
-    queueIds: readonly string[]
-    queueIdsByDocument: Map<string, string[]> | null
-  }
-): { mails: Array<{ documents: DigestDocument[]; queueIds: string[] }>; leftOver: string[] } {
-  const groups = groupDigestDocuments(documents, input.grouping)
-  if (!input.queueIdsByDocument) {
-    const shared = [...input.queueIds]
-    return {
-      mails: groups.map((group) => ({ documents: group, queueIds: shared })),
-      leftOver: []
-    }
-  }
-
-  const perMail = groups.map((group) =>
-    group.flatMap((doc) => input.queueIdsByDocument!.get(doc.workspace_id) ?? [])
-  )
-  const mailed = new Set(perMail.flat())
-  return {
-    mails: groups.map((group, index) => ({ documents: group, queueIds: perMail[index]! })),
-    leftOver: input.queueIds.filter((id) => !mailed.has(id))
-  }
-}
-
-function normaliseDigestFrequency(raw: string | undefined): 'daily' | 'weekly' {
-  return raw === 'weekly' ? 'weekly' : 'daily'
-}
-
-/**
- * A reader with no last visit is common, not exceptional: the owner branch of
- * `notify_document_content_change` reaches owners who never joined. The floor
- * bounds a stale reader, because a `since` older than every surviving row makes
- * the whole document read as added.
- */
-function resolveDigestSince(
-  lastVisit: Date | null,
-  frequency: 'daily' | 'weekly',
-  now: Date,
-  retentionDays: number
-): Date {
-  const window = frequency === 'weekly' ? 7 * DAY_MS : DAY_MS
-  const start = lastVisit ?? new Date(now.getTime() - window)
-  return clampChangeWindowStart(start, now, retentionDays)
-}
-
-/**
- * One walk, so every Section keeps its document place. A heading chat moves
- * only under a live heading; a removed heading's chat keeps its channel row.
- * Chats match by heading_id, because a new channel's id is not its toc-id (#402).
- * A nameless changed row is kept, because a changed heading is never dropped.
- */
-function placeSections(
-  tree: SectionNode[],
-  doc: DigestDocument,
-  appUrl: string
-): { sections: DigestChangedSection[]; channels: DigestDocument['channels'] } {
-  const headingOf = (channel: DigestDocument['channels'][number]): string =>
-    channel.heading_id || channel.id
-  const pending = new Map(
-    doc.channels.filter((channel) => channel.id).map((channel) => [headingOf(channel), channel])
-  )
-  const sections: DigestChangedSection[] = []
-
-  const walk = (nodes: SectionNode[]): void => {
-    for (const node of nodes) {
-      // A removed section's anchor resolves to nothing, so this links to
-      // the document rather than offering a link that goes nowhere.
-      const live = node.status !== 'removed' && node.text.length > 0 ? node.tocId : null
-      const chats = live ? (pending.get(live)?.notifications ?? []) : []
-      if (live && chats.length > 0) pending.delete(live)
-      const changed = node.status !== 'unchanged'
-      if (changed || chats.length > 0) {
-        sections.push({
-          text: node.text,
-          url: live ? padLink(doc.slug, { kind: 'heading', headingId: live }, appUrl) : doc.url,
-          status: node.status,
-          ...(node.previousText ? { previousText: node.previousText } : {}),
-          ...(node.previousLevel !== undefined ? { previousLevel: node.previousLevel } : {}),
-          ...(node.magnitude
-            ? {
-                magnitude: {
-                  wordsAdded: node.magnitude.wordsAdded,
-                  wordsRemoved: node.magnitude.wordsRemoved
-                }
-              }
-            : {}),
-          ...(live ? { tocId: live } : {}),
-          ...(node.runs?.length ? { runs: node.runs } : {}),
-          ...(chats.length > 0 ? { chats } : {})
-        })
-      }
-      walk(node.children)
-    }
-  }
-
-  walk(tree)
-  return {
-    sections,
-    channels: doc.channels.filter((channel) => !channel.id || pending.has(headingOf(channel)))
-  }
-}
-
-function dropContentChanges(doc: DigestDocument): DigestDocument {
-  const { content_changes: _dropped, reviewChangesUrl: _droppedReview, ...rest } = doc
-  return { ...rest, docUnreadCount: countDocumentItems({ channels: rest.channels }) }
-}
-
 interface EnrichContext {
-  computeChanges: ComputeDocumentChanges
-  readLastVisits: DigestDeliveryPorts['readLastVisits']
-  logger: Logger
+  ports: Pick<
+    DigestDeliveryPorts,
+    'computeChanges' | 'readLastVisits' | 'logger' | 'appUrl' | 'retentionDays'
+  >
   recipientId: string
   frequency: 'daily' | 'weekly'
   now: Date
-  retentionDays: number
-  appUrl: string
   baselineByDocument: ReadonlyMap<string, Date>
   allowDefer: boolean
 }
@@ -649,10 +185,11 @@ async function withSections(
 ): Promise<
   { kind: 'ok'; doc: DigestDocument } | { kind: 'defer'; reason: TransientComputeFailure }
 > {
+  const { ports } = ctx
   const documentId = doc.workspace_id
   const effectiveVisit = latestDate(ctx.baselineByDocument.get(documentId) ?? null, lastVisit)
-  const since = resolveDigestSince(effectiveVisit, ctx.frequency, ctx.now, ctx.retentionDays)
-  const outcome = await ctx.computeChanges({
+  const since = resolveDigestSince(effectiveVisit, ctx.frequency, ctx.now, ports.retentionDays)
+  const outcome = await ports.computeChanges({
     documentId,
     since,
     until: ctx.now,
@@ -660,36 +197,24 @@ async function withSections(
   })
 
   if (!outcome.ok) {
-    ctx.logger.warn({ documentId, reason: outcome.reason }, 'Digest change compute refused')
-    if (isTransientComputeFailure(outcome.reason)) {
-      return { kind: 'defer', reason: outcome.reason }
-    }
+    ports.logger.warn({ documentId, reason: outcome.reason }, 'Digest change compute refused')
+    if (isTransientComputeFailure(outcome.reason)) return { kind: 'defer', reason: outcome.reason }
     return { kind: 'ok', doc: dropContentChanges(doc) }
   }
 
-  // `changed` is the summary's own answer. Dropping the block here is what stops
-  // a card whose body reads "0 sections changed".
-  if (!outcome.result.changed) {
-    return { kind: 'ok', doc: dropContentChanges(doc) }
-  }
+  // Drop empty windows so the email never renders a card saying "0 sections changed".
+  if (!outcome.result.changed) return { kind: 'ok', doc: dropContentChanges(doc) }
 
-  const placed = placeSections(outcome.result.sections ?? [], doc, ctx.appUrl)
+  const placed = placeSections(outcome.result.sections ?? [], doc, ports.appUrl)
   if (placed.sections.length === 0) return { kind: 'ok', doc: dropContentChanges(doc) }
 
-  // A floor, never a census: a service-role write carries no person, and a failed
-  // profile lookup resolves to none. So 0 is a real answer and stays absent, and
-  // the renderer never says "0 people".
+  // Omit 0 contributors: service-role writes carry no person and must not render "0 people".
   const contributorCount = outcome.result.summary.contributors.length
   const sinceIso = since.toISOString()
   const content_changes: DigestContentChanges = {
     document_id: documentId,
-    // Overwritten on the success path only, so the "changed since" line and the
-    // rows beneath it describe one window.
     since: sinceIso,
-    // Explicit false, never an omitted key: absent means enrichment never ran,
-    // and the renderer must not read that as the frequency fallback.
-    // The retention floor can clamp the start past Last left. The words "since you
-    // left" would then name a date months after the real one, so the clamp wins.
+    // Explicit boolean; false when retention clamp moved start past Last left.
     fromLastLeft: effectiveVisit !== null && since.getTime() === effectiveVisit.getTime(),
     sections: placed.sections,
     ...(contributorCount > 0 ? { contributorCount } : {})
@@ -714,29 +239,23 @@ async function enrichDigestDocuments(
   deferReason: TransientComputeFailure | null
   failedChangeDocIds: string[]
 }> {
-  let visits: Map<string, Date | null>
-  if (documents.some((doc) => doc.content_changes)) {
+  const changeDocIds = documents.filter((doc) => doc.content_changes).map((doc) => doc.workspace_id)
+  let visits = new Map<string, Date | null>()
+  if (changeDocIds.length > 0) {
     try {
-      visits = await ctx.readLastVisits(
-        ctx.recipientId,
-        documents.map((doc) => doc.workspace_id)
-      )
+      visits = await ctx.ports.readLastVisits(ctx.recipientId, changeDocIds)
     } catch (err) {
-      ctx.logger.warn(
+      ctx.ports.logger.warn(
         { err, recipientId: ctx.recipientId },
         'Digest last-visit read threw; falling back to carrier baselines'
       )
-      visits = new Map()
     }
-  } else {
-    visits = new Map()
   }
 
   const enriched: DigestDocument[] = []
   const failedChangeDocIds: string[] = []
 
-  // Serial on purpose: a loaded room costs 16.5-17x its stored snapshot in heap,
-  // and the profile read inside compute makes the loop I/O-bound anyway.
+  // Serial on purpose: a loaded room costs 16.5-17x its stored snapshot in heap.
   for (const doc of documents) {
     const documentId = doc.workspace_id
     if (!doc.content_changes) {
@@ -755,7 +274,7 @@ async function enrichDigestDocuments(
       }
       enriched.push(result.doc)
     } catch (err) {
-      ctx.logger.warn({ err, documentId }, 'Digest change enrichment failed')
+      ctx.ports.logger.warn({ err, documentId }, 'Digest change enrichment failed')
       failedChangeDocIds.push(documentId)
       enriched.push(dropContentChanges(doc))
     }
@@ -765,10 +284,8 @@ async function enrichDigestDocuments(
 }
 
 /**
- * End-to-end enqueue-time Change digest delivery: validates recipient, reads & filters
- * document visibility, builds documents, merges Last left + frozen `baseline_at`,
- * enriches section changes serially, reads digest settings lazily only on send,
- * groups and enqueues deterministic jobs, and settles leftover `email_queue` rows.
+ * Orchestrates enqueue-time Change digest delivery: visibility gating, serial enrichment,
+ * lazy settings read, deterministic mail enqueue, and leftover `email_queue` settlement.
  */
 export async function deliverDigest(
   input: DigestDeliveryInput,
@@ -783,14 +300,12 @@ export async function deliverDigest(
     return { status: 'skipped', reason: 'missing-recipient' }
   }
 
-  const parsedAnchor = input.enqueuedAt ? Date.parse(input.enqueuedAt) : Number.NaN
-  const anchorDate = Number.isNaN(parsedAnchor) ? new Date(ports.now()) : new Date(parsedAnchor)
+  const anchorDate = resolveAnchorDate(input.enqueuedAt, ports.now)
   const anchorIso = anchorDate.toISOString()
   const frequency = normaliseDigestFrequency(input.frequency)
 
   try {
-    // One visibility filter for the whole digest so private/trashed docs leave whole.
-    // Metadata failures defer ahead of any empty check so carrier rows are never acked empty.
+    // Metadata failures defer ahead of the empty check so carrier rows are never acked empty.
     const docIds = [...new Set(notifications.flatMap((n) => digestDocumentId(n) ?? []))]
     let metaById: Map<string, DigestDocumentMeta>
     try {
@@ -811,7 +326,7 @@ export async function deliverDigest(
         ports.supabaseUrl
       ) ?? undefined
 
-    // Pure and built before compute so enrichment failure fallbacks still carry pad links.
+    // Build before compute so enrichment failure fallbacks still carry pad links.
     const {
       documents: built,
       queueIdsByDocument,
@@ -823,21 +338,15 @@ export async function deliverDigest(
       deferReason,
       failedChangeDocIds
     } = await enrichDigestDocuments(built, {
-      computeChanges: ports.computeChanges,
-      readLastVisits: ports.readLastVisits,
-      logger: ports.logger,
-      appUrl: ports.appUrl,
+      ports,
       recipientId,
       frequency,
       now: anchorDate,
-      retentionDays: ports.retentionDays,
       baselineByDocument,
       allowDefer: input.allowDefer
     })
 
-    if (deferReason !== null) {
-      return { status: 'deferred', reason: deferReason }
-    }
+    if (deferReason !== null) return { status: 'deferred', reason: deferReason }
 
     const surviving = enriched.filter(
       (doc) => doc.content_changes || doc.channels.some((ch) => ch.notifications.length > 0)
@@ -859,18 +368,7 @@ export async function deliverDigest(
     const maxBytes = maxKb * 1024
     const queueKey = [...queueIds].sort().join(',')
 
-    for (const { documents, queueIds: mailQueueIds } of plan.mails) {
-      const resolvedAggregate = documents.length > 1
-      const docKey = documents.map((document) => document.workspace_id).join(',')
-      const queueIdsByDoc = queueIdsByDocument
-        ? Object.fromEntries(
-            documents
-              .map(
-                (doc) => [doc.workspace_id, queueIdsByDocument.get(doc.workspace_id) ?? []] as const
-              )
-              .filter(([, ids]) => ids.length > 0)
-          )
-        : undefined
+    for (const { documents, queueIds: mailQueueIds, queueIdsByDoc } of plan.mails) {
       const digestPayload: DigestEmailRequest = {
         to: recipientEmail,
         recipient_name: input.recipientName || 'User',
@@ -881,25 +379,32 @@ export async function deliverDigest(
         period_end: anchorIso,
         queue_ids: mailQueueIds,
         max_bytes: maxBytes,
-        ...(queueIdsByDoc && Object.keys(queueIdsByDoc).length > 0
-          ? { queue_ids_by_doc: queueIdsByDoc }
-          : {})
+        ...(queueIdsByDoc ? { queue_ids_by_doc: queueIdsByDoc } : {})
       }
-      // Key digest jobId on the resolved mode so `'auto'` matches `'document'`/`'aggregate'` consistently.
-      const idempotencyJobId = resolvedAggregate
-        ? digestJobId(recipientId, input.frequency, queueKey)
-        : digestJobId(recipientId, input.frequency, docKey, queueKey)
+      // Key jobId on resolved mode so `'auto'` matches `'document'`/`'aggregate'` consistently.
+      const idempotencyJobId =
+        documents.length > 1
+          ? ports.buildJobId(recipientId, input.frequency, queueKey)
+          : ports.buildJobId(
+              recipientId,
+              input.frequency,
+              documents.map((document) => document.workspace_id).join(','),
+              queueKey
+            )
       await ports.enqueueMail(
         { type: 'digest', payload: digestPayload, created_at: anchorIso },
         idempotencyJobId
       )
     }
 
-    // A mailed row stays 'processing' until the email worker hears from the provider.
-    // Settled after the loop so a failed enqueue leaves leftover rows in 'processing' for retry.
+    // Settle after the enqueue loop so a failed enqueue leaves leftover rows in 'processing'.
     const failedQueueIdSet =
       failedChangeDocIds.length > 0 && queueIdsByDocument
-        ? new Set(failedChangeDocIds.flatMap((docId) => queueIdsByDocument.get(docId) ?? []))
+        ? new Set(
+            failedChangeDocIds.flatMap(
+              (docId) => queueIdsByDocument.get(docId)?.changeQueueIds ?? []
+            )
+          )
         : null
     const failedLeftOver = failedQueueIdSet
       ? plan.leftOver.filter((id) => failedQueueIdSet.has(id))
@@ -908,18 +413,24 @@ export async function deliverDigest(
       ? plan.leftOver.filter((id) => !failedQueueIdSet.has(id))
       : plan.leftOver
 
+    const settlements: Promise<void>[] = []
     if (failedLeftOver.length > 0) {
-      await ports.settleStatuses(failedLeftOver, {
-        status: 'failed',
-        error_message: 'Digest change compute failed on final attempt'
-      })
+      settlements.push(
+        ports.settleStatuses(failedLeftOver, {
+          status: 'failed',
+          error_message: 'Digest change compute failed on final attempt'
+        })
+      )
     }
     if (skippedLeftOver.length > 0) {
-      await ports.settleStatuses(skippedLeftOver, {
-        status: 'skipped',
-        error_message: 'Not in any digest mail'
-      })
+      settlements.push(
+        ports.settleStatuses(skippedLeftOver, {
+          status: 'skipped',
+          error_message: 'Not in any digest mail'
+        })
+      )
     }
+    if (settlements.length > 0) await Promise.all(settlements)
 
     return {
       status: 'queued',
@@ -935,54 +446,7 @@ export async function deliverDigest(
 }
 
 /**
- * Re-applies the single visibility rule to a queued digest payload and partitions its
- * `email_queue` rows into kept vs dropped sets. Shared by send-time gating and
- * `EmailSentLog` dedupe retry settling so partial stripping never stamps blocked rows 'sent'.
- */
-export function reconcileDigestSendRows(
-  payload: DigestEmailRequest,
-  rows: readonly PadLinkRow[],
-  now?: Date
-): DigestAccessReconciliation {
-  const visible = visibleDigestDocuments(rows, payload.recipient_id, now)
-  const allowedDocuments = payload.documents.filter((doc) => visible.has(doc.workspace_id))
-  const byDoc = payload.queue_ids_by_doc
-
-  if (!byDoc) {
-    const allIds = payload.queue_ids ? [...payload.queue_ids] : []
-    return allowedDocuments.length > 0
-      ? {
-          allowedDocuments,
-          keptQueueIds: allIds,
-          droppedQueueIds: [],
-          keptQueueIdsByDoc: undefined
-        }
-      : {
-          allowedDocuments: [],
-          keptQueueIds: [],
-          droppedQueueIds: allIds,
-          keptQueueIdsByDoc: undefined
-        }
-  }
-
-  const allowedDocIds = new Set(allowedDocuments.map((doc) => doc.workspace_id))
-  const keptEntries = Object.entries(byDoc).filter(([docId]) => allowedDocIds.has(docId))
-  const keptSet = new Set(keptEntries.flatMap(([, ids]) => ids))
-  const allMapped = Object.values(byDoc).flat()
-  const allKnown = payload.queue_ids ? [...payload.queue_ids, ...allMapped] : allMapped
-  const droppedQueueIds = [...new Set(allKnown.filter((id) => !keptSet.has(id)))]
-
-  return {
-    allowedDocuments,
-    keptQueueIds: [...keptSet],
-    droppedQueueIds,
-    keptQueueIdsByDoc: Object.fromEntries(keptEntries)
-  }
-}
-
-/**
- * Send-time Change digest gate: checks recipient opt-out and live pad visibility concurrently,
- * strips newly restricted documents, and partitions dropped `email_queue` rows as skipped.
+ * Send-time Change digest gate: re-checks opt-out and live pad visibility concurrently.
  * Lookup errors throw so BullMQ retries on transient database outages.
  */
 export async function gateDigestAtSendTime(
@@ -1010,25 +474,22 @@ export async function gateDigestAtSendTime(
   if (reconciled.allowedDocuments.length === 0) {
     return { action: 'skip', reason: 'No openable documents remaining' }
   }
-  if (reconciled.allowedDocuments.length < payload.documents.length) {
-    if (reconciled.keptQueueIdsByDoc) {
-      return {
-        action: 'send',
-        payload: {
-          ...payload,
-          documents: reconciled.allowedDocuments,
-          queue_ids: reconciled.keptQueueIds,
-          queue_ids_by_doc: reconciled.keptQueueIdsByDoc
-        },
-        ...(reconciled.droppedQueueIds.length > 0
-          ? { skippedQueueIds: reconciled.droppedQueueIds }
-          : {})
-      }
-    }
-    return {
-      action: 'send',
-      payload: { ...payload, documents: reconciled.allowedDocuments }
-    }
+  if (reconciled.allowedDocuments.length === payload.documents.length) {
+    return { action: 'send', payload }
   }
-  return { action: 'send', payload }
+  if (!reconciled.keptQueueIdsByDoc) {
+    return { action: 'send', payload: { ...payload, documents: reconciled.allowedDocuments } }
+  }
+  return {
+    action: 'send',
+    payload: {
+      ...payload,
+      documents: reconciled.allowedDocuments,
+      queue_ids: reconciled.keptQueueIds,
+      queue_ids_by_doc: reconciled.keptQueueIdsByDoc
+    },
+    ...(reconciled.droppedQueueIds.length > 0
+      ? { skippedQueueIds: reconciled.droppedQueueIds }
+      : {})
+  }
 }

@@ -30,13 +30,13 @@ import {
   recordEmailBounce,
   updateSupabaseEmailStatuses
 } from './delivery'
+import { gateDigestAtSendTime } from './digest'
 import {
   checkRecipientEmailEnabled,
   DOC_NOT_OPENABLE_REASON,
-  gateDigestAtSendTime,
   reconcileDigestSendRows,
   type SendTimeRecipient
-} from './digest'
+} from './digestModel'
 import { getEmailProvider } from './providers'
 import {
   EMAIL_CHECK_TIMEOUT_MS,

@@ -5,23 +5,22 @@ import type { Logger } from 'pino'
 import { createMemoryRedis } from '../../../../tests/helpers/memory-redis'
 import type { ComputeOutcome, SectionNode } from '../../../modules/document-changes/types'
 import type { DigestDocument, DigestEmailRequest, EmailJobData } from '../../../types/email.types'
-import { parseLastVisitStamp } from '../../changeWindow'
-import { type PadLinkRow, resolveContentChangeAudience } from '../../padLink'
-import { sanitizePlainText } from '../../sanitizePlainText'
+import { type PadLinkRow } from '../../padLink'
 import {
   DEFAULT_DIGEST_MAX_KB,
   deliverDigest,
   type DigestDeliveryInput,
   type DigestDeliveryPorts,
-  type DigestGrouping,
   type DigestQueueStatusUpdate,
-  type DigestRawNotification,
   gateDigestAtSendTime,
   readDigestSettings,
-  reconcileDigestSendRows,
-  resolveHeadingLabel,
   writeDigestSettings
 } from '../digest'
+import {
+  type DigestGrouping,
+  type DigestRawNotification,
+  reconcileDigestSendRows
+} from '../digestModel'
 import { deterministicJobId } from '../queue'
 
 const OWNER = 'owner-uuid'
@@ -142,6 +141,7 @@ function createMemoryDigestHarness(
         maxKb: options.maxKb ?? DEFAULT_DIGEST_MAX_KB
       }
     },
+    buildJobId: (...fields) => deterministicJobId('digest', ...fields),
     enqueueMail:
       options.enqueueMail ??
       (async (data, jobId) => {
@@ -440,7 +440,7 @@ describe('deliverDigest enrichment, deferral, Last left merge, and section place
       chat({ workspace_id: 'Doc1', channel_id: 'ch1', queue_id: 'q-chat' })
     ]
 
-    // Non-transient refusal: keeps chat, drops content_changes, settles nothing failed.
+    // Non-transient refusal: keeps chat, drops content_changes, settles dropped change row skipped.
     const onRefused = createMemoryDigestHarness({
       rows: [row()],
       computeChanges: async () => ({ ok: false, reason: 'undecodable', error: new Error('bad') })
@@ -449,25 +449,50 @@ describe('deliverDigest enrichment, deferral, Last left merge, and section place
       status: 'queued',
       grouping: 'auto',
       mails: 1,
-      skipped: 0,
+      skipped: 1,
       failed: 0
     })
-    const refusedDoc = onRefused.queuedPayloads()[0]!.documents[0]!
+    const refusedPayload = onRefused.queuedPayloads()[0]!
+    const refusedDoc = refusedPayload.documents[0]!
     expect(refusedDoc.content_changes).toBeUndefined()
     expect(refusedDoc.reviewChangesUrl).toBeUndefined()
     expect(refusedDoc.channels).toHaveLength(1)
+    expect(refusedPayload.queue_ids).toEqual(['q-chat'])
+    expect(refusedPayload.queue_ids_by_doc).toEqual({ Doc1: ['q-chat'] })
+    expect(onRefused.settled).toEqual([
+      {
+        queueIds: ['q-change'],
+        update: { status: 'skipped', error_message: 'Not in any digest mail' }
+      }
+    ])
 
-    // Compute throw: drops stub, keeps chat.
+    // Compute throw on a mixed doc: keeps chat on mail, settles dropped change row failed.
     const onThrow = createMemoryDigestHarness({
       rows: [row()],
       computeChanges: async () => {
         throw new Error('gate timed out')
       }
     })
-    expect((await onThrow.run({ queueIds: ['q-change', 'q-chat'], notifications })).status).toBe(
-      'queued'
-    )
-    expect(onThrow.queuedPayloads()[0]!.documents[0]!.content_changes).toBeUndefined()
+    expect(await onThrow.run({ queueIds: ['q-change', 'q-chat'], notifications })).toEqual({
+      status: 'queued',
+      grouping: 'auto',
+      mails: 1,
+      skipped: 0,
+      failed: 1
+    })
+    const throwPayload = onThrow.queuedPayloads()[0]!
+    expect(throwPayload.documents[0]!.content_changes).toBeUndefined()
+    expect(throwPayload.queue_ids).toEqual(['q-chat'])
+    expect(throwPayload.queue_ids_by_doc).toEqual({ Doc1: ['q-chat'] })
+    expect(onThrow.settled).toEqual([
+      {
+        queueIds: ['q-change'],
+        update: {
+          status: 'failed',
+          error_message: 'Digest change compute failed on final attempt'
+        }
+      }
+    ])
 
     // Pure-change doc that throws with no surviving chats defers with all-changes-failed.
     const pureThrow = createMemoryDigestHarness({
@@ -532,6 +557,83 @@ describe('deliverDigest enrichment, deferral, Last left merge, and section place
         update: { status: 'skipped', error_message: 'Not in any digest mail' }
       }
     ])
+  })
+
+  test('settles dropped content_change rows independently on mixed change + chat docs', async () => {
+    const mixed = [
+      carrier('Doc1', { queue_id: 'q-change-1' }),
+      carrier('Doc1', { queue_id: 'q-change-2' }),
+      chat({ workspace_id: 'Doc1', channel_id: 'ch1', queue_id: 'q-chat-1' })
+    ]
+
+    // Final-attempt transient failure: chat mail carries only chat id; change rows settle failed.
+    const onFinalFailure = createMemoryDigestHarness({
+      rows: [row()],
+      computeChanges: async () => ({ ok: false, reason: 'busy' })
+    })
+    expect(
+      await onFinalFailure.run({
+        queueIds: ['q-change-1', 'q-change-2', 'q-chat-1', 'q-orphan'],
+        notifications: mixed,
+        allowDefer: false
+      })
+    ).toEqual({ status: 'queued', grouping: 'auto', mails: 1, skipped: 1, failed: 2 })
+    const failedPayload = onFinalFailure.queuedPayloads()[0]!
+    expect(failedPayload.documents[0]!.content_changes).toBeUndefined()
+    expect(failedPayload.queue_ids).toEqual(['q-chat-1'])
+    expect(failedPayload.queue_ids_by_doc).toEqual({ Doc1: ['q-chat-1'] })
+    expect(onFinalFailure.settled).toEqual([
+      {
+        queueIds: ['q-change-1', 'q-change-2'],
+        update: { status: 'failed', error_message: 'Digest change compute failed on final attempt' }
+      },
+      {
+        queueIds: ['q-orphan'],
+        update: { status: 'skipped', error_message: 'Not in any digest mail' }
+      }
+    ])
+
+    // Unchanged window on a mixed doc: chat mail carries only chat id; change rows settle skipped.
+    const onUnchanged = createMemoryDigestHarness({
+      rows: [row()],
+      computeChanges: async () =>
+        changesResult({ documentId: 'Doc1', changed: false, sections: [] })
+    })
+    expect(
+      await onUnchanged.run({
+        queueIds: ['q-change-1', 'q-change-2', 'q-chat-1'],
+        notifications: mixed
+      })
+    ).toEqual({ status: 'queued', grouping: 'auto', mails: 1, skipped: 2, failed: 0 })
+    const unchangedPayload = onUnchanged.queuedPayloads()[0]!
+    expect(unchangedPayload.documents[0]!.content_changes).toBeUndefined()
+    expect(unchangedPayload.queue_ids).toEqual(['q-chat-1'])
+    expect(unchangedPayload.queue_ids_by_doc).toEqual({ Doc1: ['q-chat-1'] })
+    expect(onUnchanged.settled).toEqual([
+      {
+        queueIds: ['q-change-1', 'q-change-2'],
+        update: { status: 'skipped', error_message: 'Not in any digest mail' }
+      }
+    ])
+  })
+
+  test('queries readLastVisits only for documents that carry content_changes', async () => {
+    const requestedDocIds: string[][] = []
+    const harness = createMemoryDigestHarness({
+      rows: [row({ documentId: 'DocChat' }), row({ documentId: 'DocChange', slug: 'doc-change' })],
+      readLastVisits: async (_reader, docIds) => {
+        requestedDocIds.push(docIds)
+        return new Map()
+      }
+    })
+    await harness.run({
+      queueIds: ['q-chat', 'q-change'],
+      notifications: [
+        chat({ workspace_id: 'DocChat', channel_id: 'ch1', queue_id: 'q-chat' }),
+        carrier('DocChange', { queue_id: 'q-change' })
+      ]
+    })
+    expect(requestedDocIds).toEqual([['DocChange']])
   })
 
   test('merges frozen baseline_at with live Last left, clamps to retentionDays, and survives readLastVisits throws', async () => {
@@ -793,7 +895,7 @@ describe('gateDigestAtSendTime & reconcileDigestSendRows (single visibility + qu
   })
 })
 
-describe('resolveHeadingLabel (zero Y.Doc decode)', () => {
+describe('deliverDigest heading labels (zero Y.Doc decode)', () => {
   const fullCardData = {
     v: 1,
     blocks: [],
@@ -806,21 +908,6 @@ describe('resolveHeadingLabel (zero Y.Doc decode)', () => {
       ]
     }
   }
-
-  test('resolves workspace chat, title heading, TOC items, legacy null, truncated TOC, and removed sections', () => {
-    expect(resolveHeadingLabel(fullCardData, 'Doc1', 'Doc1')).toBe('Workspace chat')
-    expect(resolveHeadingLabel(fullCardData, 'Doc1', 'title-toc-1')).toBe('Product Roadmap')
-    expect(resolveHeadingLabel(fullCardData, 'Doc1', 'sec-pricing')).toBe('Pricing tiers')
-    expect(resolveHeadingLabel(fullCardData, 'Doc1', 'deleted-toc-id')).toBe('Removed section')
-    expect(resolveHeadingLabel(null, 'Doc1', 'sec-pricing')).toBeNull()
-    expect(
-      resolveHeadingLabel(
-        { ...fullCardData, outline: { ...fullCardData.outline, truncated: true } },
-        'Doc1',
-        'beyond-200-id'
-      )
-    ).toBeNull()
-  })
 
   test('never leaks raw 32-char UUID channel names in deliverDigest', async () => {
     const rawUuid = '550e8400-e29b-41d4-a716-446655440000'
@@ -841,42 +928,6 @@ describe('resolveHeadingLabel (zero Y.Doc decode)', () => {
       notifications: [chat({ channel_id: 'c-3', heading_id: rawUuid, channel_name: rawUuid })]
     })
     expect(legacyHarness.queuedPayloads()[0]!.documents[0]!.channels[0]!.name).toBe('Section')
-  })
-})
-
-describe('parseLastVisitStamp, sanitizePlainText, and resolveContentChangeAudience', () => {
-  test('parses valid Last left stamps and rejects absent or invalid values', () => {
-    expect(parseLastVisitStamp(null)).toBeNull()
-    expect(parseLastVisitStamp(undefined)).toBeNull()
-    expect(parseLastVisitStamp('')).toBeNull()
-    expect(parseLastVisitStamp('never')).toBeNull()
-    expect(parseLastVisitStamp('2026-09-06T08:30:00.000Z')?.toISOString()).toBe(
-      '2026-09-06T08:30:00.000Z'
-    )
-  })
-
-  test('strips Bidi override/isolate controls and never splits surrogate pairs', () => {
-    expect(sanitizePlainText('hello \u202Eworld\u2066!', 50)).toBe('hello world!')
-    expect(sanitizePlainText('🎉🚀🔥✨💡', 3)).toBe('🎉🚀🔥')
-  })
-
-  test('enforces tombstone > public > owner > private-no-owner precedence', () => {
-    expect(
-      resolveContentChangeAudience({ deletedAt: null, isPrivate: false, ownerId: OWNER })
-    ).toEqual({ kind: 'all' })
-    expect(
-      resolveContentChangeAudience({ deletedAt: null, isPrivate: true, ownerId: OWNER })
-    ).toEqual({ kind: 'owner', onlyUser: OWNER })
-    expect(
-      resolveContentChangeAudience({ deletedAt: null, isPrivate: true, ownerId: null }).kind
-    ).toBe('none')
-    expect(
-      resolveContentChangeAudience({
-        deletedAt: new Date('2026-09-01T00:00:00.000Z'),
-        isPrivate: false,
-        ownerId: null
-      }).kind
-    ).toBe('none')
   })
 })
 

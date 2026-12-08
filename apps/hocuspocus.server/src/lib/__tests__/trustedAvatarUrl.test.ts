@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 
 import { buildEmailMessage } from '../email/delivery'
-import { buildDigestDocuments, type DigestRawNotification } from '../email/digest'
+import { buildDigestDocuments, type DigestRawNotification } from '../email/digestModel'
 import { buildPushPayload, MAX_PUSH_PAYLOAD_BYTES } from '../push/sender'
 
 const PROD_SUPABASE = 'https://tglymsfloxmouzjuoycu.supabase.co'

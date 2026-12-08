@@ -1,9 +1,6 @@
 /**
- * Worker-only email pgmq transport adapter: 50-message batch prefetch with
- * partial-batch isolation, stale/poison handling, immediate notification mapping,
- * and port wiring into the deep Change digest module (`./digest.ts`).
- *
- * Strictly `hocuspocus-worker`-only — NEVER import from `rest-api`.
+ * Worker-only email pgmq adapter: 50-message batch prefetch, immediate notification mapping,
+ * and port wiring into `./digest.ts`. Strictly `hocuspocus-worker`-only.
  */
 
 import { resolveUserAvatarUrl } from '@docs.plus/pad-url'
@@ -41,19 +38,18 @@ import {
 import { getOwnerProfiles } from '../profiles'
 import { isUuid } from '../uuid'
 import { emailQueueIds, updateSupabaseEmailStatuses } from './delivery'
+import { deliverDigest, type DigestSettingsReader, readDigestSettings } from './digest'
 import {
   CONTENT_CHANGE_TYPE,
-  deliverDigest,
   digestDocumentId,
   type DigestRawNotification,
-  type DigestSettingsReader,
   DOC_NOT_OPENABLE_REASON,
   isTransientComputeFailure,
   normaliseNotificationType,
-  readDigestSettings,
+  resolveAnchorDate,
   resolveHeadingLabel
-} from './digest'
-import { queueEmail } from './queue'
+} from './digestModel'
+import { deterministicJobId, queueEmail } from './queue'
 
 const POLL_INTERVAL_MS = 2000
 const BATCH_SIZE = 50
@@ -261,27 +257,33 @@ function prefetchDigestLastVisits(
   })
 }
 
-function resolvePadRowsBatch(
+async function resolvePadRowsBatch(
   prisma: Pick<PrismaClient, 'documentMetadata'>,
   documentIds: string[],
   ctx: PgmqConsumerContext<EmailBatchPrefetch>
 ): Promise<PadLinkRow[]> {
+  if (documentIds.length === 0) return []
   const padRows = ctx.batch?.padRows
-  if (padRows && documentIds.every((id) => padRows.has(id))) {
-    return Promise.resolve(
-      documentIds.flatMap((id) => {
-        const row = padRows.get(id)
-        return row ? [row] : []
-      })
-    )
-  }
-  return readPadLinkRows(prisma, documentIds)
-}
+  const uniqueIds = [...new Set(documentIds)]
+  const missing = uniqueIds.filter((id) => !padRows?.has(id) && !ctx.batchCache.has(`pad:${id}`))
 
-/** Anchor immediate-notification `created_at` to `payload.enqueued_at` so redeliveries preserve dedupe. */
-function resolveAnchorDate(enqueuedAt: string | undefined, now: () => number): Date {
-  const parsed = enqueuedAt ? Date.parse(enqueuedAt) : Number.NaN
-  return Number.isNaN(parsed) ? new Date(now()) : new Date(parsed)
+  const batchFetch =
+    missing.length > 0
+      ? readPadLinkRows(prisma, missing).then(
+          (rows) => new Map(rows.map((row) => [row.documentId, row]))
+        )
+      : null
+
+  const rows = await Promise.all(
+    uniqueIds.map((id) => {
+      if (padRows?.has(id)) return padRows.get(id) ?? null
+      return cachedInBatch<PadLinkRow | null>(ctx.batchCache, `pad:${id}`, () =>
+        batchFetch ? batchFetch.then((byId) => byId.get(id) ?? null) : Promise.resolve(null)
+      )
+    })
+  )
+
+  return rows.filter((row): row is PadLinkRow => row !== null)
 }
 
 /** Creates the worker-only email pgmq consumer with 50-message batch prefetch and lazy 1-MGET digest settings. */
@@ -440,6 +442,7 @@ export function createEmailPgmqConsumer(deps: EmailPgmqConsumerDeps): PgmqConsum
         computeChanges: createBatchComputeChanges(ctx.batchCache),
         readSettings: () =>
           cachedInBatch(ctx.batchCache, 'digest-settings', () => readDigestSettings(deps.redis)),
+        buildJobId: (...fields) => deterministicJobId('digest', ...fields),
         enqueueMail: enqueue,
         settleStatuses,
         appUrl: resolveAppUrl(),
