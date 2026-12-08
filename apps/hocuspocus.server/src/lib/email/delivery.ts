@@ -114,7 +114,7 @@ const UNSUBSCRIBE_TEXT: Record<UnsubscribeAction, string> = {
   undo: 'Undo'
 }
 
-export interface ResolveUnsubscribeOptions {
+interface ResolveUnsubscribeOptions {
   /** Single-document scope: adds a signed `unfollow_doc` footer action. */
   documentId?: string
   /** Daily digest scope: adds a signed `weekly` downgrade footer action. */
@@ -129,7 +129,7 @@ export interface ResolveUnsubscribeOptions {
  * therefore always describe the same scope. A missing secret still sends the
  * mail: blocking every notification on one config slip is worse.
  */
-export function resolveUnsubscribe(
+function resolveUnsubscribe(
   userId: string,
   action: UnsubscribeAction,
   nowSeconds?: number,
@@ -178,16 +178,10 @@ export function resolveUnsubscribe(
   }
 }
 
-/** Seconds of the job's own time, so every retry renders the same body. */
-const jobSeconds = (createdAt: string): number => {
+/** Job's own timestamp in ms, so every retry renders identical tokens and footer year. */
+const jobTimestampMs = (createdAt: string): number => {
   const parsed = Date.parse(createdAt)
-  return Math.floor((Number.isNaN(parsed) ? Date.now() : parsed) / 1000)
-}
-
-/** UTC year of the job's own time, so footer copyright never drifts across retries or New Year's. */
-const jobYear = (createdAt: string): number => {
-  const parsed = Date.parse(createdAt)
-  return new Date(Number.isNaN(parsed) ? Date.now() : parsed).getUTCFullYear()
+  return Number.isNaN(parsed) ? Date.now() : parsed
 }
 
 /** Below the worker's 60 s lock, so a slow send fails before BullMQ calls the job stalled. */
@@ -208,7 +202,7 @@ function mailDomain(appUrl: string): string {
 }
 
 /** RFC 2919 List-ID header for Change & chat digests. */
-export function buildDigestListIdHeader(
+function buildDigestListIdHeader(
   documents: ReadonlyArray<{ workspace_id: string; name: string }>,
   appUrl: string
 ): string {
@@ -223,7 +217,7 @@ export function buildDigestListIdHeader(
 }
 
 /** RFC 5322 deterministic thread message-id per (document, channel) for inbox threading. */
-export function buildChannelThreadHeaders(
+function buildChannelThreadHeaders(
   documentId: string | undefined,
   channelId: string | undefined,
   appUrl: string
@@ -274,8 +268,9 @@ export function buildEmailMessage(
     ...(options?.appUrl !== undefined ? { appUrl: options.appUrl } : {}),
     ...(options && 'apiOrigin' in options ? { apiOrigin: options.apiOrigin } : {})
   }
-  const nowSeconds = jobSeconds(data.created_at)
-  const year = jobYear(data.created_at)
+  const timestampMs = jobTimestampMs(data.created_at)
+  const nowSeconds = Math.floor(timestampMs / 1000)
+  const year = new Date(timestampMs).getUTCFullYear()
   const tags = { email_type: data.type }
 
   switch (data.type) {

@@ -30,6 +30,13 @@ import {
   recordEmailBounce,
   updateSupabaseEmailStatuses
 } from './delivery'
+import {
+  checkRecipientEmailEnabled,
+  DOC_NOT_OPENABLE_REASON,
+  gateDigestAtSendTime,
+  reconcileDigestSendRows,
+  type SendTimeRecipient
+} from './digest'
 import { getEmailProvider } from './providers'
 import {
   EMAIL_CHECK_TIMEOUT_MS,
@@ -45,10 +52,12 @@ import {
   sentLogKey
 } from './queue'
 
+export type { SendTimeRecipient }
+
 export type EmailFailureAction = 'retry' | 'dead-letter'
 
 /** A template or Prisma error is not the provider's verdict, so time may fix it. */
-export const emailFailureKind = (err: unknown): EmailErrorKind =>
+const emailFailureKind = (err: unknown): EmailErrorKind =>
   err instanceof EmailSendError ? err.kind : 'transient'
 
 /** `attemptsMade` counts prior attempts inside the processor, so the last one is `+ 1 >= attempts`. */
@@ -64,7 +73,7 @@ export function decideEmailFailure(
 const STALLED_ERROR_RE = /stalled/i
 
 /** Whether BullMQ moved the job straight to failed after exhausting `maxStalledCount`. */
-export const isStalledEmailError = (err: Error): boolean => STALLED_ERROR_RE.test(err.message)
+const isStalledEmailError = (err: Error): boolean => STALLED_ERROR_RE.test(err.message)
 
 /**
  * Whether a BullMQ `worker.on('failed')` event is terminal (will not retry).
@@ -96,11 +105,6 @@ export function shouldRecordSmtpBounce(err: unknown, delivery: EmailConfig): boo
   )
 }
 
-export interface SendTimeRecipient {
-  deleted_at: string | null
-  notification_preferences: Record<string, unknown> | null
-}
-
 export interface SendTimeEmailInvite {
   documentId: string
   acceptedAt: Date | null
@@ -119,40 +123,9 @@ export type SendTimeGateOutcome =
   | { action: 'send'; data: EmailJobData; skippedQueueIds?: string[] }
   | { action: 'skip'; reason: string }
 
-const DOC_NOT_OPENABLE_REASON = 'Document not openable by the reader'
-
-function isRecipientEmailEnabled(recipient: SendTimeRecipient | null): string | null {
-  if (!recipient || recipient.deleted_at !== null) return 'Recipient erased or missing'
-  const enabled = recipient.notification_preferences?.email_enabled
-  if (enabled !== true && enabled !== 'true') return 'Email disabled by user'
-  return null
-}
-
-function openableDocIds(rows: readonly PadLinkRow[], recipientId: string): Set<string> {
-  return new Set(
-    rows.filter((row) => openableSlug(row, recipientId) !== null).map((row) => row.documentId)
-  )
-}
-
-function partitionDigestQueueIds(
-  allowedDocIds: ReadonlySet<string>,
-  byDoc: Record<string, string[]>,
-  allQueueIds?: readonly string[]
-): { keptIds: string[]; droppedIds: string[]; keptByDoc: Record<string, string[]> } {
-  const keptEntries = Object.entries(byDoc).filter(([docId]) => allowedDocIds.has(docId))
-  const keptSet = new Set(keptEntries.flatMap(([, ids]) => ids))
-  const allMapped = Object.values(byDoc).flat()
-  const allKnown = allQueueIds ? [...allQueueIds, ...allMapped] : allMapped
-  const droppedIds = [...new Set(allKnown.filter((id) => !keptSet.has(id)))]
-  return {
-    keptIds: [...keptSet],
-    droppedIds,
-    keptByDoc: Object.fromEntries(keptEntries)
-  }
-}
-
 /**
  * Re-checks document access and recipient opt-out concurrently at send time.
+ * Delegates Change digest gating and `email_queue` row partitioning to `./digest.ts`.
  * Lookup errors throw so BullMQ retries on transient database outages.
  */
 export async function applySendTimeGate(
@@ -161,6 +134,16 @@ export async function applySendTimeGate(
 ): Promise<SendTimeGateOutcome> {
   if (data.type === 'generic') {
     return { action: 'send', data }
+  }
+
+  if (data.type === 'digest') {
+    const result = await gateDigestAtSendTime(data.payload, deps)
+    if (result.action === 'skip') return result
+    return {
+      action: 'send',
+      data: result.payload === data.payload ? data : { ...data, payload: result.payload },
+      ...(result.skippedQueueIds ? { skippedQueueIds: result.skippedQueueIds } : {})
+    }
   }
 
   if (data.type === 'document-invite') {
@@ -228,12 +211,7 @@ export async function applySendTimeGate(
   }
 
   const recipientId = data.payload.recipient_id
-  const docIds =
-    data.type === 'notification'
-      ? data.payload.document_id
-        ? [data.payload.document_id]
-        : []
-      : [...new Set(data.payload.documents.map((doc) => doc.workspace_id).filter(Boolean))]
+  const docIds = data.payload.document_id ? [data.payload.document_id] : []
 
   const [recipient, rows] = await Promise.all([
     recipientId ? deps.readRecipient(recipientId) : Promise.resolve(undefined),
@@ -241,54 +219,12 @@ export async function applySendTimeGate(
   ])
 
   if (recipient !== undefined) {
-    const skipReason = isRecipientEmailEnabled(recipient)
+    const skipReason = checkRecipientEmailEnabled(recipient)
     if (skipReason) return { action: 'skip', reason: skipReason }
   }
 
-  if (data.type === 'notification') {
-    if (docIds.length > 0 && !openableSlug(rows[0] ?? null, recipientId)) {
-      return { action: 'skip', reason: DOC_NOT_OPENABLE_REASON }
-    }
-    return { action: 'send', data }
-  }
-
-  if (docIds.length === 0) {
-    return { action: 'skip', reason: 'No openable documents remaining' }
-  }
-
-  const { payload } = data
-  const openable = openableDocIds(rows, recipientId)
-  const allowedDocuments = payload.documents.filter((doc) => openable.has(doc.workspace_id))
-  if (allowedDocuments.length === 0) {
-    return { action: 'skip', reason: 'No openable documents remaining' }
-  }
-  if (allowedDocuments.length < payload.documents.length) {
-    const byDoc = payload.queue_ids_by_doc
-    if (byDoc) {
-      const allowedDocIds = new Set(allowedDocuments.map((doc) => doc.workspace_id))
-      const { keptIds, droppedIds, keptByDoc } = partitionDigestQueueIds(
-        allowedDocIds,
-        byDoc,
-        payload.queue_ids
-      )
-      return {
-        action: 'send',
-        data: {
-          ...data,
-          payload: {
-            ...payload,
-            documents: allowedDocuments,
-            queue_ids: keptIds,
-            queue_ids_by_doc: keptByDoc
-          }
-        },
-        ...(droppedIds.length > 0 ? { skippedQueueIds: droppedIds } : {})
-      }
-    }
-    return {
-      action: 'send',
-      data: { ...data, payload: { ...payload, documents: allowedDocuments } }
-    }
+  if (docIds.length > 0 && !openableSlug(rows[0] ?? null, recipientId, deps.now?.())) {
+    return { action: 'skip', reason: DOC_NOT_OPENABLE_REASON }
   }
   return { action: 'send', data }
 }
@@ -315,7 +251,7 @@ async function readRecipientForSendGate(
   }
 }
 
-export async function moveJobToDlq(
+async function moveJobToDlq(
   job: Pick<Job<EmailJobData>, 'id' | 'data'>,
   dlqData: EmailDLQData,
   settleReason: string,
@@ -477,18 +413,12 @@ export async function processEmailJob(
           ...new Set(data.payload.documents.map((doc) => doc.workspace_id).filter(Boolean))
         ]
         const rows = docIds.length > 0 ? await readPadRows(docIds) : []
-        const openable = openableDocIds(rows, data.payload.recipient_id)
-        const allowedDocIds = new Set(
-          data.payload.documents
-            .filter((doc) => openable.has(doc.workspace_id))
-            .map((doc) => doc.workspace_id)
+        const { keptQueueIds, droppedQueueIds } = reconcileDigestSendRows(
+          data.payload,
+          rows,
+          deps.now?.()
         )
-        const { keptIds, droppedIds } = partitionDigestQueueIds(
-          allowedDocIds,
-          data.payload.queue_ids_by_doc,
-          data.payload.queue_ids
-        )
-        await settleSentAndSkipped(keptIds, droppedIds)
+        await settleSentAndSkipped(keptQueueIds, droppedQueueIds)
       } else {
         await settleQueueRows(data, 'sent', undefined, { throwOnError: true })
       }

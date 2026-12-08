@@ -1,6 +1,7 @@
 /**
- * Worker-only email pgmq consumer: adaptive digest planning, zero-decode heading
- * resolution, per-batch decode caching, lazy 1-MGET settings, and status settles.
+ * Worker-only email pgmq transport adapter: 50-message batch prefetch with
+ * partial-batch isolation, stale/poison handling, immediate notification mapping,
+ * and port wiring into the deep Change digest module (`./digest.ts`).
  *
  * Strictly `hocuspocus-worker`-only — NEVER import from `rest-api`.
  */
@@ -12,11 +13,8 @@ import { config } from '../../config/env'
 import type { PrismaClient } from '../../generated/prisma/client'
 import { createComputeDocumentChanges } from '../../modules/document-changes/domain/computeDocumentChanges'
 import type { ComputeDocumentChanges, ComputeOutcome } from '../../modules/document-changes/types'
-import type {
-  DigestDocument,
-  DigestEmailRequest,
-  NotificationEmailRequest
-} from '../../types/email.types'
+import type { NotificationEmailRequest } from '../../types/email.types'
+import { parseLastVisitStamp } from '../changeWindow'
 import { chatLink, type ChatSource } from '../chatLink'
 import { captureUnknown } from '../instrument'
 import { WORKER_LARGE_DECODE_WAIT_MS } from '../largeDecodeGate'
@@ -25,51 +23,98 @@ import { maskEmail, maskEmailsIn } from '../maskEmail'
 import { type PadLinkRow, readPadLinkRows } from '../padLink'
 import {
   cachedInBatch,
+  chunkIds,
   createPgmqConsumer,
+  PGMQ_IN_CHUNK_SIZE,
   type PgmqConsumer,
   type PgmqConsumerContext,
+  type PgmqMessage,
   type PgmqRpcClient,
+  POSTGREST_MAX_ROWS,
+  prefetchChunkedMap,
+  prefetchPadLinkMap,
+  readActiveMessageIds,
   readMessageActiveSingle,
-  resolvePadRow
+  resolvePadRow,
+  settleOrWarn
 } from '../pgmqConsumer'
 import { getOwnerProfiles } from '../profiles'
 import { isUuid } from '../uuid'
 import { emailQueueIds, updateSupabaseEmailStatuses } from './delivery'
 import {
-  buildDigestDocuments,
   CONTENT_CHANGE_TYPE,
-  decideDigestOutcome,
+  deliverDigest,
   digestDocumentId,
-  type DigestDocumentMeta,
+  type DigestRawNotification,
   type DigestSettingsReader,
-  dropContentChanges,
-  enrichDigestDocuments,
+  DOC_NOT_OPENABLE_REASON,
   isTransientComputeFailure,
-  normaliseDigestFrequency,
   normaliseNotificationType,
-  planDigestMails,
   readDigestSettings,
-  resolveHeadingLabel,
-  type TransientComputeFailure,
-  visibleDigestDocuments
+  resolveHeadingLabel
 } from './digest'
-import {
-  createEmailBatchPrefetcher,
-  EMAIL_MAX_AGE_MS,
-  type EmailBatchPrefetch,
-  type EmailQueuePayload,
-  readChannelMeta,
-  readDigestLastVisitsSingle
-} from './pgmqBatch'
-import { deterministicJobId, queueEmail } from './queue'
-
-export type { EmailQueuePayload } from './pgmqBatch'
+import { queueEmail } from './queue'
 
 const POLL_INTERVAL_MS = 2000
 const BATCH_SIZE = 50
 const VISIBILITY_TIMEOUT = 180 // Seconds before message becomes visible again (covers slow digest compute)
 const EMAIL_PGMQ_CONCURRENCY = 2
 const EMAIL_PGMQ_MAX_READ_COUNT = 3
+const WORKSPACE_MEMBERS_RECIPIENT_CHUNK_SIZE = 20
+/** Mail older than this is skipped as stale so outages never send outdated alerts. */
+const EMAIL_MAX_AGE_MS = 24 * 60 * 60 * 1000
+
+export interface EmailQueuePayload {
+  queue_id?: string
+  to?: string
+  recipient_name?: string
+  recipient_id?: string
+  recipient_avatar_url?: string | null
+  recipient_avatar_updated_at?: string | null
+  sender_name?: string
+  sender_id?: string
+  sender_avatar_url?: string | null
+  sender_avatar_updated_at?: string | null
+  notification_type?: string
+  message_preview?: string
+  channel_id?: string | null
+  /** The exact-case documentId and the message; both absent on a row queued before #647. */
+  workspace_id?: string | null
+  message_id?: string | null
+  enqueued_at: string
+  // Set by compile_digest_emails; absent on a single-notification payload.
+  type?: 'digest'
+  recipient_email?: string
+  frequency?: string
+  queue_ids?: string[]
+  notifications?: DigestRawNotification[]
+}
+
+interface ChannelMeta {
+  workspace_id: string | null
+  heading_id: string | null
+}
+
+interface ChannelMetaRow extends ChannelMeta {
+  id: string
+}
+
+interface WorkspaceMemberVisitRow {
+  member_id?: string
+  workspace_id: string
+  last_connection_closed_at: string | null
+}
+
+interface EmailBatchPrefetch {
+  /** `undefined` when the Prisma prefetch slice failed; present keys map missing rows to `null`. */
+  padRows?: Map<string, PadLinkRow | null>
+  /** `undefined` when the channel prefetch slice failed; present keys map missing rows to `null`. */
+  channels?: Map<string, ChannelMeta | null>
+  /** `undefined` when the active-message prefetch slice failed. Covers only `isUuid` IDs. */
+  activeMessageIds?: ReadonlySet<string>
+  /** `undefined` or missing recipient key when chunk failed or hit PostgREST 1000-row cap. */
+  lastVisitsByRecipient?: Map<string, Map<string, Date | null>>
+}
 
 export interface EmailPgmqConsumerDeps {
   prisma: Pick<PrismaClient, 'documentMetadata' | 'documents' | '$queryRaw'>
@@ -85,7 +130,155 @@ export interface EmailPgmqConsumerDeps {
   logger?: Logger
 }
 
-/** Anchor digest `now` and `created_at` to `payload.enqueued_at` so redeliveries preserve dedupe. */
+/** Single-recipient Last left read when the batch prefetch slice failed or truncated. */
+async function readDigestLastVisitsSingle(
+  client: PgmqRpcClient,
+  recipientId: string,
+  documentIds: string[],
+  logger: Logger
+): Promise<Map<string, Date | null>> {
+  const visits = new Map<string, Date | null>()
+  if (!recipientId || documentIds.length === 0) return visits
+
+  const { data, error } = await client
+    .from('workspace_members')
+    .select('workspace_id, last_connection_closed_at')
+    .eq('member_id', recipientId)
+    .in('workspace_id', documentIds)
+    .is('left_at', null)
+
+  if (error) {
+    logger.warn({ err: error, recipientId }, 'Digest last-visit read failed')
+    return visits
+  }
+
+  for (const row of (data ?? []) as WorkspaceMemberVisitRow[]) {
+    visits.set(row.workspace_id, parseLastVisitStamp(row.last_connection_closed_at))
+  }
+  return visits
+}
+
+/** Per-batch cached read of `(workspace_id, heading_id)` for a channel. */
+function readChannelMeta(
+  client: PgmqRpcClient,
+  channelId: string,
+  ctx: PgmqConsumerContext<EmailBatchPrefetch>
+): Promise<ChannelMeta | null> {
+  const channels = ctx.batch?.channels
+  if (channels?.has(channelId)) {
+    return Promise.resolve(channels.get(channelId) ?? null)
+  }
+  return cachedInBatch(ctx.batchCache, `channel:${channelId}`, async () => {
+    const { data, error } = await client
+      .from('channels')
+      .select('workspace_id, heading_id')
+      .eq('id', channelId)
+      .maybeSingle()
+    if (error) throw error
+    if (!data) return null
+    return {
+      workspace_id: (data.workspace_id as string | null) ?? null,
+      heading_id: (data.heading_id as string | null) ?? null
+    }
+  })
+}
+
+function prefetchChannelMetas(
+  client: PgmqRpcClient,
+  channelIds: readonly string[],
+  logger: Logger
+): Promise<Map<string, ChannelMeta | null> | undefined> {
+  return prefetchChunkedMap<ChannelMetaRow, ChannelMeta | null>({
+    ids: channelIds,
+    // `channels.id` is varchar(36), so UUID filtering stays off here.
+    filterUuid: false,
+    fetchChunk: async (chunk) => {
+      const { data, error } = await client
+        .from('channels')
+        .select('id, workspace_id, heading_id')
+        .in('id', chunk)
+      if (error) throw error
+      return (data ?? []) as ChannelMetaRow[]
+    },
+    emptyValue: () => null,
+    applyRow: (map, row) => {
+      map.set(row.id, {
+        workspace_id: row.workspace_id ?? null,
+        heading_id: row.heading_id ?? null
+      })
+    },
+    logger,
+    label: 'Email batch channels'
+  })
+}
+
+function prefetchDigestLastVisits(
+  client: PgmqRpcClient,
+  docIdsByRecipient: ReadonlyMap<string, ReadonlySet<string>>,
+  logger: Logger
+): Promise<Map<string, Map<string, Date | null>> | undefined> {
+  return prefetchChunkedMap<WorkspaceMemberVisitRow, Map<string, Date | null>>({
+    ids: [...docIdsByRecipient.keys()],
+    chunkSize: WORKSPACE_MEMBERS_RECIPIENT_CHUNK_SIZE,
+    filterUuid: true,
+    maxRows: POSTGREST_MAX_ROWS,
+    fetchChunk: async (recipientChunk) => {
+      const docSet = new Set<string>()
+      for (const r of recipientChunk) {
+        for (const docId of docIdsByRecipient.get(r) ?? []) docSet.add(docId)
+      }
+      const docChunks = chunkIds([...docSet], PGMQ_IN_CHUNK_SIZE)
+      if (docChunks.length === 0) return { rows: [], truncated: false }
+
+      const rows: WorkspaceMemberVisitRow[] = []
+      let truncated = false
+      for (const docChunk of docChunks) {
+        const { data, error } = await client
+          .from('workspace_members')
+          .select('member_id, workspace_id, last_connection_closed_at')
+          .in('member_id', recipientChunk)
+          .in('workspace_id', docChunk)
+          .is('left_at', null)
+        if (error) throw error
+        const chunkRows = (data ?? []) as WorkspaceMemberVisitRow[]
+        if (chunkRows.length >= POSTGREST_MAX_ROWS) {
+          truncated = true
+          break
+        }
+        rows.push(...chunkRows)
+      }
+      return { rows, truncated }
+    },
+    emptyValue: () => new Map(),
+    applyRow: (byRecipient, row) => {
+      if (!row.member_id) return
+      byRecipient
+        .get(row.member_id)
+        ?.set(row.workspace_id, parseLastVisitStamp(row.last_connection_closed_at))
+    },
+    logger,
+    label: 'Email batch workspace_members'
+  })
+}
+
+function resolvePadRowsBatch(
+  prisma: Pick<PrismaClient, 'documentMetadata'>,
+  documentIds: string[],
+  ctx: PgmqConsumerContext<EmailBatchPrefetch>
+): Promise<PadLinkRow[]> {
+  const padRows = ctx.batch?.padRows
+  if (padRows && documentIds.every((id) => padRows.has(id))) {
+    return Promise.resolve(
+      documentIds.flatMap((id) => {
+        const row = padRows.get(id)
+        return row ? [row] : []
+      })
+    )
+  }
+  return readPadLinkRows(prisma, documentIds)
+}
+
+/** Anchor immediate-notification `created_at` to `payload.enqueued_at` so redeliveries preserve dedupe. */
 function resolveAnchorDate(enqueuedAt: string | undefined, now: () => number): Date {
   const parsed = enqueuedAt ? Date.parse(enqueuedAt) : Number.NaN
   return Number.isNaN(parsed) ? new Date(now()) : new Date(parsed)
@@ -128,6 +321,84 @@ export function createEmailPgmqConsumer(deps: EmailPgmqConsumerDeps): PgmqConsum
     }
   }
 
+  /** Prefetches all 4 batch slices with `Promise.allSettled` isolation plus wave-2 pad lookups. */
+  async function prepareBatch(
+    messages: readonly PgmqMessage<EmailQueuePayload>[],
+    ctx: { getClient: () => PgmqRpcClient | null }
+  ): Promise<EmailBatchPrefetch> {
+    const client = ctx.getClient()
+    if (!client) return {}
+
+    const knownDocIds = new Set<string>()
+    const channelIds = new Set<string>()
+    const messageIds = new Set<string>()
+    const digestDocIdsByRecipient = new Map<string, Set<string>>()
+
+    const currentNow = now()
+    for (const { payload } of messages) {
+      if (currentNow - Date.parse(payload.enqueued_at) > EMAIL_MAX_AGE_MS) continue
+      if (payload.type !== 'digest' && payload.notification_type === CONTENT_CHANGE_TYPE) continue
+
+      if (payload.type === 'digest') {
+        const docIds = (payload.notifications ?? []).flatMap((n) => digestDocumentId(n) ?? [])
+        for (const id of docIds) knownDocIds.add(id)
+        if (payload.recipient_id && docIds.length > 0) {
+          let set = digestDocIdsByRecipient.get(payload.recipient_id)
+          if (!set) {
+            set = new Set()
+            digestDocIdsByRecipient.set(payload.recipient_id, set)
+          }
+          for (const id of docIds) set.add(id)
+        }
+      } else {
+        if (payload.workspace_id) knownDocIds.add(payload.workspace_id)
+        if (payload.channel_id) channelIds.add(payload.channel_id)
+        if (payload.message_id) messageIds.add(payload.message_id)
+      }
+    }
+
+    const [padRes, channelRes, activeMsgRes, visitsRes] = await Promise.allSettled([
+      prefetchPadLinkMap(deps.prisma, [...knownDocIds]),
+      prefetchChannelMetas(client, [...channelIds], logger),
+      readActiveMessageIds(client, [...messageIds]),
+      prefetchDigestLastVisits(client, digestDocIdsByRecipient, logger)
+    ])
+
+    const batch: EmailBatchPrefetch = {
+      padRows: settleOrWarn(padRes, logger, 'Email batch pad metadata prefetch failed'),
+      channels: settleOrWarn(channelRes, logger, 'Email batch channels prefetch failed'),
+      activeMessageIds: settleOrWarn(
+        activeMsgRes,
+        logger,
+        'Email batch active messages prefetch failed'
+      ),
+      lastVisitsByRecipient: settleOrWarn(
+        visitsRes,
+        logger,
+        'Email batch last-visit prefetch failed'
+      )
+    }
+
+    // Wave 2: only when pre-#647 notifications surfaced extra `workspace_id` via `channels`.
+    if (batch.channels && batch.padRows) {
+      const extraDocIds = new Set<string>()
+      for (const meta of batch.channels.values()) {
+        if (meta?.workspace_id && !batch.padRows.has(meta.workspace_id)) {
+          extraDocIds.add(meta.workspace_id)
+        }
+      }
+      if (extraDocIds.size > 0) {
+        try {
+          await prefetchPadLinkMap(deps.prisma, [...extraDocIds], batch.padRows)
+        } catch (err) {
+          logger.warn({ err }, 'Email batch wave-2 pad metadata prefetch failed')
+        }
+      }
+    }
+
+    return batch
+  }
+
   /** A row queued before #647 names only its channel, so the document comes from there. */
   async function readChannelSource(
     client: PgmqRpcClient,
@@ -138,226 +409,88 @@ export function createEmailPgmqConsumer(deps: EmailPgmqConsumerDeps): PgmqConsum
     return { documentId: meta?.workspace_id ?? null, messageId: null }
   }
 
-  /**
-   * No single business id exists, so the BullMQ jobId is hashed from the recipient,
-   * frequency, resolved mode (`aggregate` vs `docKey`), and the message's whole queue id list.
-   * Transient errors leave un-handed-off rows in `processing` until `onPoison` settles them.
-   */
+  /** Thin pgmq transport adapter delegating Change digest logic to `./digest.ts`. */
   async function processDigestMessage(
     client: PgmqRpcClient,
     msgId: number,
     payload: EmailQueuePayload,
     ctx: PgmqConsumerContext<EmailBatchPrefetch>
   ): Promise<boolean> {
-    const recipientEmail = payload.recipient_email
-    const recipientId = payload.recipient_id
-    const queueIds = emailQueueIds(payload)
-    if (!recipientEmail || !recipientId) {
-      await settleStatuses(queueIds, {
-        status: 'skipped',
-        error_message: 'Missing recipient email or id'
-      })
-      logger.warn({ msgId }, 'Digest skipped; missing recipient email or id')
+    const outcome = await deliverDigest(
+      {
+        recipientId: payload.recipient_id,
+        recipientEmail: payload.recipient_email,
+        recipientName: payload.recipient_name,
+        recipientAvatarUrl: payload.recipient_avatar_url,
+        recipientAvatarUpdatedAt: payload.recipient_avatar_updated_at,
+        frequency: payload.frequency,
+        enqueuedAt: payload.enqueued_at,
+        queueIds: emailQueueIds(payload),
+        notifications: payload.notifications ?? [],
+        allowDefer: ctx.readCt < EMAIL_PGMQ_MAX_READ_COUNT,
+        logContext: { msgId }
+      },
+      {
+        readPadRows: (ids) => resolvePadRowsBatch(deps.prisma, ids, ctx),
+        readLastVisits: (reader, documentIds) => {
+          const prefetched = ctx.batch?.lastVisitsByRecipient?.get(reader)
+          if (prefetched) return Promise.resolve(prefetched)
+          return readDigestLastVisitsSingle(client, reader, documentIds, logger)
+        },
+        computeChanges: createBatchComputeChanges(ctx.batchCache),
+        readSettings: () =>
+          cachedInBatch(ctx.batchCache, 'digest-settings', () => readDigestSettings(deps.redis)),
+        enqueueMail: enqueue,
+        settleStatuses,
+        appUrl: resolveAppUrl(),
+        supabaseUrl: resolveSupabaseUrl(),
+        retentionDays: resolveRetentionDays(),
+        now,
+        logger
+      }
+    )
+
+    const maskedTo = payload.recipient_email ? maskEmail(payload.recipient_email) : undefined
+
+    if (outcome.status === 'skipped') {
+      if (outcome.reason === 'missing-recipient') {
+        logger.warn({ msgId }, 'Digest skipped; missing recipient email or id')
+      } else {
+        logger.info({ msgId, to: maskedTo }, 'Digest email skipped')
+      }
       return true
     }
 
-    const appUrl = resolveAppUrl()
-    const anchorDate = resolveAnchorDate(payload.enqueued_at, now)
-    const anchorIso = anchorDate.toISOString()
-    const frequency = normaliseDigestFrequency(payload.frequency)
-
-    try {
-      const notifications = payload.notifications || []
-
-      // One batched read for the whole batch (falling back per message if the batch slice failed),
-      // filtered by the audience rule once so private/trashed docs leave the digest whole.
-      let metaById = new Map<string, DigestDocumentMeta>()
-      let metaReadFailed = false
-      try {
-        const ids = [...new Set(notifications.flatMap((n) => digestDocumentId(n) ?? []))]
-        const padRows = ctx.batch?.padRows
-        const rows: PadLinkRow[] =
-          padRows && ids.every((id) => padRows.has(id))
-            ? ids.flatMap((id) => {
-                const row = padRows.get(id)
-                return row ? [row] : []
-              })
-            : await readPadLinkRows(deps.prisma, ids)
-        metaById = visibleDigestDocuments(rows, recipientId)
-      } catch (err) {
-        logger.error({ err, msgId }, 'Digest metadata read failed')
-        metaReadFailed = true
-      }
-
-      const supabaseUrl = resolveSupabaseUrl()
-      const recipientAvatarUrl =
-        resolveUserAvatarUrl(
-          {
-            id: recipientId,
-            avatarUrl: payload.recipient_avatar_url,
-            avatarUpdatedAt: payload.recipient_avatar_updated_at
-          },
-          supabaseUrl
-        ) ?? undefined
-
-      // Pure and built before compute, so the enrichment fallback below still carries pad links.
-      const {
-        documents: built,
-        queueIdsByDocument,
-        baselineByDocument
-      } = buildDigestDocuments(notifications, metaById, appUrl, supabaseUrl)
-      let enriched: DigestDocument[] = built
-      let deferReason: TransientComputeFailure | null = null
-      let failedChangeDocIds: string[] = []
-      try {
-        const result = await enrichDigestDocuments(built, {
-          computeChanges: createBatchComputeChanges(ctx.batchCache),
-          readLastVisits: (reader, documentIds) => {
-            const prefetched = ctx.batch?.lastVisitsByRecipient?.get(reader)
-            if (prefetched) return Promise.resolve(prefetched)
-            return readDigestLastVisitsSingle(client, reader, documentIds, logger)
-          },
-          logger,
-          appUrl,
-          recipientId,
-          frequency,
-          now: anchorDate,
-          retentionDays: resolveRetentionDays(),
-          baselineByDocument,
-          allowDefer: ctx.readCt < EMAIL_PGMQ_MAX_READ_COUNT
-        })
-        enriched = result.documents
-        deferReason = result.deferReason
-        failedChangeDocIds = result.failedChangeDocIds
-      } catch (err) {
-        // Never ship an unverified stub content_changes card; keep surviving chats only.
-        logger.warn({ err, msgId }, 'Digest content-change enrichment failed')
-        failedChangeDocIds = built
-          .filter((doc) => doc.content_changes)
-          .map((doc) => doc.workspace_id)
-        enriched = built.map(dropContentChanges)
-      }
-
-      const outcome = decideDigestOutcome({
-        documents: enriched,
-        metaReadFailed,
-        enrichmentDeferred: deferReason !== null
-      })
-
-      if (outcome.kind === 'defer') {
+    if (outcome.status === 'deferred') {
+      if (outcome.reason === 'all-changes-failed') {
         logger.warn(
           {
             msgId,
-            reason: metaReadFailed ? 'metadata-read-failed' : deferReason,
-            to: maskEmail(recipientEmail)
+            failedChangeDocIds: outcome.failedChangeDocIds,
+            readCt: ctx.readCt,
+            to: maskedTo
           },
-          'Digest deferred for retry'
+          'Digest has no surviving content after change compute failure'
         )
-        return false
+      } else if (outcome.reason !== 'error') {
+        logger.warn({ msgId, reason: outcome.reason, to: maskedTo }, 'Digest deferred for retry')
       }
-
-      if (outcome.kind === 'skip') {
-        if (failedChangeDocIds.length > 0) {
-          logger.warn(
-            { msgId, failedChangeDocIds, readCt: ctx.readCt, to: maskEmail(recipientEmail) },
-            'Digest has no surviving content after change compute failure'
-          )
-          return false
-        }
-        await settleStatuses(queueIds, {
-          status: 'skipped',
-          error_message: 'No digest content'
-        })
-        logger.info({ msgId, to: maskEmail(recipientEmail) }, 'Digest email skipped')
-        return true
-      }
-
-      // Lazy 1-MGET per batch: defer and skip arms never touch Redis.
-      const { grouping, maxKb } = await cachedInBatch(ctx.batchCache, 'digest-settings', () =>
-        readDigestSettings(deps.redis)
-      )
-      const plan = planDigestMails(outcome.documents, { grouping, queueIds, queueIdsByDocument })
-      const maxBytes = maxKb * 1024
-      const queueKey = [...queueIds].sort().join(',')
-
-      for (const { documents, queueIds: mailQueueIds } of plan.mails) {
-        const resolvedAggregate = documents.length > 1
-        const docKey = documents.map((document) => document.workspace_id).join(',')
-        const queueIdsByDoc = queueIdsByDocument
-          ? Object.fromEntries(
-              documents
-                .map(
-                  (doc) =>
-                    [doc.workspace_id, queueIdsByDocument.get(doc.workspace_id) ?? []] as const
-                )
-                .filter(([, ids]) => ids.length > 0)
-            )
-          : undefined
-        const digestPayload: DigestEmailRequest = {
-          to: recipientEmail,
-          recipient_name: payload.recipient_name || 'User',
-          recipient_id: recipientId,
-          ...(recipientAvatarUrl ? { recipient_avatar_url: recipientAvatarUrl } : {}),
-          frequency,
-          documents,
-          period_end: anchorIso,
-          queue_ids: mailQueueIds,
-          max_bytes: maxBytes,
-          ...(queueIdsByDoc && Object.keys(queueIdsByDoc).length > 0
-            ? { queue_ids_by_doc: queueIdsByDoc }
-            : {})
-        }
-        // Key digest jobId on the resolved mode so `'auto'` matches `'document'`/`'aggregate'` consistently.
-        const idempotencyJobId = resolvedAggregate
-          ? deterministicJobId('digest', recipientId, payload.frequency, queueKey)
-          : deterministicJobId('digest', recipientId, payload.frequency, docKey, queueKey)
-        // Without Redis the send runs inline and settles its rows; its failure is final.
-        await enqueue(
-          { type: 'digest', payload: digestPayload, created_at: anchorIso },
-          idempotencyJobId
-        )
-      }
-
-      // A mailed row stays 'processing' until the email worker hears from the provider.
-      // Settled after the loop, so a failed enqueue leaves these rows in 'processing' for retry.
-      const failedQueueIdSet =
-        failedChangeDocIds.length > 0 && queueIdsByDocument
-          ? new Set(failedChangeDocIds.flatMap((docId) => queueIdsByDocument.get(docId) ?? []))
-          : null
-      const failedLeftOver = failedQueueIdSet
-        ? plan.leftOver.filter((id) => failedQueueIdSet.has(id))
-        : []
-      const skippedLeftOver = failedQueueIdSet
-        ? plan.leftOver.filter((id) => !failedQueueIdSet.has(id))
-        : plan.leftOver
-      if (failedLeftOver.length > 0) {
-        await settleStatuses(failedLeftOver, {
-          status: 'failed',
-          error_message: 'Digest change compute failed on final attempt'
-        })
-      }
-      await settleStatuses(skippedLeftOver, {
-        status: 'skipped',
-        error_message: 'Not in any digest mail'
-      })
-      logger.info(
-        {
-          msgId,
-          grouping,
-          mails: plan.mails.length,
-          skipped: skippedLeftOver.length,
-          failed: failedLeftOver.length,
-          to: maskEmail(recipientEmail),
-          notifications: notifications.length
-        },
-        'Digest email queued from pgmq'
-      )
-      return true
-    } catch (err) {
-      logger.error({ err, msgId }, 'Error processing digest queue message')
-      // Keep rows in 'processing' on transient pgmq retries; `onPoison` settles 'failed' once exhausted.
       return false
     }
+
+    logger.info(
+      {
+        msgId,
+        grouping: outcome.grouping,
+        mails: outcome.mails,
+        skipped: outcome.skipped,
+        failed: outcome.failed,
+        to: maskedTo,
+        notifications: payload.notifications?.length ?? 0
+      },
+      'Digest email queued from pgmq'
+    )
+    return true
   }
 
   /** queue_id (the email_queue row id) is the stable BullMQ jobId. */
@@ -423,7 +556,7 @@ export function createEmailPgmqConsumer(deps: EmailPgmqConsumerDeps): PgmqConsum
     if (link.kind === 'leave-out') {
       await settleStatuses(emailQueueIds(payload), {
         status: 'skipped',
-        error_message: 'Document not openable by the reader'
+        error_message: DOC_NOT_OPENABLE_REASON
       })
       logger.info({ msgId }, 'Email skipped; the reader cannot open the document')
       return true
@@ -510,7 +643,7 @@ export function createEmailPgmqConsumer(deps: EmailPgmqConsumerDeps): PgmqConsum
     concurrency: EMAIL_PGMQ_CONCURRENCY,
     maxReadCount: EMAIL_PGMQ_MAX_READ_COUNT,
     getClient: deps.getClient,
-    prepareBatch: createEmailBatchPrefetcher({ prisma: deps.prisma, now, logger }),
+    prepareBatch,
     onPoison: async (payload, msgId, readCt) => {
       await settleStatuses(emailQueueIds(payload), {
         status: 'failed',
