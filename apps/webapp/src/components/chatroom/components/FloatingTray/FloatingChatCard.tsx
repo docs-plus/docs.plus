@@ -1,10 +1,8 @@
 import { ChatroomProvider } from '@components/chatroom/ChatroomContext'
 import ChannelComposer from '@components/chatroom/components/ChannelComposer/ChannelComposer'
-import { useRovingToolbar } from '@components/chatroom/components/ChatroomToolbar/hooks/useRovingToolbar'
 import MessageFeed from '@components/chatroom/components/MessageFeed/MessageFeed'
 import { useSectionEditors } from '@components/chatroom/hooks/useSectionEditors'
 import { composerEditorRegistry } from '@components/chatroom/services/composerEditorRegistry'
-import { resolveHeadingBreadcrumbs } from '@components/chatroom/utils/buildHeadingPath'
 import Button from '@components/ui/Button'
 import {
   ContextMenuDivider,
@@ -15,6 +13,7 @@ import {
 import { DropdownMenu } from '@components/ui/DropdownMenu'
 import useCopyToClipboard from '@hooks/useCopyToClipboard'
 import { usePresentUsers } from '@hooks/usePresentUsers'
+import { useRovingToolbar } from '@hooks/useRovingToolbar'
 import { Icons } from '@icons'
 import { useChannelUnread } from '@services/channelUnread'
 import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
@@ -30,11 +29,12 @@ import { twMerge } from '@utils/twMerge'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useFloatingHeadingChannel } from './useFloatingHeadingChannel'
+import { resolveFloatingHeadingBreadcrumbs } from './utils/floatingHubModel'
+import { useEditorHeadingRevision } from './utils/useEditorHeadingRevision'
 
 type Props = {
   win: ChatWindow
   isFocused: boolean
-  editorWidth: number
 }
 
 const FloatMenuAction = ({
@@ -64,7 +64,7 @@ const FloatMenuAction = ({
   )
 }
 
-export const FloatingChatCard = ({ win, isFocused, editorWidth }: Props) => {
+export const FloatingChatCard = ({ win, isFocused }: Props) => {
   const cardRef = useRef<HTMLDivElement>(null)
   const hoverPortalRef = useRef<HTMLDivElement>(null)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -72,16 +72,19 @@ export const FloatingChatCard = ({ win, isFocused, editorWidth }: Props) => {
   const workspaceId = useStore(selectDocumentId) ?? ''
   const docTitle = useStore((s) => s.settings.metadata?.title?.trim() || 'Document chat')
   const editor = useStore((s) => s.settings.editor.instance)
+  const headingRevision = useEditorHeadingRevision(editor)
   const canDockRight = useDesktopPadGeometry((g) => g.canDockRight)
 
   const isWorkspaceChat = Boolean(win.headingId && workspaceId && win.headingId === workspaceId)
   const liveCrumbs = useMemo(() => {
-    if (isWorkspaceChat) return null
-    if (editor && !editor.isDestroyed) {
-      return resolveHeadingBreadcrumbs(editor, win.headingId)
-    }
-    return win.headingPath.length > 0 ? win.headingPath : null
-  }, [editor, isWorkspaceChat, win.headingId, win.headingPath])
+    void headingRevision
+    return resolveFloatingHeadingBreadcrumbs(
+      editor,
+      win.headingId,
+      win.headingPath,
+      isWorkspaceChat
+    )
+  }, [editor, headingRevision, isWorkspaceChat, win.headingId, win.headingPath])
 
   const leafTitle = isWorkspaceChat
     ? docTitle
@@ -124,13 +127,11 @@ export const FloatingChatCard = ({ win, isFocused, editorWidth }: Props) => {
   }, [win.id])
 
   const handleShade = useCallback(() => {
-    composerEditorRegistry.flushDraft(win.id)
-    useFloatingWindowsStore.getState().shadeFloating(win.id, true, editorWidth)
-  }, [editorWidth, win.id])
+    headingChat.shadeFloating(win.id, true)
+  }, [win.id])
 
   const handleClose = useCallback(() => {
-    composerEditorRegistry.flushDraft(win.id)
-    useFloatingWindowsStore.getState().closeFloating(win.id)
+    headingChat.closeFloating(win.id)
   }, [win.id])
 
   const handleExpandFull = useCallback(() => {
@@ -144,6 +145,7 @@ export const FloatingChatCard = ({ win, isFocused, editorWidth }: Props) => {
         kind: 'heading',
         headingId: win.headingId,
         layout: side,
+        persistDock: true,
         focusComposer: true,
         syncUrl: 'replace'
       })
@@ -223,13 +225,13 @@ export const FloatingChatCard = ({ win, isFocused, editorWidth }: Props) => {
             {unreadCount > 0 && (
               <span
                 aria-hidden="true"
-                className="bg-base-content/[0.11] text-base-content inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-[10px] leading-none font-semibold tabular-nums">
+                className="bg-base-content/[0.11] text-base-content inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-xs leading-none font-semibold tabular-nums">
                 {formatCappedCount(unreadCount)}
               </span>
             )}
           </span>
           {subtitleText && (
-            <span className="text-base-content/60 truncate text-[11px] leading-tight">
+            <span className="text-base-content/60 truncate text-xs leading-tight">
               {subtitleText}
             </span>
           )}

@@ -43,6 +43,7 @@ type FloatingWindowsStore = ChatWindowsState & {
   clampOpenToViewport: (editorWidth: number) => void
   expandToFullChat: (headingId: string) => void
   restoreParkedTray: (promotedHeadingId: string | null, editorWidth: number) => boolean
+  restoreParkedTraySnapshot: (snapshot: readonly ChatWindow[] | null) => void
   popOutToFloating: (args: {
     headingId: string
     documentId: string
@@ -152,6 +153,10 @@ export const useFloatingWindowsStore = create<FloatingWindowsStore>((set, get) =
       )
     )
     return true
+  },
+
+  restoreParkedTraySnapshot: (snapshot) => {
+    set({ parkedTray: snapshot && snapshot.length > 0 ? snapshot.map((w) => ({ ...w })) : null })
   },
 
   popOutToFloating: (args) => {

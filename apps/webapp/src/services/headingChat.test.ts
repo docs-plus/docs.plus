@@ -6,7 +6,7 @@ jest.mock('@utils/arriveAtHeading', () => ({
 import { desktopPadGeometryActions, useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { type ChannelLookupPort, createHeadingChatController } from '@services/headingChat'
 import { padUrl } from '@services/padUrl'
-import { useAuthStore, useChatStore, useStore } from '@stores'
+import { useAuthStore, useChatStore, useFloatingWindowsStore, useStore } from '@stores'
 import type { CommentAnchorV1 } from '@types'
 import { arriveAtHeading, revealHeadingAncestors } from '@utils/arriveAtHeading'
 import { CHAT_DOCK_STORAGE_KEY } from '@utils/resolveDesktopPadGeometry'
@@ -46,6 +46,7 @@ beforeEach(() => {
   mockedRevealHeadingAncestors.mockReset()
   useChatStore.getState().resetPadChatState()
   useChatStore.getState().commitChatRoomClose({ clearMemories: true })
+  useFloatingWindowsStore.getState().resetAll()
   desktopPadGeometryActions.syncViewportMetrics(0, 0)
   desktopPadGeometryActions.setDesktopLayout('bottom', true)
   desktopPadGeometryActions.syncChatOpen(false)
@@ -59,6 +60,7 @@ beforeEach(() => {
 afterEach(() => {
   jest.restoreAllMocks()
   useChatStore.getState().commitChatRoomClose({ clearMemories: true })
+  useFloatingWindowsStore.getState().resetAll()
   desktopPadGeometryActions.syncViewportMetrics(0, 0)
   desktopPadGeometryActions.setDesktopLayout('bottom', true)
   desktopPadGeometryActions.syncChatOpen(false)
@@ -309,5 +311,69 @@ describe('headingChat', () => {
     controller.open({ kind: 'heading', headingId: 'h-2', unfoldAncestors: true })
     expect(mockedRevealHeadingAncestors).toHaveBeenCalledTimes(1)
     expect(mockedRevealHeadingAncestors).toHaveBeenCalledWith('h-2')
+  })
+
+  it('routes openFromTrigger to floating on Shift+click or whenever any floating room exists (including shaded)', () => {
+    const controller = createHeadingChatController({
+      channelLookup: { resolveHeadingId: async () => null }
+    })
+    desktopPadGeometryActions.syncViewportMetrics(1440, 900)
+
+    // No floating tray active -> plain click opens docked chat.
+    controller.openFromTrigger({ headingId: 'h-1' })
+    expect(useChatStore.getState().chatRoom.headingId).toBe('h-1')
+    expect(useFloatingWindowsStore.getState().floating).toHaveLength(0)
+
+    // Shift+click opens a floating room and closes the dock.
+    controller.openFromTrigger({ headingId: 'h-2', shiftKey: true })
+    expect(useChatStore.getState().chatRoom.headingId).toBeUndefined()
+    expect(useFloatingWindowsStore.getState().floating.map((w) => w.headingId)).toEqual(['h-2'])
+
+    // Shading all rooms still counts as an active floating tray -> plain click opens floating.
+    controller.collapseAllFloating()
+    expect(useFloatingWindowsStore.getState().floating[0]?.shaded).toBe(true)
+
+    controller.openFromTrigger({ headingId: 'h-3' })
+    expect(useChatStore.getState().chatRoom.headingId).toBeUndefined()
+    expect(useFloatingWindowsStore.getState().floating.map((w) => w.headingId)).toEqual([
+      'h-2',
+      'h-3'
+    ])
+  })
+
+  it('supports closeAllFloatingWithUndo and closeAllWithUndo (restoring parkedTray) and persists dock on persistDock', () => {
+    const controller = createHeadingChatController({
+      channelLookup: { resolveHeadingId: async () => null }
+    })
+    desktopPadGeometryActions.syncViewportMetrics(1440, 900)
+
+    controller.openFloating('h-1')
+    controller.openFloating('h-2')
+    const floatClose = controller.closeAllFloatingWithUndo()
+    expect(floatClose?.count).toBe(2)
+    expect(useFloatingWindowsStore.getState().floating).toHaveLength(0)
+
+    floatClose?.undo()
+    expect(useFloatingWindowsStore.getState().floating.map((w) => w.headingId)).toEqual([
+      'h-1',
+      'h-2'
+    ])
+
+    // Expand to Full Chat (parks floats) -> closeAllWithUndo -> undo restores parkedTray + Full Chat.
+    controller.expandFloatToFullChat('h-1')
+    expect(useFloatingWindowsStore.getState().parkedTray?.length).toBeGreaterThan(0)
+    const fullClose = controller.closeAllWithUndo()
+    expect(fullClose).not.toBeNull()
+    expect(useChatStore.getState().chatRoom.headingId).toBeUndefined()
+
+    fullClose?.undo()
+    expect(useChatStore.getState().chatRoom.headingId).toBe('h-1')
+    expect(useDesktopPadGeometry.getState().effectiveLayout).toBe('full')
+    expect(useFloatingWindowsStore.getState().parkedTray?.length).toBeGreaterThan(0)
+
+    // persistDock persists dock side when switching from floating to docked.
+    controller.open({ kind: 'heading', headingId: 'h-2', layout: 'right', persistDock: true })
+    expect(useDesktopPadGeometry.getState().preferredDock).toBe('right')
+    expect(window.localStorage.getItem(CHAT_DOCK_STORAGE_KEY)).toBe('right')
   })
 })

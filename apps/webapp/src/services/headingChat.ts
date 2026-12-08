@@ -1,4 +1,5 @@
 import { composerEditorRegistry } from '@components/chatroom/services/composerEditorRegistry'
+import { tocChatTriggerElement, tocRowLinkElement } from '@components/toc/tocDom'
 import { outlineOf } from '@components/toc/utils/outline'
 import { announcePolite } from '@components/ui/AppLiveAnnouncer'
 import {
@@ -45,6 +46,8 @@ export type HeadingChatHeadingIntent = {
   syncUrl?: 'replace' | 'push'
   /** Atomic desktop layout change in the same transition (ignored on mobile). */
   layout?: DesktopChatLayout | 'preferred'
+  /** Persist `'bottom' | 'right'` dock choice to `docsy:chat-dock` (ignored for `'full'`). */
+  persistDock?: boolean
   fetchMsgsFromId?: string
 }
 
@@ -82,11 +85,24 @@ export type LayoutTransitionOptions = {
 
 export type HeadingChatCloseMode = 'interactive' | 'silent' | 'access-revoked'
 
+export type HeadingChatTriggerOptions = {
+  headingId: string
+  shiftKey?: boolean
+  toggle?: boolean
+  focusComposer?: boolean
+}
+
 export interface HeadingChatController {
   open(intent: HeadingChatHeadingIntent | HeadingChatCommentIntent): void
   open(intent: HeadingChatLinkIntent): Promise<void>
   open(intent: HeadingChatOpenIntent): void | Promise<void>
+  openFromTrigger(options: HeadingChatTriggerOptions): void
   openFloating(headingId?: string, options?: { fetchMsgsFromId?: string }): void
+  shadeFloating(windowId: string, shaded: boolean): void
+  closeFloating(windowId: string): void
+  collapseAllFloating(): void
+  closeAllFloatingWithUndo(): { count: number; undo: () => void } | null
+  closeAllWithUndo(): { undo: () => void } | null
   expandFloatToFullChat(headingId: string): void
   popOutToFloating(headingId?: string): void
   setLayout(target: DesktopLayoutTarget, options?: LayoutTransitionOptions): boolean
@@ -218,13 +234,9 @@ export function createHeadingChatController(deps: {
   const focusHeadingChatTrigger = (headingId: string | undefined, deferForRail: boolean): void => {
     if (!headingId || typeof document === 'undefined') return
     const run = () => {
-      const escaped =
-        typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-          ? CSS.escape(headingId)
-          : headingId
       const candidates = [
-        document.querySelector<HTMLElement>(`.toc__chat-trigger[data-heading-id="${escaped}"]`),
-        document.querySelector<HTMLElement>(`.toc__row-link[data-id="${escaped}"]`),
+        tocChatTriggerElement(headingId),
+        tocRowLinkElement(headingId),
         document.querySelector<HTMLElement>('[data-toc-rail-reopen]'),
         document.querySelector<HTMLElement>(
           '.tableOfContents button:not([disabled]), .tableOfContents a[href]'
@@ -239,6 +251,11 @@ export function createHeadingChatController(deps: {
     }
     if (deferForRail) scheduleFrame(run)
     else run()
+  }
+
+  const closeDockedSession = (clearMemories: boolean): void => {
+    useChatStore.getState().commitChatRoomClose({ clearMemories })
+    desktopPadGeometryActions.syncChatOpen(false)
   }
 
   const close = (mode: HeadingChatCloseMode = 'interactive'): void => {
@@ -256,9 +273,10 @@ export function createHeadingChatController(deps: {
       useFloatingWindowsStore.getState().syncDockedClosed()
     }
     if (mode !== 'silent' || headingId) {
-      chatState.commitChatRoomClose({ clearMemories: mode !== 'silent' })
+      closeDockedSession(mode !== 'silent')
+    } else {
+      desktopPadGeometryActions.syncChatOpen(false)
     }
-    desktopPadGeometryActions.syncChatOpen(false)
 
     if (mode === 'interactive') {
       void padUrl.go({ kind: 'chatClosed', headingId: headingId ?? null })
@@ -270,6 +288,81 @@ export function createHeadingChatController(deps: {
     composerEditorRegistry.flushAllDrafts()
     useFloatingWindowsStore.getState().resetAll()
     close(mode)
+  }
+
+  const openFromTrigger = ({
+    headingId,
+    shiftKey = false,
+    toggle = true,
+    focusComposer
+  }: HeadingChatTriggerOptions): void => {
+    const isDesktop = !isMobileSurface()
+    const hasFloatingTray = useFloatingWindowsStore.getState().floating.length > 0
+    if (isDesktop && (shiftKey || hasFloatingTray)) {
+      openFloating(headingId)
+      return
+    }
+    open({
+      kind: 'heading',
+      headingId,
+      toggle,
+      focusComposer
+    })
+  }
+
+  const shadeFloating = (windowId: string, shaded: boolean): void => {
+    if (shaded) composerEditorRegistry.flushDraft(windowId)
+    const editorWidth = useDesktopPadGeometry.getState().editorWidth
+    useFloatingWindowsStore.getState().shadeFloating(windowId, shaded, editorWidth)
+  }
+
+  const closeFloating = (windowId: string): void => {
+    composerEditorRegistry.flushDraft(windowId)
+    useFloatingWindowsStore.getState().closeFloating(windowId)
+  }
+
+  const collapseAllFloating = (): void => {
+    composerEditorRegistry.flushAllDrafts()
+    useFloatingWindowsStore.getState().collapseAllFloating()
+  }
+
+  const closeAllFloatingWithUndo = (): { count: number; undo: () => void } | null => {
+    composerEditorRegistry.flushAllDrafts()
+    const snapshot = useFloatingWindowsStore.getState().closeAllFloating()
+    if (snapshot.length === 0) return null
+    return {
+      count: snapshot.length,
+      undo: () => {
+        const editorWidth = useDesktopPadGeometry.getState().editorWidth
+        useFloatingWindowsStore.getState().restoreFloatingSnapshot(snapshot, editorWidth)
+      }
+    }
+  }
+
+  const closeAllWithUndo = (): { undo: () => void } | null => {
+    composerEditorRegistry.flushAllDrafts()
+    const snapshotHeadingId = useChatStore.getState().chatRoom.headingId
+    const effectiveLayout = useDesktopPadGeometry.getState().effectiveLayout
+    const snapshotLayout = effectiveLayout === 'closed' ? 'preferred' : effectiveLayout
+    const snapshotParkedTray =
+      useFloatingWindowsStore.getState().parkedTray?.map((w) => ({ ...w })) ?? null
+
+    close('interactive')
+    if (!snapshotHeadingId) return null
+
+    return {
+      undo: () => {
+        if (snapshotParkedTray && snapshotParkedTray.length > 0) {
+          useFloatingWindowsStore.getState().restoreParkedTraySnapshot(snapshotParkedTray)
+        }
+        open({
+          kind: 'heading',
+          headingId: snapshotHeadingId,
+          layout: snapshotLayout,
+          syncUrl: 'replace'
+        })
+      }
+    }
   }
 
   const resolveHeadingPathForId = (headingId: string, workspaceId: string) => {
@@ -296,8 +389,7 @@ export function createHeadingChatController(deps: {
 
     // Exclusive mode: close any active Right/Bottom/Full Dock before opening a floating card.
     if (useChatStore.getState().chatRoom.headingId) {
-      useChatStore.getState().commitChatRoomClose({ clearMemories: false })
-      desktopPadGeometryActions.syncChatOpen(false)
+      closeDockedSession(false)
     }
 
     const editorWidth = useDesktopPadGeometry.getState().editorWidth
@@ -341,8 +433,7 @@ export function createHeadingChatController(deps: {
     padOverlays.dismissTransient()
 
     const editorWidth = useDesktopPadGeometry.getState().editorWidth
-    useChatStore.getState().commitChatRoomClose({ clearMemories: false })
-    desktopPadGeometryActions.syncChatOpen(false)
+    closeDockedSession(false)
     useFloatingWindowsStore.getState().popOutToFloating({
       headingId: targetId,
       documentId: workspaceId,
@@ -480,6 +571,7 @@ export function createHeadingChatController(deps: {
           fetchMsgsFromId: intent.fetchMsgsFromId,
           focusComposer: intent.focusComposer,
           layout: intent.layout,
+          persistDock: intent.persistDock,
           unfoldAncestors: intent.unfoldAncestors,
           scroll: intent.scrollToHeading ? 'heading' : undefined
         })
@@ -571,8 +663,7 @@ export function createHeadingChatController(deps: {
       composerEditorRegistry.flushAllDrafts()
       const activeHeadingId = useChatStore.getState().chatRoom.headingId ?? null
       const editorWidth = geo.editorWidth
-      useChatStore.getState().commitChatRoomClose({ clearMemories: false })
-      desktopPadGeometryActions.syncChatOpen(false)
+      closeDockedSession(false)
       useFloatingWindowsStore.getState().restoreParkedTray(activeHeadingId, editorWidth)
       void padUrl.go({ kind: 'chatClosed', headingId: activeHeadingId })
 
@@ -643,7 +734,13 @@ export function createHeadingChatController(deps: {
 
   return {
     open,
+    openFromTrigger,
     openFloating,
+    shadeFloating,
+    closeFloating,
+    collapseAllFloating,
+    closeAllFloatingWithUndo,
+    closeAllWithUndo,
     expandFloatToFullChat,
     popOutToFloating,
     setLayout,

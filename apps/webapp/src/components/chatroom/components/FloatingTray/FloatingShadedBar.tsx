@@ -1,36 +1,40 @@
-import { resolveHeadingBreadcrumbs } from '@components/chatroom/utils/buildHeadingPath'
 import Button from '@components/ui/Button'
 import { getComposerDraftPreview, subscribeComposerDrafts } from '@db/messageComposerDB'
 import { usePresentUsers } from '@hooks/usePresentUsers'
 import { Icons } from '@icons'
 import { useChannelUnread } from '@services/channelUnread'
-import { type ChatWindow, selectDocumentId, useFloatingWindowsStore, useStore } from '@stores'
+import { headingChat } from '@services/headingChat'
+import { type ChatWindow, selectDocumentId, useStore } from '@stores'
 import { formatCappedCount } from '@utils/formatCappedCount'
 import { useMemo, useSyncExternalStore } from 'react'
 
+import { resolveFloatingHeadingTitle } from './utils/floatingHubModel'
+import { useEditorHeadingRevision } from './utils/useEditorHeadingRevision'
+
 type Props = {
   win: ChatWindow
-  editorWidth: number
 }
 
 /**
  * In-Place Shaded Header Bar (`200×40px` fine / `212×44px` coarse).
  * Strictly unmounts `<ChatroomProvider>` (0 Realtime topics, frozen read cursors).
  */
-export const FloatingShadedBar = ({ win, editorWidth }: Props) => {
+export const FloatingShadedBar = ({ win }: Props) => {
   const workspaceId = useStore(selectDocumentId) ?? ''
   const docTitle = useStore((s) => s.settings.metadata?.title?.trim() || 'Document chat')
   const editor = useStore((s) => s.settings.editor.instance)
-  const isWorkspaceChat = Boolean(win.headingId && workspaceId && win.headingId === workspaceId)
+  const headingRevision = useEditorHeadingRevision(editor)
 
   const title = useMemo(() => {
-    if (isWorkspaceChat) return docTitle
-    if (editor && !editor.isDestroyed) {
-      const live = resolveHeadingBreadcrumbs(editor, win.headingId)?.at(-1)?.text?.trim()
-      if (live) return live
-    }
-    return win.headingPath.at(-1)?.text?.trim() || 'Section chat'
-  }, [docTitle, editor, isWorkspaceChat, win.headingId, win.headingPath])
+    void headingRevision
+    return resolveFloatingHeadingTitle({
+      editor,
+      headingId: win.headingId,
+      fallbackPath: win.headingPath,
+      workspaceId,
+      docTitle
+    })
+  }, [docTitle, editor, headingRevision, win.headingId, win.headingPath, workspaceId])
 
   const { unreadCount } = useChannelUnread({ headingId: win.headingId })
   const presentUsers = usePresentUsers(win.headingId)
@@ -41,12 +45,12 @@ export const FloatingShadedBar = ({ win, editorWidth }: Props) => {
   )
 
   const handleOpen = () => {
-    useFloatingWindowsStore.getState().shadeFloating(win.id, false, editorWidth)
+    headingChat.shadeFloating(win.id, false)
   }
 
   const handleClose = (e: React.MouseEvent) => {
     e.stopPropagation()
-    useFloatingWindowsStore.getState().closeFloating(win.id)
+    headingChat.closeFloating(win.id)
   }
 
   return (
@@ -62,17 +66,17 @@ export const FloatingShadedBar = ({ win, editorWidth }: Props) => {
         {presentUsers.length > 0 && (
           <span aria-hidden="true" className="bg-success size-1.5 shrink-0 rounded-full" />
         )}
-        <span className="text-base-content truncate text-xs font-medium">{title}</span>
+        <span className="text-base-content truncate text-sm font-medium">{title}</span>
         {unreadCount > 0 ? (
           <span
             aria-hidden="true"
-            className="bg-base-content/[0.11] text-base-content ml-auto inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-[10px] leading-none font-semibold tabular-nums">
+            className="bg-base-content/[0.11] text-base-content ml-auto inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-xs leading-none font-semibold tabular-nums">
             {formatCappedCount(unreadCount)}
           </span>
         ) : draftPreview ? (
           <span
             aria-hidden="true"
-            className="bg-primary/10 ml-auto shrink-0 rounded px-1 py-0.5 text-[10px] leading-none font-medium text-[var(--primary-ink)]">
+            className="bg-primary/10 rounded-field ml-auto shrink-0 px-1.5 py-0.5 text-xs leading-none font-medium text-[var(--primary-ink)]">
             Draft
           </span>
         ) : null}
@@ -83,10 +87,10 @@ export const FloatingShadedBar = ({ win, editorWidth }: Props) => {
         shape="square"
         size="xs"
         startIcon={Icons.close}
-        iconSize={13}
+        iconSize={14}
         aria-label={`Close ${title}`}
         onClick={handleClose}
-        className="text-base-content/60 hover:text-base-content hover:bg-base-200 rounded-field size-7 min-h-7 min-w-7 shrink-0 p-0 opacity-0 transition-opacity group-focus-within/shaded:opacity-100 group-hover/shaded:opacity-100 pointer-coarse:size-9 pointer-coarse:min-h-9 pointer-coarse:min-w-9 pointer-coarse:opacity-100"
+        className="text-base-content/60 hover:text-base-content hover:bg-base-200 rounded-field size-7 min-h-7 min-w-7 shrink-0 p-0 opacity-0 transition-opacity group-focus-within/shaded:opacity-100 group-hover/shaded:opacity-100 pointer-coarse:size-9 pointer-coarse:min-h-9 pointer-coarse:min-w-9 pointer-coarse:opacity-100 [&_svg]:stroke-[1.75]"
       />
     </div>
   )

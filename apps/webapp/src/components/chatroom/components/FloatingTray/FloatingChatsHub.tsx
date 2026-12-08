@@ -1,26 +1,40 @@
-import { resolveHeadingBreadcrumbs } from '@components/chatroom/utils/buildHeadingPath'
-import { headingLabel } from '@components/TipTap/placeholders'
 import * as toast from '@components/toast'
 import { outlineOf } from '@components/toc/utils/outline'
-import Button from '@components/ui/Button'
+import Button, { dangerGhostClassName } from '@components/ui/Button'
 import {
   Popover,
   PopoverContent,
   popoverPanelClassName,
   PopoverTrigger
 } from '@components/ui/Popover'
+import { ScrollArea } from '@components/ui/ScrollArea'
+import TextInput from '@components/ui/TextInput'
+import { Tooltip } from '@components/ui/Tooltip'
 import { getComposerDraftPreview, subscribeComposerDrafts } from '@db/messageComposerDB'
 import { Icons } from '@icons'
-import {
-  type ChatWindow,
-  selectDocumentId,
-  useChatStore,
-  useFloatingWindowsStore,
-  useStore
-} from '@stores'
+import { headingChat } from '@services/headingChat'
+import { type ChatWindow, selectDocumentId, useChatStore, useStore } from '@stores'
+import { formatCappedCount } from '@utils/formatCappedCount'
 import { twMerge } from '@utils/twMerge'
 import { resolveHeadingUnreadCount } from '@utils/unreadDisplay'
-import { useMemo, useState, useSyncExternalStore } from 'react'
+import {
+  type KeyboardEvent,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore
+} from 'react'
+
+import {
+  buildHubSectionOptions,
+  filterHubSectionOptions,
+  type HubSectionOption,
+  resolveFloatingHeadingTitle,
+  stepHubOptionIndex
+} from './utils/floatingHubModel'
+import { useEditorHeadingRevision } from './utils/useEditorHeadingRevision'
 
 const CLOSE_ALL_UNDO_MS = 5200
 
@@ -28,7 +42,6 @@ type Props = {
   overflowRooms: readonly ChatWindow[]
   allRooms: readonly ChatWindow[]
   showOverflow: boolean
-  editorWidth: number
 }
 
 const ParkedRoomRow = ({
@@ -52,98 +65,210 @@ const ParkedRoomRow = ({
   )
 
   return (
-    <li className="group/hubrow rounded-field hover:bg-base-200 flex items-center gap-1.5 px-2 py-1.5">
+    <li className="group/hubrow rounded-field hover:bg-base-200 flex items-center gap-1.5 px-2.5 py-2 transition-colors">
       <button
         type="button"
         onClick={onOpen}
-        className="focus-visible:ring-primary rounded-field min-w-0 flex-1 text-left focus-visible:ring-2 focus-visible:outline-none">
-        <span className="flex items-center gap-1.5">
-          <span className="text-base-content truncate text-sm font-medium">{title}</span>
-          {unread > 0 && (
-            <span className="bg-base-content/[0.11] text-base-content ml-auto inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-[10px] font-semibold tabular-nums">
-              {unread}
+        className="focus-visible:ring-primary rounded-field flex min-w-0 flex-1 items-start gap-2.5 text-left focus-visible:ring-2 focus-visible:outline-none">
+        <Icons.chatroom
+          size={16}
+          aria-hidden
+          className="text-base-content/60 mt-0.5 shrink-0 stroke-[1.75]"
+        />
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="flex items-center gap-2">
+            <span className="text-base-content truncate text-sm leading-5 font-medium">
+              {title}
+            </span>
+            {unread > 0 && (
+              <span className="bg-base-content/[0.11] text-base-content ml-auto inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-xs leading-none font-semibold tabular-nums">
+                {formatCappedCount(unread)}
+              </span>
+            )}
+          </span>
+          {draft && (
+            <span className="text-meta block truncate text-[var(--primary-ink)]">
+              Draft: {draft}
             </span>
           )}
         </span>
-        {draft && (
-          <span className="block truncate text-xs text-[var(--primary-ink)]">Draft: {draft}</span>
-        )}
       </button>
       <Button
         variant="ghost"
         shape="square"
         size="xs"
         startIcon={Icons.close}
-        iconSize={13}
+        iconSize={14}
         aria-label={`Close ${title}`}
         onClick={onClose}
-        className="text-base-content/60 hover:text-base-content hover:bg-base-300 rounded-field size-7 min-h-7 min-w-7 shrink-0 p-0"
+        className="text-base-content/60 hover:text-base-content hover:bg-base-300 focus-visible:ring-primary rounded-field size-7 min-h-7 min-w-7 shrink-0 border-0 p-0 focus-visible:ring-2 focus-visible:outline-none [&_svg]:stroke-[1.75]"
       />
     </li>
   )
 }
 
-export const FloatingChatsHub = ({ overflowRooms, allRooms, showOverflow, editorWidth }: Props) => {
+const SectionOptionRow = ({
+  option,
+  optionId,
+  highlighted,
+  onHover,
+  onSelect
+}: {
+  option: HubSectionOption
+  optionId: string
+  highlighted: boolean
+  onHover: () => void
+  onSelect: () => void
+}) => {
+  const unread = useChatStore((s) => resolveHeadingUnreadCount(option.id, s))
+  const Icon = option.isDocumentChat ? Icons.messagesSquare : Icons.chatroom
+
+  return (
+    <button
+      id={optionId}
+      type="button"
+      role="option"
+      aria-selected={option.windowState === 'open'}
+      tabIndex={-1}
+      onMouseEnter={onHover}
+      onClick={onSelect}
+      className={twMerge(
+        'hover:bg-base-200 focus-visible:ring-primary rounded-field text-base-content flex w-full cursor-pointer items-start gap-2.5 px-2.5 py-2 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none',
+        highlighted && 'bg-base-200'
+      )}>
+      <Icon
+        size={16}
+        aria-hidden
+        className={twMerge(
+          'mt-0.5 shrink-0 stroke-[1.75]',
+          option.windowState === 'open' ? 'text-[var(--primary-ink)]' : 'text-base-content/60'
+        )}
+      />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="line-clamp-2 text-sm leading-5 font-medium break-words">
+          {option.title}
+        </span>
+        {option.isDocumentChat && (
+          <span className="text-meta text-base-content/60 font-normal">Document chat</span>
+        )}
+      </span>
+      <span className="mt-0.5 flex shrink-0 items-center gap-1.5">
+        {unread > 0 && (
+          <span className="bg-base-content/[0.11] text-base-content inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-xs leading-none font-semibold tabular-nums">
+            {formatCappedCount(unread)}
+          </span>
+        )}
+        {option.windowState === 'open' && (
+          <span className="bg-primary/10 rounded-field px-1.5 py-0.5 text-xs leading-4 font-semibold text-[var(--primary-ink)]">
+            Open
+          </span>
+        )}
+        {option.windowState === 'shaded' && (
+          <span className="text-base-content/60 text-xs leading-4 font-medium">Collapsed</span>
+        )}
+      </span>
+    </button>
+  )
+}
+
+export const FloatingChatsHub = ({ overflowRooms, allRooms, showOverflow }: Props) => {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
+  const [highlightedIndex, setHighlightedIndex] = useState(0)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const listboxRef = useRef<HTMLDivElement>(null)
+  const baseId = useId()
+  const listboxId = `${baseId}-sections`
+
   const workspaceId = useStore(selectDocumentId) ?? ''
   const docTitle = useStore((s) => s.settings.metadata?.title?.trim() || 'Document chat')
   const editor = useStore((s) => s.settings.editor.instance)
+  const headingRevision = useEditorHeadingRevision(editor)
 
-  const resolveTitle = (win: ChatWindow) => {
-    if (win.headingId === workspaceId) return docTitle
-    if (editor && !editor.isDestroyed) {
-      const live = resolveHeadingBreadcrumbs(editor, win.headingId)?.at(-1)?.text?.trim()
-      if (live) return live
-    }
-    return win.headingPath.at(-1)?.text?.trim() || 'Section chat'
-  }
-
-  const sectionOptions = useMemo(() => {
-    const out: Array<{ id: string; title: string }> = []
-    if (workspaceId) out.push({ id: workspaceId, title: `${docTitle} — Document chat` })
-    if (editor && !editor.isDestroyed) {
-      for (const node of outlineOf(editor.state.doc)) {
-        if (!node.id || node.id === workspaceId) continue
-        out.push({ id: node.id, title: headingLabel({ text: node.text, level: node.level }) })
-      }
-    }
-    const needle = query.trim().toLowerCase()
-    if (!needle) return out
-    return out.filter((item) => item.title.toLowerCase().includes(needle))
-  }, [docTitle, editor, query, workspaceId])
-
-  const handleOpenSection = (headingId: string, title: string) => {
-    if (!workspaceId) return
-    useFloatingWindowsStore.getState().openFloating({
-      headingId,
-      documentId: workspaceId,
-      headingPath: headingId === workspaceId ? [] : [{ id: headingId, text: title }],
-      editorWidth
+  const resolveTitle = (win: ChatWindow) =>
+    resolveFloatingHeadingTitle({
+      editor,
+      headingId: win.headingId,
+      fallbackPath: win.headingPath,
+      workspaceId,
+      docTitle
     })
+
+  const sectionOptions = useMemo<HubSectionOption[]>(() => {
+    void headingRevision
+    const headings = editor && !editor.isDestroyed ? outlineOf(editor.state.doc) : []
+    const allOptions = buildHubSectionOptions({ workspaceId, docTitle, headings, allRooms })
+    return filterHubSectionOptions(allOptions, query)
+  }, [allRooms, docTitle, editor, headingRevision, query, workspaceId])
+
+  const clampedIndex =
+    sectionOptions.length > 0 ? Math.min(highlightedIndex, sectionOptions.length - 1) : -1
+
+  useEffect(() => {
+    if (!open || clampedIndex < 0) return
+    const activeEl = listboxRef.current?.querySelector<HTMLElement>(
+      `#${CSS.escape(`${baseId}-opt-${clampedIndex}`)}`
+    )
+    activeEl?.scrollIntoView({ block: 'nearest' })
+  }, [baseId, clampedIndex, open])
+
+  useEffect(() => {
+    if (!open) return
+    const raf = window.requestAnimationFrame(() => {
+      searchInputRef.current?.focus()
+    })
+    return () => window.cancelAnimationFrame(raf)
+  }, [open])
+
+  const handleOpenSection = (option: HubSectionOption) => {
+    if (!workspaceId) return
+    headingChat.openFloating(option.id)
     setOpen(false)
     setQuery('')
+    setHighlightedIndex(0)
+  }
+
+  const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (sectionOptions.length === 0) return
+
+    if (event.key === 'Enter') {
+      if (clampedIndex >= 0 && sectionOptions[clampedIndex]) {
+        event.preventDefault()
+        handleOpenSection(sectionOptions[clampedIndex])
+      }
+      return
+    }
+
+    const nextIndex = stepHubOptionIndex(clampedIndex, event.key, sectionOptions.length)
+    if (nextIndex !== null) {
+      event.preventDefault()
+      setHighlightedIndex(nextIndex)
+    }
   }
 
   const handleCollapseAll = () => {
-    useFloatingWindowsStore.getState().collapseAllFloating()
+    headingChat.collapseAllFloating()
     setOpen(false)
   }
 
   const handleCloseAll = () => {
-    const snapshot = useFloatingWindowsStore.getState().closeAllFloating()
+    const result = headingChat.closeAllFloatingWithUndo()
     setOpen(false)
-    if (snapshot.length === 0) return
+    if (!result) return
 
-    toast.Info(`Closed ${snapshot.length} chat${snapshot.length === 1 ? '' : 's'}`, {
+    toast.Info(`Closed ${result.count} chat${result.count === 1 ? '' : 's'}`, {
       id: 'floating-close-all-undo',
       duration: CLOSE_ALL_UNDO_MS,
       actionLabel: 'Undo',
-      onAction: () => {
-        useFloatingWindowsStore.getState().restoreFloatingSnapshot(snapshot, editorWidth)
-      }
+      onAction: result.undo
     })
   }
+
+  const triggerLabel = showOverflow
+    ? `Open chats hub (${overflowRooms.length} collapsed)`
+    : open
+      ? 'Close section chats'
+      : 'Open section chat'
 
   return (
     <Popover
@@ -151,108 +276,155 @@ export const FloatingChatsHub = ({ overflowRooms, allRooms, showOverflow, editor
       open={open}
       onOpenChange={(next) => {
         setOpen(next)
-        if (!next) setQuery('')
+        if (!next) {
+          setQuery('')
+          setHighlightedIndex(0)
+        }
       }}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          data-testid="floating-chats-hub"
-          aria-label={
-            showOverflow
-              ? `Open chats hub (${overflowRooms.length} collapsed)`
-              : 'Open section chat'
-          }
-          className={twMerge(
-            'border-base-300 bg-base-100 hover:bg-base-200 text-base-content focus-visible:ring-primary rounded-t-box pointer-events-auto relative z-[46] flex h-10 shrink-0 items-center justify-center gap-1 border border-b-0 shadow-[var(--shadow-tooltip)] transition-colors focus-visible:ring-2 focus-visible:outline-none pointer-coarse:h-11',
-            showOverflow
-              ? 'w-[60px] px-2 text-xs font-semibold tabular-nums pointer-coarse:w-[68px]'
-              : 'w-10 pointer-coarse:w-11'
-          )}>
-          {showOverflow ? (
-            <>
-              <Icons.chatroom size={14} aria-hidden className="text-base-content/70 shrink-0" />
-              <span>+{overflowRooms.length}</span>
-            </>
-          ) : (
-            <Icons.plus size={16} aria-hidden />
-          )}
-        </button>
-      </PopoverTrigger>
+      {/* Controlled `open` disables Popover's own `useClick`, so the trigger owns its toggle. */}
+      <Tooltip title={triggerLabel} placement="top" open={open ? false : undefined}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            data-testid="floating-chats-hub"
+            aria-label={triggerLabel}
+            aria-expanded={open}
+            onClick={() => setOpen((prev) => !prev)}
+            className={twMerge(
+              'border-base-300 bg-base-100 hover:bg-base-200 hover:border-base-content/20 text-base-content/70 hover:text-base-content focus-visible:ring-primary rounded-t-box pointer-events-auto relative z-[46] flex h-10 shrink-0 cursor-pointer items-center justify-center gap-1.5 border border-b-0 shadow-[var(--shadow-tooltip)] transition-colors focus-visible:ring-2 focus-visible:outline-none pointer-coarse:h-11',
+              open &&
+                'border-primary/40 bg-primary/10 hover:bg-primary/15 hover:border-primary/50 text-[var(--primary-ink)] hover:text-[var(--primary-ink)]',
+              showOverflow
+                ? 'text-meta w-[60px] px-2 font-semibold tabular-nums pointer-coarse:w-[68px]'
+                : 'w-10 pointer-coarse:w-11'
+            )}>
+            {showOverflow ? (
+              <>
+                <Icons.chatroom size={16} aria-hidden className="shrink-0 stroke-[1.75]" />
+                <span>+{overflowRooms.length}</span>
+              </>
+            ) : (
+              <Icons.plus
+                size={18}
+                aria-hidden
+                className={twMerge(
+                  'shrink-0 stroke-[1.75] motion-safe:transition-transform motion-safe:duration-150',
+                  open && 'rotate-45'
+                )}
+              />
+            )}
+          </button>
+        </PopoverTrigger>
+      </Tooltip>
       <PopoverContent
         aria-label="Chats hub"
         className={twMerge(
           popoverPanelClassName,
-          'z-50 flex w-[304px] max-w-[calc(100vw-1rem)] flex-col p-0'
+          'z-50 flex w-[340px] max-w-[calc(100vw-1rem)] flex-col p-0'
         )}>
         {overflowRooms.length > 0 && (
-          <div className="border-base-300/60 border-b p-2">
-            <p className="text-base-content/50 px-2 pb-1 text-[11px] font-semibold tracking-wide uppercase">
+          <div className="border-base-300 border-b p-1.5">
+            <p className="text-meta text-base-content/60 px-2.5 pt-1 pb-1 font-semibold">
               Collapsed chats
             </p>
-            <ul className="max-h-44 overflow-y-auto">
-              {overflowRooms.map((win) => (
-                <ParkedRoomRow
-                  key={win.id}
-                  win={win}
-                  workspaceId={workspaceId}
-                  title={resolveTitle(win)}
-                  onOpen={() => {
-                    useFloatingWindowsStore.getState().shadeFloating(win.id, false, editorWidth)
-                    setOpen(false)
-                  }}
-                  onClose={() => useFloatingWindowsStore.getState().closeFloating(win.id)}
-                />
-              ))}
-            </ul>
+            <ScrollArea scrollbarSize="thin" preserveWidth={false} className="max-h-44">
+              <ul>
+                {overflowRooms.map((win) => (
+                  <ParkedRoomRow
+                    key={win.id}
+                    win={win}
+                    workspaceId={workspaceId}
+                    title={resolveTitle(win)}
+                    onOpen={() => {
+                      headingChat.shadeFloating(win.id, false)
+                      setOpen(false)
+                    }}
+                    onClose={() => headingChat.closeFloating(win.id)}
+                  />
+                ))}
+              </ul>
+            </ScrollArea>
           </div>
         )}
 
-        <div className="p-2">
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Open section chat…"
+        <div className="border-base-300 shrink-0 border-b p-2">
+          <TextInput
+            ref={searchInputRef}
+            ghost
+            size="sm"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={open}
+            aria-controls={listboxId}
+            aria-activedescendant={clampedIndex >= 0 ? `${baseId}-opt-${clampedIndex}` : undefined}
             aria-label="Filter sections to open chat"
-            className="input input-sm bg-base-200/70 border-base-300 rounded-field w-full text-xs"
+            placeholder="Open section chat…"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value)
+              setHighlightedIndex(0)
+            }}
+            onKeyDown={handleSearchKeyDown}
+            autoComplete="off"
+            startIcon={
+              <Icons.search size={16} className="text-base-content/60 shrink-0" aria-hidden />
+            }
+            endIcon={
+              query ? (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => {
+                    setQuery('')
+                    setHighlightedIndex(0)
+                    searchInputRef.current?.focus()
+                  }}
+                  className="text-base-content/60 hover:text-base-content rounded-field inline-flex size-5 items-center justify-center">
+                  <Icons.close size={14} aria-hidden />
+                </button>
+              ) : undefined
+            }
           />
-          <ul className="mt-1.5 max-h-44 overflow-y-auto">
-            {sectionOptions.length === 0 ? (
-              <li className="text-base-content/50 px-2 py-2 text-xs">No matching sections</li>
-            ) : (
-              sectionOptions.map((item) => (
-                <li key={item.id}>
-                  <button
-                    type="button"
-                    onClick={() => handleOpenSection(item.id, item.title)}
-                    className="hover:bg-base-200 focus-visible:ring-primary rounded-field text-base-content flex w-full items-center gap-2 px-2 py-1.5 text-left text-xs font-medium focus-visible:ring-2 focus-visible:outline-none">
-                    <Icons.chatroom
-                      size={13}
-                      aria-hidden
-                      className="text-base-content/50 shrink-0"
-                    />
-                    <span className="truncate">{item.title}</span>
-                  </button>
-                </li>
-              ))
-            )}
-          </ul>
         </div>
 
+        <ScrollArea scrollbarSize="thin" preserveWidth={false} className="max-h-72">
+          <div
+            ref={listboxRef}
+            id={listboxId}
+            role="listbox"
+            aria-label="Section chats"
+            className="flex flex-col gap-0.5 p-1.5">
+            {sectionOptions.length === 0 ? (
+              <div className="text-base-content/60 px-2.5 py-3 text-sm">No matching sections.</div>
+            ) : (
+              sectionOptions.map((option, index) => (
+                <SectionOptionRow
+                  key={option.id}
+                  option={option}
+                  optionId={`${baseId}-opt-${index}`}
+                  highlighted={index === clampedIndex}
+                  onHover={() => setHighlightedIndex(index)}
+                  onSelect={() => handleOpenSection(option)}
+                />
+              ))
+            )}
+          </div>
+        </ScrollArea>
+
         {allRooms.length >= 2 && (
-          <div className="border-base-300/60 flex items-center justify-between gap-2 border-t px-2.5 py-2">
+          <div className="border-base-300 flex items-center justify-between gap-2 border-t px-2.5 py-2">
             <Button
               variant="ghost"
-              size="xs"
+              size="sm"
               onClick={handleCollapseAll}
-              className="text-base-content/75 hover:text-base-content rounded-field text-xs">
+              className="text-meta text-base-content/70 hover:text-base-content rounded-field font-semibold">
               Collapse all
             </Button>
             <Button
               variant="ghost"
-              size="xs"
+              size="sm"
               onClick={handleCloseAll}
-              className="text-error hover:bg-error/10 rounded-field text-xs">
+              className={twMerge('text-meta rounded-field font-semibold', dangerGhostClassName)}>
               Close all
             </Button>
           </div>
