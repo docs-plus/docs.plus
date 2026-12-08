@@ -99,7 +99,7 @@ The `title` becomes the `#` heading, and `markdown`, if given, follows it. The M
 - Every edit tool checks the section `rev`. `replace_text` returns the new `rev`, so a second text edit needs no new read. `edit_blocks`, `move_block` and `rewrite_section` return no `rev`: each renumbers blocks, and an agent that reused its old numbers could change the wrong block. So it must read the section again.
 - `read_document` escapes Markdown characters, such as `snake\_case`. `replace_text` first looks for `old_text` as given, and if that finds nothing, it tries again with those escapes removed.
 
-**Pictures.** Markdown image syntax writes a picture. Add `{width=830 height=467}` on the image line to keep its size; without it the pad draws 320×240. See [Media in Markdown](../media-in-markdown.md).
+**Pictures and media.** Only docs.plus upload URLs embed as a picture, video or audio on AI writes; outside image, video and audio URLs are written as plain links, and the tool reply notes the change. Known embed players (YouTube, Vimeo, Loom, X, Spotify, SoundCloud) stay players. For a docs.plus picture, add `{width=830 height=467}` on the image line to keep its size; without it the pad draws 320×240. See [Media in Markdown](../media-in-markdown.md).
 
 **Diagrams.** A fenced code block whose language is exactly `mermaid` becomes a [diagram](../diagrams.md) in the pad. `read_document` returns it as the same fence. Before a write, the server parses each diagram with [Pele](https://pele.run), the renderer the pad uses. It checks the Markdown of `create_document`, `append_to_document`, `edit_blocks` and `rewrite_section`, at any depth. For `replace_text`, it checks the diagram source after the change. A diagram is refused, and nothing is written, when:
 

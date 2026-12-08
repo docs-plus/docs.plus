@@ -6,8 +6,11 @@ import {
   needsAgentGrantLookup,
   resolveAgentDocumentAccess
 } from '../../../lib/documentAccess'
+import { notFoundText } from '../domain/formatText'
 import { findDocumentBySlug } from '../infra/documentStore'
 import type { Caller, RefusalOutcome, ServerFactoryDeps, ToolContext, ToolOutcome } from '../types'
+
+export { notFoundText }
 
 // A result that carries text people wrote passes no structuredContent: some hosts then show
 // the model only structuredContent, so the text and its data frame would never reach it.
@@ -38,9 +41,6 @@ class ToolRefusal extends Error {
 export const refuse = (text: string, outcome: RefusalOutcome = 'tool-error'): never => {
   throw new ToolRefusal(text, outcome)
 }
-
-export const notFoundText = (slug: string): string =>
-  `slug: no document "${slug}" is open to you. Call find_documents to list your documents.`
 
 // Maintainer ruling 2026-09-23. Text an agent reads could steer it to leak data.
 // So a connected app writes and posts only in the caller's own documents.

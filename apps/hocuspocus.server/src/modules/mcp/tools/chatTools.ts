@@ -11,7 +11,6 @@ import {
   replaceLineBreaks
 } from '../domain/formatText'
 import { buildOutline } from '../domain/outline'
-import { toChatPost } from '../domain/toChatPost'
 import {
   type ChatMessage,
   type ChatStore,
@@ -26,6 +25,17 @@ import { refuse, reply, sectionIdField, slugField, toolError } from './toolConte
 const MAX_CHAT_POST_CHARS = 2000
 // The `messages.html` check constraint.
 const MAX_CHAT_HTML_CHARS = 3000
+
+// Plain text to the stored post body: strips `<>` (like the webapp) and `@` so an agent
+// cannot fire mention or @everyone notifications, keeping paragraph lines in `html`.
+const toChatPost = (text: string): { content: string; html: string } => {
+  const content = text.replace(/\r\n?/g, '\n').replace(/[@<>]/g, '').trim()
+  const html = content
+    .split('\n')
+    .map((line) => `<p>${line.replace(/&/g, '&amp;')}</p>`)
+    .join('')
+  return { content, html }
+}
 
 // A chat insert is visible at once, so the read can come straight away.
 const CHAT_NOT_CONFIRMED_TEXT =

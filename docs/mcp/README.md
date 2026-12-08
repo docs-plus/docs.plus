@@ -235,6 +235,7 @@ You ask in your own words. To point at one document, paste its link or give its 
 - A chat post can notify room members who follow every message and are away. The post has every `@` removed, so it never sends a mention or `@everyone` notification.
 - It can see your name, profile picture and email address. It never gets a phone number.
 - Pictures, videos and other media show as a placeholder such as `[image]`, `[image: <alt>]`, `[upload in progress]` or `[file]`. The AI app never gets a media link.
+- Outside image, video and audio URLs written by an AI app become plain links so readers' browsers do not fetch outside hosts on render. docs.plus uploads and known embed players stay as they are.
 - Text the AI app reads leaves docs.plus. The AI app's provider handles it under its own terms. docs.plus does not control that.
 
 ## Disconnect

@@ -41,6 +41,7 @@ export const init = (deps: InitDeps): InitResult => {
       chat: deps.supabase ? createChatStore(deps.supabase) : null,
       computeChanges: deps.computeChanges,
       retentionDays: deps.retentionDays,
+      publicBaseUrl: deps.publicBaseUrl,
       appUrl: deps.appUrl,
       version: deps.version
     })

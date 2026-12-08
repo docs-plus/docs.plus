@@ -14,9 +14,13 @@ import type {
 } from '../document-changes/types'
 import type { ContentClient } from '../document-content'
 import type { WriteAccessMirror } from '../document-content/infra/contentStore'
+import type { ApplyActor, TiptapDocJson } from '../document-content/types'
 
 /** The most text one read returns: a document, a section or a chat page. */
 export const MAX_READ_CHARS = 100_000
+
+/** Maximum documents returned by `find_documents`. */
+export const MAX_FIND_LIMIT = 50
 
 /** Sections past ~80,000 tokens (4 chars/token estimate) carry a quiet warning (#380). */
 export const VERY_LONG_SECTION_CHARS = 320_000
@@ -123,6 +127,8 @@ export interface ServerFactoryDeps {
   chat: ChatStore | null
   computeChanges: ComputeDocumentChanges
   retentionDays: number
+  /** `PUBLIC_RESTAPI_URL`, origin only, used to distinguish docs.plus media uploads (#695). */
+  publicBaseUrl?: string | null
   appUrl: string
   version: string
 }
@@ -145,8 +151,111 @@ export interface ToolContext {
   loadContent: (doc: DocumentRecord) => Promise<JSONContent>
 }
 
-/** Why a Markdown fragment cannot be written: its title rule, or no content. */
-export type FragmentProblem = 'empty' | 'missing-title' | 'extra-title' | 'title-not-allowed'
+/** Result of rewriting outside media nodes to plain links on MCP Markdown writes (#695). */
+export interface DowngradeOutsideMediaResult {
+  doc: TiptapDocJson
+  downgraded: number
+}
+
+export interface CreateDocumentOutput extends Record<string, unknown> {
+  slug: string
+  title: string
+  url: string
+  version: number
+  private: boolean
+}
+
+export interface WriteDocumentOutput extends Record<string, unknown> {
+  slug: string
+  version: number | null
+  rev: string | null
+}
+
+export type DocumentOperationResult<T extends Record<string, unknown> = never> =
+  { ok: true; text: string; structured?: T } | { ok: false; text: string; outcome: RefusalOutcome }
+
+export interface DocumentOperationsPorts {
+  caller: Caller
+  requestId?: string
+  appUrl: string
+  publicBaseUrl?: string | null
+  retentionDays: number
+  logger: Logger
+  openDocument: (slug: string, need: 'read' | 'write') => Promise<DocumentRecord>
+  loadContent: (doc: DocumentRecord) => Promise<JSONContent>
+  listDocuments: (args: {
+    scope: 'mine' | 'public'
+    callerId: string
+    isAnonymous?: boolean
+    query?: string
+    limit: number
+  }) => Promise<DocumentListing[]>
+  createDocument: (args: {
+    title: string
+    content: TiptapDocJson
+    actor: ApplyActor
+    isPrivate?: boolean
+  }) => Promise<
+    | { status: 'created'; document: { slug: string } }
+    | { status: 'invalid-content'; detail: string }
+  >
+  applyContent: ContentClient['apply']
+  readLastVisit: ((documentId: string, memberId: string) => Promise<Date | null>) | null
+  computeChanges: ComputeDocumentChanges
+  now?: () => Date
+}
+
+export interface DocumentOperations {
+  findDocuments: (args: {
+    query?: string
+    scope: 'mine' | 'public'
+    limit: number
+  }) => Promise<DocumentOperationResult>
+  createDocument: (args: {
+    title: string
+    markdown?: string
+    private: boolean
+  }) => Promise<DocumentOperationResult<CreateDocumentOutput>>
+  getOutline: (args: { slug: string }) => Promise<DocumentOperationResult>
+  readDocument: (args: {
+    slug: string
+    sectionId?: string
+    maxChars?: number
+  }) => Promise<DocumentOperationResult>
+  getChanges: (args: { slug: string; since?: string }) => Promise<DocumentOperationResult>
+  appendToDocument: (args: {
+    slug: string
+    markdown: string
+  }) => Promise<DocumentOperationResult<WriteDocumentOutput>>
+  editBlocks: (args: {
+    slug: string
+    sectionId: string
+    rev: string
+    afterBlock: number
+    removeBlocks: number
+    markdown: string
+  }) => Promise<DocumentOperationResult<WriteDocumentOutput>>
+  replaceText: (args: {
+    slug: string
+    sectionId: string
+    rev: string
+    oldText: string
+    newText: string
+  }) => Promise<DocumentOperationResult<WriteDocumentOutput>>
+  moveBlock: (args: {
+    slug: string
+    sectionId: string
+    rev: string
+    from: number
+    afterBlock: number
+  }) => Promise<DocumentOperationResult<WriteDocumentOutput>>
+  rewriteSection: (args: {
+    slug: string
+    sectionId: string
+    rev: string
+    markdown: string
+  }) => Promise<DocumentOperationResult<WriteDocumentOutput>>
+}
 
 /** A document row as the tools see it: enough to resolve a slug and decide access. */
 export interface DocumentRecord {
