@@ -13,17 +13,20 @@ const BROWSER_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/
 const REPO_ROOT = new URL('../../../../', import.meta.url).pathname
 
 const rpcCalls: string[] = []
+const disconnectServiceRoleStub = {
+  rpc: async (name: string) => {
+    rpcCalls.push(name)
+    return { data: name === 'enqueue_document_view' ? { view_id: 'view-1' } : true, error: null }
+  }
+}
+let serviceRoleClient: typeof disconnectServiceRoleStub | null = null
 
-// Sticky across files in one `bun test` run, so keep every export other suites read.
+// Sticky across files in one `bun test` run, so keep every export other suites read
+// and scope the stub to this suite's lifecycle so later files do not hit an rpc-only client.
 mock.module('../../src/lib/supabase', () => ({
   SUPABASE_FETCH_TIMEOUT_MS: 10_000,
   getAnonClient: () => null,
-  getServiceRoleClient: () => ({
-    rpc: async (name: string) => {
-      rpcCalls.push(name)
-      return { data: name === 'enqueue_document_view' ? { view_id: 'view-1' } : true, error: null }
-    }
-  })
+  getServiceRoleClient: () => serviceRoleClient
 }))
 
 const { DocumentViewsExtension } = await import('../../src/extensions/document-views.extension')
@@ -73,6 +76,7 @@ describe('one client close', () => {
   let stampedBefore = 0
 
   beforeAll(async () => {
+    serviceRoleClient = disconnectServiceRoleStub
     await server.listen()
     stampedBefore = await stamped()
 
@@ -99,6 +103,7 @@ describe('one client close', () => {
   }, 20_000)
 
   afterAll(async () => {
+    serviceRoleClient = null
     setSystemTime()
     await server.destroy()
   })

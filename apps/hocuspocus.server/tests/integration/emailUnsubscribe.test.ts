@@ -16,40 +16,49 @@ const DOC_ID = 'Zrl8S6a5609d4ViFEf5'
 
 let rpcCalls: Array<{ name: string; args: Record<string, unknown> }> = []
 let rpcError: Error | null = null
+let serviceRoleClient: {
+  rpc: (
+    name: string,
+    args: Record<string, unknown>
+  ) => Promise<{ data: unknown; error: Error | null }>
+} | null = null
 
-// Sticky across files in one `bun test` run, so keep every export other suites read.
+const unsubscribeServiceRoleStub = {
+  rpc: async (name: string, args: Record<string, unknown>) => {
+    rpcCalls.push({ name, args })
+    if (rpcError) {
+      return { data: null, error: rpcError }
+    }
+    const action = String(args.p_action)
+    const prev =
+      action === 'undo'
+        ? null
+        : action === 'unfollow_doc'
+          ? { content_email_muted_at: null }
+          : { email_frequency: 'daily' }
+    return {
+      data: {
+        success: true,
+        user_id: args.p_user_id,
+        action,
+        email: 'j***@example.com',
+        prev,
+        message:
+          action === 'undo'
+            ? 'Your previous email preference has been restored.'
+            : 'You have been unsubscribed.'
+      },
+      error: null
+    }
+  }
+}
+
+// Sticky across files in one `bun test` run, so keep every export other suites read
+// and scope the stub to this suite's lifecycle so later files do not hit an rpc-only client.
 mock.module('../../src/lib/supabase', () => ({
   SUPABASE_FETCH_TIMEOUT_MS: 10_000,
   getAnonClient: () => null,
-  getServiceRoleClient: () => ({
-    rpc: async (name: string, args: Record<string, unknown>) => {
-      rpcCalls.push({ name, args })
-      if (rpcError) {
-        return { data: null, error: rpcError }
-      }
-      const action = String(args.p_action)
-      const prev =
-        action === 'undo'
-          ? null
-          : action === 'unfollow_doc'
-            ? { content_email_muted_at: null }
-            : { email_frequency: 'daily' }
-      return {
-        data: {
-          success: true,
-          user_id: args.p_user_id,
-          action,
-          email: 'j***@example.com',
-          prev,
-          message:
-            action === 'undo'
-              ? 'Your previous email preference has been restored.'
-              : 'You have been unsubscribed.'
-        },
-        error: null
-      }
-    }
-  })
+  getServiceRoleClient: () => serviceRoleClient
 }))
 
 // `config` is read once per process, and an earlier suite may already have loaded it.
@@ -65,6 +74,7 @@ describe('email unsubscribe routes', () => {
   let token: string
 
   beforeAll(async () => {
+    serviceRoleClient = unsubscribeServiceRoleStub
     emailConfig.unsubscribeSecret = SECRET
     emailConfig.unsubscribeSecretPrevious = ''
     const { default: emailRouter } = await import('../../src/api/email')
@@ -74,6 +84,7 @@ describe('email unsubscribe routes', () => {
   })
 
   afterAll(() => {
+    serviceRoleClient = null
     emailConfig.unsubscribeSecret = originalSecret
     emailConfig.unsubscribeSecretPrevious = originalPreviousSecret
   })
