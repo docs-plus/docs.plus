@@ -48,79 +48,91 @@ const AccessControl = () => {
     (state) => state.workspaceSettings.channels.get(channelId) ?? null
   )
 
-  if (error) return null
+  const resolveContent = (): React.ReactNode => {
+    if (error) return null
 
-  const skeleton = <ChatroomComposerSkeleton variant={variant} />
-  if (!isChannelDataLoaded) return skeleton
-  if (!canComment) {
-    const sectionDetailsOpen =
-      effectiveLayout === 'full' && inspectorMode !== 'closed' && inspectorTab === 'section'
-    const showViewInDoc =
-      variant === 'desktop' &&
-      effectiveLayout === 'full' &&
-      Boolean(headingId) &&
-      !sectionDetailsOpen
+    const skeleton = <ChatroomComposerSkeleton variant={variant} />
+    if (!isChannelDataLoaded) return skeleton
+    if (!canComment) {
+      const sectionDetailsOpen =
+        effectiveLayout === 'full' && inspectorMode !== 'closed' && inspectorTab === 'section'
+      const showViewInDoc =
+        variant === 'desktop' &&
+        effectiveLayout === 'full' &&
+        Boolean(headingId) &&
+        !sectionDetailsOpen
 
-    return isViewOnly ? (
-      <ChannelInfoSurface
-        icon={Icons.eye}
-        message="You have view-only access to this document."
-        action={
-          showViewInDoc && headingId ? (
-            <button
-              type="button"
-              onClick={() =>
-                headingChat.setLayout('reveal-document', {
-                  focusMain: 'always',
-                  afterReveal: () => arriveAtHeading(headingId)
-                })
-              }
-              className="ml-1 font-medium whitespace-nowrap text-[var(--primary-ink)] hover:underline">
-              View in doc
-            </button>
-          ) : undefined
-        }
-      />
-    ) : (
-      <ChannelInfoSurface
-        icon={Icons.alert}
-        message="Commenting is unavailable while the document is disconnected."
-      />
-    )
+      return isViewOnly ? (
+        <ChannelInfoSurface
+          icon={Icons.eye}
+          message="You have view-only access to this document."
+          action={
+            showViewInDoc && headingId ? (
+              <button
+                type="button"
+                onClick={() =>
+                  headingChat.setLayout('reveal-document', {
+                    focusMain: 'always',
+                    afterReveal: () => arriveAtHeading(headingId)
+                  })
+                }
+                className="ml-1 font-medium whitespace-nowrap text-[var(--primary-ink)] hover:underline">
+                View in doc
+              </button>
+            ) : undefined
+          }
+        />
+      ) : (
+        <ChannelInfoSurface
+          icon={Icons.alert}
+          message="Commenting is unavailable while the document is disconnected."
+        />
+      )
+    }
+    // While the workspace join is pending, a Join surface waits for the feed. With no channel
+    // row (#402), it waits for the join itself, because the join's retry may create the row
+    // (useHeadingChannel). A failed join ends both waits.
+    if (user && joinPending && (!isFeedReady || !channelId)) return skeleton
+
+    // From here a Join surface paints at once. Only the live field waits for the feed.
+    const composer = isFeedReady ? <MsgComposer.ComposerLayout /> : skeleton
+
+    // A visitor still gets the field, so Enter opens sign-in. For a signed-in user, a row
+    // still missing after the retry is final, so the composer ends.
+    if (!channelId) return user ? null : composer
+
+    const { isUserChannelMember, isUserChannelOwner, isUserChannelAdmin, channelInfo } =
+      channelSettings ?? {}
+
+    if (!channelInfo || !user) return composer
+
+    switch (channelInfo.type) {
+      case 'DIRECT':
+        return isUserChannelMember ? composer : <JoinDirectChannel />
+
+      case 'BROADCAST':
+        if (isUserChannelOwner || isUserChannelAdmin) return composer
+        return isUserChannelMember ? <JoinBroadcastChannel /> : <JoinGroupChannel />
+
+      case 'ARCHIVE':
+        return null
+
+      case 'GROUP':
+      case 'PUBLIC':
+      default:
+        return isUserChannelMember ? composer : <JoinGroupChannel />
+    }
   }
-  // While the workspace join is pending, a Join surface waits for the feed. With no channel
-  // row (#402), it waits for the join itself, because the join's retry may create the row
-  // (useHeadingChannel). A failed join ends both waits.
-  if (user && joinPending && (!isFeedReady || !channelId)) return skeleton
 
-  // From here a Join surface paints at once. Only the live field waits for the feed.
-  const composer = isFeedReady ? <MsgComposer.ComposerLayout /> : skeleton
+  const content = resolveContent()
+  if (!content) return null
+  if (variant !== 'desktop') return <>{content}</>
 
-  // A visitor still gets the field, so Enter opens sign-in. For a signed-in user, a row
-  // still missing after the retry is final, so the composer ends.
-  if (!channelId) return user ? null : composer
-
-  const { isUserChannelMember, isUserChannelOwner, isUserChannelAdmin, channelInfo } =
-    channelSettings ?? {}
-
-  if (!channelInfo || !user) return composer
-
-  switch (channelInfo.type) {
-    case 'DIRECT':
-      return isUserChannelMember ? composer : <JoinDirectChannel />
-
-    case 'BROADCAST':
-      if (isUserChannelOwner || isUserChannelAdmin) return composer
-      return isUserChannelMember ? <JoinBroadcastChannel /> : <JoinGroupChannel />
-
-    case 'ARCHIVE':
-      return null
-
-    case 'GROUP':
-    case 'PUBLIC':
-    default:
-      return isUserChannelMember ? composer : <JoinGroupChannel />
-  }
+  return (
+    <div className="w-full px-3 pb-3 group-data-[chat-layout=full]/chat:px-6 group-data-[chat-layout=full]/chat:pb-4">
+      {content}
+    </div>
+  )
 }
 
 const ChannelComposer = ({ children, className }: ChannelComposerProps) => (

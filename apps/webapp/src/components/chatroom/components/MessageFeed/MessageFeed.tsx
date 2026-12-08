@@ -65,7 +65,10 @@ const MessageFeed = ({ className, showScrollToBottom = true }: Props) => {
         data-key="chatroom-feed">
         {!isFeedReady && (
           <div className="bg-base-100 absolute inset-0 z-10 flex min-h-0 flex-col">
-            <ChatroomFeedSkeleton variant={variant} className="flex-1" />
+            <ChatroomFeedSkeleton
+              variant={variant}
+              className="flex-1 animate-[doc-content-in_120ms_step-end_both]"
+            />
           </div>
         )}
         <div

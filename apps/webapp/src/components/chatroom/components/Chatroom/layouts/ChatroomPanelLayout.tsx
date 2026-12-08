@@ -12,7 +12,7 @@ import { selectDocumentId, useChatStore, useStore } from '@stores'
 import { CHAT_DEFAULT_HEIGHT, CHAT_DEFAULT_WIDTH } from '@utils/resolveDesktopPadGeometry'
 import { twMerge } from '@utils/twMerge'
 import dynamic from 'next/dynamic'
-import { useCallback, useEffect } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 
 const ChannelDetailsPanel = dynamic(
   () => import('@components/chatroom/components/ChannelDetails').then((m) => m.ChannelDetailsPanel),
@@ -21,13 +21,15 @@ const ChannelDetailsPanel = dynamic(
 
 type Props = {
   children: React.ReactNode
+  /** Plays `doc-content-in` on initial open from closed; false across channel switches. */
+  animateEntry?: boolean
 }
 
 /**
  * Desktop chatroom panel across Bottom Dock, Right Dock, and Full Chat Mode.
  * Flat L0 docked seams (no drop shadow in light mode); opacity-only entry (composer transform ban).
  */
-export const ChatroomPanelLayout = ({ children }: Props) => {
+export const ChatroomPanelLayout = ({ children, animateEntry = true }: Props) => {
   const handleSnapClose = useCallback(() => {
     headingChat.close('interactive')
   }, [])
@@ -53,6 +55,7 @@ export const ChatroomPanelLayout = ({ children }: Props) => {
         : 'Document chat'
       : 'Heading chat'
 
+  const [entryAnimating, setEntryAnimating] = useState(animateEntry)
   const isBottom = layout === 'bottom'
   const isRight = layout === 'right'
   const isFull = layout === 'full'
@@ -94,22 +97,28 @@ export const ChatroomPanelLayout = ({ children }: Props) => {
         isFull && 'absolute inset-0 z-[40] size-full',
         !isBottom && !isRight && !isFull && 'min-h-0 flex-1'
       )}>
+      {sashProps && (
+        <ResizeHandle
+          data-resize-sash="chat"
+          aria-label="Resize chat panel"
+          className="z-50"
+          {...sashProps}
+        />
+      )}
+
       <div
         id={PAD_CHAT_REGION_ID}
         tabIndex={-1}
         role={isFull ? 'main' : 'region'}
         data-chat-layout={layout}
         aria-label={regionLabel}
-        className="group/chat bg-base-100 focus-visible:ring-primary @container/chat relative flex min-h-0 min-w-0 flex-1 flex-col outline-none focus-visible:ring-2 focus-visible:ring-inset motion-safe:animate-[doc-content-in_200ms_ease-out_both]">
-        {sashProps && (
-          <ResizeHandle
-            data-resize-sash="chat"
-            aria-label="Resize chat panel"
-            className="z-50"
-            {...sashProps}
-          />
+        className={twMerge(
+          'group/chat bg-base-100 focus-visible:ring-primary @container/chat relative flex min-h-0 min-w-0 flex-1 flex-col outline-none focus-visible:ring-2 focus-visible:ring-inset',
+          entryAnimating && 'motion-safe:animate-[doc-content-in_200ms_ease-out_both]'
         )}
-
+        onAnimationEnd={(e) => {
+          if (e.animationName === 'doc-content-in') setEntryAnimating(false)
+        }}>
         <div
           className={twMerge(
             'flex min-h-0 flex-1 flex-col',

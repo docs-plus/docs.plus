@@ -47,41 +47,20 @@ const NOTIFICATION_OPTIONS: readonly {
 const getNotificationOption = (state: ChannelNotificationState) =>
   NOTIFICATION_OPTIONS.find((opt) => opt.state === state) ?? NOTIFICATION_OPTIONS[1]
 
-/**
- * Stateful notification glyph:
- * - `ALL`: plain bell
- * - `MENTIONS`: bell with `@` micro-badge pip
- * - `MUTED`: bell-off
- */
+/** Native Lucide bell trio without overlay pips (`ALL` ring, `MENTIONS` calm, `MUTED` slash). */
 const NotificationBellIcon = ({
   state,
-  size = 16,
-  badgeRingClassName = 'ring-base-200 group-hover/notif:ring-base-300'
+  size = 16
 }: {
   state: ChannelNotificationState
   size?: number
-  badgeRingClassName?: string
 }) => {
+  if (state === 'ALL') {
+    return <Icons.notificationsActive size={size} className="stroke-[1.75]" aria-hidden />
+  }
   if (state === 'MUTED') {
     return <Icons.notificationsOff size={size} className="stroke-[1.75]" aria-hidden />
   }
-
-  if (state === 'MENTIONS') {
-    return (
-      <span className="relative inline-flex items-center justify-center" aria-hidden>
-        <Icons.notifications size={size} className="stroke-[1.75]" aria-hidden />
-        <span
-          aria-hidden="true"
-          className={twMerge(
-            'bg-primary text-primary-content absolute -top-1 -right-1.5 inline-flex h-3 min-w-3 items-center justify-center rounded-full px-0.5 text-[8.5px] leading-none font-bold ring-[1.5px]',
-            badgeRingClassName
-          )}>
-          @
-        </span>
-      </span>
-    )
-  }
-
   return <Icons.notifications size={size} className="stroke-[1.75]" aria-hidden />
 }
 
@@ -124,11 +103,7 @@ const NotificationLevelMenuItems = ({
                     'mt-0.5 inline-flex',
                     isSelected && 'text-[var(--primary-ink)]'
                   )}>
-                  <NotificationBellIcon
-                    state={state}
-                    size={16}
-                    badgeRingClassName="ring-base-100"
-                  />
+                  <NotificationBellIcon state={state} size={16} />
                 </span>
               }
               trailing={
@@ -165,25 +140,14 @@ export const NotificationMenuRow = ({ onSelect }: { onSelect: () => void }) => {
         setIsOpen(false)
         onSelect()
       }}>
-      <ContextMenuRow
-        icon={
-          <NotificationBellIcon
-            state={notificationState}
-            size={16}
-            badgeRingClassName="ring-base-100"
-          />
-        }>
+      <ContextMenuRow icon={<NotificationBellIcon state={notificationState} size={16} />}>
         {`Notifications: ${activeOption.label}`}
       </ContextMenuRow>
     </MenuItem>
   )
 }
 
-/**
- * Self-contained notification level selector mounted inside the desktop toolbar's
- * shared overflow popover only while open. Uses canonical `useMenuList` for roving
- * keyboard nav and typeahead while the host `Popover` owns positioning and dismiss.
- */
+/** Notification level selector mounted inside the folded overflow popover only while open. */
 export const NotificationLevelPanel = ({ onDone }: { onDone: () => void }) => {
   const { notificationState, loading, setNotificationState } = useNotificationToggle()
   const setOpen = useCallback(
@@ -229,11 +193,15 @@ export const NotificationToggle = ({ className, iconSize = 16 }: Props) => {
 
   if (fetchLoading) {
     return (
-      <div
-        // The `btn-sm` square box, so the bone matches its toolbar neighbours.
-        className={twMerge('skeleton rounded-field size-8 shrink-0', className)}
-        aria-hidden
-      />
+      <Button
+        variant="ghost"
+        size="sm"
+        shape="square"
+        disabled
+        aria-label="Loading notification setting"
+        className={twMerge('text-base-content/35 rounded-field', className)}>
+        <Icons.notifications size={iconSize} className="stroke-[1.75]" aria-hidden />
+      </Button>
     )
   }
 
@@ -257,7 +225,7 @@ export const NotificationToggle = ({ className, iconSize = 16 }: Props) => {
             'aria-label': `Notifications: ${activeOption.label}`
           })}
           className={twMerge(
-            'text-base-content/70 hover:text-base-content hover:bg-base-300 focus-visible:ring-primary group/notif rounded-field focus-visible:ring-2 focus-visible:outline-none',
+            'text-base-content/70 hover:text-base-content hover:bg-base-300 focus-visible:ring-primary rounded-field focus-visible:ring-2 focus-visible:outline-none',
             notificationState === 'MUTED' && 'text-base-content/50',
             open && 'bg-primary/15 hover:bg-primary/20 text-[var(--primary-ink)]',
             className

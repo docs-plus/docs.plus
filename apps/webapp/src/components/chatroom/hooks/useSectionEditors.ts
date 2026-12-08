@@ -146,9 +146,7 @@ function subscribeSectionEditors(
 
 /**
  * Tracks remote collaborators whose document caret sits inside `headingId`.
- * Ref-counts a shared awareness + `docChanged` transaction watcher per `(headingId, selfUserId)`
- * only while `enabled` (Full Chat Mode toolbar or open Peek popover) and never retains
- * editor/provider instances in React render closures.
+ * Ref-counts one awareness and `docChanged` watcher per `(headingId, selfUserId)` while enabled.
  */
 export function useSectionEditors(headingId: string | null, enabled: boolean): SectionEditor[] {
   const selfUserId = useAuthStore((state) => state.profile?.id ?? null)

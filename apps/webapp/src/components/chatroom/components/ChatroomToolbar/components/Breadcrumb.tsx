@@ -136,10 +136,7 @@ export const Breadcrumb = ({ className, headingPath, isCoarsePointer }: Props) =
     return (
       <span
         title={docLabel}
-        className={twMerge(
-          'text-base-content inline-flex h-6 min-w-0 items-center truncate text-sm leading-5 font-semibold tracking-[-0.01em] pointer-coarse:h-7',
-          className
-        )}>
+        className={twMerge('text-base-content truncate text-sm font-semibold', className)}>
         {docLabel}
       </span>
     )
@@ -153,7 +150,7 @@ export const Breadcrumb = ({ className, headingPath, isCoarsePointer }: Props) =
     return (
       <span
         className={twMerge(
-          'text-base-content/60 inline-flex h-6 min-w-0 items-center truncate text-sm leading-5 font-medium pointer-coarse:h-7',
+          'text-base-content/60 min-w-0 flex-1 truncate text-sm font-medium',
           className
         )}>
         Removed section
@@ -168,13 +165,10 @@ export const Breadcrumb = ({ className, headingPath, isCoarsePointer }: Props) =
       ref={setNavEl}
       aria-label="Breadcrumb"
       data-bc-hidden-count={hiddenAncestors.length}
-      className={twMerge(
-        '-ml-[5px] flex h-6 max-w-[calc(100%+5px)] min-w-0 items-center overflow-hidden pointer-coarse:h-7',
-        className
-      )}>
-      <ol className="m-0 flex min-w-0 flex-1 list-none items-center gap-0.5 overflow-hidden p-0">
+      className={twMerge('flex min-w-0 items-center overflow-hidden', className)}>
+      <ol className="m-0 flex min-w-0 flex-1 list-none items-center gap-1 overflow-hidden p-0">
         {hiddenAncestors.length > 0 && (
-          <li className="flex shrink-0 items-center gap-0.5">
+          <li className="flex shrink-0 items-center gap-1">
             <DropdownMenu
               placement="bottom-start"
               onOpenChange={setOverflowOpen}
@@ -188,7 +182,7 @@ export const Breadcrumb = ({ className, headingPath, isCoarsePointer }: Props) =
                     'aria-expanded': overflowOpen,
                     title: hiddenAncestors.map((h) => h.text).join(' › ')
                   })}
-                  className="rounded-field text-base-content/60 hover:bg-base-200 hover:text-base-content focus-visible:ring-primary/55 inline-flex size-6 min-h-6 min-w-6 shrink-0 cursor-pointer items-center justify-center transition-colors focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset pointer-coarse:size-7 pointer-coarse:min-h-7 pointer-coarse:min-w-7">
+                  className="btn btn-ghost btn-xs rounded-field text-base-content/60 hover:bg-base-200 hover:text-base-content focus-visible:ring-primary h-6 min-h-6 min-w-6 shrink-0 px-1 focus-visible:ring-2 focus-visible:outline-none pointer-coarse:h-7 pointer-coarse:min-h-7 pointer-coarse:min-w-7">
                   <Icons.moreHorizontal size={15} aria-hidden />
                 </button>
               )}>
@@ -201,11 +195,7 @@ export const Breadcrumb = ({ className, headingPath, isCoarsePointer }: Props) =
                 />
               ))}
             </DropdownMenu>
-            <span
-              aria-hidden="true"
-              className="text-base-content/40 shrink-0 text-xs leading-5 select-none">
-              ›
-            </span>
+            <Icons.chevronRight size={14} className="text-base-content/40 shrink-0" aria-hidden />
           </li>
         )}
 
@@ -215,23 +205,23 @@ export const Breadcrumb = ({ className, headingPath, isCoarsePointer }: Props) =
             <li
               key={heading.id}
               className={twMerge(
-                'flex min-w-0 items-center gap-0.5',
+                'flex min-w-0 items-center gap-1',
                 isLast ? 'flex-1' : 'shrink-[100]'
               )}
               aria-current={isLast ? 'page' : undefined}>
               {index > 0 && (
-                <span
-                  aria-hidden="true"
-                  className="text-base-content/40 shrink-0 text-xs leading-5 select-none">
-                  ›
-                </span>
+                <Icons.chevronRight
+                  size={14}
+                  className="text-base-content/40 shrink-0"
+                  aria-hidden
+                />
               )}
               {isLast ? (
                 <button
                   type="button"
                   onClick={(e) => scroll2Heading(e, heading)}
                   title={isFull ? `${fullPathTitle} · View in document` : fullPathTitle}
-                  className="rounded-field text-base-content hover:bg-base-200 focus-visible:ring-primary/55 inline-flex h-6 min-h-6 max-w-full min-w-0 cursor-pointer items-center truncate px-[5px] text-left text-sm leading-5 font-semibold tracking-[-0.01em] transition-colors focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset pointer-coarse:h-7 pointer-coarse:min-h-7">
+                  className="text-base-content hover:text-primary focus-visible:ring-primary rounded-field inline-flex max-w-full min-w-0 cursor-pointer items-center text-left text-sm font-semibold transition-colors focus-visible:ring-2 focus-visible:outline-none">
                   <span className="truncate">{heading.text}</span>
                 </button>
               ) : (
@@ -239,7 +229,7 @@ export const Breadcrumb = ({ className, headingPath, isCoarsePointer }: Props) =
                   onClick={(e) => openChatContainerHandler(e, heading)}
                   href={heading.url}
                   title={`Open ${heading.text}`}
-                  className="rounded-field text-base-content/60 hover:bg-base-200 hover:text-base-content focus-visible:ring-primary/55 inline-flex h-6 min-h-6 max-w-[210px] min-w-0 items-center truncate px-[5px] text-xs leading-5 font-normal no-underline transition-colors focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset pointer-coarse:h-7 pointer-coarse:min-h-7">
+                  className="text-base-content/60 hover:text-primary focus-visible:ring-primary rounded-field inline-flex max-w-[210px] min-w-0 items-center text-sm no-underline transition-colors focus-visible:ring-2 focus-visible:outline-none">
                   <span className="truncate">{heading.text}</span>
                 </a>
               )}

@@ -1,13 +1,15 @@
 import { padUrl } from '@services/padUrl'
 import { useChatStore } from '@stores'
 import { twMerge } from '@utils/twMerge'
+import { useEffect, useRef } from 'react'
 
 import { ChatroomProvider } from './ChatroomContext'
 import ChannelComposer from './components/ChannelComposer/ChannelComposer'
+import { ChatroomPaneLayout } from './components/Chatroom/layouts/ChatroomPaneLayout'
+import { ChatroomPanelLayout } from './components/Chatroom/layouts/ChatroomPanelLayout'
 import ChatroomToolbar from './components/ChatroomToolbar/ChatroomToolbar'
 import MessageFeed from './components/MessageFeed/MessageFeed'
 import { useHeadingChannel } from './hooks/useHeadingChannel'
-import { ChatroomLayout } from './Layouts/ChatroomLayout'
 import { ChatroomProps } from './types/chatroom.types'
 
 const ChatRoom = ({
@@ -20,6 +22,12 @@ const ChatRoom = ({
   const channelId = useChatStore((state) => state.chatRoom.channelId)
   const storeMsgId = useChatStore((state) => state.chatRoom.fetchMsgsFromId) ?? null
   const resolveError = useHeadingChannel()
+  const isFirstOpenRef = useRef(true)
+  const animateEntry = isFirstOpenRef.current
+
+  useEffect(() => {
+    isFirstOpenRef.current = !headingId
+  }, [headingId])
 
   if (!headingId) return null
 
@@ -41,7 +49,11 @@ const ChatRoom = ({
         variant={variant}
         deepLinkMessageId={effectiveDeepLink}
         key={`${headingId}:${channelId}`}>
-        <ChatroomLayout variant={variant}>{children}</ChatroomLayout>
+        {variant === 'desktop' ? (
+          <ChatroomPanelLayout animateEntry={animateEntry}>{children}</ChatroomPanelLayout>
+        ) : (
+          <ChatroomPaneLayout>{children}</ChatroomPaneLayout>
+        )}
       </ChatroomProvider>
     </div>
   )

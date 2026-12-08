@@ -80,6 +80,7 @@ import {
   LuPencilLine,
   LuPenOff,
   LuPhone,
+  LuPictureInPicture2,
   LuPin,
   LuPinOff,
   LuPlay,
@@ -204,6 +205,7 @@ export const Icons = {
   minimize2: LuMinimize2,
   panelBottom: LuPanelBottom,
   panelRight: LuPanelRight,
+  floatingWindow: LuPictureInPicture2,
   fullscreen: LuFullscreen,
   qrCode: LuQrCode,
 

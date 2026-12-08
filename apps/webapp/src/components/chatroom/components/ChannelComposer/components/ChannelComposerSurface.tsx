@@ -15,9 +15,7 @@ export function ChannelComposerSurface({ children, className }: Props) {
     <div
       className={twMerge(
         'channel-composer-surface border-base-300 bg-base-200 flex w-full items-center justify-center border px-3 py-3',
-        isDesktop
-          ? 'rounded-field mx-auto mb-2 w-[98%] group-data-[chat-layout=full]/chat:mx-6 group-data-[chat-layout=full]/chat:w-[calc(100%-3rem)]'
-          : 'rounded-t-box border-b-0',
+        isDesktop ? 'rounded-field' : 'rounded-t-box border-b-0',
         className
       )}>
       {children}

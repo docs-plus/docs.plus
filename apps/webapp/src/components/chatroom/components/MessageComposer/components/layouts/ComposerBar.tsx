@@ -85,7 +85,7 @@ export function ComposerBar({ variant, className }: Props) {
         'composer-bar flex flex-col',
         voice.isHolding ? 'overflow-visible' : 'overflow-hidden',
         isDesktop
-          ? 'border-base-300 bg-base-200 rounded-field mb-2 border'
+          ? 'border-base-300 bg-base-200 rounded-field border'
           : 'composer-bar--mobile border-base-300 bg-base-200 border-t',
         dropSurfaceClassName,
         className

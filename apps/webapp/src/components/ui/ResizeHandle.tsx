@@ -124,8 +124,8 @@ const ResizeHandle = forwardRef<HTMLDivElement, ResizeHandleProps>(
             ...sashLine
           ],
           !isVertical && [
-            'bottom-full left-0 h-[var(--resize-sash-hit)] w-full cursor-row-resize',
-            'after:bottom-0 after:left-0 after:h-[var(--border,1px)] after:w-full',
+            'top-[calc(var(--resize-sash-hit)/-2)] left-0 h-[var(--resize-sash-hit)] w-full cursor-row-resize',
+            'after:bottom-1/2 after:left-0 after:h-[var(--border,1px)] after:w-full',
             active
               ? 'after:h-[var(--resize-sash-size)]'
               : 'hover:after:h-[var(--resize-sash-size)] focus-visible:after:h-[var(--resize-sash-size)]',

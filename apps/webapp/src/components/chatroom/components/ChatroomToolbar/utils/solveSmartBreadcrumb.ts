@@ -31,15 +31,14 @@ export function measureCrumbText(text: string, bold = false): number {
         measureCtx = document.createElement('canvas').getContext('2d')
       }
       if (measureCtx) {
-        const fontSize = bold ? 14 : 12
-        measureCtx.font = `${bold ? 600 : 400} ${fontSize}px Helvetica, Arial, sans-serif`
+        measureCtx.font = `${bold ? 600 : 400} 14px Helvetica, Arial, sans-serif`
         return Math.ceil(measureCtx.measureText(text).width)
       }
     } catch {
       // Fall through to character-width estimate in non-canvas environments.
     }
   }
-  return Math.ceil(text.length * (bold ? 7.6 : 6.8))
+  return Math.ceil(text.length * (bold ? 7.6 : 7.2))
 }
 
 /**
