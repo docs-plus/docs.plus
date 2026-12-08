@@ -94,8 +94,8 @@ const FullChannelsTitleRow = React.memo(function FullChannelsTitleRow({
   return (
     <li
       role="presentation"
-      className="menu-title text-base-content/70 flex flex-row items-center justify-between gap-2 px-3 pt-2.5 pb-1 text-xs font-semibold tracking-wide uppercase">
-      <span>Channels</span>
+      className="menu-title text-base-content/60 flex flex-row items-center justify-between gap-2 px-3 pt-2.5 pb-1 text-xs font-medium normal-case">
+      <span>Sections</span>
       {otherUnreadCount > 0 && (
         <button
           type="button"

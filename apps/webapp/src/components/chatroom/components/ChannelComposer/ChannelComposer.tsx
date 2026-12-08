@@ -1,6 +1,9 @@
 import { useChatroomContext } from '@components/chatroom/ChatroomContext'
 import { Icons } from '@icons'
+import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
+import { headingChat } from '@services/headingChat'
 import { useAuthStore, useChatStore, useStore } from '@stores'
+import { arriveAtHeading } from '@utils/arriveAtHeading'
 import {
   canRoleComment,
   selectCallerUserId,
@@ -37,6 +40,10 @@ const AccessControl = () => {
   const canComment = useStore((state) => selectCanComment(state.settings, callerUserId))
   const isViewOnly = !canRoleComment(effectiveRole)
   const joinPending = useStore((state) => state.settings.workspaceJoin === 'pending')
+  const effectiveLayout = useDesktopPadGeometry((g) => g.effectiveLayout)
+  const inspectorMode = useDesktopPadGeometry((g) => g.inspectorMode)
+  const inspectorTab = useDesktopPadGeometry((g) => g.inspectorTab)
+  const headingId = useChatStore((state) => state.chatRoom.headingId)
   const channelSettings = useChatStore(
     (state) => state.workspaceSettings.channels.get(channelId) ?? null
   )
@@ -46,8 +53,34 @@ const AccessControl = () => {
   const skeleton = <ChatroomComposerSkeleton variant={variant} />
   if (!isChannelDataLoaded) return skeleton
   if (!canComment) {
+    const sectionDetailsOpen =
+      effectiveLayout === 'full' && inspectorMode !== 'closed' && inspectorTab === 'section'
+    const showViewInDoc =
+      variant === 'desktop' &&
+      effectiveLayout === 'full' &&
+      Boolean(headingId) &&
+      !sectionDetailsOpen
+
     return isViewOnly ? (
-      <ChannelInfoSurface icon={Icons.eye} message="You have view-only access to this document." />
+      <ChannelInfoSurface
+        icon={Icons.eye}
+        message="You have view-only access to this document."
+        action={
+          showViewInDoc && headingId ? (
+            <button
+              type="button"
+              onClick={() =>
+                headingChat.setLayout('reveal-document', {
+                  focusMain: 'always',
+                  afterReveal: () => arriveAtHeading(headingId)
+                })
+              }
+              className="ml-1 font-medium whitespace-nowrap text-[var(--primary-ink)] hover:underline">
+              View in doc
+            </button>
+          ) : undefined
+        }
+      />
     ) : (
       <ChannelInfoSurface
         icon={Icons.alert}

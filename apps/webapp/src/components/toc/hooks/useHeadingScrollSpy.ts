@@ -293,7 +293,11 @@ export function useHeadingScrollSpy(
  * The lookup starts at the TOC root, so it does not walk the editor DOM. */
 function tocRowScrollTarget(id: string): Element | null {
   const root = document.querySelector('.tiptap__toc')
-  return root ? tocRowElement(id, root) : null
+  if (!root) return null
+  const row = tocRowElement(id, root)
+  if (row) return row
+  const headerMatch = root.querySelector<HTMLElement>(`.toc__header [data-id="${CSS.escape(id)}"]`)
+  return headerMatch?.closest('.toc__header') ?? null
 }
 
 /** Align TOC scroller to spy focus in Dock/Closed modes, or active channel in Full Chat Mode. */

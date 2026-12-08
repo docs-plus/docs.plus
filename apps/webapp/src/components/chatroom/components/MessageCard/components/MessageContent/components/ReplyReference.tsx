@@ -22,9 +22,25 @@ export const ReplyReference = () => {
 
   if (!replyToId) return null
 
+  const repliedMsg = message.replied_message_details?.message
+  const isDeletedReply = Boolean(
+    (repliedMsg as { deleted_at?: string | null } | undefined)?.deleted_at ||
+    (!message.replied_message_preview && !repliedMsg)
+  )
+
+  if (isDeletedReply) {
+    return (
+      <div
+        data-key={`reply-ref-${replyToId}`}
+        className="border-base-300 text-base-content/50 mb-1.5 border-l-2 pl-2.5 text-xs italic select-none">
+        Original message was deleted
+      </div>
+    )
+  }
+
   const repliedUser = message.replied_message_details?.user
   const userReplyTo = repliedUser?.fullname || repliedUser?.username
-  const repliedAt = message.replied_message_details?.message?.created_at
+  const repliedAt = repliedMsg?.created_at
   const repliedTime = formatReplyTime(repliedAt)
 
   return (

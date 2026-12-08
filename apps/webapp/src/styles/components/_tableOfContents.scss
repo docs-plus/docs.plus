@@ -109,7 +109,8 @@
       background-color: color-mix(in oklch, var(--color-primary) 15%, transparent) !important;
     }
 
-    // Passive 3 px left `success` bar for headings changed since Last left.
+    // Passive 3 px left `info` bar for headings changed since Last left
+    // (emerald green is reserved strictly for live human presence/editing).
     // Micro prose radius (2px) sits cleanly inside the 12px row padding without
     // obstructing `.toc__fold-btn` or `.toc-drag-handle` (z-index: 2 on hover).
     &.toc__row--changed::before {
@@ -119,7 +120,7 @@
       inset-block: 5px;
       width: 3px;
       border-radius: 2px;
-      background-color: var(--color-success);
+      background-color: var(--color-info);
       pointer-events: none;
 
       @media (forced-colors: active) {

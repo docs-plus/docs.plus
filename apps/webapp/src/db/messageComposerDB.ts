@@ -55,7 +55,35 @@ async function getDB(): Promise<ChatAppDB> {
 }
 
 const memory = new Map<string, ComposerRow>()
+const draftPreviewMap = new Map<string, string>()
+const draftListeners = new Set<() => void>()
 const k = (workspaceId: string, roomId: string) => `${workspaceId}::${roomId}`
+
+function notifyDraftListeners(): void {
+  for (const listener of draftListeners) listener()
+}
+
+function updateDraftPreview(workspaceId: string, roomId: string, text: string | null): void {
+  const key = k(workspaceId, roomId)
+  const trimmed = text?.trim() ?? ''
+  if (trimmed) {
+    if (draftPreviewMap.get(key) === trimmed) return
+    draftPreviewMap.set(key, trimmed)
+    notifyDraftListeners()
+  } else if (draftPreviewMap.delete(key)) {
+    notifyDraftListeners()
+  }
+}
+
+export function subscribeComposerDrafts(listener: () => void): () => void {
+  draftListeners.add(listener)
+  return () => draftListeners.delete(listener)
+}
+
+export function getComposerDraftPreview(workspaceId: string, roomId: string): string | null {
+  if (!workspaceId || !roomId) return null
+  return draftPreviewMap.get(k(workspaceId, roomId)) ?? null
+}
 
 const MAX_MEMORY_ENTRIES = 100
 const MAX_STATE_SIZE = 10 * 1024 * 1024
@@ -83,6 +111,11 @@ export async function setComposerState(
   }
 
   const row: ComposerRow = { workspaceId, roomId, state, updatedAt: Date.now() }
+  updateDraftPreview(
+    workspaceId,
+    roomId,
+    state.text || (state.attachments?.length ? 'Attachment' : null)
+  )
   try {
     const db = await getDB()
     await db.composer.put(row)
@@ -107,6 +140,7 @@ export async function getComposerState(
 }
 
 export async function clearComposerState(workspaceId: string, roomId: string): Promise<void> {
+  updateDraftPreview(workspaceId, roomId, null)
   try {
     const db = await getDB()
     await db.composer.delete([workspaceId, roomId])
@@ -123,6 +157,15 @@ function* memoryRowsForWorkspace(workspaceId: string) {
 }
 
 export async function clearWorkspaceComposerStates(workspaceId: string): Promise<number> {
+  const prefix = `${workspaceId}::`
+  let clearedPreview = false
+  for (const key of [...draftPreviewMap.keys()]) {
+    if (key.startsWith(prefix)) {
+      draftPreviewMap.delete(key)
+      clearedPreview = true
+    }
+  }
+  if (clearedPreview) notifyDraftListeners()
   try {
     const db = await getDB()
     const coll = db.composer.where('workspaceId').equals(workspaceId)

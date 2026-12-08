@@ -12,7 +12,7 @@ export const TOC_CLASSES = {
   item: 'toc__item',
   /** Leading, link, and trail are siblings (never nest buttons in `<a>`). */
   row: 'toc__row',
-  /** Passive 3 px left `success` bar for headings changed since Last left. */
+  /** Passive 3 px left `info` bar for headings changed since Last left. */
   rowChanged: 'toc__row--changed',
   rowLink: 'toc__row-link',
   link: 'toc__link',
