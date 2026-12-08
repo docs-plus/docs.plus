@@ -1,15 +1,14 @@
+import { useOptionalChatroomContext } from '@components/chatroom/chatroomContextBase'
 import { HoverMenu, type HoverMenuProps } from '@components/ui/HoverMenu'
 import type { OffsetOptions } from '@floating-ui/react'
 import { useCallback } from 'react'
 
-const CHAT_HOVER_PORTAL_ID = 'chat-hover-portal'
 const MESSAGE_HOVER_OFFSET: OffsetOptions = { mainAxis: -14, crossAxis: -16 }
 
 /**
- * `boundary` is `.message-feed`, not the panel: the panel rect includes the
- * toolbar and composer, so a menu over the toolbar still "fits" and never flips.
- * `scrollParent` is the same node, resolved lazily so mounting before the feed
- * paints keeps visibility tracking. Portal + `z-30` yield to JumpToPresent (z-40).
+ * `boundary` is `.message-feed`, scoped to the current window via `ChatroomContext.feedRef`
+ * (or nearest `[data-chat-hover-portal]` / `.message-feed` fallback). Portal + `z-30` yield
+ * to JumpToPresent (`z-40`) inside each window's stacking context.
  */
 export const MessageHoverMenu = ({
   placement = 'top-end',
@@ -17,10 +16,16 @@ export const MessageHoverMenu = ({
   ariaLabel = 'Message actions',
   ...props
 }: HoverMenuProps) => {
-  const getFeed = useCallback(
-    () => (typeof document !== 'undefined' ? document.querySelector('.message-feed') : null),
-    []
-  )
+  const ctx = useOptionalChatroomContext()
+  const feedRef = ctx?.feedRef
+  const hoverPortalRef = ctx?.hoverPortalRef
+
+  const getFeed = useCallback(() => {
+    if (feedRef?.current) return feedRef.current
+    if (typeof document === 'undefined') return null
+    return document.querySelector('.message-feed')
+  }, [feedRef])
+
   return (
     <HoverMenu
       {...props}
@@ -29,7 +34,7 @@ export const MessageHoverMenu = ({
       ariaLabel={ariaLabel}
       scrollParent={getFeed}
       boundary={getFeed}
-      portalId={CHAT_HOVER_PORTAL_ID}
+      portalRoot={hoverPortalRef}
       menuClassName="z-30"
     />
   )

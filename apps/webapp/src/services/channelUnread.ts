@@ -307,7 +307,12 @@ export function createChannelUnreadController(deps: {
       if (cursors.get(channelId) !== entry) return
       if (entry.mutationEpoch !== myEpoch) return
       const current = useChatStore.getState()
-      if (current.unreadSuppressedChannelId === channelId) return
+      if (
+        current.unreadSuppressedChannelIds.has(channelId) ||
+        current.unreadSuppressedChannelId === channelId
+      ) {
+        return
+      }
       current.restoreChannelUnread(channelId, {
         unreadCount: previousUnread,
         optimisticUnread: hadOptimistic ? previousOptimistic : undefined
@@ -421,10 +426,7 @@ export function createChannelUnreadController(deps: {
         if (!atTail) {
           entry.liveTailSeq = null
           entry.mutationEpoch += 1
-          const current = useChatStore.getState()
-          if (current.unreadSuppressedChannelId === channelId) {
-            current.setUnreadSuppressedChannel(null)
-          }
+          useChatStore.getState().removeUnreadSuppression(channelId)
           return
         }
 
@@ -433,7 +435,7 @@ export function createChannelUnreadController(deps: {
           entry.liveTailSeq = Math.max(entry.liveTailSeq ?? 0, validSeq)
         }
         entry.mutationEpoch += 1
-        useChatStore.getState().setUnreadSuppressedChannel(channelId, validSeq != null)
+        useChatStore.getState().addUnreadSuppression(channelId, validSeq != null)
 
         if (validSeq != null) {
           entry.lastOptimisticSeq = Math.max(entry.lastOptimisticSeq, validSeq)

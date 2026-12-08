@@ -1,4 +1,4 @@
-import { useChatStore, useStore } from '@stores'
+import { useChatStore, useFloatingWindowsStore, useStore } from '@stores'
 import type { RealtimeChannel } from '@supabase/supabase-js'
 
 import {
@@ -52,9 +52,26 @@ export const presenceRoom = createPresenceRoom((faces) =>
   useStore.setState({ usersPresence: faces })
 )
 
-// The open heading is watched, not called, so chat store setters send nothing themselves.
-presenceRoom.enter(useChatStore.getState().chatRoom.headingId ?? null)
-useChatStore.subscribe((state, prev) => {
-  const headingId = state.chatRoom.headingId
-  if (headingId !== prev.chatRoom.headingId) presenceRoom.enter(headingId ?? null)
-})
+function resolveActivePresenceHeadingId(): string | null {
+  const floatState = useFloatingWindowsStore.getState()
+  if (floatState.floating.length > 0 && floatState.activeWindowId) {
+    const active = floatState.floating.find((w) => w.id === floatState.activeWindowId && !w.shaded)
+    if (active) return active.headingId
+  }
+  return useChatStore.getState().chatRoom.headingId ?? null
+}
+
+// The open heading is watched across docked and focused floating windows, so chat store
+// setters send nothing themselves.
+let lastPresenceHeadingId: string | null = resolveActivePresenceHeadingId()
+presenceRoom.enter(lastPresenceHeadingId)
+
+const syncPresenceHeading = () => {
+  const next = resolveActivePresenceHeadingId()
+  if (next === lastPresenceHeadingId) return
+  lastPresenceHeadingId = next
+  presenceRoom.enter(next)
+}
+
+useChatStore.subscribe(syncPresenceHeading)
+useFloatingWindowsStore.subscribe(syncPresenceHeading)

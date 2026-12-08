@@ -1,6 +1,14 @@
 export { default as authStore } from './authStore'
 export { selectIsSignedIn, selectSettingsMayOpen, useAuthStore } from './authStore'
 export { selectInProgressBookmarkCount, withInProgressBookmarks } from './chat/bookmark'
+export {
+  type ChatWindow,
+  type ChatWindowBreadcrumb,
+  type ChatWindowSurface,
+  makeWindowId,
+  maxOpenFloatsForViewport
+} from './chat/chatWindowsMachine'
+export { useFloatingWindowsStore } from './chat/floatingWindowsStore'
 export { type IStore as IChatStore, useChatStore } from './chat/useChatStore'
 export * from './dialogStore'
 export * from './focusedHeadingStore'

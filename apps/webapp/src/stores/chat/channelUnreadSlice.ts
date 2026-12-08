@@ -17,9 +17,12 @@ export interface ChannelUnreadSliceState {
   /** Client-predicted unread count per channel; reconciled by channel_members realtime. */
   optimisticUnread: Map<string, number>
   /**
-   * Tail-suppression marker: while set, unread is clamped to 0 at the write boundary
-   * and read site so a server bump racing debounced advance_read_cursor cannot flash.
+   * Tail-suppression markers: while a channel is in this set, unread is clamped to 0 at
+   * the write boundary and read site so multiple simultaneously open desktop windows
+   * never clobber each other's tail suppression.
    */
+  unreadSuppressedChannelIds: ReadonlySet<string>
+  /** Last suppressed channel id (backward-compatible mirror of `unreadSuppressedChannelIds`). */
   unreadSuppressedChannelId: string | null
   /** Heading IDs whose effective unread may have changed on the last revision, or `'all'`. */
   dirtyHeadingIds: DirtyHeadingIds
@@ -38,6 +41,8 @@ export interface ChannelUnreadSliceActions {
   removeChannelRow: (channelId: string) => void
   setChannelOptimisticUnread: (channelId: string, value: number) => void
   decrementOptimisticUnread: (channelId: string, by: number) => void
+  addUnreadSuppression: (channelId: string, zeroOptimistic?: boolean) => void
+  removeUnreadSuppression: (channelId: string) => void
   setUnreadSuppressedChannel: (channelId: string | null, zeroOptimistic?: boolean) => void
   applyOptimisticMarkRead: (channelId: string, keepOptimisticEntry: boolean) => void
   restoreChannelUnread: (channelId: string, snapshot: ChannelUnreadRollback) => void
@@ -107,10 +112,25 @@ function markDirty(state: ChannelUnreadSliceState, dirty: DirtyHeadingIds): void
   state.unreadRevision += 1
 }
 
+function isChannelSuppressed(
+  state: Pick<ChannelUnreadSliceState, 'unreadSuppressedChannelId' | 'unreadSuppressedChannelIds'>,
+  channelId: string
+): boolean {
+  return (
+    state.unreadSuppressedChannelIds.has(channelId) || state.unreadSuppressedChannelId === channelId
+  )
+}
+
+function firstOrNull(set: ReadonlySet<string>): string | null {
+  for (const id of set) return id
+  return null
+}
+
 const channelUnreadSlice = immer<ChannelUnreadSlice>((set) => ({
   channels: new Map(),
   channelIdByHeadingId: new Map(),
   optimisticUnread: new Map(),
+  unreadSuppressedChannelIds: new Set<string>(),
   unreadSuppressedChannelId: null,
   dirtyHeadingIds: [],
   unreadRevision: 0,
@@ -130,7 +150,7 @@ const channelUnreadSlice = immer<ChannelUnreadSlice>((set) => ({
           ...prev,
           ...channel
         }
-        if (state.unreadSuppressedChannelId === channel.id && 'unread_message_count' in channel) {
+        if (isChannelSuppressed(state, channel.id) && 'unread_message_count' in channel) {
           next.unread_message_count = 0
         }
         state.channels.set(channel.id, next)
@@ -156,7 +176,7 @@ const channelUnreadSlice = immer<ChannelUnreadSlice>((set) => ({
         id: prev?.id ?? channelData.id ?? channelId
       }
 
-      if (state.unreadSuppressedChannelId === channelId && 'unread_message_count' in channelData) {
+      if (isChannelSuppressed(state, channelId) && 'unread_message_count' in channelData) {
         merged.unread_message_count = 0
       }
 
@@ -182,7 +202,7 @@ const channelUnreadSlice = immer<ChannelUnreadSlice>((set) => ({
       }
 
       // Anonymous readers have no read cursor; message_count doubles as the activity hint.
-      const effectiveUnread = state.unreadSuppressedChannelId === channelId ? 0 : messageCount
+      const effectiveUnread = isChannelSuppressed(state, channelId) ? 0 : messageCount
       const next = {
         ...(prev ?? { id: channelId }),
         unread_message_count: effectiveUnread,
@@ -201,7 +221,12 @@ const channelUnreadSlice = immer<ChannelUnreadSlice>((set) => ({
       state.channels.delete(channelId)
       state.optimisticUnread.delete(channelId)
       syncHeadingIndexForDelete(state.channels, state.channelIdByHeadingId, channelId, prev)
-      if (state.unreadSuppressedChannelId === channelId) {
+      if (state.unreadSuppressedChannelIds.has(channelId)) {
+        const nextSet = new Set(state.unreadSuppressedChannelIds)
+        nextSet.delete(channelId)
+        state.unreadSuppressedChannelIds = nextSet
+        state.unreadSuppressedChannelId = firstOrNull(nextSet)
+      } else if (state.unreadSuppressedChannelId === channelId) {
         state.unreadSuppressedChannelId = null
       }
       markDirty(state, collectDirtyHeadingsForChannel(channelId, prev, null))
@@ -211,7 +236,7 @@ const channelUnreadSlice = immer<ChannelUnreadSlice>((set) => ({
   setChannelOptimisticUnread: (channelId, value) => {
     set((state) => {
       if (!channelId) return
-      const suppressed = state.unreadSuppressedChannelId === channelId
+      const suppressed = isChannelSuppressed(state, channelId)
       const nextValue = suppressed ? 0 : Math.max(0, value)
       if (state.optimisticUnread.get(channelId) === nextValue) return
       state.optimisticUnread.set(channelId, nextValue)
@@ -224,7 +249,7 @@ const channelUnreadSlice = immer<ChannelUnreadSlice>((set) => ({
     set((state) => {
       if (!channelId || by <= 0) return
       const row = state.channels.get(channelId)
-      if (state.unreadSuppressedChannelId === channelId) {
+      if (isChannelSuppressed(state, channelId)) {
         if (state.optimisticUnread.get(channelId) === 0) return
         state.optimisticUnread.set(channelId, 0)
         markDirty(state, collectDirtyHeadingsForChannel(channelId, row, row))
@@ -239,32 +264,70 @@ const channelUnreadSlice = immer<ChannelUnreadSlice>((set) => ({
     })
   },
 
+  addUnreadSuppression: (channelId, zeroOptimistic = false) => {
+    set((state) => {
+      if (!channelId) return
+      const alreadySuppressed = state.unreadSuppressedChannelIds.has(channelId)
+      const shouldZero = Boolean(zeroOptimistic)
+      const optimisticChanged = shouldZero && state.optimisticUnread.get(channelId) !== 0
+      if (alreadySuppressed && !optimisticChanged) return
+
+      if (!alreadySuppressed) {
+        const nextSet = new Set(state.unreadSuppressedChannelIds)
+        nextSet.add(channelId)
+        state.unreadSuppressedChannelIds = nextSet
+      }
+      state.unreadSuppressedChannelId = channelId
+      if (shouldZero) state.optimisticUnread.set(channelId, 0)
+
+      const row = state.channels.get(channelId)
+      markDirty(state, collectDirtyHeadingsForChannel(channelId, row, row))
+    })
+  },
+
+  removeUnreadSuppression: (channelId) => {
+    set((state) => {
+      if (!channelId) return
+      if (
+        !state.unreadSuppressedChannelIds.has(channelId) &&
+        state.unreadSuppressedChannelId !== channelId
+      ) {
+        return
+      }
+      const nextSet = new Set(state.unreadSuppressedChannelIds)
+      nextSet.delete(channelId)
+      state.unreadSuppressedChannelIds = nextSet
+      state.unreadSuppressedChannelId = firstOrNull(nextSet)
+
+      const row = state.channels.get(channelId)
+      markDirty(state, collectDirtyHeadingsForChannel(channelId, row, row))
+    })
+  },
+
   setUnreadSuppressedChannel: (channelId, zeroOptimistic = false) => {
     set((state) => {
-      const prevSuppressed = state.unreadSuppressedChannelId
-      const suppressionChanged = prevSuppressed !== channelId
+      const prevSet = state.unreadSuppressedChannelIds
+      const nextSet = channelId ? new Set<string>([channelId]) : new Set<string>()
+      const sameSet = prevSet.size === nextSet.size && (channelId ? prevSet.has(channelId) : true)
       const shouldZero = Boolean(channelId && zeroOptimistic)
       const optimisticChanged = shouldZero && state.optimisticUnread.get(channelId!) !== 0
 
-      if (!suppressionChanged && !optimisticChanged) return
+      if (sameSet && state.unreadSuppressedChannelId === channelId && !optimisticChanged) return
 
+      state.unreadSuppressedChannelIds = nextSet
       state.unreadSuppressedChannelId = channelId
       if (shouldZero && channelId) {
         state.optimisticUnread.set(channelId, 0)
       }
 
       const dirty = new Set<string>()
-      if (prevSuppressed) {
-        const prevRow = state.channels.get(prevSuppressed)
-        for (const h of collectDirtyHeadingsForChannel(prevSuppressed, prevRow, prevRow)) {
-          dirty.add(h)
-        }
+      for (const prevId of prevSet) {
+        const prevRow = state.channels.get(prevId)
+        for (const h of collectDirtyHeadingsForChannel(prevId, prevRow, prevRow)) dirty.add(h)
       }
       if (channelId) {
         const nextRow = state.channels.get(channelId)
-        for (const h of collectDirtyHeadingsForChannel(channelId, nextRow, nextRow)) {
-          dirty.add(h)
-        }
+        for (const h of collectDirtyHeadingsForChannel(channelId, nextRow, nextRow)) dirty.add(h)
       }
       markDirty(state, Array.from(dirty))
     })

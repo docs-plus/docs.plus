@@ -3,7 +3,6 @@ import { isMessage } from '@components/chatroom/types/chat-items'
 import { backlogCount } from '@components/chatroom/utils/backlogCount'
 import { useChatStore } from '@stores'
 import { twMerge } from '@utils/twMerge'
-import { useRef } from 'react'
 
 import { ChatList } from '../ChatList/ChatList'
 import { ChatListContextMenu } from '../ChatList/ChatListContextMenu'
@@ -20,8 +19,8 @@ interface Props {
 }
 
 const MessageFeed = ({ className, showScrollToBottom = true }: Props) => {
-  const feedRef = useRef<HTMLDivElement>(null)
   const {
+    feedRef,
     channelId,
     variant,
     listRef,

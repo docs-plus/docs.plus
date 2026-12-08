@@ -213,7 +213,7 @@ export function useDesktopPadShell(refs: DesktopPadShellRefs): {
         (padPane.contains(active) || toolbars?.contains(active))
       ) {
         const composer = document.querySelector<HTMLElement>(
-          `#${PAD_CHAT_REGION_ID} #chatroom-editor .ProseMirror[contenteditable="true"]`
+          `#${PAD_CHAT_REGION_ID} [data-chatroom-editor] .ProseMirror[contenteditable="true"]`
         )
         const chatRegion = document.getElementById(PAD_CHAT_REGION_ID)
         if (composer) composer.focus({ preventScroll: true })

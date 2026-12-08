@@ -75,7 +75,10 @@ export const useChatStore = create<IStore>((...props) => {
           ...channelInfo,
           id: channelInfo.id ?? prev?.id ?? channelId
         }
-        if (current.unreadSuppressedChannelId === channelId) {
+        if (
+          current.unreadSuppressedChannelIds.has(channelId) ||
+          current.unreadSuppressedChannelId === channelId
+        ) {
           next.unread_message_count = 0
         }
         const nextChannels = new Map(current.channels)
@@ -222,7 +225,9 @@ export const useChatStore = create<IStore>((...props) => {
       const current = get()
       const hadOptimistic = current.optimisticUnread.has(channelId)
       const hadPeerSeq = current.peerReadSeq.has(channelId)
-      const wasSuppressed = current.unreadSuppressedChannelId === channelId
+      const wasSuppressed =
+        current.unreadSuppressedChannelIds.has(channelId) ||
+        current.unreadSuppressedChannelId === channelId
       if (!hadOptimistic && !hadPeerSeq && !wasSuppressed) return
 
       const nextOptimistic = hadOptimistic
@@ -233,13 +238,28 @@ export const useChatStore = create<IStore>((...props) => {
       const nextPeerReadSeq = hadPeerSeq ? new Map(current.peerReadSeq) : current.peerReadSeq
       if (hadPeerSeq) nextPeerReadSeq.delete(channelId)
 
+      const nextSuppressedIds = wasSuppressed ? new Set(current.unreadSuppressedChannelIds) : null
+      nextSuppressedIds?.delete(channelId)
+      let nextSuppressedSingle: string | null = null
+      if (nextSuppressedIds) {
+        for (const id of nextSuppressedIds) {
+          nextSuppressedSingle = id
+          break
+        }
+      }
+
       const unreadChanged = hadOptimistic || wasSuppressed
       const row = current.channels.get(channelId)
 
       set({
         ...(hadOptimistic ? { optimisticUnread: nextOptimistic } : {}),
         ...(hadPeerSeq ? { peerReadSeq: nextPeerReadSeq } : {}),
-        ...(wasSuppressed ? { unreadSuppressedChannelId: null } : {}),
+        ...(nextSuppressedIds
+          ? {
+              unreadSuppressedChannelIds: nextSuppressedIds,
+              unreadSuppressedChannelId: nextSuppressedSingle
+            }
+          : {}),
         ...(unreadChanged
           ? {
               dirtyHeadingIds: collectDirtyHeadingsForChannel(channelId, row, row),
@@ -270,7 +290,9 @@ export const useChatStore = create<IStore>((...props) => {
         return
       }
 
-      const suppressed = current.unreadSuppressedChannelId === channelId
+      const suppressed =
+        current.unreadSuppressedChannelIds.has(channelId) ||
+        current.unreadSuppressedChannelId === channelId
       const effectiveUnread = suppressed ? 0 : Math.max(0, unreadCount)
       const nextChannels = new Map(current.channels)
       const nextRow = { ...prevRow, unread_message_count: effectiveUnread }
@@ -301,6 +323,7 @@ export const useChatStore = create<IStore>((...props) => {
         pinnedMessages: new Map(),
         peerReadSeq: new Map(),
         workspaceSettings: { channels: new Map() },
+        unreadSuppressedChannelIds: new Set<string>(),
         unreadSuppressedChannelId: null,
         dirtyHeadingIds: 'all',
         unreadRevision: current.unreadRevision + 1

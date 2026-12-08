@@ -10,12 +10,13 @@ import {
   shouldIncludeMessageInFeed
 } from '@components/chatroom/utils/channelFeedProjection'
 import { useChatStore } from '@stores'
-import type { RealtimeChannel } from '@supabase/supabase-js'
 import { captureMessageOnce } from '@utils/observability'
 import { supabaseClient } from '@utils/supabase'
-import { enqueueRealtimeTopicOp, privateTopicHub } from '@utils/supabase/subscribePrivateTopic'
+import { privateTopicHub } from '@utils/supabase/subscribePrivateTopic'
 import type { VirtuosoMessageListMethods } from '@virtuoso.dev/message-list'
 import { useCallback, useEffect, useRef } from 'react'
+
+import { publicTopicHub } from './publicTopicHub'
 
 export type BufferedArrival = { count: number; hasMention: boolean }
 
@@ -244,7 +245,6 @@ export const useChannelRealtime = ({
     const publicTopic = `chatroom:${channelId}`
     let active = true
     let catchUpInFlight = false
-    let publicChannel: RealtimeChannel | null = null
 
     // Re-seed peer_max_read_seq after a reconnect: a dropped `read:advanced`
     // would otherwise leave sender-side check-marks stuck until reload.
@@ -320,79 +320,39 @@ export const useChannelRealtime = ({
       }
     }
 
-    enqueueRealtimeTopicOp(publicTopic, async ({ removeLeftover }) => {
-      if (!active) return
-      await removeLeftover()
-      if (!active) return
-
-      const ch = supabaseClient
-        .channel(publicTopic)
-        .on<MessageRow>(
-          'postgres_changes',
-          {
-            event: 'INSERT',
-            schema: 'public',
-            table: 'messages',
-            filter: `channel_id=eq.${channelId}`
-          },
-          (payload) => {
-            if (!active) return
-            const row = payload.new
-            if (!shouldIncludeMessageInFeed(row, feedModeRef.current)) return
-            const item = toSentMessageItem(row)
-            arrivalBufferRef.current.set(row.id, item)
-            if (!dataIncludesTailRef.current) detachedBufferRef.current.push(item)
-            // newestSeqRef is intentionally NOT bumped here: it tracks the LIST's max seq
-            // as loadNewer's `since` cursor. Arrivals routed to detachedBuffer on a
-            // mid-channel mount must not race ahead and disarm that cursor. Drain updates
-            // the ref when items actually enter the list.
-            scheduleFlush()
-          }
-        )
-        .on<MessageRow>(
-          'postgres_changes',
-          {
-            event: 'UPDATE',
-            schema: 'public',
-            table: 'messages',
-            filter: `channel_id=eq.${channelId}`
-          },
-          (payload) => {
-            if (!active) return
-            const row = payload.new
-            if (row.deleted_at) deleteBufferRef.current.add(row.id)
-            else if (!messageHasMedia(row) && isMediaOnlyFeedMode(feedModeRef.current)) {
-              deleteBufferRef.current.add(row.id)
-            } else {
-              updateBufferRef.current.set(row.id, toSentMessageItem(row))
-            }
-            scheduleFlush()
-          }
-        )
-        .on(
-          'broadcast',
-          { event: 'message:deleted' },
-          ({ payload }: { payload: { id?: string } }) => {
-            if (!active) return
-            // Anon viewers never get the postgres_changes UPDATE that flips
-            // `deleted_at` (anon SELECT policy filters it out), so the trigger
-            // `handle_message_soft_delete` broadcasts instead. Authed members
-            // may get both; deleteBufferRef is a Set, so it stays idempotent.
-            if (payload?.id) {
-              deleteBufferRef.current.add(payload.id)
-              scheduleFlush()
-            }
-          }
-        )
-
-      publicChannel = ch
-      ch.subscribe((status) => {
-        if (!active || publicChannel !== ch) return
+    const unsubscribePublicTopic = publicTopicHub.subscribe(channelId, {
+      onInsert: (raw) => {
+        if (!active) return
+        const row = raw as unknown as MessageRow
+        if (!shouldIncludeMessageInFeed(row, feedModeRef.current)) return
+        const item = toSentMessageItem(row)
+        arrivalBufferRef.current.set(row.id, item)
+        if (!dataIncludesTailRef.current) detachedBufferRef.current.push(item)
+        scheduleFlush()
+      },
+      onUpdate: (raw) => {
+        if (!active) return
+        const row = raw as unknown as MessageRow
+        if (row.deleted_at) deleteBufferRef.current.add(row.id)
+        else if (!messageHasMedia(row) && isMediaOnlyFeedMode(feedModeRef.current)) {
+          deleteBufferRef.current.add(row.id)
+        } else {
+          updateBufferRef.current.set(row.id, toSentMessageItem(row))
+        }
+        scheduleFlush()
+      },
+      onDeletedBroadcast: (id) => {
+        if (!active) return
+        deleteBufferRef.current.add(id)
+        scheduleFlush()
+      },
+      onStatus: (status) => {
+        if (!active) return
         if (status === 'SUBSCRIBED') void catchUp()
         if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
           captureRealtimeIssueOnce(publicTopic, status, channelId)
         }
-      })
+      }
     })
 
     // Private topic gated by `chatroom_read_topic_access` on
@@ -438,6 +398,7 @@ export const useChannelRealtime = ({
       active = false
       window.removeEventListener('online', onOnline)
       window.removeEventListener('focus', onFocus)
+      unsubscribePublicTopic()
       unsubscribeReadTopic?.()
       arrivalBuffer.clear()
       updateBuffer.clear()
@@ -448,11 +409,6 @@ export const useChannelRealtime = ({
         pendingRafRef.current = null
       }
       flushScheduledRef.current = false
-      const chToRemove = publicChannel
-      publicChannel = null
-      enqueueRealtimeTopicOp(publicTopic, async () => {
-        if (chToRemove) await supabaseClient.removeChannel(chToRemove)
-      })
     }
   }, [channelId, listRef, newestSeqRef, dataIncludesTailRef, currentUserId, scheduleFlush])
 }

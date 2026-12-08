@@ -80,6 +80,8 @@ interface HoverMenuOptions {
    *  inside a parent stacking context to escape z-index war with that
    *  context's other children (toolbars, jump-to-present, etc.). */
   portalId?: string
+  /** Optional portal target element or ref (takes precedence over `portalId` for multi-window isolation). */
+  portalRoot?: HTMLElement | React.RefObject<HTMLElement | null> | null
   /** Floating-UI flip/shift boundary; resolved at lookup time so the element
    *  may mount after this hook. The menu then cannot render outside that
    *  rectangle. z-index cannot do this job: `position: fixed` portals are
@@ -359,6 +361,7 @@ export function HoverMenu({
         {hoverMenu.open && (
           <HoverMenuContent
             portalId={options.portalId}
+            portalRoot={options.portalRoot}
             menuClassName={menuClassName}
             ariaLabel={ariaLabel}>
             {menu}
@@ -372,6 +375,7 @@ export function HoverMenu({
 interface HoverMenuContentProps {
   children: ReactNode
   portalId?: string
+  portalRoot?: HTMLElement | React.RefObject<HTMLElement | null> | null
   menuClassName?: string
   ariaLabel: string
 }
@@ -379,6 +383,7 @@ interface HoverMenuContentProps {
 const HoverMenuContent: FC<HoverMenuContentProps> = ({
   children,
   portalId,
+  portalRoot,
   menuClassName,
   ariaLabel
 }) => {
@@ -388,7 +393,7 @@ const HoverMenuContent: FC<HoverMenuContentProps> = ({
   if (!isMounted) return null
 
   return (
-    <FloatingPortal id={portalId}>
+    <FloatingPortal id={portalRoot ? undefined : portalId} root={portalRoot ?? undefined}>
       <div
         ref={context.refs.setFloating}
         role="toolbar"

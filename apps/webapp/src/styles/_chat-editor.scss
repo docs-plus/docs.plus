@@ -33,7 +33,7 @@
   }
 
   // Composer bar: first line height matches the 32px desktop action row.
-  .composer-bar__input-row #chatroom-editor .ProseMirror {
+  .composer-bar__input-row [data-chatroom-editor] .ProseMirror {
     height: auto;
     min-height: 2rem;
     padding: 0;
@@ -45,7 +45,7 @@
     }
   }
 
-  .composer-bar--mobile .composer-bar__input-row #chatroom-editor .ProseMirror {
+  .composer-bar--mobile .composer-bar__input-row [data-chatroom-editor] .ProseMirror {
     min-height: 2.75rem;
 
     > p {
@@ -54,7 +54,7 @@
     }
   }
 
-  .composer-bar--mobile .composer-bar__input-row #chatroom-editor .tiptap {
+  .composer-bar--mobile .composer-bar__input-row [data-chatroom-editor] .tiptap {
     width: 100%;
   }
 
@@ -95,4 +95,15 @@
   .tableWrapper {
     max-width: min(64rem, 100%);
   }
+}
+
+// Per-window hover portal stacking context (replaces singleton #chat-hover-portal).
+[data-chat-hover-portal] [data-floating-ui-portal] {
+  z-index: 30;
+}
+
+// Hide heading chat pills for open floating cards or geometrically occluded buttons.
+.ha-chat-btn[data-float-occluded='true'] {
+  opacity: 0 !important;
+  pointer-events: none !important;
 }

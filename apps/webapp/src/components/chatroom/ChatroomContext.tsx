@@ -1,17 +1,18 @@
 import { useChannelUnread, useReadCursor } from '@services/channelUnread'
 import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { useAuthStore, useChatStore } from '@stores'
+import {
+  createTransitionGate,
+  DESKTOP_LAYOUT_TRANSITION_GATE_MS
+} from '@utils/resolveDesktopPadGeometry'
 import type { VirtuosoMessageListMethods } from '@virtuoso.dev/message-list'
-import React, {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState
-} from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import {
+  ChatroomContext,
+  useChatroomContext,
+  useOptionalChatroomContext
+} from './chatroomContextBase'
 import { useChannelMessages } from './hooks/useChannelMessages'
 import { useChannelMetadata } from './hooks/useChannelMetadata'
 import { type BufferedArrival, useChannelRealtime } from './hooks/useChannelRealtime'
@@ -21,7 +22,7 @@ import { useScrollToMessage } from './hooks/useScrollToMessage'
 import { useSendMessage } from './hooks/useSendMessage'
 import { useComposerAttachmentsStore } from './stores/composerAttachmentsStore'
 import type { ChatItem } from './types/chat-items'
-import { ChatroomContextValue, ChatroomVariant } from './types/chatroom.types'
+import { ChatroomContextValue, type ChatroomSurface, ChatroomVariant } from './types/chatroom.types'
 import type { ChannelFeedMode } from './utils/channelFeedProjection'
 import { clearFeedSpoilerReveal } from './utils/feedSpoilerReveal'
 import {
@@ -33,26 +34,54 @@ import type { AnchorKind } from './utils/messageWindow'
 import { findMessageItemIndex } from './utils/messageWindow'
 import { openComposerSignIn } from './utils/openComposerSignIn'
 
-const ChatroomContext = createContext<ChatroomContextValue | null>(null)
-
-export const useChatroomContext = () => {
-  const context = useContext(ChatroomContext)
-  if (!context) {
-    throw new Error('useChatroomContext must be used within a Chatroom component')
-  }
-  return context
-}
+export { useChatroomContext, useOptionalChatroomContext }
 
 export const ChatroomProvider: React.FC<{
   /** The resolved channel row, or '' while it resolves or when the heading has none. */
   channelId: string
+  /** Optional per-window identifier (defaults to `'docked'` for Dock/Full/Mobile). */
+  windowId?: string
+  /** Optional per-window headingId (defaults to `useChatStore.chatRoom.headingId`). */
+  headingId?: string
+  /** Surface kind (`'docked' | 'floating' | 'mobile'`). */
+  surface?: ChatroomSurface
+  /** Optional per-window hover portal ref. */
+  hoverPortalRef?: React.RefObject<HTMLDivElement | null>
   /** A failed resolve (useHeadingChannel). It wins over loading, like a metadata error. */
   resolveError?: unknown
   variant: keyof ChatroomVariant
   deepLinkMessageId?: string | null
   children: React.ReactNode
-}> = ({ channelId, resolveError = null, variant, deepLinkMessageId = null, children }) => {
+}> = ({
+  channelId,
+  windowId = 'docked',
+  headingId: propHeadingId,
+  surface: propSurface,
+  hoverPortalRef: externalHoverPortalRef,
+  resolveError = null,
+  variant,
+  deepLinkMessageId = null,
+  children
+}) => {
+  const storeHeadingId = useChatStore((s) => s.chatRoom.headingId ?? '')
+  const headingId = propHeadingId ?? storeHeadingId
+  const surface: ChatroomSurface = propSurface ?? (variant === 'mobile' ? 'mobile' : 'docked')
+  const internalHoverPortalRef = useRef<HTMLDivElement | null>(null)
+  const hoverPortalRef = externalHoverPortalRef ?? internalHoverPortalRef
+  const feedRef = useRef<HTMLDivElement | null>(null)
+  const windowTransitionGateRef = useRef(createTransitionGate(DESKTOP_LAYOUT_TRANSITION_GATE_MS))
   const listRef = useRef<VirtuosoMessageListMethods<ChatItem, unknown> | null>(null)
+
+  useEffect(() => {
+    if (surface === 'floating') {
+      windowTransitionGateRef.current.pulse()
+    }
+  }, [surface, channelId])
+
+  const isWindowTransitioning = useCallback(() => {
+    if (surface === 'floating') return windowTransitionGateRef.current.isTransitioning()
+    return variant === 'desktop' && useDesktopPadGeometry.getState().isTransitioning()
+  }, [surface, variant])
   const [atBottom, setAtBottom] = useState(true)
   const atBottomRef = useRef(true)
   const [newCount, setNewCount] = useState(0)
@@ -185,7 +214,7 @@ export const ChatroomProvider: React.FC<{
   // Advance read cursor only when the rendered window includes the live tail.
   const onAtBottomChange = useCallback(
     (b: boolean) => {
-      if (variant === 'desktop' && useDesktopPadGeometry.getState().isTransitioning()) return
+      if (isWindowTransitioning()) return
       atBottomRef.current = b
       setAtBottom(b)
       if (!b) {
@@ -195,7 +224,7 @@ export const ChatroomProvider: React.FC<{
       if (!dataIncludesTailRef.current) return
       readCursor.setAtTail(true, newestSeqRef.current ?? undefined)
     },
-    [readCursor, newestSeqRef, dataIncludesTailRef, variant]
+    [readCursor, newestSeqRef, dataIncludesTailRef, isWindowTransitioning]
   )
 
   const onLastVisibleIndexChange = useCallback(
@@ -239,6 +268,12 @@ export const ChatroomProvider: React.FC<{
 
   const value = useMemo<ChatroomContextValue>(
     () => ({
+      windowId,
+      headingId,
+      surface,
+      hoverPortalRef,
+      feedRef,
+      isWindowTransitioning,
       channelId,
       variant,
       error: errorMsg,
@@ -265,6 +300,11 @@ export const ChatroomProvider: React.FC<{
       setFeedMode
     }),
     [
+      windowId,
+      headingId,
+      surface,
+      hoverPortalRef,
+      isWindowTransitioning,
       channelId,
       variant,
       errorMsg,

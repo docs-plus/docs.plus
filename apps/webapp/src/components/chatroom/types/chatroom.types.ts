@@ -17,7 +17,20 @@ export interface ChatroomProps {
   deepLinkMessageId?: string | null
 }
 
+export type ChatroomSurface = 'docked' | 'floating' | 'mobile'
+
 export interface ChatroomContextValue {
+  /** Stable per-window identifier (`'docked'` for Dock/Full/Mobile, `win:<headingId>` for Floating). */
+  windowId: string
+  /** Heading or workspace ID owned by this chatroom instance. */
+  headingId: string
+  surface: ChatroomSurface
+  /** Per-window hover portal target ref so floating cards never collide on a global DOM ID. */
+  hoverPortalRef: React.RefObject<HTMLDivElement | null>
+  /** Per-window feed container ref for boundary/scrollParent scoping in HoverMenu. */
+  feedRef: React.RefObject<HTMLDivElement | null>
+  /** Per-window transition gate (protects floating read cursors during restore/resize). */
+  isWindowTransitioning: () => boolean
   channelId: string
   variant: keyof ChatroomVariant
   error: string | null
