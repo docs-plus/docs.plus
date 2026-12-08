@@ -626,6 +626,7 @@ describe('createTransportHandler & createRouter transport hardening', () => {
       chat: null,
       computeChanges: async () => ({ ok: false, reason: 'not-found' }),
       retentionDays: 30,
+      publicBaseUrl: null,
       appUrl: 'https://docs.example',
       version: 'test'
     })

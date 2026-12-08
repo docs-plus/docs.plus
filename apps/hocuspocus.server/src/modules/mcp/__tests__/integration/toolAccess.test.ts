@@ -185,6 +185,7 @@ const harness = (
         }
       },
       retentionDays: 30,
+      publicBaseUrl: null,
       appUrl: 'https://docs.example',
       version: 'test'
     })

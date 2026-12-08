@@ -128,7 +128,7 @@ export interface ServerFactoryDeps {
   computeChanges: ComputeDocumentChanges
   retentionDays: number
   /** `PUBLIC_RESTAPI_URL`, origin only, used to distinguish docs.plus media uploads (#695). */
-  publicBaseUrl?: string | null
+  publicBaseUrl: string | null
   appUrl: string
   version: string
 }
@@ -178,7 +178,7 @@ export interface DocumentOperationsPorts {
   caller: Caller
   requestId?: string
   appUrl: string
-  publicBaseUrl?: string | null
+  publicBaseUrl: string | null
   retentionDays: number
   logger: Logger
   openDocument: (slug: string, need: 'read' | 'write') => Promise<DocumentRecord>

@@ -166,7 +166,7 @@ const checkFragment = (nodes: JSONContent[], intoEmpty: boolean): FragmentProble
 
 const parseFragment = async (
   markdown: string,
-  publicBaseUrl: string | null | undefined,
+  publicBaseUrl: string | null,
   intoEmpty = false
 ): Promise<{ ok: true; value: DowngradeOutsideMediaResult } | OperationFailure> => {
   let parsed: TiptapDocJson
