@@ -79,7 +79,7 @@
     "linkifyjs": "^4.4.0"
   },
   "peerDependencies": {
-    "@tiptap/core": "catalog:",
+    "@tiptap/core": "^3.33.1",
     "@tiptap/pm": "catalog:"
   },
   "devDependencies": {

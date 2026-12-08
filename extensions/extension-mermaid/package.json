@@ -73,7 +73,7 @@
     "pele"
   ],
   "peerDependencies": {
-    "@tiptap/core": "catalog:",
+    "@tiptap/core": "^3.33.1",
     "@tiptap/pm": "catalog:"
   },
   "dependencies": {
