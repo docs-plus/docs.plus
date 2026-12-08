@@ -69,8 +69,6 @@ type ScrollParentResolver = () => Element | Window | null
 
 type BoundaryResolver = () => Element | null
 
-const DEFAULT_HOVER_OFFSET: OffsetOptions = { mainAxis: -14, crossAxis: -16 }
-
 interface HoverMenuOptions {
   placement?: Placement
   offset?: OffsetOptions
@@ -128,8 +126,8 @@ const resolveScrollTargets = (
 }
 
 function useHoverMenu({
-  placement = 'top-end',
-  offset: offsetValue = DEFAULT_HOVER_OFFSET,
+  placement = 'top',
+  offset: offsetValue = 8,
   delay = { open: 100, close: 150 },
   disabled = false,
   scrollParent = null,
@@ -344,7 +342,7 @@ export function HoverMenu({
   menu,
   className,
   menuClassName,
-  ariaLabel = 'Message actions',
+  ariaLabel = 'Actions',
   id,
   ...options
 }: HoverMenuProps) {
