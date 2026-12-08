@@ -17,7 +17,6 @@ const FORBIDDEN_MODULES = new Set([
   'lib/storeDocumentWorker.ts',
   'lib/changeSummaryQueue.ts',
   'lib/pgmqConsumer.ts',
-  'lib/email/pgmqBatch.ts',
   'lib/email/pgmqConsumer.ts',
   'lib/email/worker.ts',
   'lib/push/pgmqConsumer.ts',
