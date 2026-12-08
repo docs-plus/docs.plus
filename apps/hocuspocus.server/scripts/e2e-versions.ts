@@ -549,7 +549,7 @@ try {
     const wsLocked = await createDocument('ws-locked', { content: titleDoc('WS locked') })
     await prisma.documentMetadata.update({
       where: { documentId: wsLocked.documentId },
-      data: { readOnly: true }
+      data: { generalAccess: 'view', readOnly: true }
     })
     const wsOpen = await createDocument('ws-open', { content: titleDoc('WS open') })
 
@@ -569,7 +569,7 @@ try {
     const wsPrivate = await createDocument('ws-private', { content: titleDoc('WS private') })
     await prisma.documentMetadata.update({
       where: { documentId: wsPrivate.documentId },
-      data: { isPrivate: true }
+      data: { generalAccess: 'invite', isPrivate: true }
     })
     const outsider = await openProvider(wsPrivate.documentId, wsPrivate.slug)
     check(
@@ -585,7 +585,7 @@ try {
       const locked = await createDocument('readonly', { content: titleDoc('Locked') })
       await prisma.documentMetadata.update({
         where: { documentId: locked.documentId },
-        data: { readOnly: true }
+        data: { generalAccess: 'view', readOnly: true }
       })
 
       const viewer = await openProvider(locked.documentId, locked.slug, {
