@@ -177,7 +177,7 @@ describe('downgradeOutsideMedia', () => {
     ])
   })
 
-  test('preserves outer hyperlink on linked images and drops empty-src empty-alt images', () => {
+  test('preserves outer hyperlink on linked images and drops empty-src empty-alt images without counting them', () => {
     const result = downgradeOutsideMedia(
       {
         type: 'doc',
@@ -198,7 +198,7 @@ describe('downgradeOutsideMedia', () => {
       BASE
     )
 
-    expect(result.downgraded).toBe(2)
+    expect(result.downgraded).toBe(1)
     expect(result.doc.content).toEqual([
       {
         type: 'paragraph',
@@ -210,6 +210,40 @@ describe('downgradeOutsideMedia', () => {
           }
         ]
       }
+    ])
+  })
+
+  test('drops or neutralizes empty-src media without reporting downgraded plain links', () => {
+    const result = downgradeOutsideMedia(
+      {
+        type: 'doc',
+        content: [
+          {
+            type: 'paragraph',
+            content: [
+              { type: 'text', text: 'Keep ' },
+              { type: 'image', attrs: { src: '', alt: '' } },
+              { type: 'image', attrs: { src: '', alt: 'Placeholder' } }
+            ]
+          },
+          { type: 'video', attrs: { src: '' } },
+          { type: 'audio', attrs: { src: '', caption: 'Voice note' } }
+        ]
+      },
+      BASE
+    )
+
+    expect(result.downgraded).toBe(0)
+    expect(result.doc.content).toEqual([
+      {
+        type: 'paragraph',
+        content: [
+          { type: 'text', text: 'Keep ' },
+          { type: 'text', text: 'Placeholder' }
+        ]
+      },
+      { type: 'paragraph' },
+      { type: 'paragraph', content: [{ type: 'text', text: 'Voice note' }] }
     ])
   })
 })
