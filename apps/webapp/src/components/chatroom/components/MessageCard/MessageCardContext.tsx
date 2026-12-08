@@ -10,22 +10,14 @@ import type { MessageMediaItem } from '@types'
 import { TGroupedMsgRow } from '@types'
 import { isOnlyEmoji } from '@utils/index'
 import { twMerge } from '@utils/twMerge'
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef } from 'react'
-
-// Stamped on the card DOM: `cardRef.msgId` for imperative walks; `data-msg-id`
-// for flash polling scoped to `.message-feed` (avoids long-press portal clones).
-export interface MessageCardDesktopElement extends HTMLDivElement {
-  msgId?: string
-  createdAt?: string | null
-  user_id?: string | null
-}
+import React, { createContext, useCallback, useContext, useMemo, useRef } from 'react'
 
 interface MessageCardContextValue {
   message: TGroupedMsgRow
   index: number
   isEmojiOnlyMessage: boolean
   isGroupStart: boolean
-  cardRef: React.RefObject<MessageCardDesktopElement | null>
+  cardRef: React.RefObject<HTMLDivElement | null>
   medias: MessageMediaItem[]
   hasCaption: boolean
   messageLayout: MessageSurfaceLayout
@@ -50,7 +42,7 @@ export const MessageCardProvider: React.FC<{
   className?: string
   mode?: 'inline' | 'highlighted'
 }> = ({ message, children, index, className, mode = 'inline' }) => {
-  const cardRef = useRef<MessageCardDesktopElement>(null)
+  const cardRef = useRef<HTMLDivElement>(null)
   const { variant } = useChatroomContext()
   const isHighlighted = mode === 'highlighted'
   const handleDoubleClick = useCallback(() => {
@@ -62,13 +54,6 @@ export const MessageCardProvider: React.FC<{
   const isGroupStart = message.isGroupStart
   const presentation = useMemo(() => deriveMessagePresentation(message), [message])
   const isMobileMediaOnly = variant === 'mobile' && presentation.layout === 'media-only'
-
-  useEffect(() => {
-    if (!cardRef.current) return
-    cardRef.current.msgId = message.id
-    cardRef.current.createdAt = message.created_at
-    cardRef.current.user_id = message.user_id
-  }, [message])
 
   const value = useMemo<MessageCardContextValue>(
     () => ({
@@ -98,20 +83,22 @@ export const MessageCardProvider: React.FC<{
           // `shrink-0` is load-bearing: the feed is a scrolling flex column. The
           // browser shrinks children to fit instead of overflowing, which flattens
           // media tiles to a fraction of their height.
-          'message-card group/msgcard chat msg_card rounded-field relative shrink-0',
-          'before:rounded-l-field before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-transparent before:transition-colors',
+          'message-card group/msgcard chat msg_card relative shrink-0',
+          'before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-transparent before:transition-colors',
           'transition-colors duration-150',
           // Desktop: every card — text or media — is a full-width, uniformly
           // padded, hoverable row. Media tiles carry their own max-width, so the
           // card stays cohesive with text cards (same hover, left edge, padding).
+          // Zero left radius so the 3px left hover/flash indicator stays crisp and straight.
           variant !== 'mobile' &&
-            'w-full px-3 group-data-[chat-layout=full]/chat:rounded-none group-data-[chat-layout=full]/chat:px-6 group-data-[chat-layout=full]/chat:before:rounded-none',
+            'rounded-r-field w-full rounded-l-none px-3 group-data-[chat-layout=full]/chat:rounded-none group-data-[chat-layout=full]/chat:px-6',
           variant !== 'mobile' && (isGroupStart ? 'py-1' : 'py-0.5'),
           variant !== 'mobile' &&
             (isMessageBookmarked(message)
-              ? 'bg-primary/5 hover:bg-primary/10 my-0.5'
-              : 'hover:bg-base-content/[0.04] hover:before:bg-base-content/25'),
+              ? 'bg-primary/5 hover:bg-primary/10 data-[menu-open=hover]:bg-primary/10 data-[menu-open=context]:bg-primary/12 my-0.5'
+              : 'hover:bg-base-content/[0.04] data-[menu-open=hover]:bg-base-content/[0.04] data-[menu-open=context]:bg-primary/[0.08] hover:before:bg-base-content/25 data-[menu-open=hover]:before:bg-base-content/25 data-[menu-open=context]:before:bg-primary/40'),
           // Mobile: owner-aligned daisyUI chat bubbles.
+          variant === 'mobile' && 'rounded-field',
           variant === 'mobile' &&
             (message.isOwner ? 'chat-end owner ml-auto' : 'chat-start mr-auto'),
           variant === 'mobile' &&

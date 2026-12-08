@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 
 /**
  * - `modal`: Dialog/Modal, alertdialog, native `<dialog>` (PresentQrCode), ChatMediaGallery.
- * - `menu`: ContextMenu, DropdownMenu, HoverMenu.
+ * - `menu`: ContextMenu, DropdownMenu, MessageHoverMenu.
  * - `popover`: Popover, EmojiPanel, Mention picker, Hyperlink popovers.
  * - `passive`: Hover previews (`TocSectionPreview`). Dismisses on Escape/layout switch; never blocks shortcuts.
  */

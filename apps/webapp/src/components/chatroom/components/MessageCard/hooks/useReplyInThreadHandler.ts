@@ -1,4 +1,8 @@
-import { computeSection } from '@components/TipTap/extensions/shared'
+import { useOptionalChatroomContext } from '@components/chatroom/chatroomContextBase'
+import {
+  findHeadingSection,
+  resolveActiveHeadingId
+} from '@components/chatroom/utils/headingSection'
 import { headingChat } from '@services/headingChat'
 import { useChatStore, useStore } from '@stores'
 import { TIPTAP_NODES, TMsgRow, TRANSACTION_META } from '@types'
@@ -21,88 +25,59 @@ const createHeadingNodeJson = (messageContent: string, headingLevel: number) => 
 }
 
 export const useReplyInThreadHandler = () => {
-  const replyInThreadHandler = useCallback((message: TMsgRow) => {
-    if (isDocumentEditingLocked()) return
-    const editor = useStore.getState().settings.editor.instance
-    if (!editor || editor.isDestroyed || !message) return
+  const chatroomCtx = useOptionalChatroomContext()
+  const dockedHeadingId = useChatStore((state) => state.chatRoom.headingId)
+  const activeHeadingId = resolveActiveHeadingId(chatroomCtx?.headingId, dockedHeadingId)
 
-    const messageContent = message.content?.trim() || ''
-    // The open room's heading. A channel id is not a toc-id (#402).
-    const headingId = useChatStore.getState().chatRoom.headingId
+  const replyInThreadHandler = useCallback(
+    (message: TMsgRow) => {
+      if (isDocumentEditingLocked()) return
+      const editor = useStore.getState().settings.editor.instance
+      if (!editor || editor.isDestroyed || !message) return
 
-    const { doc } = editor.state
-    let headingPos: number | null = null
-    let headingLevel = 1
-    let headingChildIndex = -1
-    let offset = 0
+      const messageContent = message.content?.trim() || ''
+      const { doc } = editor.state
+      const match = activeHeadingId ? findHeadingSection(doc, activeHeadingId) : null
 
-    for (let i = 0; i < doc.content.childCount; i++) {
-      const child = doc.content.child(i)
-      const pos = offset
-      offset += child.nodeSize
+      const insertPosition = match ? match.sectionTo : doc.content.size || 0
+      const newNodes = createHeadingNodeJson(messageContent, match ? match.level + 1 : 1)
 
-      if (
-        child.type.name === TIPTAP_NODES.HEADING_TYPE &&
-        (child.attrs['toc-id'] as string) === headingId
-      ) {
-        headingPos = pos
-        headingLevel = child.attrs.level as number
-        headingChildIndex = i
-        break
-      }
-    }
-
-    let insertPosition: number
-    if (headingPos !== null && headingChildIndex >= 0) {
-      const section = computeSection(doc, headingPos, headingLevel, headingChildIndex)
-      insertPosition = section.to
-    } else {
-      insertPosition = doc.content.size || 0
-    }
-
-    const newNodes = createHeadingNodeJson(
-      messageContent,
-      headingPos !== null ? headingLevel + 1 : 1
-    )
-
-    const insertAndUpdate = () => {
       editor
         .chain()
         .focus()
-        .insertContentAt(Number(insertPosition), newNodes, { updateSelection: true })
+        .insertContentAt(insertPosition, newNodes, { updateSelection: true })
         .command(({ tr }) => {
           tr.setMeta(TRANSACTION_META.RENDER_TOC, true)
           return true
         })
         .run()
-    }
 
-    insertAndUpdate()
+      setTimeout(() => {
+        if (editor.isDestroyed) return
+        const { doc } = editor.state
+        let newHeadingId: string | null = null
 
-    setTimeout(() => {
-      if (editor.isDestroyed) return
-      const { doc } = editor.state
-      let newHeadingId: string | null = null
+        const searchStart = Math.max(0, insertPosition - 10)
+        const searchEnd = Math.min(doc.content.size, insertPosition + messageContent.length + 100)
 
-      const searchStart = Math.max(0, insertPosition - 10)
-      const searchEnd = Math.min(doc.content.size, insertPosition + messageContent.length + 100)
+        doc.nodesBetween(searchStart, searchEnd, (node) => {
+          if (
+            node.type.name === TIPTAP_NODES.HEADING_TYPE &&
+            node.textContent.trim() === messageContent &&
+            node.attrs['toc-id']
+          ) {
+            newHeadingId = node.attrs['toc-id']
+            return false
+          }
+        })
 
-      doc.nodesBetween(searchStart, searchEnd, (node) => {
-        if (
-          node.type.name === TIPTAP_NODES.HEADING_TYPE &&
-          node.textContent.trim() === messageContent &&
-          node.attrs['toc-id']
-        ) {
-          newHeadingId = node.attrs['toc-id']
-          return false
+        if (newHeadingId) {
+          headingChat.open({ kind: 'heading', headingId: newHeadingId })
         }
-      })
-
-      if (newHeadingId) {
-        headingChat.open({ kind: 'heading', headingId: newHeadingId })
-      }
-    }, 150)
-  }, [])
+      }, 150)
+    },
+    [activeHeadingId]
+  )
 
   return {
     replyInThreadHandler

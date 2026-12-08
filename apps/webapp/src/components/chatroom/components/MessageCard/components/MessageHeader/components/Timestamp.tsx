@@ -39,7 +39,9 @@ export const Timestamp = ({ className }: Props) => {
       className={twMerge(
         STATUS_SLOT,
         'text-base-content/60 invisible',
-        isGroupStart ? 'visible' : 'group-hover/msgcard:visible',
+        isGroupStart
+          ? 'visible'
+          : 'group-hover/msgcard:visible group-data-[menu-open]/msgcard:visible',
         // Bubble fills are tinted, and `/60` falls under 4.5:1 on them.
         variant === 'mobile' && 'text-base-content/70 visible',
         className

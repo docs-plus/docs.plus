@@ -27,7 +27,7 @@ export interface ChatroomContextValue {
   surface: ChatroomSurface
   /** Per-window hover portal target ref so floating cards never collide on a global DOM ID. */
   hoverPortalRef: React.RefObject<HTMLDivElement | null>
-  /** Per-window feed container ref for boundary/scrollParent scoping in HoverMenu. */
+  /** Per-window feed container ref for boundary/scrollParent scoping in MessageHoverMenu. */
   feedRef: React.RefObject<HTMLDivElement | null>
   /** Per-window transition gate (protects floating read cursors during restore/resize). */
   isWindowTransitioning: () => boolean

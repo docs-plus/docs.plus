@@ -1,4 +1,4 @@
-import { UserReadStatus } from '@components/chatroom/components/MessageCard/components/common/UserReadStatus'
+import { MessageActionMenuList } from '@components/chatroom/components/MessageCard/components/MessageActionMenuList'
 import {
   contextMenuPanelClassName,
   MenuListProvider,
@@ -10,7 +10,6 @@ import { twMerge } from '@utils/twMerge'
 import { forwardRef, useCallback, useEffect } from 'react'
 
 import { useMessageLongPressMenu } from '../MessageLongPressMenu'
-import { LongPressMenuItems } from './ContextMenuItems'
 import { longPressMotionClass } from './longPressMotion'
 
 interface ContextActionsMenuProps {
@@ -61,8 +60,13 @@ export const ContextActionsMenu = forwardRef<HTMLUListElement, ContextActionsMen
         }}
         onClick={(e) => e.stopPropagation()}>
         <MenuListProvider {...listProps}>
-          <LongPressMenuItems message={message} isInteractive={isInteractive} />
-          <UserReadStatus message={message} />
+          <MessageActionMenuList
+            message={message}
+            surface="longPress"
+            onClose={hideMenu}
+            isInteractive={isInteractive}
+            showReadStatus
+          />
         </MenuListProvider>
       </ul>
     )

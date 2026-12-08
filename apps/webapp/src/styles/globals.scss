@@ -837,11 +837,6 @@ $msg-flash-rest-2: 78%;
   }
 }
 
-/* Context menu active state for message cards */
-.msg_card.context-menu-active {
-  background-color: color-mix(in oklch, var(--color-primary) 8%, transparent) !important;
-}
-
 /* Long-press host: suppress iOS callout / selection while the timer is armed. */
 .msg_card_long_press_host {
   -webkit-touch-callout: none;

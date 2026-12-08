@@ -16,17 +16,9 @@ jest.mock('@components/chatroom/ChatroomContext', () => ({
   }))
 }))
 
-jest.mock('@components/chatroom/components/MessageCard/components/common/UserReadStatus', () => ({
-  UserReadStatus: () => null
+jest.mock('@components/chatroom/components/MessageCard/components/MessageActionMenuList', () => ({
+  MessageActionMenuList: () => null
 }))
-
-jest.mock(
-  '@components/chatroom/components/MessageCard/components/MessageContextMenu/ContextMenuItems',
-  () => ({
-    __esModule: true,
-    default: () => null
-  })
-)
 
 jest.mock('./MessageHoverMenu', () => ({
   MessageHoverMenu: ({ children }: { children: React.ReactNode }) => <div>{children}</div>

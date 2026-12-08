@@ -1,7 +1,9 @@
+import { useOptionalChatroomContext } from '@components/chatroom/chatroomContextBase'
 import { QuickReactionMenu } from '@components/chatroom/components/MessageCard/components/MessageLongPressMenu/components/QuickReactionMenu'
+import { isMessageActionable } from '@components/chatroom/utils/messageActions'
 import { addMessageReaction } from '@components/chatroom/utils/messageReactionWrite'
 import { modalBackdropClassName } from '@components/ui/Dialog'
-import { useAuthStore, useStore } from '@stores'
+import { useAuthStore, useChatStore, useStore } from '@stores'
 import { TMsgRow } from '@types'
 import { selectCallerUserId, selectCanComment } from '@utils/documentAccessPolicy'
 import {
@@ -40,8 +42,20 @@ type Props = {
 }
 
 export const MessageLongPressMenu = ({ children, message }: Props) => {
+  const chatroomCtx = useOptionalChatroomContext()
+  const profile = useAuthStore((state) => state.profile)
   const callerUserId = useAuthStore(selectCallerUserId)
   const canComment = useStore((state) => selectCanComment(state.settings, callerUserId))
+  const channelId = chatroomCtx?.channelId ?? message.channel_id
+  const channelSettings = useChatStore((state) =>
+    channelId ? (state.workspaceSettings.channels.get(channelId) ?? null) : null
+  )
+  const isSignedIn = Boolean(profile)
+  const isChannelMember = channelSettings
+    ? Boolean(channelSettings.isUserChannelMember)
+    : isSignedIn
+  const actionable = isMessageActionable(message)
+  const canReact = actionable && isSignedIn && isChannelMember && canComment
   const { isLongPressMenuVisible, isMenuEnterAnimationActive, menuOverlayRef, showMenu, hideMenu } =
     useMenuVisibility()
 
@@ -76,6 +90,7 @@ export const MessageLongPressMenu = ({ children, message }: Props) => {
 
   const handleLongPressActivation = useCallback(
     (event: any) => {
+      if (!actionable) return
       const active = document.activeElement
       returnFocusRef.current =
         active instanceof HTMLElement && active !== document.body ? active : null
@@ -99,6 +114,7 @@ export const MessageLongPressMenu = ({ children, message }: Props) => {
       showMenu()
     },
     [
+      actionable,
       createHighlightedMessage,
       setInitialPositions,
       clearHighlighting,
@@ -189,7 +205,7 @@ export const MessageLongPressMenu = ({ children, message }: Props) => {
                 messageBounds={adjustedMessageBounds || originalMessageBounds}
                 isVisible={isMenuEnterAnimationActive}
               />
-              {canComment && (
+              {canReact && (
                 <QuickReactionMenu
                   ref={quickReactionMenuRef}
                   position={quickReactionMenuPosition}

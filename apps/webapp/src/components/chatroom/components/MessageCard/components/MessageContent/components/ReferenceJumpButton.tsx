@@ -6,7 +6,7 @@ import type { ReactNode } from 'react'
 const REPLY_SHELL = 'border-l-info bg-base-200/80 hover:bg-base-300/55'
 
 const BUTTON_CLASS =
-  'text-base-content focus-visible:ring-primary relative z-[1] mb-1 block w-full cursor-pointer rounded-field border-l-4 p-2 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none group-data-[chat-layout=full]/chat:w-fit group-data-[chat-layout=full]/chat:max-w-[min(44rem,100%)]'
+  'text-base-content focus-visible:ring-primary relative z-[1] mb-1 block w-full cursor-pointer rounded-r-field rounded-l-none border-l-4 p-2 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none group-data-[chat-layout=full]/chat:w-fit group-data-[chat-layout=full]/chat:max-w-[min(44rem,100%)]'
 
 type ReferenceJumpButtonBase = {
   dataKey: string

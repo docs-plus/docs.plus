@@ -1,6 +1,7 @@
 import { useChatroomContext } from '@components/chatroom/ChatroomContext'
 import { useMessageCardContext } from '@components/chatroom/components/MessageCard/MessageCardContext'
 import { usePeerReadSeq } from '@components/chatroom/hooks'
+import { isMessageSeenByPeer } from '@components/chatroom/utils/messageActions'
 import { Icons } from '@icons'
 
 type Props = {
@@ -13,7 +14,7 @@ const MessageSeen = ({ className }: Props) => {
   const peerReadSeq = usePeerReadSeq(channelId)
 
   if (!message?.isOwner) return null
-  const isSeen = typeof message.seq === 'number' && message.seq <= peerReadSeq
+  const isSeen = isMessageSeenByPeer(message.seq, peerReadSeq)
   // Timestamp already announces a pending or failed send; "Sent" would contradict it.
   const isUnsent = message.status === 'pending' || message.status === 'failed'
   const statusLabel = isSeen ? 'Seen' : isUnsent ? null : 'Sent'

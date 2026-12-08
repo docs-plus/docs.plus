@@ -1,8 +1,12 @@
+import { useOptionalChatroomContext } from '@components/chatroom/chatroomContextBase'
 import {
   buildCopyToDocContent,
   insertCopyToDocNodes
 } from '@components/chatroom/utils/copyChatMediaToDocument'
-import { computeSection } from '@components/TipTap/extensions/shared'
+import {
+  findHeadingSection,
+  resolveActiveHeadingId
+} from '@components/chatroom/utils/headingSection'
 import * as toast from '@components/toast'
 import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
@@ -65,61 +69,19 @@ const createParagraphNodeJson = (message: TMsgRow) => {
   }
 }
 
-const findChatroomInsertPosition = (
-  editor: NonNullable<ReturnType<typeof useStore.getState>['settings']['editor']['instance']>,
-  headingId: string
-): number | null => {
-  const { doc } = editor.state
-  let headingPos: number | null = null
-  let headingLevel = 1
-  let headingChildIndex = -1
-  let offset = 0
-
-  for (let i = 0; i < doc.content.childCount; i++) {
-    const child = doc.content.child(i)
-    const pos = offset
-    offset += child.nodeSize
-
-    if (
-      child.type.name === TIPTAP_NODES.HEADING_TYPE &&
-      (child.attrs['toc-id'] as string) === headingId
-    ) {
-      headingPos = pos
-      headingLevel = child.attrs.level as number
-      headingChildIndex = i
-      break
-    }
-  }
-
-  if (headingPos === null || headingChildIndex < 0) return null
-
-  const section = computeSection(doc, headingPos, headingLevel, headingChildIndex)
-
-  let insertPosition = headingPos + doc.content.child(headingChildIndex).nodeSize
-  let contentOffset = insertPosition
-  for (let j = headingChildIndex + 1; j < doc.content.childCount; j++) {
-    const child = doc.content.child(j)
-    if (contentOffset >= section.to) break
-    if (child.type.name === TIPTAP_NODES.HEADING_TYPE) break
-    contentOffset += child.nodeSize
-    insertPosition = contentOffset
-  }
-
-  return insertPosition
-}
-
 export const useCopyMessageToDocHandler = () => {
+  const chatroomCtx = useOptionalChatroomContext()
   const docMetadata = useStore((state) => state.settings.metadata)
-  // The open room's heading. A channel id is not a toc-id (#402).
-  const headingId = useChatStore((state) => state.chatRoom.headingId)
+  const dockedHeadingId = useChatStore((state) => state.chatRoom.headingId)
+  const headingId = resolveActiveHeadingId(chatroomCtx?.headingId, dockedHeadingId)
 
   const copyMessageToDocHandler = useCallback(
     (message: TMsgRow) => {
       const editor = useStore.getState().settings.editor.instance
       if (!message || !editor || !headingId || isDocumentEditingLocked()) return
 
-      const insertPosition = findChatroomInsertPosition(editor, headingId)
-      if (insertPosition == null) return
+      const match = findHeadingSection(editor.state.doc, headingId)
+      if (!match) return
 
       void (async () => {
         try {
@@ -128,11 +90,12 @@ export const useCopyMessageToDocHandler = () => {
           if (isDocumentEditingLocked() || editor.isDestroyed) return
 
           // Recompute offset after the async media upload in case peers edited or removed the section.
-          const freshInsertPosition = findChatroomInsertPosition(editor, headingId)
-          if (freshInsertPosition == null) {
+          const freshMatch = findHeadingSection(editor.state.doc, headingId)
+          if (!freshMatch) {
             toast.Error('This heading was removed from the document')
             return
           }
+          const freshInsertPosition = freshMatch.directContentEnd
 
           const isFullChat =
             !useStore.getState().settings.editor.isMobile &&

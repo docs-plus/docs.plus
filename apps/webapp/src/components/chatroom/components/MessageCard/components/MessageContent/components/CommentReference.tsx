@@ -1,8 +1,8 @@
 import { CommentAnchorPreview } from '@components/chatroom/components/CommentAnchorPreview'
-import { getCommentAnchorLabel, parseCommentAnchor } from '@services/commentAnchor'
+import { getMessageCommentAnchor } from '@components/chatroom/utils/messageActions'
+import { getCommentAnchorLabel } from '@services/commentAnchor'
 import { headingChat } from '@services/headingChat'
 import { commentReferenceTheme } from '@utils/commentReferenceTheme'
-import { getMetadataProperty } from '@utils/metadata'
 import { scrollToCommentAnchor } from '@utils/scrollToCommentAnchor'
 
 import { useMessageCardContext } from '../../../MessageCardContext'
@@ -11,10 +11,7 @@ import { ReferenceJumpButton } from './ReferenceJumpButton'
 export const CommentReference = () => {
   const { message } = useMessageCardContext()
 
-  const rawComment = getMetadataProperty(message.metadata, 'comment')
-  if (message.type !== 'comment' && !rawComment) return null
-
-  const anchor = parseCommentAnchor(rawComment)
+  const anchor = getMessageCommentAnchor(message)
   if (!anchor) return null
 
   const theme = commentReferenceTheme(anchor)

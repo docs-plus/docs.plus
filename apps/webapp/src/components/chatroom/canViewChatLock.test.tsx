@@ -34,7 +34,8 @@ jest.mock('@components/chatroom/components/MessageCard/components/common/UserRea
   UserReadStatus: () => null
 }))
 
-jest.mock('@components/ui/HoverMenu', () => ({
+jest.mock('./components/ChatList/MessageHoverMenu', () => ({
+  useOptionalHoverMenuContext: () => null,
   HoverMenuDropdown: ({ trigger }: { trigger: React.ReactNode }) => (
     <button type="button" aria-label="More actions">
       {trigger}
@@ -300,7 +301,8 @@ describe('Can view chatroom read-only lock', () => {
       'download'
     ])
 
-    // HoverMenuActions exposes only More actions in Can view (React/Reply hidden; Bookmark & Reply in thread live in the More menu).
+    // HoverMenuActions hides write controls in Can view and promotes legal read-only actions
+    // directly (Download, Bookmark, Copy link) without rendering an empty More menu.
     setDocumentAccess({
       profile: makeProfile('viewer-1'),
       generalAccess: 'view',
@@ -314,8 +316,11 @@ describe('Can view chatroom read-only lock', () => {
     expect(screen.queryByRole('button', { name: 'Add reaction' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Reply to message' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Reply in thread' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Bookmark' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'More actions' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Download' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Bookmark' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Copy link' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'More actions' })).toBeNull()
 
     // Can comment restores Reply, Add reaction, Edit, and Delete, but keeps Reply in thread hidden
     // because Reply in thread mutates the TipTap Y.Doc (`insertContentAt`).
@@ -344,9 +349,8 @@ describe('Can view chatroom read-only lock', () => {
     expect(screen.getByRole('button', { name: 'Reply to message' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'More actions' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Reply in thread' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Bookmark' })).toBeNull()
 
-    // Can edit unlocks Reply in thread in the More/context action menu while the bar stays to 3 controls.
+    // Can edit unlocks Reply in thread in the More/context action menu while keeping it off the bar.
     setDocumentAccess({
       profile: makeProfile('viewer-1'),
       generalAccess: 'edit',
@@ -372,7 +376,6 @@ describe('Can view chatroom read-only lock', () => {
     expect(screen.getByRole('button', { name: 'Reply to message' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'More actions' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Reply in thread' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Bookmark' })).toBeNull()
   })
 
   it('agrees with useSendMessage on providerStatus error in ChannelComposer', () => {

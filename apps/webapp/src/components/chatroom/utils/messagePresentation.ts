@@ -1,5 +1,6 @@
 import type { MessageMediaItem, TGroupedMsgRow, TMsgRow } from '@types'
-import { getSanitizedMessageBodyHtml, isOnlyEmoji } from '@utils/index'
+import { isOnlyEmoji } from '@utils/emojis'
+import { getSanitizedMessageBodyHtml } from '@utils/sanitizeContent'
 
 import { parseMessageMedias, resolveOutgoingMessageType } from './messageMediaPaths'
 

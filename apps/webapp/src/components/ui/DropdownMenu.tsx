@@ -6,6 +6,7 @@ import {
   FloatingPortal,
   type FloatingPortalProps,
   offset,
+  type OffsetOptions,
   type Placement,
   shift,
   useClick,
@@ -37,6 +38,8 @@ export interface DropdownMenuProps {
   /** `MenuItem` rows with `ContextMenuRow` bodies; `ContextMenuDivider` between groups. */
   children: ReactNode
   placement?: Placement
+  /** Floating UI offset relative to the trigger (defaults to 4). */
+  offset?: OffsetOptions
   /** Merged onto the panel, such as `z-[60]` for a menu stacked on a floating surface. */
   className?: string
   onOpenChange?: (open: boolean) => void
@@ -56,6 +59,7 @@ export function DropdownMenu({
   trigger,
   children,
   placement = 'bottom-end',
+  offset: offsetValue = 4,
   className,
   onOpenChange,
   disabled = false,
@@ -95,7 +99,7 @@ export function DropdownMenu({
     whileElementsMounted: autoUpdate,
     // left/top positioning — the overlay transition animates `transform: scale()`.
     transform: false,
-    middleware: [offset(4), flip({ padding: 8 }), shift({ padding: 8 })]
+    middleware: [offset(offsetValue), flip({ padding: 8 }), shift({ padding: 8 })]
   })
 
   const { isMounted, styles: transitionStyles } = useOverlayTransition(context)

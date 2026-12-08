@@ -762,15 +762,18 @@ describe('chatroom attachments', () => {
         )
       })
       cy.get(`[data-msg-id="${messageId}"]`).realHover()
+      cy.get('[role="toolbar"][aria-label="Message actions"]').within(() => {
+        cy.get('button[aria-label="Edit"]').should('be.visible')
+        cy.get('button[aria-label="Download"]').should('be.visible')
+        cy.get('button[aria-label="Reply to message"]').should('be.visible')
+      })
       cy.get('button[aria-label="More actions"]').should('be.visible').realClick()
       cy.get('[role="menu"] [role="menuitem"]').should(($rows) => {
         expect($rows.toArray().map((row) => row.getAttribute('aria-label'))).to.deep.equal([
           'Copy link',
-          'Download',
           'Bookmark',
           'Copy to doc',
           'Reply in thread',
-          'Edit',
           'Delete'
         ])
       })
