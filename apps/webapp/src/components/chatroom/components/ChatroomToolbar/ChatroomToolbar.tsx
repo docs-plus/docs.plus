@@ -12,7 +12,7 @@ import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { selectDocumentId, selectIsSignedIn, useAuthStore, useChatStore, useStore } from '@stores'
 import { twMerge } from '@utils/twMerge'
 import dynamic from 'next/dynamic'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 
 import { useHeadingBreadcrumbPath } from '../../hooks/useHeadingBreadcrumbPath'
 import { Breadcrumb } from './components/Breadcrumb'
@@ -32,6 +32,8 @@ const BookmarkPanel = dynamic(
   { loading: (p) => <ChunkLoadFallback {...p} skeleton={<BookmarkPanelSkeleton />} /> }
 )
 
+const NARROW_COARSE_DOCK_MAX_PX = 400
+
 type OverflowPopoverKind = 'bookmarks' | 'notifications'
 
 function useCoarsePointer(): boolean {
@@ -49,21 +51,59 @@ function useCoarsePointer(): boolean {
   return isCoarse
 }
 
+/**
+ * Single width source of truth for folding the notification bell into `⋮` on narrow
+ * coarse docks (both Right Dock — including mid-drag — and narrow Bottom Dock).
+ * Only commits state when crossing the 400px threshold so panel drags stay 0-re-render.
+ */
+function useIsNarrowToolbar(el: HTMLElement | null, enabled: boolean): boolean | null {
+  const [isNarrow, setIsNarrow] = useState<boolean | null>(null)
+
+  useEffect(() => {
+    if (!enabled || !el) {
+      setIsNarrow(null)
+      return
+    }
+
+    const sync = (width: number) => {
+      if (width <= 0) return
+      setIsNarrow(width <= NARROW_COARSE_DOCK_MAX_PX)
+    }
+
+    sync(el.offsetWidth)
+    if (typeof ResizeObserver === 'undefined') return
+
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0]
+      if (!entry) return
+      const width =
+        entry.borderBoxSize?.[0]?.inlineSize || entry.contentRect?.width || el.offsetWidth
+      sync(width)
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [el, enabled])
+
+  return enabled ? isNarrow : false
+}
+
 type Props = {
   children?: React.ReactNode
   className?: string
-  /** Controlled channel-details toggle state (wired by #907; falls back to local toggle shell). */
+  /** Controlled channel-details toggle state (wired by #907). */
   detailsOpen?: boolean
   onToggleDetails?: () => void
 }
 
 type DesktopToolbarContentProps = {
+  toolbarEl: HTMLElement | null
   detailsOpen?: boolean
   onToggleDetails?: () => void
 }
 
 const DesktopToolbarContent = ({
-  detailsOpen: controlledDetailsOpen,
+  toolbarEl,
+  detailsOpen,
   onToggleDetails
 }: DesktopToolbarContentProps) => {
   const effectiveLayout = useDesktopPadGeometry((g) => g.effectiveLayout)
@@ -74,19 +114,25 @@ const DesktopToolbarContent = ({
   const isCoarsePointer = useCoarsePointer()
   const headingPath = useHeadingBreadcrumbPath()
 
-  const [uncontrolledDetailsOpen, setUncontrolledDetailsOpen] = useState(false)
-  const [activePopover, setActivePopover] = useState<OverflowPopoverKind | null>(null)
-  const lastPopoverRef = useRef<OverflowPopoverKind>('bookmarks')
-  if (activePopover) lastPopoverRef.current = activePopover
-  const renderedPopover = activePopover ?? lastPopoverRef.current
+  const [overflowPopover, setOverflowPopover] = useState<{
+    open: boolean
+    kind: OverflowPopoverKind
+  }>({ open: false, kind: 'bookmarks' })
+
+  const closeOverflowPopover = useCallback(() => {
+    setOverflowPopover((prev) => (prev.open ? { ...prev, open: false } : prev))
+  }, [])
 
   const isFull = effectiveLayout === 'full'
+  const measuredNarrowToolbar = useIsNarrowToolbar(toolbarEl, !isFull && isCoarsePointer)
   const isNarrowCoarseDock =
-    effectiveLayout === 'right' &&
+    !isFull &&
     isCoarsePointer &&
-    effectiveChatWidth > 0 &&
-    effectiveChatWidth <= 400
-  const isFoldedNotif = !isFull && isSignedIn && isNarrowCoarseDock
+    (measuredNarrowToolbar ??
+      (effectiveLayout === 'right' &&
+        effectiveChatWidth > 0 &&
+        effectiveChatWidth <= NARROW_COARSE_DOCK_MAX_PX))
+  const isFoldedNotif = isSignedIn && isNarrowCoarseDock
 
   const isWorkspaceChat = Boolean(headingId && workspaceId && headingId === workspaceId)
   const canJumpToSection = Boolean(
@@ -94,21 +140,14 @@ const DesktopToolbarContent = ({
   )
 
   useEffect(() => {
-    if (!isFoldedNotif && activePopover === 'notifications') {
-      setActivePopover(null)
+    if (!isFoldedNotif && overflowPopover.open && overflowPopover.kind === 'notifications') {
+      closeOverflowPopover()
     }
-  }, [isFoldedNotif, activePopover])
+  }, [isFoldedNotif, overflowPopover.open, overflowPopover.kind, closeOverflowPopover])
 
-  const isDetailsOpen = controlledDetailsOpen ?? uncontrolledDetailsOpen
-  const handleToggleDetails = useCallback(() => {
-    if (onToggleDetails) {
-      onToggleDetails()
-      return
-    }
-    setUncontrolledDetailsOpen((prev) => !prev)
-  }, [onToggleDetails])
-
-  const rovingSyncKey = `${effectiveLayout}:${isSignedIn}:${isFoldedNotif}`
+  const isDetailsOpen = Boolean(detailsOpen)
+  const hasDetailsToggle = Boolean(onToggleDetails)
+  const rovingSyncKey = `${effectiveLayout}:${isSignedIn}:${isFoldedNotif}:${hasDetailsToggle}`
   const { toolbarRef, onKeyDown, onFocusCapture } = useRovingToolbar(rovingSyncKey)
 
   return (
@@ -138,14 +177,9 @@ const DesktopToolbarContent = ({
             </span>
           )}
           {!isFoldedNotif && (
-            <NotificationToggle
-              className={twMerge(
-                'rounded-field size-8 min-h-8 min-w-8 p-0 pointer-coarse:size-9 pointer-coarse:min-h-9 pointer-coarse:min-w-9',
-                !isFull && '@max-[400px]/chat:pointer-coarse:hidden'
-              )}
-            />
+            <NotificationToggle className="rounded-field size-8 min-h-8 min-w-8 p-0 pointer-coarse:size-9 pointer-coarse:min-h-9 pointer-coarse:min-w-9" />
           )}
-          {isFull && (
+          {isFull && onToggleDetails && (
             <Button
               variant="ghost"
               shape="square"
@@ -153,12 +187,12 @@ const DesktopToolbarContent = ({
               startIcon={Icons.panelRight}
               iconSize={16}
               aria-pressed={isDetailsOpen}
-              aria-controls={onToggleDetails ? 'pad-chat-details' : undefined}
+              aria-controls="pad-chat-details"
               aria-label="Toggle channel details"
               tooltip={isDetailsOpen ? 'Hide channel details' : 'Show channel details'}
               data-testid="chat-details-toggle"
               data-full-chat-only="true"
-              onClick={handleToggleDetails}
+              onClick={onToggleDetails}
               className={twMerge(
                 'text-base-content/70 hover:text-base-content hover:bg-base-300 focus-visible:ring-primary rounded-field size-8 min-h-8 min-w-8 p-0 focus-visible:ring-2 focus-visible:outline-none motion-safe:transition-colors pointer-coarse:size-9 pointer-coarse:min-h-9 pointer-coarse:min-w-9 [&_svg]:stroke-[1.75]',
                 isDetailsOpen &&
@@ -169,35 +203,45 @@ const DesktopToolbarContent = ({
           <div className="relative inline-flex">
             <MoreActionsMenu
               isDetailsOpen={isDetailsOpen}
-              onToggleDetails={handleToggleDetails}
+              onToggleDetails={onToggleDetails}
               canJumpToSection={canJumpToSection}
-              suppressTooltip={activePopover !== null}
-              onOpenBookmarks={isSignedIn ? () => setActivePopover('bookmarks') : undefined}
+              suppressTooltip={overflowPopover.open}
+              onOpenBookmarks={
+                isSignedIn ? () => setOverflowPopover({ open: true, kind: 'bookmarks' }) : undefined
+              }
               foldedNotificationRow={
                 isFoldedNotif ? (
-                  <NotificationMenuRow onSelect={() => setActivePopover('notifications')} />
+                  <NotificationMenuRow
+                    onSelect={() => setOverflowPopover({ open: true, kind: 'notifications' })}
+                  />
                 ) : undefined
               }
             />
             {isSignedIn && (
               <Popover
                 placement="bottom-end"
-                open={activePopover !== null}
+                open={overflowPopover.open}
                 onOpenChange={(open) => {
-                  if (!open) setActivePopover(null)
+                  if (!open) closeOverflowPopover()
                 }}>
                 <PopoverTrigger asChild>
                   <span aria-hidden="true" className="pointer-events-none absolute inset-0" />
                 </PopoverTrigger>
                 <PopoverContent
+                  aria-label={
+                    overflowPopover.kind === 'notifications'
+                      ? 'Heading chat notification level'
+                      : undefined
+                  }
                   className={twMerge(
                     popoverPanelClassName,
-                    renderedPopover === 'notifications' && 'w-72 max-w-[calc(100vw-1rem)] p-1.5'
+                    overflowPopover.kind === 'notifications' &&
+                      'w-72 max-w-[calc(100vw-1rem)] p-1.5'
                   )}>
-                  {renderedPopover === 'bookmarks' ? (
+                  {overflowPopover.kind === 'bookmarks' ? (
                     <BookmarkPanel />
                   ) : (
-                    <NotificationLevelPanel onDone={() => setActivePopover(null)} />
+                    <NotificationLevelPanel onDone={closeOverflowPopover} />
                   )}
                 </PopoverContent>
               </Popover>
@@ -212,14 +256,21 @@ const DesktopToolbarContent = ({
 }
 
 const ChatroomToolbar = ({ children, className, detailsOpen, onToggleDetails }: Props) => {
+  const [toolbarEl, setToolbarEl] = useState<HTMLDivElement | null>(null)
+
   return (
     <div
+      ref={children ? undefined : setToolbarEl}
       className={twMerge(
         'bg-base-100 border-base-300 relative z-40 flex h-12 w-full shrink-0 items-center justify-between gap-2.5 border-b-[length:var(--border,1px)] border-solid pr-3 pl-4 group-data-[chat-layout=full]/chat:pr-4 group-data-[chat-layout=full]/chat:pl-6 pointer-coarse:h-[52px]',
         className
       )}>
       {children ?? (
-        <DesktopToolbarContent detailsOpen={detailsOpen} onToggleDetails={onToggleDetails} />
+        <DesktopToolbarContent
+          toolbarEl={toolbarEl}
+          detailsOpen={detailsOpen}
+          onToggleDetails={onToggleDetails}
+        />
       )}
     </div>
   )

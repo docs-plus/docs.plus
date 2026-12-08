@@ -21,8 +21,8 @@ import { type ReactNode, useMemo, useState } from 'react'
 const CLOSE_ALL_UNDO_DURATION_MS = 5200
 
 type Props = {
-  isDetailsOpen: boolean
-  onToggleDetails: () => void
+  isDetailsOpen?: boolean
+  onToggleDetails?: () => void
   canJumpToSection: boolean
   suppressTooltip: boolean
   onOpenBookmarks?: () => void
@@ -59,13 +59,14 @@ const ActionRow = ({ icon, label, disabled, trailing, testId, onSelect }: Action
 
 /**
  * `⋮` overflow menu aligned `bottom-end` inside the left actions capsule.
- * - Full Chat: `Dock to side`, `Dock to bottom` | `Show/Hide channel details`, `Bookmarks` (signed-in),
- *   `Jump to section` | `Close all chats` (with clickable 5.2s Undo toast preserving IndexedDB drafts).
+ * - Full Chat: `Dock to side`, `Dock to bottom` | `Show/Hide channel details` (when wired),
+ *   `Bookmarks` (signed-in), `Jump to section` | `Close all chats` (with clickable 5.2s Undo toast
+ *   preserving IndexedDB drafts).
  * - Right/Bottom Dock: `Move to bottom/side` | `Bookmarks` (signed-in), folded `Notifications`
- *   (<=400px coarse only), `Copy link`, `Jump to section`.
+ *   (<=400px coarse docks only), `Copy link`, `Jump to section`.
  */
 export const MoreActionsMenu = ({
-  isDetailsOpen,
+  isDetailsOpen = false,
   onToggleDetails,
   canJumpToSection,
   suppressTooltip,
@@ -176,17 +177,19 @@ export const MoreActionsMenu = ({
             testId="chat-layout-dock-bottom"
             onSelect={() => headingChat.setLayout('bottom')}
           />
-          <ContextMenuDivider />
-          <ActionRow
-            icon={<Icons.panelRight size={16} aria-hidden />}
-            label={isDetailsOpen ? 'Hide channel details' : 'Show channel details'}
-            trailing={
-              isDetailsOpen ? (
-                <Icons.check size={15} className="text-[var(--primary-ink)]" aria-hidden />
-              ) : undefined
-            }
-            onSelect={onToggleDetails}
-          />
+          {(onToggleDetails || onOpenBookmarks || canJumpToSection) && <ContextMenuDivider />}
+          {onToggleDetails && (
+            <ActionRow
+              icon={<Icons.panelRight size={16} aria-hidden />}
+              label={isDetailsOpen ? 'Hide channel details' : 'Show channel details'}
+              trailing={
+                isDetailsOpen ? (
+                  <Icons.check size={15} className="text-[var(--primary-ink)]" aria-hidden />
+                ) : undefined
+              }
+              onSelect={onToggleDetails}
+            />
+          )}
           {onOpenBookmarks && (
             <ActionRow
               icon={<Icons.bookmark size={16} aria-hidden />}
@@ -225,7 +228,9 @@ export const MoreActionsMenu = ({
             testId="chat-layout-flip"
             onSelect={() => headingChat.setLayout(isRight ? 'bottom' : 'right')}
           />
-          <ContextMenuDivider />
+          {(onOpenBookmarks || foldedNotificationRow || chatRoomUrl || canJumpToSection) && (
+            <ContextMenuDivider />
+          )}
           {onOpenBookmarks && (
             <ActionRow
               icon={<Icons.bookmark size={16} aria-hidden />}

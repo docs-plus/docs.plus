@@ -1,6 +1,6 @@
+import type { HeadingBreadcrumbItem } from '@components/chatroom/utils/buildHeadingPath'
 import type { Editor } from '@tiptap/core'
 import type { ChatPaneMode, CommentMessageMemory } from '@types'
-import type { HeadingAncestor } from '@utils/headingSlugTrail'
 import { immer } from 'zustand/middleware/immer'
 
 export type ChatJumpRequest = {
@@ -9,7 +9,7 @@ export type ChatJumpRequest = {
 }
 
 export type TChatRoom = {
-  headingPath: Pick<HeadingAncestor, 'id' | 'text'>[]
+  headingPath: HeadingBreadcrumbItem[]
   headingId?: string
   /**
    * The channel row of `headingId` in this document. Undefined while it resolves,

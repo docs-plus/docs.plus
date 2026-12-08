@@ -1,4 +1,11 @@
-import { type FocusEvent, type KeyboardEvent, useCallback, useEffect, useRef } from 'react'
+import {
+  type FocusEvent,
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef
+} from 'react'
 
 /**
  * Clamped roving focus step for a horizontal `role="toolbar"`.
@@ -26,13 +33,10 @@ function resolveRovingToolbarIndex(
   }
 }
 
-function isElementVisibleWithin(el: HTMLElement, root: HTMLElement): boolean {
+function isNotHiddenWithin(el: HTMLElement, root: HTMLElement): boolean {
   let node: HTMLElement | null = el
   while (node && node !== root) {
     if (node.hidden) return false
-    if (typeof window !== 'undefined' && window.getComputedStyle(node).display === 'none') {
-      return false
-    }
     node = node.parentElement
   }
   return true
@@ -40,14 +44,17 @@ function isElementVisibleWithin(el: HTMLElement, root: HTMLElement): boolean {
 
 function getVisibleToolbarButtons(root: HTMLElement): HTMLButtonElement[] {
   return Array.from(root.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')).filter(
-    (btn) => isElementVisibleWithin(btn, root)
+    (btn) => isNotHiddenWithin(btn, root)
   )
 }
 
 function applyRovingTabIndex(root: HTMLElement, activeButton: HTMLButtonElement | null): void {
   const allButtons = Array.from(root.querySelectorAll<HTMLButtonElement>('button'))
   for (const btn of allButtons) {
-    btn.tabIndex = btn === activeButton ? 0 : -1
+    const nextTabIndex = btn === activeButton ? 0 : -1
+    if (btn.tabIndex !== nextTabIndex) {
+      btn.tabIndex = nextTabIndex
+    }
   }
 }
 
@@ -73,8 +80,13 @@ export function useRovingToolbar(syncKey: string) {
     applyRovingTabIndex(root, currentVisible)
   }, [])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     syncTabStops()
+  }, [syncKey, syncTabStops])
+
+  // One persistent observer catches child-owned button mounts/disabled toggles
+  // (e.g. NotificationToggle skeleton → button) without tearing down on syncKey changes.
+  useEffect(() => {
     const root = toolbarRef.current
     if (!root || typeof MutationObserver === 'undefined') return
 
@@ -88,7 +100,7 @@ export function useRovingToolbar(syncKey: string) {
       attributeFilter: ['disabled', 'hidden']
     })
     return () => observer.disconnect()
-  }, [syncKey, syncTabStops])
+  }, [syncTabStops])
 
   const onFocusCapture = useCallback((event: FocusEvent<HTMLDivElement>) => {
     const root = toolbarRef.current

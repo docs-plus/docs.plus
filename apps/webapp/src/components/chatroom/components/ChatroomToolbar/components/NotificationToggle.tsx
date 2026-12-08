@@ -3,17 +3,19 @@ import {
   useNotificationToggle
 } from '@components/chatroom/hooks/useNotificationToggle'
 import Button from '@components/ui/Button'
-import { ContextMenuRow, MenuItem, useContextMenuContext } from '@components/ui/ContextMenu'
 import {
-  Popover,
-  PopoverContent,
-  popoverPanelClassName,
-  PopoverTrigger
-} from '@components/ui/Popover'
+  ContextMenuRow,
+  MenuItem,
+  MenuListProvider,
+  useContextMenuContext,
+  useMenuList
+} from '@components/ui/ContextMenu'
+import { DropdownMenu } from '@components/ui/DropdownMenu'
+import { useFloating } from '@floating-ui/react'
 import { Icons } from '@icons'
 import { useAuthStore } from '@stores'
 import { twMerge } from '@utils/twMerge'
-import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useState } from 'react'
 
 type Props = {
   className?: string
@@ -83,7 +85,7 @@ const NotificationBellIcon = ({
   return <Icons.notifications size={size} className="stroke-[1.75]" aria-hidden />
 }
 
-const NotificationLevelMenu = ({
+const NotificationLevelMenuItems = ({
   notificationState,
   loading,
   onSelect
@@ -92,103 +94,65 @@ const NotificationLevelMenu = ({
   loading: boolean
   onSelect: (state: ChannelNotificationState) => void
 }) => {
-  const menuRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    const root = menuRef.current
-    if (!root) return
-    const checked = root.querySelector<HTMLButtonElement>(
-      '[role="menuitemradio"][aria-checked="true"]'
-    )
-    const first = root.querySelector<HTMLButtonElement>('[role="menuitemradio"]')
-    ;(checked ?? first)?.focus()
-  }, [])
-
-  const handleKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
-    const root = menuRef.current
-    if (!root) return
-    if (
-      event.key !== 'ArrowDown' &&
-      event.key !== 'ArrowUp' &&
-      event.key !== 'Home' &&
-      event.key !== 'End'
-    ) {
-      return
-    }
-    const items = Array.from(
-      root.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]:not(:disabled)')
-    )
-    if (items.length === 0) return
-
-    event.preventDefault()
-    const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement)
-    let nextIndex = 0
-    if (event.key === 'ArrowDown') {
-      nextIndex = currentIndex >= 0 ? (currentIndex + 1) % items.length : 0
-    } else if (event.key === 'ArrowUp') {
-      nextIndex =
-        currentIndex >= 0 ? (currentIndex - 1 + items.length) % items.length : items.length - 1
-    } else if (event.key === 'Home') {
-      nextIndex = 0
-    } else if (event.key === 'End') {
-      nextIndex = items.length - 1
-    }
-    items[nextIndex]?.focus()
-  }, [])
+  const { setIsOpen } = useContextMenuContext()
 
   return (
-    <div
-      ref={menuRef}
-      role="menu"
-      aria-label="Heading chat notification level"
-      onKeyDown={handleKeyDown}
-      className="flex flex-col gap-0.5">
+    <>
       {NOTIFICATION_OPTIONS.map(({ state, label, description }) => {
         const isSelected = notificationState === state
         return (
-          <button
+          <MenuItem
             key={state}
-            type="button"
             role="menuitemradio"
             aria-checked={isSelected}
             disabled={loading}
-            onClick={() => onSelect(state)}
-            className={twMerge(
-              'rounded-field focus-visible:ring-primary flex w-full cursor-pointer items-start gap-2.5 px-2.5 py-2 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset max-md:min-h-12',
-              isSelected ? 'bg-primary/10' : 'hover:bg-base-200'
-            )}>
-            <span
+            onClick={() => {
+              setIsOpen(false)
+              onSelect(state)
+            }}>
+            <ContextMenuRow
+              variant={isSelected ? 'primary' : 'default'}
+              disabled={loading}
               className={twMerge(
-                'mt-0.5 inline-flex shrink-0',
-                isSelected ? 'text-[var(--primary-ink)]' : 'text-base-content/70'
-              )}>
-              <NotificationBellIcon state={state} size={16} badgeRingClassName="ring-base-100" />
-            </span>
-            <span className="min-w-0 flex-1">
+                'items-start max-md:min-h-12',
+                isSelected &&
+                  'bg-primary/10 group-hover:bg-primary/15 group-focus-visible:bg-primary/15'
+              )}
+              icon={
+                <span
+                  className={twMerge(
+                    'mt-0.5 inline-flex',
+                    isSelected && 'text-[var(--primary-ink)]'
+                  )}>
+                  <NotificationBellIcon
+                    state={state}
+                    size={16}
+                    badgeRingClassName="ring-base-100"
+                  />
+                </span>
+              }
+              trailing={
+                isSelected && (
+                  <Icons.check size={16} aria-hidden className="mt-0.5 text-[var(--primary-ink)]" />
+                )
+              }>
               <span className="text-base-content block text-sm leading-tight font-semibold">
                 {label}
               </span>
-              <span className="text-meta text-base-content/60 mt-0.5 block leading-snug">
+              <span className="text-meta text-base-content/60 mt-0.5 block leading-snug font-normal">
                 {description}
               </span>
-            </span>
-            {isSelected && (
-              <Icons.check
-                size={16}
-                aria-hidden
-                className="mt-0.5 shrink-0 text-[var(--primary-ink)]"
-              />
-            )}
-          </button>
+            </ContextMenuRow>
+          </MenuItem>
         )
       })}
-    </div>
+    </>
   )
 }
 
 /**
  * Self-contained overflow menu item mounted only while the desktop `⋮` menu is open
- * in narrow coarse Right Dock, avoiding idle `useNotificationToggle` subscriptions.
+ * on narrow coarse docks (`<= 400px`), avoiding idle `useNotificationToggle` subscriptions.
  */
 export const NotificationMenuRow = ({ onSelect }: { onSelect: () => void }) => {
   const { setIsOpen } = useContextMenuContext()
@@ -217,20 +181,39 @@ export const NotificationMenuRow = ({ onSelect }: { onSelect: () => void }) => {
 
 /**
  * Self-contained notification level selector mounted inside the desktop toolbar's
- * shared overflow popover only while open.
+ * shared overflow popover only while open. Uses canonical `useMenuList` for roving
+ * keyboard nav and typeahead while the host `Popover` owns positioning and dismiss.
  */
 export const NotificationLevelPanel = ({ onDone }: { onDone: () => void }) => {
   const { notificationState, loading, setNotificationState } = useNotificationToggle()
+  const setOpen = useCallback(
+    (next: boolean) => {
+      if (!next) onDone()
+    },
+    [onDone]
+  )
+
+  const { refs, context } = useFloating({ open: true, onOpenChange: setOpen })
+  const { getFloatingProps, listProps } = useMenuList(context, setOpen)
 
   return (
-    <NotificationLevelMenu
-      notificationState={notificationState}
-      loading={loading}
-      onSelect={(state) => {
-        onDone()
-        void setNotificationState(state)
-      }}
-    />
+    <ul
+      ref={refs.setFloating}
+      {...getFloatingProps()}
+      tabIndex={listProps.value.activeIndex === null ? 0 : -1}
+      aria-labelledby={undefined}
+      aria-label="Heading chat notification level"
+      className="m-0 flex list-none flex-col gap-0.5 p-0 outline-none">
+      <MenuListProvider {...listProps}>
+        <NotificationLevelMenuItems
+          notificationState={notificationState}
+          loading={loading}
+          onSelect={(state) => {
+            void setNotificationState(state)
+          }}
+        />
+      </MenuListProvider>
+    </ul>
   )
 }
 
@@ -257,40 +240,38 @@ export const NotificationToggle = ({ className, iconSize = 16 }: Props) => {
   const activeOption = getNotificationOption(notificationState)
 
   return (
-    <Popover placement="bottom-end" open={open} onOpenChange={setOpen}>
-      {/* Controlled `open` disables Popover's `useClick`, so the trigger owns its toggle. */}
-      <PopoverTrigger asChild>
+    <DropdownMenu
+      placement="bottom-end"
+      disabled={loading}
+      onOpenChange={setOpen}
+      className="w-72 max-w-[calc(100vw-1rem)] gap-0.5"
+      trigger={({ ref, getProps }) => (
         <Button
+          ref={ref}
           variant="ghost"
           size="sm"
           shape="square"
           disabled={loading}
-          onClick={() => setOpen(!open)}
           tooltip={open ? undefined : `Notifications: ${activeOption.label}`}
+          {...getProps({
+            'aria-label': `Notifications: ${activeOption.label}`
+          })}
           className={twMerge(
             'text-base-content/70 hover:text-base-content hover:bg-base-300 focus-visible:ring-primary group/notif rounded-field focus-visible:ring-2 focus-visible:outline-none',
             notificationState === 'MUTED' && 'text-base-content/50',
             open && 'bg-primary/15 hover:bg-primary/20 text-[var(--primary-ink)]',
             className
-          )}
-          aria-label={`Notifications: ${activeOption.label}`}
-          aria-haspopup="menu"
-          aria-expanded={open}>
+          )}>
           <NotificationBellIcon state={notificationState} size={iconSize} />
         </Button>
-      </PopoverTrigger>
-
-      <PopoverContent
-        className={twMerge(popoverPanelClassName, 'w-72 max-w-[calc(100vw-1rem)] p-1.5')}>
-        <NotificationLevelMenu
-          notificationState={notificationState}
-          loading={loading}
-          onSelect={(state) => {
-            setOpen(false)
-            void setNotificationState(state)
-          }}
-        />
-      </PopoverContent>
-    </Popover>
+      )}>
+      <NotificationLevelMenuItems
+        notificationState={notificationState}
+        loading={loading}
+        onSelect={(state) => {
+          void setNotificationState(state)
+        }}
+      />
+    </DropdownMenu>
   )
 }

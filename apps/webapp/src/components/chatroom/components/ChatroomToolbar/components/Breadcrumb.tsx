@@ -6,9 +6,8 @@ import { headingChat } from '@services/headingChat'
 import { selectDocumentId, useChatStore, useStore } from '@stores'
 import { arriveAtHeading } from '@utils/arriveAtHeading'
 import { twMerge } from '@utils/twMerge'
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 
-import { useChatroomContext } from '../../../ChatroomContext'
 import type { HeadingBreadcrumbItem } from '../../../utils/buildHeadingPath'
 import { ChatroomBreadcrumbSkeleton } from '../../skeleton'
 import { solveSmartBreadcrumb } from '../utils/solveSmartBreadcrumb'
@@ -44,65 +43,62 @@ const BreadcrumbOverflowRow = ({ ancestor, depth, onSelect }: OverflowRowProps) 
 }
 
 export const Breadcrumb = ({ className, headingPath, isCoarsePointer }: Props) => {
-  const { variant } = useChatroomContext()
   const headingId = useChatStore((state) => state.chatRoom.headingId)
   const effectiveLayout = useDesktopPadGeometry((g) => g.effectiveLayout)
   const resolvedChatWidth = useDesktopPadGeometry((g) => g.effectiveChatWidth)
   const [overflowOpen, setOverflowOpen] = useState(false)
 
-  const navRef = useRef<HTMLElement>(null)
+  const [navEl, setNavEl] = useState<HTMLElement | null>(null)
   const [measuredWidth, setMeasuredWidth] = useState<number | null>(null)
 
   const workspaceId = useStore(selectDocumentId)
   const metadata = useStore((state) => state.settings.metadata)
 
   useEffect(() => {
-    const el = navRef.current
-    if (!el || typeof ResizeObserver === 'undefined') return
+    if (!navEl) {
+      setMeasuredWidth(null)
+      return
+    }
+    if (typeof ResizeObserver === 'undefined') return
 
     const sync = (width: number) => {
       if (width <= 0) return
       setMeasuredWidth((prev) => (prev !== null && Math.abs(prev - width) < 2 ? prev : width))
     }
 
-    sync(el.clientWidth)
+    sync(navEl.clientWidth)
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0]
       if (entry) sync(entry.contentRect.width)
     })
-    observer.observe(el)
+    observer.observe(navEl)
     return () => observer.disconnect()
-  }, [headingId, effectiveLayout])
+  }, [navEl])
 
-  const openHeadingChat = useCallback(
-    (heading: HeadingBreadcrumbItem) => {
-      if (variant === 'mobile') return
-      const isFull = useDesktopPadGeometry.getState().effectiveLayout === 'full'
-      headingChat.open({
-        kind: 'heading',
-        headingId: heading.id,
-        scrollToHeading: !isFull,
-        toggle: false,
-        syncUrl: 'push'
-      })
-    },
-    [variant]
-  )
+  const openHeadingChat = useCallback((heading: HeadingBreadcrumbItem) => {
+    const isFull = useDesktopPadGeometry.getState().effectiveLayout === 'full'
+    headingChat.open({
+      kind: 'heading',
+      headingId: heading.id,
+      scrollToHeading: !isFull,
+      toggle: false,
+      syncUrl: 'push'
+    })
+  }, [])
 
   const openChatContainerHandler = useCallback(
     (e: React.MouseEvent, heading: HeadingBreadcrumbItem) => {
-      if (variant === 'mobile') return
       e.preventDefault()
       // The crumb href is the pad base for Copy link address; the click keeps the live filter.
       openHeadingChat(heading)
     },
-    [variant, openHeadingChat]
+    [openHeadingChat]
   )
 
   const scroll2Heading = useCallback(
     (e: React.MouseEvent, heading: HeadingBreadcrumbItem) => {
       e.preventDefault()
-      if (variant !== 'mobile' && effectiveLayout === 'full') {
+      if (effectiveLayout === 'full') {
         headingChat.setLayout('reveal-document', {
           focusMain: 'always',
           afterReveal: () => arriveAtHeading(heading.id)
@@ -116,7 +112,7 @@ export const Breadcrumb = ({ className, headingPath, isCoarsePointer }: Props) =
         toggle: false
       })
     },
-    [variant, effectiveLayout]
+    [effectiveLayout]
   )
 
   const isFull = effectiveLayout === 'full'
@@ -126,7 +122,7 @@ export const Breadcrumb = ({ className, headingPath, isCoarsePointer }: Props) =
 
   const { hidden: hiddenAncestors, visible: visibleTrail } = useMemo(() => {
     if (!headingPath || headingPath.length === 0) {
-      return { hidden: [] as HeadingBreadcrumbItem[], visible: [] as HeadingBreadcrumbItem[] }
+      return { hidden: [], visible: [] }
     }
     return solveSmartBreadcrumb(headingPath, availPx, {
       minLeafPx: 144,
@@ -169,7 +165,7 @@ export const Breadcrumb = ({ className, headingPath, isCoarsePointer }: Props) =
 
   return (
     <nav
-      ref={navRef}
+      ref={setNavEl}
       aria-label="Breadcrumb"
       data-bc-hidden-count={hiddenAncestors.length}
       className={twMerge(
@@ -234,11 +230,7 @@ export const Breadcrumb = ({ className, headingPath, isCoarsePointer }: Props) =
                 <button
                   type="button"
                   onClick={(e) => scroll2Heading(e, heading)}
-                  title={
-                    variant !== 'mobile' && isFull
-                      ? `${fullPathTitle} · View in document`
-                      : fullPathTitle
-                  }
+                  title={isFull ? `${fullPathTitle} · View in document` : fullPathTitle}
                   className="rounded-field text-base-content hover:bg-base-200 focus-visible:ring-primary/55 inline-flex h-6 min-h-6 max-w-full min-w-0 cursor-pointer items-center truncate px-[5px] text-left text-sm leading-5 font-semibold tracking-[-0.01em] transition-colors focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset pointer-coarse:h-7 pointer-coarse:min-h-7">
                   <span className="truncate">{heading.text}</span>
                 </button>

@@ -9,7 +9,7 @@ import { type HeadingBreadcrumbItem, resolveHeadingBreadcrumbs } from '../utils/
 const BREADCRUMB_SYNC_THROTTLE_MS = 150
 
 const sameBreadcrumbPath = (
-  prev: readonly Partial<HeadingBreadcrumbItem>[],
+  prev: readonly HeadingBreadcrumbItem[],
   next: readonly HeadingBreadcrumbItem[]
 ): boolean => {
   if (prev.length !== next.length) return false
@@ -24,11 +24,6 @@ const sameBreadcrumbPath = (
   }
   return true
 }
-
-const isBreadcrumbItem = (
-  item: Partial<HeadingBreadcrumbItem> | undefined
-): item is HeadingBreadcrumbItem =>
-  typeof item?.id === 'string' && typeof item?.text === 'string' && typeof item?.url === 'string'
 
 /**
  * Keeps `useChatStore.chatRoom.headingPath` synced with the live ProseMirror document
@@ -57,8 +52,7 @@ export const useHeadingBreadcrumbPath = (): HeadingBreadcrumbItem[] | null => {
     const sync = () => {
       if (editor.isDestroyed) return
       const next = resolveHeadingBreadcrumbs(editor, headingId) ?? []
-      const current = useChatStore.getState().chatRoom
-        .headingPath as Partial<HeadingBreadcrumbItem>[]
+      const current = useChatStore.getState().chatRoom.headingPath
       if (!sameBreadcrumbPath(current, next)) {
         setOrUpdateChatRoom('headingPath', next)
       }
@@ -87,5 +81,5 @@ export const useHeadingBreadcrumbPath = (): HeadingBreadcrumbItem[] | null => {
     return null
   }
 
-  return storeHeadingPath.every(isBreadcrumbItem) ? storeHeadingPath : null
+  return storeHeadingPath
 }
