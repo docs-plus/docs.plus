@@ -5,6 +5,13 @@
   "description": "Find, read, create and edit your docs.plus documents and their chat.",
   "version": "1.0.0",
   "websiteUrl": "https://docs.plus/mcp",
+  "icons": [
+    {
+      "src": "https://docs.plus/icons/icon-192x192.png",
+      "mimeType": "image/png",
+      "sizes": ["192x192"]
+    }
+  ],
   "repository": {
     "url": "https://github.com/docs-plus/docs.plus",
     "source": "github",
