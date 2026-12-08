@@ -6,7 +6,7 @@ All notable changes to `@docs.plus/extension-placeholder` are documented here. T
 
 ### Changed
 
-- Raised `@tiptap/core` and `@tiptap/pm` peer dependency floors from `^3.32.2` to `^3.33.1` via the workspace catalog ([#701](https://github.com/docs-plus/docs.plus/issues/701)).
+- Raised `@tiptap/core` and `@tiptap/pm` peer dependency floors from `^3.32.2` to `^3.33.1` ([#701](https://github.com/docs-plus/docs.plus/issues/701)). `@tiptap/core` declares `^3.33.1` directly instead of pinning through the workspace catalog ([#723](https://github.com/docs-plus/docs.plus/issues/723)).
 
 ### Internal
 

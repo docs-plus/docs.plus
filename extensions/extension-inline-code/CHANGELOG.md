@@ -10,7 +10,7 @@ All notable changes to `@docs.plus/extension-inline-code` are documented here. T
 
 ### Changed
 
-- Raised `@tiptap/core` and `@tiptap/pm` peer dependency floors from `^3.32.2` to `^3.33.1` via the workspace catalog ([#701](https://github.com/docs-plus/docs.plus/issues/701)).
+- Raised `@tiptap/core` and `@tiptap/pm` peer dependency floors from `^3.32.2` to `^3.33.1` ([#701](https://github.com/docs-plus/docs.plus/issues/701)). `@tiptap/core` declares `^3.33.1` directly instead of pinning through the workspace catalog ([#723](https://github.com/docs-plus/docs.plus/issues/723)).
 - The mark no longer sets `excludes: '_'`. Before, applying inline code removed every other mark from the selection. A Markdown import dropped the bold from ``**`x`**``, and a schema check refused that text.
 - Over a span that carries StarterKit's `code` mark, `setInlineCode()` and `toggleInlineCode()` now change nothing. Before, they replaced `code` with `inlineCode`. `Mod-e` over that span now removes `code`, so the text ends plain. Before, the span stayed `code`. Hosts with `StarterKit.configure({ code: false })` see no change. To keep the old conversion, extend the mark with `excludes: 'inlineCode code'`, as docs.plus does in its pad.
 

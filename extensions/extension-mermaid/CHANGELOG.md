@@ -6,7 +6,7 @@ All notable changes to `@docs.plus/extension-mermaid` are documented here. The f
 
 ### Changed
 
-- Raised `@tiptap/core` and `@tiptap/pm` peer dependency floors from `^3.32.2` to `^3.33.1` via the workspace catalog ([#701](https://github.com/docs-plus/docs.plus/issues/701)).
+- Raised `@tiptap/core` and `@tiptap/pm` peer dependency floors from `^3.32.2` to `^3.33.1` ([#701](https://github.com/docs-plus/docs.plus/issues/701)). `@tiptap/core` declares `^3.33.1` directly instead of pinning through the workspace catalog ([#723](https://github.com/docs-plus/docs.plus/issues/723)).
 - `pele` is now pinned at `1.13.0`. It was `1.8.0` ([#805](https://github.com/docs-plus/docs.plus/issues/805)). What you can see change:
   - Labels draw more HTML tags: `<sub>`, `<sup>`, `<code>`, `<kbd>`, `<samp>`, `<tt>`, `<u>`, `<ins>`, `<var>`, `<cite>` and `<dfn>`. A tag that is not HTML, such as `List<T>` or `<foreignObject>`, now shows as text. Raw HTML such as `<img>` and `<script>` is still stripped.
   - Labels on a fill set with `style`, `classDef` or a sequence `rect` or `box` use `--pele-fg-on-light` or `--pele-fg-on-dark`, whichever reads better on that fill.
