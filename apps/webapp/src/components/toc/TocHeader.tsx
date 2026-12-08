@@ -10,20 +10,25 @@ import { tocActions } from './hooks'
 import { TOC_CLASSES } from './tocClasses'
 import { TocRow } from './TocRow'
 import { TocRowTrail } from './TocRowTrail'
+import { type TocDensity, useTocSurface } from './TocSurfaceContext'
 
 interface TocHeaderProps {
-  variant: 'desktop' | 'mobile'
-  isFullChat?: boolean
+  /** Override surface density when mounted standalone outside `TocMobile` (e.g. `TocModal`). */
+  variant?: TocDensity
 }
 
-export function TocHeader({ variant, isFullChat = false }: TocHeaderProps) {
+export function TocHeader({ variant }: TocHeaderProps = {}) {
+  const surface = useTocSurface()
+  const density = variant ?? surface.density
+  const isDesktop = density === 'desktop'
+  const isFullDesktop = isDesktop && surface.isFullChat
+
   const docMetadata = useStore((state) => state.settings.metadata)
   const workspaceId = useStore(selectDocumentId)
   const modal = useModal()
-  const closeModal = variant === 'mobile' ? modal?.close : undefined
+  const closeModal = !isDesktop ? modal?.close : undefined
 
   const isActive = useChatStore((state) => state.chatRoom.headingId === workspaceId)
-  const isFullDesktop = variant === 'desktop' && isFullChat
   const { unreadCount, hasMessages } = useChannelUnread({
     headingId: workspaceId ?? '',
     includeActivity: isFullDesktop
@@ -49,7 +54,7 @@ export function TocHeader({ variant, isFullChat = false }: TocHeaderProps) {
     if (workspaceId) {
       headingChat.open({ kind: 'heading', headingId: workspaceId, toggle: true })
     }
-    if (variant === 'mobile') {
+    if (!isDesktop) {
       closeModal?.()
     }
   }
@@ -60,16 +65,14 @@ export function TocHeader({ variant, isFullChat = false }: TocHeaderProps) {
       headingTitle={docMetadata?.title || 'Document'}
       unreadCount={unreadCount}
       isActive={isActive}
-      isFullChat={isFullDesktop}
       hasMessages={hasMessages}
-      showPresence={variant === 'desktop'}
       maxAvatars={3}
-      triggerClassName={variant === 'mobile' ? 'min-h-11 min-w-11 rounded-full' : undefined}
+      triggerClassName={!isDesktop ? 'min-h-11 min-w-11 rounded-full' : undefined}
       onChatClick={handleChatClick}
     />
   ) : null
 
-  if (variant === 'mobile') {
+  if (!isDesktop) {
     return (
       <div className="border-base-300 bg-base-100 isolate z-30 shrink-0 border-b px-4 py-3">
         <div className="group relative flex items-center justify-between gap-3">
@@ -89,11 +92,10 @@ export function TocHeader({ variant, isFullChat = false }: TocHeaderProps) {
       headingId={workspaceId || 'doc-title'}
       title={docMetadata?.title ?? ''}
       isActive={isActive}
-      isFullChat={isFullDesktop}
       className={twMerge(
         TOC_CLASSES.headerRow,
         'cursor-pointer',
-        isFullDesktop && 'min-h-[45px] items-center py-1'
+        isFullDesktop && 'min-h-10 items-center py-1 pointer-coarse:min-h-11'
       )}
       titleClassName={twMerge(
         'font-semibold',
@@ -107,7 +109,7 @@ export function TocHeader({ variant, isFullChat = false }: TocHeaderProps) {
           <span
             aria-hidden="true"
             className={twMerge(
-              'text-xs leading-tight font-normal',
+              'truncate text-xs leading-tight font-normal',
               isActive
                 ? 'text-current opacity-100'
                 : 'text-base-content/70 group-hover:text-base-content group-focus-within:text-base-content'

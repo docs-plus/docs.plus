@@ -15,6 +15,7 @@ import { tocActions } from './hooks'
 import { TOC_CLASSES } from './tocClasses'
 import { TocRow } from './TocRow'
 import { TocRowTrail } from './TocRowTrail'
+import { useTocSurface } from './TocSurfaceContext'
 import type { NestedTocNode } from './utils/buildNestedToc'
 import { collectDescendantHeadingIds } from './utils/channelNavigation'
 
@@ -27,16 +28,10 @@ type TocItemBodyDraggable = Pick<
 type TocItemBodyProps = {
   item: TocItemType
   nestedNodes: NestedTocNode<TocItemType>[]
-  onToggle: (id: string) => void
-  variant: 'desktop' | 'mobile'
-  /** Desktop Full Chat Mode: transforms row into a whole-row channel item with 4-tier AA salience. */
-  isFullChat?: boolean
   /** Desktop drag adapter — omitted on mobile. */
   draggable?: TocItemBodyDraggable
   /** False for the Title, locked pad, and Full Chat Mode: the row renders no grip. */
   canDrag?: boolean
-  activeId?: string | null
-  collapsedIds?: Set<string>
   /** Desktop only — recurse through the drag shell. Mobile recurses here. */
   renderChild?: (node: NestedTocNode<TocItemType>) => ReactNode
 }
@@ -44,17 +39,11 @@ type TocItemBodyProps = {
 function TocItemBodyComponent({
   item,
   nestedNodes,
-  onToggle,
-  variant,
-  isFullChat = false,
   draggable,
   canDrag = false,
-  activeId = null,
-  collapsedIds,
   renderChild
 }: TocItemBodyProps) {
-  const isDesktop = variant === 'desktop'
-  const isFullDesktop = isDesktop && isFullChat
+  const { isDesktop, isFullChat, activeDragId, collapsedDragIds, onToggle } = useTocSurface()
   const isFocused = useFocusedHeadingStore((s) => s.focusedHeadingId === item.id)
   const isActive = useChatStore((state) => state.chatRoom.headingId === item.id)
   const hasSectionChange = useSectionChanges((s) => s.changedTocIds.has(item.id))
@@ -64,18 +53,18 @@ function TocItemBodyComponent({
   const descendantIds = useMemo(() => collectDescendantHeadingIds(nestedNodes), [nestedNodes])
   const { unreadCount, hasMessages, hasFoldedUnread } = useChannelUnread({
     headingId: item.id,
-    descendantIds: isFullDesktop && hasChildren && !item.open ? descendantIds : undefined,
-    includeActivity: isFullDesktop
+    descendantIds: isFullChat && hasChildren && !item.open ? descendantIds : undefined,
+    includeActivity: isFullChat
   })
 
   const isDragging = Boolean(draggable?.isDragging)
   const isGhosted =
-    isDesktop && (isDragging || (activeId && collapsedIds ? collapsedIds.has(item.id) : false))
+    isDesktop && (isDragging || (activeDragId !== null && collapsedDragIds.has(item.id)))
 
   const handleClick = useCallback(
     (e: MouseEvent) => {
       e.preventDefault()
-      if (isFullDesktop) {
+      if (isFullChat) {
         const isKeyboard = e.detail === 0
         headingChat.open({
           kind: 'heading',
@@ -89,7 +78,7 @@ function TocItemBodyComponent({
       tocActions.navigateToHeading(item.id, { openChat: isDesktop })
       if (!isDesktop) modal?.close?.()
     },
-    [item.id, isDesktop, isFullDesktop, modal]
+    [item.id, isDesktop, isFullChat, modal]
   )
 
   const handleToggle = useCallback(
@@ -174,7 +163,7 @@ function TocItemBodyComponent({
   const rowTitle = headingLabel({ text: item.textContent, level: item.level })
 
   // Full Chat 4-tier AA salience ladder (verified >= 4.5:1 across all 7 themes).
-  const channelTitleClassName = isFullDesktop
+  const channelTitleClassName = isFullChat
     ? isActive
       ? 'font-medium'
       : unreadCount > 0 || hasFoldedUnread
@@ -184,7 +173,7 @@ function TocItemBodyComponent({
           : 'font-normal text-base-content/70 group-hover:text-base-content group-focus-within:text-base-content'
     : undefined
 
-  const srSuffix = isFullDesktop
+  const srSuffix = isFullChat
     ? [
         unreadCount > 0 ? `, ${unreadCount} unread` : '',
         unreadCount === 0 && hasFoldedUnread ? ', unread inside' : '',
@@ -199,15 +188,17 @@ function TocItemBodyComponent({
         title={rowTitle}
         titleClassName={channelTitleClassName}
         titleIsPlaceholder={!item.textContent.trim()}
-        density={variant}
         isActive={isActive}
         isFocused={isFocused}
-        isFullChat={isFullDesktop}
         hasSectionChange={hasSectionChange}
         srSuffix={srSuffix}
         onTitleClick={handleClick}
-        onRowClick={isFullDesktop ? handleClick : undefined}
-        titleHref={padUrl.link({ kind: 'heading', headingId: item.id })}
+        onRowClick={isFullChat ? handleClick : undefined}
+        titleHref={
+          isFullChat
+            ? padUrl.link({ kind: 'chat', linkId: item.id })
+            : padUrl.link({ kind: 'heading', headingId: item.id })
+        }
         leading={leading}
         trail={
           <TocRowTrail
@@ -215,11 +206,9 @@ function TocItemBodyComponent({
             headingTitle={rowTitle}
             unreadCount={unreadCount}
             isActive={isActive}
-            isFullChat={isFullDesktop}
             hasMessages={hasMessages}
             hasFoldedUnread={hasFoldedUnread}
-            showPresence={isDesktop}
-            tooltipPlacement={isDesktop ? 'left' : 'top'}
+            tooltipPlacement="left"
             onChatClick={handleChatClick}
           />
         }
@@ -231,13 +220,7 @@ function TocItemBodyComponent({
             isDesktop && renderChild ? (
               renderChild(node)
             ) : (
-              <TocItemBody
-                key={node.item.id}
-                item={node.item}
-                nestedNodes={node.nodes}
-                onToggle={onToggle}
-                variant="mobile"
-              />
+              <TocItemBody key={node.item.id} item={node.item} nestedNodes={node.nodes} />
             )
           )}
         </ul>

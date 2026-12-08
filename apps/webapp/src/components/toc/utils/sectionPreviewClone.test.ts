@@ -95,3 +95,61 @@ describe('buildSectionPreview lazy media handling', () => {
     expect(preview.media).toEqual({ kind: 'tile', type: 'youtube' })
   })
 })
+
+describe('buildSectionPreview maxBlocks cap', () => {
+  beforeEach(() => {
+    if (typeof CSS === 'undefined' || typeof CSS.escape !== 'function') {
+      Object.defineProperty(globalThis, 'CSS', {
+        configurable: true,
+        value: { escape: (value: string) => value }
+      })
+    }
+  })
+
+  afterEach(() => {
+    useStore.getState().setWorkspaceEditorSetting('instance', undefined)
+  })
+
+  function mountLongSection(headingId: string, bodyParagraphCount: number) {
+    const paragraphs = Array.from(
+      { length: bodyParagraphCount },
+      (_, index) => `<p>Block ${index + 1}</p>`
+    ).join('')
+    mountEditorDom(`<h2 data-toc-id="${headingId}">Long section</h2>${paragraphs}`)
+  }
+
+  it('caps cloned blocks at 16 by default for sections with more than 16 blocks', () => {
+    mountLongSection('long-section', 22)
+
+    const preview = buildSectionPreview('long-section')
+    const clonedCount = (preview.heading ? 1 : 0) + (preview.body?.children.length ?? 0)
+
+    expect(preview.heading?.textContent).toBe('Long section')
+    expect(clonedCount).toBe(16)
+    expect(preview.body?.children.length).toBe(15)
+    expect(preview.body?.textContent).toContain('Block 15')
+    expect(preview.body?.textContent).not.toContain('Block 16')
+  })
+
+  it('applies custom maxBlocks overrides including heading-only and zero bounds', () => {
+    mountLongSection('custom-cap-section', 22)
+
+    const smaller = buildSectionPreview('custom-cap-section', { maxBlocks: 4 })
+    expect(smaller.heading?.textContent).toBe('Long section')
+    expect(smaller.body?.children.length).toBe(3)
+    expect(smaller.body?.textContent).toContain('Block 3')
+    expect(smaller.body?.textContent).not.toContain('Block 4')
+
+    const larger = buildSectionPreview('custom-cap-section', { maxBlocks: 20 })
+    expect(larger.body?.children.length).toBe(19)
+    expect(larger.body?.textContent).toContain('Block 19')
+    expect(larger.body?.textContent).not.toContain('Block 20')
+
+    const headingOnly = buildSectionPreview('custom-cap-section', { maxBlocks: 1 })
+    expect(headingOnly.heading?.textContent).toBe('Long section')
+    expect(headingOnly.body).toBeNull()
+
+    const empty = buildSectionPreview('custom-cap-section', { maxBlocks: 0 })
+    expect(empty).toEqual({ heading: null, body: null, media: null })
+  })
+})

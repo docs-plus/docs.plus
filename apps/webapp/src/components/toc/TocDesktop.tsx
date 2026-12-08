@@ -22,6 +22,7 @@ import { TocDelegatedTooltip } from './TocDelegatedTooltip'
 import { TocEmptyState } from './TocEmptyState'
 import { TocHeader } from './TocHeader'
 import { TocItemDesktop } from './TocItemDesktop'
+import { TocSurfaceProvider } from './TocSurfaceContext'
 import { findNextUnreadChannelId } from './utils/channelNavigation'
 import { isTocMoveOffline } from './utils/tocMove'
 
@@ -193,41 +194,38 @@ function TocDesktopComponent({ className = '' }: TocDesktopProps) {
         collisionDetection={noCollisions}
         modifiers={[restrictToVerticalAxis]}
         {...handlers}>
-        <ul
-          ref={listRef}
-          data-toc-mode={isFullChat ? 'channels' : 'toc'}
-          className={twMerge(TOC_CLASSES.list, 'menu w-full p-0', activeId && 'is-dragging')}>
-          <li className={TOC_CLASSES.header}>
-            <TocHeader variant="desktop" isFullChat={isFullChat} />
-          </li>
-          {hasItems && isFullChat && <FullChannelsTitleRow items={items} />}
-          <ContextMenu
-            aria-label={isFullChat ? 'Channel options' : 'Section options'}
-            parentRef={contextMenuRef}
-            onBeforeShow={handleBeforeShow}
-            onClose={handleContextMenuClose}>
-            <TocContextMenu
-              headingId={contextMenuState.headingId}
-              isOpen={contextMenuState.isOpen}
-              onToggle={toggleSection}
-              isFullChat={isFullChat}
-              isWorkspaceRoot={contextMenuState.isWorkspaceRoot}
-              hasChildren={contextMenuState.hasChildren}
-            />
-          </ContextMenu>
-          {nestedItems.map(({ item, nodes }) => (
-            <TocItemDesktop
-              key={item.id}
-              item={item}
-              nestedNodes={nodes}
-              onToggle={toggleSection}
-              activeId={activeId}
-              collapsedIds={collapsedIds}
-              dragLocked={dragLocked}
-              isFullChat={isFullChat}
-            />
-          ))}
-        </ul>
+        <TocSurfaceProvider
+          density="desktop"
+          isFullChat={isFullChat}
+          dragLocked={dragLocked}
+          activeDragId={activeId}
+          collapsedDragIds={collapsedIds}
+          onToggle={toggleSection}>
+          <ul
+            ref={listRef}
+            data-toc-mode={isFullChat ? 'channels' : 'toc'}
+            className={twMerge(TOC_CLASSES.list, 'menu w-full p-0', activeId && 'is-dragging')}>
+            <li className={TOC_CLASSES.header}>
+              <TocHeader />
+            </li>
+            {hasItems && isFullChat && <FullChannelsTitleRow items={items} />}
+            <ContextMenu
+              aria-label={isFullChat ? 'Channel options' : 'Section options'}
+              parentRef={contextMenuRef}
+              onBeforeShow={handleBeforeShow}
+              onClose={handleContextMenuClose}>
+              <TocContextMenu
+                headingId={contextMenuState.headingId}
+                isOpen={contextMenuState.isOpen}
+                isWorkspaceRoot={contextMenuState.isWorkspaceRoot}
+                hasChildren={contextMenuState.hasChildren}
+              />
+            </ContextMenu>
+            {nestedItems.map(({ item, nodes }) => (
+              <TocItemDesktop key={item.id} item={item} nestedNodes={nodes} />
+            ))}
+          </ul>
+        </TocSurfaceProvider>
 
         {/* The scroller's fade mask would clip and fade the fixed drag card. */}
         {hasItems &&

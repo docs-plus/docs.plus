@@ -5,11 +5,11 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   type RefObject,
-  useEffect,
-  useRef,
-  useState
+  useMemo,
+  useRef
 } from 'react'
 
+import { isFocusVisible, usePassiveHoverOverlay } from '../hooks/usePassiveHoverOverlay'
 import { inBox, inPreviewCorridor, type Point } from './previewCorridor'
 
 /** Dwell on one tick before its card opens. Reduced motion keeps it: it is input, not motion. */
@@ -21,8 +21,6 @@ type RailPointerSample =
   | { kind: 'rail'; x: number; y: number; tickId: string | null }
   | { kind: 'off'; x: number; y: number }
   | { kind: 'gone' }
-
-type Suppressed = { id: string; pointer: boolean; focus: boolean }
 
 function focusNextAfter(from: HTMLElement, skip: HTMLElement | null): boolean {
   const next = tabbablesIn(document).find(
@@ -36,176 +34,93 @@ function focusNextAfter(from: HTMLElement, skip: HTMLElement | null): boolean {
 
 /**
  * Who owns the section preview: pointer (dwell, corridor, grace) or keyboard focus.
- * One controller per rail; every timer checks it still belongs to the open heading.
+ * Delegates dwell/grace timers, suppression, `overlayRegistry` passive registration, and
+ * document Escape/outside dismissal to `usePassiveHoverOverlay`.
  */
 export function useRailPreview(navRef: RefObject<HTMLElement | null>) {
-  const [openId, setOpenIdState] = useState<string | null>(null)
   const cardRef = useRef<HTMLElement | null>(null)
   const actionRef = useRef<HTMLButtonElement | null>(null)
+  const fromRef = useRef<Point | null>(null)
+  const lastPointRef = useRef<Point | null>(null)
 
-  const [api] = useState(() => {
-    let open: string | null = null
-    let keyboard: string | null = null
-    let from: Point | null = null
-    let lastPoint: Point | null = null
-    let tickUnderPointer: string | null = null
-    let holds = false
-    let dwell: { id: string; timer: number } | null = null
-    let grace = 0
-    let gen = 0
-    let suppressed: Suppressed | null = null
+  const outsideExemptRefs = useMemo(() => [navRef, cardRef], [navRef])
 
-    const cancelDwell = () => {
-      if (dwell) window.clearTimeout(dwell.timer)
-      dwell = null
+  const { active, controller } = usePassiveHoverOverlay<string>({
+    openDelayMs: PREVIEW_OPEN_MS,
+    closeDelayMs: PREVIEW_CLOSE_MS,
+    outsideExemptRefs,
+    onClose: () => {
+      fromRef.current = null
     }
-    const cancelGrace = () => {
-      if (grace) window.clearTimeout(grace)
-      grace = 0
-    }
-    const setOpen = (id: string | null) => {
-      if (id === open) return
-      open = id
-      gen += 1
-      holds = false
-      cancelGrace()
-      if (!id) {
-        from = null
-        keyboard = null
-      }
-      setOpenIdState(id)
-    }
-    const settleSuppressed = () => {
-      if (suppressed && !suppressed.pointer && !suppressed.focus) suppressed = null
-    }
+  })
+
+  const api = useMemo(() => {
     const trigger = (id: string) =>
       navRef.current?.querySelector<HTMLElement>(`[data-toc-id="${CSS.escape(id)}"]`) ?? null
 
-    const startDwell = (id: string) => {
-      cancelDwell()
-      const timer = window.setTimeout(() => {
-        if (dwell?.timer !== timer) return
-        dwell = null
-        if (keyboard || tickUnderPointer !== id) return
-        setOpen(id)
-        from = lastPoint
-        holds = true
-      }, PREVIEW_OPEN_MS)
-      dwell = { id, timer }
-    }
-    // Once per exit: continuous movement outside must not push the close back.
-    const startGrace = () => {
-      if (grace || !open) return
-      const owner = gen
-      grace = window.setTimeout(() => {
-        grace = 0
-        if (owner !== gen || keyboard || holds) return
-        setOpen(null)
-      }, PREVIEW_CLOSE_MS)
-    }
-    const releaseKeyboard = () => {
-      keyboard = null
-      if (open && !holds) setOpen(null)
-    }
-
-    const dismiss = ({ suppressFocus }: { suppressFocus: boolean }) => {
-      const id = open
-      if (!id) return
-      suppressed = { id, pointer: tickUnderPointer === id, focus: suppressFocus }
-      settleSuppressed()
-      cancelDwell()
-      setOpen(null)
-    }
-
     const pointer = (sample: RailPointerSample) => {
       const point = sample.kind === 'gone' ? null : { x: sample.x, y: sample.y }
-      lastPoint = point
-      tickUnderPointer = sample.kind === 'rail' ? sample.tickId : null
-      if (suppressed && tickUnderPointer !== suppressed.id) {
-        suppressed.pointer = false
-        settleSuppressed()
-      }
-
-      if (sample.kind === 'rail') {
-        holds = open != null && sample.tickId === open
-      } else {
-        const card = cardRef.current?.getBoundingClientRect()
-        holds =
-          open != null &&
-          point != null &&
-          card != null &&
-          card.width > 0 &&
-          (from ? inPreviewCorridor(point, from, card) : inBox(point, card))
-      }
-
-      // Keyboard focus owns the heading: scrubbing cannot replace its card.
-      if (keyboard) {
-        cancelDwell()
-        return
-      }
+      lastPointRef.current = point
 
       if (sample.kind === 'rail' && sample.tickId) {
         const id = sample.tickId
-        if (id === open) {
-          from = point
-          cancelDwell()
-          cancelGrace()
-          return
-        }
-        if (open) setOpen(null)
-        if (suppressed?.pointer && suppressed.id === id) {
-          cancelDwell()
-          return
-        }
-        if (dwell?.id !== id) startDwell(id)
+        controller.hoverTarget(id, () => id, {
+          onOpen: () => {
+            fromRef.current = lastPointRef.current
+          },
+          onRefresh: () => {
+            fromRef.current = point
+          }
+        })
         return
       }
 
-      cancelDwell()
-      if (!open) return
       // Empty rail is not a departure toward the card.
-      if (sample.kind === 'rail') from = null
-      if (holds) cancelGrace()
-      else startGrace()
+      if (sample.kind === 'rail') {
+        fromRef.current = null
+        controller.hoverAway({ held: false })
+        return
+      }
+
+      const card = cardRef.current?.getBoundingClientRect()
+      const from = fromRef.current
+      const held =
+        controller.getOpen() != null &&
+        point != null &&
+        card != null &&
+        card.width > 0 &&
+        (from ? inPreviewCorridor(point, from, card) : inBox(point, card))
+
+      controller.hoverAway({ held })
     }
 
     return {
       pointer,
-      dismiss,
+
       /** True while pointer work must run: a dwell, a card, or keyboard ownership. */
-      isBusy: () => open != null || dwell != null || keyboard != null,
+      isBusy: controller.isBusy,
 
       /** Drops a card whose heading or anchor is gone, with no suppression. */
-      drop: () => {
-        cancelDwell()
-        setOpen(null)
-      },
+      drop: controller.drop,
 
       tickFocus: (event: FocusEvent<HTMLElement>, id: string) => {
         // Mouse-click focus does not bypass the dwell or pin the card.
-        if (!event.currentTarget.matches(':focus-visible')) return
-        if (suppressed?.focus && suppressed.id === id) return
-        cancelDwell()
-        setOpen(id)
-        keyboard = id
-        from = null
-        cancelGrace()
+        if (!isFocusVisible(event.currentTarget)) return
+        if (controller.focusOpen(id, id)) {
+          fromRef.current = null
+        }
       },
 
       tickBlur: (event: FocusEvent<HTMLElement>, id: string) => {
-        if (suppressed?.id === id) {
-          suppressed.focus = false
-          settleSuppressed()
-        }
         if (cardRef.current?.contains(event.relatedTarget as Node | null)) return
-        if (keyboard === id) releaseKeyboard()
+        controller.releaseFocus(id)
       },
 
       tickKeyDown: (event: KeyboardEvent<HTMLElement>, id: string) => {
-        if (open !== id) return
+        if (controller.getOpen()?.key !== id) return
         if (event.key === 'Escape') {
           event.stopPropagation()
-          dismiss({ suppressFocus: true })
+          controller.dismiss({ suppressFocus: true })
           return
         }
         if (event.key === 'Tab' && !event.shiftKey && actionRef.current) {
@@ -215,26 +130,24 @@ export function useRailPreview(navRef: RefObject<HTMLElement | null>) {
       },
 
       cardFocus: () => {
-        if (!open) return
-        keyboard = open
-        cancelDwell()
-        cancelGrace()
+        controller.claimKeyboard()
       },
 
       cardBlur: (event: FocusEvent<HTMLElement>) => {
         const next = event.relatedTarget as HTMLElement | null
         if (cardRef.current?.contains(next)) return
-        if (open && next && next === trigger(open)) return
-        releaseKeyboard()
+        const openId = controller.getOpen()?.key
+        if (openId && next && next === trigger(openId)) return
+        controller.releaseFocus()
       },
 
       cardKeyDown: (event: KeyboardEvent<HTMLElement>) => {
-        const id = open
+        const id = controller.getOpen()?.key
         if (!id) return
         if (event.key === 'Escape') {
           event.stopPropagation()
           event.preventDefault()
-          dismiss({ suppressFocus: true })
+          controller.dismiss({ suppressFocus: true })
           const back = trigger(id) ?? document.querySelector<HTMLElement>('[data-toc-rail-reopen]')
           back?.focus({ preventScroll: true })
           return
@@ -254,41 +167,15 @@ export function useRailPreview(navRef: RefObject<HTMLElement | null>) {
       openChat: (event: MouseEvent<HTMLElement>) => {
         event.preventDefault()
         event.stopPropagation()
-        const id = open
+        const id = controller.getOpen()?.key
         if (!id) return
-        dismiss({ suppressFocus: false })
+        controller.dismiss({ suppressFocus: false })
         headingChat.open({ kind: 'heading', headingId: id, toggle: true, focusComposer: true })
-      },
-
-      destroy: () => {
-        cancelDwell()
-        cancelGrace()
       }
     }
-  })
+  }, [controller, navRef])
 
-  useEffect(() => api.destroy, [api])
-
-  // Escape anywhere and a press outside the rail and card close it at once.
-  useEffect(() => {
-    if (!openId) return
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') api.dismiss({ suppressFocus: false })
-    }
-    const onDown = (event: PointerEvent) => {
-      const target = event.target as Node | null
-      if (cardRef.current?.contains(target) || navRef.current?.contains(target)) return
-      api.dismiss({ suppressFocus: false })
-    }
-    document.addEventListener('keydown', onKey)
-    document.addEventListener('pointerdown', onDown, true)
-    return () => {
-      document.removeEventListener('keydown', onKey)
-      document.removeEventListener('pointerdown', onDown, true)
-    }
-  }, [api, navRef, openId])
-
-  return { openId, api, cardRef, actionRef }
+  return { openId: active?.key ?? null, api, cardRef, actionRef }
 }
 
 export type RailPreviewApi = ReturnType<typeof useRailPreview>['api']

@@ -80,13 +80,20 @@
   margin-bottom: 0.25rem;
 }
 
-// Full Chat Mode: align sticky Document chat header flush at 45px with ChatroomToolbar's bottom seam.
+// Full Chat Mode: lock sticky Document chat header to exact 48px (52px coarse) edge-to-edge
+// so its bottom border (`var(--border, 1px)`) meets ChatroomToolbar with 0px vertical drift.
 .toc__list[data-toc-mode='channels'] > .toc__header {
-  min-height: 45px;
-  padding-top: 0;
-  padding-bottom: 0;
-  margin-bottom: 0;
+  box-sizing: border-box;
+  height: 3rem;
+  min-height: 3rem;
+  margin: 0 -6px 0 -10px;
+  padding: 0 6px 0 10px;
   justify-content: center;
+
+  @media (pointer: coarse) {
+    height: 52px;
+    min-height: 52px;
+  }
 }
 
 .toc__item {

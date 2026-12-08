@@ -18,7 +18,6 @@ import {
 } from '@floating-ui/react'
 import { Icons } from '@icons'
 import { useChannelUnread } from '@services/channelUnread'
-import { usePadOverlay } from '@services/overlayRegistry'
 import { useChatStore } from '@stores'
 import { formatCappedCount } from '@utils/formatCappedCount'
 import { twMerge } from '@utils/twMerge'
@@ -123,12 +122,6 @@ export function TocSectionPreview({
     const built = buildSectionPreview(headingId)
     setPreviewState(built ? { headingId, data: built } : null)
   }, [headingId, isMounted, label])
-
-  usePadOverlay(isMounted && Boolean(headingId), {
-    layer: 'passive',
-    dismissOnLayoutSwitch: true,
-    dismiss: api.drop
-  })
 
   if (!isMounted || !headingId) return null
 

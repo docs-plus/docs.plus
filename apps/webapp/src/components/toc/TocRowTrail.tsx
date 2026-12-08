@@ -6,6 +6,7 @@ import { twMerge } from '@utils/twMerge'
 import type { MouseEvent } from 'react'
 
 import { TOC_CLASSES } from './tocClasses'
+import { useTocSurface } from './TocSurfaceContext'
 
 type TocRowTrailProps = {
   headingId: string
@@ -13,14 +14,10 @@ type TocRowTrailProps = {
   headingTitle?: string
   unreadCount: number
   isActive: boolean
-  /** Full Chat Mode: omits the nested chat trigger button and renders pure visual channel status. */
-  isFullChat?: boolean
   /** Full Chat Mode Tier 3: channel has messages, show quiet persistent chat glyph. */
   hasMessages?: boolean
   /** Full Chat Mode folded parent with at least one unread descendant. */
   hasFoldedUnread?: boolean
-  /** Desktop rows: presence stack, pointer cursor, and delegated TOC tooltip. Phone rows omit all three. */
-  showPresence?: boolean
   triggerClassName?: string
   onChatClick: (e: MouseEvent) => void
   tooltipPlacement?: 'top' | 'left'
@@ -32,16 +29,15 @@ export function TocRowTrail({
   headingTitle,
   unreadCount,
   isActive,
-  isFullChat = false,
   hasMessages = false,
   hasFoldedUnread = false,
-  showPresence = false,
   triggerClassName,
   onChatClick,
   tooltipPlacement = 'top',
   maxAvatars = 4
 }: TocRowTrailProps) {
-  const presentUsers = usePresentUsers(showPresence ? headingId : '')
+  const { isDesktop, isFullChat } = useTocSurface()
+  const presentUsers = usePresentUsers(isDesktop ? headingId : '')
   const trimmedTitle = headingTitle?.trim()
   const chatAriaLabel = trimmedTitle
     ? unreadCount > 0
@@ -77,12 +73,12 @@ export function TocRowTrail({
           className={twMerge(
             TOC_CLASSES.chatTrigger,
             'flex items-center justify-center',
-            showPresence ? unreadCount <= 0 && 'size-6' : 'min-h-11 min-w-11',
+            isDesktop ? unreadCount <= 0 && 'size-6' : 'min-h-11 min-w-11',
             triggerClassName
           )}
           data-heading-id={headingId}
-          data-toc-tip={showPresence ? 'Chat room' : undefined}
-          data-toc-tip-placement={showPresence ? tooltipPlacement : undefined}
+          data-toc-tip={isDesktop ? 'Chat room' : undefined}
+          data-toc-tip-placement={isDesktop ? tooltipPlacement : undefined}
           onClick={onChatClick}
           aria-label={chatAriaLabel}>
           {unreadCount > 0 ? (
@@ -92,7 +88,7 @@ export function TocRowTrail({
               aria-hidden
               className={twMerge(
                 TOC_CLASSES.chatIcon,
-                showPresence && 'cursor-pointer',
+                isDesktop && 'cursor-pointer',
                 isActive && TOC_CLASSES.chatIconActive
               )}
               size={20}
@@ -102,7 +98,7 @@ export function TocRowTrail({
       )}
       {/* In-flow, right of chat, right-anchored: fixed right edge as the stack grows.
           translate-x nudges it to the column's inner edge (visual only — chat/mobile flow intact). */}
-      {showPresence && presentUsers.length > 0 && (
+      {isDesktop && presentUsers.length > 0 && (
         <AvatarStack
           className="translate-x-3"
           maxDisplay={maxAvatars}

@@ -16,12 +16,11 @@ import { selectCallerUserId, selectDocumentEditingLocked } from '@utils/document
 import type { ReactNode } from 'react'
 
 import { canDeleteSection, tocActions } from './hooks'
+import { useTocSurface } from './TocSurfaceContext'
 
 interface TocContextMenuProps {
   headingId: string | null
   isOpen: boolean
-  onToggle: (id: string) => void
-  isFullChat?: boolean
   isWorkspaceRoot?: boolean
   hasChildren?: boolean
 }
@@ -49,12 +48,11 @@ function MarkAsReadMenuItem({ headingId, onClose }: { headingId: string; onClose
 function TocContextMenuBody({
   headingId,
   isOpen,
-  onToggle,
-  isFullChat = false,
   isWorkspaceRoot = false,
   hasChildren = true
 }: Omit<TocContextMenuProps, 'headingId'> & { headingId: string }) {
   const { setIsOpen } = useContextMenuContext()
+  const { isFullChat, onToggle } = useTocSurface()
   const editor = useStore((s) => s.settings.editor.instance)
   const profileId = useAuthStore(selectCallerUserId)
   const locked = useStore((s) => selectDocumentEditingLocked(s.settings, profileId))

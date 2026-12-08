@@ -2,6 +2,7 @@ import { twMerge } from '@utils/twMerge'
 import type { MouseEvent, ReactNode } from 'react'
 
 import { TOC_CLASSES } from './tocClasses'
+import { useTocSurface } from './TocSurfaceContext'
 
 const SECTION_CHANGED_TOOLTIP = 'Changed since you left · Right-click for changes'
 
@@ -13,8 +14,6 @@ type TocRowProps = {
   isActive?: boolean
   /** Scroll-spy — daisyUI `menu-focus` when not also chat-open */
   isFocused?: boolean
-  /** Full Chat Mode: suppresses scroll-spy `menu-focus`, marks `aria-current="true"`, enables whole-row click. */
-  isFullChat?: boolean
   /** Section edited since frozen visit Last left — passive 3 px left `success` bar */
   hasSectionChange?: boolean
   title: string
@@ -24,7 +23,6 @@ type TocRowProps = {
   srSuffix?: string
   /** `title` is the `Heading N` fallback of an empty heading: paint it in placeholder ink. */
   titleIsPlaceholder?: boolean
-  density?: 'desktop' | 'mobile'
   leading?: ReactNode
   trail?: ReactNode
   onTitleClick: (e: MouseEvent) => void
@@ -43,19 +41,19 @@ export function TocRow({
   titleClassName,
   isActive,
   isFocused,
-  isFullChat = false,
   hasSectionChange = false,
   title,
   subtitle,
   srSuffix,
   titleIsPlaceholder = false,
-  density = 'desktop',
   leading,
   trail,
   onTitleClick,
   onRowClick,
   titleHref
 }: TocRowProps) {
+  const { isDesktop, isFullChat } = useTocSurface()
+
   const handleRowClick = onRowClick
     ? (e: MouseEvent<HTMLDivElement>) => {
         const target = e.target
@@ -74,7 +72,7 @@ export function TocRow({
       className={twMerge(
         TOC_CLASSES.row,
         'group min-w-0',
-        density === 'mobile' ? 'min-h-11' : 'min-h-8',
+        isDesktop ? 'min-h-8' : 'min-h-11',
         isActive && 'menu-active',
         !isFullChat && !isActive && isFocused && 'menu-focus',
         hasSectionChange && TOC_CLASSES.rowChanged,
@@ -83,8 +81,8 @@ export function TocRow({
       )}
       data-id={headingId}
       data-section-changed={hasSectionChange ? 'true' : undefined}
-      data-toc-tip={hasSectionChange && density === 'desktop' ? SECTION_CHANGED_TOOLTIP : undefined}
-      data-toc-tip-placement={hasSectionChange && density === 'desktop' ? 'right' : undefined}
+      data-toc-tip={hasSectionChange && isDesktop ? SECTION_CHANGED_TOOLTIP : undefined}
+      data-toc-tip-placement={hasSectionChange && isDesktop ? 'right' : undefined}
       onClick={handleRowClick}>
       {/* Always three grid children so menu’s auto column lands on the title. */}
       <span className="flex min-h-5 shrink-0 items-center">{leading}</span>

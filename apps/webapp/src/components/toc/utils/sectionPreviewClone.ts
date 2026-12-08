@@ -3,7 +3,7 @@ import type { MediaNodeType } from '@docs.plus/extension-hypermultimedia'
 import { useStore } from '@stores'
 
 // Section preview clone: strips live widgets, keeps text and one still media cover.
-const PREVIEW_MAX_BLOCKS = 5
+const DEFAULT_PREVIEW_MAX_BLOCKS = 16
 
 const PREVIEW_STRIP_SEL = [
   '.ha-wrap',
@@ -41,6 +41,16 @@ export type SectionPreview = {
   media: PreviewMedia | null
 }
 
+export type SectionPreviewOptions = {
+  /** Max section blocks to clone, heading included (default 16). */
+  maxBlocks?: number
+}
+
+function resolveMaxBlocks(maxBlocks?: number): number {
+  if (maxBlocks == null || !Number.isFinite(maxBlocks)) return DEFAULT_PREVIEW_MAX_BLOCKS
+  return Math.max(0, Math.floor(maxBlocks))
+}
+
 let inertDoc: Document | null = null
 
 /** A copy in a document with no browsing context, so no iframe or media starts to load. */
@@ -57,7 +67,9 @@ function headingLevel(el: Element): number | null {
   return null
 }
 
-function collectSectionElements(headingId: string): HTMLElement[] {
+function collectSectionElements(headingId: string, maxBlocks: number): HTMLElement[] {
+  if (maxBlocks <= 0) return []
+
   const editor = useStore.getState().settings.editor.instance
   if (!editor || editor.isDestroyed) return []
 
@@ -67,7 +79,7 @@ function collectSectionElements(headingId: string): HTMLElement[] {
   const level = headingLevel(heading)
   const out: HTMLElement[] = [heading]
   let el = heading.nextElementSibling
-  while (el instanceof HTMLElement && out.length < PREVIEW_MAX_BLOCKS) {
+  while (el instanceof HTMLElement && out.length < maxBlocks) {
     if (el.classList.contains('heading-fold-crinkle') || el.matches(PREVIEW_STRIP_SEL)) {
       el = el.nextElementSibling
       continue
@@ -198,12 +210,16 @@ function preparePreviewClone(source: HTMLElement): HTMLElement {
 }
 
 /** Heading, excerpt and first media of one section, cloned from the live editor. */
-export function buildSectionPreview(headingId: string): SectionPreview {
+export function buildSectionPreview(
+  headingId: string,
+  options?: SectionPreviewOptions
+): SectionPreview {
   let heading: HTMLElement | null = null
   let media: PreviewMedia | null = null
   const body = document.createElement('div')
+  const maxBlocks = resolveMaxBlocks(options?.maxBlocks)
 
-  for (const source of collectSectionElements(headingId)) {
+  for (const source of collectSectionElements(headingId, maxBlocks)) {
     const clone = preparePreviewClone(source)
     const taken = takeFirstMedia(clone)
     if (taken && !media) media = toPreviewMedia(taken)
