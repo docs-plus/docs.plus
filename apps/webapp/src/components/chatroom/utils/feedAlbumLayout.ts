@@ -4,6 +4,7 @@ export const CHAT_MEDIA_FEED_MAX_WIDTH_MOBILE_PX = 560
 export const CHAT_MEDIA_MAX_WIDTH_CLASS = 'max-w-[min(400px,100%)]'
 export const CHAT_MEDIA_MAX_WIDTH_MOBILE_CLASS = 'max-w-full'
 export const CHAT_MEDIA_FEED_MAX_HEIGHT_DESKTOP_PX = 360
+export const CHAT_MEDIA_FEED_MAX_HEIGHT_FLOATING_PX = 220
 export const CHAT_MEDIA_FEED_MAX_HEIGHT_MOBILE_PX = 280
 export const CHAT_MEDIA_FEED_MAX_HEIGHT_MOBILE_SINGLE_PX = 360
 export const CHAT_MEDIA_PLACEHOLDER_ASPECT = 16 / 9
@@ -26,12 +27,16 @@ export type FeedLayoutOptions = {
 
 export function resolveFeedLayoutOptions(
   variant: FeedLayoutVariant,
-  visualCount: number
+  visualCount: number,
+  surface?: 'docked' | 'floating' | 'mobile'
 ): FeedLayoutOptions {
   if (variant === 'desktop') {
     return {
       widthCap: CHAT_MEDIA_FEED_MAX_WIDTH_PX,
-      maxHeight: CHAT_MEDIA_FEED_MAX_HEIGHT_DESKTOP_PX,
+      maxHeight:
+        surface === 'floating'
+          ? CHAT_MEDIA_FEED_MAX_HEIGHT_FLOATING_PX
+          : CHAT_MEDIA_FEED_MAX_HEIGHT_DESKTOP_PX,
       widthClass: CHAT_MEDIA_MAX_WIDTH_CLASS
     }
   }

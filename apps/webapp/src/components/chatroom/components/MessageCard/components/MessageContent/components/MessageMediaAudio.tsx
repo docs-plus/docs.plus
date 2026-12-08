@@ -80,7 +80,7 @@ export function MessageMediaAudio({ media, onOpen }: Props) {
             {isSpoiler ? (
               <button
                 type="button"
-                className="rounded-field bg-base-300/40 relative mt-1 flex h-8 w-full min-w-[180px] cursor-pointer items-center justify-center overflow-hidden border-0 p-0"
+                className="rounded-field bg-base-300/40 relative mt-1 flex h-8 w-full min-w-0 cursor-pointer items-center justify-center overflow-hidden border-0 p-0"
                 aria-label="Reveal spoiler audio"
                 data-testid="feed-spoiler-reveal"
                 onClick={onExpand}>
@@ -97,7 +97,7 @@ export function MessageMediaAudio({ media, onOpen }: Props) {
                 }}
               />
             ) : (
-              <div className="skeleton rounded-field h-8 w-full min-w-[180px]" aria-hidden />
+              <div className="skeleton rounded-field h-8 w-full min-w-0" aria-hidden />
             )}
           </div>
         </>
@@ -202,7 +202,7 @@ function AudioPlayback({ src, media, noun, nameRow, onError }: PlaybackProps) {
       <div className="min-w-0 flex-1">
         {nameRow}
         <div className="flex items-center gap-2">
-          <div className="rounded-field has-[input:focus-visible]:ring-primary relative flex h-8 min-w-[120px] flex-1 items-center gap-px has-[input:focus-visible]:ring-2">
+          <div className="rounded-field has-[input:focus-visible]:ring-primary relative flex h-8 min-w-0 flex-1 items-center gap-px has-[input:focus-visible]:ring-2">
             {bars.map((level, index) => (
               <span
                 key={index}

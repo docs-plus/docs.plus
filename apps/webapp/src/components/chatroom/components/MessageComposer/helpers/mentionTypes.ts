@@ -21,8 +21,17 @@ export const MENTION_SUGGESTION_POPUP_SELECTOR = '.mention-suggestion-popup'
 
 let mentionPopupOpen = false
 let mentionPickerActive = false
+let activeMentionEditor: Editor | null = null
 let unregisterMentionOverlay: (() => void) | null = null
 const mentionPopupListeners = new Set<() => void>()
+
+export function setActiveMentionEditor(editor: Editor | null): void {
+  activeMentionEditor = editor
+}
+
+export function getActiveMentionEditor(): Editor | null {
+  return activeMentionEditor
+}
 
 function syncMentionOverlay(active: boolean): void {
   if (active) {
@@ -31,7 +40,9 @@ function syncMentionOverlay(active: boolean): void {
         layer: 'popover',
         dismissOnLayoutSwitch: true,
         dismiss: () =>
-          dismissComposerMentionSuggestion(useChatStore.getState().chatRoom.editorInstance)
+          dismissComposerMentionSuggestion(
+            activeMentionEditor ?? useChatStore.getState().chatRoom.editorInstance
+          )
       })
     }
   } else {

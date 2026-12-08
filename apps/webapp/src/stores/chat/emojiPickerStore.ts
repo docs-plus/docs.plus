@@ -13,6 +13,8 @@ type EmojiPickerState = {
   position: EmojiPickerPosition
   selectedMessage: TMsgRow | null
   eventType: EmojiPickerEventType | null
+  /** Target chat window ID for `insertEmojiToEditor` so multi-window picks never cross-post. */
+  targetWindowId: string | null
 }
 
 interface IEmojiPickerStore {
@@ -20,7 +22,8 @@ interface IEmojiPickerStore {
   openEmojiPicker: (
     position: EmojiPickerPosition,
     eventType: EmojiPickerEventType,
-    message?: TMsgRow
+    message?: TMsgRow,
+    targetWindowId?: string | null
   ) => void
   closeEmojiPicker: () => void
 }
@@ -30,16 +33,18 @@ const emojiPickerStore = immer<IEmojiPickerStore>((set, _get) => ({
     isOpen: false,
     position: { top: 0, left: 0 },
     selectedMessage: null,
-    eventType: null
+    eventType: null,
+    targetWindowId: null
   },
 
-  openEmojiPicker: (position, eventType, message) => {
+  openEmojiPicker: (position, eventType, message, targetWindowId = null) => {
     set((state) => {
       state.emojiPicker = {
         isOpen: true,
         position,
         eventType,
-        selectedMessage: message ?? null
+        selectedMessage: message ?? null,
+        targetWindowId
       }
     })
   },
@@ -50,7 +55,8 @@ const emojiPickerStore = immer<IEmojiPickerStore>((set, _get) => ({
         isOpen: false,
         position: { top: 0, left: 0 },
         selectedMessage: null,
-        eventType: null
+        eventType: null,
+        targetWindowId: null
       }
     })
   }

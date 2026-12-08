@@ -1,3 +1,4 @@
+import { useOptionalChatroomContext } from '@components/chatroom/chatroomContextBase'
 import { getComposerState } from '@db/messageComposerDB'
 import { useStore } from '@stores'
 import type { Editor } from '@tiptap/react'
@@ -27,6 +28,8 @@ export const useComposerDraft = ({
   setDraftHydrated
 }: ComposerDraftArgs) => {
   const isMobile = useStore((state) => state.settings.editor.isMobile)
+  const chatroomCtx = useOptionalChatroomContext()
+  const isFloating = chatroomCtx?.surface === 'floating'
 
   useEffect(() => {
     if (!editor || !workspaceId || !channelId) {
@@ -45,7 +48,7 @@ export const useComposerDraft = ({
         if (cancelled) return
         const content = draft?.html || draft?.text || ''
         if (!content && draftEdge.draftLoad === 'fill') return
-        if (isMobile) editor.commands.setContent(content)
+        if (isMobile || isFloating) editor.commands.setContent(content)
         else editor.chain().setContent(content).focus('end').run()
         if (draft?.text && isOnlyEmoji(draft.text)) setIsEmojiOnly(true)
       })
@@ -56,7 +59,16 @@ export const useComposerDraft = ({
     return () => {
       cancelled = true
     }
-  }, [editor, workspaceId, channelId, draftEdge, isMobile, setIsEmojiOnly, setDraftHydrated])
+  }, [
+    editor,
+    workspaceId,
+    channelId,
+    draftEdge,
+    isFloating,
+    isMobile,
+    setIsEmojiOnly,
+    setDraftHydrated
+  ])
 
   useEffect(() => {
     if (!editor || !editMessageMemory || editMessageMemory.channel_id !== channelId) return

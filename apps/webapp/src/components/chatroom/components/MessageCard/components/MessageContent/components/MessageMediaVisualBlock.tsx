@@ -94,10 +94,15 @@ function singleTileContent(
 }
 
 export function MessageMediaVisualBlock({ visuals, onOpen }: Props) {
-  const { variant } = useChatroomContext()
+  const { variant, surface } = useChatroomContext()
   const { widthCap, maxHeight, widthClass } = useMemo(
-    () => resolveFeedLayoutOptions(variant === 'mobile' ? 'mobile' : 'desktop', visuals.length),
-    [variant, visuals.length]
+    () =>
+      resolveFeedLayoutOptions(
+        variant === 'mobile' ? 'mobile' : 'desktop',
+        visuals.length,
+        surface
+      ),
+    [variant, visuals.length, surface]
   )
 
   const hostRef = useRef<HTMLDivElement>(null)

@@ -1,3 +1,5 @@
+import { useOptionalChatroomContext } from '@components/chatroom/chatroomContextBase'
+import { composerEditorRegistry } from '@components/chatroom/services/composerEditorRegistry'
 import {
   composerAttachmentKey,
   selectComposerAttachmentsByKey,
@@ -56,7 +58,7 @@ lowlight.register('json', json)
 lowlight.register('bash', bash as unknown as LowlightLanguage)
 
 import { presenceRoom } from '@services/presenceRoom'
-import { useChatStore } from '@stores'
+import { useChatStore, useFloatingWindowsStore } from '@stores'
 import { isOnlyEmoji } from '@utils/emojis'
 
 const UPDATE_DEBOUNCE_MS = 150
@@ -127,6 +129,12 @@ export const useTiptapEditor = ({
   isComposerMobileRef.current = isComposerMobile
   const editorInstanceRef = useRef<Editor | null>(null)
 
+  const chatroomCtx = useOptionalChatroomContext()
+  const windowIdRef = useRef(chatroomCtx?.windowId ?? 'docked')
+  windowIdRef.current = chatroomCtx?.windowId ?? 'docked'
+  const surfaceRef = useRef(chatroomCtx?.surface ?? 'docked')
+  surfaceRef.current = chatroomCtx?.surface ?? 'docked'
+
   const draftCtxRef = useRef({ workspaceId, channelId })
   useEffect(() => {
     draftCtxRef.current = { workspaceId, channelId }
@@ -175,7 +183,14 @@ export const useTiptapEditor = ({
             if (memory) return 'Add a comment…'
             if (isComposerMobileRef.current) return 'Write a message...'
 
-            const { headingId, headingPath } = chat.chatRoom
+            const floatingWin =
+              surfaceRef.current === 'floating'
+                ? useFloatingWindowsStore
+                    .getState()
+                    .floating.find((w) => w.id === windowIdRef.current)
+                : null
+            const headingId = floatingWin?.headingId ?? chat.chatRoom.headingId
+            const headingPath = floatingWin?.headingPath ?? chat.chatRoom.headingPath
             if (headingId && wsId && headingId === wsId) {
               return 'Message Document chat…'
             }
@@ -296,12 +311,38 @@ export const useTiptapEditor = ({
 
   useEffect(() => {
     if (!editor) return
-    const handleFocus = () => {
+    const windowId = windowIdRef.current
+    const flushDraft = () => {
+      if (editor.isDestroyed) return
+      const ctx = draftCtxRef.current
+      if (!draftHydratedRef.current || !ctx.workspaceId || !ctx.channelId) return
+      const memory = useChatStore.getState().workspaceSettings.channels.get(ctx.channelId)
+      if (memory?.editMessageMemory) return
+      const currentText = editor.getText()
+      const currentHtml = editor.getHTML()
+      const draftKey = composerAttachmentKey(ctx.workspaceId, ctx.channelId)
+      const ready = readyAttachmentsToDraft(
+        selectComposerAttachmentsByKey(draftKey)(useComposerAttachmentsStore.getState())
+      )
+      syncComposerDraft(ctx.workspaceId, ctx.channelId, {
+        text: currentText,
+        html: currentHtml,
+        ...(ready.length > 0 ? { attachments: ready } : {})
+      })
+      flushPendingWrites()
+    }
+    composerEditorRegistry.register(windowId, editor, flushDraft)
+
+    const handleFocus = (event: Event) => {
+      const detail = (event as CustomEvent<{ windowId?: string }>).detail
+      if (detail?.windowId && detail.windowId !== windowId) return
+      if (!detail?.windowId && surfaceRef.current === 'floating') return
       editor.commands.focus()
     }
     document.addEventListener('editor:focus', handleFocus)
     return () => {
       document.removeEventListener('editor:focus', handleFocus)
+      composerEditorRegistry.unregister(windowId, editor)
     }
   }, [editor])
 

@@ -1,3 +1,4 @@
+import { useOptionalChatroomContext } from '@components/chatroom/chatroomContextBase'
 import { Icons } from '@icons'
 import { useChatStore, useStore } from '@stores'
 import { Editor } from '@tiptap/react'
@@ -24,6 +25,8 @@ function getCaretRect(editor: Editor): DOMRect {
 
 export const EmojiButton = ({ size, ...props }: Props) => {
   const { editor, isMobile } = useMessageComposer()
+  const ctx = useOptionalChatroomContext()
+  const windowId = ctx?.windowId ?? 'docked'
   const glyph = size ?? (isMobile ? 20 : 18)
   const openEmojiPicker = useChatStore((s) => s.openEmojiPicker)
   const closeEmojiPicker = useChatStore((s) => s.closeEmojiPicker)
@@ -59,8 +62,13 @@ export const EmojiButton = ({ size, ...props }: Props) => {
 
     useComposerLinkDialogStore.getState().close()
     const position = calculateEmojiPickerPosition(getCaretRect(editor))
-    openEmojiPicker({ top: position?.top || 0, left: position?.left || 0 }, 'insertEmojiToEditor')
-  }, [closeEmojiPicker, editor, isMobile, openEmojiPicker])
+    openEmojiPicker(
+      { top: position?.top || 0, left: position?.left || 0 },
+      'insertEmojiToEditor',
+      undefined,
+      windowId
+    )
+  }, [closeEmojiPicker, editor, isMobile, openEmojiPicker, windowId])
 
   let Icon = Icons.emoji
   let ariaLabel = 'Open emoji picker'

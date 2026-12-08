@@ -53,7 +53,6 @@ export const useComposerAttachments = ({ workspaceId, channelId, userId }: Args)
   )
   const pushModeAddedId = useComposerAttachmentsStore((state) => state.pushModeAddedId)
   const takeModeAddedIds = useComposerAttachmentsStore((state) => state.takeModeAddedIds)
-  const pruneExceptKeys = useComposerAttachmentsStore((state) => state.pruneExceptKeys)
 
   const draftRunnerRef = useRef<ChatMediaUploadRunner | null>(null)
   const editRunnerRef = useRef<ChatMediaUploadRunner | null>(null)
@@ -143,10 +142,6 @@ export const useComposerAttachments = ({ workspaceId, channelId, userId }: Args)
     resetRemovedPersistedPaths(editKey)
     setAttachments(editKey, [])
   }, [editKey, resetRemovedPersistedPaths, setAttachments])
-
-  useEffect(() => {
-    pruneExceptKeys([draftKey, editKey])
-  }, [draftKey, editKey, pruneExceptKeys])
 
   const addFiles = useCallback(
     (files: FileList | File[]): string[] => {

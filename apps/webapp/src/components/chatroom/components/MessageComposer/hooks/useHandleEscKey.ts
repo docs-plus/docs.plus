@@ -30,7 +30,7 @@ const isEscapeOwnedElsewhere = (target: EventTarget | null): boolean => {
 const escapesOwnedElsewhere = new WeakSet<KeyboardEvent>()
 
 export const useHandleEscKey = () => {
-  const { channelId } = useChatroomContext()
+  const { channelId, windowId, surface } = useChatroomContext()
   const {
     editor,
     replyMessageMemory,
@@ -43,32 +43,45 @@ export const useHandleEscKey = () => {
 
   const handleEsc = useCallback(
     (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        if (isComposerLinkDialogOpen()) {
-          event.preventDefault()
-          event.stopPropagation()
-          useComposerLinkDialogStore.getState().cancel()
-          return
-        }
+      if (event.key !== 'Escape') return
 
-        if (isComposerEmojiOverlayOpen()) {
-          event.preventDefault()
-          event.stopPropagation()
-          dismissComposerEmojiOverlays()
-          return
-        }
+      // Multi-window isolation: when Escape originates inside a specific chat window,
+      // only that window may clear its reply/edit/comment memory.
+      if (event.target instanceof Element) {
+        const targetWin = event.target.closest<HTMLElement>('[data-chat-window-id]')
+        if (targetWin && targetWin.dataset.chatWindowId !== windowId) return
+        if (!targetWin && surface === 'floating') return
+      }
 
-        if (escapesOwnedElsewhere.has(event)) return
+      if (isComposerLinkDialogOpen()) {
+        event.preventDefault()
+        event.stopPropagation()
+        useComposerLinkDialogStore.getState().cancel()
+        return
+      }
 
-        if (replyMessageMemory) setReplyMsgMemory(channelId, null)
-        if (editMessageMemory) {
-          setEditMsgMemory(channelId, null)
-          editor?.commands.clearContent(true)
-        }
-        if (commentMessageMemory) {
-          setCommentMsgMemory(channelId, null)
-          editor?.commands.clearContent(true)
-        }
+      if (isComposerEmojiOverlayOpen()) {
+        event.preventDefault()
+        event.stopPropagation()
+        dismissComposerEmojiOverlays()
+        return
+      }
+
+      if (escapesOwnedElsewhere.has(event)) return
+
+      const hadMemory = Boolean(replyMessageMemory || editMessageMemory || commentMessageMemory)
+      if (replyMessageMemory) setReplyMsgMemory(channelId, null)
+      if (editMessageMemory) {
+        setEditMsgMemory(channelId, null)
+        editor?.commands.clearContent(true)
+      }
+      if (commentMessageMemory) {
+        setCommentMsgMemory(channelId, null)
+        editor?.commands.clearContent(true)
+      }
+      if (hadMemory) {
+        event.preventDefault()
+        event.stopPropagation()
       }
     },
     [
@@ -76,6 +89,8 @@ export const useHandleEscKey = () => {
       editMessageMemory,
       commentMessageMemory,
       channelId,
+      windowId,
+      surface,
       editor,
       setEditMsgMemory,
       setReplyMsgMemory,

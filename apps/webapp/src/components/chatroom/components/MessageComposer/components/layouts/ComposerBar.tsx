@@ -6,7 +6,11 @@ import { selectDocumentId, useAuthStore, useStore } from '@stores'
 import { twMerge } from '@utils/twMerge'
 import { useEffect, useRef } from 'react'
 
-import { registerComposerVoiceDiscard } from '../../helpers/composerVoiceRecording'
+import {
+  claimVoiceRecordingMutex,
+  registerComposerVoiceDiscard,
+  releaseVoiceRecordingMutex
+} from '../../helpers/composerVoiceRecording'
 import { useComposerAttachmentList } from '../../hooks'
 import { useComposerFileDrop } from '../../hooks/useComposerFileDrop'
 import { useMessageComposer } from '../../hooks/useMessageComposer'
@@ -29,7 +33,7 @@ type Props = {
 export function ComposerBar({ variant, className }: Props) {
   const isDesktop = variant === 'desktop'
   const isMobile = !isDesktop
-  const { channelId } = useChatroomContext()
+  const { channelId, windowId } = useChatroomContext()
   const { canSend } = useMessageComposer()
   const user = useAuthStore((state) => state.profile)
   const workspaceId = useStore(selectDocumentId)
@@ -49,9 +53,20 @@ export function ComposerBar({ variant, className }: Props) {
   discardVoiceRef.current = voice.discard
 
   useEffect(() => {
-    registerComposerVoiceDiscard(() => discardVoiceRef.current())
-    return () => registerComposerVoiceDiscard(null)
-  }, [])
+    registerComposerVoiceDiscard(windowId, () => discardVoiceRef.current())
+    return () => {
+      registerComposerVoiceDiscard(windowId, null)
+      releaseVoiceRecordingMutex(windowId)
+    }
+  }, [windowId])
+
+  useEffect(() => {
+    if (voice.phase === 'recording' || voice.phase === 'preview') {
+      claimVoiceRecordingMutex(windowId)
+    } else {
+      releaseVoiceRecordingMutex(windowId)
+    }
+  }, [voice.phase, windowId])
 
   useEffect(() => {
     return () => discardVoiceRef.current()

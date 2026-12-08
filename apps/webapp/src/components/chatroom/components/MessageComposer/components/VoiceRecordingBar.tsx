@@ -47,7 +47,7 @@ export function VoiceRecordingBar({
         </span>
         {previewUrl ? (
           <audio
-            className="min-w-[180px] flex-1"
+            className="min-w-0 flex-1"
             controls
             src={previewUrl}
             aria-label="Voice note preview"
@@ -97,7 +97,7 @@ export function VoiceRecordingBar({
         {!isLocked ? (
           // The slide hint follows the finger: the hold writes --voice-drag-x on the composer root.
           <span
-            className="text-base-content/70 flex items-center text-xs"
+            className="text-base-content/70 flex items-center text-xs @max-[380px]/chat:hidden"
             style={{
               transform: 'translateX(var(--voice-drag-x, 0px))',
               opacity: 'calc(1 - var(--voice-cancel-progress, 0) * 0.6)'
