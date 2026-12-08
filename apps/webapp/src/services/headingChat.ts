@@ -1,3 +1,4 @@
+import { composerEditorRegistry } from '@components/chatroom/services/composerEditorRegistry'
 import { outlineOf } from '@components/toc/utils/outline'
 import { announcePolite } from '@components/ui/AppLiveAnnouncer'
 import {
@@ -11,6 +12,7 @@ import {
   selectDocumentId,
   useAuthStore,
   useChatStore,
+  useFloatingWindowsStore,
   useFocusedHeadingStore,
   useStore
 } from '@stores'
@@ -84,8 +86,12 @@ export interface HeadingChatController {
   open(intent: HeadingChatHeadingIntent | HeadingChatCommentIntent): void
   open(intent: HeadingChatLinkIntent): Promise<void>
   open(intent: HeadingChatOpenIntent): void | Promise<void>
+  openFloating(headingId?: string, options?: { fetchMsgsFromId?: string }): void
+  expandFloatToFullChat(headingId: string): void
+  popOutToFloating(headingId?: string): void
   setLayout(target: DesktopLayoutTarget, options?: LayoutTransitionOptions): boolean
   close(mode?: HeadingChatCloseMode): void
+  closeAll(mode?: HeadingChatCloseMode): void
 }
 
 interface CommitOpenOptions {
@@ -243,7 +249,12 @@ export function createHeadingChatController(deps: {
     const headingId = chatState.chatRoom.headingId
     const wasFullChat = useDesktopPadGeometry.getState().effectiveLayout === 'full'
 
-    if (mode === 'access-revoked') padOverlays.dismissTransient()
+    if (mode === 'access-revoked') {
+      padOverlays.dismissTransient()
+      useFloatingWindowsStore.getState().resetAll()
+    } else {
+      useFloatingWindowsStore.getState().syncDockedClosed()
+    }
     if (mode !== 'silent' || headingId) {
       chatState.commitChatRoomClose({ clearMemories: mode !== 'silent' })
     }
@@ -253,6 +264,98 @@ export function createHeadingChatController(deps: {
       void padUrl.go({ kind: 'chatClosed', headingId: headingId ?? null })
       focusHeadingChatTrigger(headingId, wasFullChat)
     }
+  }
+
+  const closeAll = (mode: HeadingChatCloseMode = 'silent'): void => {
+    composerEditorRegistry.flushAllDrafts()
+    useFloatingWindowsStore.getState().resetAll()
+    close(mode)
+  }
+
+  const resolveHeadingPathForId = (headingId: string, workspaceId: string) => {
+    if (!headingId || headingId === workspaceId) return []
+    const editor = useStore.getState().settings.editor.instance
+    if (!editor || editor.isDestroyed) return []
+    return headingAncestry(editor, headingId).map(({ id, text }) => ({ id, text }))
+  }
+
+  const openFloating = (headingId?: string, options?: { fetchMsgsFromId?: string }): void => {
+    if (isMobileSurface()) {
+      open({ kind: 'heading', headingId, focusComposer: true })
+      return
+    }
+    const targetId = headingId ?? resolveDefaultHeadingId()
+    const workspaceId = selectDocumentId(useStore.getState())
+    if (!targetId || !workspaceId) return
+
+    transitionEpoch += 1
+    clearScheduledFrame()
+    composerEditorRegistry.flushAllDrafts()
+    ensureEmojiData(true)
+    anchorDraftForChatroom()
+
+    // Exclusive mode: close any active Right/Bottom/Full Dock before opening a floating card.
+    if (useChatStore.getState().chatRoom.headingId) {
+      useChatStore.getState().commitChatRoomClose({ clearMemories: false })
+      desktopPadGeometryActions.syncChatOpen(false)
+    }
+
+    const editorWidth = useDesktopPadGeometry.getState().editorWidth
+    useFloatingWindowsStore.getState().openFloating({
+      headingId: targetId,
+      documentId: workspaceId,
+      headingPath: resolveHeadingPathForId(targetId, workspaceId),
+      editorWidth,
+      fetchMsgsFromId: options?.fetchMsgsFromId
+    })
+  }
+
+  const expandFloatToFullChat = (headingId: string): void => {
+    const workspaceId = selectDocumentId(useStore.getState())
+    if (!headingId || !workspaceId) return
+    composerEditorRegistry.flushAllDrafts()
+    padOverlays.dismissTransient()
+    useFloatingWindowsStore.getState().expandToFullChat(headingId)
+    commitOpen({
+      headingId,
+      workspaceId,
+      layout: 'full',
+      focusComposer: true,
+      syncUrl: 'replace',
+      unfoldAncestors: true,
+      exitMobileEditMode: false
+    })
+    announcePolite(LAYOUT_MESSAGES.full)
+  }
+
+  const popOutToFloating = (headingId?: string): void => {
+    if (isMobileSurface()) return
+    const targetId =
+      headingId ?? useChatStore.getState().chatRoom.headingId ?? resolveDefaultHeadingId()
+    const workspaceId = selectDocumentId(useStore.getState())
+    if (!targetId || !workspaceId) return
+
+    transitionEpoch += 1
+    clearScheduledFrame()
+    composerEditorRegistry.flushAllDrafts()
+    padOverlays.dismissTransient()
+
+    const editorWidth = useDesktopPadGeometry.getState().editorWidth
+    useChatStore.getState().commitChatRoomClose({ clearMemories: false })
+    desktopPadGeometryActions.syncChatOpen(false)
+    useFloatingWindowsStore.getState().popOutToFloating({
+      headingId: targetId,
+      documentId: workspaceId,
+      headingPath: resolveHeadingPathForId(targetId, workspaceId),
+      editorWidth
+    })
+    void padUrl.go({ kind: 'chatClosed', headingId: targetId })
+
+    scheduleFrame(() => {
+      if (targetId !== workspaceId) arriveAtHeading(targetId)
+      const activeWinId = useFloatingWindowsStore.getState().activeWindowId
+      if (activeWinId) composerEditorRegistry.focus(activeWinId)
+    })
   }
 
   const commitOpen = (opts: CommitOpenOptions): EffectiveDesktopChatLayout => {
@@ -308,6 +411,13 @@ export function createHeadingChatController(deps: {
           opts.persistDock ? { persistDock: true } : undefined
         )
     const isFullChat = effective === 'full'
+    if (!isMobileSurface()) {
+      useFloatingWindowsStore.getState().syncDockedOpen({
+        headingId,
+        documentId: workspaceId,
+        parkExistingFloats: isFullChat
+      })
+    }
 
     if ((opts.unfoldAncestors || isFullChat) && headingId !== workspaceId) {
       revealHeadingAncestors(headingId)
@@ -444,16 +554,56 @@ export function createHeadingChatController(deps: {
     }
 
     const active = wasFull && typeof document !== 'undefined' ? document.activeElement : null
-    const wasInComposer = Boolean(active?.closest('#chatroom-editor'))
+    const wasInComposer = Boolean(active?.closest('[data-chatroom-editor]'))
     const wasOnFullOnly = Boolean(
       active?.closest('[data-full-chat-only="true"], [data-chat-layout-full-toggle="true"]')
     )
     const wasInToc = Boolean(active?.closest('.tableOfContents'))
 
     padOverlays.dismissTransient()
+
+    // Full Chat -> <- Doc / Esc L8: restore parkedTray if user expanded from Floating Tray.
+    if (
+      wasFull &&
+      (target === 'reveal-document' || target === 'toggle-full') &&
+      (useFloatingWindowsStore.getState().parkedTray?.length ?? 0) > 0
+    ) {
+      composerEditorRegistry.flushAllDrafts()
+      const activeHeadingId = useChatStore.getState().chatRoom.headingId ?? null
+      const editorWidth = geo.editorWidth
+      useChatStore.getState().commitChatRoomClose({ clearMemories: false })
+      desktopPadGeometryActions.syncChatOpen(false)
+      useFloatingWindowsStore.getState().restoreParkedTray(activeHeadingId, editorWidth)
+      void padUrl.go({ kind: 'chatClosed', headingId: activeHeadingId })
+
+      scheduleFrame(() => {
+        options?.afterReveal?.()
+        if (options?.focusMain === 'always') {
+          focusPadMain()
+        } else {
+          const restoredWinId = useFloatingWindowsStore.getState().activeWindowId
+          if (restoredWinId) composerEditorRegistry.focus(restoredWinId)
+        }
+      })
+      return true
+    }
+
     const changed = desktopPadGeometryActions.setDesktopLayout(next, persistDock)
     const effective = useDesktopPadGeometry.getState().effectiveLayout
     if (!changed || (target === 'reveal-document' && effective === 'full')) return false
+
+    if (effective !== 'full') {
+      // Explicit Dock transition clears any parked floats cleanly (exclusive mode).
+      const currentHeading = useChatStore.getState().chatRoom.headingId
+      const currentDoc = selectDocumentId(useStore.getState())
+      if (currentHeading && currentDoc) {
+        useFloatingWindowsStore.getState().syncDockedOpen({
+          headingId: currentHeading,
+          documentId: currentDoc,
+          parkExistingFloats: false
+        })
+      }
+    }
 
     if (effective === 'full') {
       const openHeadingId = useChatStore.getState().chatRoom.headingId
@@ -491,7 +641,15 @@ export function createHeadingChatController(deps: {
     return true
   }
 
-  return { open, setLayout, close }
+  return {
+    open,
+    openFloating,
+    expandFloatToFullChat,
+    popOutToFloating,
+    setLayout,
+    close,
+    closeAll
+  }
 }
 
 export const headingChat: HeadingChatController = createHeadingChatController({

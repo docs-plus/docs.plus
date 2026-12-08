@@ -1,5 +1,6 @@
 import { AddCommentSVG, ChatLeftSVG, ChatOutlineSVG } from '@icons'
 import { buildTextCommentAnchor } from '@services/commentAnchor'
+import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
 import { useChatStore } from '@stores'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
@@ -72,7 +73,14 @@ const createChatButton = (headingId: string, editor: Editor): HTMLButtonElement 
   button.addEventListener('click', (e: Event) => {
     e.preventDefault()
     e.stopPropagation()
-    headingChat.open({ kind: 'heading', headingId, toggle: true })
+    if (
+      !isMobileShellEnvironment() &&
+      useDesktopPadGeometry.getState().effectiveLayout === 'closed'
+    ) {
+      headingChat.openFloating(headingId)
+    } else {
+      headingChat.open({ kind: 'heading', headingId, toggle: true })
+    }
 
     const { selection } = editor.state
     if (!selection.empty) {

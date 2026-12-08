@@ -13,7 +13,7 @@ import { Icons } from '@icons'
 import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
 import { padUrl } from '@services/padUrl'
-import { selectInProgressBookmarkCount, useChatStore } from '@stores'
+import { selectInProgressBookmarkCount, useChatStore, useFloatingWindowsStore } from '@stores'
 import { arriveAtHeading } from '@utils/arriveAtHeading'
 import { twMerge } from '@utils/twMerge'
 import { type ReactNode, useMemo, useState } from 'react'
@@ -107,6 +107,7 @@ export const MoreActionsMenu = ({
   const handleCloseAllChats = () => {
     const snapshotHeadingId = headingId
     const snapshotLayout = effectiveLayout === 'closed' ? 'preferred' : effectiveLayout
+    const snapshotParkedTray = useFloatingWindowsStore.getState().parkedTray?.map((w) => ({ ...w }))
 
     headingChat.close('interactive')
 
@@ -118,6 +119,9 @@ export const MoreActionsMenu = ({
       duration: CLOSE_ALL_UNDO_DURATION_MS,
       actionLabel: 'Undo',
       onAction: () => {
+        if (snapshotParkedTray && snapshotParkedTray.length > 0) {
+          useFloatingWindowsStore.setState({ parkedTray: snapshotParkedTray })
+        }
         headingChat.open({
           kind: 'heading',
           headingId: snapshotHeadingId,
@@ -164,6 +168,12 @@ export const MoreActionsMenu = ({
       )}>
       {isFull ? (
         <>
+          <ActionRow
+            icon={<Icons.chatroom size={16} aria-hidden />}
+            label="Pop out as floating chat"
+            testId="chat-layout-pop-out"
+            onSelect={() => headingChat.popOutToFloating(headingId)}
+          />
           <ActionRow
             icon={<Icons.panelRight size={16} aria-hidden />}
             label="Dock to side"
@@ -215,6 +225,12 @@ export const MoreActionsMenu = ({
         </>
       ) : (
         <>
+          <ActionRow
+            icon={<Icons.chatroom size={16} aria-hidden />}
+            label="Pop out as floating chat"
+            testId="chat-layout-pop-out"
+            onSelect={() => headingChat.popOutToFloating(headingId)}
+          />
           <ActionRow
             icon={
               isRight ? (

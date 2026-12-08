@@ -1,4 +1,5 @@
 import { Chatroom } from '@components/chatroom'
+import { DesktopFloatingChatTray } from '@components/chatroom/components/FloatingTray'
 import FindBar from '@components/TipTap/find/FindBar'
 import { HovercardPortal } from '@components/TipTap/hyperlinkPopovers/HovercardPortal'
 import { HyperlinkPopoverPortal } from '@components/TipTap/hyperlinkPopovers/HyperlinkPopoverPortal'
@@ -199,6 +200,7 @@ const DesktopEditor = () => {
           </div>
 
           <DesktopPadChat />
+          <DesktopFloatingChatTray />
         </div>
 
         {!effectiveIsRail && (

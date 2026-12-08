@@ -2,6 +2,7 @@ import Button from '@components/ui/Button'
 import { Icons } from '@icons'
 import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
+import { useFloatingWindowsStore } from '@stores'
 import { isApplePlatform } from '@utils/platform'
 import { resolveReturnDock } from '@utils/resolveDesktopPadGeometry'
 import { twMerge } from '@utils/twMerge'
@@ -19,13 +20,18 @@ export const LayoutSwitcher = ({ className }: Props) => {
   const effectiveLayout = useDesktopPadGeometry((g) => g.effectiveLayout)
   const preferredDock = useDesktopPadGeometry((g) => g.preferredDock)
   const canDockRight = useDesktopPadGeometry((g) => g.canDockRight)
+  const parkedCount = useFloatingWindowsStore((s) => s.parkedTray?.length ?? 0)
 
   const isFull = effectiveLayout === 'full'
   const returnDock = resolveReturnDock(preferredDock, canDockRight)
   const fullShortcutHint = isApplePlatform() ? '⌘⇧↵' : 'Ctrl+Shift+Enter'
 
   const returnTip =
-    returnDock === 'right' ? 'Return to Right Dock (Esc)' : 'Return to Bottom Dock (Esc)'
+    parkedCount > 0
+      ? `Back to doc · resume ${parkedCount} float${parkedCount === 1 ? '' : 's'} (Esc)`
+      : returnDock === 'right'
+        ? 'Return to Right Dock (Esc)'
+        : 'Return to Bottom Dock (Esc)'
 
   const handleToggleFull = () => {
     headingChat.setLayout('toggle-full')

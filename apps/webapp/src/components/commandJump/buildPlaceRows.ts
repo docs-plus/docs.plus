@@ -7,9 +7,15 @@ import { tocActions } from '@components/toc/hooks/tocActions'
 import { outlineOf } from '@components/toc/utils/outline'
 import { openOverlayHash } from '@hooks/useHashOverlay'
 import { Icons } from '@icons'
-import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
+import { desktopPadGeometryActions, useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
-import { selectDocumentId, useChatStore, useSheetStore, useStore } from '@stores'
+import {
+  selectDocumentId,
+  useChatStore,
+  useFloatingWindowsStore,
+  useSheetStore,
+  useStore
+} from '@stores'
 import type { Editor } from '@tiptap/core'
 import { arriveAtHeading, revealHeadingAncestors } from '@utils/arriveAtHeading'
 import { resolveHeadingUnreadCount } from '@utils/unreadDisplay'
@@ -142,17 +148,52 @@ export function buildPlaceRows(ctx: PlaceContext): PlaceRow[] {
   const hasSettings = ctx.signedIn && (ctx.surface === 'home' || livePad)
 
   if (livePad && !ctx.isMobile) {
-    const { effectiveLayout, canDockRight } = useDesktopPadGeometry.getState()
+    const { effectiveLayout, canDockRight, inspectorOpen, editorWidth } =
+      useDesktopPadGeometry.getState()
     const isFullChat = effectiveLayout === 'full'
+    const floatingRooms = useFloatingWindowsStore.getState().floating
+
+    // Pin active and collapsed floating tray rooms at the top of CommandJump.
+    for (const win of floatingRooms) {
+      const title =
+        win.headingPath.at(-1)?.text?.trim() ||
+        (win.headingId === selectDocumentId(useStore.getState()) ? 'Document chat' : 'Section chat')
+      rows.push({
+        id: `tray-room-${win.headingId}`,
+        label: `Active in tray: ${title} (${win.shaded ? 'Collapsed' : 'Open'})`,
+        icon: Icons.chatroom,
+        keywords: ['tray', 'floating', 'chat', win.shaded ? 'collapsed' : 'open', title],
+        run: () => {
+          useFloatingWindowsStore.getState().shadeFloating(win.id, false, editorWidth)
+          useFloatingWindowsStore.getState().focusFloating(win.id)
+        }
+      })
+    }
 
     if (isFullChat) {
-      rows.push({
-        id: 'chat-back-to-doc',
-        label: 'Back to document',
-        icon: Icons.minimize2,
-        keywords: ['exit', 'full', 'chat', 'dock', 'doc'],
-        run: () => headingChat.setLayout('reveal-document')
-      })
+      rows.push(
+        {
+          id: 'chat-back-to-doc',
+          label: 'Back to document',
+          icon: Icons.minimize2,
+          keywords: ['exit', 'full', 'chat', 'dock', 'doc'],
+          run: () => headingChat.setLayout('reveal-document')
+        },
+        {
+          id: 'chat-pop-out-floating',
+          label: 'Pop out as floating chat',
+          icon: Icons.chatroom,
+          keywords: ['pop out', 'float', 'floating', 'window', 'tray'],
+          run: () => headingChat.popOutToFloating()
+        },
+        {
+          id: 'chat-toggle-details',
+          label: inspectorOpen ? 'Hide channel details' : 'Toggle channel details',
+          icon: Icons.panelRight,
+          keywords: ['details', 'inspector', 'section', 'people', 'media', 'sidebar'],
+          run: () => desktopPadGeometryActions.toggleInspector()
+        }
+      )
     } else {
       rows.push({
         id: 'chat-full-mode',
@@ -161,6 +202,15 @@ export function buildPlaceRows(ctx: PlaceContext): PlaceRow[] {
         keywords: ['chat', 'channels', 'expand', 'fullscreen', 'slack'],
         run: () => headingChat.setLayout('full', { openIfClosed: true })
       })
+      if (effectiveLayout !== 'closed') {
+        rows.push({
+          id: 'chat-pop-out-floating',
+          label: 'Pop out as floating chat',
+          icon: Icons.chatroom,
+          keywords: ['pop out', 'float', 'floating', 'window', 'tray'],
+          run: () => headingChat.popOutToFloating()
+        })
+      }
     }
 
     if (canDockRight && effectiveLayout !== 'right') {

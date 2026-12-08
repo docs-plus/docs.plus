@@ -5,7 +5,7 @@ import { selectCallerUserId, selectCanComment } from '@utils/documentAccessPolic
 import { useLayoutEffect, useState } from 'react'
 import slugify from 'slugify'
 
-const resolveHeadingChannel = async (
+export const resolveHeadingChannel = async (
   workspaceId: string,
   headingId: string,
   uid: string,

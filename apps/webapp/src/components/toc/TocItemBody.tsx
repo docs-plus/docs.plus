@@ -64,6 +64,10 @@ function TocItemBodyComponent({
   const handleClick = useCallback(
     (e: MouseEvent) => {
       e.preventDefault()
+      if (isDesktop && e.shiftKey) {
+        headingChat.popOutToFloating(item.id)
+        return
+      }
       if (isFullChat) {
         const isKeyboard = e.detail === 0
         headingChat.open({
@@ -94,6 +98,10 @@ function TocItemBodyComponent({
     (e: MouseEvent) => {
       e.preventDefault()
       e.stopPropagation()
+      if (isDesktop && e.shiftKey) {
+        headingChat.openFloating(item.id)
+        return
+      }
       headingChat.open({
         kind: 'heading',
         headingId: item.id,

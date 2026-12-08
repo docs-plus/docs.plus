@@ -13,6 +13,7 @@ import useReRenderOnEditorTransaction from '@hooks/useReRenderOnEditorTransactio
 import { Icons } from '@icons'
 import useCopyDocumentToClipboard from '@pages/document/hooks/useCopyDocumentToClipboard'
 import useTurnSelectedTextIntoComment from '@pages/document/hooks/useTurnSelectedTextIntoComment'
+import { headingChat } from '@services/headingChat'
 import {
   selectInProgressBookmarkCount,
   selectIsSignedIn,
@@ -342,6 +343,13 @@ const EditorToolbar = ({ qr, isHidden = false }: EditorToolbarProps) => {
           )}
 
           {isSignedIn && <ToolbarDivider />}
+
+          <ToolbarButton
+            data-testid="toolbar-open-floating-chat"
+            onClick={() => headingChat.openFloating()}
+            tooltip="Open section chat">
+            <Icons.chatroom size={ICON_SIZE} />
+          </ToolbarButton>
 
           {isSignedIn && (
             <Popover placement="bottom-end">

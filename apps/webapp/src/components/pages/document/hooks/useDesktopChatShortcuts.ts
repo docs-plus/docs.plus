@@ -3,9 +3,10 @@ import {
   getVisibleChannelIds,
   stepChannelId
 } from '@components/toc/utils/channelNavigation'
+import { desktopPadGeometryActions, useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
 import { padOverlays } from '@services/padOverlays'
-import { selectDocumentId, useChatStore, useStore } from '@stores'
+import { selectDocumentId, useChatStore, useFloatingWindowsStore, useStore } from '@stores'
 import { isModCodeShortcut } from '@utils/platform'
 import { useEffect } from 'react'
 
@@ -20,7 +21,7 @@ function isEditableBlockingChannelStep(target: EventTarget | null): boolean {
   const editable = target.closest('[contenteditable="true"]')
   if (!editable) return false
 
-  if (editable.closest('#chatroom-editor')) {
+  if (editable.closest('[data-chatroom-editor]')) {
     const composer = useChatStore.getState().chatRoom.editorInstance
     return !composer || composer.isDestroyed || !composer.isEmpty
   }
@@ -70,7 +71,30 @@ export function useDesktopChatShortcuts(): void {
 
         event.preventDefault()
         event.stopPropagation()
+
+        const floatState = useFloatingWindowsStore.getState()
+        const activeFloat =
+          useDesktopPadGeometry.getState().effectiveLayout === 'closed'
+            ? (floatState.floating.find((w) => w.id === floatState.activeWindowId && !w.shaded) ??
+              floatState.floating.find((w) => !w.shaded))
+            : null
+        if (activeFloat) {
+          headingChat.expandFloatToFullChat(activeFloat.headingId)
+          return
+        }
+
         headingChat.setLayout('toggle-full', { openIfClosed: true })
+        return
+      }
+
+      // 2b. Mod + Shift + , (Comma): toggle Channel details in Full Chat Mode.
+      if (isModCodeShortcut(event, 'Comma', { shift: true })) {
+        if (useDesktopPadGeometry.getState().effectiveLayout !== 'full') return
+        if (!padOverlays.canRun('chat-layout')) return
+
+        event.preventDefault()
+        event.stopPropagation()
+        desktopPadGeometryActions.toggleInspector()
         return
       }
 
@@ -109,7 +133,7 @@ export function useDesktopChatShortcuts(): void {
         if (!nextId || nextId === chat.chatRoom.headingId) return
 
         const fromComposer =
-          event.target instanceof Element && Boolean(event.target.closest('#chatroom-editor'))
+          event.target instanceof Element && Boolean(event.target.closest('[data-chatroom-editor]'))
         const fromTocRow =
           event.target instanceof Element &&
           Boolean(event.target.closest('.toc__row-link, .toc__header'))
