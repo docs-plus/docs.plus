@@ -4,7 +4,7 @@ import {
   type AccessTransitionEffects,
   grantDocumentAccess,
   withDocumentAccessLock
-} from '../../../lib/documentAccessMirror'
+} from '../../../lib/documentAccessTransactions'
 import { queueDocumentInviteEmail } from '../../../lib/email/queue'
 import { isHouseEmailFormat, validateEmailBatch } from '../../../lib/email/validateEmail'
 import { maskEmail } from '../../../lib/maskEmail'

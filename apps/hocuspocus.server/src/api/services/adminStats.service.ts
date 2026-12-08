@@ -4,7 +4,8 @@ import {
   resolveGeneralAccess,
   resolveNextAccessFromLegacyFlags
 } from '../../lib/documentAccess'
-import { isMirrorUnavailableError, transitionDocumentAccess } from '../../lib/documentAccessMirror'
+import { isMirrorUnavailableError } from '../../lib/documentAccessMirror'
+import { transitionDocumentAccess } from '../../lib/documentAccessTransactions'
 import { adminLogger } from '../../lib/logger'
 import { parseSupabaseArray, supabaseUsersArraySchema } from '../../schemas/supabase.schema'
 import { getSupabaseClient, supabaseRest } from '../utils/supabase'
@@ -528,9 +529,6 @@ export async function updateDocumentFlags(
     })
 
     if (outcome.status === 'aborted') return outcome.value
-    if (outcome.status === 'grant-limit-exceeded') {
-      return { status: 'conflict', message: 'Document grant cap exceeded' }
-    }
 
     return {
       status: 'ok',

@@ -8,7 +8,7 @@ import {
   resolveGeneralAccess,
   ROLE_RANK
 } from '../../../lib/documentAccess'
-import { grantDocumentAccess } from '../../../lib/documentAccessMirror'
+import { grantDocumentAccess } from '../../../lib/documentAccessTransactions'
 import { isUsableInviteSecret, verifyInviteToken } from '../domain/inviteTokens'
 import { isInviteLinkUsableAfterRevoke } from '../domain/sharingPolicy'
 import type {
@@ -228,7 +228,7 @@ export async function redeemInvite(
       targetUserId: args.callerId,
       now,
       effects,
-      prepare: async (tx) => {
+      prepare: async (tx, _now, existingGrant) => {
         const link = await tx.documentInviteLink.findUnique({
           where: { id: verified.id },
           select: {
@@ -260,15 +260,6 @@ export async function redeemInvite(
         }
 
         const doc = link.metadata
-        const existingGrant =
-          doc.ownerId === args.callerId
-            ? null
-            : await tx.documentGrant.findUnique({
-                where: {
-                  documentId_userId: { documentId: doc.documentId, userId: args.callerId }
-                },
-                select: { role: true, revokedAt: true, expiresAt: true }
-              })
         if (
           doc.ownerId !== args.callerId &&
           !isInviteLinkUsableAfterRevoke(link.createdAt, existingGrant?.revokedAt)
@@ -327,7 +318,7 @@ export async function redeemInvite(
     targetUserId: args.callerId,
     now,
     effects,
-    prepare: async (tx) => {
+    prepare: async (tx, _now, existingGrant) => {
       const invite = await tx.documentEmailInvite.findUnique({
         where: { id: verified.id },
         select: {
@@ -390,14 +381,6 @@ export async function redeemInvite(
           }
         }
       }
-
-      const existingGrant =
-        doc.ownerId === args.callerId
-          ? null
-          : await tx.documentGrant.findUnique({
-              where: { documentId_userId: { documentId: doc.documentId, userId: args.callerId } },
-              select: { role: true, revokedAt: true, expiresAt: true }
-            })
 
       const prior = checkAlreadyGranted({
         ownerId: doc.ownerId,

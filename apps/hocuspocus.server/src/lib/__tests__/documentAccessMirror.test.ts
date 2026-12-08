@@ -1,16 +1,18 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
 import { describe, expect, test } from 'bun:test'
 
 import { createMockPrisma } from '../../../tests/helpers/test-server'
 import type { PrismaClient } from '../../generated/prisma/client'
 import type { DocumentAccessEvent } from '../accessRealtime'
 import { type DocumentRole, type GeneralAccess, MAX_DOCUMENT_GRANTS } from '../documentAccess'
+import { stampDocumentMembersLeft } from '../documentAccessMirror'
 import {
   grantDocumentAccess,
   revokeDocumentAccessGrant,
   transitionDocumentAccess,
   transitionDocumentDeletion,
   withDocumentAccessLock
-} from '../documentAccessMirror'
+} from '../documentAccessTransactions'
 import { AppError } from '../errors'
 
 const DOC_ID = 'DocMirror1234567890'
@@ -49,6 +51,7 @@ function createMirrorHarness(
   const forgotten: Array<{ inTx: boolean; slug: string }> = []
   const stamped: Array<{ inTx: boolean; userIds?: readonly string[] }> = []
 
+  let findUniqueCalls = 0
   const grants = new Map<string, StoredGrant>()
   for (const g of options.grants ?? []) {
     grants.set(g.userId, {
@@ -94,8 +97,10 @@ function createMirrorHarness(
   }
 
   prisma.documentGrant = {
-    findUnique: async (arg: { where: { documentId_userId: { userId: string } } }) =>
-      grants.get(arg.where.documentId_userId.userId) ?? null,
+    findUnique: async (arg: { where: { documentId_userId: { userId: string } } }) => {
+      findUniqueCalls += 1
+      return grants.get(arg.where.documentId_userId.userId) ?? null
+    },
     findMany: async () => [...grants.values()].filter((g) => g.revokedAt == null),
     count: async () => [...grants.values()].filter((g) => g.revokedAt == null).length,
     upsert: async (arg: {
@@ -164,7 +169,6 @@ function createMirrorHarness(
   }
 
   const doc = {
-    documentId: DOC_ID,
     ownerId: OWNER_ID,
     generalAccess: options.generalAccess ?? ('invite' as GeneralAccess),
     isPrivate: (options.generalAccess ?? 'invite') === 'invite',
@@ -181,7 +185,8 @@ function createMirrorHarness(
     timeline,
     published,
     forgotten,
-    stamped
+    stamped,
+    getFindUniqueCalls: () => findUniqueCalls
   }
 }
 
@@ -482,6 +487,103 @@ describe('documentAccessMirror deep seam', () => {
     expect(h.published).toHaveLength(1)
     expect(h.published[0]?.inTx).toBe(false)
     expect(h.published[0]?.event.action).toBe('invite-only')
+  })
+
+  test('grantDocumentAccess passes existingGrant into prepare with a single findUnique under lock', async () => {
+    const h = createMirrorHarness({
+      generalAccess: 'invite',
+      grants: [{ userId: USER_A, role: 'view' }]
+    })
+    const seenRoles: Array<DocumentRole | null> = []
+
+    const outcome = await grantDocumentAccess({
+      prisma: h.prisma,
+      documentId: DOC_ID,
+      targetUserId: USER_A,
+      now: NOW,
+      effects: h.effects,
+      prepare: async (_tx, _now, existingGrant) => {
+        seenRoles.push(existingGrant?.role ?? null)
+        return { proceed: true, doc: h.doc, role: 'edit', grantedBy: OWNER_ID }
+      }
+    })
+
+    expect(outcome.status).toBe('ok')
+    expect(seenRoles).toEqual(['view'])
+    expect(h.getFindUniqueCalls()).toBe(1)
+  })
+
+  test('stampDocumentMembersLeft short-circuits on empty userIds and stamps workspace + channel chunks concurrently', async () => {
+    const touchedTables: string[] = []
+    const emptySupabase = {
+      from: (table: string) => {
+        touchedTables.push(table)
+        throw new Error(`unexpected query on ${table}`)
+      }
+    } as unknown as SupabaseClient
+
+    await stampDocumentMembersLeft(
+      { documentId: DOC_ID, userIds: ['not-a-uuid'], now: NOW },
+      emptySupabase
+    )
+    expect(touchedTables).toEqual([])
+
+    const events: string[] = []
+    const { promise: workspaceGate, resolve: releaseWorkspace } = Promise.withResolvers<void>()
+
+    const concurrentSupabase = {
+      from: (table: string) => {
+        if (table === 'channels') {
+          return {
+            select: () => ({
+              eq: () => ({
+                order: () => ({
+                  range: async () => ({ data: [{ id: 'ch-1' }], error: null })
+                })
+              })
+            })
+          }
+        }
+        if (table === 'workspace_members') {
+          return {
+            update: () => ({
+              eq: () => ({
+                in: () => ({
+                  is: async () => {
+                    events.push('workspace:start')
+                    await workspaceGate
+                    events.push('workspace:end')
+                    return { error: null }
+                  }
+                })
+              })
+            })
+          }
+        }
+        if (table === 'channel_members') {
+          return {
+            update: () => ({
+              in: () => ({
+                in: () => ({
+                  is: async () => {
+                    events.push('channel:start')
+                    releaseWorkspace()
+                    return { error: null }
+                  }
+                })
+              })
+            })
+          }
+        }
+        throw new Error(`unexpected table ${table}`)
+      }
+    } as unknown as SupabaseClient
+
+    await stampDocumentMembersLeft(
+      { documentId: DOC_ID, userIds: [USER_A], now: NOW },
+      concurrentSupabase
+    )
+    expect(events).toEqual(['workspace:start', 'channel:start', 'workspace:end'])
   })
 
   test('withDocumentAccessLock locks doc-access inside a transaction with standard timeout options', async () => {

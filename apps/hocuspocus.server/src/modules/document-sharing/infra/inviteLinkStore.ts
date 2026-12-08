@@ -4,7 +4,7 @@ import {
   requireDocumentManager,
   resolveGeneralAccess
 } from '../../../lib/documentAccess'
-import { withDocumentAccessLock } from '../../../lib/documentAccessMirror'
+import { withDocumentAccessLock } from '../../../lib/documentAccessTransactions'
 import { buildInviteUrl, isUsableInviteSecret, signInviteLinkToken } from '../domain/inviteTokens'
 import {
   type CreateOrGetInviteLinkOutcome,

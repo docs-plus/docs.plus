@@ -24,7 +24,7 @@ import {
   grantDocumentAccess,
   revokeDocumentAccessGrant,
   transitionDocumentAccess
-} from '../../../lib/documentAccessMirror'
+} from '../../../lib/documentAccessTransactions'
 import { AppError } from '../../../lib/errors'
 import { getOwnerProfiles, type ProfileLite } from '../../../lib/profiles'
 import { getServiceRoleClient } from '../../../lib/supabase'
@@ -541,69 +541,67 @@ export async function readDocumentPeople(
   }
 }
 
-const prepareOwnerAccessTransition =
-  (args: {
-    documentId: string
-    requesterId: string
-    nextGeneralAccess: GeneralAccess
-    keep?: readonly KeepGrantEntry[]
-  }) =>
-  async (tx: Prisma.TransactionClient) => {
-    const doc = await tx.documentMetadata.findUnique({
-      where: { documentId: args.documentId },
-      select: {
-        documentId: true,
-        slug: true,
-        ownerId: true,
-        generalAccess: true,
-        isPrivate: true,
-        readOnly: true,
-        deletedAt: true
-      }
-    })
-    if (!doc || doc.deletedAt) {
-      return { proceed: false as const, value: { status: 'not-found' as const } }
-    }
-    if (isOpenDocument(doc)) {
-      return { proceed: false as const, value: { status: 'open-document' as const } }
-    }
-    if (!isDocumentOwner(doc, args.requesterId)) {
-      return { proceed: false as const, value: { status: 'forbidden' as const } }
-    }
+type OwnerTransitionAbort = { status: 'not-found' | 'open-document' | 'forbidden' }
 
-    return {
-      proceed: true as const,
-      existed: true,
-      slug: doc.slug,
-      ownerId: doc.ownerId,
-      prevGeneralAccess: resolveGeneralAccess(doc),
-      nextGeneralAccess: args.nextGeneralAccess,
-      ...(args.keep !== undefined ? { keep: args.keep, grantedBy: args.requesterId } : {}),
-      repairMirror: true
+const loadOwnedTransitionTarget = async (
+  tx: Prisma.TransactionClient,
+  documentId: string,
+  requesterId: string
+): Promise<
+  | { proceed: false; value: OwnerTransitionAbort }
+  | {
+      proceed: true
+      doc: {
+        slug: string
+        ownerId: string | null
+        generalAccess: GeneralAccess
+        isPrivate: boolean
+        readOnly: boolean
+      }
     }
-  }
+> => {
+  const doc = await tx.documentMetadata.findUnique({
+    where: { documentId },
+    select: {
+      slug: true,
+      ownerId: true,
+      generalAccess: true,
+      isPrivate: true,
+      readOnly: true,
+      deletedAt: true
+    }
+  })
+  if (!doc || doc.deletedAt) return { proceed: false, value: { status: 'not-found' } }
+  if (isOpenDocument(doc)) return { proceed: false, value: { status: 'open-document' } }
+  if (!isDocumentOwner(doc, requesterId)) return { proceed: false, value: { status: 'forbidden' } }
+  return { proceed: true, doc }
+}
 
 export async function updateGeneralAccess(
   deps: InitDeps,
   args: { documentId: string; requesterId: string; generalAccess: 'edit' | 'comment' | 'view' }
 ): Promise<UpdateGeneralAccessOutcome> {
-  const outcome = await transitionDocumentAccess<
-    void,
-    { status: 'not-found' | 'open-document' | 'forbidden' }
-  >({
+  const outcome = await transitionDocumentAccess({
     prisma: deps.prisma,
     documentId: args.documentId,
     now: (deps.now ?? (() => new Date()))(),
     effects: sharingTransitionEffects(deps),
-    prepare: prepareOwnerAccessTransition({
-      documentId: args.documentId,
-      requesterId: args.requesterId,
-      nextGeneralAccess: args.generalAccess
-    })
+    prepare: async (tx) => {
+      const target = await loadOwnedTransitionTarget(tx, args.documentId, args.requesterId)
+      if (!target.proceed) return target
+      return {
+        proceed: true as const,
+        existed: true,
+        slug: target.doc.slug,
+        ownerId: target.doc.ownerId,
+        prevGeneralAccess: resolveGeneralAccess(target.doc),
+        nextGeneralAccess: args.generalAccess,
+        repairMirror: true
+      }
+    }
   })
 
   if (outcome.status === 'aborted') return outcome.value
-  if (outcome.status === 'grant-limit-exceeded') return { status: 'forbidden' }
 
   return {
     status: 'ok',
@@ -620,20 +618,26 @@ export async function transitionToInviteOnly(
   deps: InitDeps,
   args: { documentId: string; requesterId: string; keep: readonly KeepGrantEntry[] }
 ): Promise<InviteOnlyOutcome> {
-  const outcome = await transitionDocumentAccess<
-    void,
-    { status: 'not-found' | 'open-document' | 'forbidden' }
-  >({
+  const outcome = await transitionDocumentAccess({
     prisma: deps.prisma,
     documentId: args.documentId,
     now: (deps.now ?? (() => new Date()))(),
     effects: sharingTransitionEffects(deps),
-    prepare: prepareOwnerAccessTransition({
-      documentId: args.documentId,
-      requesterId: args.requesterId,
-      nextGeneralAccess: 'invite',
-      keep: args.keep
-    })
+    prepare: async (tx) => {
+      const target = await loadOwnedTransitionTarget(tx, args.documentId, args.requesterId)
+      if (!target.proceed) return target
+      return {
+        proceed: true as const,
+        existed: true,
+        slug: target.doc.slug,
+        ownerId: target.doc.ownerId,
+        prevGeneralAccess: resolveGeneralAccess(target.doc),
+        nextGeneralAccess: 'invite' as const,
+        keep: args.keep,
+        grantedBy: args.requesterId,
+        repairMirror: true
+      }
+    }
   })
 
   if (outcome.status === 'aborted') return outcome.value
@@ -720,7 +724,6 @@ export async function revokeDocumentGrant(
     effects: sharingTransitionEffects(deps),
     prepare: async (tx, now) => {
       let doc: {
-        documentId: string
         ownerId: string | null
         generalAccess: GeneralAccess
         isPrivate: boolean
@@ -732,7 +735,6 @@ export async function revokeDocumentGrant(
         const found = await tx.documentMetadata.findUnique({
           where: { documentId: args.documentId },
           select: {
-            documentId: true,
             ownerId: true,
             generalAccess: true,
             isPrivate: true,

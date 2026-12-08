@@ -9,11 +9,11 @@ import {
   resolveGeneralAccess,
   resolveNextAccessFromLegacyFlags
 } from '../../lib/documentAccess'
+import { mirrorOwnedDocumentAccessBestEffort } from '../../lib/documentAccessMirror'
 import {
-  mirrorOwnedDocumentAccessBestEffort,
   transitionDocumentAccess,
   transitionDocumentDeletion
-} from '../../lib/documentAccessMirror'
+} from '../../lib/documentAccessTransactions'
 import { resolveSlugDocumentId } from '../../lib/documentId'
 import { PUBLIC_METADATA_SELECT } from '../../lib/documentMetadataSelect'
 import { AppError, handlePrismaError, NotFoundError, ValidationError } from '../../lib/errors'
@@ -399,9 +399,6 @@ export const updateDocument = async (
         }
       })
 
-      if (outcome.status !== 'ok') {
-        throw new AppError('Document access could not be updated', 400, 'BAD_REQUEST')
-      }
       existingBefore = outcome.result.existing
       upsertedDoc = outcome.result.doc
     }
