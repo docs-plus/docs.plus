@@ -1,17 +1,9 @@
 import type { Prisma, PrismaClient } from '../../../generated/prisma/client'
-import { publishDocumentAccessEvent } from '../../../lib/accessRealtime'
+import { type DocumentRole, requireDocumentManager } from '../../../lib/documentAccess'
 import {
-  type DocumentRole,
-  hasRoleAtLeast,
-  requireDocumentManager
-} from '../../../lib/documentAccess'
-import {
-  ACCESS_TX_OPTIONS,
-  type AccessMirrorDeps,
-  lockDocumentAccess,
-  lockDocumentGrant,
-  resolveMirrorDeps,
-  upsertDocumentGrantInTx
+  type AccessTransitionEffects,
+  grantDocumentAccess,
+  withDocumentAccessLock
 } from '../../../lib/documentAccessMirror'
 import { queueDocumentInviteEmail } from '../../../lib/email/queue'
 import { isHouseEmailFormat, validateEmailBatch } from '../../../lib/email/validateEmail'
@@ -30,7 +22,11 @@ import {
   type RevokeEmailInviteOutcome,
   type UpdateEmailInviteOutcome
 } from '../types'
-import { loadInviterProfile, resolveSharingDirectory } from './sharingStore'
+import {
+  loadInviterProfile,
+  resolveSharingDirectory,
+  sharingTransitionEffects
+} from './sharingStore'
 
 const DAY_MS = 86_400_000
 
@@ -53,8 +49,7 @@ interface EmailInviteBatchContext {
   inviterName: string
   inviterAvatarUrl?: string
   readNow: () => Date
-  mirror: AccessMirrorDeps
-  publish: typeof publishDocumentAccessEvent
+  effects: AccessTransitionEffects
   enqueueMail: EnqueueInviteEmail
 }
 
@@ -85,72 +80,63 @@ const grantMatchedRecipient = async (
     return { item: { email, status: 'skipped-self' } }
   }
 
-  const grantOutcome = await deps.prisma.$transaction(async (tx) => {
-    const txNow = ctx.readNow()
-    await lockDocumentAccess(tx, ctx.documentId)
-    await lockDocumentGrant(tx, ctx.documentId, matchedUser.id)
+  const grantOutcome = await grantDocumentAccess<
+    { documentId: string; title: string | null; slug: string },
+    GateAbort | { status: 'skipped-self' }
+  >({
+    prisma: deps.prisma,
+    documentId: ctx.documentId,
+    targetUserId: matchedUser.id,
+    now: ctx.readNow(),
+    effects: ctx.effects,
+    prepare: async (tx, txNow) => {
+      const gate = await requireDocumentManager(tx, ctx.documentId, ctx.requesterId, txNow)
+      if (gate.status !== 'ok') return { proceed: false as const, value: gate }
+      const currentDoc = gate.doc
+      if (currentDoc.ownerId && matchedUser.id === currentDoc.ownerId) {
+        return { proceed: false as const, value: { status: 'skipped-self' as const } }
+      }
 
-    const gate = await requireDocumentManager(tx, ctx.documentId, ctx.requesterId, txNow)
-    if (gate.status !== 'ok') return gate
-    const currentDoc = gate.doc
-    if (currentDoc.ownerId && matchedUser.id === currentDoc.ownerId) {
-      return { status: 'skipped-self' as const }
-    }
-
-    const upserted = await upsertDocumentGrantInTx(
-      tx,
-      {
+      return {
+        proceed: true as const,
         doc: currentDoc,
-        targetUserId: matchedUser.id,
         role: ctx.role,
         grantedBy: ctx.requesterId,
-        now: txNow
-      },
-      ctx.mirror
-    )
-    if (upserted.status !== 'ok') return { status: 'cap-reached' as const }
-
-    await tx.documentEmailInvite.updateMany({
-      where: { documentId: currentDoc.documentId, email, acceptedAt: null, revokedAt: null },
-      data: { revokedAt: txNow }
-    })
-
-    return {
-      status: 'granted' as const,
-      effectiveRole: upserted.effectiveRole,
-      doc: currentDoc,
-      timestamp: txNow.toISOString()
+        afterUpsert: async (writeTx) => {
+          await writeTx.documentEmailInvite.updateMany({
+            where: { documentId: currentDoc.documentId, email, acceptedAt: null, revokedAt: null },
+            data: { revokedAt: txNow }
+          })
+          return {
+            documentId: currentDoc.documentId,
+            title: currentDoc.title,
+            slug: currentDoc.slug
+          }
+        }
+      }
     }
-  }, ACCESS_TX_OPTIONS)
-
-  if (
-    grantOutcome.status === 'not-found' ||
-    grantOutcome.status === 'open-document' ||
-    grantOutcome.status === 'unavailable' ||
-    grantOutcome.status === 'forbidden'
-  ) {
-    return { abort: grantOutcome }
-  }
-  if (grantOutcome.status === 'skipped-self') return { item: { email, status: 'skipped-self' } }
-  if (grantOutcome.status === 'cap-reached') return { item: { email, status: 'cap-reached' } }
-
-  void ctx.publish({
-    documentId: grantOutcome.doc.documentId,
-    action: 'access-changed',
-    ownerId: grantOutcome.doc.ownerId,
-    userIds: [matchedUser.id],
-    readOnly: !hasRoleAtLeast(grantOutcome.effectiveRole, 'edit'),
-    timestamp: grantOutcome.timestamp
   })
+
+  if (grantOutcome.status === 'aborted') {
+    if (grantOutcome.value.status === 'skipped-self') {
+      return { item: { email, status: 'skipped-self' } }
+    }
+    return { abort: grantOutcome.value }
+  }
+  if (grantOutcome.status === 'grant-limit-exceeded') {
+    return { item: { email, status: 'cap-reached' } }
+  }
+
+  const grantedDoc = grantOutcome.result
 
   if (ctx.notify && !isSuppressed) {
     try {
       await ctx.enqueueMail({
         recipientUserId: matchedUser.id,
         recipientEmail: email,
-        documentId: grantOutcome.doc.documentId,
-        documentTitle: grantOutcome.doc.title || grantOutcome.doc.slug || ctx.documentTitle,
-        documentSlug: grantOutcome.doc.slug,
+        documentId: grantedDoc.documentId,
+        documentTitle: grantedDoc.title || grantedDoc.slug || ctx.documentTitle,
+        documentSlug: grantedDoc.slug,
         inviterName: ctx.inviterName,
         inviterAvatarUrl: ctx.inviterAvatarUrl,
         role: ctx.role,
@@ -159,7 +145,7 @@ const grantMatchedRecipient = async (
       })
     } catch (err) {
       deps.logger.warn(
-        { err, documentId: grantOutcome.doc.documentId, to: maskEmail(email) },
+        { err, documentId: grantedDoc.documentId, to: maskEmail(email) },
         'Failed to enqueue direct grant notification email'
       )
     }
@@ -173,9 +159,8 @@ const createPendingRecipientInvite = async (
   ctx: EmailInviteBatchContext,
   email: string
 ): Promise<RecipientDispatchOutcome> => {
-  const pendingOutcome = await deps.prisma.$transaction(async (tx) => {
+  const pendingOutcome = await withDocumentAccessLock(deps.prisma, ctx.documentId, async (tx) => {
     const txNow = ctx.readNow()
-    await lockDocumentAccess(tx, ctx.documentId)
 
     const gate = await requireDocumentManager(tx, ctx.documentId, ctx.requesterId, txNow)
     if (gate.status !== 'ok') return gate
@@ -228,7 +213,7 @@ const createPendingRecipientInvite = async (
       role: created.role,
       doc: currentDoc
     }
-  }, ACCESS_TX_OPTIONS)
+  })
 
   if (
     pendingOutcome.status === 'not-found' ||
@@ -379,8 +364,7 @@ export async function createEmailInvites(
     inviterName: inviter.name,
     inviterAvatarUrl: inviter.avatarUrl,
     readNow,
-    mirror: resolveMirrorDeps(deps.mirror),
-    publish: deps.publishAccessEvent ?? publishDocumentAccessEvent,
+    effects: sharingTransitionEffects(deps),
     enqueueMail: deps.enqueueInviteEmail ?? queueDocumentInviteEmail
   }
 
@@ -453,9 +437,8 @@ export async function resendEmailInvite(
     return { status: 'rate-limited', retryAfter: cooldown.retryAfter }
   }
 
-  const txResult = await deps.prisma.$transaction(async (tx) => {
+  const txResult = await withDocumentAccessLock(deps.prisma, args.documentId, async (tx) => {
     const txNow = readNow()
-    await lockDocumentAccess(tx, args.documentId)
     const gate = await requireDocumentManager(tx, args.documentId, args.requesterId, txNow)
     if (gate.status !== 'ok') return gate
 
@@ -473,7 +456,7 @@ export async function resendEmailInvite(
       select: { id: true, email: true, role: true, expiresAt: true, note: true }
     })
     return { status: 'ok' as const, doc: gate.doc, updated, txNow }
-  }, ACCESS_TX_OPTIONS)
+  })
   if (txResult.status !== 'ok') return txResult
 
   const inviter = await loadInviterProfile(directory, args.requesterId)
@@ -525,8 +508,7 @@ export async function updateEmailInviteRole(
 ): Promise<UpdateEmailInviteOutcome> {
   const now = (deps.now ?? (() => new Date()))()
 
-  return deps.prisma.$transaction(async (tx) => {
-    await lockDocumentAccess(tx, args.documentId)
+  return withDocumentAccessLock(deps.prisma, args.documentId, async (tx) => {
     const gate = await requireDocumentManager(tx, args.documentId, args.requesterId, now)
     if (gate.status !== 'ok') return gate
 
@@ -552,7 +534,7 @@ export async function updateEmailInviteRole(
         expiresAt: updated.expiresAt.toISOString()
       }
     }
-  }, ACCESS_TX_OPTIONS)
+  })
 }
 
 export async function revokeEmailInvite(
@@ -561,8 +543,7 @@ export async function revokeEmailInvite(
 ): Promise<RevokeEmailInviteOutcome> {
   const now = (deps.now ?? (() => new Date()))()
 
-  return deps.prisma.$transaction(async (tx) => {
-    await lockDocumentAccess(tx, args.documentId)
+  return withDocumentAccessLock(deps.prisma, args.documentId, async (tx) => {
     const gate = await requireDocumentManager(tx, args.documentId, args.requesterId, now)
     if (gate.status !== 'ok') return gate
 
@@ -584,5 +565,5 @@ export async function revokeEmailInvite(
     })
 
     return { status: 'ok' as const, data: { revoked: true as const } }
-  }, ACCESS_TX_OPTIONS)
+  })
 }

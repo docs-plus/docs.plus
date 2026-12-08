@@ -16,9 +16,10 @@ import {
   type KeepGrantEntry,
   MAX_DOCUMENT_GRANTS,
   planInviteOnlyGrants,
-  resolveDocumentAccess
+  resolveDocumentAccess,
+  resolveGeneralAccess
 } from './documentAccess'
-import { AppError } from './errors'
+import { AppError, handlePrismaError } from './errors'
 import { logger } from './logger'
 import { forgetPadCards } from './padLinkCards'
 import { getServiceRoleClient } from './supabase'
@@ -30,7 +31,7 @@ const GRANT_SYNC_CHUNK_SIZE = 100
 const SUPABASE_CHUNK_SIZE = 100
 const SUPABASE_PAGE_SIZE = 1000
 
-export const ACCESS_TX_OPTIONS = { maxWait: 5_000, timeout: 15_000 } as const
+const ACCESS_TX_OPTIONS = { maxWait: 5_000, timeout: 15_000 } as const
 
 const unavailable = () =>
   new AppError('Document access could not be saved', 503, 'SERVICE_UNAVAILABLE')
@@ -47,19 +48,40 @@ const requireClient = (documentId: string, client?: SupabaseClient | null): Supa
   return supabase
 }
 
-/** Acquires the document-level advisory lock; always acquired before any per-user grant lock (ADR-0004). */
-export const lockDocumentAccess = (
+// Document lock always precedes per-user grant lock (ADR-0004).
+const lockDocumentAccess = (
   tx: Pick<Prisma.TransactionClient, '$executeRaw'>,
   documentId: string
 ) => tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`doc-access:${documentId}`}), 0)`
 
-/** Acquires the per-(document, user) advisory lock serializing concurrent grant mutations (ADR-0004). */
-export const lockDocumentGrant = (
+const lockDocumentGrant = (
   tx: Pick<Prisma.TransactionClient, '$executeRaw'>,
   documentId: string,
   userId: string
 ) =>
   tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`doc-grant:${documentId}`}), hashtext(${userId}))`
+
+/** Runs `fn` inside a `doc-access`-locked transaction with standard access timeouts (ADR-0004). */
+export const withDocumentAccessLock = <T>(
+  prisma: PrismaClient,
+  documentId: string,
+  fn: (tx: Prisma.TransactionClient) => Promise<T>
+): Promise<T> =>
+  prisma.$transaction(async (tx) => {
+    await lockDocumentAccess(tx, documentId)
+    return fn(tx)
+  }, ACCESS_TX_OPTIONS)
+
+const withDocumentGrantLock = <T>(
+  prisma: PrismaClient,
+  documentId: string,
+  userId: string,
+  fn: (tx: Prisma.TransactionClient) => Promise<T>
+): Promise<T> =>
+  withDocumentAccessLock(prisma, documentId, async (tx) => {
+    await lockDocumentGrant(tx, documentId, userId)
+    return fn(tx)
+  })
 
 export interface DocumentAccessMirrorParams {
   documentId: string
@@ -132,15 +154,14 @@ export const mirrorOwnedDocumentAccessBestEffort = async (
   }
 }
 
-export interface DocumentAccessGrantMirrorParams {
+interface DocumentAccessGrantMirrorParams {
   documentId: string
   userId: string
   role: DocumentRole
   expiresAt?: Date | null
 }
 
-/** Upserts one grant into `public.document_access_grants`, failing closed with 503. */
-export const upsertDocumentAccessGrant = async (
+const upsertDocumentAccessGrant = async (
   params: DocumentAccessGrantMirrorParams,
   client?: SupabaseClient | null
 ): Promise<void> => {
@@ -163,8 +184,7 @@ export const upsertDocumentAccessGrant = async (
   }
 }
 
-/** Deletes one grant from `public.document_access_grants`, failing closed with 503. */
-export const deleteDocumentAccessGrant = async (
+const deleteDocumentAccessGrant = async (
   params: { documentId: string; userId: string },
   client?: SupabaseClient | null
 ): Promise<void> => {
@@ -183,8 +203,7 @@ export const deleteDocumentAccessGrant = async (
   }
 }
 
-/** Upserts a batch of active grants into `public.document_access_grants`, failing closed. */
-export const syncDocumentAccessGrants = async (
+const syncDocumentAccessGrants = async (
   params: {
     documentId: string
     grants: ReadonlyArray<{ userId: string; role: DocumentRole; expiresAt?: Date | null }>
@@ -283,8 +302,7 @@ export type StampMembersLeft = (args: {
   now: Date
 }) => Promise<void>
 
-/** Stamps `left_at` on `workspace_members` and `channel_members` for removed collaborators. */
-export const stampDocumentMembersLeft = async (
+const stampDocumentMembersLeft = async (
   args: Parameters<StampMembersLeft>[0],
   client?: SupabaseClient | null
 ): Promise<void> => {
@@ -337,18 +355,17 @@ export interface AccessTransitionEffects {
   stampMembersLeft?: StampMembersLeft
   publishAccessEvent?: (event: DocumentAccessEvent) => Promise<{ delivered: boolean }>
   forgetPadCards?: (slug: string) => Promise<void>
-  logger?: Pick<Logger, 'warn'>
+  logger?: Pick<Logger, 'warn'> & Partial<Pick<Logger, 'error'>>
 }
 
-export const resolveMirrorDeps = (overrides?: Partial<AccessMirrorDeps>): AccessMirrorDeps => ({
+const resolveMirrorDeps = (overrides?: Partial<AccessMirrorDeps>): AccessMirrorDeps => ({
   writeDocumentAccess: overrides?.writeDocumentAccess ?? writeDocumentAccessMirror,
   upsertGrant: overrides?.upsertGrant ?? upsertDocumentAccessGrant,
   deleteGrant: overrides?.deleteGrant ?? deleteDocumentAccessGrant,
   syncGrants: overrides?.syncGrants ?? syncDocumentAccessGrants
 })
 
-/** Revokes active `DocumentInviteLink` rows whose role is at or below the new general-access floor. */
-export async function revokeBelowFloorInviteLinks(
+async function revokeBelowFloorInviteLinks(
   tx: Pick<Prisma.TransactionClient, 'documentInviteLink'>,
   documentId: string,
   nextGeneralAccess: GeneralAccess,
@@ -418,9 +435,7 @@ export async function transitionDocumentAccess<TResult = void, TAbort = never>(a
   const warnLogger = args.effects?.logger ?? mirrorLogger
   const now = args.now ?? new Date()
 
-  const txResult = await args.prisma.$transaction(async (tx) => {
-    await lockDocumentAccess(tx, args.documentId)
-
+  const txResult = await withDocumentAccessLock(args.prisma, args.documentId, async (tx) => {
     const plan = await args.prepare(tx, now)
     if (!plan.proceed) return { status: 'aborted' as const, value: plan.value }
 
@@ -566,7 +581,7 @@ export async function transitionDocumentAccess<TResult = void, TAbort = never>(a
       nextLockstep,
       result: written.result
     }
-  }, ACCESS_TX_OPTIONS)
+  })
 
   if (txResult.status !== 'ok') return txResult
 
@@ -643,136 +658,375 @@ export async function transitionDocumentAccess<TResult = void, TAbort = never>(a
   }
 }
 
-export interface UpsertGrantInTxArgs {
+export interface DocumentDeletionPlan {
+  proceed: true
+  ownerId: string | null
+  slug: string
+  generalAccess: GeneralAccess
+}
+
+export type DocumentDeletionOutcome<TAbort = never> =
+  { status: 'aborted'; value: TAbort } | { status: 'ok'; gone: boolean }
+
+/**
+ * Locked soft-delete or restore transition (`doc-access`, ADR-0004).
+ * Runs fail-closed mirroring, `P2025` idempotency, pad-card invalidation, and post-commit Live seals.
+ */
+export async function transitionDocumentDeletion<TAbort = never>(args: {
+  prisma: PrismaClient
+  documentId: string
+  deletedAt: Date | null
+  now?: Date
+  effects?: AccessTransitionEffects
+  prepare: (
+    tx: Prisma.TransactionClient
+  ) => Promise<DocumentDeletionPlan | { proceed: false; value: TAbort }>
+}): Promise<DocumentDeletionOutcome<TAbort>> {
+  const mirror = resolveMirrorDeps(args.effects?.mirror)
+  const publish = args.effects?.publishAccessEvent ?? publishDocumentAccessEvent
+  const forgetCards = args.effects?.forgetPadCards ?? forgetPadCards
+  const errorLogger = args.effects?.logger ?? mirrorLogger
+  const now = args.now ?? new Date()
+
+  const txResult = await withDocumentAccessLock(args.prisma, args.documentId, async (tx) => {
+    const plan = await args.prepare(tx)
+    if (!plan.proceed) return { status: 'aborted' as const, value: plan.value }
+
+    const isPrivate = plan.generalAccess === 'invite'
+
+    // Fail closed: soft-delete and Invite-only restore write mirror before Prisma.
+    if (args.deletedAt !== null || isPrivate) {
+      await mirror.writeDocumentAccess({
+        documentId: args.documentId,
+        generalAccess: plan.generalAccess,
+        isPrivate,
+        ownerId: plan.ownerId,
+        isDeleted: true
+      })
+    }
+
+    try {
+      await tx.documentMetadata.update({
+        where: { documentId: args.documentId },
+        data: { deletedAt: args.deletedAt }
+      })
+    } catch (error) {
+      if ((error as { code?: string }).code === 'P2025') {
+        return { status: 'ok' as const, gone: true as const }
+      }
+      errorLogger.error?.(
+        { err: error, documentId: args.documentId },
+        'Error toggling document deletedAt'
+      )
+      throw handlePrismaError(error)
+    }
+
+    return {
+      status: 'ok' as const,
+      gone: false as const,
+      ownerId: plan.ownerId,
+      slug: plan.slug,
+      generalAccess: plan.generalAccess,
+      isPrivate
+    }
+  })
+
+  if (txResult.status !== 'ok') return txResult
+  if (txResult.gone) return { status: 'ok', gone: true }
+
+  if (args.deletedAt !== null && txResult.slug) void forgetCards(txResult.slug)
+
+  void publish({
+    documentId: args.documentId,
+    deleted: args.deletedAt !== null,
+    ownerId: txResult.ownerId,
+    timestamp: now.toISOString()
+  })
+
+  if (args.deletedAt === null) {
+    await mirror.writeDocumentAccess({
+      documentId: args.documentId,
+      generalAccess: txResult.generalAccess,
+      isPrivate: txResult.isPrivate,
+      ownerId: txResult.ownerId,
+      isDeleted: false
+    })
+  }
+
+  return { status: 'ok', gone: false }
+}
+
+export interface GrantDocumentTarget {
+  documentId: string
+  ownerId: string | null
+  generalAccess?: GeneralAccess | null
+  isPrivate: boolean
+  readOnly: boolean
+  deletedAt: Date | null
+}
+
+export interface SavedDocumentGrant {
+  userId: string
+  role: DocumentRole
+  grantedBy: string
+  createdAt: Date
+}
+
+export interface DocumentGrantPlan<TResult = void> {
+  proceed: true
+  doc: GrantDocumentTarget
+  role: DocumentRole
+  grantedBy: string
+  inviteLinkId?: string
+  emailInviteId?: string
+  /** Optional DB write inside the same locked transaction after the grant upserts. */
+  afterUpsert?: (
+    tx: Prisma.TransactionClient,
+    saved: SavedDocumentGrant,
+    effectiveRole: AllowedEffectiveRole
+  ) => Promise<TResult>
+}
+
+export type DocumentGrantOutcome<TResult = void, TAbort = never> =
+  | { status: 'aborted'; value: TAbort }
+  | { status: 'grant-limit-exceeded' }
+  | {
+      status: 'ok'
+      saved: SavedDocumentGrant
+      effectiveRole: AllowedEffectiveRole
+      result: TResult
+    }
+
+/**
+ * Locked single-user grant upsert (`doc-access` before `doc-grant`, ADR-0004).
+ * Enforces the 200-grant cap, fail-closed mirror, and post-commit `access-changed` Live seal.
+ */
+export async function grantDocumentAccess<TResult = void, TAbort = never>(args: {
+  prisma: PrismaClient
+  documentId: string
+  targetUserId: string
+  now?: Date
+  effects?: AccessTransitionEffects
+  prepare: (
+    tx: Prisma.TransactionClient,
+    now: Date
+  ) => Promise<DocumentGrantPlan<TResult> | { proceed: false; value: TAbort }>
+}): Promise<DocumentGrantOutcome<TResult, TAbort>> {
+  const mirror = resolveMirrorDeps(args.effects?.mirror)
+  const publish = args.effects?.publishAccessEvent ?? publishDocumentAccessEvent
+  const now = args.now ?? new Date()
+
+  const txResult = await withDocumentGrantLock(
+    args.prisma,
+    args.documentId,
+    args.targetUserId,
+    async (tx) => {
+      const plan = await args.prepare(tx, now)
+      if (!plan.proceed) return { status: 'aborted' as const, value: plan.value }
+
+      const existingGrant = await tx.documentGrant.findUnique({
+        where: {
+          documentId_userId: { documentId: plan.doc.documentId, userId: args.targetUserId }
+        },
+        select: { role: true, revokedAt: true, expiresAt: true }
+      })
+      const alreadyActive = activeGrantRole(existingGrant, now) !== null
+
+      if (!alreadyActive) {
+        const activeCount = await tx.documentGrant.count({
+          where: {
+            documentId: plan.doc.documentId,
+            revokedAt: null,
+            OR: [{ expiresAt: null }, { expiresAt: { gt: now } }]
+          }
+        })
+        if (activeCount >= MAX_DOCUMENT_GRANTS) return { status: 'grant-limit-exceeded' as const }
+      }
+
+      // Fail closed: write Supabase grant mirror BEFORE writing Prisma so 503 rolls back cleanly.
+      await mirror.upsertGrant({
+        documentId: plan.doc.documentId,
+        userId: args.targetUserId,
+        role: plan.role,
+        expiresAt: null
+      })
+
+      const linkRefs = {
+        ...(plan.inviteLinkId !== undefined ? { inviteLinkId: plan.inviteLinkId } : {}),
+        ...(plan.emailInviteId !== undefined ? { emailInviteId: plan.emailInviteId } : {})
+      }
+
+      const saved = await tx.documentGrant.upsert({
+        where: {
+          documentId_userId: { documentId: plan.doc.documentId, userId: args.targetUserId }
+        },
+        create: {
+          documentId: plan.doc.documentId,
+          userId: args.targetUserId,
+          role: plan.role,
+          grantedBy: plan.grantedBy,
+          ...linkRefs
+        },
+        update: {
+          role: plan.role,
+          grantedBy: plan.grantedBy,
+          revokedAt: null,
+          expiresAt: null,
+          ...linkRefs
+        },
+        select: { userId: true, role: true, grantedBy: true, createdAt: true }
+      })
+
+      const nextResolution = resolveDocumentAccess(
+        plan.doc,
+        { userId: args.targetUserId },
+        { role: saved.role, revokedAt: null, expiresAt: null },
+        { now }
+      )
+      const effectiveRole: AllowedEffectiveRole =
+        nextResolution.status === 'allow' ? nextResolution.effectiveRole : saved.role
+
+      const result = plan.afterUpsert
+        ? await plan.afterUpsert(tx, saved, effectiveRole)
+        : (undefined as TResult)
+
+      return {
+        status: 'ok' as const,
+        documentId: plan.doc.documentId,
+        ownerId: plan.doc.ownerId,
+        saved,
+        effectiveRole,
+        result
+      }
+    }
+  )
+
+  if (txResult.status !== 'ok') return txResult
+
+  void publish({
+    documentId: txResult.documentId,
+    action: 'access-changed',
+    ownerId: txResult.ownerId,
+    userIds: [args.targetUserId],
+    readOnly: !hasRoleAtLeast(txResult.effectiveRole, 'edit'),
+    timestamp: now.toISOString()
+  })
+
+  return {
+    status: 'ok',
+    saved: txResult.saved,
+    effectiveRole: txResult.effectiveRole,
+    result: txResult.result
+  }
+}
+
+export interface DocumentGrantRevokePlan {
+  proceed: true
   doc: {
     documentId: string
     ownerId: string | null
     generalAccess?: GeneralAccess | null
     isPrivate: boolean
     readOnly: boolean
-    deletedAt: Date | null
   }
-  targetUserId: string
-  role: DocumentRole
-  grantedBy: string
-  now: Date
-  inviteLinkId?: string
-  emailInviteId?: string
-}
-
-export type UpsertGrantInTxResult =
-  | { status: 'grant-limit-exceeded' }
-  | {
-      status: 'ok'
-      saved: { userId: string; role: DocumentRole; grantedBy: string; createdAt: Date }
-      effectiveRole: AllowedEffectiveRole
-    }
-
-/**
- * Enforces the 200-grant cap, mirrors the grant fail-closed to Supabase, and upserts `DocumentGrant`.
- * Callers MUST hold `lockDocumentAccess` followed by `lockDocumentGrant` on the active transaction.
- */
-export async function upsertDocumentGrantInTx(
-  tx: Prisma.TransactionClient,
-  args: UpsertGrantInTxArgs,
-  mirror: Pick<AccessMirrorDeps, 'upsertGrant'>
-): Promise<UpsertGrantInTxResult> {
-  const existingGrant = await tx.documentGrant.findUnique({
-    where: {
-      documentId_userId: { documentId: args.doc.documentId, userId: args.targetUserId }
-    },
-    select: { role: true, revokedAt: true, expiresAt: true }
-  })
-  const alreadyActive = activeGrantRole(existingGrant, args.now) !== null
-
-  if (!alreadyActive) {
-    const activeCount = await tx.documentGrant.count({
-      where: {
-        documentId: args.doc.documentId,
-        revokedAt: null,
-        OR: [{ expiresAt: null }, { expiresAt: { gt: args.now } }]
-      }
-    })
-    if (activeCount >= MAX_DOCUMENT_GRANTS) return { status: 'grant-limit-exceeded' }
-  }
-
-  // Fail closed: write Supabase grant mirror BEFORE writing Prisma so 503 rolls back cleanly.
-  await mirror.upsertGrant({
-    documentId: args.doc.documentId,
-    userId: args.targetUserId,
-    role: args.role,
-    expiresAt: null
-  })
-
-  const linkRefs = {
-    ...(args.inviteLinkId !== undefined ? { inviteLinkId: args.inviteLinkId } : {}),
-    ...(args.emailInviteId !== undefined ? { emailInviteId: args.emailInviteId } : {})
-  }
-
-  const saved = await tx.documentGrant.upsert({
-    where: {
-      documentId_userId: { documentId: args.doc.documentId, userId: args.targetUserId }
-    },
-    create: {
-      documentId: args.doc.documentId,
-      userId: args.targetUserId,
-      role: args.role,
-      grantedBy: args.grantedBy,
-      ...linkRefs
-    },
-    update: {
-      role: args.role,
-      grantedBy: args.grantedBy,
-      revokedAt: null,
-      expiresAt: null,
-      ...linkRefs
-    },
-    select: { userId: true, role: true, grantedBy: true, createdAt: true }
-  })
-
-  const nextResolution = resolveDocumentAccess(
-    args.doc,
-    { userId: args.targetUserId },
-    { role: saved.role, revokedAt: null, expiresAt: null },
-    { now: args.now }
-  )
-  const effectiveRole: AllowedEffectiveRole =
-    nextResolution.status === 'allow' ? nextResolution.effectiveRole : saved.role
-
-  return { status: 'ok', saved, effectiveRole }
-}
-
-/**
- * Publishes the Live seal after grant revocation.
- * Only manager revocations on Invite-only pads emit `4409`; others emit `4410`.
- */
-export function publishGrantRevokedSeal(args: {
-  documentId: string
-  ownerId: string | null
-  targetUserId: string
-  generalAccess: GeneralAccess
   selfLeave: boolean
-  now: Date
-  publish?: (event: DocumentAccessEvent) => Promise<{ delivered: boolean }>
-}): void {
-  const publish = args.publish ?? publishDocumentAccessEvent
-  if (args.generalAccess === 'invite' && !args.selfLeave) {
-    void publish({
-      documentId: args.documentId,
-      action: 'access-removed',
-      ownerId: args.ownerId,
-      userIds: [args.targetUserId],
-      timestamp: args.now.toISOString()
-    })
-    return
+}
+
+export type DocumentGrantRevokeOutcome<TAbort = never> =
+  { status: 'aborted'; value: TAbort } | { status: 'grant-not-found' } | { status: 'ok' }
+
+/**
+ * Locked single-user grant revocation (`doc-access` before `doc-grant`, ADR-0004).
+ * Deletes the grant mirror fail-closed, stamps `left_at`, and publishes a post-commit Live seal.
+ */
+export async function revokeDocumentAccessGrant<TAbort = never>(args: {
+  prisma: PrismaClient
+  documentId: string
+  targetUserId: string
+  now?: Date
+  effects?: AccessTransitionEffects
+  prepare: (
+    tx: Prisma.TransactionClient,
+    now: Date
+  ) => Promise<DocumentGrantRevokePlan | { proceed: false; value: TAbort }>
+}): Promise<DocumentGrantRevokeOutcome<TAbort>> {
+  const mirror = resolveMirrorDeps(args.effects?.mirror)
+  const stampLeft = args.effects?.stampMembersLeft ?? stampDocumentMembersLeft
+  const publish = args.effects?.publishAccessEvent ?? publishDocumentAccessEvent
+  const warnLogger = args.effects?.logger ?? mirrorLogger
+  const now = args.now ?? new Date()
+
+  const txResult = await withDocumentGrantLock(
+    args.prisma,
+    args.documentId,
+    args.targetUserId,
+    async (tx) => {
+      const plan = await args.prepare(tx, now)
+      if (!plan.proceed) return { status: 'aborted' as const, value: plan.value }
+
+      const existingGrant = await tx.documentGrant.findUnique({
+        where: {
+          documentId_userId: { documentId: plan.doc.documentId, userId: args.targetUserId }
+        },
+        select: { revokedAt: true }
+      })
+      if (!existingGrant || existingGrant.revokedAt != null) {
+        return { status: 'grant-not-found' as const }
+      }
+
+      // Fail closed: remove Supabase grant mirror BEFORE revoking in Prisma.
+      await mirror.deleteGrant({ documentId: plan.doc.documentId, userId: args.targetUserId })
+
+      await tx.documentGrant.update({
+        where: {
+          documentId_userId: { documentId: plan.doc.documentId, userId: args.targetUserId }
+        },
+        data: { revokedAt: now }
+      })
+
+      return {
+        status: 'ok' as const,
+        documentId: plan.doc.documentId,
+        ownerId: plan.doc.ownerId,
+        generalAccess: resolveGeneralAccess(plan.doc),
+        selfLeave: plan.selfLeave
+      }
+    }
+  )
+
+  if (txResult.status !== 'ok') return txResult
+
+  try {
+    await stampLeft({ documentId: txResult.documentId, userIds: [args.targetUserId], now })
+  } catch (err) {
+    warnLogger.warn(
+      { err, documentId: txResult.documentId, userId: args.targetUserId },
+      'Failed to stamp left_at after grant revocation'
+    )
   }
 
-  void publish({
-    documentId: args.documentId,
-    action: 'access-changed',
-    ownerId: args.ownerId,
-    userIds: [args.targetUserId],
-    readOnly: args.generalAccess === 'invite' ? true : !hasRoleAtLeast(args.generalAccess, 'edit'),
-    timestamp: args.now.toISOString()
-  })
+  // Only manager revocations on Invite-only pads emit `4409`; others emit `4410`.
+  if (txResult.generalAccess === 'invite' && !txResult.selfLeave) {
+    void publish({
+      documentId: txResult.documentId,
+      action: 'access-removed',
+      ownerId: txResult.ownerId,
+      userIds: [args.targetUserId],
+      timestamp: now.toISOString()
+    })
+  } else {
+    void publish({
+      documentId: txResult.documentId,
+      action: 'access-changed',
+      ownerId: txResult.ownerId,
+      userIds: [args.targetUserId],
+      readOnly:
+        txResult.generalAccess === 'invite'
+          ? true
+          : !hasRoleAtLeast(txResult.generalAccess, 'edit'),
+      timestamp: now.toISOString()
+    })
+  }
+
+  return { status: 'ok' }
 }

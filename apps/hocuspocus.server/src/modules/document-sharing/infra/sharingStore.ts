@@ -3,14 +3,12 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 
 import { config } from '../../../config/env'
 import type { Prisma } from '../../../generated/prisma/client'
-import { publishDocumentAccessEvent } from '../../../lib/accessRealtime'
 import { chunkIds } from '../../../lib/concurrency'
 import {
   type AgentAccessPolicy,
   type AllowedEffectiveRole,
   type DocumentRole,
   type GeneralAccess,
-  hasRoleAtLeast,
   isDocumentOwner,
   isInviteLinkRoleAboveFloor,
   isOpenDocument,
@@ -22,15 +20,10 @@ import {
   resolveGeneralAccess
 } from '../../../lib/documentAccess'
 import {
-  ACCESS_TX_OPTIONS,
   type AccessTransitionEffects,
-  lockDocumentAccess,
-  lockDocumentGrant,
-  publishGrantRevokedSeal,
-  resolveMirrorDeps,
-  stampDocumentMembersLeft,
-  transitionDocumentAccess,
-  upsertDocumentGrantInTx
+  grantDocumentAccess,
+  revokeDocumentAccessGrant,
+  transitionDocumentAccess
 } from '../../../lib/documentAccessMirror'
 import { AppError } from '../../../lib/errors'
 import { getOwnerProfiles, type ProfileLite } from '../../../lib/profiles'
@@ -289,7 +282,7 @@ export const loadInviterProfile = async (
   }
 }
 
-const sharingTransitionEffects = (deps: InitDeps): AccessTransitionEffects => ({
+export const sharingTransitionEffects = (deps: InitDeps): AccessTransitionEffects => ({
   mirror: deps.mirror,
   stampMembersLeft: deps.stampMembersLeft,
   publishAccessEvent: deps.publishAccessEvent,
@@ -667,60 +660,45 @@ export async function upsertDocumentGrant(
     role: DocumentRole
   }
 ): Promise<UpsertGrantOutcome> {
-  const mirror = resolveMirrorDeps(deps.mirror)
-  const publish = deps.publishAccessEvent ?? publishDocumentAccessEvent
-  const now = (deps.now ?? (() => new Date()))()
+  const outcome = await grantDocumentAccess<
+    void,
+    Exclude<UpsertGrantOutcome, { status: 'ok' | 'grant-limit-exceeded' }>
+  >({
+    prisma: deps.prisma,
+    documentId: args.documentId,
+    targetUserId: args.targetUserId,
+    now: (deps.now ?? (() => new Date()))(),
+    effects: sharingTransitionEffects(deps),
+    prepare: async (tx, now) => {
+      const gate = await requireDocumentManager(tx, args.documentId, args.requesterId, now)
+      if (gate.status !== 'ok') return { proceed: false as const, value: gate }
+      if (gate.doc.ownerId === args.targetUserId) {
+        return { proceed: false as const, value: { status: 'owner-immutable' as const } }
+      }
 
-  const txResult = await deps.prisma.$transaction(async (tx) => {
-    // Acquire doc lock before per-user lock to enforce the 200-grant cap deadlock-free.
-    await lockDocumentAccess(tx, args.documentId)
-    await lockDocumentGrant(tx, args.documentId, args.targetUserId)
-
-    const gate = await requireDocumentManager(tx, args.documentId, args.requesterId, now)
-    if (gate.status !== 'ok') return gate
-    const doc = gate.doc
-
-    if (doc.ownerId === args.targetUserId) return { status: 'owner-immutable' as const }
-
-    const upserted = await upsertDocumentGrantInTx(
-      tx,
-      {
-        doc,
-        targetUserId: args.targetUserId,
+      return {
+        proceed: true as const,
+        doc: gate.doc,
         role: args.role,
-        grantedBy: args.requesterId,
-        now
-      },
-      mirror
-    )
-    if (upserted.status !== 'ok') return upserted
-
-    return {
-      status: 'ok' as const,
-      ownerId: doc.ownerId,
-      data: {
-        documentId: doc.documentId,
-        userId: upserted.saved.userId,
-        role: upserted.saved.role,
-        effectiveRole: upserted.effectiveRole,
-        grantedBy: upserted.saved.grantedBy,
-        createdAt: upserted.saved.createdAt.toISOString()
+        grantedBy: args.requesterId
       }
     }
-  }, ACCESS_TX_OPTIONS)
-
-  if (txResult.status !== 'ok') return txResult
-
-  void publish({
-    documentId: args.documentId,
-    action: 'access-changed',
-    ownerId: txResult.ownerId,
-    userIds: [args.targetUserId],
-    readOnly: !hasRoleAtLeast(txResult.data.effectiveRole, 'edit'),
-    timestamp: now.toISOString()
   })
 
-  return { status: 'ok', data: txResult.data }
+  if (outcome.status === 'aborted') return outcome.value
+  if (outcome.status === 'grant-limit-exceeded') return outcome
+
+  return {
+    status: 'ok',
+    data: {
+      documentId: args.documentId,
+      userId: outcome.saved.userId,
+      role: outcome.saved.role,
+      effectiveRole: outcome.effectiveRole,
+      grantedBy: outcome.saved.grantedBy,
+      createdAt: outcome.saved.createdAt.toISOString()
+    }
+  }
 }
 
 export async function revokeDocumentGrant(
@@ -732,90 +710,56 @@ export async function revokeDocumentGrant(
     selfLeave: boolean
   }
 ): Promise<RevokeGrantOutcome> {
-  const mirror = resolveMirrorDeps(deps.mirror)
-  const stampLeft = deps.stampMembersLeft ?? stampDocumentMembersLeft
-  const now = (deps.now ?? (() => new Date()))()
-
-  const txResult = await deps.prisma.$transaction(async (tx) => {
-    // ADR-0004 global lock order: doc-access BEFORE doc-grant prevents resurrection races
-    // with concurrent invite-only transitions and stale generalAccess reads.
-    await lockDocumentAccess(tx, args.documentId)
-    await lockDocumentGrant(tx, args.documentId, args.targetUserId)
-
-    let doc: {
-      documentId: string
-      ownerId: string | null
-      generalAccess: GeneralAccess
-      isPrivate: boolean
-      readOnly: boolean
-      deletedAt: Date | null
-    }
-
-    if (args.selfLeave) {
-      const found = await tx.documentMetadata.findUnique({
-        where: { documentId: args.documentId },
-        select: {
-          documentId: true,
-          ownerId: true,
-          generalAccess: true,
-          isPrivate: true,
-          readOnly: true,
-          deletedAt: true
-        }
-      })
-      if (!found || found.deletedAt) return { status: 'not-found' as const }
-      doc = found
-    } else {
-      const gate = await requireDocumentManager(tx, args.documentId, args.requesterId, now)
-      if (gate.status !== 'ok') return gate
-      doc = gate.doc
-    }
-
-    if (doc.ownerId === args.targetUserId) return { status: 'owner-immutable' as const }
-
-    const existingGrant = await tx.documentGrant.findUnique({
-      where: { documentId_userId: { documentId: doc.documentId, userId: args.targetUserId } },
-      select: { revokedAt: true }
-    })
-    if (!existingGrant || existingGrant.revokedAt != null) {
-      return { status: 'grant-not-found' as const }
-    }
-
-    // Fail closed: remove Supabase grant mirror BEFORE revoking in Prisma.
-    await mirror.deleteGrant({ documentId: doc.documentId, userId: args.targetUserId })
-
-    await tx.documentGrant.update({
-      where: { documentId_userId: { documentId: doc.documentId, userId: args.targetUserId } },
-      data: { revokedAt: now }
-    })
-
-    return {
-      status: 'ok' as const,
-      ownerId: doc.ownerId,
-      generalAccess: resolveGeneralAccess(doc)
-    }
-  }, ACCESS_TX_OPTIONS)
-
-  if (txResult.status !== 'ok') return txResult
-
-  try {
-    await stampLeft({ documentId: args.documentId, userIds: [args.targetUserId], now })
-  } catch (err) {
-    deps.logger.warn(
-      { err, documentId: args.documentId, userId: args.targetUserId },
-      'Failed to stamp left_at after grant revocation'
-    )
-  }
-
-  publishGrantRevokedSeal({
+  const outcome = await revokeDocumentAccessGrant<
+    Exclude<RevokeGrantOutcome, { status: 'ok' | 'grant-not-found' }>
+  >({
+    prisma: deps.prisma,
     documentId: args.documentId,
-    ownerId: txResult.ownerId,
     targetUserId: args.targetUserId,
-    generalAccess: txResult.generalAccess,
-    selfLeave: args.selfLeave,
-    now,
-    publish: deps.publishAccessEvent
+    now: (deps.now ?? (() => new Date()))(),
+    effects: sharingTransitionEffects(deps),
+    prepare: async (tx, now) => {
+      let doc: {
+        documentId: string
+        ownerId: string | null
+        generalAccess: GeneralAccess
+        isPrivate: boolean
+        readOnly: boolean
+        deletedAt: Date | null
+      }
+
+      if (args.selfLeave) {
+        const found = await tx.documentMetadata.findUnique({
+          where: { documentId: args.documentId },
+          select: {
+            documentId: true,
+            ownerId: true,
+            generalAccess: true,
+            isPrivate: true,
+            readOnly: true,
+            deletedAt: true
+          }
+        })
+        if (!found || found.deletedAt) {
+          return { proceed: false as const, value: { status: 'not-found' as const } }
+        }
+        doc = found
+      } else {
+        const gate = await requireDocumentManager(tx, args.documentId, args.requesterId, now)
+        if (gate.status !== 'ok') return { proceed: false as const, value: gate }
+        doc = gate.doc
+      }
+
+      if (doc.ownerId === args.targetUserId) {
+        return { proceed: false as const, value: { status: 'owner-immutable' as const } }
+      }
+
+      return { proceed: true as const, doc, selfLeave: args.selfLeave }
+    }
   })
+
+  if (outcome.status === 'aborted') return outcome.value
+  if (outcome.status === 'grant-not-found') return outcome
 
   return {
     status: 'ok',

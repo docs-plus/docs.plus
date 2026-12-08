@@ -4,7 +4,7 @@ import {
   requireDocumentManager,
   resolveGeneralAccess
 } from '../../../lib/documentAccess'
-import { ACCESS_TX_OPTIONS, lockDocumentAccess } from '../../../lib/documentAccessMirror'
+import { withDocumentAccessLock } from '../../../lib/documentAccessMirror'
 import { buildInviteUrl, isUsableInviteSecret, signInviteLinkToken } from '../domain/inviteTokens'
 import {
   type CreateOrGetInviteLinkOutcome,
@@ -46,8 +46,7 @@ export async function createOrGetInviteLink(
   const appUrl = deps.appUrl ?? 'https://docs.plus'
   const now = (deps.now ?? (() => new Date()))()
 
-  return deps.prisma.$transaction(async (tx) => {
-    await lockDocumentAccess(tx, args.documentId)
+  return withDocumentAccessLock(deps.prisma, args.documentId, async (tx) => {
     const gate = await requireDocumentManager(tx, args.documentId, args.requesterId, now)
     if (gate.status !== 'ok') return gate
 
@@ -92,7 +91,7 @@ export async function createOrGetInviteLink(
       select: { id: true, role: true, expiresAt: true, useCount: true }
     })
     return { status: 'ok' as const, data: toInviteLinkView(created, appUrl, secret) }
-  }, ACCESS_TX_OPTIONS)
+  })
 }
 
 export async function updateInviteLinkExpiry(
@@ -109,8 +108,7 @@ export async function updateInviteLinkExpiry(
   const appUrl = deps.appUrl ?? 'https://docs.plus'
   const now = (deps.now ?? (() => new Date()))()
 
-  return deps.prisma.$transaction(async (tx) => {
-    await lockDocumentAccess(tx, args.documentId)
+  return withDocumentAccessLock(deps.prisma, args.documentId, async (tx) => {
     const gate = await requireDocumentManager(tx, args.documentId, args.requesterId, now)
     if (gate.status !== 'ok') return gate
 
@@ -136,7 +134,7 @@ export async function updateInviteLinkExpiry(
       select: { id: true, role: true, expiresAt: true, useCount: true }
     })
     return { status: 'ok' as const, data: toInviteLinkView(updated, appUrl, secret) }
-  }, ACCESS_TX_OPTIONS)
+  })
 }
 
 export async function resetInviteLink(
@@ -168,8 +166,7 @@ export async function resetInviteLink(
     return { status: 'rate-limited', retryAfter: budget.retryAfter }
   }
 
-  return deps.prisma.$transaction(async (tx) => {
-    await lockDocumentAccess(tx, args.documentId)
+  return withDocumentAccessLock(deps.prisma, args.documentId, async (tx) => {
     const gate = await requireDocumentManager(tx, args.documentId, args.requesterId, now)
     if (gate.status !== 'ok') return gate
 
@@ -195,5 +192,5 @@ export async function resetInviteLink(
       select: { id: true, role: true, expiresAt: true, useCount: true }
     })
     return { status: 'ok' as const, data: toInviteLinkView(created, appUrl, secret) }
-  }, ACCESS_TX_OPTIONS)
+  })
 }

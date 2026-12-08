@@ -1,7 +1,6 @@
 import ShortUniqueId from 'short-unique-id'
 
 import type { Prisma, PrismaClient } from '../../generated/prisma/client'
-import { publishDocumentAccessEvent } from '../../lib/accessRealtime'
 import {
   activeGrantRole,
   isDocumentOwner,
@@ -11,17 +10,14 @@ import {
   resolveNextAccessFromLegacyFlags
 } from '../../lib/documentAccess'
 import {
-  ACCESS_TX_OPTIONS,
-  lockDocumentAccess,
   mirrorOwnedDocumentAccessBestEffort,
   transitionDocumentAccess,
-  writeDocumentAccessMirror
+  transitionDocumentDeletion
 } from '../../lib/documentAccessMirror'
 import { resolveSlugDocumentId } from '../../lib/documentId'
 import { PUBLIC_METADATA_SELECT } from '../../lib/documentMetadataSelect'
 import { AppError, handlePrismaError, NotFoundError, ValidationError } from '../../lib/errors'
 import { documentsServiceLogger } from '../../lib/logger'
-import { forgetPadCards } from '../../lib/padLinkCards'
 import { isPadTitleChange, notifyPadTitleChange } from '../../lib/padTitleChange'
 import { getOwnerProfile } from '../../lib/profiles'
 import { normalizeSlug } from '../../lib/slug'
@@ -462,72 +458,29 @@ const setDeletedAt = async (
     throw new ValidationError('Document ID is required and cannot be empty')
   }
 
-  const txResult = await prisma.$transaction(async (tx) => {
-    await lockDocumentAccess(tx, documentId)
-
-    const existing = await tx.documentMetadata.findUnique({
-      where: { documentId },
-      select: { ownerId: true, generalAccess: true, isPrivate: true, readOnly: true, slug: true }
-    })
-    if (!existing || !isDocumentOwner(existing, requesterId)) {
-      return { authorized: false as const }
-    }
-
-    const generalAccess = resolveGeneralAccess(existing)
-    const isPrivate = generalAccess === 'invite'
-
-    // Fail closed: soft-delete and Invite-only restore write mirror before Prisma.
-    if (deletedAt !== null || isPrivate) {
-      await writeDocumentAccessMirror({
-        documentId,
-        generalAccess,
-        isPrivate,
-        ownerId: existing.ownerId,
-        isDeleted: true
-      })
-    }
-
-    try {
-      await tx.documentMetadata.update({ where: { documentId }, data: { deletedAt } })
-    } catch (error) {
-      if ((error as { code?: string }).code === 'P2025') {
-        return { authorized: true as const, gone: true as const }
-      }
-      documentsServiceLogger.error({ err: error, documentId }, 'Error toggling document deletedAt')
-      throw handlePrismaError(error)
-    }
-
-    return {
-      authorized: true as const,
-      gone: false as const,
-      existing,
-      generalAccess,
-      isPrivate
-    }
-  }, ACCESS_TX_OPTIONS)
-
-  if (!txResult.authorized) return { authorized: false }
-  if (txResult.gone) return { authorized: true }
-
-  if (deletedAt !== null) void forgetPadCards(txResult.existing.slug)
-
-  void publishDocumentAccessEvent({
+  const outcome = await transitionDocumentDeletion<{ authorized: false }>({
+    prisma,
     documentId,
-    deleted: deletedAt !== null,
-    ownerId: txResult.existing.ownerId,
-    timestamp: new Date().toISOString()
+    deletedAt,
+    effects: { logger: documentsServiceLogger },
+    prepare: async (tx) => {
+      const existing = await tx.documentMetadata.findUnique({
+        where: { documentId },
+        select: { ownerId: true, generalAccess: true, isPrivate: true, readOnly: true, slug: true }
+      })
+      if (!existing || !isDocumentOwner(existing, requesterId)) {
+        return { proceed: false as const, value: { authorized: false as const } }
+      }
+      return {
+        proceed: true as const,
+        ownerId: existing.ownerId,
+        slug: existing.slug,
+        generalAccess: resolveGeneralAccess(existing)
+      }
+    }
   })
 
-  if (deletedAt === null) {
-    await writeDocumentAccessMirror({
-      documentId,
-      generalAccess: txResult.generalAccess,
-      isPrivate: txResult.isPrivate,
-      ownerId: txResult.existing.ownerId,
-      isDeleted: false
-    })
-  }
-
+  if (outcome.status === 'aborted') return outcome.value
   return { authorized: true }
 }
 

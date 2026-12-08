@@ -1,22 +1,14 @@
 import type { PrismaClient } from '../../../generated/prisma/client'
-import { publishDocumentAccessEvent } from '../../../lib/accessRealtime'
 import {
   activeGrantRole,
   type AllowedEffectiveRole,
   type DocumentGrantRecord,
   type DocumentRole,
-  hasRoleAtLeast,
   isInviteLinkRoleAboveFloor,
   resolveGeneralAccess,
   ROLE_RANK
 } from '../../../lib/documentAccess'
-import {
-  ACCESS_TX_OPTIONS,
-  lockDocumentAccess,
-  lockDocumentGrant,
-  resolveMirrorDeps,
-  upsertDocumentGrantInTx
-} from '../../../lib/documentAccessMirror'
+import { grantDocumentAccess } from '../../../lib/documentAccessMirror'
 import { isUsableInviteSecret, verifyInviteToken } from '../domain/inviteTokens'
 import { isInviteLinkUsableAfterRevoke } from '../domain/sharingPolicy'
 import type {
@@ -25,7 +17,11 @@ import type {
   PreviewInviteOutcome,
   RedeemInviteOutcome
 } from '../types'
-import { loadInviterProfile, resolveSharingDirectory } from './sharingStore'
+import {
+  loadInviterProfile,
+  resolveSharingDirectory,
+  sharingTransitionEffects
+} from './sharingStore'
 
 const REDEEM_DOC_SELECT = {
   documentId: true,
@@ -65,42 +61,21 @@ const checkAlreadyGranted = (args: {
   return { alreadyGranted: false }
 }
 
-const alreadyGrantedTxOk = (
-  doc: { documentId: string; slug: string; ownerId: string | null },
+const alreadyGrantedAbort = (
+  doc: { documentId: string; slug: string },
   role: AllowedEffectiveRole
 ) => ({
-  status: 'ok' as const,
-  granted: false as const,
-  ownerId: doc.ownerId,
-  effectiveRole: role,
-  data: {
-    status: 'already-granted' as const,
-    documentId: doc.documentId,
-    slug: doc.slug,
-    role
-  } satisfies InviteRedeemResult
-})
-
-const publishGrantedSeal = (
-  deps: InitDeps,
-  args: {
-    documentId: string
-    ownerId: string | null
-    callerId: string
-    effectiveRole: AllowedEffectiveRole
-    now: Date
+  proceed: false as const,
+  value: {
+    status: 'ok' as const,
+    data: {
+      status: 'already-granted' as const,
+      documentId: doc.documentId,
+      slug: doc.slug,
+      role
+    } satisfies InviteRedeemResult
   }
-): void => {
-  const publish = deps.publishAccessEvent ?? publishDocumentAccessEvent
-  void publish({
-    documentId: args.documentId,
-    action: 'access-changed',
-    ownerId: args.ownerId,
-    userIds: [args.callerId],
-    readOnly: !hasRoleAtLeast(args.effectiveRole, 'edit'),
-    timestamp: args.now.toISOString()
-  })
-}
+})
 
 export async function previewInvite(
   deps: InitDeps,
@@ -234,8 +209,8 @@ export async function redeemInvite(
   const verified = verifyInviteToken(args.token, secret)
   if (!verified) return { status: 'invalid' }
 
-  const mirror = resolveMirrorDeps(deps.mirror)
   const now = (deps.now ?? (() => new Date()))()
+  const effects = sharingTransitionEffects(deps)
 
   if (verified.kind === 'link') {
     const initial = await deps.prisma.documentInviteLink.findUnique({
@@ -244,108 +219,97 @@ export async function redeemInvite(
     })
     if (!initial) return { status: 'invalid' }
 
-    const txResult = await deps.prisma.$transaction(async (tx) => {
-      await lockDocumentAccess(tx, initial.documentId)
-      await lockDocumentGrant(tx, initial.documentId, args.callerId)
-
-      const link = await tx.documentInviteLink.findUnique({
-        where: { id: verified.id },
-        select: {
-          id: true,
-          documentId: true,
-          role: true,
-          createdBy: true,
-          createdAt: true,
-          expiresAt: true,
-          revokedAt: true,
-          metadata: { select: REDEEM_DOC_SELECT }
+    const outcome = await grantDocumentAccess<
+      InviteRedeemResult,
+      Exclude<RedeemInviteOutcome, { status: 'unconfigured' | 'grant-limit-exceeded' }>
+    >({
+      prisma: deps.prisma,
+      documentId: initial.documentId,
+      targetUserId: args.callerId,
+      now,
+      effects,
+      prepare: async (tx) => {
+        const link = await tx.documentInviteLink.findUnique({
+          where: { id: verified.id },
+          select: {
+            id: true,
+            documentId: true,
+            role: true,
+            createdBy: true,
+            createdAt: true,
+            expiresAt: true,
+            revokedAt: true,
+            metadata: { select: REDEEM_DOC_SELECT }
+          }
+        })
+        if (!link) return { proceed: false as const, value: { status: 'invalid' as const } }
+        if (
+          !link.metadata ||
+          link.metadata.deletedAt != null ||
+          (await isDocumentPurged(tx, link.documentId))
+        ) {
+          return { proceed: false as const, value: { status: 'document-unavailable' as const } }
         }
-      })
-      if (!link) return { status: 'invalid' as const }
-      if (
-        !link.metadata ||
-        link.metadata.deletedAt != null ||
-        (await isDocumentPurged(tx, link.documentId))
-      ) {
-        return { status: 'document-unavailable' as const }
-      }
-      if (
-        link.revokedAt != null ||
-        link.expiresAt.getTime() <= now.getTime() ||
-        link.role === 'full' ||
-        !isInviteLinkRoleAboveFloor(link.role, resolveGeneralAccess(link.metadata))
-      ) {
-        return { status: 'invalid' as const }
-      }
+        if (
+          link.revokedAt != null ||
+          link.expiresAt.getTime() <= now.getTime() ||
+          link.role === 'full' ||
+          !isInviteLinkRoleAboveFloor(link.role, resolveGeneralAccess(link.metadata))
+        ) {
+          return { proceed: false as const, value: { status: 'invalid' as const } }
+        }
 
-      const doc = link.metadata
-      const existingGrant =
-        doc.ownerId === args.callerId
-          ? null
-          : await tx.documentGrant.findUnique({
-              where: { documentId_userId: { documentId: doc.documentId, userId: args.callerId } },
-              select: { role: true, revokedAt: true, expiresAt: true }
-            })
-      if (
-        doc.ownerId !== args.callerId &&
-        !isInviteLinkUsableAfterRevoke(link.createdAt, existingGrant?.revokedAt)
-      ) {
-        return { status: 'invalid' as const }
-      }
+        const doc = link.metadata
+        const existingGrant =
+          doc.ownerId === args.callerId
+            ? null
+            : await tx.documentGrant.findUnique({
+                where: {
+                  documentId_userId: { documentId: doc.documentId, userId: args.callerId }
+                },
+                select: { role: true, revokedAt: true, expiresAt: true }
+              })
+        if (
+          doc.ownerId !== args.callerId &&
+          !isInviteLinkUsableAfterRevoke(link.createdAt, existingGrant?.revokedAt)
+        ) {
+          return { proceed: false as const, value: { status: 'invalid' as const } }
+        }
 
-      const prior = checkAlreadyGranted({
-        ownerId: doc.ownerId,
-        callerId: args.callerId,
-        targetRole: link.role,
-        existingGrant,
-        now
-      })
-      if (prior.alreadyGranted) return alreadyGrantedTxOk(doc, prior.role)
+        const prior = checkAlreadyGranted({
+          ownerId: doc.ownerId,
+          callerId: args.callerId,
+          targetRole: link.role,
+          existingGrant,
+          now
+        })
+        if (prior.alreadyGranted) return alreadyGrantedAbort(doc, prior.role)
 
-      const upserted = await upsertDocumentGrantInTx(
-        tx,
-        {
+        return {
+          proceed: true as const,
           doc,
-          targetUserId: args.callerId,
           role: link.role,
           grantedBy: link.createdBy,
           inviteLinkId: link.id,
-          now
-        },
-        mirror
-      )
-      if (upserted.status !== 'ok') return upserted
-
-      await tx.documentInviteLink.update({
-        where: { id: link.id },
-        data: { useCount: { increment: 1 } }
-      })
-
-      return {
-        status: 'ok' as const,
-        granted: true as const,
-        ownerId: doc.ownerId,
-        effectiveRole: upserted.effectiveRole,
-        data: {
-          status: 'granted' as const,
-          documentId: doc.documentId,
-          slug: doc.slug,
-          role: link.role
+          afterUpsert: async (writeTx) => {
+            await writeTx.documentInviteLink.update({
+              where: { id: link.id },
+              data: { useCount: { increment: 1 } }
+            })
+            return {
+              status: 'granted' as const,
+              documentId: doc.documentId,
+              slug: doc.slug,
+              role: link.role
+            }
+          }
         }
       }
-    }, ACCESS_TX_OPTIONS)
+    })
 
-    if (txResult.status !== 'ok') return txResult
-    if (txResult.granted) {
-      publishGrantedSeal(deps, {
-        documentId: txResult.data.documentId,
-        ownerId: txResult.ownerId,
-        callerId: args.callerId,
-        effectiveRole: txResult.effectiveRole,
-        now
-      })
-    }
-    return { status: 'ok', data: txResult.data }
+    if (outcome.status === 'aborted') return outcome.value
+    if (outcome.status === 'grant-limit-exceeded') return outcome
+    return { status: 'ok', data: outcome.result }
   }
 
   const initial = await deps.prisma.documentEmailInvite.findUnique({
@@ -354,133 +318,125 @@ export async function redeemInvite(
   })
   if (!initial) return { status: 'invalid' }
 
-  const txResult = await deps.prisma.$transaction(async (tx) => {
-    await lockDocumentAccess(tx, initial.documentId)
-    await lockDocumentGrant(tx, initial.documentId, args.callerId)
-
-    const invite = await tx.documentEmailInvite.findUnique({
-      where: { id: verified.id },
-      select: {
-        id: true,
-        documentId: true,
-        email: true,
-        role: true,
-        invitedBy: true,
-        expiresAt: true,
-        acceptedAt: true,
-        revokedAt: true,
-        metadata: { select: REDEEM_DOC_SELECT }
+  const outcome = await grantDocumentAccess<
+    InviteRedeemResult,
+    Exclude<RedeemInviteOutcome, { status: 'unconfigured' | 'grant-limit-exceeded' }>
+  >({
+    prisma: deps.prisma,
+    documentId: initial.documentId,
+    targetUserId: args.callerId,
+    now,
+    effects,
+    prepare: async (tx) => {
+      const invite = await tx.documentEmailInvite.findUnique({
+        where: { id: verified.id },
+        select: {
+          id: true,
+          documentId: true,
+          email: true,
+          role: true,
+          invitedBy: true,
+          expiresAt: true,
+          acceptedAt: true,
+          revokedAt: true,
+          metadata: { select: REDEEM_DOC_SELECT }
+        }
+      })
+      if (!invite) return { proceed: false as const, value: { status: 'invalid' as const } }
+      if (
+        !invite.metadata ||
+        invite.metadata.deletedAt != null ||
+        (await isDocumentPurged(tx, invite.documentId))
+      ) {
+        return { proceed: false as const, value: { status: 'document-unavailable' as const } }
       }
-    })
-    if (!invite) return { status: 'invalid' as const }
-    if (
-      !invite.metadata ||
-      invite.metadata.deletedAt != null ||
-      (await isDocumentPurged(tx, invite.documentId))
-    ) {
-      return { status: 'document-unavailable' as const }
-    }
-    if (
-      invite.revokedAt != null ||
-      invite.acceptedAt != null ||
-      invite.expiresAt.getTime() <= now.getTime()
-    ) {
-      return { status: 'invalid' as const }
-    }
+      if (
+        invite.revokedAt != null ||
+        invite.acceptedAt != null ||
+        invite.expiresAt.getTime() <= now.getTime()
+      ) {
+        return { proceed: false as const, value: { status: 'invalid' as const } }
+      }
 
-    const doc = invite.metadata
-    const invitedEmail = invite.email.trim().toLowerCase()
-    const currentEmail = args.callerEmail?.trim().toLowerCase() ?? ''
-    const isMismatch = !currentEmail || currentEmail !== invitedEmail
-    const allowMismatchClaim = invite.role !== 'full'
+      const doc = invite.metadata
+      const invitedEmail = invite.email.trim().toLowerCase()
+      const currentEmail = args.callerEmail?.trim().toLowerCase() ?? ''
+      const isMismatch = !currentEmail || currentEmail !== invitedEmail
+      const allowMismatchClaim = invite.role !== 'full'
 
-    if (isMismatch) {
-      // Security ruling: Full access requires an exact verified email match; confirmMismatch forbidden.
-      if (!allowMismatchClaim) return { status: 'email-mismatch-forbidden' as const }
-      if (!args.confirmMismatch) {
-        return {
-          status: 'ok' as const,
-          granted: false as const,
-          ownerId: doc.ownerId,
-          effectiveRole: invite.role,
-          data: {
-            status: 'email-mismatch' as const,
+      if (isMismatch) {
+        // Security ruling: Full access requires an exact verified email match; confirmMismatch forbidden.
+        if (!allowMismatchClaim) {
+          return {
+            proceed: false as const,
+            value: { status: 'email-mismatch-forbidden' as const }
+          }
+        }
+        if (!args.confirmMismatch) {
+          return {
+            proceed: false as const,
+            value: {
+              status: 'ok' as const,
+              data: {
+                status: 'email-mismatch' as const,
+                documentId: doc.documentId,
+                slug: doc.slug,
+                role: invite.role,
+                invitedEmail: invite.email,
+                currentEmail: args.callerEmail ?? '',
+                allowMismatchClaim: true
+              }
+            }
+          }
+        }
+      }
+
+      const existingGrant =
+        doc.ownerId === args.callerId
+          ? null
+          : await tx.documentGrant.findUnique({
+              where: { documentId_userId: { documentId: doc.documentId, userId: args.callerId } },
+              select: { role: true, revokedAt: true, expiresAt: true }
+            })
+
+      const prior = checkAlreadyGranted({
+        ownerId: doc.ownerId,
+        callerId: args.callerId,
+        targetRole: invite.role,
+        existingGrant,
+        now
+      })
+      if (prior.alreadyGranted) {
+        await tx.documentEmailInvite.update({
+          where: { id: invite.id },
+          data: { acceptedAt: now, acceptedByUserId: args.callerId }
+        })
+        return alreadyGrantedAbort(doc, prior.role)
+      }
+
+      return {
+        proceed: true as const,
+        doc,
+        role: invite.role,
+        grantedBy: invite.invitedBy,
+        emailInviteId: invite.id,
+        afterUpsert: async (writeTx) => {
+          await writeTx.documentEmailInvite.update({
+            where: { id: invite.id },
+            data: { acceptedAt: now, acceptedByUserId: args.callerId }
+          })
+          return {
+            status: 'granted' as const,
             documentId: doc.documentId,
             slug: doc.slug,
-            role: invite.role,
-            invitedEmail: invite.email,
-            currentEmail: args.callerEmail ?? '',
-            allowMismatchClaim: true
+            role: invite.role
           }
         }
       }
     }
+  })
 
-    const existingGrant =
-      doc.ownerId === args.callerId
-        ? null
-        : await tx.documentGrant.findUnique({
-            where: { documentId_userId: { documentId: doc.documentId, userId: args.callerId } },
-            select: { role: true, revokedAt: true, expiresAt: true }
-          })
-
-    const prior = checkAlreadyGranted({
-      ownerId: doc.ownerId,
-      callerId: args.callerId,
-      targetRole: invite.role,
-      existingGrant,
-      now
-    })
-    if (prior.alreadyGranted) {
-      await tx.documentEmailInvite.update({
-        where: { id: invite.id },
-        data: { acceptedAt: now, acceptedByUserId: args.callerId }
-      })
-      return alreadyGrantedTxOk(doc, prior.role)
-    }
-
-    const upserted = await upsertDocumentGrantInTx(
-      tx,
-      {
-        doc,
-        targetUserId: args.callerId,
-        role: invite.role,
-        grantedBy: invite.invitedBy,
-        emailInviteId: invite.id,
-        now
-      },
-      mirror
-    )
-    if (upserted.status !== 'ok') return upserted
-
-    await tx.documentEmailInvite.update({
-      where: { id: invite.id },
-      data: { acceptedAt: now, acceptedByUserId: args.callerId }
-    })
-
-    return {
-      status: 'ok' as const,
-      granted: true as const,
-      ownerId: doc.ownerId,
-      effectiveRole: upserted.effectiveRole,
-      data: {
-        status: 'granted' as const,
-        documentId: doc.documentId,
-        slug: doc.slug,
-        role: invite.role
-      }
-    }
-  }, ACCESS_TX_OPTIONS)
-
-  if (txResult.status !== 'ok') return txResult
-  if (txResult.granted) {
-    publishGrantedSeal(deps, {
-      documentId: txResult.data.documentId,
-      ownerId: txResult.ownerId,
-      callerId: args.callerId,
-      effectiveRole: txResult.effectiveRole,
-      now
-    })
-  }
-  return { status: 'ok', data: txResult.data }
+  if (outcome.status === 'aborted') return outcome.value
+  if (outcome.status === 'grant-limit-exceeded') return outcome
+  return { status: 'ok', data: outcome.result }
 }
