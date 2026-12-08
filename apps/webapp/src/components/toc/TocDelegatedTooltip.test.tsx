@@ -5,13 +5,21 @@ import { useRef } from 'react'
 
 import { TocDelegatedTooltip } from './TocDelegatedTooltip'
 
-function TooltipHarness({ disabled = false }: { disabled?: boolean }) {
+function TooltipHarness({
+  disabled = false,
+  showButton = true
+}: {
+  disabled?: boolean
+  showButton?: boolean
+}) {
   const containerRef = useRef<HTMLDivElement>(null)
   return (
-    <div ref={containerRef}>
-      <button type="button" data-toc-tip="Toggle" data-toc-tip-placement="top">
-        Fold
-      </button>
+    <div ref={containerRef} data-testid="toc-container">
+      {showButton && (
+        <button type="button" data-toc-tip="Toggle" data-toc-tip-placement="top">
+          Fold
+        </button>
+      )}
       <TocDelegatedTooltip containerRef={containerRef} disabled={disabled} />
     </div>
   )
@@ -63,6 +71,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  jest.restoreAllMocks()
   jest.useRealTimers()
   Object.defineProperty(window, 'matchMedia', {
     configurable: true,
@@ -156,5 +165,58 @@ describe('TocDelegatedTooltip overlayRegistry integration', () => {
 
     unmount()
     expect(overlayRegistry.hasLayer('passive')).toBe(false)
+  })
+
+  it('attaches zero document keydown/scroll listeners while idle and dismisses on TOC scroll', () => {
+    const addSpy = jest.spyOn(document, 'addEventListener')
+    const removeSpy = jest.spyOn(document, 'removeEventListener')
+    const activeListeners = (type: string) =>
+      addSpy.mock.calls.filter(([eventType]) => eventType === type).length -
+      removeSpy.mock.calls.filter(([eventType]) => eventType === type).length
+
+    render(<TooltipHarness />)
+    const container = screen.getByTestId('toc-container')
+    const trigger = screen.getByRole('button', { name: 'Fold' })
+
+    expect(addSpy.mock.calls.filter(([type]) => type === 'keydown' || type === 'scroll')).toEqual(
+      []
+    )
+
+    act(() => {
+      fireEvent(trigger, new Event('pointerover', { bubbles: true }))
+    })
+    act(() => {
+      container.dispatchEvent(new Event('scroll', { bubbles: false }))
+      jest.advanceTimersByTime(300)
+    })
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    expect(activeListeners('scroll')).toBe(0)
+
+    openTooltipByHover(trigger)
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Toggle')
+
+    act(() => {
+      container.dispatchEvent(new Event('scroll', { bubbles: false }))
+    })
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    expect(overlayRegistry.hasLayer('passive')).toBe(false)
+    expect(activeListeners('keydown')).toBe(0)
+    expect(activeListeners('scroll')).toBe(0)
+  })
+
+  it('clears active state and passive registration when the anchor detaches from DOM', () => {
+    const { rerender } = render(<TooltipHarness showButton />)
+    openTooltipByHover(screen.getByRole('button', { name: 'Fold' }))
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Toggle')
+    expect(overlayRegistry.hasLayer('passive')).toBe(true)
+
+    rerender(<TooltipHarness showButton={false} />)
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    expect(overlayRegistry.hasLayer('passive')).toBe(false)
+
+    rerender(<TooltipHarness showButton />)
+    openTooltipByHover(screen.getByRole('button', { name: 'Fold' }))
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Toggle')
+    expect(overlayRegistry.hasLayer('passive')).toBe(true)
   })
 })

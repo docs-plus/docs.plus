@@ -1,71 +1,32 @@
 import { overlayRegistry } from '@services/overlayRegistry'
 import { act, cleanup, render } from '@testing-library/react'
-import { useEffect, useRef } from 'react'
+import { useEffect } from 'react'
 
-import {
-  type PassiveHoverOverlayController,
-  type PassiveHoverState,
-  usePassiveHoverOverlay
-} from './usePassiveHoverOverlay'
+import { isFocusVisible, useDwellTimer, usePassiveHoverOverlay } from './usePassiveHoverOverlay'
 
-interface HarnessHandle {
-  active: PassiveHoverState<string, string> | null
-  isOpen: boolean
-  controller: PassiveHoverOverlayController<string, string>
-  navEl: HTMLDivElement | null
-  cardEl: HTMLDivElement | null
-  outsideEl: HTMLDivElement | null
-}
+type DwellHandle = ReturnType<typeof useDwellTimer<string>>
 
 function OverlayHarness({
-  openDelayMs = 80,
-  closeDelayMs = 120,
-  disabled = false,
-  withOutside = false,
-  withScroll = false,
-  onClose,
-  onHandle
+  open,
+  delayMs = 80,
+  onEscape,
+  onDrop,
+  onDwell
 }: {
-  openDelayMs?: number
-  closeDelayMs?: number
-  disabled?: boolean
-  withOutside?: boolean
-  withScroll?: boolean
-  onClose?: () => void
-  onHandle: (handle: HarnessHandle) => void
+  open: boolean
+  delayMs?: number
+  onEscape: () => void
+  onDrop?: () => void
+  onDwell?: (dwell: DwellHandle) => void
 }) {
-  const navRef = useRef<HTMLDivElement>(null)
-  const cardRef = useRef<HTMLDivElement>(null)
-  const outsideRef = useRef<HTMLDivElement>(null)
-  const exemptRefs = useRef([navRef, cardRef])
-
-  const { active, isOpen, controller } = usePassiveHoverOverlay<string>({
-    openDelayMs,
-    closeDelayMs,
-    disabled,
-    outsideExemptRefs: withOutside ? exemptRefs.current : undefined,
-    dismissOnScrollRef: withScroll ? navRef : undefined,
-    onClose
-  })
+  const dwell = useDwellTimer<string>(delayMs)
+  usePassiveHoverOverlay(open, onEscape, onDrop)
 
   useEffect(() => {
-    onHandle({
-      active,
-      isOpen,
-      controller,
-      navEl: navRef.current,
-      cardEl: cardRef.current,
-      outsideEl: outsideRef.current
-    })
-  })
+    onDwell?.(dwell)
+  }, [dwell, onDwell])
 
-  return (
-    <div>
-      <div ref={navRef} data-testid="nav" />
-      <div ref={cardRef} data-testid="card" />
-      <div ref={outsideRef} data-testid="outside" />
-    </div>
-  )
+  return null
 }
 
 beforeEach(() => {
@@ -74,122 +35,92 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  jest.restoreAllMocks()
   jest.useRealTimers()
 })
 
-describe('usePassiveHoverOverlay', () => {
-  it('starts close grace once per exit and cancels it when pointer returns or enters corridor', () => {
-    let latest!: HarnessHandle
-    const onClose = jest.fn()
-    render(<OverlayHarness onClose={onClose} onHandle={(h) => (latest = h)} />)
+describe('usePassiveHoverOverlay & useDwellTimer', () => {
+  it('attaches document keydown and passive overlay registration strictly while open', () => {
+    const addSpy = jest.spyOn(document, 'addEventListener')
+    const removeSpy = jest.spyOn(document, 'removeEventListener')
+    const onEscape = jest.fn()
+    const onDrop = jest.fn()
 
-    act(() => {
-      latest.controller.hoverTarget('h1', () => 'h1')
-    })
-    expect(latest.isOpen).toBe(false)
+    const { rerender, unmount } = render(
+      <OverlayHarness open={false} onEscape={onEscape} onDrop={onDrop} />
+    )
 
-    act(() => {
-      jest.advanceTimersByTime(80)
-    })
-    expect(latest.isOpen).toBe(true)
-    expect(latest.active?.key).toBe('h1')
+    expect(addSpy.mock.calls.filter(([type]) => type === 'keydown')).toHaveLength(0)
+    expect(overlayRegistry.hasLayer('passive')).toBe(false)
+
+    rerender(<OverlayHarness open={true} onEscape={onEscape} onDrop={onDrop} />)
+    expect(addSpy.mock.calls.filter(([type]) => type === 'keydown')).toHaveLength(1)
     expect(overlayRegistry.hasLayer('passive')).toBe(true)
 
-    // Continuous outside pointer moves must not push the 120ms close back.
-    for (let i = 0; i < 6; i++) {
-      act(() => {
-        latest.controller.hoverAway({ held: false })
-        jest.advanceTimersByTime(20)
-      })
-    }
-    expect(latest.isOpen).toBe(false)
-    expect(onClose).toHaveBeenCalledTimes(1)
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(onEscape).toHaveBeenCalledTimes(1)
+
+    act(() => {
+      overlayRegistry.dismissTransient()
+    })
+    expect(onDrop).toHaveBeenCalledTimes(1)
+
+    rerender(<OverlayHarness open={false} onEscape={onEscape} onDrop={onDrop} />)
+    expect(removeSpy.mock.calls.filter(([type]) => type === 'keydown')).toHaveLength(1)
     expect(overlayRegistry.hasLayer('passive')).toBe(false)
 
-    // Reopen, leave for 40ms, then enter corridor (`held: true`): must stay open.
-    act(() => {
-      latest.controller.hoverTarget('h1', () => 'h1')
-      jest.advanceTimersByTime(80)
-    })
-    expect(latest.isOpen).toBe(true)
+    unmount()
+  })
+
+  it('replaces prior pending dwells and cancels cleanly on cancel() or unmount', () => {
+    let dwell!: DwellHandle
+    const first = jest.fn()
+    const second = jest.fn()
+    const { unmount } = render(
+      <OverlayHarness open={false} delayMs={80} onEscape={jest.fn()} onDwell={(d) => (dwell = d)} />
+    )
 
     act(() => {
-      latest.controller.hoverAway({ held: false })
+      dwell.schedule('h1', first)
+    })
+    expect(dwell.isPending()).toBe(true)
+    expect(dwell.key()).toBe('h1')
+
+    act(() => {
       jest.advanceTimersByTime(40)
-      latest.controller.hoverAway({ held: true })
-      jest.advanceTimersByTime(300)
+      dwell.schedule('h2', second)
+      jest.advanceTimersByTime(79)
     })
-    expect(latest.isOpen).toBe(true)
+    expect(first).not.toHaveBeenCalled()
+    expect(second).not.toHaveBeenCalled()
+    expect(dwell.key()).toBe('h2')
+
+    act(() => {
+      jest.advanceTimersByTime(1)
+    })
+    expect(second).toHaveBeenCalledTimes(1)
+    expect(dwell.isPending()).toBe(false)
+    expect(dwell.key()).toBeNull()
+
+    const afterUnmount = jest.fn()
+    act(() => {
+      dwell.schedule('h3', afterUnmount)
+    })
+    expect(dwell.isPending()).toBe(true)
+    unmount()
+    act(() => {
+      jest.advanceTimersByTime(200)
+    })
+    expect(afterUnmount).not.toHaveBeenCalled()
   })
 
-  it('keeps keyboard ownership ahead of pointer scrubs and suppresses focus reopen until blur', () => {
-    let latest!: HarnessHandle
-    render(<OverlayHarness onHandle={(h) => (latest = h)} />)
-
-    act(() => {
-      expect(latest.controller.focusOpen('h2', 'h2')).toBe(true)
+  it('returns false safely from isFocusVisible when matches throws', () => {
+    const el = document.createElement('button')
+    jest.spyOn(el, 'matches').mockImplementation(() => {
+      throw new Error('unsupported')
     })
-    expect(latest.active).toEqual({ key: 'h2', value: 'h2', source: 'keyboard' })
-
-    // Pointer scrubbing another target must not steal a keyboard-owned overlay.
-    act(() => {
-      latest.controller.hoverTarget('h3', () => 'h3')
-      jest.advanceTimersByTime(300)
-    })
-    expect(latest.active?.key).toBe('h2')
-
-    // Escape dismissal with focus suppression blocks immediate focus reopen on the same key.
-    act(() => {
-      latest.controller.dismiss({ suppressFocus: true })
-    })
-    expect(latest.isOpen).toBe(false)
-
-    act(() => {
-      expect(latest.controller.focusOpen('h2', 'h2')).toBe(false)
-    })
-    expect(latest.isOpen).toBe(false)
-
-    // Blurring clears focus suppression so a fresh keyboard entry reopens.
-    act(() => {
-      latest.controller.releaseFocus('h2')
-      expect(latest.controller.focusOpen('h2', 'h2')).toBe(true)
-    })
-    expect(latest.isOpen).toBe(true)
-  })
-
-  it('dismisses on Escape, outside pointerdown, and scroll while ignoring exempt containers', () => {
-    let latest!: HarnessHandle
-    render(<OverlayHarness withOutside withScroll onHandle={(h) => (latest = h)} />)
-
-    act(() => {
-      latest.controller.hoverTarget('h1', () => 'h1')
-      jest.advanceTimersByTime(80)
-    })
-    expect(latest.isOpen).toBe(true)
-
-    // Clicking inside exempt nav or card keeps the overlay open.
-    act(() => {
-      latest.cardEl?.dispatchEvent(new Event('pointerdown', { bubbles: true }))
-    })
-    expect(latest.isOpen).toBe(true)
-
-    // Clicking outside dismisses immediately.
-    act(() => {
-      latest.outsideEl?.dispatchEvent(new Event('pointerdown', { bubbles: true }))
-    })
-    expect(latest.isOpen).toBe(false)
-
-    // Scrolling the container cancels a pending dwell and drops an open overlay.
-    act(() => {
-      latest.controller.hoverTarget('h2', () => 'h2')
-      jest.advanceTimersByTime(80)
-    })
-    expect(latest.isOpen).toBe(true)
-
-    act(() => {
-      latest.navEl?.dispatchEvent(new Event('scroll', { bubbles: false }))
-    })
-    expect(latest.isOpen).toBe(false)
-    expect(overlayRegistry.hasLayer('passive')).toBe(false)
+    expect(isFocusVisible(el)).toBe(false)
   })
 })

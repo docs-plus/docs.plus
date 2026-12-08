@@ -10,18 +10,10 @@ import { tocActions } from './hooks'
 import { TOC_CLASSES } from './tocClasses'
 import { TocRow } from './TocRow'
 import { TocRowTrail } from './TocRowTrail'
-import { type TocDensity, useTocSurface } from './TocSurfaceContext'
+import { useTocSurface } from './TocSurfaceContext'
 
-interface TocHeaderProps {
-  /** Override surface density when mounted standalone outside `TocMobile` (e.g. `TocModal`). */
-  variant?: TocDensity
-}
-
-export function TocHeader({ variant }: TocHeaderProps = {}) {
-  const surface = useTocSurface()
-  const density = variant ?? surface.density
-  const isDesktop = density === 'desktop'
-  const isFullDesktop = isDesktop && surface.isFullChat
+export function TocHeader() {
+  const { isDesktop, isFullChat } = useTocSurface()
 
   const docMetadata = useStore((state) => state.settings.metadata)
   const workspaceId = useStore(selectDocumentId)
@@ -31,11 +23,11 @@ export function TocHeader({ variant }: TocHeaderProps = {}) {
   const isActive = useChatStore((state) => state.chatRoom.headingId === workspaceId)
   const { unreadCount, hasMessages } = useChannelUnread({
     headingId: workspaceId ?? '',
-    includeActivity: isFullDesktop
+    includeActivity: isFullChat
   })
 
   const handleClick = (e: React.MouseEvent) => {
-    if (isFullDesktop && workspaceId) {
+    if (isFullChat && workspaceId) {
       const isKeyboard = e.detail === 0
       headingChat.open({
         kind: 'heading',
@@ -83,7 +75,7 @@ export function TocHeader({ variant }: TocHeaderProps = {}) {
     )
   }
 
-  const srSuffix = isFullDesktop
+  const srSuffix = isFullChat
     ? `, Document chat${unreadCount > 0 ? `, ${unreadCount} unread` : ''}`
     : undefined
 
@@ -95,17 +87,17 @@ export function TocHeader({ variant }: TocHeaderProps = {}) {
       className={twMerge(
         TOC_CLASSES.headerRow,
         'cursor-pointer',
-        isFullDesktop && 'min-h-10 items-center py-1 pointer-coarse:min-h-11'
+        isFullChat && 'min-h-10 items-center py-1 pointer-coarse:min-h-11'
       )}
       titleClassName={twMerge(
         'font-semibold',
-        isFullDesktop ? 'truncate text-sm leading-tight' : 'text-base'
+        isFullChat ? 'truncate text-sm leading-tight' : 'text-base'
       )}
       leading={
-        isFullDesktop ? <Icons.messagesSquare size={16} className="shrink-0" aria-hidden /> : null
+        isFullChat ? <Icons.messagesSquare size={16} className="shrink-0" aria-hidden /> : null
       }
       subtitle={
-        isFullDesktop ? (
+        isFullChat ? (
           <span
             aria-hidden="true"
             className={twMerge(
@@ -120,7 +112,7 @@ export function TocHeader({ variant }: TocHeaderProps = {}) {
       }
       srSuffix={srSuffix}
       titleHref={
-        isFullDesktop && workspaceId
+        isFullChat && workspaceId
           ? padUrl.link({ kind: 'chat', linkId: workspaceId })
           : padUrl.link({ kind: 'document' })
       }
@@ -128,7 +120,7 @@ export function TocHeader({ variant }: TocHeaderProps = {}) {
         e.preventDefault()
         handleClick(e)
       }}
-      onRowClick={isFullDesktop ? handleClick : undefined}
+      onRowClick={isFullChat ? handleClick : undefined}
       trail={trail}
     />
   )

@@ -5,48 +5,67 @@ import {
   flip,
   FloatingPortal,
   offset,
-  type Placement,
   shift,
   useFloating
 } from '@floating-ui/react'
-import React, { type RefObject, useEffect, useId, useLayoutEffect, useRef } from 'react'
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState
+} from 'react'
 
-import { isFocusVisible, usePassiveHoverOverlay } from './hooks/usePassiveHoverOverlay'
+import {
+  isFocusVisible,
+  useDwellTimer,
+  usePassiveHoverOverlay
+} from './hooks/usePassiveHoverOverlay'
 
 const TOOLTIP_HOVER_OPEN_DELAY_MS = 200
-const ALLOWED_PLACEMENTS: ReadonlySet<string> = new Set(['top', 'right', 'bottom', 'left'])
+const ARROW = {
+  top: { side: 'bottom', rotate: 'rotate-[225deg]' },
+  right: { side: 'left', rotate: 'rotate-[315deg]' },
+  bottom: { side: 'top', rotate: 'rotate-45' },
+  left: { side: 'right', rotate: 'rotate-[135deg]' }
+} as const
 
-type DelegatedTipPayload = {
+type TooltipSide = keyof typeof ARROW
+
+function toTooltipSide(value: string | undefined): TooltipSide {
+  if (value === 'top' || value === 'right' || value === 'bottom' || value === 'left') return value
+  return 'right'
+}
+
+type DelegatedTipState = {
   anchor: HTMLElement
   text: string
-  placement: Placement
+  placement: TooltipSide
+  source: 'hover' | 'focus'
   describedEl?: HTMLElement
 }
 
-function readAnchorTip(anchor: HTMLElement, describedEl?: HTMLElement): DelegatedTipPayload | null {
-  if (!anchor.isConnected) return null
-  const text = anchor.dataset.tocTip?.trim()
+function readAnchorTip(anchor: HTMLElement, describedEl?: HTMLElement) {
+  const text = anchor.isConnected ? anchor.dataset.tocTip?.trim() : undefined
   if (!text) return null
-  const rawPlacement = anchor.dataset.tocTipPlacement
-  const placement: Placement =
-    rawPlacement && ALLOWED_PLACEMENTS.has(rawPlacement) ? (rawPlacement as Placement) : 'right'
-  return { anchor, text, placement, describedEl }
+  return {
+    anchor,
+    text,
+    placement: toTooltipSide(anchor.dataset.tocTipPlacement),
+    describedEl
+  }
 }
 
-function resolveDelegatedTip(
-  target: EventTarget | null,
-  root: HTMLElement,
-  describedEl?: HTMLElement
-): DelegatedTipPayload | null {
-  if (!(target instanceof Element)) return null
-  // Let AvatarStack keep its own tooltips without double-layering the changed-row tip.
-  if (target.closest('.avatar-group')) return null
+function resolveTip(target: EventTarget | null, root: HTMLElement, describedEl?: HTMLElement) {
+  if (!(target instanceof Element) || target.closest('.avatar-group')) return null
   const anchor = target.closest<HTMLElement>('[data-toc-tip]')
-  if (!anchor || !root.contains(anchor)) return null
-  return readAnchorTip(anchor, describedEl)
+  return anchor && root.contains(anchor) ? readAnchorTip(anchor, describedEl) : null
 }
 
-const isAnchorConnected = (tip: DelegatedTipPayload) => tip.anchor.isConnected
+const isScrollAffecting = (target: EventTarget | null, root: Node | null) =>
+  Boolean(root && target instanceof Node && (target.contains(root) || root.contains(target)))
 
 /**
  * Single O(1) Floating UI tooltip host for all desktop TOC rows and row controls.
@@ -60,29 +79,41 @@ export function TocDelegatedTooltip({
   containerRef: RefObject<HTMLDivElement | null>
   disabled: boolean
 }) {
+  const [active, setActiveState] = useState<DelegatedTipState | null>(null)
+  const activeRef = useRef<DelegatedTipState | null>(null)
+  const suppressedAnchorRef = useRef<HTMLElement | null>(null)
   const arrowRef = useRef<HTMLDivElement>(null)
   const tooltipId = useId()
+  const dwell = useDwellTimer<HTMLElement>(TOOLTIP_HOVER_OPEN_DELAY_MS)
 
-  const { active, isOpen, controller } = usePassiveHoverOverlay<HTMLElement, DelegatedTipPayload>({
-    openDelayMs: TOOLTIP_HOVER_OPEN_DELAY_MS,
-    closeDelayMs: 0,
-    disabled,
-    isValid: isAnchorConnected,
-    dismissOnScrollRef: containerRef
-  })
+  const setActive = useCallback((next: DelegatedTipState | null) => {
+    if (Object.is(activeRef.current, next)) return
+    activeRef.current = next
+    setActiveState(next)
+  }, [])
 
-  const tip = active?.value ?? null
+  const isOpen = !disabled && active !== null && active.anchor.isConnected
+  const tip = isOpen ? active : null
 
-  const {
-    refs,
-    floatingStyles,
-    context,
-    middlewareData,
-    placement: finalPlacement
-  } = useFloating({
+  usePassiveHoverOverlay(
+    isOpen,
+    () => {
+      if (activeRef.current?.source === 'hover') {
+        suppressedAnchorRef.current = activeRef.current.anchor
+      }
+      setActive(null)
+    },
+    () => {
+      suppressedAnchorRef.current = null
+      setActive(null)
+    }
+  )
+
+  const floating = useFloating({
     placement: tip?.placement ?? 'right',
     strategy: 'fixed',
     open: isOpen,
+    elements: { reference: tip?.anchor ?? null },
     whileElementsMounted: autoUpdate,
     middleware: [
       offset(8),
@@ -92,117 +123,152 @@ export function TocDelegatedTooltip({
     ]
   })
 
-  const { isMounted, styles: transitionStyles } = useOverlayTransition(context, {
+  const { isMounted, styles: transitionStyles } = useOverlayTransition(floating.context, {
     scale: false,
     openMs: 100,
     closeMs: 0
   })
 
+  // Clear state/refs after commit when disabled or when a sibling unmount detached `anchor`.
   useLayoutEffect(() => {
-    refs.setReference(tip?.anchor ?? null)
-  }, [tip?.anchor, refs])
+    if (!disabled && (!active || active.anchor.isConnected)) return
+    dwell.cancel()
+    suppressedAnchorRef.current = null
+    setActive(null)
+  })
 
   // Attach `aria-describedby` only while keyboard-focused on a control without an existing one.
   useEffect(() => {
-    const el = isOpen ? tip?.describedEl : undefined
+    const el = tip?.describedEl
     if (!el || el.hasAttribute('aria-describedby')) return
     el.setAttribute('aria-describedby', tooltipId)
     return () => {
-      if (el.getAttribute('aria-describedby') === tooltipId) {
-        el.removeAttribute('aria-describedby')
-      }
+      if (el.getAttribute('aria-describedby') === tooltipId) el.removeAttribute('aria-describedby')
     }
-  }, [tip?.describedEl, isOpen, tooltipId])
+  }, [tip?.describedEl, tooltipId])
+
+  // Dismiss on TOC scroll strictly while open so tooltips never ghost over sticky `TocHeader`.
+  useEffect(() => {
+    if (!isOpen) return
+    const onScroll = (event: Event) => {
+      if (isScrollAffecting(event.target, containerRef.current)) setActive(null)
+    }
+    document.addEventListener('scroll', onScroll, { capture: true, passive: true })
+    return () => document.removeEventListener('scroll', onScroll, true)
+  }, [containerRef, isOpen, setActive])
 
   useEffect(() => {
     const root = containerRef.current
     if (!root || disabled) return
 
-    const canHover =
-      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-        ? window.matchMedia('(hover: hover)').matches
-        : true
+    const canHover = window.matchMedia?.('(hover: hover)').matches !== false
+    let dwellScroll = false
+    const onDwellScroll = (event: Event) => {
+      if (isScrollAffecting(event.target, root)) cancelPending()
+    }
+    const cancelPending = () => {
+      dwell.cancel()
+      if (!dwellScroll) return
+      dwellScroll = false
+      document.removeEventListener('scroll', onDwellScroll, true)
+    }
+    const clearHover = () => {
+      suppressedAnchorRef.current = null
+      cancelPending()
+      if (activeRef.current?.source === 'hover') setActive(null)
+    }
 
     const onPointerOver = (event: PointerEvent) => {
-      if (!canHover) return
-      const hit = resolveDelegatedTip(event.target, root)
-      if (!hit) {
-        controller.hoverAway({ held: false })
+      const cur = activeRef.current
+      if (cur && !cur.anchor.isConnected) {
+        setActive(null)
+      } else if (cur?.source === 'focus') {
+        cancelPending()
         return
       }
-      controller.hoverTarget(hit.anchor, () => readAnchorTip(hit.anchor), {
-        isSameValue: (current) => current.text === hit.text
+      const hit = resolveTip(event.target, root)
+      if (suppressedAnchorRef.current !== hit?.anchor) suppressedAnchorRef.current = null
+      if (!hit) {
+        clearHover()
+        return
+      }
+      if (
+        suppressedAnchorRef.current === hit.anchor ||
+        dwell.key() === hit.anchor ||
+        (cur?.anchor === hit.anchor && cur.text === hit.text)
+      ) {
+        return
+      }
+      cancelPending()
+      if (cur?.source === 'hover') setActive(null)
+      dwellScroll = true
+      document.addEventListener('scroll', onDwellScroll, { capture: true, passive: true })
+      dwell.schedule(hit.anchor, () => {
+        cancelPending()
+        const fresh = readAnchorTip(hit.anchor)
+        if (fresh && activeRef.current?.source !== 'focus') setActive({ ...fresh, source: 'hover' })
       })
     }
 
-    const onPointerLeave = () => {
-      controller.hoverAway({ held: false })
-    }
-
     const onPointerDown = (event: PointerEvent) => {
-      const hit = resolveDelegatedTip(event.target, root)
-      controller.pointerDown(hit?.anchor ?? null)
+      suppressedAnchorRef.current = resolveTip(event.target, root)?.anchor ?? null
+      cancelPending()
+      if (activeRef.current) setActive(null)
     }
 
     const onFocusIn = (event: FocusEvent) => {
       const target = event.target
       if (!(target instanceof HTMLElement) || !isFocusVisible(target)) return
-      const hit = resolveDelegatedTip(target, root, target)
-      if (!hit) {
-        controller.releaseFocus()
-        return
-      }
-      controller.focusOpen(hit.anchor, hit)
+      const hit = resolveTip(target, root, target)
+      cancelPending()
+      if (hit) setActive({ ...hit, source: 'focus' })
+      else if (activeRef.current?.source === 'focus') setActive(null)
     }
 
-    const onFocusOut = () => {
-      controller.releaseFocus()
+    const ac = new AbortController()
+    const opts = { signal: ac.signal }
+    if (canHover) {
+      root.addEventListener('pointerover', onPointerOver, opts)
+      root.addEventListener('pointerleave', clearHover, opts)
     }
-
-    root.addEventListener('pointerover', onPointerOver)
-    root.addEventListener('pointerleave', onPointerLeave)
-    root.addEventListener('pointerdown', onPointerDown)
-    root.addEventListener('focusin', onFocusIn)
-    root.addEventListener('focusout', onFocusOut)
-
+    root.addEventListener('pointerdown', onPointerDown, opts)
+    root.addEventListener('focusin', onFocusIn, opts)
+    root.addEventListener(
+      'focusout',
+      () => {
+        if (activeRef.current?.source === 'focus') setActive(null)
+      },
+      opts
+    )
     return () => {
-      root.removeEventListener('pointerover', onPointerOver)
-      root.removeEventListener('pointerleave', onPointerLeave)
-      root.removeEventListener('pointerdown', onPointerDown)
-      root.removeEventListener('focusin', onFocusIn)
-      root.removeEventListener('focusout', onFocusOut)
+      cancelPending()
+      suppressedAnchorRef.current = null
+      ac.abort()
     }
-  }, [containerRef, controller, disabled])
+  }, [containerRef, disabled, dwell, setActive])
 
-  if (!isMounted || !tip || !tip.anchor.isConnected) return null
+  if (!isMounted || !tip) return null
 
-  const side = finalPlacement.split('-')[0] as 'top' | 'right' | 'bottom' | 'left'
-  const staticSide = { top: 'bottom', right: 'left', bottom: 'top', left: 'right' }[side]
-  const arrowStyle: React.CSSProperties = {
-    left: middlewareData.arrow?.x != null ? `${middlewareData.arrow.x}px` : '',
-    top: middlewareData.arrow?.y != null ? `${middlewareData.arrow.y}px` : '',
-    [staticSide]: '-2px'
-  }
-  const arrowRotation = {
-    top: 'rotate-[225deg]',
-    right: 'rotate-[315deg]',
-    bottom: 'rotate-45',
-    left: 'rotate-[135deg]'
-  }[side]
+  const { side, rotate } = ARROW[toTooltipSide(floating.placement.split('-')[0])]
+  const arrowData = floating.middlewareData.arrow
 
   return (
     <FloatingPortal>
       <div
-        ref={refs.setFloating}
+        ref={floating.refs.setFloating}
         id={tooltipId}
         role="tooltip"
-        style={{ ...floatingStyles, ...transitionStyles }}
+        style={{ ...floating.floatingStyles, ...transitionStyles }}
         className="bg-neutral text-neutral-content rounded-field pointer-events-none z-50 max-w-[250px] px-2 py-1 text-xs shadow-[var(--shadow-tooltip)]">
         {tip.text}
         <div
           ref={arrowRef}
-          style={arrowStyle}
-          className={`bg-neutral absolute h-2 w-2 ${arrowRotation}`}
+          style={{
+            left: arrowData?.x != null ? `${arrowData.x}px` : '',
+            top: arrowData?.y != null ? `${arrowData.y}px` : '',
+            [side]: '-2px'
+          }}
+          className={`bg-neutral absolute h-2 w-2 ${rotate}`}
         />
       </div>
     </FloatingPortal>
