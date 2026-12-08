@@ -156,6 +156,17 @@ export const usePopoverState = (): {
   }
 }
 
+export function usePopoverLabel(id: string | undefined): void {
+  const context = React.useContext(PopoverContext)
+  const setLabelId = context?.setLabelId
+
+  React.useLayoutEffect(() => {
+    if (!setLabelId || !id) return
+    setLabelId(id)
+    return () => setLabelId((current) => (current === id ? undefined : current))
+  }, [id, setLabelId])
+}
+
 export function Popover({
   children,
   modal = false,

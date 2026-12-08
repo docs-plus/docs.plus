@@ -295,6 +295,8 @@ describe('SharePopover', () => {
 
     renderSharePopover({ wrapInPopover: true })
 
+    expect(screen.getByRole('dialog', { name: 'Share “Project Roadmap”' })).toBeInTheDocument()
+
     await waitFor(() => expect(screen.getByText('Bob Collab')).toBeInTheDocument())
     const roleSelect = screen.getByRole('combobox', { name: 'Access level for Bob Collab' })
     fireEvent.click(roleSelect)
@@ -586,10 +588,13 @@ describe('SharePopover', () => {
       return { ok: true, json: async () => ({ success: true, data: body }) } as Response
     }) as unknown as typeof fetch
 
-    renderSharePopover()
+    renderSharePopover({ wrapInPopover: true })
     await waitFor(() => expect(screen.getByText('People with access · 2')).toBeInTheDocument())
 
+    expect(screen.getByRole('dialog', { name: 'Share “Project Roadmap”' })).toBeInTheDocument()
+
     fireEvent.click(screen.getByRole('button', { name: 'Sharing settings' }))
+    expect(screen.getByRole('dialog', { name: 'Sharing settings' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Sharing settings' })).toBeInTheDocument()
     expect(screen.getByRole('radio', { name: /Only my AI apps can edit/i })).toHaveAttribute(
       'aria-checked',
