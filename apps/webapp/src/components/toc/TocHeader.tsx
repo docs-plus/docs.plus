@@ -7,7 +7,6 @@ import { selectDocumentId, useChatStore, useStore } from '@stores'
 import { twMerge } from '@utils/twMerge'
 
 import { tocActions } from './hooks'
-import { TOC_CLASSES } from './tocClasses'
 import { TocRow } from './TocRow'
 import { TocRowTrail } from './TocRowTrail'
 import { useTocSurface } from './TocSurfaceContext'
@@ -27,6 +26,10 @@ export function TocHeader() {
   })
 
   const handleClick = (e: React.MouseEvent) => {
+    if (isDesktop && e.shiftKey && workspaceId) {
+      headingChat.popOutToFloating(workspaceId)
+      return
+    }
     if (isFullChat && workspaceId) {
       const isKeyboard = e.detail === 0
       headingChat.open({
@@ -44,7 +47,12 @@ export function TocHeader() {
   const handleChatClick = (e: React.MouseEvent) => {
     e.stopPropagation()
     if (workspaceId) {
-      headingChat.open({ kind: 'heading', headingId: workspaceId, toggle: true })
+      headingChat.openFromTrigger({
+        headingId: workspaceId,
+        shiftKey: e.shiftKey,
+        toggle: true,
+        focusComposer: isDesktop
+      })
     }
     if (!isDesktop) {
       closeModal?.()
@@ -85,13 +93,12 @@ export function TocHeader() {
       title={docMetadata?.title ?? ''}
       isActive={isActive}
       className={twMerge(
-        TOC_CLASSES.headerRow,
         'cursor-pointer',
-        isFullChat && 'min-h-10 items-center py-1 pointer-coarse:min-h-11'
+        isFullChat && 'min-h-10 items-start py-1.5 pointer-coarse:min-h-11'
       )}
       titleClassName={twMerge(
         'font-semibold',
-        isFullChat ? 'truncate text-sm leading-tight' : 'text-base'
+        isFullChat ? 'text-sm leading-snug break-words whitespace-normal' : 'text-base'
       )}
       leading={
         isFullChat ? <Icons.messagesSquare size={16} className="shrink-0" aria-hidden /> : null
@@ -101,7 +108,7 @@ export function TocHeader() {
           <span
             aria-hidden="true"
             className={twMerge(
-              'truncate text-xs leading-tight font-normal',
+              'text-xs leading-tight font-normal whitespace-normal',
               isActive
                 ? 'text-current opacity-100'
                 : 'text-base-content/70 group-hover:text-base-content group-focus-within:text-base-content'

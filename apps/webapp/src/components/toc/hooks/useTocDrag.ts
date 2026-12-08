@@ -13,7 +13,7 @@ import {
   measureDragRows,
   toTocDropTarget
 } from '../dnd/utils'
-import { TOC_CLASSES, tocItemElement, tocRowElement } from '../tocClasses'
+import { TOC_DOM, tocItemElement, tocRowElement } from '../tocDom'
 import { commitTocMove, isTocMoveOffline, planTocMove } from '../utils/tocMove'
 
 interface DragState {
@@ -54,7 +54,7 @@ const editorNow = () => useStore.getState().settings.editor.instance
 // DragOverlay places the card at the dragged `li`, so the held grip copies its real offset.
 function measureSource(row: HTMLElement): NonNullable<DragState['sourceRect']> {
   const li = (row.parentElement ?? row).getBoundingClientRect()
-  const grip = row.querySelector(`.${TOC_CLASSES.dragHandle}`)?.getBoundingClientRect()
+  const grip = row.querySelector(`.${TOC_DOM.dragHandle}`)?.getBoundingClientRect()
   return {
     width: row.offsetWidth,
     height: row.offsetHeight,
@@ -129,14 +129,14 @@ export function useTocDrag(items: TocItem[], listRef: RefObject<HTMLElement | nu
     const root = listRef.current
     if (!state.dropParentId || !root) return
     const rail = tocItemElement(state.dropParentId, root)?.querySelector(
-      `:scope > ul.${TOC_CLASSES.children}`
+      `:scope > ul.${TOC_DOM.children}`
     )
     const row = state.target?.kind === 'inside' ? tocRowElement(state.dropParentId, root) : null
-    rail?.classList.add(TOC_CLASSES.dropParent)
-    row?.classList.add(TOC_CLASSES.dropTarget)
+    rail?.classList.add(TOC_DOM.dropParent)
+    row?.classList.add(TOC_DOM.dropTarget)
     return () => {
-      rail?.classList.remove(TOC_CLASSES.dropParent)
-      row?.classList.remove(TOC_CLASSES.dropTarget)
+      rail?.classList.remove(TOC_DOM.dropParent)
+      row?.classList.remove(TOC_DOM.dropTarget)
     }
   }, [state.dropParentId, state.target?.kind, listRef])
 

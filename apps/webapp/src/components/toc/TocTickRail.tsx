@@ -94,15 +94,15 @@ function tickDashClass(kind: TickKind, isChanged: boolean): string {
     case 'focused':
       return 'bg-primary h-0.5'
     case 'hover':
-      return isChanged ? 'bg-success h-0.5' : 'bg-base-content h-0.5'
+      return isChanged ? 'bg-info h-0.5' : 'bg-base-content h-0.5'
     case 'near':
-      return isChanged ? 'bg-success h-0.5' : 'bg-base-content/75 h-0.5'
+      return isChanged ? 'bg-info h-0.5' : 'bg-base-content/75 h-0.5'
     case 'mid':
-      return isChanged ? 'bg-success h-0.5' : 'bg-base-content/60 h-0.5'
+      return isChanged ? 'bg-info h-0.5' : 'bg-base-content/60 h-0.5'
     case 'far':
-      return isChanged ? 'bg-success h-0.5' : 'bg-base-content/50 h-0.5'
+      return isChanged ? 'bg-info h-0.5' : 'bg-base-content/50 h-0.5'
     case 'idle':
-      return isChanged ? 'bg-success h-0.5' : 'bg-base-content/40 h-0.5'
+      return isChanged ? 'bg-info h-0.5' : 'bg-base-content/40 h-0.5'
     default: {
       const _exhaustive: never = kind
       return _exhaustive

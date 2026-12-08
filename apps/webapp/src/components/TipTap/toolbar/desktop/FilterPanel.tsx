@@ -1,7 +1,7 @@
 import { PanelSurfaceShell } from '@components/PanelSurfaceShell'
 import { SheetPrimaryFooter } from '@components/SheetPrimaryFooter'
 import FilterBar from '@components/TipTap/pad-title-section/FilterBar'
-import { tocRowMap } from '@components/toc/tocClasses'
+import { tocRowMap } from '@components/toc/tocDom'
 import Button from '@components/ui/Button'
 import TextInput from '@components/ui/TextInput'
 import Toggle from '@components/ui/Toggle'

@@ -40,9 +40,11 @@
     // Scope to heading rows — sticky doc-title keeps its chat during drag.
     .toc__item {
       .toc__chat-trigger,
+      .toc__trail-overlay,
       .toc-drag-handle,
       .avatar-group {
         opacity: 0 !important;
+        pointer-events: none !important;
       }
 
       .toc__level-badge {
@@ -80,18 +82,16 @@
   margin-bottom: 0.25rem;
 }
 
-// Full Chat Mode: lock sticky Document chat header to exact 48px (52px coarse) edge-to-edge
-// so its bottom border (`var(--border, 1px)`) meets ChatroomToolbar with 0px vertical drift.
+// Full Chat Mode: keep sticky Document chat header at least 48px (52px coarse) edge-to-edge
+// so single-line titles meet ChatroomToolbar with 0px drift, while multi-line titles wrap cleanly without truncation.
 .toc__list[data-toc-mode='channels'] > .toc__header {
   box-sizing: border-box;
-  height: 3rem;
   min-height: 3rem;
   margin: 0 -6px 0 -10px;
-  padding: 0 6px 0 10px;
+  padding: 0.25rem 6px 0.25rem 10px;
   justify-content: center;
 
   @media (pointer: coarse) {
-    height: 52px;
     min-height: 52px;
   }
 }
@@ -104,10 +104,6 @@
     // Phones keep center: a top-aligned one-line title would sit high in the 44px row.
     align-items: center;
     -webkit-user-drag: none;
-
-    &.context-menu-active {
-      background-color: color-mix(in oklch, var(--color-primary) 15%, transparent) !important;
-    }
 
     // Passive 3 px left `info` bar for headings changed since Last left
     // (emerald green is reserved strictly for live human presence/editing).
@@ -213,14 +209,35 @@
   --toc-grip-shadow-lift: 0 1px 2px color-mix(in oklch, black 14%, transparent);
   --toc-grip-shadow-strong: 0 1px 3px color-mix(in oklch, black 18%, transparent);
 
+  .toc__row {
+    --toc-row-bg: var(--pad-well);
+  }
+
   .toc__row.menu-focus {
-    background-color: var(--color-base-300);
+    --toc-row-bg: var(--color-base-300);
+    background-color: var(--toc-row-bg);
     color: var(--color-base-content);
   }
 
   li > .toc__row:not(.menu-active):hover {
-    background-color: var(--toc-row-hover-bg);
+    --toc-row-bg: var(--toc-row-hover-bg);
+    background-color: var(--toc-row-bg);
     color: var(--color-base-content);
+  }
+
+  .toc__row.menu-active {
+    --toc-row-bg: var(--menu-active-bg);
+  }
+
+  .toc__row.bg-warning\/20 {
+    --toc-row-bg: color-mix(in oklch, var(--color-warning) 20%, var(--pad-well));
+  }
+
+  // Declared after default/focus/hover/active rules so right-click tint wins both
+  // row background and `.toc__trail-overlay` gradient feather (header + heading rows).
+  li > .toc__row.context-menu-active {
+    --toc-row-bg: color-mix(in oklch, var(--color-primary) 15%, var(--pad-well));
+    background-color: var(--toc-row-bg) !important;
   }
 
   .toc__row.menu-focus .toc-drag-handle {
@@ -287,15 +304,59 @@
   outline-offset: 1px;
 }
 
-// Desktop: chat idle-hidden with active/focus/unread exceptions; grip hover-only (+ focus-visible).
+// Desktop: hover-only actions float in a right-edge gradient-feathered overlay so titles
+// use 100% of row width at rest with zero hover reflow (ruling 2026-12-08).
 .m_desktop .toc__list {
-  li > .toc__row .toc__chat-trigger {
+  li > .toc__row .toc__trail-overlay {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: 0;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    padding-inline: 1.5rem 0.5rem;
+    border-start-end-radius: var(--radius-field);
+    border-end-end-radius: var(--radius-field);
+    background: linear-gradient(
+      to right,
+      transparent 0%,
+      var(--toc-row-bg, var(--pad-well)) 22px,
+      var(--toc-row-bg, var(--pad-well)) 100%
+    );
     opacity: 0;
     pointer-events: none;
-    transition: opacity var(--motion-overlay-in, 120ms) var(--motion-ease-enter, ease-out);
+    // Instant 0ms hide on pointer leave so sweeping between TOC rows never leaves two overlays visible.
+    transition: none;
 
-    @media (prefers-reduced-motion: reduce) {
-      transition: none;
+    .avatar-group {
+      --avatar-stack-edge: var(--toc-row-bg, var(--pad-well));
+    }
+
+    &.toc__trail-overlay--pinned {
+      opacity: 1;
+
+      .toc__chat-trigger,
+      .avatar-group,
+      [data-toc-tip] {
+        pointer-events: auto;
+      }
+    }
+
+    // Hover-only trigger inside a pinned overlay (e.g. presence avatars visible, 0 unreads):
+    // collapsed to 0px at rest while staying keyboard-tabbable, expanding beside AvatarStack on hover/focus.
+    .toc__chat-trigger--hover {
+      width: 0;
+      min-width: 0;
+      padding: 0;
+      margin-inline-end: -0.375rem;
+      overflow: hidden;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .toc__presence-avatars {
+      display: none;
     }
   }
 
@@ -305,12 +366,40 @@
     transform: translateY(-50%) scale(0.88);
   }
 
-  li.toc__item:hover:not(:has(li:hover)) > .toc__row .toc__chat-trigger,
-  li > .toc__row:is(.menu-active, .menu-focus, .context-menu-active) .toc__chat-trigger,
-  li > .toc__row .toc__chat-trigger:focus-visible,
-  li > .toc__row .toc__chat-trigger:has(.badge) {
+  li.toc__item:hover:not(:has(li:hover)) > .toc__row .toc__trail-overlay,
+  li.toc__header > .toc__row:hover .toc__trail-overlay,
+  li > .toc__row.context-menu-active .toc__trail-overlay,
+  li > .toc__row:focus-within .toc__trail-overlay {
     opacity: 1;
-    pointer-events: auto;
+    transition: opacity var(--motion-overlay-in, 120ms) var(--motion-ease-enter, ease-out);
+
+    @media (prefers-reduced-motion: reduce) {
+      transition: none;
+    }
+
+    .toc__chat-trigger,
+    .avatar-group,
+    [data-toc-tip] {
+      pointer-events: auto;
+    }
+
+    .toc__chat-trigger--hover {
+      width: 1.75rem;
+      min-width: 1.75rem;
+      margin-inline-end: 0;
+      overflow: visible;
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .toc__presence-dot {
+      display: none;
+    }
+
+    .toc__presence-avatars {
+      display: inline-flex;
+      align-items: center;
+    }
   }
 
   li.toc__item:hover:not(:has(li:hover)) > .toc__row .toc-drag-handle,
@@ -332,9 +421,22 @@
 
   // Touch-desktop fallback (Windows/ChromeOS 2-in-1 laptops): keep heading chat triggers tappable without hover.
   @media (hover: none) {
-    li > .toc__row .toc__chat-trigger {
-      opacity: 0.7;
+    li > .toc__row .toc__trail-overlay {
+      opacity: 1;
       pointer-events: auto;
+
+      .toc__chat-trigger {
+        opacity: 0.7;
+      }
+
+      .toc__chat-trigger--hover {
+        width: 1.75rem;
+        min-width: 1.75rem;
+        margin-inline-end: 0;
+        overflow: visible;
+        opacity: 0.7;
+        pointer-events: auto;
+      }
     }
   }
 }

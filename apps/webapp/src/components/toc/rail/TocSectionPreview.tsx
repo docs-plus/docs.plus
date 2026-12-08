@@ -23,7 +23,7 @@ import { formatCappedCount } from '@utils/formatCappedCount'
 import { twMerge } from '@utils/twMerge'
 import { type RefObject, useLayoutEffect, useState } from 'react'
 
-import { TOC_CLASSES } from '../tocClasses'
+import { TOC_DOM } from '../tocDom'
 import { buildSectionPreview, type SectionPreview } from '../utils/sectionPreviewClone'
 import type { RailPreviewApi } from './useRailPreview'
 
@@ -65,7 +65,7 @@ function PreviewChatAction({
         <Icons.chatroom
           size={20}
           aria-hidden
-          className={twMerge(isActive && TOC_CLASSES.chatIconActive)}
+          className={twMerge(isActive && TOC_DOM.chatIconActive)}
         />
       )}
     </button>
@@ -159,8 +159,8 @@ export function TocSectionPreview({
           {sectionEdited && (
             <div
               data-toc-preview-edited=""
-              className="flex items-center gap-1.5 text-xs font-medium text-[var(--success-ink)]">
-              <span className="bg-success size-1.5 shrink-0 rounded-full" aria-hidden="true" />
+              className="flex items-center gap-1.5 text-xs font-medium text-[var(--info-ink)]">
+              <span className="bg-info size-1.5 shrink-0 rounded-full" aria-hidden="true" />
               <span>Section edited</span>
             </div>
           )}

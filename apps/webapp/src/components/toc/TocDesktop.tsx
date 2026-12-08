@@ -16,9 +16,9 @@ import { createPortal } from 'react-dom'
 import { DropIndicatorPortal } from './dnd/DropIndicatorPortal'
 import { noCollisions, restrictToVerticalAxis } from './dnd/utils'
 import { useToc, useTocAutoScroll, useTocDrag } from './hooks'
-import { TOC_CLASSES } from './tocClasses'
 import { TocContextMenu } from './TocContextMenu'
 import { TocDelegatedTooltip } from './TocDelegatedTooltip'
+import { TOC_DOM } from './tocDom'
 import { TocEmptyState } from './TocEmptyState'
 import { TocHeader } from './TocHeader'
 import { TocItemDesktop } from './TocItemDesktop'
@@ -33,9 +33,9 @@ interface TocDesktopProps {
 function removeContextMenuActiveClass() {
   document
     .querySelectorAll(
-      `.${TOC_CLASSES.item} > .${TOC_CLASSES.row}.${TOC_CLASSES.contextMenuActive}, .${TOC_CLASSES.header} .${TOC_CLASSES.row}.${TOC_CLASSES.contextMenuActive}`
+      `.${TOC_DOM.item} > .${TOC_DOM.row}.${TOC_DOM.contextMenuActive}, .${TOC_DOM.header} .${TOC_DOM.row}.${TOC_DOM.contextMenuActive}`
     )
-    .forEach((row) => row.classList.remove(TOC_CLASSES.contextMenuActive))
+    .forEach((row) => row.classList.remove(TOC_DOM.contextMenuActive))
 }
 
 /**
@@ -135,7 +135,7 @@ function TocDesktopComponent({ className = '' }: TocDesktopProps) {
 
   const handleBeforeShow = useCallback(
     (target: Element) => {
-      const tocItem = target.closest(`.${TOC_CLASSES.item}`)
+      const tocItem = target.closest(`.${TOC_DOM.item}`)
       if (tocItem) {
         removeContextMenuActiveClass()
         const tocId = tocItem.getAttribute('data-id')
@@ -144,16 +144,14 @@ function TocDesktopComponent({ className = '' }: TocDesktopProps) {
           headingId: tocId,
           isOpen,
           isWorkspaceRoot: false,
-          hasChildren: Boolean(tocItem.querySelector(`:scope > .${TOC_CLASSES.children}`))
+          hasChildren: Boolean(tocItem.querySelector(`:scope > .${TOC_DOM.children}`))
         })
-        tocItem
-          .querySelector(`:scope > .${TOC_CLASSES.row}`)
-          ?.classList.add(TOC_CLASSES.contextMenuActive)
+        tocItem.querySelector(`:scope > .${TOC_DOM.row}`)?.classList.add(TOC_DOM.contextMenuActive)
         return tocItem
       }
 
       if (isFullChat && workspaceId) {
-        const headerEl = target.closest(`.${TOC_CLASSES.header}`)
+        const headerEl = target.closest(`.${TOC_DOM.header}`)
         if (headerEl) {
           removeContextMenuActiveClass()
           setContextMenuState({
@@ -162,9 +160,7 @@ function TocDesktopComponent({ className = '' }: TocDesktopProps) {
             isWorkspaceRoot: true,
             hasChildren: false
           })
-          headerEl
-            .querySelector(`.${TOC_CLASSES.row}`)
-            ?.classList.add(TOC_CLASSES.contextMenuActive)
+          headerEl.querySelector(`.${TOC_DOM.row}`)?.classList.add(TOC_DOM.contextMenuActive)
           return headerEl
         }
       }
@@ -185,7 +181,7 @@ function TocDesktopComponent({ className = '' }: TocDesktopProps) {
   }, [])
 
   const hasItems = items.length > 0
-  const tooltipDisabled = Boolean(activeId) || contextMenuState.isOpen
+  const tooltipDisabled = Boolean(activeId) || Boolean(contextMenuState.headingId)
 
   return (
     <div className={className} ref={contextMenuRef}>
@@ -204,8 +200,8 @@ function TocDesktopComponent({ className = '' }: TocDesktopProps) {
           <ul
             ref={listRef}
             data-toc-mode={isFullChat ? 'channels' : 'toc'}
-            className={twMerge(TOC_CLASSES.list, 'menu w-full p-0', activeId && 'is-dragging')}>
-            <li className={TOC_CLASSES.header}>
+            className={twMerge(TOC_DOM.list, 'menu w-full p-0', activeId && 'is-dragging')}>
+            <li className={TOC_DOM.header}>
               <TocHeader />
             </li>
             {hasItems && isFullChat && <FullChannelsTitleRow items={items} />}
@@ -242,7 +238,7 @@ function TocDesktopComponent({ className = '' }: TocDesktopProps) {
                         : undefined
                     }>
                     <span
-                      className={TOC_CLASSES.dragHandle}
+                      className={TOC_DOM.dragHandle}
                       aria-hidden="true"
                       style={
                         sourceRect
@@ -262,7 +258,7 @@ function TocDesktopComponent({ className = '' }: TocDesktopProps) {
                     {descendantCount > 0 && <Icons.listTree className="toc-tree-icon" size={14} />}
                     <span
                       className={twMerge(
-                        TOC_CLASSES.link,
+                        TOC_DOM.link,
                         'wrap-anywhere',
                         // `!`: `.toc-drag-card .toc__link` sets its own colour, unlayered.
                         !activeItem.textContent.trim() && 'text-[var(--pad-placeholder-ink)]!'

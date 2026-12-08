@@ -1,3 +1,4 @@
+import { isWithinTocRowOrHeader, tocFocusTarget } from '@components/toc/tocDom'
 import {
   findNextUnreadChannelId,
   getVisibleChannelIds,
@@ -134,9 +135,7 @@ export function useDesktopChatShortcuts(): void {
 
         const fromComposer =
           event.target instanceof Element && Boolean(event.target.closest('[data-chatroom-editor]'))
-        const fromTocRow =
-          event.target instanceof Element &&
-          Boolean(event.target.closest('.toc__row-link, .toc__header'))
+        const fromTocRow = isWithinTocRowOrHeader(event.target)
 
         event.preventDefault()
         headingChat.open({
@@ -152,15 +151,9 @@ export function useDesktopChatShortcuts(): void {
           focusRaf = window.requestAnimationFrame(() => {
             focusRaf = null
             if (useChatStore.getState().chatRoom.headingId !== nextId) return
-            const escaped =
-              typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-                ? CSS.escape(nextId)
-                : nextId
-            const targetRow =
-              nextId === workspaceId
-                ? document.querySelector<HTMLElement>('.toc__header a, .toc__header button')
-                : document.querySelector<HTMLElement>(`.toc__row-link[data-id="${escaped}"]`)
-            targetRow?.focus({ preventScroll: true })
+            tocFocusTarget(nextId, { isHeader: nextId === workspaceId })?.focus({
+              preventScroll: true
+            })
           })
         }
       }

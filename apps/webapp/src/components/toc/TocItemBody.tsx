@@ -12,7 +12,7 @@ import { twMerge } from '@utils/twMerge'
 import { memo, type MouseEvent, type ReactNode, useCallback, useMemo } from 'react'
 
 import { tocActions } from './hooks'
-import { TOC_CLASSES } from './tocClasses'
+import { TOC_DOM } from './tocDom'
 import { TocRow } from './TocRow'
 import { TocRowTrail } from './TocRowTrail'
 import { useTocSurface } from './TocSurfaceContext'
@@ -98,13 +98,9 @@ function TocItemBodyComponent({
     (e: MouseEvent) => {
       e.preventDefault()
       e.stopPropagation()
-      if (isDesktop && e.shiftKey) {
-        headingChat.openFloating(item.id)
-        return
-      }
-      headingChat.open({
-        kind: 'heading',
+      headingChat.openFromTrigger({
         headingId: item.id,
+        shiftKey: e.shiftKey,
         toggle: true,
         focusComposer: isDesktop
       })
@@ -120,6 +116,8 @@ function TocItemBodyComponent({
     isDragging && 'is-dragging'
   )
 
+  const rowTitle = headingLabel({ text: item.textContent, level: item.level })
+
   // WCAG 2.2 SC 2.5.8: desktop fold button is 24x24px (`size-6`) beside whole-row channel clicks.
   const foldSize = isDesktop ? 'size-6' : 'size-11 min-h-11 min-w-11'
   // A desktop leaf has no fold slot, so its title takes the space (ruling update
@@ -128,16 +126,16 @@ function TocItemBodyComponent({
     <button
       type="button"
       className={twMerge(
-        TOC_CLASSES.foldBtn,
+        TOC_DOM.foldBtn,
         'inline-flex shrink-0 items-center justify-center',
         foldSize,
         item.open ? 'opened' : 'closed'
       )}
-      data-toc-tip={isDesktop ? 'Toggle' : undefined}
+      data-toc-tip={isDesktop ? (item.open ? 'Fold section' : 'Unfold section') : undefined}
       data-toc-tip-placement={isDesktop ? 'top' : undefined}
       onClick={handleToggle}
       aria-expanded={item.open}
-      aria-label={item.open ? 'Collapse section' : 'Expand section'}>
+      aria-label={item.open ? `Fold ${rowTitle}` : `Unfold ${rowTitle}`}>
       <Icons.chevronRight size={18} className="fill-none stroke-current" aria-hidden />
     </button>
   ) : isDesktop ? null : (
@@ -147,12 +145,12 @@ function TocItemBodyComponent({
   const leading =
     isDesktop && draggable ? (
       <>
-        <span className={TOC_CLASSES.levelBadge}>H{item.level}</span>
+        <span className="toc__level-badge">H{item.level}</span>
         {canDrag && (
           <span className="relative flex shrink-0 items-center self-stretch">
             <button
               type="button"
-              className={TOC_CLASSES.dragHandle}
+              className={TOC_DOM.dragHandle}
               aria-label="Drag to reorder"
               data-toc-tip="Drag to reorder"
               data-toc-tip-placement="bottom"
@@ -167,8 +165,6 @@ function TocItemBodyComponent({
     ) : (
       fold
     )
-
-  const rowTitle = headingLabel({ text: item.textContent, level: item.level })
 
   // Full Chat 4-tier AA salience ladder (verified >= 4.5:1 across all 7 themes).
   const channelTitleClassName = isFullChat
@@ -223,7 +219,7 @@ function TocItemBodyComponent({
       />
 
       {hasChildren && (
-        <ul className={TOC_CLASSES.children}>
+        <ul className={TOC_DOM.children}>
           {nestedNodes.map((node) =>
             isDesktop && renderChild ? (
               renderChild(node)

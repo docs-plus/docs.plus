@@ -2,7 +2,7 @@ import AppendHeadingButton from '@components/pages/document/components/AppendHea
 import React from 'react'
 
 import { useToc, useTocAutoScroll } from './hooks'
-import { TOC_CLASSES } from './tocClasses'
+import { TOC_DOM } from './tocDom'
 import { TocEmptyState } from './TocEmptyState'
 import { TocItemBody } from './TocItemBody'
 import { TocSurfaceProvider } from './TocSurfaceContext'
@@ -22,7 +22,7 @@ function TocMobileComponent({ className = '' }: TocMobileProps) {
       ) : (
         <>
           <TocSurfaceProvider density="mobile" onToggle={toggleSection}>
-            <ul className={`${TOC_CLASSES.list} menu my-2 w-full p-0`}>
+            <ul className={`${TOC_DOM.list} menu my-2 w-full p-0`}>
               {nestedItems.map(({ item, nodes }) => (
                 <TocItemBody key={item.id} item={item} nestedNodes={nodes} />
               ))}

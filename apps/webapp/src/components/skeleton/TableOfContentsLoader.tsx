@@ -8,11 +8,11 @@ import React, { type ReactNode } from 'react'
 type RowProps = { widthClassName: string; hasChildren?: boolean }
 
 // A parent keeps a blank caret slot (option-A ruling, 2026-10-09); a leaf has none (#373).
+// Desktop rows reserve no empty right-hand trail slot (hover actions float in `.toc__trail-overlay`).
 const DesktopRow = ({ widthClassName, hasChildren }: RowProps) => (
   <div className="flex min-h-8 items-center gap-1 px-3 py-1.5">
-    {hasChildren ? <span className="size-5 shrink-0" /> : <span />}
+    {hasChildren ? <span className="size-6 shrink-0" /> : <span />}
     <div className={`skeleton h-3.5 max-w-full ${widthClassName}`} />
-    <span className="size-6 shrink-0" />
   </div>
 )
 
@@ -29,7 +29,7 @@ const MobileRow = ({ widthClassName, hasChildren }: RowProps) => (
     <div className="min-w-0 flex-1">
       <div className={`skeleton h-3.5 max-w-full ${widthClassName}`} />
     </div>
-    <span className="text-base-content/60 flex size-6 shrink-0 items-center justify-center">
+    <span className="text-base-content/60 flex min-h-11 min-w-11 shrink-0 items-center justify-center">
       <Icons.chatroom size={20} className="fill-none stroke-current p-px" aria-hidden />
     </span>
   </div>
@@ -101,7 +101,6 @@ const TableOfContentsLoader = ({ density = 'desktop' }: TableOfContentsLoaderPro
           <div className="flex min-h-8 items-center gap-1 px-3 py-1.5">
             <span />
             <div className="skeleton h-4 w-36 max-w-full" />
-            <span className="size-6 shrink-0" />
           </div>
         </div>
         <Outline Row={DesktopRow} />

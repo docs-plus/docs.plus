@@ -1,7 +1,7 @@
 import { twMerge } from '@utils/twMerge'
 import type { MouseEvent, ReactNode } from 'react'
 
-import { TOC_CLASSES } from './tocClasses'
+import { TOC_DOM } from './tocDom'
 import { useTocSurface } from './TocSurfaceContext'
 
 const SECTION_CHANGED_TOOLTIP = 'Changed since you left · Right-click for changes'
@@ -14,10 +14,10 @@ type TocRowProps = {
   isActive?: boolean
   /** Scroll-spy — daisyUI `menu-focus` when not also chat-open */
   isFocused?: boolean
-  /** Section edited since frozen visit Last left — passive 3 px left `success` bar */
+  /** Section edited since frozen visit Last left — passive 3 px left `info` bar */
   hasSectionChange?: boolean
   title: string
-  /** Optional secondary line rendered inside `<a>` (keeps daisyUI's 3-grid-child contract). */
+  /** Optional secondary line rendered inside `<a>`. */
   subtitle?: ReactNode
   /** Screen-reader status appended inside `<a>` (e.g. `, 3 unread, changed since you left`). */
   srSuffix?: string
@@ -26,15 +26,12 @@ type TocRowProps = {
   leading?: ReactNode
   trail?: ReactNode
   onTitleClick: (e: MouseEvent) => void
-  /** Whole-row click target in Full Chat Mode; ignores fold chevrons, avatar stacks, and the `<a>` itself. */
+  /** Whole-row click target in Full Chat Mode; ignores fold chevrons, avatar stacks, and `<a>`. */
   onRowClick?: (e: MouseEvent) => void
   titleHref: string
 }
 
-/**
- * Menu item shell: leading | title | trail as three grid children so daisyUI
- * `.menu li > *` owns layout (no flex override). Shared by heading rows + desktop header.
- */
+/** Shared TOC item shell for heading rows and desktop sticky header. */
 export function TocRow({
   headingId,
   className,
@@ -59,7 +56,7 @@ export function TocRow({
         const target = e.target
         if (
           target instanceof Element &&
-          target.closest(`.${TOC_CLASSES.foldBtn}, .avatar-group, .${TOC_CLASSES.rowLink}`)
+          target.closest(`.${TOC_DOM.foldBtn}, .avatar-group, .${TOC_DOM.rowLink}`)
         ) {
           return
         }
@@ -67,15 +64,26 @@ export function TocRow({
       }
     : undefined
 
+  const titleNode = (
+    <span
+      className={twMerge(
+        TOC_DOM.link,
+        titleClassName,
+        titleIsPlaceholder && 'text-[var(--pad-placeholder-ink)]'
+      )}>
+      {title}
+    </span>
+  )
+
   return (
     <div
       className={twMerge(
-        TOC_CLASSES.row,
-        'group min-w-0',
+        TOC_DOM.row,
+        'group relative min-w-0',
         isDesktop ? 'min-h-8' : 'min-h-11',
         isActive && 'menu-active',
         !isFullChat && !isActive && isFocused && 'menu-focus',
-        hasSectionChange && TOC_CLASSES.rowChanged,
+        hasSectionChange && 'toc__row--changed',
         onRowClick && 'cursor-pointer',
         className
       )}
@@ -84,11 +92,11 @@ export function TocRow({
       data-toc-tip={hasSectionChange && isDesktop ? SECTION_CHANGED_TOOLTIP : undefined}
       data-toc-tip-placement={hasSectionChange && isDesktop ? 'right' : undefined}
       onClick={handleRowClick}>
-      {/* Always three grid children so menu’s auto column lands on the title. */}
+      {/* Leading + title fill 100% width; desktop trail floats in `.toc__trail-overlay`. */}
       <span className="flex min-h-5 shrink-0 items-center">{leading}</span>
       <a
         className={twMerge(
-          TOC_CLASSES.rowLink,
+          TOC_DOM.rowLink,
           'min-w-0 text-pretty hyphens-auto whitespace-normal text-inherit no-underline'
         )}
         href={titleHref}
@@ -97,29 +105,15 @@ export function TocRow({
         onClick={onTitleClick}>
         {subtitle ? (
           <span className="flex min-w-0 flex-col">
-            <span
-              className={twMerge(
-                TOC_CLASSES.link,
-                titleClassName,
-                titleIsPlaceholder && 'text-[var(--pad-placeholder-ink)]'
-              )}>
-              {title}
-            </span>
+            {titleNode}
             {subtitle}
           </span>
         ) : (
-          <span
-            className={twMerge(
-              TOC_CLASSES.link,
-              titleClassName,
-              titleIsPlaceholder && 'text-[var(--pad-placeholder-ink)]'
-            )}>
-            {title}
-          </span>
+          titleNode
         )}
         {srSuffix ? <span className="sr-only">{srSuffix}</span> : null}
       </a>
-      {trail ?? <span />}
+      {trail}
     </div>
   )
 }

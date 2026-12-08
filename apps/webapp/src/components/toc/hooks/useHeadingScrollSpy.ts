@@ -8,7 +8,7 @@ import debounce from 'lodash/debounce'
 import throttle from 'lodash/throttle'
 import { RefObject, useCallback, useEffect, useMemo, useRef } from 'react'
 
-import { tocRowElement } from '../tocClasses'
+import { tocScrollTarget } from '../tocDom'
 import { transactionRequiresTocRebuild } from '../utils/headingTransaction'
 import { outlineOf } from '../utils/outline'
 
@@ -293,11 +293,7 @@ export function useHeadingScrollSpy(
  * The lookup starts at the TOC root, so it does not walk the editor DOM. */
 function tocRowScrollTarget(id: string): Element | null {
   const root = document.querySelector('.tiptap__toc')
-  if (!root) return null
-  const row = tocRowElement(id, root)
-  if (row) return row
-  const headerMatch = root.querySelector<HTMLElement>(`.toc__header [data-id="${CSS.escape(id)}"]`)
-  return headerMatch?.closest('.toc__header') ?? null
+  return root ? tocScrollTarget(id, root) : null
 }
 
 /** Align TOC scroller to spy focus in Dock/Closed modes, or active channel in Full Chat Mode. */

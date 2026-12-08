@@ -1,7 +1,7 @@
 import type { CollisionDetection, Modifier } from '@dnd-kit/core'
 import type { TocDropTarget, TocItem } from '@types'
 
-import { tocRowMap } from '../tocClasses'
+import { tocRowMap } from '../tocDom'
 
 export interface DragRow {
   id: string
