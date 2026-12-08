@@ -1,10 +1,13 @@
 import type { DesktopChatDockSide, DesktopChatLayout } from '@types'
 import {
+  type ChannelDetailsTab,
   CHAT_DEFAULT_HEIGHT,
   CHAT_DEFAULT_WIDTH,
   createTransitionGate,
   DESKTOP_LAYOUT_TRANSITION_GATE_MS,
   type DesktopTocMode,
+  type FullChatInspectorMode,
+  INSPECTOR_AUTO_OPEN_MIN_VIEWPORT,
   persistDesktopChatDock,
   resolveDesktopPadGeometry,
   RIGHT_DOCK_WIDE_TOC_MIN_VIEWPORT,
@@ -31,7 +34,13 @@ export interface DesktopPadGeometryState {
   effectiveTocIsRail: boolean
   autoCollapsedTocToRail: boolean
   effectiveTocWidth: number
+  editorWidth: number
   effectiveChatWidth: number
+  effectiveFeedWidth: number
+  inspectorOpen: boolean
+  inspectorMode: FullChatInspectorMode
+  effectiveInspectorWidth: number
+  inspectorTab: ChannelDetailsTab
   /** Derived `min(chatStoredHeight, chatMaxHeight)` — shrinking window never clobbers stored height. */
   effectiveChatHeight: number
   tocMaxWidth: number
@@ -77,6 +86,9 @@ export interface RawGeometryInputs {
   chatStoredHeight: number
   activeDrag: ActiveDesktopDrag
   isSettlingChat: boolean
+  /** `null` until first Full Chat entry measures `.editor` or user explicitly toggles. */
+  inspectorOpen: boolean | null
+  inspectorTab: ChannelDetailsTab
 }
 
 export const transitionGate = createTransitionGate(DESKTOP_LAYOUT_TRANSITION_GATE_MS)
@@ -93,7 +105,9 @@ let raw: RawGeometryInputs = {
   chatStoredWidth: CHAT_DEFAULT_WIDTH,
   chatStoredHeight: CHAT_DEFAULT_HEIGHT,
   activeDrag: 'none',
-  isSettlingChat: false
+  isSettlingChat: false,
+  inspectorOpen: null,
+  inspectorTab: 'section'
 }
 
 let activeEditorRowEl: HTMLDivElement | null = null
@@ -115,6 +129,10 @@ export const isChatActiveDrag = (drag: ActiveDesktopDrag): boolean =>
   drag === 'chat-bottom' || drag === 'chat-right'
 
 export function deriveState(inputs: RawGeometryInputs): DesktopPadGeometryState {
+  const effectiveInspectorOpen =
+    inputs.inspectorOpen ??
+    (inputs.editorWidth > 0 && inputs.editorWidth >= INSPECTOR_AUTO_OPEN_MIN_VIEWPORT)
+
   const solved = resolveDesktopPadGeometry({
     editorWidth: inputs.editorWidth,
     viewportHeight: inputs.viewportHeight,
@@ -125,7 +143,8 @@ export function deriveState(inputs: RawGeometryInputs): DesktopPadGeometryState 
     preferredDock: inputs.preferredDock,
     chatStoredWidth: inputs.chatStoredWidth,
     chatStoredHeight: inputs.chatStoredHeight,
-    tocPinnedWideInTightBand: inputs.tocPinnedWideInTightBand
+    tocPinnedWideInTightBand: inputs.tocPinnedWideInTightBand,
+    inspectorOpen: effectiveInspectorOpen
   })
 
   const effectiveLayout: EffectiveDesktopChatLayout = inputs.chatOpen
@@ -144,7 +163,13 @@ export function deriveState(inputs: RawGeometryInputs): DesktopPadGeometryState 
     effectiveTocIsRail: solved.effectiveTocIsRail,
     autoCollapsedTocToRail: solved.autoCollapsedTocToRail,
     effectiveTocWidth: solved.effectiveTocWidth,
+    editorWidth: inputs.editorWidth,
     effectiveChatWidth: solved.effectiveChatWidth,
+    effectiveFeedWidth: solved.effectiveFeedWidth,
+    inspectorOpen: effectiveLayout === 'full' && solved.inspectorMode !== 'closed',
+    inspectorMode: effectiveLayout === 'full' ? solved.inspectorMode : 'closed',
+    effectiveInspectorWidth: effectiveLayout === 'full' ? solved.effectiveInspectorWidth : 0,
+    inspectorTab: inputs.inspectorTab,
     effectiveChatHeight: solved.effectiveChatHeight,
     tocMaxWidth: solved.tocMaxWidth,
     chatMaxWidth: solved.chatMaxWidth,
@@ -191,6 +216,15 @@ export function applyRaw(
   if (nextRaw.tocPinnedWideInTightBand && nextRaw.editorWidth >= RIGHT_DOCK_WIDE_TOC_MIN_VIEWPORT) {
     nextRaw.tocPinnedWideInTightBand = false
   }
+  // Auto-latch session inspector visibility on first Full Chat entry with a measured viewport.
+  if (
+    nextRaw.chatOpen &&
+    nextRaw.desktopLayout === 'full' &&
+    nextRaw.inspectorOpen === null &&
+    nextRaw.editorWidth > 0
+  ) {
+    nextRaw.inspectorOpen = nextRaw.editorWidth >= INSPECTOR_AUTO_OPEN_MIN_VIEWPORT
+  }
 
   const prevState = useDesktopPadGeometry.getState()
   const nextState = deriveState(nextRaw)
@@ -198,7 +232,8 @@ export function applyRaw(
 
   const layoutOrRailChanged =
     prevState.effectiveLayout !== nextState.effectiveLayout ||
-    prevState.effectiveTocIsRail !== nextState.effectiveTocIsRail
+    prevState.effectiveTocIsRail !== nextState.effectiveTocIsRail ||
+    prevState.inspectorMode !== nextState.inspectorMode
 
   // Pulse synchronously BEFORE `setState()` so Virtuoso children never observe a layout
   // change before the transition gate closes.
@@ -285,5 +320,29 @@ export const desktopPadGeometryActions = {
     const patch: Partial<RawGeometryInputs> = { editorWidth }
     if (viewportHeight !== undefined) patch.viewportHeight = viewportHeight
     applyRaw(patch)
+  },
+
+  setInspectorOpen(open: boolean): boolean {
+    const prev = useDesktopPadGeometry.getState()
+    const next = applyRaw({ inspectorOpen: open })
+    return prev.inspectorMode !== next.inspectorMode
+  },
+
+  toggleInspector(): boolean {
+    const current = useDesktopPadGeometry.getState()
+    if (current.effectiveLayout !== 'full') return false
+    const nextOpen = current.inspectorMode === 'closed'
+    applyRaw({ inspectorOpen: nextOpen })
+    return nextOpen
+  },
+
+  setInspectorTab(tab: ChannelDetailsTab): void {
+    if (raw.inspectorTab === tab) return
+    applyRaw({ inspectorTab: tab })
+  },
+
+  /** Resets session inspector state (for unit tests). */
+  resetInspectorForTests(): void {
+    applyRaw({ inspectorOpen: null, inspectorTab: 'section' })
   }
 }

@@ -8,7 +8,7 @@ import {
   PopoverTrigger
 } from '@components/ui/Popover'
 import { Icons } from '@icons'
-import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
+import { desktopPadGeometryActions, useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { selectDocumentId, selectIsSignedIn, useAuthStore, useChatStore, useStore } from '@stores'
 import { twMerge } from '@utils/twMerge'
 import dynamic from 'next/dynamic'
@@ -108,6 +108,7 @@ const DesktopToolbarContent = ({
 }: DesktopToolbarContentProps) => {
   const effectiveLayout = useDesktopPadGeometry((g) => g.effectiveLayout)
   const effectiveChatWidth = useDesktopPadGeometry((g) => g.effectiveChatWidth)
+  const storeInspectorOpen = useDesktopPadGeometry((g) => g.inspectorOpen)
   const headingId = useChatStore((state) => state.chatRoom.headingId)
   const workspaceId = useStore(selectDocumentId)
   const isSignedIn = useAuthStore(selectIsSignedIn)
@@ -145,8 +146,12 @@ const DesktopToolbarContent = ({
     }
   }, [isFoldedNotif, overflowPopover.open, overflowPopover.kind, closeOverflowPopover])
 
-  const isDetailsOpen = Boolean(detailsOpen)
-  const hasDetailsToggle = Boolean(onToggleDetails)
+  const defaultToggleDetails = useCallback(() => {
+    desktopPadGeometryActions.toggleInspector()
+  }, [])
+  const effectiveOnToggleDetails = onToggleDetails ?? (isFull ? defaultToggleDetails : undefined)
+  const isDetailsOpen = detailsOpen ?? (isFull ? storeInspectorOpen : false)
+  const hasDetailsToggle = Boolean(effectiveOnToggleDetails)
   const rovingSyncKey = `${effectiveLayout}:${isSignedIn}:${isFoldedNotif}:${hasDetailsToggle}`
   const { toolbarRef, onKeyDown, onFocusCapture } = useRovingToolbar(rovingSyncKey)
 
@@ -179,7 +184,7 @@ const DesktopToolbarContent = ({
           {!isFoldedNotif && (
             <NotificationToggle className="rounded-field size-8 min-h-8 min-w-8 p-0 pointer-coarse:size-9 pointer-coarse:min-h-9 pointer-coarse:min-w-9" />
           )}
-          {isFull && onToggleDetails && (
+          {isFull && effectiveOnToggleDetails && (
             <Button
               variant="ghost"
               shape="square"
@@ -191,8 +196,9 @@ const DesktopToolbarContent = ({
               aria-label="Toggle channel details"
               tooltip={isDetailsOpen ? 'Hide channel details' : 'Show channel details'}
               data-testid="chat-details-toggle"
+              data-chat-details-toggle="true"
               data-full-chat-only="true"
-              onClick={onToggleDetails}
+              onClick={effectiveOnToggleDetails}
               className={twMerge(
                 'text-base-content/70 hover:text-base-content hover:bg-base-300 focus-visible:ring-primary rounded-field size-8 min-h-8 min-w-8 p-0 focus-visible:ring-2 focus-visible:outline-none motion-safe:transition-colors pointer-coarse:size-9 pointer-coarse:min-h-9 pointer-coarse:min-w-9 [&_svg]:stroke-[1.75]',
                 isDetailsOpen &&
@@ -203,7 +209,7 @@ const DesktopToolbarContent = ({
           <div className="relative inline-flex">
             <MoreActionsMenu
               isDetailsOpen={isDetailsOpen}
-              onToggleDetails={onToggleDetails}
+              onToggleDetails={effectiveOnToggleDetails}
               canJumpToSection={canJumpToSection}
               suppressTooltip={overflowPopover.open}
               onOpenBookmarks={

@@ -137,6 +137,107 @@ describe('resolveDesktopPadGeometry', () => {
     expect(g.effectiveChatWidth).toBe(768 - Math.floor(768 * 0.4))
   })
 
+  it('solves all 6 Full Chat Channel details breakpoints with 0px TOC shift across 1180–1600px and >= 520px feed floor', () => {
+    const matrix: Array<{
+      editorWidth: number
+      closed: { toc: number; feed: number }
+      open: { mode: 'docked' | 'overlay'; toc: number; feed: number; inspector: number }
+    }> = [
+      {
+        editorWidth: 1600,
+        closed: { toc: 320, feed: 1280 },
+        open: { mode: 'docked', toc: 320, feed: 960, inspector: 320 }
+      },
+      {
+        editorWidth: 1440,
+        closed: { toc: 320, feed: 1120 },
+        open: { mode: 'docked', toc: 320, feed: 800, inspector: 320 }
+      },
+      {
+        editorWidth: 1280,
+        closed: { toc: 320, feed: 960 },
+        open: { mode: 'docked', toc: 320, feed: 640, inspector: 320 }
+      },
+      {
+        editorWidth: 1180,
+        closed: { toc: 320, feed: 860 },
+        open: { mode: 'docked', toc: 320, feed: 560, inspector: 300 }
+      },
+      {
+        editorWidth: 1024,
+        closed: { toc: 320, feed: 704 },
+        open: { mode: 'overlay', toc: 320, feed: 704, inspector: 320 }
+      },
+      {
+        editorWidth: 872,
+        closed: { toc: 260, feed: 612 },
+        open: { mode: 'overlay', toc: 260, feed: 612, inspector: 300 }
+      }
+    ]
+
+    for (const row of matrix) {
+      const closed = resolveDesktopPadGeometry(
+        baseInput({
+          editorWidth: row.editorWidth,
+          desktopLayout: 'full',
+          inspectorOpen: false
+        })
+      )
+      expect(closed.inspectorMode).toBe('closed')
+      expect(closed.effectiveInspectorWidth).toBe(0)
+      expect(closed.effectiveTocWidth).toBe(row.closed.toc)
+      expect(closed.effectiveFeedWidth).toBe(row.closed.feed)
+
+      const open = resolveDesktopPadGeometry(
+        baseInput({
+          editorWidth: row.editorWidth,
+          desktopLayout: 'full',
+          inspectorOpen: true
+        })
+      )
+      expect(open.inspectorMode).toBe(row.open.mode)
+      expect(open.effectiveTocWidth).toBe(row.open.toc)
+      expect(open.effectiveFeedWidth).toBe(row.open.feed)
+      expect(open.effectiveInspectorWidth).toBe(row.open.inspector)
+      expect(open.effectiveFeedWidth).toBeGreaterThanOrEqual(520)
+      expect(open.effectiveTocWidth).toBe(closed.effectiveTocWidth)
+    }
+  })
+
+  it('trims inspector toward 300px then clamps custom wide TOC toward 240px to hold the 520px Full Chat feed floor', () => {
+    const g = resolveDesktopPadGeometry(
+      baseInput({
+        editorWidth: 1200,
+        desktopLayout: 'full',
+        tocLastWideWidth: 420,
+        inspectorOpen: true
+      })
+    )
+    expect(g.inspectorMode).toBe('docked')
+    expect(g.effectiveInspectorWidth).toBe(300)
+    expect(g.effectiveTocWidth).toBe(380)
+    expect(g.effectiveFeedWidth).toBe(520)
+  })
+
+  it('auto-opens Channel details on >= 1280px, remembers session dismiss, and pulses transitionGate synchronously', () => {
+    desktopPadGeometryActions.resetInspectorForTests()
+    desktopPadGeometryActions.syncViewportMetrics(1440, 900)
+    desktopPadGeometryActions.syncChatOpen(true, 'full')
+
+    expect(useDesktopPadGeometry.getState().inspectorMode).toBe('docked')
+    expect(useDesktopPadGeometry.getState().effectiveInspectorWidth).toBe(320)
+
+    desktopPadGeometryActions.toggleInspector()
+    expect(useDesktopPadGeometry.getState().inspectorMode).toBe('closed')
+    expect(useDesktopPadGeometry.getState().isTransitioning()).toBe(true)
+
+    // Re-entering Full Chat remembers manual dismiss for the session.
+    desktopPadGeometryActions.syncChatOpen(false)
+    desktopPadGeometryActions.syncChatOpen(true, 'full')
+    expect(useDesktopPadGeometry.getState().inspectorMode).toBe('closed')
+    desktopPadGeometryActions.resetInspectorForTests()
+  })
+
   it('keeps standard 46% Wide TOC cap when chat is closed or Bottom Dock', () => {
     const closed = resolveDesktopPadGeometry(
       baseInput({ editorWidth: 1000, chatOpen: false, tocLastWideWidth: 500 })

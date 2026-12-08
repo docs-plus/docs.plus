@@ -23,6 +23,8 @@ type PanelTabBarProps<T extends string> = {
   panelId?: string
   /** Enforces 44px (`min-h-11`) touch targets (mobile sheets). */
   touchTarget?: boolean
+  /** `'segmented'` (default, L1 popovers) or `'underline'` (flush inspector tabs). */
+  variant?: 'segmented' | 'underline'
 }
 
 type IndicatorRect = { left: number; width: number }
@@ -53,7 +55,8 @@ export function PanelTabBar<T extends string>({
   className,
   idPrefix,
   panelId,
-  touchTarget = false
+  touchTarget = false,
+  variant = 'segmented'
 }: PanelTabBarProps<T>) {
   const generatedPrefix = useId()
   const prefix = idPrefix ?? generatedPrefix
@@ -122,17 +125,32 @@ export function PanelTabBar<T extends string>({
 
   // Sentence case ("In progress"); the label span is a flex item, so `::first-letter` applies.
   const labelClass = capitalize ? 'first-letter:uppercase' : undefined
+  const isUnderline = variant === 'underline'
 
   return (
-    <div className={twMerge('shrink-0 overflow-visible px-4 py-2.5', className)}>
+    <div
+      className={twMerge(
+        isUnderline
+          ? 'border-base-300/60 shrink-0 overflow-visible border-b px-4 py-0'
+          : 'shrink-0 overflow-visible px-4 py-2.5',
+        className
+      )}>
       <div
         ref={trackRef}
         role="tablist"
-        className="bg-base-300 rounded-box relative flex w-full overflow-visible p-1">
+        className={
+          isUnderline
+            ? 'relative flex w-full items-stretch gap-4 overflow-visible'
+            : 'bg-base-300 rounded-box relative flex w-full overflow-visible p-1'
+        }>
         {indicator && (
           <span
             aria-hidden
-            className="bg-base-100 rounded-field pointer-events-none absolute top-1 bottom-1 shadow-sm motion-safe:transition-[left,width] motion-safe:duration-200 motion-safe:ease-out"
+            className={
+              isUnderline
+                ? 'bg-primary pointer-events-none absolute bottom-0 h-0.5 rounded-full motion-safe:transition-[left,width] motion-safe:duration-200 motion-safe:ease-out'
+                : 'bg-base-100 rounded-field pointer-events-none absolute top-1 bottom-1 shadow-sm motion-safe:transition-[left,width] motion-safe:duration-200 motion-safe:ease-out'
+            }
             style={{ left: indicator.left, width: indicator.width }}
           />
         )}
@@ -154,11 +172,17 @@ export function PanelTabBar<T extends string>({
               onClick={() => onSelect(tab.label)}
               onKeyDown={(e) => handleKeyDown(e, index)}
               className={twMerge(
-                'rounded-field focus-visible:ring-primary relative z-10 flex flex-1 items-center justify-center px-2 py-1.5 text-sm font-medium whitespace-nowrap transition-colors duration-200 focus-visible:ring-2 focus-visible:outline-none',
-                touchTarget ? 'min-h-11' : 'min-h-9 max-md:min-h-11',
+                isUnderline
+                  ? 'focus-visible:ring-primary relative z-10 flex items-center justify-center rounded-t-sm px-0.5 py-2.5 text-sm font-medium whitespace-nowrap transition-colors duration-200 focus-visible:ring-2 focus-visible:outline-none'
+                  : 'rounded-field focus-visible:ring-primary relative z-10 flex flex-1 items-center justify-center px-2 py-1.5 text-sm font-medium whitespace-nowrap transition-colors duration-200 focus-visible:ring-2 focus-visible:outline-none',
+                touchTarget
+                  ? 'min-h-11'
+                  : isUnderline
+                    ? 'min-h-9 pointer-coarse:min-h-11'
+                    : 'min-h-9 max-md:min-h-11',
                 isActive
                   ? 'text-base-content font-semibold'
-                  : 'text-base-content/70 hover:text-base-content'
+                  : 'text-base-content/60 hover:text-base-content'
               )}>
               <span className="relative inline-flex items-center gap-1.5">
                 {tab.icon && (
@@ -170,9 +194,17 @@ export function PanelTabBar<T extends string>({
                   />
                 )}
                 <span className={labelClass}>{tab.label}</span>
-                {count !== undefined && count > 0 && (
-                  <TabCountBadge count={count} isActive={isActive} />
-                )}
+                {count !== undefined &&
+                  count > 0 &&
+                  (isUnderline ? (
+                    <span
+                      aria-hidden
+                      className="text-base-content/50 text-xs font-medium tabular-nums">
+                      {formatCappedCount(count)}
+                    </span>
+                  ) : (
+                    <TabCountBadge count={count} isActive={isActive} />
+                  ))}
               </span>
             </button>
           )

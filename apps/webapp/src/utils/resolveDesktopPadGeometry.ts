@@ -38,6 +38,20 @@ export const CHAT_MAX_WIDTH_RATIO = 0.55
 export const CHAT_WIDTH_STORAGE_KEY = 'docsy:chat-width'
 export const CHAT_DOCK_STORAGE_KEY = 'docsy:chat-dock'
 
+/** Minimum Full Chat feed column width when docked Channel details is open. */
+export const CHAT_FULL_FEED_MIN_WIDTH = 520
+export const INSPECTOR_MIN_WIDTH = 300
+export const INSPECTOR_DEFAULT_WIDTH = 320
+/** Minimum `.editor` width where Channel details docks side-by-side instead of overlaying. */
+export const INSPECTOR_DOCK_MIN_VIEWPORT = 1180
+/** Minimum `.editor` width where Channel details auto-opens on first Full Chat entry. */
+export const INSPECTOR_AUTO_OPEN_MIN_VIEWPORT = 1280
+/** Below this `.editor` width in Full Chat, an uncustomized 320px TOC softly trims to 260px. */
+export const FULL_CHAT_SOFT_TRIM_MAX_VIEWPORT = 960
+
+export type FullChatInspectorMode = 'closed' | 'docked' | 'overlay'
+export type ChannelDetailsTab = 'section' | 'people' | 'media'
+
 /** Minimum `.editor` width where Wide TOC (240) + Doc (480) + Right Dock (360) coexist. */
 export const RIGHT_DOCK_WIDE_TOC_MIN_VIEWPORT = TOC_MIN_WIDTH + MIN_DOC_WIDTH + CHAT_MIN_WIDTH
 /** Minimum `.editor` width where Tick rail (32) + Doc (480) + Right Dock (360) coexist. */
@@ -56,6 +70,8 @@ export interface DesktopPadGeometryInput {
   chatStoredWidth: number
   chatStoredHeight?: number
   tocPinnedWideInTightBand: boolean
+  /** Session-only Full Chat right inspector preference (`false` when omitted). */
+  inspectorOpen?: boolean
 }
 
 export interface DesktopPadGeometry {
@@ -65,6 +81,12 @@ export interface DesktopPadGeometry {
   autoCollapsedTocToRail: boolean
   effectiveTocWidth: number
   effectiveChatWidth: number
+  /** Feed column width inside Full Chat (equals `effectiveChatWidth` outside docked inspector). */
+  effectiveFeedWidth: number
+  /** Full Chat Channel details panel mode (`closed` outside Full Chat). */
+  inspectorMode: FullChatInspectorMode
+  /** Resolved width of `<aside id="pad-chat-details">` (`0` when closed). */
+  effectiveInspectorWidth: number
   /** Derived `min(chatStoredHeight, chatMaxHeight)` — shrinking window never clobbers stored height. */
   effectiveChatHeight: number
   tocMaxWidth: number
@@ -148,7 +170,8 @@ export function resolveDesktopPadGeometry(input: DesktopPadGeometryInput): Deskt
     preferredDock,
     chatStoredWidth,
     chatStoredHeight,
-    tocPinnedWideInTightBand
+    tocPinnedWideInTightBand,
+    inspectorOpen = false
   } = input
 
   const hasMeasuredWidth = Number.isFinite(editorWidth) && editorWidth > 0
@@ -208,17 +231,80 @@ export function resolveDesktopPadGeometry(input: DesktopPadGeometryInput): Deskt
     isTightBand
   }
 
-  // 1. Full Chat Mode: Wide TOC (capped at 40%) + Full Chat across the rest of `.editor`.
+  // 1. Full Chat Mode: Wide TOC (capped at 40%) + Full Chat across the rest of `.editor`,
+  //    plus optional docked (>= 1180px) or overlay (< 1180px) Channel details inspector.
   if (chatOpen && effectiveChatLayout === 'full') {
     const tocMaxWidth = hasMeasuredWidth
       ? Math.max(TOC_MIN_WIDTH, Math.floor(editorWidth * TOC_FULL_MAX_WIDTH_RATIO))
       : TOC_DEFAULT_WIDTH
-    const effectiveTocWidth = clamp(desiredToc, TOC_MIN_WIDTH, tocMaxWidth)
-    const effectiveChatWidth = hasMeasuredWidth ? Math.max(0, editorWidth - effectiveTocWidth) : 0
+
+    let nextToc = clamp(desiredToc, TOC_MIN_WIDTH, tocMaxWidth)
+    // Soft-trim an uncustomized 320px TOC toward 260px on narrow Full Chat viewports (< 960px).
+    if (
+      hasMeasuredWidth &&
+      editorWidth < FULL_CHAT_SOFT_TRIM_MAX_VIEWPORT &&
+      desiredToc === TOC_DEFAULT_WIDTH
+    ) {
+      nextToc = Math.min(nextToc, TOC_SOFT_TRIM_MIN)
+    }
+
+    if (!inspectorOpen) {
+      const effectiveChatWidth = hasMeasuredWidth ? Math.max(0, editorWidth - nextToc) : 0
+      return {
+        ...base,
+        effectiveTocWidth: nextToc,
+        effectiveChatWidth,
+        effectiveFeedWidth: effectiveChatWidth,
+        inspectorMode: 'closed',
+        effectiveInspectorWidth: 0,
+        tocMaxWidth,
+        chatMaxWidth: effectiveChatWidth
+      }
+    }
+
+    if (!hasMeasuredWidth || editorWidth < INSPECTOR_DOCK_MIN_VIEWPORT) {
+      const effectiveChatWidth = hasMeasuredWidth ? Math.max(0, editorWidth - nextToc) : 0
+      const overlayCap =
+        hasMeasuredWidth && editorWidth < FULL_CHAT_SOFT_TRIM_MAX_VIEWPORT
+          ? INSPECTOR_MIN_WIDTH
+          : INSPECTOR_DEFAULT_WIDTH
+      const effectiveInspectorWidth = hasMeasuredWidth
+        ? Math.min(overlayCap, Math.max(INSPECTOR_MIN_WIDTH, effectiveChatWidth - 48))
+        : INSPECTOR_DEFAULT_WIDTH
+      return {
+        ...base,
+        effectiveTocWidth: nextToc,
+        effectiveChatWidth,
+        effectiveFeedWidth: effectiveChatWidth,
+        inspectorMode: 'overlay',
+        effectiveInspectorWidth,
+        tocMaxWidth,
+        chatMaxWidth: effectiveChatWidth
+      }
+    }
+
+    // Docked inspector (>= 1180px): 320px at >= 1200px, 300px at 1180–1199px.
+    // Preserve the 520px feed floor by trimming inspector toward 300px first, then TOC toward 240px.
+    let nextInspector = editorWidth >= 1200 ? INSPECTOR_DEFAULT_WIDTH : INSPECTOR_MIN_WIDTH
+    const overflow = nextToc + nextInspector + CHAT_FULL_FEED_MIN_WIDTH - editorWidth
+    if (overflow > 0) {
+      const inspectorReduction = Math.min(overflow, nextInspector - INSPECTOR_MIN_WIDTH)
+      nextInspector -= inspectorReduction
+      const remaining = overflow - inspectorReduction
+      if (remaining > 0) {
+        nextToc = Math.max(TOC_MIN_WIDTH, nextToc - remaining)
+      }
+    }
+
+    const effectiveChatWidth = Math.max(0, editorWidth - nextToc)
+    const effectiveFeedWidth = Math.max(0, effectiveChatWidth - nextInspector)
     return {
       ...base,
-      effectiveTocWidth,
+      effectiveTocWidth: nextToc,
       effectiveChatWidth,
+      effectiveFeedWidth,
+      inspectorMode: 'docked',
+      effectiveInspectorWidth: nextInspector,
       tocMaxWidth,
       chatMaxWidth: effectiveChatWidth
     }
@@ -231,6 +317,9 @@ export function resolveDesktopPadGeometry(input: DesktopPadGeometryInput): Deskt
         ...base,
         effectiveTocWidth: desiredToc,
         effectiveChatWidth: desiredChat,
+        effectiveFeedWidth: desiredChat,
+        inspectorMode: 'closed',
+        effectiveInspectorWidth: 0,
         tocMaxWidth: TOC_DEFAULT_WIDTH,
         chatMaxWidth: CHAT_MAX_WIDTH
       }
@@ -275,6 +364,9 @@ export function resolveDesktopPadGeometry(input: DesktopPadGeometryInput): Deskt
       ...base,
       effectiveTocWidth: nextToc,
       effectiveChatWidth,
+      effectiveFeedWidth: effectiveChatWidth,
+      inspectorMode: 'closed',
+      effectiveInspectorWidth: 0,
       tocMaxWidth,
       chatMaxWidth
     }
@@ -299,6 +391,9 @@ export function resolveDesktopPadGeometry(input: DesktopPadGeometryInput): Deskt
     ...base,
     effectiveTocWidth,
     effectiveChatWidth,
+    effectiveFeedWidth: effectiveChatWidth,
+    inspectorMode: 'closed',
+    effectiveInspectorWidth: 0,
     tocMaxWidth,
     chatMaxWidth
   }

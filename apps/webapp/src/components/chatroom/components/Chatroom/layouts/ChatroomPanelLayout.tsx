@@ -1,12 +1,23 @@
+import { useOptionalChatroomContext } from '@components/chatroom/chatroomContextBase'
 import { PAD_CHAT_REGION_ID } from '@components/pages/document/components/SkipToPadMain'
 import ResizeHandle from '@components/ui/ResizeHandle'
-import { useDesktopChatSash } from '@services/desktopPadGeometry'
+import {
+  desktopPadGeometryActions,
+  useDesktopChatSash,
+  useDesktopPadGeometry
+} from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
 import { padOverlays } from '@services/padOverlays'
 import { selectDocumentId, useChatStore, useStore } from '@stores'
 import { CHAT_DEFAULT_HEIGHT, CHAT_DEFAULT_WIDTH } from '@utils/resolveDesktopPadGeometry'
 import { twMerge } from '@utils/twMerge'
+import dynamic from 'next/dynamic'
 import { useCallback, useEffect } from 'react'
+
+const ChannelDetailsPanel = dynamic(
+  () => import('@components/chatroom/components/ChannelDetails').then((m) => m.ChannelDetailsPanel),
+  { ssr: false }
+)
 
 type Props = {
   children: React.ReactNode
@@ -20,9 +31,15 @@ export const ChatroomPanelLayout = ({ children }: Props) => {
   const handleSnapClose = useCallback(() => {
     headingChat.close('interactive')
   }, [])
+  const chatroomCtx = useOptionalChatroomContext()
   const { containerRef, layout, isResizing, isContentHidden, sashProps } = useDesktopChatSash({
     onSnapClose: handleSnapClose
   })
+  const inspectorMode = useDesktopPadGeometry((g) => g.inspectorMode)
+  const effectiveInspectorWidth = useDesktopPadGeometry((g) => g.effectiveInspectorWidth)
+  const closeInspector = useCallback(() => {
+    desktopPadGeometryActions.setInspectorOpen(false)
+  }, [])
   const headingTitle = useChatStore((state) => state.chatRoom.headingPath.at(-1)?.text ?? '')
   const headingId = useChatStore((state) => state.chatRoom.headingId)
   const workspaceId = useStore(selectDocumentId)
@@ -64,46 +81,68 @@ export const ChatroomPanelLayout = ({ children }: Props) => {
       ? { width: `var(--chat-panel-width, ${CHAT_DEFAULT_WIDTH}px)` }
       : undefined
 
+  const showDetails = isFull && inspectorMode !== 'closed'
+
   return (
     <div
-      id={PAD_CHAT_REGION_ID}
-      tabIndex={-1}
       ref={containerRef}
-      role={isFull ? 'main' : 'region'}
-      data-chat-layout={layout}
-      aria-label={regionLabel}
+      style={panelStyle}
       className={twMerge(
-        'group/chat bg-base-100 focus-visible:ring-primary @container/chat flex flex-col outline-none focus-visible:ring-2 focus-visible:ring-inset motion-safe:animate-[doc-content-in_200ms_ease-out_both]',
+        'flex flex-row',
         isBottom && 'border-base-300 absolute inset-x-0 bottom-0 z-[42] w-full border-t',
         isRight && 'relative z-[40] h-full shrink-0',
         isFull && 'absolute inset-0 z-[40] size-full',
         !isBottom && !isRight && !isFull && 'min-h-0 flex-1'
-      )}
-      style={panelStyle}>
-      {sashProps && (
-        <ResizeHandle
-          data-resize-sash="chat"
-          aria-label="Resize chat panel"
-          className="z-50"
-          {...sashProps}
+      )}>
+      <div
+        id={PAD_CHAT_REGION_ID}
+        tabIndex={-1}
+        role={isFull ? 'main' : 'region'}
+        data-chat-layout={layout}
+        aria-label={regionLabel}
+        className="group/chat bg-base-100 focus-visible:ring-primary @container/chat relative flex min-h-0 min-w-0 flex-1 flex-col outline-none focus-visible:ring-2 focus-visible:ring-inset motion-safe:animate-[doc-content-in_200ms_ease-out_both]">
+        {sashProps && (
+          <ResizeHandle
+            data-resize-sash="chat"
+            aria-label="Resize chat panel"
+            className="z-50"
+            {...sashProps}
+          />
+        )}
+
+        <div
+          className={twMerge(
+            'flex min-h-0 flex-1 flex-col',
+            !isResizing &&
+              'motion-safe:transition-opacity motion-safe:duration-[var(--motion-overlay-in)] motion-safe:ease-out',
+            isContentHidden ? 'pointer-events-none overflow-hidden opacity-0' : 'opacity-100'
+          )}>
+          {children}
+        </div>
+
+        {/* Portal target for the message hover menu — lives inside the
+            chatroom panel's stacking context so the menu's z-30 plays
+            inside the same context as the toolbar and jump-to-present (both z-40).
+            Empty by default; FloatingPortal appends children at runtime. */}
+        <div ref={chatroomCtx?.hoverPortalRef} data-chat-hover-portal="true" />
+      </div>
+
+      {showDetails && inspectorMode === 'overlay' && (
+        <div
+          aria-hidden="true"
+          data-testid="chat-details-scrim"
+          onClick={closeInspector}
+          className="bg-base-content/15 absolute inset-x-0 top-12 bottom-0 z-[43] pointer-coarse:top-[52px]"
         />
       )}
 
-      <div
-        className={twMerge(
-          'flex min-h-0 flex-1 flex-col',
-          !isResizing &&
-            'motion-safe:transition-opacity motion-safe:duration-[var(--motion-overlay-in)] motion-safe:ease-out',
-          isContentHidden ? 'pointer-events-none overflow-hidden opacity-0' : 'opacity-100'
-        )}>
-        {children}
-      </div>
-
-      {/* Portal target for the message hover menu — lives inside the
-          chatroom panel's stacking context so the menu's z-30 plays
-          inside the same context as the toolbar and jump-to-present (both z-40).
-          Empty by default; FloatingPortal appends children at runtime. */}
-      <div id="chat-hover-portal" />
+      {showDetails && (
+        <ChannelDetailsPanel
+          mode={inspectorMode}
+          width={effectiveInspectorWidth}
+          onClose={closeInspector}
+        />
+      )}
     </div>
   )
 }
