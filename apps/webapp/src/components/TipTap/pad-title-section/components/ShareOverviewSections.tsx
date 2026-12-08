@@ -6,18 +6,9 @@ import Select, { type SelectOption } from '@components/ui/Select'
 import { TextLine } from '@components/ui/TextLine'
 import { Icons } from '@icons'
 import { resolveDisplayName } from '@utils/avatarFace'
-import {
-  type DocumentGeneralAccess,
-  type DocumentGrantRole,
-  formatAccessRoleLabel
-} from '@utils/documentAccessPolicy'
+import { formatAccessRoleLabel } from '@utils/documentAccessPolicy'
 
-import type {
-  ShareAccessState,
-  SharePeopleState,
-  ShareSurfaceState,
-  ShareSurfaceVariant
-} from '../types'
+import type { ShareAccessState, SharePeopleState, ShareSurfaceState } from '../types'
 import {
   COLLABORATOR_ROLE_OPTIONS,
   formatShortExpiryDate,
@@ -48,24 +39,22 @@ const GENERAL_ACCESS_SELECT_OPTIONS: SelectOption[] = GENERAL_ACCESS_OPTIONS.map
   label: opt.label
 }))
 
-interface SharePeopleSectionProps {
-  variant: ShareSurfaceVariant
+type SharePeopleSectionProps = {
   people: SharePeopleState
   access: Pick<ShareAccessState, 'isOwner' | 'canManage'>
   onSignIn: () => void
-  onSelectGrant?: (userId: string) => void
-  onSelectPending?: (inviteId: string) => void
-}
+} & (
+  | { variant: 'popover' }
+  | {
+      variant: 'sheet'
+      onSelectGrant: (userId: string) => void
+      onSelectPending: (inviteId: string) => void
+    }
+)
 
-function SharePeopleSection({
-  variant,
-  people,
-  access,
-  onSignIn,
-  onSelectGrant,
-  onSelectPending
-}: SharePeopleSectionProps) {
-  const isSheet = variant === 'sheet'
+function SharePeopleSection(props: SharePeopleSectionProps) {
+  const { people, access, onSignIn } = props
+  const isSheet = props.variant === 'sheet'
   const pendingBusy = people.pendingAction !== null
 
   return (
@@ -178,7 +167,7 @@ function SharePeopleSection({
               </div>
             )
 
-            if (isSheet) {
+            if (props.variant === 'sheet') {
               const sheetTrailing = (
                 <span className="text-meta text-base-content/70 flex shrink-0 items-center gap-1">
                   <span>{formatAccessRoleLabel(grant.role)}</span>
@@ -192,7 +181,7 @@ function SharePeopleSection({
                   {interactive ? (
                     <button
                       type="button"
-                      onClick={() => onSelectGrant?.(grant.userId)}
+                      onClick={() => props.onSelectGrant(grant.userId)}
                       className="rounded-field hover:bg-base-200 focus-visible:ring-primary flex min-h-11 w-full items-center justify-between gap-2.5 px-2 py-1.5 transition-colors focus-visible:ring-2 focus-visible:outline-none">
                       {personIdentity}
                       {sheetTrailing}
@@ -220,8 +209,13 @@ function SharePeopleSection({
                     onChange={(nextVal) => {
                       if (nextVal === REMOVE_ACCESS_OPTION_VALUE) {
                         people.removeGrant(grant)
-                      } else {
-                        void people.updateGrantRole(grant, nextVal as DocumentGrantRole)
+                        return
+                      }
+                      const roleOption = COLLABORATOR_ROLE_OPTIONS.find(
+                        (opt) => opt.value === nextVal
+                      )
+                      if (roleOption) {
+                        void people.updateGrantRole(grant, roleOption.value)
                       }
                     }}
                     options={ROLE_SELECT_OPTIONS}
@@ -237,11 +231,11 @@ function SharePeopleSection({
 
           {access.canManage
             ? people.pendingInvites.map((invite) =>
-                isSheet ? (
+                props.variant === 'sheet' ? (
                   <PendingInviteSheetRow
                     key={invite.id}
                     invite={invite}
-                    onSelect={() => onSelectPending?.(invite.id)}
+                    onSelect={() => props.onSelectPending(invite.id)}
                   />
                 ) : (
                   <PendingInviteDesktopRow
@@ -275,20 +269,13 @@ function SharePeopleSection({
   )
 }
 
-interface ShareGeneralAccessSectionProps {
-  variant: ShareSurfaceVariant
+type ShareGeneralAccessSectionProps = {
   access: ShareAccessState
   ownerName: string
-  onMobileOpen?: () => void
-}
+} & ({ variant: 'popover' } | { variant: 'sheet'; onMobileOpen: () => void })
 
-function ShareGeneralAccessSection({
-  variant,
-  access,
-  ownerName,
-  onMobileOpen
-}: ShareGeneralAccessSectionProps) {
-  const isSheet = variant === 'sheet'
+function ShareGeneralAccessSection(props: ShareGeneralAccessSectionProps) {
+  const { access, ownerName } = props
   const AccessGlyph = getGeneralAccessIcon(access.general)
   const accessOption = getGeneralAccessOption(access.general)
 
@@ -297,10 +284,10 @@ function ShareGeneralAccessSection({
       <ListGroupLabel as="h3">General access</ListGroupLabel>
 
       {access.isOwner ? (
-        isSheet ? (
+        props.variant === 'sheet' ? (
           <button
             type="button"
-            onClick={onMobileOpen}
+            onClick={props.onMobileOpen}
             className="rounded-field border-base-300 hover:bg-base-200 focus-visible:ring-primary flex min-h-11 w-full items-center justify-between gap-3 border px-3 py-2.5 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none">
             <span className="flex min-w-0 flex-1 items-center gap-2.5">
               <AccessGlyph size={18} className="text-base-content/70 shrink-0" aria-hidden="true" />
@@ -318,7 +305,12 @@ function ShareGeneralAccessSection({
               aria-label="General access"
               value={access.general}
               disabled={access.isUpdatingGeneral}
-              onChange={(nextVal) => access.changeGeneral(nextVal as DocumentGeneralAccess)}
+              onChange={(nextVal) => {
+                const generalOption = GENERAL_ACCESS_OPTIONS.find((opt) => opt.value === nextVal)
+                if (generalOption) {
+                  access.changeGeneral(generalOption.value)
+                }
+              }}
               options={GENERAL_ACCESS_SELECT_OPTIONS}
             />
             <p role="status" className="text-meta text-base-content/60">
@@ -326,7 +318,7 @@ function ShareGeneralAccessSection({
             </p>
           </div>
         )
-      ) : isSheet ? (
+      ) : props.variant === 'sheet' ? (
         <div className="flex min-h-11 items-start gap-2.5 py-1">
           <AccessGlyph
             size={18}
@@ -392,14 +384,23 @@ export function ShareOverviewSections(props: ShareOverviewSectionsProps) {
       ) : null}
 
       {!document.isOpenDocument ? (
-        <SharePeopleSection
-          variant={props.variant}
-          people={people}
-          access={access}
-          onSignIn={document.signIn}
-          onSelectGrant={props.variant === 'sheet' ? props.onSelectGrant : undefined}
-          onSelectPending={props.variant === 'sheet' ? props.onSelectPending : undefined}
-        />
+        props.variant === 'sheet' ? (
+          <SharePeopleSection
+            variant="sheet"
+            people={people}
+            access={access}
+            onSignIn={document.signIn}
+            onSelectGrant={props.onSelectGrant}
+            onSelectPending={props.onSelectPending}
+          />
+        ) : (
+          <SharePeopleSection
+            variant="popover"
+            people={people}
+            access={access}
+            onSignIn={document.signIn}
+          />
+        )
       ) : null}
 
       {access.canManage ? (
@@ -415,12 +416,20 @@ export function ShareOverviewSections(props: ShareOverviewSectionsProps) {
       ) : null}
 
       {!document.isOpenDocument ? (
-        <ShareGeneralAccessSection
-          variant={props.variant}
-          access={access}
-          ownerName={people.ownerName}
-          onMobileOpen={props.variant === 'sheet' ? props.onOpenGeneralAccess : undefined}
-        />
+        props.variant === 'sheet' ? (
+          <ShareGeneralAccessSection
+            variant="sheet"
+            access={access}
+            ownerName={people.ownerName}
+            onMobileOpen={props.onOpenGeneralAccess}
+          />
+        ) : (
+          <ShareGeneralAccessSection
+            variant="popover"
+            access={access}
+            ownerName={people.ownerName}
+          />
+        )
       ) : null}
     </>
   )
