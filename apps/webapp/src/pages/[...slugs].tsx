@@ -30,6 +30,11 @@ const ChunkLoadError = () => (
   </div>
 )
 
+// Start fetching the DocumentPage chunk at module load so it overlaps `_app` hydration (#733).
+if (typeof window !== 'undefined') {
+  void import('@components/pages/document/DocumentPage').catch(() => {})
+}
+
 const DocumentPage = dynamic(() => import('@components/pages/document/DocumentPage'), {
   ssr: false,
   loading: ({ error }) => (error ? <ChunkLoadError /> : null)
