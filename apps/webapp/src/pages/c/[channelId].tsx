@@ -22,6 +22,13 @@ function bootstrapE2EChannel(channelId: string, fetchMsgsFromId?: string | null)
   // Cypress seeds the browser session; do not replace it with an invalid JWT.
 
   useChatStore.getState().setChatRoom(channelId, E2E_DOCUMENT_ID, fetchMsgsFromId ?? undefined)
+  if (channelId !== E2E_DOCUMENT_ID) {
+    useChatStore
+      .getState()
+      .setOrUpdateChatRoom('headingPath', [
+        { id: channelId, text: channelId, url: `/c/${channelId}` }
+      ])
+  }
   useChatStore.getState().bootstrapChannel(
     channelId,
     {

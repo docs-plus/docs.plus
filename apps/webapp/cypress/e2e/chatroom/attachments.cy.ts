@@ -767,7 +767,9 @@ describe('chatroom attachments', () => {
         expect($rows.toArray().map((row) => row.getAttribute('aria-label'))).to.deep.equal([
           'Copy link',
           'Download',
+          'Bookmark',
           'Copy to doc',
+          'Reply in thread',
           'Edit',
           'Delete'
         ])
