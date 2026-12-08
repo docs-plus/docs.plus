@@ -15,6 +15,7 @@ import type {
   EmailInviteSummary,
   InviteLinkExpiryDays,
   InviteLinkRole,
+  SendEmailInvitesInput,
   SendEmailInvitesResponse
 } from '../types'
 import {
@@ -235,17 +236,7 @@ export function useDocumentInvites(documentId: string | undefined) {
   const sendEmail = useShareMutation({
     mutationKey: ['documentInvites', 'sendEmail', documentId],
     fallbackError: 'Couldn’t send invites',
-    mutationFn: async ({
-      emails,
-      role,
-      note,
-      notify
-    }: {
-      emails: string[]
-      role: DocumentGrantRole
-      note?: string
-      notify: boolean
-    }) => {
+    mutationFn: async ({ emails, role, note, notify }: SendEmailInvitesInput) => {
       const id = encodeURIComponent(requireDocumentId())
       const trimmedNote = note?.trim()
       const body: Record<string, unknown> = { emails, role, notify }

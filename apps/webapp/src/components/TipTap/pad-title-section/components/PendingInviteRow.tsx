@@ -6,7 +6,7 @@ import { type DocumentGrantRole, formatAccessRoleLabel } from '@utils/documentAc
 import { twMerge } from '@utils/twMerge'
 import type { ReactNode } from 'react'
 
-import type { PendingEmailInvite } from '../types'
+import type { PendingEmailInvite, PendingInviteAction } from '../types'
 import { COLLABORATOR_ROLE_OPTIONS, formatShortExpiryDate } from '../utils/shareConfig'
 import { ShareRadioGroup } from './ShareRadioGroup'
 
@@ -124,9 +124,7 @@ interface PendingInviteDetailViewProps {
   onRoleChange: (role: DocumentGrantRole) => Promise<void>
   onResend: () => Promise<void>
   onCancel: () => Promise<void>
-  isUpdatingRole: boolean
-  isResending: boolean
-  isCancelling: boolean
+  pendingAction: PendingInviteAction
 }
 
 /** Mobile drill-in view for one pending invite; renders the email once in the sheet header only. */
@@ -137,9 +135,7 @@ export function PendingInviteDetailView({
   onRoleChange,
   onResend,
   onCancel,
-  isUpdatingRole,
-  isResending,
-  isCancelling
+  pendingAction
 }: PendingInviteDetailViewProps) {
   if (!invite) {
     return (
@@ -151,7 +147,9 @@ export function PendingInviteDetailView({
     )
   }
 
-  const busy = isUpdatingRole || isResending || isCancelling
+  const busy = pendingAction !== null
+  const isResending = pendingAction === 'resend'
+  const isCancelling = pendingAction === 'cancel'
 
   return (
     <SheetLayout title={invite.email} leading={leading} onClose={onClose} fillHeight body="stack">

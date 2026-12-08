@@ -3,6 +3,7 @@ import type {
   DocumentInviteLink,
   DocumentInviteLinkRole,
   DocumentPeopleData,
+  DocumentPersonProfile,
   DocumentSharingGrant,
   DocumentVisitorPerson,
   PendingEmailInvite
@@ -11,7 +12,7 @@ import type { DocumentGeneralAccess, DocumentGrantRole } from '@utils/documentAc
 import type { DocumentAgentAccessPolicy } from '@utils/fetchDocument'
 import type { IconType } from 'react-icons'
 
-export type { DocumentInviteLink, DocumentSharingGrant, PendingEmailInvite }
+export type { DocumentInviteLink, DocumentPersonProfile, DocumentSharingGrant, PendingEmailInvite }
 export type DocumentSharingData = DocumentPeopleData
 export type InviteLinkRole = DocumentInviteLinkRole
 
@@ -31,7 +32,7 @@ export type ShareSheetView =
 
 export type InviteLinkExpiryDays = 1 | 7 | 30
 
-export type EmailInviteItemStatus =
+type EmailInviteItemStatus =
   | 'granted'
   | 'invited'
   | 'skipped-self'
@@ -101,7 +102,6 @@ export interface ShareTarget {
 export interface GeneralAccessOption {
   value: DocumentGeneralAccess
   label: string
-  shortLabel: string
   helper: string
 }
 
@@ -121,6 +121,83 @@ export interface ShareRadioOption<T extends string> {
 
 export type ShareSurfaceVariant = 'popover' | 'sheet'
 
+export interface SendEmailInvitesInput {
+  emails: string[]
+  role: DocumentGrantRole
+  note?: string
+  notify: boolean
+}
+
+export type PendingInviteAction = 'role' | 'resend' | 'cancel' | null
+
+export interface ShareDocumentState {
+  id: string | undefined
+  title: string
+  shareUrl: string
+  isOpenDocument: boolean
+  showTabs: boolean
+  visibleTab: ShareTab
+  setActiveTab: (tab: ShareTab) => void
+  linkCopied: boolean
+  copyLinkVariant: 'success' | 'cancel' | 'primary'
+  canNativeShare: boolean
+  copyLink: () => void
+  nativeShare: () => void
+  signIn: () => void
+}
+
+export interface SharePeopleState {
+  isSignedIn: boolean
+  isAuthServiceAvailable: boolean
+  isLoading: boolean
+  isError: boolean
+  isFetching: boolean
+  retry: () => void
+  viewerId: string | undefined
+  ownerId: string | null | undefined
+  ownerProfile: DocumentPersonProfile | null
+  ownerName: string
+  count: number
+  grants: readonly DocumentSharingGrant[]
+  pendingInvites: readonly PendingEmailInvite[]
+  hasCollaboratorEmails: boolean
+  hasActiveSelfGrant: boolean
+  grantBusy: boolean
+  pendingAction: PendingInviteAction
+  isSendingInvites: boolean
+  copyEmails: () => void
+  leaveDocument: () => void
+  sendInvites: (input: SendEmailInvitesInput) => Promise<boolean>
+  updateGrantRole: (grant: DocumentSharingGrant, role: DocumentGrantRole) => Promise<boolean>
+  removeGrant: (grant: DocumentSharingGrant, onRemoved?: () => void) => void
+  updatePendingRole: (inviteId: string, role: DocumentGrantRole) => Promise<boolean>
+  resendPending: (inviteId: string) => Promise<void>
+  cancelPending: (inviteId: string) => Promise<boolean>
+}
+
+export interface ShareAccessState {
+  general: DocumentGeneralAccess
+  isOwner: boolean
+  canManage: boolean
+  isUpdatingGeneral: boolean
+  isSwitchingToInviteOnly: boolean
+  recentSwitchGroups: RecentSwitchGroups
+  changeGeneral: (
+    next: DocumentGeneralAccess,
+    callbacks?: {
+      onSwitchInviteOnly?: () => void
+      onUpdated?: () => void
+    }
+  ) => void
+  confirmSwitchToInviteOnly: (
+    editorChoice: RecentEditorChoice,
+    visitorChoice: RecentVisitorChoice
+  ) => Promise<boolean>
+  agentPolicy: DocumentAgentAccessPolicy
+  isUpdatingAgentPolicy: boolean
+  updateAgentPolicy: (next: DocumentAgentAccessPolicy) => void
+}
+
 export interface ShareInviteLinkState {
   allowedRoles: readonly InviteLinkRoleOption[]
   primaryLink: DocumentInviteLink | null
@@ -135,4 +212,11 @@ export interface ShareInviteLinkState {
   selectRole: (role: InviteLinkRole) => void
   selectExpiry: (days: InviteLinkExpiryDays) => void
   reset: () => void
+}
+
+export interface ShareSurfaceState {
+  document: ShareDocumentState
+  people: SharePeopleState
+  access: ShareAccessState
+  inviteLink: ShareInviteLinkState
 }

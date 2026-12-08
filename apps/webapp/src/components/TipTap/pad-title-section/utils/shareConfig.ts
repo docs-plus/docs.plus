@@ -27,7 +27,6 @@ import type {
   SwitchInviteOnlyKeepEntry
 } from '../types'
 
-export const REMOVE_ACCESS_OPTION_VALUE = '__remove__'
 export const MAX_EMAIL_INVITES_PER_REQUEST = 10
 export const DEFAULT_INVITE_LINK_EXPIRY_DAYS: InviteLinkExpiryDays = 7
 export const SHARE_TABS = [{ label: 'Share' }, { label: 'Publish' }] as const
@@ -51,25 +50,21 @@ export const GENERAL_ACCESS_OPTIONS: readonly GeneralAccessOption[] = [
   {
     value: 'invite',
     label: 'Invite only',
-    shortLabel: 'Invite only',
     helper: 'Only people with access can open with the link.'
   },
   {
     value: 'view',
     label: 'Anyone with the link can view',
-    shortLabel: 'Can view',
     helper: 'Anyone on the internet with the link can read this document.'
   },
   {
     value: 'comment',
     label: 'Anyone with the link can comment',
-    shortLabel: 'Can comment',
     helper: 'Anyone on the internet with the link can read and comment.'
   },
   {
     value: 'edit',
     label: 'Anyone with the link can edit',
-    shortLabel: 'Can edit',
     helper: 'Anyone on the internet with the link can edit this document.'
   }
 ]

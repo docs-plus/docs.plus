@@ -952,5 +952,102 @@ describe('Share invites and chip composer', () => {
       expect(screen.getByRole('heading', { name: 'Add people' })).toBeInTheDocument()
       expect(container.querySelectorAll('.btn-primary')).toHaveLength(1)
     })
+
+    it('routes ShareSheet personAccess and generalAccess -> switchInviteOnly drill-ins through the narrowed Share state', async () => {
+      const RECENT_EDITOR_ID = '44444444-4444-4444-8444-444444444444'
+      seedUser(OWNER_ID)
+      seedDoc({
+        generalAccess: 'edit',
+        isPrivate: false,
+        readOnly: false,
+        effectiveRole: 'owner'
+      })
+
+      const requests: { url: string; method: string; body?: unknown }[] = []
+      global.fetch = jest.fn(async (input, init) => {
+        const url = String(input)
+        const method = init?.method ?? 'GET'
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined
+        requests.push({ url, method, body })
+        if (url.endsWith('/people')) {
+          return {
+            ok: true,
+            json: async () => ({
+              success: true,
+              data: makePeoplePayload({
+                generalAccess: 'edit',
+                effectiveRole: 'owner',
+                editors: [
+                  {
+                    userId: RECENT_EDITOR_ID,
+                    profile: { id: RECENT_EDITOR_ID, display_name: 'Eve Editor' },
+                    lastEditAt: '2026-12-02T10:00:00.000Z',
+                    isOwner: false
+                  }
+                ]
+              })
+            })
+          } as Response
+        }
+        return { ok: true, json: async () => ({ success: true, data: { ok: true } }) } as Response
+      }) as unknown as typeof fetch
+
+      renderWithProviders(<ShareSheet />)
+      await waitFor(() => expect(screen.getByText('People with access · 2')).toBeInTheDocument())
+
+      // Drill into personAccess, change Bob Collab to Can edit, and confirm return to overview.
+      fireEvent.click(screen.getByRole('button', { name: /Bob Collab/i }))
+      expect(screen.getByRole('heading', { name: 'Bob Collab' })).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('radio', { name: 'Can edit' }))
+      await waitFor(() =>
+        expect(requests).toContainEqual({
+          url: `http://rest.test/api/documents/doc-invite-1/grants/${COLLAB_ID}`,
+          method: 'PATCH',
+          body: { role: 'edit' }
+        })
+      )
+      await waitFor(() =>
+        expect(screen.getByRole('heading', { name: 'Share “Design Spec”' })).toBeInTheDocument()
+      )
+
+      // Drill into personAccess again and confirm Remove access... sends DELETE.
+      fireEvent.click(screen.getByRole('button', { name: /Bob Collab/i }))
+      fireEvent.click(screen.getByRole('button', { name: 'Remove access…' }))
+      const removeDialog = screen
+        .getByText('Remove access?')
+        .closest('[role="alertdialog"]') as HTMLElement
+      fireEvent.click(within(removeDialog).getByRole('button', { name: 'Remove access' }))
+      await waitFor(() =>
+        expect(requests).toContainEqual({
+          url: `http://rest.test/api/documents/doc-invite-1/grants/${COLLAB_ID}`,
+          method: 'DELETE',
+          body: undefined
+        })
+      )
+      await waitFor(() =>
+        expect(screen.getByRole('heading', { name: 'Share “Design Spec”' })).toBeInTheDocument()
+      )
+
+      // Drill into General access -> Invite only -> switchInviteOnly and confirm keep list + slug.
+      fireEvent.click(screen.getByRole('button', { name: /Anyone with the link can edit/i }))
+      expect(screen.getByRole('heading', { name: 'General access' })).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('radio', { name: /Invite only/i }))
+      expect(screen.getByRole('heading', { name: 'Switch to Invite only?' })).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Switch to Invite only' }))
+
+      await waitFor(() =>
+        expect(requests).toContainEqual({
+          url: 'http://rest.test/api/documents/doc-invite-1/invite-only',
+          method: 'POST',
+          body: {
+            keep: [{ userId: RECENT_EDITOR_ID, role: 'edit' }],
+            slug: 'test-doc'
+          }
+        })
+      )
+      await waitFor(() =>
+        expect(screen.getByRole('heading', { name: 'Share “Design Spec”' })).toBeInTheDocument()
+      )
+    })
   })
 })

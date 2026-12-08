@@ -13,9 +13,9 @@ import {
 } from '@utils/documentAccessPolicy'
 
 import type {
-  DocumentSharingData,
-  DocumentSharingGrant,
-  PendingEmailInvite,
+  ShareAccessState,
+  SharePeopleState,
+  ShareSurfaceState,
   ShareSurfaceVariant
 } from '../types'
 import {
@@ -24,10 +24,14 @@ import {
   GENERAL_ACCESS_OPTIONS,
   getGeneralAccessIcon,
   getGeneralAccessOption,
-  hasLinkFloorOverride,
-  REMOVE_ACCESS_OPTION_VALUE
+  hasLinkFloorOverride
 } from '../utils/shareConfig'
+import { AddPeopleTrigger } from './AddPeopleComposeView'
+import { InviteLinkSection, InviteLinkSheetTrigger } from './InviteLinkSection'
+import { OpenDocumentNotice } from './OpenDocumentNotice'
 import { PendingInviteDesktopRow, PendingInviteSheetRow } from './PendingInviteRow'
+
+const REMOVE_ACCESS_OPTION_VALUE = '__remove__'
 
 const ROLE_SELECT_OPTIONS: SelectOption[] = [
   ...COLLABORATOR_ROLE_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label })),
@@ -46,80 +50,38 @@ const GENERAL_ACCESS_SELECT_OPTIONS: SelectOption[] = GENERAL_ACCESS_OPTIONS.map
 
 interface SharePeopleSectionProps {
   variant: ShareSurfaceVariant
-  isSignedIn: boolean
-  isAuthServiceAvailable: boolean
-  isLoading: boolean
-  isError: boolean
-  isFetching: boolean
-  onRefetch: () => void
-  ownerId: string | null | undefined
-  ownerProfile: DocumentSharingData['editors'][number]['profile'] | null
-  ownerName: string
-  isOwner: boolean
-  profileId: string | undefined
-  peopleCount: number
-  activeGrants: readonly DocumentSharingGrant[]
-  pendingInvites: readonly PendingEmailInvite[]
-  canManageAccess: boolean
-  collaboratorEmails: readonly string[]
-  onCopyEmails: () => void
+  people: SharePeopleState
+  access: Pick<ShareAccessState, 'isOwner' | 'canManage'>
   onSignIn: () => void
-  grantBusy?: boolean
-  pendingBusy?: boolean
-  onGrantRoleChange?: (grant: DocumentSharingGrant, nextValue: string) => void
-  onPendingRoleChange?: (inviteId: string, role: DocumentGrantRole) => void
-  onPendingResend?: (inviteId: string) => void
-  onPendingCancel?: (inviteId: string) => void
   onSelectGrant?: (userId: string) => void
   onSelectPending?: (inviteId: string) => void
 }
 
-/** Shared People with access section rendered by desktop SharePopover and mobile ShareSheet. */
-export function SharePeopleSection({
+function SharePeopleSection({
   variant,
-  isSignedIn,
-  isAuthServiceAvailable,
-  isLoading,
-  isError,
-  isFetching,
-  onRefetch,
-  ownerId,
-  ownerProfile,
-  ownerName,
-  isOwner,
-  profileId,
-  peopleCount,
-  activeGrants,
-  pendingInvites,
-  canManageAccess,
-  collaboratorEmails,
-  onCopyEmails,
+  people,
+  access,
   onSignIn,
-  grantBusy = false,
-  pendingBusy = false,
-  onGrantRoleChange,
-  onPendingRoleChange,
-  onPendingResend,
-  onPendingCancel,
   onSelectGrant,
   onSelectPending
 }: SharePeopleSectionProps) {
   const isSheet = variant === 'sheet'
+  const pendingBusy = people.pendingAction !== null
 
   return (
     <section className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
         <ListGroupLabel as="h3" className="tabular-nums">
-          People with access · {peopleCount}
+          People with access · {people.count}
         </ListGroupLabel>
-        {isOwner && collaboratorEmails.length > 0 ? (
-          <Button variant="quiet" onClick={onCopyEmails}>
+        {access.isOwner && people.hasCollaboratorEmails ? (
+          <Button variant="quiet" onClick={people.copyEmails}>
             Copy emails
           </Button>
         ) : null}
       </div>
 
-      {isSignedIn && isLoading ? (
+      {people.isSignedIn && people.isLoading ? (
         <div className="flex flex-col gap-2" aria-hidden>
           {Array.from({ length: 2 }, (_, idx) => (
             <div
@@ -137,17 +99,17 @@ export function SharePeopleSection({
             </div>
           ))}
         </div>
-      ) : isSignedIn && isError ? (
+      ) : people.isSignedIn && people.isError ? (
         <EmptyState
           layout="inline"
           tone="error"
           title="Couldn’t load people."
-          onRetry={onRefetch}
-          retrying={isFetching}
+          onRetry={people.retry}
+          retrying={people.isFetching}
         />
       ) : (
         <ul role="list" className="flex flex-col gap-1">
-          {ownerId ? (
+          {people.ownerId ? (
             <li
               className={
                 isSheet
@@ -158,16 +120,18 @@ export function SharePeopleSection({
                 <Avatar
                   size="sm"
                   clickable={false}
-                  face={ownerProfile}
-                  alt={ownerName}
+                  face={people.ownerProfile}
+                  alt={people.ownerName}
                   className="shrink-0"
                 />
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="flex min-w-0 items-center gap-1 text-sm">
                     <span className="text-base-content truncate font-medium">
-                      <bdi>{ownerName}</bdi>
+                      <bdi>{people.ownerName}</bdi>
                     </span>
-                    {isOwner ? <span className="text-base-content/60 shrink-0">(you)</span> : null}
+                    {access.isOwner ? (
+                      <span className="text-base-content/60 shrink-0">(you)</span>
+                    ) : null}
                   </span>
                 </span>
               </div>
@@ -175,11 +139,11 @@ export function SharePeopleSection({
             </li>
           ) : null}
 
-          {activeGrants.map((grant) => {
-            const isSelf = Boolean(profileId && grant.userId === profileId)
+          {people.grants.map((grant) => {
+            const isSelf = Boolean(people.viewerId && grant.userId === people.viewerId)
             const personName = resolveDisplayName(grant.profile) ?? grant.email ?? 'Unknown'
             const showFloor = hasLinkFloorOverride(grant.role, grant.effectiveRole)
-            const interactive = canManageAccess && !isSelf
+            const interactive = access.canManage && !isSelf
 
             const personIdentity = (
               <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -251,9 +215,15 @@ export function SharePeopleSection({
                     size="sm"
                     aria-label={`Access level for ${personName}`}
                     value={grant.role}
-                    disabled={grantBusy}
+                    disabled={people.grantBusy}
                     wrapperClassName="w-36 shrink-0"
-                    onChange={(nextVal) => onGrantRoleChange?.(grant, nextVal)}
+                    onChange={(nextVal) => {
+                      if (nextVal === REMOVE_ACCESS_OPTION_VALUE) {
+                        people.removeGrant(grant)
+                      } else {
+                        void people.updateGrantRole(grant, nextVal as DocumentGrantRole)
+                      }
+                    }}
                     options={ROLE_SELECT_OPTIONS}
                   />
                 ) : (
@@ -265,8 +235,8 @@ export function SharePeopleSection({
             )
           })}
 
-          {canManageAccess
-            ? pendingInvites.map((invite) =>
+          {access.canManage
+            ? people.pendingInvites.map((invite) =>
                 isSheet ? (
                   <PendingInviteSheetRow
                     key={invite.id}
@@ -278,9 +248,9 @@ export function SharePeopleSection({
                     key={invite.id}
                     invite={invite}
                     busy={pendingBusy}
-                    onRoleChange={(role) => onPendingRoleChange?.(invite.id, role)}
-                    onResend={() => onPendingResend?.(invite.id)}
-                    onCancel={() => onPendingCancel?.(invite.id)}
+                    onRoleChange={(role) => void people.updatePendingRole(invite.id, role)}
+                    onResend={() => void people.resendPending(invite.id)}
+                    onCancel={() => void people.cancelPending(invite.id)}
                   />
                 )
               )
@@ -288,7 +258,7 @@ export function SharePeopleSection({
         </ul>
       )}
 
-      {!isSignedIn && isAuthServiceAvailable ? (
+      {!people.isSignedIn && people.isAuthServiceAvailable ? (
         <div
           className={
             isSheet
@@ -307,33 +277,26 @@ export function SharePeopleSection({
 
 interface ShareGeneralAccessSectionProps {
   variant: ShareSurfaceVariant
-  generalAccess: DocumentGeneralAccess
-  isOwner: boolean
+  access: ShareAccessState
   ownerName: string
-  disabled?: boolean
-  onDesktopChange?: (nextValue: string) => void
   onMobileOpen?: () => void
 }
 
-/** Shared General access section rendered by desktop SharePopover and mobile ShareSheet. */
-export function ShareGeneralAccessSection({
+function ShareGeneralAccessSection({
   variant,
-  generalAccess,
-  isOwner,
+  access,
   ownerName,
-  disabled = false,
-  onDesktopChange,
   onMobileOpen
 }: ShareGeneralAccessSectionProps) {
   const isSheet = variant === 'sheet'
-  const AccessGlyph = getGeneralAccessIcon(generalAccess)
-  const accessOption = getGeneralAccessOption(generalAccess)
+  const AccessGlyph = getGeneralAccessIcon(access.general)
+  const accessOption = getGeneralAccessOption(access.general)
 
   return (
     <section className="border-base-300 flex flex-col gap-2 border-t pt-3">
       <ListGroupLabel as="h3">General access</ListGroupLabel>
 
-      {isOwner ? (
+      {access.isOwner ? (
         isSheet ? (
           <button
             type="button"
@@ -353,9 +316,9 @@ export function ShareGeneralAccessSection({
             <Select
               size="sm"
               aria-label="General access"
-              value={generalAccess}
-              disabled={disabled}
-              onChange={(nextVal) => onDesktopChange?.(nextVal)}
+              value={access.general}
+              disabled={access.isUpdatingGeneral}
+              onChange={(nextVal) => access.changeGeneral(nextVal as DocumentGeneralAccess)}
               options={GENERAL_ACCESS_SELECT_OPTIONS}
             />
             <p role="status" className="text-meta text-base-content/60">
@@ -391,5 +354,74 @@ export function ShareGeneralAccessSection({
         </div>
       )}
     </section>
+  )
+}
+
+type ShareOverviewSectionsProps =
+  | {
+      variant: 'popover'
+      state: ShareSurfaceState
+      onOpenAddPeople: () => void
+    }
+  | {
+      variant: 'sheet'
+      state: ShareSurfaceState
+      onOpenAddPeople: () => void
+      onOpenInviteLink: () => void
+      onOpenGeneralAccess: () => void
+      onSelectGrant: (userId: string) => void
+      onSelectPending: (inviteId: string) => void
+    }
+
+/** Shared Share-tab overview stack composed by desktop SharePopover and mobile ShareSheet. */
+export function ShareOverviewSections(props: ShareOverviewSectionsProps) {
+  const { document, people, access, inviteLink } = props.state
+
+  return (
+    <>
+      {document.isOpenDocument && document.id ? (
+        <OpenDocumentNotice
+          documentId={document.id}
+          title={document.title}
+          onSignIn={document.signIn}
+        />
+      ) : null}
+
+      {access.canManage ? (
+        <AddPeopleTrigger variant={props.variant} onOpen={props.onOpenAddPeople} />
+      ) : null}
+
+      {!document.isOpenDocument ? (
+        <SharePeopleSection
+          variant={props.variant}
+          people={people}
+          access={access}
+          onSignIn={document.signIn}
+          onSelectGrant={props.variant === 'sheet' ? props.onSelectGrant : undefined}
+          onSelectPending={props.variant === 'sheet' ? props.onSelectPending : undefined}
+        />
+      ) : null}
+
+      {access.canManage ? (
+        props.variant === 'sheet' ? (
+          <InviteLinkSheetTrigger
+            generalAccess={access.general}
+            inviteLink={inviteLink}
+            onOpen={props.onOpenInviteLink}
+          />
+        ) : (
+          <InviteLinkSection generalAccess={access.general} inviteLink={inviteLink} />
+        )
+      ) : null}
+
+      {!document.isOpenDocument ? (
+        <ShareGeneralAccessSection
+          variant={props.variant}
+          access={access}
+          ownerName={people.ownerName}
+          onMobileOpen={props.variant === 'sheet' ? props.onOpenGeneralAccess : undefined}
+        />
+      ) : null}
+    </>
   )
 }

@@ -11,13 +11,12 @@ import { resolveDisplayName } from '@utils/avatarFace'
 import { copyToClipboard } from '@utils/clipboard'
 import {
   canManageDocumentAccess,
-  type DocumentGeneralAccess,
-  type DocumentGrantRole,
   isDocumentOwner,
   resolveEffectiveRole,
   resolveGeneralAccess,
   selectCallerUserId
 } from '@utils/documentAccessPolicy'
+import type { DocumentAgentAccessPolicy } from '@utils/fetchDocument'
 import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
 import { openLeaveDocumentConfirm } from '@utils/openLeaveDocumentConfirm'
 import { plainTitle } from '@utils/titleWrite'
@@ -34,12 +33,21 @@ import type {
   InviteLinkExpiryDays,
   InviteLinkRole,
   PendingEmailInvite,
+  PendingInviteAction,
+  RecentEditorChoice,
+  RecentVisitorChoice,
+  SendEmailInvitesInput,
+  ShareAccessState,
+  ShareDocumentState,
   ShareInviteLinkState,
+  SharePeopleState,
+  ShareSurfaceState,
   ShareSurfaceVariant,
-  ShareTab,
-  SwitchInviteOnlyKeepEntry
+  ShareTab
 } from '../types'
 import {
+  buildSwitchInviteOnlyKeepList,
+  canUseWebShare,
   computeRecentSwitchGroups,
   DEFAULT_AGENT_ACCESS_POLICY,
   DEFAULT_INVITE_LINK_EXPIRY_DAYS,
@@ -47,7 +55,6 @@ import {
   getAllowedInviteLinkRoles,
   inferInviteLinkExpiryDays,
   pickPrimaryInviteLink,
-  REMOVE_ACCESS_OPTION_VALUE,
   resolveShareCopyLinkVariant,
   triggerNativeShare
 } from '../utils/shareConfig'
@@ -73,6 +80,14 @@ function useTransientCopied(durationMs = 2000) {
   return { copied, trigger }
 }
 
+async function runBoolean(promise: Promise<unknown>): Promise<boolean> {
+  try {
+    return (await promise) !== null
+  } catch {
+    return false
+  }
+}
+
 /**
  * Shared deep state, derived access, invite-link selection, and guarded actions for
  * desktop `SharePopover` and mobile `ShareSheet`.
@@ -83,7 +98,7 @@ export function useShareSurfaceState({
 }: {
   surface: ShareSurfaceVariant
   onClose: () => void
-}) {
+}): ShareSurfaceState {
   const router = useRouter()
   const metadata = useStore((state) => state.settings.metadata)
   const isAuthServiceAvailable = Boolean(useStore((state) => state.settings.isAuthServiceAvailable))
@@ -110,7 +125,7 @@ export function useShareSurfaceState({
   const peopleQuery = useDocumentPeople(documentId, isSignedIn)
   const mutations = useDocumentSharingMutations(documentId, slug)
   const invites = useDocumentInvites(documentId)
-  const { leaveDocument, isLeaving } = useLeaveDocumentGrant(profileId)
+  const { leaveDocument: leaveGrant } = useLeaveDocumentGrant(profileId)
 
   const isOpenDocument = Boolean(documentId && !metadata?.ownerId)
   const isOwner = isDocumentOwner(metadata, profileId)
@@ -185,47 +200,15 @@ export function useShareSurfaceState({
     invites.isUpdatingInviteLinkExpiry ||
     invites.isResettingInviteLink
 
-  const pendingBusy =
-    invites.isUpdatingPendingInviteRole ||
-    invites.isResendingEmailInvite ||
-    invites.isCancellingEmailInvite
+  const pendingAction: PendingInviteAction = invites.isCancellingEmailInvite
+    ? 'cancel'
+    : invites.isResendingEmailInvite
+      ? 'resend'
+      : invites.isUpdatingPendingInviteRole
+        ? 'role'
+        : null
 
   const grantBusy = mutations.isUpdatingGrant || mutations.isRemovingGrant
-
-  const handleCopyInviteLink = async (): Promise<boolean> => {
-    const ok = await invites.copyOrCreateInviteLink({
-      generalAccess,
-      inviteLinks,
-      preferredRole:
-        selectedInviteRole ??
-        (inviteLinks !== undefined ? (activeInviteRole ?? undefined) : undefined),
-      expiryDays: activeInviteExpiry
-    })
-    if (ok) triggerInviteCopied()
-    return ok
-  }
-
-  const handleSelectInviteRole = (nextRole: InviteLinkRole) => {
-    if (nextRole === activeInviteRole) return
-    setSelectedInviteRole(nextRole)
-    if (primaryInviteLink && !findInviteLinkByRole(inviteLinks, generalAccess, nextRole)) {
-      void invites
-        .createInviteLink({ role: nextRole, expiryDays: activeInviteExpiry })
-        .catch(() => {})
-    }
-  }
-
-  const handleSelectInviteExpiry = (days: InviteLinkExpiryDays) => {
-    setDraftInviteExpiry(days)
-    if (activeInviteLink && activeInviteRole) {
-      void invites.updateInviteLinkExpiry(activeInviteRole, days).catch(() => {})
-    }
-  }
-
-  const handleResetInviteLink = () => {
-    if (!activeInviteLink || !activeInviteRole) return
-    void invites.resetInviteLink(activeInviteRole, activeInviteExpiry).catch(() => {})
-  }
 
   const inviteLink: ShareInviteLinkState = {
     allowedRoles: allowedInviteRoles,
@@ -237,161 +220,37 @@ export function useShareSurfaceState({
     busy: inviteLinkBusy,
     isCreating: invites.isCreatingInviteLink,
     isResetting: invites.isResettingInviteLink,
-    copy: handleCopyInviteLink,
-    selectRole: handleSelectInviteRole,
-    selectExpiry: handleSelectInviteExpiry,
-    reset: handleResetInviteLink
-  }
-
-  const handleCopyEmails = async () => {
-    if (collaboratorEmails.length === 0) return
-    const ok = await copyToClipboard(collaboratorEmails.join(', '))
-    if (ok) toast.Success('Emails copied')
-    else toast.Error('Couldn’t copy emails')
-  }
-
-  const handleCopyLink = () => {
-    void copyDocLink(shareUrl)
-  }
-
-  const handleNativeShare = () => {
-    triggerNativeShare({ title, text: description, url: shareUrl })
-  }
-
-  const handleSignIn = () => {
-    onClose()
-    openInlineSignInDialog()
-  }
-
-  const handleRemoveGrant = (grant: DocumentSharingGrant, onRemoved?: () => void) => {
-    if (refuseOfflineShareMutation()) return
-    const personName = resolveDisplayName(grant.profile) ?? grant.email ?? 'this person'
-    openRemoveAccessConfirm({
-      personName,
-      generalAccess,
-      onConfirm: async () => {
-        const res = await mutations.removeGrant(grant.userId)
-        if (res !== null) onRemoved?.()
-      }
-    })
-  }
-
-  const handleUpdateGrantRole = async (
-    grant: DocumentSharingGrant,
-    nextRole: DocumentGrantRole
-  ): Promise<boolean> => {
-    if (nextRole === grant.role) return true
-    if (refuseOfflineShareMutation()) return false
-    try {
-      const res = await mutations.updateGrantRole(grant.userId, nextRole)
-      return res !== null
-    } catch {
-      return false
-    }
-  }
-
-  const handleDesktopGrantRoleChange = (grant: DocumentSharingGrant, nextValue: string) => {
-    if (nextValue === grant.role) return
-    if (refuseOfflineShareMutation()) return
-    if (nextValue === REMOVE_ACCESS_OPTION_VALUE) {
-      handleRemoveGrant(grant)
-      return
-    }
-    void handleUpdateGrantRole(grant, nextValue as DocumentGrantRole)
-  }
-
-  const handleGeneralAccessChange = (
-    next: DocumentGeneralAccess,
-    callbacks?: {
-      onSwitchInviteOnly?: () => void
-      onUpdated?: () => void
-    }
-  ) => {
-    if (next === generalAccess) {
-      callbacks?.onUpdated?.()
-      return
-    }
-    if (refuseOfflineShareMutation()) return
-
-    if (next === 'invite') {
-      if (callbacks?.onSwitchInviteOnly) {
-        callbacks.onSwitchInviteOnly()
-      } else {
-        openSwitchToInviteOnlyDialog({
-          groups: recentSwitchGroups,
-          onConfirm: (keep) => mutations.switchToInviteOnly(keep)
-        })
-      }
-      return
-    }
-
-    if (generalAccess === 'invite') {
-      openMakePublicConfirm({
-        target: next,
-        onConfirm: async () => {
-          const res = await mutations.updateGeneralAccess(next)
-          if (res !== null) callbacks?.onUpdated?.()
-        }
+    copy: async () => {
+      const ok = await invites.copyOrCreateInviteLink({
+        generalAccess,
+        inviteLinks,
+        preferredRole:
+          selectedInviteRole ??
+          (inviteLinks !== undefined ? (activeInviteRole ?? undefined) : undefined),
+        expiryDays: activeInviteExpiry
       })
-      return
-    }
-
-    void mutations
-      .updateGeneralAccess(next)
-      .then((res) => {
-        if (res !== null) callbacks?.onUpdated?.()
-      })
-      .catch(() => {})
-  }
-
-  const handleConfirmSwitchToInviteOnly = async (
-    keep: SwitchInviteOnlyKeepEntry[]
-  ): Promise<boolean> => {
-    if (refuseOfflineShareMutation()) return false
-    try {
-      const res = await mutations.switchToInviteOnly(keep)
-      return res !== null
-    } catch {
-      return false
-    }
-  }
-
-  const handleUpdateAgentAccessPolicy = (next: typeof agentAccessPolicy) => {
-    void mutations.updateAgentAccessPolicy(next).catch(() => {})
-  }
-
-  const handleLeaveDocument = () => {
-    if (!documentId || refuseOfflineShareMutation()) return
-    openLeaveDocumentConfirm({
-      isInviteOnly: generalAccess === 'invite',
-      onConfirm: async () => {
-        const res = await leaveDocument({
-          documentId,
-          isInviteOnly: generalAccess === 'invite'
-        })
-        if (res.lostOpenAccess) {
-          onClose()
-          void router.push('/')
-        }
+      if (ok) triggerInviteCopied()
+      return ok
+    },
+    selectRole: (nextRole) => {
+      if (nextRole === activeInviteRole) return
+      setSelectedInviteRole(nextRole)
+      if (primaryInviteLink && !findInviteLinkByRole(inviteLinks, generalAccess, nextRole)) {
+        void invites
+          .createInviteLink({ role: nextRole, expiryDays: activeInviteExpiry })
+          .catch(() => {})
       }
-    })
-  }
-
-  const handlePendingRoleChange = async (
-    inviteId: string,
-    role: DocumentGrantRole
-  ): Promise<boolean> => {
-    const res = await invites.updatePendingEmailInviteRole(inviteId, role).catch(() => null)
-    return res !== null
-  }
-
-  const handlePendingResend = async (inviteId: string): Promise<void> => {
-    await invites.resendEmailInvite(inviteId).catch(() => {})
-  }
-
-  const handlePendingCancel = async (inviteId: string): Promise<boolean> => {
-    const res = await invites.cancelEmailInvite(inviteId).catch(() => null)
-    return res !== null
+    },
+    selectExpiry: (days) => {
+      setDraftInviteExpiry(days)
+      if (activeInviteLink && activeInviteRole) {
+        void invites.updateInviteLinkExpiry(activeInviteRole, days).catch(() => {})
+      }
+    },
+    reset: () => {
+      if (!activeInviteLink || !activeInviteRole) return
+      void invites.resetInviteLink(activeInviteRole, activeInviteExpiry).catch(() => {})
+    }
   }
 
   const copyLinkVariant = resolveShareCopyLinkVariant({
@@ -403,53 +262,160 @@ export function useShareSurfaceState({
     canManageAccess
   })
 
-  return {
-    documentId,
-    ownerId: metadata?.ownerId,
+  const document: ShareDocumentState = {
+    id: documentId,
     title,
-    description,
     shareUrl,
-    profileId,
-    isSignedIn,
-    isAuthServiceAvailable,
     isOpenDocument,
-    isOwner,
-    generalAccess,
-    canManageAccess,
-    activeGrants,
-    pendingInvites,
-    ownerProfile,
-    ownerName,
-    peopleCount,
-    collaboratorEmails,
-    hasActiveSelfGrant,
-    agentAccessPolicy,
     showTabs,
     visibleTab,
     setActiveTab,
-    recentSwitchGroups,
-    peopleQuery,
-    mutations,
-    invites,
-    inviteLink,
-    docLinkCopied,
+    linkCopied: docLinkCopied,
     copyLinkVariant,
+    canNativeShare: canUseWebShare(),
+    copyLink: () => {
+      void copyDocLink(shareUrl)
+    },
+    nativeShare: () => {
+      triggerNativeShare({ title, text: description, url: shareUrl })
+    },
+    signIn: () => {
+      onClose()
+      openInlineSignInDialog()
+    }
+  }
+
+  const people: SharePeopleState = {
+    isSignedIn,
+    isAuthServiceAvailable,
+    isLoading: peopleQuery.isLoading,
+    isError: peopleQuery.isError,
+    isFetching: peopleQuery.isFetching,
+    retry: () => {
+      void peopleQuery.refetch()
+    },
+    viewerId: profileId,
+    ownerId: metadata?.ownerId,
+    ownerProfile,
+    ownerName,
+    count: peopleCount,
+    grants: activeGrants,
+    pendingInvites,
+    hasCollaboratorEmails: collaboratorEmails.length > 0,
+    hasActiveSelfGrant,
     grantBusy,
-    pendingBusy,
-    isLeaving,
-    handleCopyEmails,
-    handleCopyLink,
-    handleNativeShare,
-    handleSignIn,
-    handleRemoveGrant,
-    handleUpdateGrantRole,
-    handleDesktopGrantRoleChange,
-    handleGeneralAccessChange,
-    handleConfirmSwitchToInviteOnly,
-    handleUpdateAgentAccessPolicy,
-    handleLeaveDocument,
-    handlePendingRoleChange,
-    handlePendingResend,
-    handlePendingCancel
+    pendingAction,
+    isSendingInvites: invites.isSendingEmailInvites,
+    copyEmails: () => {
+      if (collaboratorEmails.length === 0) return
+      void copyToClipboard(collaboratorEmails.join(', ')).then((ok) => {
+        if (ok) toast.Success('Emails copied')
+        else toast.Error('Couldn’t copy emails')
+      })
+    },
+    leaveDocument: () => {
+      if (!documentId || refuseOfflineShareMutation()) return
+      openLeaveDocumentConfirm({
+        isInviteOnly: generalAccess === 'invite',
+        onConfirm: async () => {
+          const res = await leaveGrant({
+            documentId,
+            isInviteOnly: generalAccess === 'invite'
+          })
+          if (res.lostOpenAccess) {
+            onClose()
+            void router.push('/')
+          }
+        }
+      })
+    },
+    sendInvites: (input: SendEmailInvitesInput) => runBoolean(invites.sendEmailInvites(input)),
+    updateGrantRole: (grant, nextRole) => {
+      if (nextRole === grant.role) return Promise.resolve(true)
+      return runBoolean(mutations.updateGrantRole(grant.userId, nextRole))
+    },
+    removeGrant: (grant, onRemoved) => {
+      if (refuseOfflineShareMutation()) return
+      const personName = resolveDisplayName(grant.profile) ?? grant.email ?? 'this person'
+      openRemoveAccessConfirm({
+        personName,
+        generalAccess,
+        onConfirm: async () => {
+          const res = await mutations.removeGrant(grant.userId)
+          if (res !== null) onRemoved?.()
+        }
+      })
+    },
+    updatePendingRole: (inviteId, role) =>
+      runBoolean(invites.updatePendingEmailInviteRole(inviteId, role)),
+    resendPending: async (inviteId) => {
+      await invites.resendEmailInvite(inviteId).catch(() => {})
+    },
+    cancelPending: (inviteId) => runBoolean(invites.cancelEmailInvite(inviteId))
+  }
+
+  const access: ShareAccessState = {
+    general: generalAccess,
+    isOwner,
+    canManage: canManageAccess,
+    isUpdatingGeneral: mutations.isUpdatingGeneralAccess || mutations.isSwitchingToInviteOnly,
+    isSwitchingToInviteOnly: mutations.isSwitchingToInviteOnly,
+    recentSwitchGroups,
+    changeGeneral: (next, callbacks) => {
+      if (next === generalAccess) {
+        callbacks?.onUpdated?.()
+        return
+      }
+      if (refuseOfflineShareMutation()) return
+
+      if (next === 'invite') {
+        if (callbacks?.onSwitchInviteOnly) {
+          callbacks.onSwitchInviteOnly()
+        } else {
+          openSwitchToInviteOnlyDialog({
+            groups: recentSwitchGroups,
+            onConfirm: (keep) => mutations.switchToInviteOnly(keep)
+          })
+        }
+        return
+      }
+
+      if (generalAccess === 'invite') {
+        openMakePublicConfirm({
+          target: next,
+          onConfirm: async () => {
+            const res = await mutations.updateGeneralAccess(next)
+            if (res !== null) callbacks?.onUpdated?.()
+          }
+        })
+        return
+      }
+
+      void mutations
+        .updateGeneralAccess(next)
+        .then((res) => {
+          if (res !== null) callbacks?.onUpdated?.()
+        })
+        .catch(() => {})
+    },
+    confirmSwitchToInviteOnly: (
+      editorChoice: RecentEditorChoice,
+      visitorChoice: RecentVisitorChoice
+    ) => {
+      const keep = buildSwitchInviteOnlyKeepList(recentSwitchGroups, editorChoice, visitorChoice)
+      return runBoolean(mutations.switchToInviteOnly(keep))
+    },
+    agentPolicy: agentAccessPolicy,
+    isUpdatingAgentPolicy: mutations.isUpdatingAgentPolicy,
+    updateAgentPolicy: (next: DocumentAgentAccessPolicy) => {
+      void mutations.updateAgentAccessPolicy(next).catch(() => {})
+    }
+  }
+
+  return {
+    document,
+    people,
+    access,
+    inviteLink
   }
 }

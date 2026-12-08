@@ -18,7 +18,7 @@ import {
   useState
 } from 'react'
 
-import type { EmailChip, SendEmailInvitesResponse } from '../types'
+import type { EmailChip, SendEmailInvitesInput, ShareSurfaceVariant } from '../types'
 import {
   addEmailChips,
   COLLABORATOR_ROLE_OPTIONS,
@@ -28,7 +28,7 @@ import {
 import { ShareRadioGroup } from './ShareRadioGroup'
 
 interface AddPeopleTriggerProps {
-  variant: 'popover' | 'sheet'
+  variant: ShareSurfaceVariant
   onOpen: () => void
 }
 
@@ -55,16 +55,11 @@ export function AddPeopleTrigger({ variant, onOpen }: AddPeopleTriggerProps) {
 }
 
 interface AddPeopleComposeViewProps {
-  variant: 'popover' | 'sheet'
+  variant: ShareSurfaceVariant
   leading: ReactNode
   onCancel: () => void
   onClose: () => void
-  onSend: (args: {
-    emails: string[]
-    role: DocumentGrantRole
-    note?: string
-    notify: boolean
-  }) => Promise<SendEmailInvitesResponse | null>
+  onSend: (input: SendEmailInvitesInput) => Promise<boolean>
   isSending: boolean
 }
 
@@ -161,18 +156,14 @@ export function AddPeopleComposeView({
     if (finalChips.length === 0 || finalChips.some((chip) => !chip.valid)) {
       return
     }
-    try {
-      const response = await onSend({
-        emails: finalChips.map((chip) => chip.email),
-        role,
-        note: note.trim() || undefined,
-        notify
-      })
-      if (response !== null) {
-        onCancel()
-      }
-    } catch {
-      // Mutation error toast already handled in useDocumentInvites.
+    const sent = await onSend({
+      emails: finalChips.map((chip) => chip.email),
+      role,
+      note: note.trim() || undefined,
+      notify
+    })
+    if (sent) {
+      onCancel()
     }
   }
 

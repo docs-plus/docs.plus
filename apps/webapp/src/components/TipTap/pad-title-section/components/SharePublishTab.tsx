@@ -1,45 +1,38 @@
 import Button from '@components/ui/Button'
 import { EmptyState } from '@components/ui/EmptyState'
 import { Icons } from '@icons'
-import type { DocumentGeneralAccess } from '@utils/documentAccessPolicy'
 import { twMerge } from '@utils/twMerge'
 
 import { InlineQrPreview } from '../PresentQrCode'
-import { canUseWebShare, SHARE_TARGETS, triggerNativeShare } from '../utils/shareConfig'
+import type { ShareAccessState, ShareDocumentState, ShareSurfaceVariant } from '../types'
+import { SHARE_TARGETS } from '../utils/shareConfig'
 
 interface SharePublishTabProps {
-  generalAccess: DocumentGeneralAccess
-  shareUrl: string
-  title: string
-  description?: string
-  isOwner: boolean
-  variant: 'popover' | 'sheet'
+  variant: ShareSurfaceVariant
+  document: Pick<ShareDocumentState, 'shareUrl' | 'title' | 'canNativeShare' | 'nativeShare'>
+  access: Pick<ShareAccessState, 'general' | 'isOwner'>
   onPresentQr: () => void
   onChangeGeneralAccess: () => void
 }
 
 /** Publish tab shared by desktop SharePopover and mobile ShareSheet. */
 export function SharePublishTab({
-  generalAccess,
-  shareUrl,
-  title,
-  description,
-  isOwner,
   variant,
+  document,
+  access,
   onPresentQr,
   onChangeGeneralAccess
 }: SharePublishTabProps) {
   const isSheet = variant === 'sheet'
-  const hasWebShare = canUseWebShare()
 
-  if (generalAccess === 'invite') {
+  if (access.general === 'invite') {
     return (
       <EmptyState
         icon={Icons.lock}
         title="This document is Invite only."
         body="QR codes and public sharing turn on when anyone with the link can open this document."
         action={
-          isOwner ? (
+          access.isOwner ? (
             <Button variant="quiet" onClick={onChangeGeneralAccess}>
               Change General access
             </Button>
@@ -47,10 +40,6 @@ export function SharePublishTab({
         }
       />
     )
-  }
-
-  const handleNativeShare = () => {
-    triggerNativeShare({ title, text: description, url: shareUrl })
   }
 
   return (
@@ -61,7 +50,7 @@ export function SharePublishTab({
           isSheet ? 'flex-col text-center' : 'flex-row'
         )}>
         <div className={twMerge('shrink-0', isSheet ? 'w-44' : 'w-32')}>
-          <InlineQrPreview value={shareUrl} onPresent={onPresentQr} />
+          <InlineQrPreview value={document.shareUrl} onPresent={onPresentQr} />
         </div>
         <div
           className={twMerge(
@@ -88,11 +77,11 @@ export function SharePublishTab({
           <span id="share-send-link-label" className="text-base-content/70 text-meta font-semibold">
             Send link to…
           </span>
-          {hasWebShare ? (
+          {document.canNativeShare ? (
             <Button
               variant="quiet"
               startIcon={Icons.shareNative}
-              onClick={handleNativeShare}
+              onClick={document.nativeShare}
               className={isSheet ? 'min-h-11' : undefined}>
               More options
             </Button>
@@ -105,7 +94,7 @@ export function SharePublishTab({
           {SHARE_TARGETS.map(({ label, icon: Icon, color, href, newTab }) => (
             <a
               key={label}
-              href={href(encodeURIComponent(shareUrl), encodeURIComponent(title))}
+              href={href(encodeURIComponent(document.shareUrl), encodeURIComponent(document.title))}
               {...(newTab && { target: '_blank', rel: 'noopener noreferrer' })}
               className={twMerge(
                 'rounded-field text-base-content/70 hover:bg-base-200 hover:text-base-content focus-visible:ring-primary flex items-center gap-2 px-2.5 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none',

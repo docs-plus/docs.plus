@@ -8,12 +8,11 @@ import { resolveDisplayName } from '@utils/avatarFace'
 import { twMerge } from '@utils/twMerge'
 import { useCallback, useEffect, useId, useState } from 'react'
 
-import { AddPeopleComposeView, AddPeopleTrigger } from './components/AddPeopleComposeView'
-import { InviteLinkSheetTrigger, InviteLinkSheetView } from './components/InviteLinkSection'
-import { OpenDocumentNotice } from './components/OpenDocumentNotice'
+import { AddPeopleComposeView } from './components/AddPeopleComposeView'
+import { InviteLinkSheetView } from './components/InviteLinkSection'
 import { PendingInviteDetailView } from './components/PendingInviteRow'
 import { SwitchToInviteOnlyFields } from './components/shareConfirmDialogs'
-import { ShareGeneralAccessSection, SharePeopleSection } from './components/ShareOverviewSections'
+import { ShareOverviewSections } from './components/ShareOverviewSections'
 import { SharePublishTab } from './components/SharePublishTab'
 import { ShareRadioGroup } from './components/ShareRadioGroup'
 import { ShareSettingsView } from './components/ShareSettingsView'
@@ -21,8 +20,6 @@ import { useShareSurfaceState } from './hooks/useShareSurfaceState'
 import { PresentQrCodeDialog } from './PresentQrCode'
 import type { RecentEditorChoice, RecentVisitorChoice, ShareSheetView } from './types'
 import {
-  buildSwitchInviteOnlyKeepList,
-  canUseWebShare,
   COLLABORATOR_ROLE_OPTIONS,
   GENERAL_ACCESS_OPTIONS,
   getGeneralAccessIcon,
@@ -44,13 +41,12 @@ export function ShareSheet() {
   const tabIdPrefix = useId()
   const closeSheet = useSheetStore((state) => state.closeSheet)
   const state = useShareSurfaceState({ surface: 'sheet', onClose: closeSheet })
+  const { document: doc, people, access, inviteLink } = state
 
   const [view, setView] = useState<ShareSheetView>({ kind: 'overview' })
   const [isQrPresentOpen, setQrPresentOpen] = useState(false)
   const [editorChoice, setEditorChoice] = useState<RecentEditorChoice>('edit')
   const [visitorChoice, setVisitorChoice] = useState<RecentVisitorChoice>('remove')
-
-  const hasWebShare = canUseWebShare()
 
   const stepBack = useCallback(() => {
     setView((prev) => {
@@ -89,22 +85,17 @@ export function ShareSheet() {
   )
 
   const handleConfirmSwitchInviteOnly = async () => {
-    const keep = buildSwitchInviteOnlyKeepList(
-      state.recentSwitchGroups,
-      editorChoice,
-      visitorChoice
-    )
-    const ok = await state.handleConfirmSwitchToInviteOnly(keep)
+    const ok = await access.confirmSwitchToInviteOnly(editorChoice, visitorChoice)
     if (ok) setView({ kind: 'overview' })
   }
 
   const qrDialogHost =
-    state.generalAccess !== 'invite' ? (
+    access.general !== 'invite' ? (
       <PresentQrCodeDialog
         open={isQrPresentOpen}
         onOpenChange={setQrPresentOpen}
-        value={state.shareUrl}
-        title={state.title}
+        value={doc.shareUrl}
+        title={doc.title}
       />
     ) : null
 
@@ -115,45 +106,37 @@ export function ShareSheet() {
         leading={backButton}
         onCancel={() => setView({ kind: 'overview' })}
         onClose={closeSheet}
-        onSend={state.invites.sendEmailInvites}
-        isSending={state.invites.isSendingEmailInvites}
+        onSend={people.sendInvites}
+        isSending={people.isSendingInvites}
       />
     )
   }
 
   if (view.kind === 'inviteLink') {
-    return (
-      <InviteLinkSheetView
-        inviteLink={state.inviteLink}
-        leading={backButton}
-        onClose={closeSheet}
-      />
-    )
+    return <InviteLinkSheetView inviteLink={inviteLink} leading={backButton} onClose={closeSheet} />
   }
 
   if (view.kind === 'pendingDetail') {
-    const pendingInvite = state.pendingInvites.find((item) => item.id === view.inviteId)
+    const pendingInvite = people.pendingInvites.find((item) => item.id === view.inviteId)
     return (
       <PendingInviteDetailView
         invite={pendingInvite}
         leading={backButton}
         onClose={closeSheet}
-        isUpdatingRole={state.invites.isUpdatingPendingInviteRole}
-        isResending={state.invites.isResendingEmailInvite}
-        isCancelling={state.invites.isCancellingEmailInvite}
+        pendingAction={people.pendingAction}
         onRoleChange={async (role) => {
           if (!pendingInvite) return
-          if (await state.handlePendingRoleChange(pendingInvite.id, role)) {
+          if (await people.updatePendingRole(pendingInvite.id, role)) {
             setView({ kind: 'overview' })
           }
         }}
         onResend={async () => {
           if (!pendingInvite) return
-          await state.handlePendingResend(pendingInvite.id)
+          await people.resendPending(pendingInvite.id)
         }}
         onCancel={async () => {
           if (!pendingInvite) return
-          if (await state.handlePendingCancel(pendingInvite.id)) {
+          if (await people.cancelPending(pendingInvite.id)) {
             setView({ kind: 'overview' })
           }
         }}
@@ -170,9 +153,9 @@ export function ShareSheet() {
         fillHeight
         body="stack">
         <ShareSettingsView
-          policy={state.agentAccessPolicy}
-          disabled={state.mutations.isUpdatingAgentPolicy}
-          onChange={state.handleUpdateAgentAccessPolicy}
+          policy={access.agentPolicy}
+          disabled={access.isUpdatingAgentPolicy}
+          onChange={access.updateAgentPolicy}
         />
       </SheetLayout>
     )
@@ -190,7 +173,7 @@ export function ShareSheet() {
           <SheetFooter>
             <Button
               variant="primary"
-              loading={state.mutations.isSwitchingToInviteOnly}
+              loading={access.isSwitchingToInviteOnly}
               onClick={() => void handleConfirmSwitchInviteOnly()}
               className="min-h-12 w-full text-base font-semibold">
               Switch to Invite only
@@ -201,13 +184,13 @@ export function ShareSheet() {
           People without direct access will lose access to this document.
         </p>
         <SwitchToInviteOnlyFields
-          groups={state.recentSwitchGroups}
+          groups={access.recentSwitchGroups}
           editorChoice={editorChoice}
           visitorChoice={visitorChoice}
           onEditorChoiceChange={setEditorChoice}
           onVisitorChoiceChange={setVisitorChoice}
           variant="sheet"
-          disabled={state.mutations.isSwitchingToInviteOnly}
+          disabled={access.isSwitchingToInviteOnly}
         />
       </SheetLayout>
     )
@@ -223,11 +206,11 @@ export function ShareSheet() {
         body="stack">
         <ShareRadioGroup
           label="General access"
-          value={state.generalAccess}
-          disabled={state.mutations.isUpdatingGeneralAccess}
+          value={access.general}
+          disabled={access.isUpdatingGeneral}
           allowReselect
           onChange={(next) =>
-            state.handleGeneralAccessChange(next, {
+            access.changeGeneral(next, {
               onSwitchInviteOnly: () => {
                 setEditorChoice('edit')
                 setVisitorChoice('remove')
@@ -243,7 +226,7 @@ export function ShareSheet() {
   }
 
   if (view.kind === 'personAccess') {
-    const grant = state.activeGrants.find((g) => g.userId === view.userId)
+    const grant = people.grants.find((g) => g.userId === view.userId)
     if (!grant) {
       return (
         <SheetLayout title="Access level" leading={backButton} onClose={closeSheet} fillHeight>
@@ -269,14 +252,14 @@ export function ShareSheet() {
         <ShareRadioGroup
           label={`Access level for ${personName}`}
           value={grant.role}
-          disabled={state.grantBusy}
+          disabled={people.grantBusy}
           allowReselect
           onChange={(nextRole) => {
             if (nextRole === grant.role) {
               setView({ kind: 'overview' })
               return
             }
-            void state.handleUpdateGrantRole(grant, nextRole).then((ok) => {
+            void people.updateGrantRole(grant, nextRole).then((ok) => {
               if (ok) setView({ kind: 'overview' })
             })
           }}
@@ -287,8 +270,8 @@ export function ShareSheet() {
           <Button
             variant="ghost"
             className={twMerge(dangerGhostClassName, 'min-h-11 w-full justify-start')}
-            disabled={state.mutations.isRemovingGrant}
-            onClick={() => state.handleRemoveGrant(grant, () => setView({ kind: 'overview' }))}>
+            disabled={people.grantBusy}
+            onClick={() => people.removeGrant(grant, () => setView({ kind: 'overview' }))}>
             Remove access…
           </Button>
         </div>
@@ -296,16 +279,16 @@ export function ShareSheet() {
     )
   }
 
-  const useInviteLinkPrimaryCta = state.generalAccess === 'invite' && state.canManageAccess
+  const useInviteLinkPrimaryCta = access.general === 'invite' && access.canManage
 
   return (
     <>
       <SheetLayout
-        title={`Share “${state.title}”`}
+        title={`Share “${doc.title}”`}
         onClose={closeSheet}
         fillHeight
         headerActions={
-          state.isOwner && !state.isOpenDocument ? (
+          access.isOwner && !doc.isOpenDocument ? (
             <Button
               variant="ghost"
               size="sm"
@@ -319,7 +302,7 @@ export function ShareSheet() {
         }
         footer={
           <SheetFooter className="flex flex-col gap-2">
-            {state.generalAccess === 'invite' && !useInviteLinkPrimaryCta ? (
+            {access.general === 'invite' && !useInviteLinkPrimaryCta ? (
               <p className="text-meta text-base-content/60">
                 Only people with access can open this link.
               </p>
@@ -327,42 +310,42 @@ export function ShareSheet() {
             <div className="flex items-center gap-2">
               {useInviteLinkPrimaryCta ? (
                 <Button
-                  variant={state.inviteLink.copied ? 'success' : 'primary'}
-                  startIcon={state.inviteLink.copied ? Icons.check : Icons.link}
-                  loading={state.inviteLink.isCreating}
-                  onClick={() => void state.inviteLink.copy()}
+                  variant={inviteLink.copied ? 'success' : 'primary'}
+                  startIcon={inviteLink.copied ? Icons.check : Icons.link}
+                  loading={inviteLink.isCreating}
+                  onClick={() => void inviteLink.copy()}
                   className="min-h-12 flex-1 text-base font-semibold">
-                  {state.inviteLink.copied ? 'Copied' : 'Copy invite link'}
+                  {inviteLink.copied ? 'Copied' : 'Copy invite link'}
                 </Button>
               ) : (
                 <Button
-                  variant={state.copyLinkVariant}
-                  startIcon={state.docLinkCopied ? Icons.check : Icons.copy}
-                  onClick={state.handleCopyLink}
+                  variant={doc.copyLinkVariant}
+                  startIcon={doc.linkCopied ? Icons.check : Icons.copy}
+                  onClick={doc.copyLink}
                   className="min-h-12 flex-1 text-base font-semibold">
-                  {state.docLinkCopied ? 'Copied' : 'Copy link'}
+                  {doc.linkCopied ? 'Copied' : 'Copy link'}
                 </Button>
               )}
-              {hasWebShare && state.generalAccess !== 'invite' ? (
+              {doc.canNativeShare && access.general !== 'invite' ? (
                 <Button
                   variant="cancel"
                   startIcon={Icons.shareNative}
-                  onClick={state.handleNativeShare}
+                  onClick={doc.nativeShare}
                   className="min-h-12 text-base font-semibold">
                   Share
                 </Button>
               ) : null}
               <span role="status" className="sr-only">
-                {state.docLinkCopied || state.inviteLink.copied ? 'Link copied' : ''}
+                {doc.linkCopied || inviteLink.copied ? 'Link copied' : ''}
               </span>
             </div>
           </SheetFooter>
         }>
-        {state.showTabs ? (
+        {doc.showTabs ? (
           <PanelTabBar
             tabs={SHARE_TABS}
-            activeTab={state.visibleTab}
-            onSelect={state.setActiveTab}
+            activeTab={doc.visibleTab}
+            onSelect={doc.setActiveTab}
             touchTarget
             idPrefix={tabIdPrefix}
             panelId={`${tabIdPrefix}-panel`}
@@ -371,85 +354,36 @@ export function ShareSheet() {
 
         <div
           id={`${tabIdPrefix}-panel`}
-          role={state.showTabs ? 'tabpanel' : undefined}
+          role={doc.showTabs ? 'tabpanel' : undefined}
           className="flex flex-col gap-4 px-4 py-3">
-          {state.visibleTab === 'Publish' ? (
+          {doc.visibleTab === 'Publish' ? (
             <SharePublishTab
-              generalAccess={state.generalAccess}
-              shareUrl={state.shareUrl}
-              title={state.title}
-              description={state.description}
-              isOwner={state.isOwner}
               variant="sheet"
+              document={doc}
+              access={access}
               onPresentQr={() => setQrPresentOpen(true)}
               onChangeGeneralAccess={() =>
-                state.isOwner ? setView({ kind: 'generalAccess' }) : state.setActiveTab('Share')
+                access.isOwner ? setView({ kind: 'generalAccess' }) : doc.setActiveTab('Share')
               }
             />
           ) : (
             <>
-              {state.isOpenDocument && state.documentId ? (
-                <OpenDocumentNotice
-                  documentId={state.documentId}
-                  title={state.title}
-                  onBeforeSignIn={closeSheet}
-                />
-              ) : null}
+              <ShareOverviewSections
+                variant="sheet"
+                state={state}
+                onOpenAddPeople={() => setView({ kind: 'addPeople' })}
+                onOpenInviteLink={() => setView({ kind: 'inviteLink' })}
+                onOpenGeneralAccess={() => setView({ kind: 'generalAccess' })}
+                onSelectGrant={(userId) => setView({ kind: 'personAccess', userId })}
+                onSelectPending={(inviteId) => setView({ kind: 'pendingDetail', inviteId })}
+              />
 
-              {state.canManageAccess ? (
-                <AddPeopleTrigger variant="sheet" onOpen={() => setView({ kind: 'addPeople' })} />
-              ) : null}
-
-              {!state.isOpenDocument ? (
-                <SharePeopleSection
-                  variant="sheet"
-                  isSignedIn={state.isSignedIn}
-                  isAuthServiceAvailable={state.isAuthServiceAvailable}
-                  isLoading={state.peopleQuery.isLoading}
-                  isError={state.peopleQuery.isError}
-                  isFetching={state.peopleQuery.isFetching}
-                  onRefetch={() => void state.peopleQuery.refetch()}
-                  ownerId={state.ownerId}
-                  ownerProfile={state.ownerProfile}
-                  ownerName={state.ownerName}
-                  isOwner={state.isOwner}
-                  profileId={state.profileId}
-                  peopleCount={state.peopleCount}
-                  activeGrants={state.activeGrants}
-                  pendingInvites={state.pendingInvites}
-                  canManageAccess={state.canManageAccess}
-                  collaboratorEmails={state.collaboratorEmails}
-                  onCopyEmails={() => void state.handleCopyEmails()}
-                  onSignIn={state.handleSignIn}
-                  onSelectGrant={(userId) => setView({ kind: 'personAccess', userId })}
-                  onSelectPending={(inviteId) => setView({ kind: 'pendingDetail', inviteId })}
-                />
-              ) : null}
-
-              {state.canManageAccess ? (
-                <InviteLinkSheetTrigger
-                  generalAccess={state.generalAccess}
-                  inviteLink={state.inviteLink}
-                  onOpen={() => setView({ kind: 'inviteLink' })}
-                />
-              ) : null}
-
-              {!state.isOpenDocument ? (
-                <ShareGeneralAccessSection
-                  variant="sheet"
-                  generalAccess={state.generalAccess}
-                  isOwner={state.isOwner}
-                  ownerName={state.ownerName}
-                  onMobileOpen={() => setView({ kind: 'generalAccess' })}
-                />
-              ) : null}
-
-              {state.hasActiveSelfGrant ? (
+              {people.hasActiveSelfGrant ? (
                 <div className="border-base-300 border-t pt-2">
                   <Button
                     variant="ghost"
                     className={twMerge(dangerGhostClassName, 'min-h-11 w-full justify-start')}
-                    onClick={state.handleLeaveDocument}>
+                    onClick={people.leaveDocument}>
                     Leave document
                   </Button>
                 </div>
