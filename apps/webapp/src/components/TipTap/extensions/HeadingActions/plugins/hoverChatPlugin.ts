@@ -1,11 +1,10 @@
 import { AddCommentSVG, ChatLeftSVG, ChatOutlineSVG } from '@icons'
-import { buildTextCommentAnchor } from '@services/commentAnchor'
-import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
 import { useChatStore } from '@stores'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 import { type Editor, type ProseMirrorNode, TIPTAP_NODES } from '@types'
+import { collapseEditorSelection, commentOnEditorSelection } from '@utils/commentOnEditorSelection'
 import { canCommentInDocument, subscribeCanCommentChange } from '@utils/documentAccessPolicy'
 import { formatCappedCount } from '@utils/formatCappedCount'
 import { formatHeadingChatAriaLabel, resolveHeadingUnreadCount } from '@utils/unreadDisplay'
@@ -70,22 +69,11 @@ const createChatButton = (headingId: string, editor: Editor): HTMLButtonElement 
         fill: 'currentColor'
       })
 
-  button.addEventListener('click', (e: Event) => {
+  button.addEventListener('click', (e: MouseEvent) => {
     e.preventDefault()
     e.stopPropagation()
-    if (
-      !isMobileShellEnvironment() &&
-      useDesktopPadGeometry.getState().effectiveLayout === 'closed'
-    ) {
-      headingChat.openFloating(headingId)
-    } else {
-      headingChat.open({ kind: 'heading', headingId, toggle: true })
-    }
-
-    const { selection } = editor.state
-    if (!selection.empty) {
-      editor.commands.setTextSelection(selection.to)
-    }
+    headingChat.openFromTrigger({ headingId, shiftKey: e.shiftKey, toggle: true })
+    collapseEditorSelection(editor)
   })
 
   return button
@@ -111,32 +99,25 @@ const createCommentButton = (headingId: string, editor: Editor): HTMLButtonEleme
   button.addEventListener('click', (e: Event) => {
     e.preventDefault()
     e.stopPropagation()
-
-    if (!canCommentInDocument()) return
-
-    const { selection } = editor.state
-    if (selection.empty) return
-
-    headingChat.open({
-      kind: 'comment',
-      anchor: buildTextCommentAnchor(
-        headingId,
-        editor.state.doc.textBetween(selection.from, selection.to, '\n')
-      )
-    })
-
-    editor.commands.setTextSelection(selection.to)
+    commentOnEditorSelection(editor, { headingId })
   })
 
   return button
 }
 
+type ViewWidgetState = {
+  registry: HeadingWidgetRegistry
+  destroyListeners: Set<(dom: Node) => void>
+}
+
 const createHoverChatWidget = (
   editor: Editor,
   headingId: string,
-  widgetRegistry: HeadingWidgetRegistry
+  getViewState: (view: EditorView) => ViewWidgetState,
+  widgetOwner: WeakMap<Node, ViewWidgetState>
 ): WidgetFactory => {
-  return () => {
+  return (view: EditorView) => {
+    const viewState = getViewState(view)
     const wrapper = document.createElement('div')
     wrapper.classList.add(HEADING_ACTIONS_CLASSES.wrap)
     wrapper.dataset.headingId = headingId
@@ -154,12 +135,13 @@ const createHoverChatWidget = (
     wrapper.appendChild(group)
     syncHeadingWrapperA11y(wrapper)
 
-    let entries = widgetRegistry.get(headingId)
+    let entries = viewState.registry.get(headingId)
     if (!entries) {
       entries = new Map()
-      widgetRegistry.set(headingId, entries)
+      viewState.registry.set(headingId, entries)
     }
     entries.set(wrapper, { wrapper, buttons: [singleBtn, groupChatBtn] })
+    widgetOwner.set(wrapper, viewState)
 
     return wrapper
   }
@@ -181,8 +163,8 @@ const findHeadingNodes = (doc: ProseMirrorNode): HeadingNodeData[] => {
 const createHoverChatDecorations = (
   doc: ProseMirrorNode,
   editor: Editor,
-  widgetRegistry: HeadingWidgetRegistry,
-  onWidgetDestroyed: (dom: Node) => void
+  getViewState: (view: EditorView) => ViewWidgetState,
+  widgetOwner: WeakMap<Node, ViewWidgetState>
 ): DecorationSet => {
   const decos: Decoration[] = []
   const headingNodes = findHeadingNodes(doc)
@@ -192,18 +174,21 @@ const createHoverChatDecorations = (
 
     const decorationWidget = Decoration.widget(
       to - 1,
-      createHoverChatWidget(editor, headingId, widgetRegistry),
+      createHoverChatWidget(editor, headingId, getViewState, widgetOwner),
       {
         side: -1,
         key: `hover-chat-${headingId}`,
         ignoreSelection: true,
         destroy: (dom) => {
-          const entries = widgetRegistry.get(headingId)
+          const viewState = widgetOwner.get(dom)
+          if (!viewState) return
+          widgetOwner.delete(dom)
+          const entries = viewState.registry.get(headingId)
           if (entries) {
             entries.delete(dom)
-            if (entries.size === 0) widgetRegistry.delete(headingId)
+            if (entries.size === 0) viewState.registry.delete(headingId)
           }
-          onWidgetDestroyed(dom)
+          for (const listener of viewState.destroyListeners) listener(dom)
         }
       }
     )
@@ -258,21 +243,28 @@ const findSectionWrapper = (view: EditorView, el: Element): HTMLElement | null =
 
 export function createHoverChatPlugin(editor: Editor): Plugin {
   const targetNodeTypes = [TIPTAP_NODES.HEADING_TYPE]
-  const widgetRegistry: HeadingWidgetRegistry = new Map()
-  const destroyListeners = new Set<(dom: Node) => void>()
+  // Scope mutable registries per EditorView so unmount/mount never shares or clears another view.
+  const viewStates = new WeakMap<EditorView, ViewWidgetState>()
+  const widgetOwner = new WeakMap<Node, ViewWidgetState>()
 
-  const notifyWidgetDestroyed = (dom: Node): void => {
-    for (const listener of destroyListeners) listener(dom)
+  const getViewState = (view: EditorView): ViewWidgetState => {
+    let state = viewStates.get(view)
+    if (!state) {
+      state = { registry: new Map(), destroyListeners: new Set() }
+      viewStates.set(view, state)
+    }
+    return state
   }
 
   const buildDecorations = (doc: ProseMirrorNode): DecorationSet =>
-    createHoverChatDecorations(doc, editor, widgetRegistry, notifyWidgetDestroyed)
+    createHoverChatDecorations(doc, editor, getViewState, widgetOwner)
 
   return new Plugin({
     key: new PluginKey('hoverChat'),
     state: createDecorationPluginState(buildDecorations, targetNodeTypes),
     props: createDecorationPluginProps(),
     view(editorView) {
+      const { registry: widgetRegistry, destroyListeners } = getViewState(editorView)
       let frame = 0
       let target: EventTarget | null = null
       let wrapper: HTMLElement | null = null
@@ -490,6 +482,7 @@ export function createHoverChatPlugin(editor: Editor): Plugin {
           unsubscribeCanComment()
           destroyListeners.delete(handleWidgetDestroyed)
           widgetRegistry.clear()
+          viewStates.delete(editorView)
           editorView.dom.removeEventListener('pointermove', onPointerMove)
           editorView.dom.removeEventListener('focusin', onFocusChange)
           editorView.dom.removeEventListener('focusout', onFocusChange)

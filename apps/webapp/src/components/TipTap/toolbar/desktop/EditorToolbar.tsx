@@ -3,6 +3,7 @@ import { ChunkLoadFallback } from '@components/ChunkLoadFallback'
 import { useSettingsOpener } from '@components/settings/hooks/useSettingsOpener'
 import { SettingsTakeover } from '@components/settings/SettingsTakeover'
 import ToolbarSkeleton from '@components/skeleton/ToolbarSkeleton'
+import { filterOpenRequest, insertMediaOpenRequest } from '@components/TipTap/popoverOpenRequest'
 import {
   Popover,
   PopoverContent,
@@ -12,8 +13,7 @@ import {
 import useReRenderOnEditorTransaction from '@hooks/useReRenderOnEditorTransaction'
 import { Icons } from '@icons'
 import useCopyDocumentToClipboard from '@pages/document/hooks/useCopyDocumentToClipboard'
-import useTurnSelectedTextIntoComment from '@pages/document/hooks/useTurnSelectedTextIntoComment'
-import { headingChat } from '@services/headingChat'
+import { padOverlays } from '@services/padOverlays'
 import {
   selectInProgressBookmarkCount,
   selectIsSignedIn,
@@ -22,6 +22,8 @@ import {
   useStore,
   withInProgressBookmarks
 } from '@stores'
+import type { Editor } from '@tiptap/core'
+import { commentOnEditorSelection } from '@utils/commentOnEditorSelection'
 import {
   canCommentInDocument,
   isDocumentEditingLocked,
@@ -30,7 +32,7 @@ import {
   selectDocumentEditingLocked
 } from '@utils/documentAccessPolicy'
 import dynamic from 'next/dynamic'
-import React, { useEffect } from 'react'
+import React, { useEffect, useMemo } from 'react'
 
 import MediaInsertPanelSkeleton from '../../mediaPopovers/MediaInsertPanelSkeleton'
 import { indicatorDotClassName } from '../indicatorDot'
@@ -39,7 +41,6 @@ import ToolbarDivider from '../ToolbarDivider'
 import ToolbarSelect from '../ToolbarSelect'
 import { DocumentSettingsSkeleton } from './DocumentSettingsSkeleton'
 import { FilterSkeleton } from './FilterSkeleton'
-import { filterOpenRequest, insertMediaOpenRequest } from './popoverOpenRequest'
 import StyleSelect from './StyleSelect'
 
 const MediaInsertPanel = dynamic(() => import('../../mediaPopovers/MediaInsertPanel'), {
@@ -60,6 +61,223 @@ const FilterPanel = dynamic(() => import('./FilterPanel'), {
 })
 
 const ICON_SIZE = 16
+
+const runEditCommand = (command: () => void) => {
+  if (isDocumentEditingLocked()) return
+  command()
+}
+
+/** Isolated transaction-hot formatting leaf so typing never re-renders cold utility controls. */
+const FormattingControls = React.memo(function FormattingControls({
+  editor,
+  editingLocked,
+  canComment,
+  isHidden
+}: {
+  editor: Editor
+  editingLocked: boolean
+  canComment: boolean
+  isHidden: boolean
+}) {
+  useReRenderOnEditorTransaction(isHidden ? null : editor)
+
+  const listItems = useMemo(
+    () => [
+      {
+        value: 'bulletList',
+        label: 'Bullet list',
+        icon: Icons.bulletList,
+        action: () => runEditCommand(() => editor.chain().focus().toggleBulletList().run()),
+        testId: 'toolbar-bullet-list'
+      },
+      {
+        value: 'orderedList',
+        label: 'Ordered list',
+        icon: Icons.orderedList,
+        action: () => runEditCommand(() => editor.chain().focus().toggleOrderedList().run()),
+        testId: 'toolbar-ordered-list'
+      },
+      {
+        value: 'taskList',
+        label: 'Task list',
+        icon: Icons.taskList,
+        action: () => runEditCommand(() => editor.chain().focus().toggleTaskList().run()),
+        testId: 'toolbar-task-list'
+      }
+    ],
+    [editor]
+  )
+
+  const codeItems = useMemo(
+    () => [
+      {
+        value: 'codeBlock',
+        attrs: { language: /^(?!mermaid$)/ },
+        label: 'Code block',
+        icon: Icons.codeBlock,
+        // toggleCodeBlock on a diagram would make a paragraph.
+        action: () =>
+          runEditCommand(() =>
+            editor.isActive('codeBlock', { language: 'mermaid' })
+              ? editor.chain().focus().updateAttributes('codeBlock', { language: null }).run()
+              : editor.chain().focus().toggleCodeBlock().run()
+          ),
+        testId: 'toolbar-code-block'
+      },
+      {
+        value: 'inlineCode',
+        label: 'Inline code',
+        icon: Icons.code,
+        action: () => runEditCommand(() => editor.chain().focus().toggleInlineCode().run()),
+        testId: 'toolbar-inline-code'
+      },
+      {
+        value: 'codeBlock',
+        attrs: { language: 'mermaid' },
+        label: 'Diagram',
+        icon: Icons.diagram,
+        // insertMermaid refuses inside a code block, so this row does nothing there (#521).
+        action: () => runEditCommand(() => editor.chain().focus().insertMermaid().run()),
+        testId: 'toolbar-diagram'
+      }
+    ],
+    [editor]
+  )
+
+  return (
+    <>
+      <StyleSelect editor={editor} disabled={editingLocked} />
+
+      <ToolbarDivider />
+
+      <ToolbarButton
+        editor={editor}
+        type="bold"
+        data-testid="toolbar-bold"
+        disabled={editingLocked}
+        onClick={() => runEditCommand(() => editor.chain().focus().toggleBold().run())}
+        tooltip="Bold (⌘+B)">
+        <Icons.bold size={ICON_SIZE} />
+      </ToolbarButton>
+
+      <ToolbarButton
+        editor={editor}
+        type="italic"
+        data-testid="toolbar-italic"
+        disabled={editingLocked}
+        onClick={() => runEditCommand(() => editor.chain().focus().toggleItalic().run())}
+        tooltip="Italic (⌘+I)">
+        <Icons.italic size={ICON_SIZE} />
+      </ToolbarButton>
+
+      <ToolbarButton
+        editor={editor}
+        type="underline"
+        data-testid="toolbar-underline"
+        disabled={editingLocked}
+        onClick={() => runEditCommand(() => editor.chain().focus().toggleUnderline().run())}
+        tooltip="Underline (⌘+U)">
+        <Icons.underline size={ICON_SIZE} />
+      </ToolbarButton>
+
+      <ToolbarButton
+        editor={editor}
+        type="strike"
+        data-testid="toolbar-strike"
+        disabled={editingLocked}
+        onClick={() => runEditCommand(() => editor.chain().focus().toggleStrike().run())}
+        tooltip="Strikethrough (⌘+⇧+S)">
+        <Icons.strikethrough size={ICON_SIZE} />
+      </ToolbarButton>
+
+      <ToolbarButton
+        editor={editor}
+        type="highlight"
+        data-testid="toolbar-highlight"
+        disabled={editingLocked}
+        onClick={() => runEditCommand(() => editor.chain().focus().toggleHighlight().run())}
+        tooltip="Highlight (⌘+⇧+H)">
+        <Icons.highlight size={ICON_SIZE} />
+      </ToolbarButton>
+
+      <ToolbarDivider />
+
+      <Popover placement="bottom-start">
+        <PopoverTrigger asChild>
+          <ToolbarButton disabled={editingLocked} tooltip="Insert media">
+            <Icons.image size={ICON_SIZE} />
+          </ToolbarButton>
+        </PopoverTrigger>
+        <PopoverContent className={popoverPanelClassName}>
+          <MediaInsertPanel />
+        </PopoverContent>
+        {!editingLocked && <insertMediaOpenRequest.Listener />}
+      </Popover>
+
+      <ToolbarButton
+        data-testid="toolbar-comment"
+        disabled={!canComment}
+        onClick={() => commentOnEditorSelection(editor, { scroll: true })}
+        tooltip="Comment (⌘+⌥+M)">
+        <Icons.comment size={ICON_SIZE} />
+      </ToolbarButton>
+
+      {/* No focus(): click blurs the pad, so focus() would steal caret back from URL field. */}
+      <ToolbarButton
+        editor={editor}
+        type="hyperlink"
+        data-testid="toolbar-hyperlink"
+        disabled={editingLocked}
+        onClick={() =>
+          runEditCommand(() => editor.chain().scrollIntoView().openCreateHyperlinkPopover().run())
+        }
+        tooltip="Hyperlink (⌘+K)">
+        <Icons.link size={ICON_SIZE} />
+      </ToolbarButton>
+
+      <ToolbarDivider />
+
+      <ToolbarSelect
+        editor={editor}
+        disabled={editingLocked}
+        fallbackIcon={Icons.bulletList}
+        tooltip="Lists"
+        testId="toolbar-lists"
+        items={listItems}
+      />
+
+      <ToolbarButton
+        editor={editor}
+        type="blockquote"
+        data-testid="toolbar-blockquote"
+        disabled={editingLocked}
+        onClick={() => runEditCommand(() => editor.chain().focus().toggleBlockquote().run())}
+        tooltip="Blockquote">
+        <Icons.blockquote size={ICON_SIZE} />
+      </ToolbarButton>
+
+      <ToolbarSelect
+        editor={editor}
+        disabled={editingLocked}
+        fallbackIcon={Icons.code}
+        tooltip="Code"
+        testId="toolbar-code"
+        items={codeItems}
+      />
+
+      <ToolbarDivider />
+
+      <ToolbarButton
+        data-testid="toolbar-clear-formatting"
+        disabled={editingLocked || !editor.can().clearFormatting()}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => runEditCommand(() => editor.chain().focus().clearFormatting().run())}
+        tooltip={'Clear formatting (⌘+\\)'}>
+        <Icons.clearFormatting size={ICON_SIZE} />
+      </ToolbarButton>
+    </>
+  )
+})
 
 interface EditorToolbarProps {
   /** The pad fills it; the `/editor` playground has no pad well, so it gets no QR toggle. */
@@ -86,9 +304,6 @@ const EditorToolbar = ({ qr, isHidden = false }: EditorToolbarProps) => {
   const inProgressBookmarks = useChatStore(selectInProgressBookmarkCount)
   const settings = useSettingsOpener()
 
-  useReRenderOnEditorTransaction(isHidden ? null : (editor ?? null))
-
-  const { createComment } = useTurnSelectedTextIntoComment()
   const { copyDocumentToClipboard, copied } = useCopyDocumentToClipboard(editor ?? null)
   const copyDocumentTooltip = copied ? 'Copied!' : 'Copy document'
 
@@ -99,224 +314,35 @@ const EditorToolbar = ({ qr, isHidden = false }: EditorToolbarProps) => {
       const isMod = event.metaKey || event.ctrlKey
       if (!isMod || !event.altKey) return
       if (event.key.toLowerCase() !== 'm') return
+      if (!padOverlays.canRun('chat-toggle')) return
       if (!canCommentInDocument()) return
 
       event.preventDefault()
-      createComment(editor)
+      commentOnEditorSelection(editor, { scroll: true })
     }
 
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [editor, createComment, isHidden])
+  }, [editor, isHidden])
 
   if (loading || providerSyncing || !editor)
     return <ToolbarSkeleton isSignedIn={isSignedIn} hasQr={Boolean(qr)} />
 
-  const runEditCommand = (command: () => void) => {
-    if (isDocumentEditingLocked()) return
-    command()
-  }
+  const showAuthTools = isAuthServiceAvailable && isSignedIn
 
   return (
     <>
-      {/* Pad shell borders: PadTitle `border-b` (header↔toolbar); this row `border-b` only (toolbar↔workspace); sheet top edge is `.tiptap__editor` in _blocks.scss — do not add `border-t` here or you double the header seam. */}
+      {/* Pad shell borders: PadTitle `border-b`; this row `border-b` only (never `border-t`). */}
       <div
         role="toolbar"
         aria-label="Formatting"
         className="tiptap__toolbar border-base-300 bg-base-100 flex min-w-0 flex-row items-center justify-between gap-0.5 border-b px-3 py-1.5 sm:justify-start">
-        <StyleSelect editor={editor} disabled={editingLocked} />
-
-        <ToolbarDivider />
-
-        {/* Text formatting */}
-
-        <ToolbarButton
+        <FormattingControls
           editor={editor}
-          type="bold"
-          data-testid="toolbar-bold"
-          disabled={editingLocked}
-          onClick={() => runEditCommand(() => editor.chain().focus().toggleBold().run())}
-          tooltip="Bold (⌘+B)">
-          <Icons.bold size={ICON_SIZE} />
-        </ToolbarButton>
-
-        <ToolbarButton
-          editor={editor}
-          type="italic"
-          data-testid="toolbar-italic"
-          disabled={editingLocked}
-          onClick={() => runEditCommand(() => editor.chain().focus().toggleItalic().run())}
-          tooltip="Italic (⌘+I)">
-          <Icons.italic size={ICON_SIZE} />
-        </ToolbarButton>
-
-        <ToolbarButton
-          editor={editor}
-          type="underline"
-          data-testid="toolbar-underline"
-          disabled={editingLocked}
-          onClick={() => runEditCommand(() => editor.chain().focus().toggleUnderline().run())}
-          tooltip="Underline (⌘+U)">
-          <Icons.underline size={ICON_SIZE} />
-        </ToolbarButton>
-
-        <ToolbarButton
-          editor={editor}
-          type="strike"
-          data-testid="toolbar-strike"
-          disabled={editingLocked}
-          onClick={() => runEditCommand(() => editor.chain().focus().toggleStrike().run())}
-          tooltip="Strikethrough (⌘+⇧+S)">
-          <Icons.strikethrough size={ICON_SIZE} />
-        </ToolbarButton>
-
-        <ToolbarButton
-          editor={editor}
-          type="highlight"
-          data-testid="toolbar-highlight"
-          disabled={editingLocked}
-          onClick={() => runEditCommand(() => editor.chain().focus().toggleHighlight().run())}
-          tooltip="Highlight (⌘+⇧+H)">
-          <Icons.highlight size={ICON_SIZE} />
-        </ToolbarButton>
-
-        <ToolbarDivider />
-
-        {/* Rich content */}
-
-        <Popover placement="bottom-start">
-          <PopoverTrigger asChild>
-            <ToolbarButton disabled={editingLocked} tooltip="Insert media">
-              <Icons.image size={ICON_SIZE} />
-            </ToolbarButton>
-          </PopoverTrigger>
-          <PopoverContent className={popoverPanelClassName}>
-            <MediaInsertPanel />
-          </PopoverContent>
-          {!editingLocked && <insertMediaOpenRequest.Listener />}
-        </Popover>
-
-        <ToolbarButton
-          data-testid="toolbar-comment"
-          disabled={!canComment}
-          onClick={() => createComment(editor)}
-          tooltip="Comment (⌘+⌥+M)">
-          <Icons.comment size={ICON_SIZE} />
-        </ToolbarButton>
-
-        {/* No focus(): the click blurs the pad, so focus() would refocus it in a rAF and
-            take the caret back from the URL field. scrollIntoView() keeps the scroll that focus() did. */}
-        <ToolbarButton
-          editor={editor}
-          type="hyperlink"
-          data-testid="toolbar-hyperlink"
-          disabled={editingLocked}
-          onClick={() =>
-            runEditCommand(() => editor.chain().scrollIntoView().openCreateHyperlinkPopover().run())
-          }
-          tooltip="Hyperlink (⌘+K)">
-          <Icons.link size={ICON_SIZE} />
-        </ToolbarButton>
-
-        {/* Lists dropdown */}
-
-        <ToolbarDivider />
-
-        <ToolbarSelect
-          editor={editor}
-          disabled={editingLocked}
-          fallbackIcon={Icons.bulletList}
-          tooltip="Lists"
-          testId="toolbar-lists"
-          items={[
-            {
-              value: 'bulletList',
-              label: 'Bullet list',
-              icon: Icons.bulletList,
-              action: () => runEditCommand(() => editor.chain().focus().toggleBulletList().run()),
-              testId: 'toolbar-bullet-list'
-            },
-            {
-              value: 'orderedList',
-              label: 'Ordered list',
-              icon: Icons.orderedList,
-              action: () => runEditCommand(() => editor.chain().focus().toggleOrderedList().run()),
-              testId: 'toolbar-ordered-list'
-            },
-            {
-              value: 'taskList',
-              label: 'Task list',
-              icon: Icons.taskList,
-              action: () => runEditCommand(() => editor.chain().focus().toggleTaskList().run()),
-              testId: 'toolbar-task-list'
-            }
-          ]}
+          editingLocked={editingLocked}
+          canComment={canComment}
+          isHidden={isHidden}
         />
-
-        {/* Blockquote */}
-
-        <ToolbarButton
-          editor={editor}
-          type="blockquote"
-          data-testid="toolbar-blockquote"
-          disabled={editingLocked}
-          onClick={() => runEditCommand(() => editor.chain().focus().toggleBlockquote().run())}
-          tooltip="Blockquote">
-          <Icons.blockquote size={ICON_SIZE} />
-        </ToolbarButton>
-
-        {/* Code dropdown */}
-
-        <ToolbarSelect
-          editor={editor}
-          disabled={editingLocked}
-          fallbackIcon={Icons.code}
-          tooltip="Code"
-          testId="toolbar-code"
-          items={[
-            {
-              value: 'codeBlock',
-              attrs: { language: /^(?!mermaid$)/ },
-              label: 'Code block',
-              icon: Icons.codeBlock,
-              // toggleCodeBlock on a diagram would make a paragraph.
-              action: () =>
-                runEditCommand(() =>
-                  editor.isActive('codeBlock', { language: 'mermaid' })
-                    ? editor.chain().focus().updateAttributes('codeBlock', { language: null }).run()
-                    : editor.chain().focus().toggleCodeBlock().run()
-                ),
-              testId: 'toolbar-code-block'
-            },
-            {
-              value: 'inlineCode',
-              label: 'Inline code',
-              icon: Icons.code,
-              action: () => runEditCommand(() => editor.chain().focus().toggleInlineCode().run()),
-              testId: 'toolbar-inline-code'
-            },
-            {
-              value: 'codeBlock',
-              attrs: { language: 'mermaid' },
-              label: 'Diagram',
-              icon: Icons.diagram,
-              // insertMermaid refuses inside a code block, so this row does nothing there (#521).
-              action: () => runEditCommand(() => editor.chain().focus().insertMermaid().run()),
-              testId: 'toolbar-diagram'
-            }
-          ]}
-        />
-
-        <ToolbarDivider />
-
-        <ToolbarButton
-          data-testid="toolbar-clear-formatting"
-          disabled={editingLocked || !editor.can().clearFormatting()}
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => runEditCommand(() => editor.chain().focus().clearFormatting().run())}
-          tooltip={'Clear formatting (⌘+\\)'}>
-          <Icons.clearFormatting size={ICON_SIZE} />
-        </ToolbarButton>
 
         {/* Right-side actions */}
 
@@ -336,22 +362,15 @@ const EditorToolbar = ({ qr, isHidden = false }: EditorToolbarProps) => {
             </span>
           </ToolbarButton>
 
-          {isAuthServiceAvailable && isSignedIn && (
+          {showAuthTools && (
             <ToolbarButton onClick={() => settings.open('documents')} tooltip="Documents">
               <Icons.documents size={ICON_SIZE} />
             </ToolbarButton>
           )}
 
-          {isSignedIn && <ToolbarDivider />}
+          {showAuthTools && <ToolbarDivider />}
 
-          <ToolbarButton
-            data-testid="toolbar-open-floating-chat"
-            onClick={() => headingChat.openFloating()}
-            tooltip="Open section chat">
-            <Icons.chatroom size={ICON_SIZE} />
-          </ToolbarButton>
-
-          {isSignedIn && (
+          {showAuthTools && (
             <Popover placement="bottom-end">
               <PopoverTrigger asChild>
                 <ToolbarButton

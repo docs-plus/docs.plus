@@ -1,8 +1,8 @@
 import { selectPadOwnsKeyboard } from '@components/chatroom/utils/selectPadOwnsKeyboard'
 import useReRenderOnEditorTransaction from '@hooks/useReRenderOnEditorTransaction'
 import { Icons } from '@icons'
-import useTurnSelectedTextIntoComment from '@pages/document/hooks/useTurnSelectedTextIntoComment'
 import { useChatStore, useSheetStore, useStore } from '@stores'
+import { commentOnEditorSelection } from '@utils/commentOnEditorSelection'
 import React, { useEffect, useRef, useState } from 'react'
 
 import { dismissSoftKeyboard } from '../../hyperlinkPopovers/previewHyperlink'
@@ -22,8 +22,6 @@ const ToolbarMobile = () => {
   const [isFormatSelectionVisible, setIsFormatSelectionVisible] = useState(false)
   const editor = useStore((state) => state.settings.editor.instance)
   const isEditable = useStore((state) => state.settings.editor.isEditable)
-
-  const { createComment } = useTurnSelectedTextIntoComment()
   const isKeyboardOpen = useStore((state) => state.isKeyboardOpen)
   // Without this the toolbar renders pad controls under the chat and steals height.
   const padOwnsKeyboard = useChatStore(selectPadOwnsKeyboard)
@@ -122,7 +120,7 @@ const ToolbarMobile = () => {
           className={MAIN_ROW_BTN}
           onPress={(e) => {
             e.stopPropagation()
-            createComment(editor)
+            commentOnEditorSelection(editor, { scroll: true })
           }}>
           <Icons.comment size={20} className="stroke-[1.75]" />
         </ToolbarButton>

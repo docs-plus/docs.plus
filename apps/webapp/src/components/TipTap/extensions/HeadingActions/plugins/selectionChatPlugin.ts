@@ -1,10 +1,8 @@
 import { AddCommentSVG } from '@icons'
-import { buildTextCommentAnchorFromEditor } from '@services/commentAnchor'
-import { headingChat } from '@services/headingChat'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { type Editor, type EditorView, type Selection, TIPTAP_NODES } from '@types'
+import { commentOnEditorSelection } from '@utils/commentOnEditorSelection'
 import { canCommentInDocument, subscribeCanCommentChange } from '@utils/documentAccessPolicy'
-import { logger } from '@utils/logger'
 
 import { HEADING_ACTIONS_CLASSES } from '../types'
 
@@ -79,28 +77,6 @@ const updateButtonPosition = (
   button.style.top = `${Math.round(adjustedTop)}px`
 }
 
-const openChatComment = (editor: Editor): void => {
-  if (!canCommentInDocument()) return
-
-  const anchor = buildTextCommentAnchorFromEditor(editor)
-  if (!anchor) {
-    logger.error('[selectionChat]: No headingId found')
-    return
-  }
-
-  headingChat.open({ kind: 'comment', anchor })
-  editor.commands.setTextSelection(editor.state.selection.to)
-  if (editor.isEditable) return
-
-  // On read-only pads, ProseMirror skips DOM selection sync when activeElement
-  // does not contain view.dom, so collapse the native range inside view.dom too.
-  const domSelection = editor.view.dom.ownerDocument.defaultView?.getSelection()
-  if (!domSelection || domSelection.isCollapsed || domSelection.rangeCount === 0) return
-  if (editor.view.dom.contains(domSelection.getRangeAt(0).startContainer)) {
-    domSelection.collapseToEnd()
-  }
-}
-
 export function createSelectionChatPlugin(editor: Editor): Plugin {
   return new Plugin({
     key: new PluginKey('selectionChat'),
@@ -115,7 +91,7 @@ export function createSelectionChatPlugin(editor: Editor): Plugin {
         }
       }
 
-      const onButtonClick = (): void => openChatComment(editor)
+      const onButtonClick = (): void => commentOnEditorSelection(editor)
 
       const onButtonBlur = (event: FocusEvent): void => {
         if (event.relatedTarget !== editorView.dom && !editorView.hasFocus()) {
