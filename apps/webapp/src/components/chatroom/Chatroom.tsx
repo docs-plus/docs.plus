@@ -51,5 +51,4 @@ export default ChatRoom
 
 ChatRoom.Toolbar = ChatroomToolbar
 ChatRoom.ChannelComposer = ChannelComposer
-ChatRoom.Layout = ChatroomLayout
 ChatRoom.MessageFeed = MessageFeed

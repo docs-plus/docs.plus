@@ -25,6 +25,10 @@ function hasModal(): boolean {
 
 function hasActiveComposerMemory(): boolean {
   const { chatRoom, workspaceSettings } = useChatStore.getState()
+  // `useHandleEscKey` only runs inside a mounted `MessageComposer`; without an editor instance
+  // (e.g. Can view, anonymous-view, join, or archive channels), stale memory cannot be cleared
+  // by Escape and must not block `full-chat-exit`.
+  if (!chatRoom.editorInstance) return false
   const { channelId, headingId } = chatRoom
   for (const key of [channelId, headingId]) {
     if (!key) continue

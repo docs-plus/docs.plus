@@ -61,7 +61,16 @@
     background-color: #fff;
   }
 
-  // Full Chat Mode hides `.padPane` on screen via `not-print:invisible`; force visible on paper.
+  // Full Chat Mode marks `#padPane` `inert` + `hidden` (and `not-print:invisible`) so strictly one
+  // `main` landmark is exposed on screen. Tailwind v4 Preflight declares `[hidden] { display: none !important }`
+  // in `@layer base` (where `!important` beats unlayered rules), so override in `@layer base` with
+  // higher specificity so `@media print` still prints the full document.
+  @layer base {
+    .padPane[hidden] {
+      display: block !important;
+    }
+  }
+
   .padPane {
     visibility: visible !important;
   }

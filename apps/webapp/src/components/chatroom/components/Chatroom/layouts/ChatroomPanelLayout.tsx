@@ -69,11 +69,11 @@ export const ChatroomPanelLayout = ({ children }: Props) => {
       id={PAD_CHAT_REGION_ID}
       tabIndex={-1}
       ref={containerRef}
-      role="region"
+      role={isFull ? 'main' : 'region'}
       data-chat-layout={layout}
       aria-label={regionLabel}
       className={twMerge(
-        'group/chat bg-base-100 @container/chat flex flex-col outline-none motion-safe:animate-[doc-content-in_200ms_ease-out_both]',
+        'group/chat bg-base-100 focus-visible:ring-primary @container/chat flex flex-col outline-none focus-visible:ring-2 focus-visible:ring-inset motion-safe:animate-[doc-content-in_200ms_ease-out_both]',
         isBottom && 'border-base-300 absolute inset-x-0 bottom-0 z-[42] w-full border-t',
         isRight && 'relative z-[40] h-full shrink-0',
         isFull && 'absolute inset-0 z-[40] size-full'

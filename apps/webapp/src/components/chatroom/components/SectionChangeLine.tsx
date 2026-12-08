@@ -234,10 +234,10 @@ export function SectionChangeLine({ paneContainerRef }: SectionChangeLineProps) 
       onClick={handleViewChanges}
       data-testid="section-change-line"
       className={twMerge(
-        'group border-base-300 bg-base-100 hover:bg-base-200 text-base-content focus-visible:ring-primary my-0 flex w-full shrink-0 items-center rounded-none border-b px-3.5 text-left text-sm leading-5 font-normal no-underline hover:no-underline focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset',
+        'group border-base-300 bg-base-100 hover:bg-base-200 text-base-content focus-visible:ring-primary my-0 flex w-full shrink-0 items-center rounded-none border-b px-3.5 text-left text-sm leading-5 font-normal no-underline group-data-[chat-layout=full]/chat:px-6 hover:no-underline focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset',
         isMobile ? 'min-h-11 py-2.5' : 'py-2'
       )}>
-      <span className="flex w-full flex-wrap items-center justify-start gap-x-1.5 gap-y-0.5 group-data-[chat-layout=full]/chat:mx-auto group-data-[chat-layout=full]/chat:max-w-[52rem]">
+      <span className="flex w-full flex-wrap items-center justify-start gap-x-1.5 gap-y-0.5">
         <span>This section changed</span>
         {relativeTime && (
           <>

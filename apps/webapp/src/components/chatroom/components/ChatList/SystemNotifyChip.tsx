@@ -65,10 +65,10 @@ const MentionLabel = ({ message, className }: { message: MessageRow; className?:
 
 const DesktopChip = ({ children, dateAttr, onClick }: ChipShellProps) => (
   <div
-    className="msg_card my-2 flex w-full justify-center px-4 pb-1 group-data-[chat-layout=full]/chat:mx-auto group-data-[chat-layout=full]/chat:max-w-[52rem]"
+    className="msg_card my-2 flex w-full justify-center px-4 pb-1 group-data-[chat-layout=full]/chat:px-6"
     data-msg-date={dateAttr}
     onClick={onClick}>
-    <div className="bg-info/10 inline-flex max-w-[90%] flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 rounded-full px-3 py-1.5 text-center text-xs leading-relaxed">
+    <div className="bg-info/10 inline-flex max-w-[90%] flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 rounded-full px-3 py-1.5 text-center text-xs leading-relaxed group-data-[chat-layout=full]/chat:max-w-[min(44rem,100%)]">
       {children}
     </div>
   </div>

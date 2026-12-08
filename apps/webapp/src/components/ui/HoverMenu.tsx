@@ -5,14 +5,14 @@ import {
   flip,
   FloatingPortal,
   offset,
+  type OffsetOptions,
   Placement,
   safePolygon,
   shift,
   useDismiss,
   useFloating,
   useHover,
-  useInteractions,
-  useRole
+  useInteractions
 } from '@floating-ui/react'
 import { usePadOverlay } from '@services/overlayRegistry'
 import { twMerge } from '@utils/twMerge'
@@ -69,9 +69,11 @@ type ScrollParentResolver = () => Element | Window | null
 
 type BoundaryResolver = () => Element | null
 
+const DEFAULT_HOVER_OFFSET: OffsetOptions = { mainAxis: -14, crossAxis: -16 }
+
 interface HoverMenuOptions {
   placement?: Placement
-  offset?: number
+  offset?: OffsetOptions
   delay?: number | { open?: number; close?: number }
   disabled?: boolean
   scrollParent?: Element | Window | ScrollParentResolver | null
@@ -126,8 +128,8 @@ const resolveScrollTargets = (
 }
 
 function useHoverMenu({
-  placement = 'top',
-  offset: offsetValue = 8,
+  placement = 'top-end',
+  offset: offsetValue = DEFAULT_HOVER_OFFSET,
   delay = { open: 100, close: 150 },
   disabled = false,
   scrollParent = null,
@@ -248,9 +250,8 @@ function useHoverMenu({
     })
   })
   const dismiss = useDismiss(context)
-  const role = useRole(context, { role: 'tooltip' })
 
-  const interactions = useInteractions([hover, dismiss, role])
+  const interactions = useInteractions([hover, dismiss])
 
   // Track `open` via ref so the IntersectionObserver effect below doesn't
   // re-create the observer every open/close.
@@ -333,6 +334,8 @@ export interface HoverMenuProps extends HoverMenuOptions {
   /** Extra classes merged onto the floating menu element. Use to override
    *  z-index when portaling into a child stacking context. */
   menuClassName?: string
+  /** Accessible name for the floating `role="toolbar"` element. */
+  ariaLabel?: string
   id?: string
 }
 
@@ -341,6 +344,7 @@ export function HoverMenu({
   menu,
   className,
   menuClassName,
+  ariaLabel = 'Message actions',
   id,
   ...options
 }: HoverMenuProps) {
@@ -355,7 +359,10 @@ export function HoverMenu({
         className={twMerge('inline-block', className)}>
         {children}
         {hoverMenu.open && (
-          <HoverMenuContent portalId={options.portalId} menuClassName={menuClassName}>
+          <HoverMenuContent
+            portalId={options.portalId}
+            menuClassName={menuClassName}
+            ariaLabel={ariaLabel}>
             {menu}
           </HoverMenuContent>
         )}
@@ -368,9 +375,15 @@ interface HoverMenuContentProps {
   children: ReactNode
   portalId?: string
   menuClassName?: string
+  ariaLabel: string
 }
 
-const HoverMenuContent: FC<HoverMenuContentProps> = ({ children, portalId, menuClassName }) => {
+const HoverMenuContent: FC<HoverMenuContentProps> = ({
+  children,
+  portalId,
+  menuClassName,
+  ariaLabel
+}) => {
   const context = useHoverMenuContext()
   const { isMounted, styles: transitionStyles } = useOverlayTransition(context.context)
 
@@ -380,6 +393,8 @@ const HoverMenuContent: FC<HoverMenuContentProps> = ({ children, portalId, menuC
     <FloatingPortal id={portalId}>
       <div
         ref={context.refs.setFloating}
+        role="toolbar"
+        aria-label={ariaLabel}
         style={{
           ...context.floatingStyles,
           ...transitionStyles,

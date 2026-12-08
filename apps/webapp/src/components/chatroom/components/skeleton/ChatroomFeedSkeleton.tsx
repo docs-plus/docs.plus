@@ -9,7 +9,9 @@ type Props = {
 /** The real FeedSeparator row: two hairlines and a 12px label, of which only the label is a bone. */
 function DaySeparatorSkeleton() {
   return (
-    <div className="flex w-full items-center gap-3 px-4 py-2" aria-hidden>
+    <div
+      className="flex w-full items-center gap-3 px-4 py-2 group-data-[chat-layout=full]/chat:px-6"
+      aria-hidden>
       <span className="bg-base-300/80 h-px flex-1" />
       <span className="flex h-4 shrink-0 items-center">
         <span className="skeleton h-3 w-16" />
@@ -55,11 +57,13 @@ function TextLinesSkeleton({
  */
 function DesktopGroupStartSkeleton({ lines = 2 }: { lines?: number }) {
   return (
-    <div className="flex w-full items-start gap-2 px-3 py-1" aria-hidden>
+    <div
+      className="flex w-full items-start gap-2 px-3 py-1 group-data-[chat-layout=full]/chat:px-6"
+      aria-hidden>
       <div className="flex w-10 shrink-0 flex-col items-center">
         <div className="skeleton size-10 rounded-full" />
       </div>
-      <div className="flex min-w-0 flex-1 flex-col pb-1">
+      <div className="flex min-w-0 flex-1 flex-col pb-1 group-data-[chat-layout=full]/chat:max-w-[78ch]">
         <div className="flex h-5 items-center">
           <div className="skeleton h-3.5 w-24" />
           <div className="skeleton ml-1 h-3 w-8" />
@@ -72,9 +76,11 @@ function DesktopGroupStartSkeleton({ lines = 2 }: { lines?: number }) {
 
 function DesktopCompactSkeleton() {
   return (
-    <div className="flex w-full items-start gap-2 px-3 py-0.5" aria-hidden>
+    <div
+      className="flex w-full items-start gap-2 px-3 py-0.5 group-data-[chat-layout=full]/chat:px-6"
+      aria-hidden>
       <div className="w-10 shrink-0" />
-      <div className="min-w-0 flex-1 pb-1">
+      <div className="min-w-0 flex-1 pb-1 group-data-[chat-layout=full]/chat:max-w-[78ch]">
         <BodyLine width="w-[62%]" />
       </div>
     </div>
@@ -157,13 +163,7 @@ export const ChatroomFeedSkeleton = ({ variant = 'desktop', className }: Props) 
       role="status"
       aria-busy="true"
       aria-label="Loading messages">
-      {isMobile ? (
-        MOBILE_ROWS
-      ) : (
-        <div className="flex w-full flex-col group-data-[chat-layout=full]/chat:mx-auto group-data-[chat-layout=full]/chat:max-w-[52rem]">
-          {DESKTOP_ROWS}
-        </div>
-      )}
+      {isMobile ? MOBILE_ROWS : <div className="flex w-full flex-col">{DESKTOP_ROWS}</div>}
     </div>
   )
 }

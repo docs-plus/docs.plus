@@ -3,13 +3,26 @@ import Button from '@components/ui/Button'
 import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
 import { selectDocumentId, useAuthStore, useChatStore, useStore } from '@stores'
+import type { Transaction } from '@tiptap/pm/state'
 import { arriveAtHeading } from '@utils/arriveAtHeading'
 import { selectCallerUserId, selectCanComment } from '@utils/documentAccessPolicy'
-import { useMemo } from 'react'
+import { useLayoutEffect, useState } from 'react'
+
+const EXCERPT_SYNC_THROTTLE_MS = 250
+
+function readSectionExcerpt(headingId: string): string {
+  if (typeof document === 'undefined') return ''
+  try {
+    const preview = buildSectionPreview(headingId)
+    return preview.body?.textContent?.replace(/\s+/g, ' ').trim() ?? ''
+  } catch {
+    return ''
+  }
+}
 
 /**
  * Virtuoso `EmptyPlaceholder` slot: shown only when the list has zero items.
- * Grounded empty channel card using zero-RPC live DOM excerpt (`buildSectionPreview`).
+ * Grounded empty channel card with a live DOM excerpt synced via `buildSectionPreview`.
  */
 export const MessagesEmptyState = () => {
   const headingId = useChatStore((state) => state.chatRoom.headingId)
@@ -18,6 +31,8 @@ export const MessagesEmptyState = () => {
   const workspaceId = useStore(selectDocumentId)
   const docTitle = useStore((state) => state.settings.metadata?.title ?? '')
   const isMobile = useStore((state) => state.settings.editor.isMobile)
+  const editor = useStore((state) => state.settings.editor.instance)
+  const providerSyncing = useStore((state) => state.settings.editor.providerSyncing)
   const callerUserId = useAuthStore(selectCallerUserId)
   const canComment = useStore((state) => selectCanComment(state.settings, callerUserId))
 
@@ -29,15 +44,39 @@ export const MessagesEmptyState = () => {
       ? (headingPath[headingPath.length - 1]?.text ?? '')
       : ''
 
-  const excerpt = useMemo(() => {
-    if (!headingId || isWorkspaceChat || typeof document === 'undefined') return ''
-    try {
-      const preview = buildSectionPreview(headingId)
-      return preview.body?.textContent?.replace(/\s+/g, ' ').trim() ?? ''
-    } catch {
-      return ''
+  const [excerpt, setExcerpt] = useState('')
+
+  useLayoutEffect(() => {
+    if (!headingId || isWorkspaceChat || !editor || editor.isDestroyed) {
+      setExcerpt('')
+      return
     }
-  }, [headingId, isWorkspaceChat])
+
+    const sync = () => {
+      if (editor.isDestroyed) return
+      setExcerpt(readSectionExcerpt(headingId))
+    }
+
+    sync()
+
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const onTransaction = ({ transaction }: { transaction: Transaction }) => {
+      if (!transaction.docChanged || timer !== null) return
+      timer = setTimeout(() => {
+        timer = null
+        sync()
+      }, EXCERPT_SYNC_THROTTLE_MS)
+    }
+
+    editor.on('transaction', onTransaction)
+    return () => {
+      if (timer !== null) {
+        clearTimeout(timer)
+        timer = null
+      }
+      editor.off('transaction', onTransaction)
+    }
+  }, [editor, headingId, isWorkspaceChat, providerSyncing])
 
   if (!headingId) {
     return (

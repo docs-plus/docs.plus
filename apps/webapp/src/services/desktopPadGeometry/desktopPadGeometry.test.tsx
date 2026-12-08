@@ -1,3 +1,4 @@
+import { ChatroomPanelLayout } from '@components/chatroom/components/Chatroom/layouts/ChatroomPanelLayout'
 import {
   desktopPadGeometryActions,
   useDesktopChatSash,
@@ -6,8 +7,8 @@ import {
 } from '@services/desktopPadGeometry'
 import { applyRaw, setActiveEditorRowEl } from '@services/desktopPadGeometry/store'
 import { act, fireEvent, render } from '@testing-library/react'
-import { CHAT_MIN_HEIGHT } from '@utils/resolveDesktopPadGeometry'
-import { useRef } from 'react'
+import { CHAT_MIN_HEIGHT, PAD_CHAT_REGION_ID, PAD_MAIN_ID } from '@utils/resolveDesktopPadGeometry'
+import { useEffect, useRef } from 'react'
 
 function createRafDriver() {
   let now = 0
@@ -217,6 +218,113 @@ describe('desktopPadGeometry', () => {
       expect(notifications).toBe(1)
     } finally {
       unsub()
+    }
+  })
+
+  it('exposes strictly one main landmark in Full Chat Mode, rescues focus before hiding #padPane, and keeps ChatroomPanelLayout mounted across transitions', () => {
+    const origResizeObserver = global.ResizeObserver
+    global.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as typeof ResizeObserver
+
+    let childMounts = 0
+    function FeedProbe() {
+      useEffect(() => {
+        childMounts += 1
+      }, [])
+      return <div data-testid="feed-probe" />
+    }
+
+    function FullChatLandmarkHarness() {
+      const editorRowRef = useRef<HTMLDivElement>(null)
+      const tocRef = useRef<HTMLDivElement>(null)
+      const padPaneRef = useRef<HTMLDivElement>(null)
+      const toolbarsRef = useRef<HTMLDivElement>(null)
+
+      useDesktopPadShell({ editorRowRef, tocRef, padPaneRef, toolbarsRef })
+
+      return (
+        <div>
+          <div ref={toolbarsRef} />
+          <div ref={editorRowRef}>
+            <div id="padPane" ref={padPaneRef}>
+              <main id={PAD_MAIN_ID} tabIndex={-1}>
+                <button type="button" data-testid="pad-focus-target">
+                  Edit
+                </button>
+              </main>
+            </div>
+            <ChatroomPanelLayout>
+              <FeedProbe />
+            </ChatroomPanelLayout>
+            <div ref={tocRef} />
+          </div>
+        </div>
+      )
+    }
+
+    const exposedMains = (container: HTMLElement) =>
+      Array.from(container.querySelectorAll('main, [role="main"]')).filter(
+        (el) => !el.closest('[hidden], [aria-hidden="true"], [inert]')
+      )
+
+    try {
+      desktopPadGeometryActions.syncChatOpen(true, 'bottom')
+      const { container, getByTestId, unmount } = render(<FullChatLandmarkHarness />)
+      const padPane = container.querySelector<HTMLDivElement>('#padPane')!
+      const chatRegion = container.querySelector<HTMLDivElement>(`#${PAD_CHAT_REGION_ID}`)!
+
+      // Bottom Dock: #pad-main is the sole main landmark; chat is a region.
+      expect(chatRegion.getAttribute('role')).toBe('region')
+      expect(padPane.inert).toBe(false)
+      expect(padPane.hidden).toBe(false)
+      expect(padPane.getAttribute('aria-hidden')).toBeNull()
+      expect(exposedMains(container).map((el) => el.id)).toEqual([PAD_MAIN_ID])
+      expect(childMounts).toBe(1)
+
+      // Right Dock: still #pad-main as sole main landmark, zero remounts.
+      act(() => {
+        desktopPadGeometryActions.setDesktopLayout('right', false)
+      })
+      expect(chatRegion.getAttribute('role')).toBe('region')
+      expect(exposedMains(container).map((el) => el.id)).toEqual([PAD_MAIN_ID])
+      expect(childMounts).toBe(1)
+
+      // Focus inside #padPane, then enter Full Chat Mode: focus must rescue to #pad-chat-region
+      // before #padPane becomes inert + hidden + aria-hidden, and #pad-chat-region becomes the sole main.
+      getByTestId('pad-focus-target').focus()
+      expect(document.activeElement).toBe(getByTestId('pad-focus-target'))
+
+      act(() => {
+        desktopPadGeometryActions.setDesktopLayout('full', false)
+      })
+      expect(document.activeElement).toBe(chatRegion)
+      expect(chatRegion.getAttribute('role')).toBe('main')
+      expect(chatRegion.className).toContain('focus-visible:ring-2')
+      expect(chatRegion.className).toContain('focus-visible:ring-primary')
+      expect(chatRegion.className).toContain('focus-visible:ring-inset')
+      expect(padPane.inert).toBe(true)
+      expect(padPane.hidden).toBe(true)
+      expect(padPane.getAttribute('aria-hidden')).toBe('true')
+      expect(exposedMains(container).map((el) => el.id)).toEqual([PAD_CHAT_REGION_ID])
+      expect(childMounts).toBe(1)
+
+      // Step down to Right Dock: #padPane restores, #pad-chat-region returns to region, zero remounts.
+      act(() => {
+        desktopPadGeometryActions.setDesktopLayout('right', false)
+      })
+      expect(chatRegion.getAttribute('role')).toBe('region')
+      expect(padPane.inert).toBe(false)
+      expect(padPane.hidden).toBe(false)
+      expect(padPane.getAttribute('aria-hidden')).toBeNull()
+      expect(exposedMains(container).map((el) => el.id)).toEqual([PAD_MAIN_ID])
+      expect(childMounts).toBe(1)
+
+      unmount()
+    } finally {
+      global.ResizeObserver = origResizeObserver
     }
   })
 })

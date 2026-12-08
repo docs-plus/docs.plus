@@ -300,7 +300,7 @@ describe('Can view chatroom read-only lock', () => {
       'download'
     ])
 
-    // HoverMenuActions hides EmojiReaction, Reply, and ReplyInThread in Can view.
+    // HoverMenuActions exposes only More actions in Can view (React/Reply hidden; Bookmark & Reply in thread live in the More menu).
     setDocumentAccess({
       profile: makeProfile('viewer-1'),
       generalAccess: 'view',
@@ -314,7 +314,8 @@ describe('Can view chatroom read-only lock', () => {
     expect(screen.queryByRole('button', { name: 'Add reaction' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Reply to message' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Reply in thread' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Bookmark' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Bookmark' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'More actions' })).toBeTruthy()
 
     // Can comment restores Reply, Add reaction, Edit, and Delete, but keeps Reply in thread hidden
     // because Reply in thread mutates the TipTap Y.Doc (`insertContentAt`).
@@ -341,9 +342,11 @@ describe('Can view chatroom read-only lock', () => {
     )
     expect(screen.getByRole('button', { name: 'Add reaction' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Reply to message' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'More actions' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Reply in thread' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Bookmark' })).toBeNull()
 
-    // Can edit unlocks Reply in thread in both menus.
+    // Can edit unlocks Reply in thread in the More/context action menu while the bar stays to 3 controls.
     setDocumentAccess({
       profile: makeProfile('viewer-1'),
       generalAccess: 'edit',
@@ -365,7 +368,11 @@ describe('Can view chatroom read-only lock', () => {
         <MessageCard.Actions.HoverMenu />
       </MessageCardProvider>
     )
-    expect(screen.getByRole('button', { name: 'Reply in thread' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Add reaction' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Reply to message' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'More actions' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Reply in thread' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Bookmark' })).toBeNull()
   })
 
   it('agrees with useSendMessage on providerStatus error in ChannelComposer', () => {

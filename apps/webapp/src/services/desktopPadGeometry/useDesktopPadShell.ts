@@ -199,8 +199,8 @@ export function useDesktopPadShell(refs: DesktopPadShellRefs): {
     })
   }, [cancelAllTocMotion])
 
-  // Move focus out of `.padPane` / `.toolbars` BEFORE marking `.padPane` inert & aria-hidden,
-  // so Chromium never rejects `aria-hidden` on a focused descendant.
+  // Move focus out of `#padPane` / `.toolbars` BEFORE marking `#padPane` inert, hidden & aria-hidden,
+  // so Chromium never rejects `aria-hidden` or drops focus on a focused descendant.
   useLayoutEffect(() => {
     const padPane = padPaneRef.current
     const toolbars = toolbarsRef.current
@@ -221,9 +221,11 @@ export function useDesktopPadShell(refs: DesktopPadShellRefs): {
         else active.blur()
       }
       padPane.inert = true
+      padPane.hidden = true
       padPane.setAttribute('aria-hidden', 'true')
     } else {
       padPane.inert = false
+      padPane.hidden = false
       padPane.removeAttribute('aria-hidden')
     }
   }, [isFullChat, padPaneRef, toolbarsRef])

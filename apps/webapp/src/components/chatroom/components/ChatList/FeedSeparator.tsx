@@ -26,7 +26,7 @@ export function FeedSeparator(props: Props) {
         role="separator"
         aria-label="New messages"
         className={twMerge(
-          'feed-separator feed-separator--unread flex w-full items-center gap-3 px-4 py-2 group-data-[chat-layout=full]/chat:mx-auto group-data-[chat-layout=full]/chat:max-w-[52rem]',
+          'feed-separator feed-separator--unread flex w-full items-center gap-3 px-4 py-2 group-data-[chat-layout=full]/chat:px-6',
           props.className
         )}>
         <span className="bg-error/40 h-px flex-1" aria-hidden />
@@ -40,7 +40,7 @@ export function FeedSeparator(props: Props) {
   return (
     <div
       className={twMerge(
-        'date_chip feed-separator feed-separator--day flex w-full items-center gap-3 px-4 py-2 group-data-[chat-layout=full]/chat:mx-auto group-data-[chat-layout=full]/chat:max-w-[52rem]',
+        'date_chip feed-separator feed-separator--day flex w-full items-center gap-3 px-4 py-2 group-data-[chat-layout=full]/chat:px-6',
         floating && 'pointer-events-none',
         className
       )}

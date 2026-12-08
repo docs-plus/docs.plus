@@ -51,29 +51,16 @@ const FullChatSessionExpiredBanner = memo(function FullChatSessionExpiredBanner(
   }
 
   return (
-    <SessionExpiredBanner className="static mx-auto my-2 w-[calc(100%-1.5rem)] max-w-[52rem] shrink-0" />
+    <div className="w-full shrink-0 px-6 py-2">
+      <SessionExpiredBanner className="static my-0 w-full max-w-none" />
+    </div>
   )
 })
 
 const DesktopPadChat = memo(function DesktopPadChat() {
   return (
     <Chatroom variant="desktop" className="contents">
-      <Chatroom.Toolbar>
-        <Chatroom.Toolbar.Breadcrumb />
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
-          <Chatroom.Toolbar.SectionEditorsBadge />
-          <Chatroom.Toolbar.ParticipantsList />
-          <Chatroom.Toolbar.LayoutSwitcher />
-          <div className="bg-base-200 rounded-field flex items-center">
-            <Chatroom.Toolbar.PeekSectionButton />
-            <Chatroom.Toolbar.BookmarksButton />
-            <Chatroom.Toolbar.ShareButton />
-            <Chatroom.Toolbar.NotificationToggle />
-            <Chatroom.Toolbar.CloseButton />
-          </div>
-        </div>
-      </Chatroom.Toolbar>
-
+      <Chatroom.Toolbar />
       <FullChatSessionExpiredBanner />
       <Chatroom.MessageFeed showScrollToBottom />
       <Chatroom.ChannelComposer className="w-full" />
@@ -191,6 +178,7 @@ const DesktopEditor = () => {
         className="editor relative flex size-full min-h-0 flex-row-reverse bg-[var(--pad-well)]">
         <div className="workspaceStage relative flex min-h-0 min-w-0 flex-1 flex-row">
           <div
+            id="padPane"
             ref={padPaneRef}
             className={twMerge(
               'padPane group/padcol relative isolate z-0 flex min-h-0 min-w-0 flex-1 flex-col',

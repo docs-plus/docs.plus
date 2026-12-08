@@ -19,7 +19,7 @@ export const ChatroomComposerSkeleton = ({ variant = 'desktop', className }: Pro
       className={twMerge(
         'channel-composer w-full',
         isDesktop &&
-          'm-auto w-[98%] group-data-[chat-layout=full]/chat:w-full group-data-[chat-layout=full]/chat:max-w-[52rem] group-data-[chat-layout=full]/chat:px-3',
+          'm-auto w-[98%] group-data-[chat-layout=full]/chat:mx-0 group-data-[chat-layout=full]/chat:w-full group-data-[chat-layout=full]/chat:px-6',
         className
       )}
       role="status"

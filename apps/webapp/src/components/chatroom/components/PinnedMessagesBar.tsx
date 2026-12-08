@@ -49,7 +49,12 @@ export const PinnedMessagesBar = ({
     <div
       className="border-base-300 bg-base-100 sticky top-0 z-30 w-full border-b"
       data-key="pinned-bar">
-      <div className="flex w-full items-center group-data-[chat-layout=full]/chat:mx-auto group-data-[chat-layout=full]/chat:max-w-[52rem]">
+      <div
+        className={
+          hasMany
+            ? 'flex w-full items-center group-data-[chat-layout=full]/chat:px-6'
+            : 'flex w-full items-center group-data-[chat-layout=full]/chat:px-3'
+        }>
         {hasMany && (
           <button
             type="button"

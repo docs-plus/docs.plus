@@ -3,19 +3,17 @@ import { Icons } from '@icons'
 import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
 import { isApplePlatform } from '@utils/platform'
-import { resolveFlipDockTarget, resolveReturnDock } from '@utils/resolveDesktopPadGeometry'
+import { resolveReturnDock } from '@utils/resolveDesktopPadGeometry'
 import { twMerge } from '@utils/twMerge'
-
-import { chatToolbarIconButtonClassName } from './ShareButton'
 
 type Props = {
   className?: string
 }
 
 /**
- * Desktop chatroom layout switcher inside `ChatroomToolbar` (2-button VS Code pattern):
- * Button 1 flips dock side (`bottom <-> right`); Button 2 toggles Full Chat Mode with
- * an always-visible `"Back to doc"` label in Full mode.
+ * Right window/exit capsule inside `ChatroomToolbar` (pure shipped `bg-base-200 rounded-field`):
+ * - Full Chat Mode: labeled `[ ← Doc ]` exit pill returning to the prior dock.
+ * - Right / Bottom Dock: `[ ⤢  × ]` twin capsule (Open Full Chat + Close chat).
  */
 export const LayoutSwitcher = ({ className }: Props) => {
   const effectiveLayout = useDesktopPadGeometry((g) => g.effectiveLayout)
@@ -23,72 +21,71 @@ export const LayoutSwitcher = ({ className }: Props) => {
   const canDockRight = useDesktopPadGeometry((g) => g.canDockRight)
 
   const isFull = effectiveLayout === 'full'
-  const flipTarget = resolveFlipDockTarget(effectiveLayout, preferredDock)
-  const flipDisabled = flipTarget === 'right' && !canDockRight
   const returnDock = resolveReturnDock(preferredDock, canDockRight)
-
   const fullShortcutHint = isApplePlatform() ? '⌘⇧↵' : 'Ctrl+Shift+Enter'
 
-  const handleFlipDock = () => {
-    if (flipDisabled) return
-    headingChat.setLayout('flip-dock')
-  }
+  const returnTip =
+    returnDock === 'right' ? 'Return to Right Dock (Esc)' : 'Return to Bottom Dock (Esc)'
 
   const handleToggleFull = () => {
     headingChat.setLayout('toggle-full')
   }
 
+  const handleClose = () => {
+    headingChat.close('interactive')
+  }
+
   return (
-    <div className={twMerge('bg-base-200 rounded-field flex items-center', className)}>
-      <Button
-        variant="ghost"
-        shape="square"
-        size="sm"
-        aria-disabled={flipDisabled || undefined}
-        data-testid="chat-layout-flip"
-        startIcon={flipTarget === 'bottom' ? Icons.panelBottom : Icons.panelRight}
-        iconSize={16}
-        tooltip={
-          flipTarget === 'bottom'
-            ? 'Dock to bottom'
-            : canDockRight
-              ? 'Dock to right'
-              : 'Widen window to dock right'
-        }
-        aria-label={flipTarget === 'bottom' ? 'Dock chat to bottom' : 'Dock chat to right'}
-        onClick={handleFlipDock}
-        className={twMerge(
-          chatToolbarIconButtonClassName,
-          'motion-safe:transition-colors [&_svg]:stroke-[1.75]',
-          flipDisabled &&
-            'text-base-content/40 hover:text-base-content/40 cursor-not-allowed hover:bg-transparent'
-        )}
-      />
-      <Button
-        variant="ghost"
-        shape={isFull ? undefined : 'square'}
-        size="sm"
-        data-testid="chat-layout-full-toggle"
-        data-chat-layout-full-toggle="true"
-        startIcon={isFull ? Icons.minimize2 : Icons.maximize2}
-        iconSize={16}
-        tooltip={
-          isFull
-            ? returnDock === 'right'
-              ? 'Return to right dock (Esc)'
-              : 'Return to bottom dock (Esc)'
-            : `Full chat mode (${fullShortcutHint})`
-        }
-        aria-label={isFull ? 'Back to document' : 'Expand to full chat mode'}
-        onClick={handleToggleFull}
-        className={twMerge(
-          chatToolbarIconButtonClassName,
-          'rounded-field motion-safe:transition-colors [&_svg]:stroke-[1.75]',
-          isFull &&
-            'text-base-content gap-1.5 px-2.5 font-medium whitespace-nowrap @max-[520px]/chat:px-1.5'
-        )}>
-        {isFull ? <span className="@max-[520px]/chat:hidden">Back to doc</span> : null}
-      </Button>
+    <div
+      role="group"
+      aria-label="Window controls"
+      className={twMerge(
+        "bg-base-200 rounded-field [[data-theme='docsplus-dark-hc']_&]:border-base-300 flex shrink-0 items-center [[data-theme='docsplus-dark-hc']_&]:border",
+        className
+      )}>
+      {isFull ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          data-testid="chat-layout-full-toggle"
+          data-chat-layout-full-toggle="true"
+          startIcon={Icons.back}
+          iconSize={15}
+          tooltip={returnTip}
+          aria-label="Back to document"
+          onClick={handleToggleFull}
+          className="text-base-content hover:text-base-content hover:bg-base-300 focus-visible:ring-primary text-meta rounded-field h-8 min-h-8 gap-1.5 pr-2.5 pl-2 font-semibold whitespace-nowrap focus-visible:ring-2 focus-visible:outline-none motion-safe:transition-colors pointer-coarse:h-9 pointer-coarse:min-h-9 pointer-coarse:pr-3 pointer-coarse:pl-2.5 [&_svg]:stroke-[1.75]">
+          <span>Doc</span>
+        </Button>
+      ) : (
+        <>
+          <Button
+            variant="ghost"
+            shape="square"
+            size="sm"
+            data-testid="chat-layout-full-toggle"
+            data-chat-layout-full-toggle="true"
+            startIcon={Icons.maximize2}
+            iconSize={16}
+            tooltip={`Open Full Chat (${fullShortcutHint})`}
+            aria-label="Open Full Chat"
+            onClick={handleToggleFull}
+            className="text-base-content/70 hover:text-base-content hover:bg-base-300 focus-visible:ring-primary rounded-field size-8 min-h-8 min-w-8 p-0 focus-visible:ring-2 focus-visible:outline-none motion-safe:transition-colors pointer-coarse:size-9 pointer-coarse:min-h-9 pointer-coarse:min-w-9 [&_svg]:stroke-[1.75]"
+          />
+          <Button
+            variant="ghost"
+            shape="square"
+            size="sm"
+            data-testid="chat-close-btn"
+            startIcon={Icons.close}
+            iconSize={16}
+            tooltip="Close chat"
+            aria-label="Close chat"
+            onClick={handleClose}
+            className="text-base-content/70 focus-visible:ring-primary rounded-field hover:bg-error/15 size-8 min-h-8 min-w-8 p-0 hover:text-[var(--error-ink)] focus-visible:ring-2 focus-visible:outline-none motion-safe:transition-colors pointer-coarse:size-9 pointer-coarse:min-h-9 pointer-coarse:min-w-9 [&_svg]:stroke-[1.75]"
+          />
+        </>
+      )}
     </div>
   )
 }

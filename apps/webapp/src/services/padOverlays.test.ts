@@ -1,9 +1,15 @@
+import { beginReplyToMessage } from '@components/chatroom/utils/composerMemory'
 import { desktopPadGeometryActions } from '@services/desktopPadGeometry'
 import { overlayRegistry, usePadOverlay } from '@services/overlayRegistry'
 import { padOverlays } from '@services/padOverlays'
-import { useChatStore, useSheetStore, useStore } from '@stores'
+import { authStore, useChatStore, useSheetStore, useStore, type Workspace } from '@stores'
 import { render } from '@testing-library/react'
+import type { Editor } from '@tiptap/core'
+import type { TMsgRow } from '@types'
 import { createElement } from 'react'
+
+const initialAuth = authStore.getState()
+const initialWorkspace = useStore.getState().settings
 
 const cleanupHandles: Array<() => void> = []
 
@@ -15,8 +21,11 @@ function registerForTest(...args: Parameters<typeof padOverlays.register>): () =
 
 beforeEach(() => {
   document.body.innerHTML = ''
+  authStore.setState(initialAuth)
+  useStore.setState({ settings: initialWorkspace })
   useStore.getState().setWorkspaceEditorSetting('isMobile', false)
   useSheetStore.getState().closeSheet()
+  useChatStore.getState().resetPadChatState()
   useChatStore.getState().destroyChatRoom()
   desktopPadGeometryActions.syncChatOpen(false)
 })
@@ -25,6 +34,10 @@ afterEach(() => {
   while (cleanupHandles.length > 0) {
     cleanupHandles.pop()?.()
   }
+  authStore.setState(initialAuth)
+  useStore.setState({ settings: initialWorkspace })
+  useChatStore.getState().resetPadChatState()
+  useChatStore.getState().destroyChatRoom()
   document.body.innerHTML = ''
 })
 
@@ -173,5 +186,111 @@ describe('padOverlays', () => {
     overlayRegistry.dismissTransient()
     expect(lateDismiss).toHaveBeenCalledTimes(1)
     unmount()
+  })
+
+  it('gates full-chat-exit composer memory checks on a mounted editorInstance', () => {
+    const fakeEditor = {} as Editor
+    const msg = { id: 'msg-1', channel_id: 'ch-1' } as never
+    const comment = { channel_id: 'h-1', content: 'quote', html: '<p>quote</p>' } as never
+
+    useChatStore.getState().setChatRoom('h-1', 'doc-1')
+    useChatStore.getState().setOrUpdateChatRoom('channelId', 'ch-1')
+
+    // Without a mounted MessageComposer (`editorInstance` unset), stale reply/edit/comment memory
+    // on either `channelId` or `headingId` must never block `full-chat-exit`.
+    useChatStore.getState().setReplyMessageMemory('ch-1', msg)
+    useChatStore.getState().setEditMessageMemory('ch-1', msg)
+    useChatStore.getState().setCommentMessageMemory('h-1', comment)
+    expect(padOverlays.canRun('full-chat-exit')).toBe(true)
+
+    // With a mounted composer (`editorInstance` present), active memory yields Escape first.
+    useChatStore.getState().setOrUpdateChatRoom('editorInstance', fakeEditor)
+    expect(padOverlays.canRun('full-chat-exit')).toBe(false)
+
+    // Clearing reply and edit leaves comment memory on `headingId`, still blocking until cleared.
+    useChatStore.getState().setReplyMessageMemory('ch-1', null)
+    useChatStore.getState().setEditMessageMemory('ch-1', null)
+    expect(padOverlays.canRun('full-chat-exit')).toBe(false)
+
+    useChatStore.getState().setCommentMessageMemory('h-1', null)
+    expect(padOverlays.canRun('full-chat-exit')).toBe(true)
+
+    // Unmounting the composer while reply memory is active immediately unblocks `full-chat-exit`.
+    useChatStore.getState().setReplyMessageMemory('ch-1', msg)
+    expect(padOverlays.canRun('full-chat-exit')).toBe(false)
+    useChatStore.getState().setOrUpdateChatRoom('editorInstance', undefined)
+    expect(padOverlays.canRun('full-chat-exit')).toBe(true)
+  })
+
+  it('blocks beginReplyToMessage in Can view and anonymous-view channels so full-chat-exit stays unblocked', () => {
+    const message = { id: 'msg-1', channel_id: 'ch-1' } as TMsgRow
+    useChatStore.getState().setChatRoom('h-1', 'doc-1')
+    useChatStore.getState().setOrUpdateChatRoom('channelId', 'ch-1')
+
+    // Signed-in Can view reader.
+    authStore.setState({ profile: { id: 'viewer-1' } as never, session: null })
+    useStore.getState().setWorkspaceSettings({
+      metadata: {
+        documentId: 'doc-1',
+        ownerId: 'owner-1',
+        generalAccess: 'invite',
+        effectiveRole: 'view',
+        isPrivate: true,
+        readOnly: true
+      } as Workspace['metadata'],
+      providerStatus: 'saved',
+      authorizedScope: 'readonly',
+      accessRemoved: false
+    })
+    expect(beginReplyToMessage(message)).toBe(false)
+    expect(
+      useChatStore.getState().workspaceSettings.channels.get('ch-1')?.replyMessageMemory
+    ).toBeFalsy()
+    expect(padOverlays.canRun('full-chat-exit')).toBe(true)
+
+    // Anonymous viewer on a public Can view document.
+    authStore.setState({ profile: null, session: null })
+    useStore.getState().setWorkspaceSettings({
+      metadata: {
+        documentId: 'doc-1',
+        ownerId: 'owner-1',
+        generalAccess: 'view',
+        effectiveRole: 'view',
+        isPrivate: false,
+        readOnly: true
+      } as Workspace['metadata'],
+      providerStatus: 'saved',
+      authorizedScope: 'readonly',
+      accessRemoved: false
+    })
+    expect(beginReplyToMessage(message)).toBe(false)
+    expect(
+      useChatStore.getState().workspaceSettings.channels.get('ch-1')?.replyMessageMemory
+    ).toBeFalsy()
+    expect(padOverlays.canRun('full-chat-exit')).toBe(true)
+
+    // Can comment user populates reply memory and yields Escape only while composer is mounted.
+    authStore.setState({ profile: { id: 'viewer-1' } as never, session: null })
+    useStore.getState().setWorkspaceSettings({
+      metadata: {
+        documentId: 'doc-1',
+        ownerId: 'owner-1',
+        generalAccess: 'comment',
+        effectiveRole: 'comment',
+        isPrivate: false,
+        readOnly: true
+      } as Workspace['metadata'],
+      providerStatus: 'saved',
+      authorizedScope: 'readonly',
+      accessRemoved: false
+    })
+    expect(beginReplyToMessage(message)).toBe(true)
+    expect(
+      useChatStore.getState().workspaceSettings.channels.get('ch-1')?.replyMessageMemory
+    ).toEqual(message)
+    expect(padOverlays.canRun('full-chat-exit')).toBe(true)
+
+    useChatStore.getState().setOrUpdateChatRoom('editorInstance', {} as Editor)
+    expect(padOverlays.canRun('full-chat-exit')).toBe(false)
   })
 })

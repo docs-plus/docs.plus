@@ -3,6 +3,7 @@ import {
   useNotificationToggle
 } from '@components/chatroom/hooks/useNotificationToggle'
 import Button from '@components/ui/Button'
+import { ContextMenuRow, MenuItem, useContextMenuContext } from '@components/ui/ContextMenu'
 import {
   Popover,
   PopoverContent,
@@ -12,9 +13,7 @@ import {
 import { Icons } from '@icons'
 import { useAuthStore } from '@stores'
 import { twMerge } from '@utils/twMerge'
-import { useState } from 'react'
-
-import { chatToolbarIconButtonClassName } from './ShareButton'
+import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from 'react'
 
 type Props = {
   className?: string
@@ -23,29 +22,217 @@ type Props = {
 
 const NOTIFICATION_OPTIONS: readonly {
   state: ChannelNotificationState
-  icon: typeof Icons.notifications
   label: string
   description: string
 }[] = [
   {
     state: 'ALL',
-    icon: Icons.notifications,
     label: 'All messages',
     description: 'Notify for every message in this heading chat.'
   },
   {
     state: 'MENTIONS',
-    icon: Icons.mention,
     label: 'Mentions only',
     description: 'Notify only for @mentions and direct replies.'
   },
   {
     state: 'MUTED',
-    icon: Icons.notificationsOff,
     label: 'Muted',
     description: 'Silence bell, push, and email (replies and reactions too).'
   }
 ]
+
+const getNotificationOption = (state: ChannelNotificationState) =>
+  NOTIFICATION_OPTIONS.find((opt) => opt.state === state) ?? NOTIFICATION_OPTIONS[1]
+
+/**
+ * Stateful notification glyph:
+ * - `ALL`: plain bell
+ * - `MENTIONS`: bell with `@` micro-badge pip
+ * - `MUTED`: bell-off
+ */
+const NotificationBellIcon = ({
+  state,
+  size = 16,
+  badgeRingClassName = 'ring-base-200 group-hover/notif:ring-base-300'
+}: {
+  state: ChannelNotificationState
+  size?: number
+  badgeRingClassName?: string
+}) => {
+  if (state === 'MUTED') {
+    return <Icons.notificationsOff size={size} className="stroke-[1.75]" aria-hidden />
+  }
+
+  if (state === 'MENTIONS') {
+    return (
+      <span className="relative inline-flex items-center justify-center" aria-hidden>
+        <Icons.notifications size={size} className="stroke-[1.75]" aria-hidden />
+        <span
+          aria-hidden="true"
+          className={twMerge(
+            'bg-primary text-primary-content absolute -top-1 -right-1.5 inline-flex h-3 min-w-3 items-center justify-center rounded-full px-0.5 text-[8.5px] leading-none font-bold ring-[1.5px]',
+            badgeRingClassName
+          )}>
+          @
+        </span>
+      </span>
+    )
+  }
+
+  return <Icons.notifications size={size} className="stroke-[1.75]" aria-hidden />
+}
+
+const NotificationLevelMenu = ({
+  notificationState,
+  loading,
+  onSelect
+}: {
+  notificationState: ChannelNotificationState
+  loading: boolean
+  onSelect: (state: ChannelNotificationState) => void
+}) => {
+  const menuRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const root = menuRef.current
+    if (!root) return
+    const checked = root.querySelector<HTMLButtonElement>(
+      '[role="menuitemradio"][aria-checked="true"]'
+    )
+    const first = root.querySelector<HTMLButtonElement>('[role="menuitemradio"]')
+    ;(checked ?? first)?.focus()
+  }, [])
+
+  const handleKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
+    const root = menuRef.current
+    if (!root) return
+    if (
+      event.key !== 'ArrowDown' &&
+      event.key !== 'ArrowUp' &&
+      event.key !== 'Home' &&
+      event.key !== 'End'
+    ) {
+      return
+    }
+    const items = Array.from(
+      root.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]:not(:disabled)')
+    )
+    if (items.length === 0) return
+
+    event.preventDefault()
+    const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement)
+    let nextIndex = 0
+    if (event.key === 'ArrowDown') {
+      nextIndex = currentIndex >= 0 ? (currentIndex + 1) % items.length : 0
+    } else if (event.key === 'ArrowUp') {
+      nextIndex =
+        currentIndex >= 0 ? (currentIndex - 1 + items.length) % items.length : items.length - 1
+    } else if (event.key === 'Home') {
+      nextIndex = 0
+    } else if (event.key === 'End') {
+      nextIndex = items.length - 1
+    }
+    items[nextIndex]?.focus()
+  }, [])
+
+  return (
+    <div
+      ref={menuRef}
+      role="menu"
+      aria-label="Heading chat notification level"
+      onKeyDown={handleKeyDown}
+      className="flex flex-col gap-0.5">
+      {NOTIFICATION_OPTIONS.map(({ state, label, description }) => {
+        const isSelected = notificationState === state
+        return (
+          <button
+            key={state}
+            type="button"
+            role="menuitemradio"
+            aria-checked={isSelected}
+            disabled={loading}
+            onClick={() => onSelect(state)}
+            className={twMerge(
+              'rounded-field focus-visible:ring-primary flex w-full cursor-pointer items-start gap-2.5 px-2.5 py-2 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset max-md:min-h-12',
+              isSelected ? 'bg-primary/10' : 'hover:bg-base-200'
+            )}>
+            <span
+              className={twMerge(
+                'mt-0.5 inline-flex shrink-0',
+                isSelected ? 'text-[var(--primary-ink)]' : 'text-base-content/70'
+              )}>
+              <NotificationBellIcon state={state} size={16} badgeRingClassName="ring-base-100" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="text-base-content block text-sm leading-tight font-semibold">
+                {label}
+              </span>
+              <span className="text-meta text-base-content/60 mt-0.5 block leading-snug">
+                {description}
+              </span>
+            </span>
+            {isSelected && (
+              <Icons.check
+                size={16}
+                aria-hidden
+                className="mt-0.5 shrink-0 text-[var(--primary-ink)]"
+              />
+            )}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/**
+ * Self-contained overflow menu item mounted only while the desktop `⋮` menu is open
+ * in narrow coarse Right Dock, avoiding idle `useNotificationToggle` subscriptions.
+ */
+export const NotificationMenuRow = ({ onSelect }: { onSelect: () => void }) => {
+  const { setIsOpen } = useContextMenuContext()
+  const { notificationState } = useNotificationToggle()
+  const activeOption = getNotificationOption(notificationState)
+
+  return (
+    <MenuItem
+      onClick={() => {
+        setIsOpen(false)
+        onSelect()
+      }}>
+      <ContextMenuRow
+        icon={
+          <NotificationBellIcon
+            state={notificationState}
+            size={16}
+            badgeRingClassName="ring-base-100"
+          />
+        }>
+        {`Notifications: ${activeOption.label}`}
+      </ContextMenuRow>
+    </MenuItem>
+  )
+}
+
+/**
+ * Self-contained notification level selector mounted inside the desktop toolbar's
+ * shared overflow popover only while open.
+ */
+export const NotificationLevelPanel = ({ onDone }: { onDone: () => void }) => {
+  const { notificationState, loading, setNotificationState } = useNotificationToggle()
+
+  return (
+    <NotificationLevelMenu
+      notificationState={notificationState}
+      loading={loading}
+      onSelect={(state) => {
+        onDone()
+        void setNotificationState(state)
+      }}
+    />
+  )
+}
 
 export const NotificationToggle = ({ className, iconSize = 16 }: Props) => {
   // Anon viewers can't subscribe/mute notifications — there's no
@@ -67,8 +254,7 @@ export const NotificationToggle = ({ className, iconSize = 16 }: Props) => {
     )
   }
 
-  const activeOption =
-    NOTIFICATION_OPTIONS.find((opt) => opt.state === notificationState) ?? NOTIFICATION_OPTIONS[1]
+  const activeOption = getNotificationOption(notificationState)
 
   return (
     <Popover placement="bottom-end" open={open} onOpenChange={setOpen}>
@@ -79,77 +265,31 @@ export const NotificationToggle = ({ className, iconSize = 16 }: Props) => {
           size="sm"
           shape="square"
           disabled={loading}
-          onClick={() => setOpen((prev) => !prev)}
+          onClick={() => setOpen(!open)}
           tooltip={open ? undefined : `Notifications: ${activeOption.label}`}
-          className={twMerge(chatToolbarIconButtonClassName, className)}
-          aria-label={`Heading chat notifications: ${activeOption.label}`}
+          className={twMerge(
+            'text-base-content/70 hover:text-base-content hover:bg-base-300 focus-visible:ring-primary group/notif rounded-field focus-visible:ring-2 focus-visible:outline-none',
+            notificationState === 'MUTED' && 'text-base-content/50',
+            open && 'bg-primary/15 hover:bg-primary/20 text-[var(--primary-ink)]',
+            className
+          )}
+          aria-label={`Notifications: ${activeOption.label}`}
           aria-haspopup="menu"
           aria-expanded={open}>
-          <span className="inline-grid place-content-center" aria-hidden>
-            {NOTIFICATION_OPTIONS.map(({ state, icon: StateIcon }) => (
-              <StateIcon
-                key={state}
-                size={iconSize}
-                className={twMerge(
-                  'col-start-1 row-start-1 stroke-[1.75] motion-safe:transition-opacity motion-safe:duration-[var(--motion-panel)] motion-safe:ease-[var(--motion-ease-enter)]',
-                  notificationState === state ? 'opacity-100' : 'opacity-0'
-                )}
-              />
-            ))}
-          </span>
+          <NotificationBellIcon state={notificationState} size={iconSize} />
         </Button>
       </PopoverTrigger>
 
       <PopoverContent
         className={twMerge(popoverPanelClassName, 'w-72 max-w-[calc(100vw-1rem)] p-1.5')}>
-        <div
-          role="menu"
-          aria-label="Heading chat notification level"
-          className="flex flex-col gap-0.5">
-          {NOTIFICATION_OPTIONS.map(({ state, icon: OptionIcon, label, description }) => {
-            const isSelected = notificationState === state
-            return (
-              <button
-                key={state}
-                type="button"
-                role="menuitemradio"
-                aria-checked={isSelected}
-                disabled={loading}
-                onClick={() => {
-                  setOpen(false)
-                  void setNotificationState(state)
-                }}
-                className={twMerge(
-                  'rounded-field focus-visible:ring-primary flex w-full items-start gap-2.5 px-2.5 py-2 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset max-md:min-h-12',
-                  isSelected ? 'bg-primary/10' : 'hover:bg-base-200'
-                )}>
-                <OptionIcon
-                  size={16}
-                  aria-hidden
-                  className={twMerge(
-                    'mt-0.5 shrink-0 stroke-[1.75]',
-                    isSelected ? 'text-[var(--primary-ink)]' : 'text-base-content/70'
-                  )}
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="text-base-content block text-sm leading-tight font-semibold">
-                    {label}
-                  </span>
-                  <span className="text-meta text-base-content/60 mt-0.5 block leading-snug">
-                    {description}
-                  </span>
-                </span>
-                {isSelected && (
-                  <Icons.check
-                    size={16}
-                    aria-hidden
-                    className="mt-0.5 shrink-0 text-[var(--primary-ink)]"
-                  />
-                )}
-              </button>
-            )
-          })}
-        </div>
+        <NotificationLevelMenu
+          notificationState={notificationState}
+          loading={loading}
+          onSelect={(state) => {
+            setOpen(false)
+            void setNotificationState(state)
+          }}
+        />
       </PopoverContent>
     </Popover>
   )

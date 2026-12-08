@@ -40,7 +40,7 @@ export const JumpToPresentButton = ({
       variant={subdued ? 'neutral' : 'primary'}
       shape="circle"
       className={twMerge(
-        'absolute right-2 bottom-3 z-40 group-data-[chat-layout=full]/chat:right-[max(0.5rem,calc((100%-52rem)/2+0.5rem))] motion-safe:animate-[doc-region-in_200ms_ease-out_both]',
+        'absolute right-2 bottom-3 z-40 group-data-[chat-layout=full]/chat:right-5 group-data-[chat-layout=full]/chat:bottom-4 motion-safe:animate-[doc-region-in_200ms_ease-out_both]',
         subdued && 'bg-base-300 border-base-300 border'
       )}
       aria-label={

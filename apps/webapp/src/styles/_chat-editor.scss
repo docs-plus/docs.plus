@@ -64,3 +64,35 @@
     min-width: 2.75rem;
   }
 }
+
+// Chat feed prose inline code chips (R5): borderless (0px border) + subtle base-content/8 oklab fill.
+// Unlayered so it overrides `.msg_card { @include editor-prose-shared }` in globals.scss without modifying globals.scss.
+.msg_card .message--card__content code:not(pre code) {
+  background-color: color-mix(in oklab, var(--color-base-content) 8%, transparent);
+  border: 0;
+  border-radius: 4px;
+  font-size: 0.85em;
+  font-weight: 500;
+  padding: 1.5px 5px;
+}
+
+// Full Chat hybrid stream measure (WCAG 2.1 SC 1.4.8 <= 80 CPL): prose caps at 78ch while
+// wide code blocks and tables may expand to min(64rem, 100%).
+[data-chat-layout='full'] .message--card__content {
+  &:not(:has(pre, table)) {
+    max-width: 78ch;
+  }
+
+  p,
+  ul,
+  ol,
+  blockquote {
+    max-width: 78ch;
+  }
+
+  pre,
+  table,
+  .tableWrapper {
+    max-width: min(64rem, 100%);
+  }
+}

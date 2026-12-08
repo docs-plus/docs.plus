@@ -9,10 +9,10 @@ import { type HeadingBreadcrumbItem, resolveHeadingBreadcrumbs } from '../utils/
 const BREADCRUMB_SYNC_THROTTLE_MS = 150
 
 const sameBreadcrumbPath = (
-  prev: HeadingBreadcrumbItem[] | null,
-  next: HeadingBreadcrumbItem[]
+  prev: readonly Partial<HeadingBreadcrumbItem>[],
+  next: readonly HeadingBreadcrumbItem[]
 ): boolean => {
-  if (!prev || prev.length !== next.length) return false
+  if (prev.length !== next.length) return false
   for (let i = 0; i < prev.length; i++) {
     if (
       prev[i]?.id !== next[i]?.id ||
@@ -25,15 +25,22 @@ const sameBreadcrumbPath = (
   return true
 }
 
+const isBreadcrumbItem = (
+  item: Partial<HeadingBreadcrumbItem> | undefined
+): item is HeadingBreadcrumbItem =>
+  typeof item?.id === 'string' && typeof item?.text === 'string' && typeof item?.url === 'string'
+
 /**
- * The open heading's breadcrumb path: null while it resolves, empty when the heading
- * cannot resolve (so the skeleton ends). Subscribes to heading-affecting transactions
- * so live collaborator renames, moves, and deletes stay in sync with the TOC.
+ * Keeps `useChatStore.chatRoom.headingPath` synced with the live ProseMirror document
+ * for the active heading and returns it (`null` while resolving, `[]` when confirmed
+ * removed). Subscribes to heading-affecting transactions so live collaborator renames,
+ * moves, and deletes stay in sync with the TOC.
  */
 export const useHeadingBreadcrumbPath = (): HeadingBreadcrumbItem[] | null => {
   const setOrUpdateChatRoom = useChatStore((state) => state.setOrUpdateChatRoom)
   const headingId = useChatStore((state) => state.chatRoom.headingId)
-  const [headingPath, setHeadingPath] = useState<HeadingBreadcrumbItem[] | null>(null)
+  const storeHeadingPath = useChatStore((state) => state.chatRoom.headingPath)
+  const [resolvedHeadingId, setResolvedHeadingId] = useState<string | null>(null)
 
   const workspaceId = useStore(selectDocumentId)
   const editor = useStore((state) => state.settings.editor.instance)
@@ -41,18 +48,21 @@ export const useHeadingBreadcrumbPath = (): HeadingBreadcrumbItem[] | null => {
   const loading = useStore((state) => state.settings.editor.loading)
 
   useEffect(() => {
-    if (!editor || !headingId || providerSyncing || editor.isDestroyed) return
-    if (headingId === workspaceId) return
-
-    let prev: HeadingBreadcrumbItem[] | null = null
+    if (!headingId || headingId === workspaceId) {
+      setResolvedHeadingId(null)
+      return
+    }
+    if (!editor || providerSyncing || editor.isDestroyed) return
 
     const sync = () => {
       if (editor.isDestroyed) return
       const next = resolveHeadingBreadcrumbs(editor, headingId) ?? []
-      if (sameBreadcrumbPath(prev, next)) return
-      prev = next
-      setHeadingPath(next)
-      setOrUpdateChatRoom('headingPath', next)
+      const current = useChatStore.getState().chatRoom
+        .headingPath as Partial<HeadingBreadcrumbItem>[]
+      if (!sameBreadcrumbPath(current, next)) {
+        setOrUpdateChatRoom('headingPath', next)
+      }
+      setResolvedHeadingId(headingId)
     }
 
     sync()
@@ -73,5 +83,9 @@ export const useHeadingBreadcrumbPath = (): HeadingBreadcrumbItem[] | null => {
     }
   }, [headingId, editor, providerSyncing, loading, workspaceId, setOrUpdateChatRoom])
 
-  return headingPath
+  if (!headingId || headingId === workspaceId || resolvedHeadingId !== headingId) {
+    return null
+  }
+
+  return storeHeadingPath.every(isBreadcrumbItem) ? storeHeadingPath : null
 }
