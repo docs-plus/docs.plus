@@ -76,7 +76,8 @@ export const ChatroomPanelLayout = ({ children }: Props) => {
         'group/chat bg-base-100 focus-visible:ring-primary @container/chat flex flex-col outline-none focus-visible:ring-2 focus-visible:ring-inset motion-safe:animate-[doc-content-in_200ms_ease-out_both]',
         isBottom && 'border-base-300 absolute inset-x-0 bottom-0 z-[42] w-full border-t',
         isRight && 'relative z-[40] h-full shrink-0',
-        isFull && 'absolute inset-0 z-[40] size-full'
+        isFull && 'absolute inset-0 z-[40] size-full',
+        !isBottom && !isRight && !isFull && 'min-h-0 flex-1'
       )}
       style={panelStyle}>
       {sashProps && (
