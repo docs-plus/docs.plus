@@ -1,3 +1,4 @@
+import { shareOpenRequest } from '@components/TipTap/popoverOpenRequest'
 import { Avatar } from '@components/ui/Avatar'
 import Button from '@components/ui/Button'
 import { usePopoverState } from '@components/ui/Popover'
@@ -9,7 +10,6 @@ import { formatGeneralAccessLabel } from '@utils/documentAccessPolicy'
 import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
 
 import { type DocumentSettingsRows, followIntentReturnTo } from './documentSettingsRows'
-import { shareOpenRequest } from './popoverOpenRequest'
 
 type SwitchState = { checked: boolean; disabled: boolean; onChange: () => void }
 

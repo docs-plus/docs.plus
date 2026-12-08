@@ -5,7 +5,7 @@ import { useSheetStore, useStore } from '@stores'
 import type { Editor } from '@tiptap/core'
 import type { IconType } from 'react-icons'
 
-import { insertMediaOpenRequest } from '../toolbar/desktop/popoverOpenRequest'
+import { insertMediaOpenRequest } from '../popoverOpenRequest'
 import type { SlashItem } from './slashMenuSession'
 
 // One phone check for the sheet host and the Picture item, which switches away from that sheet.

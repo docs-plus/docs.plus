@@ -2,6 +2,7 @@ import {
   type DocumentGeneralAccess,
   type DocumentGrantRole,
   formatAccessRoleLabel,
+  formatGeneralAccessShortLabel,
   resolveGeneralAccess
 } from '@utils/documentAccessPolicy'
 
@@ -38,10 +39,16 @@ function resolveAccessBadge(
   generalAccess: DocumentGeneralAccess,
   isShared: boolean
 ): DocumentRowAccessBadge {
-  if (generalAccess === 'invite') return { kind: 'invite', label: 'Invite only' }
+  if (generalAccess === 'invite') {
+    return { kind: 'invite', label: formatGeneralAccessShortLabel('invite') }
+  }
   if (isShared) return null
-  if (generalAccess === 'comment') return { kind: 'comment', label: 'Can comment' }
-  if (generalAccess === 'view') return { kind: 'view', label: 'Can view' }
+  if (generalAccess === 'comment') {
+    return { kind: 'comment', label: formatGeneralAccessShortLabel('comment') }
+  }
+  if (generalAccess === 'view') {
+    return { kind: 'view', label: formatGeneralAccessShortLabel('view') }
+  }
   return null
 }
 

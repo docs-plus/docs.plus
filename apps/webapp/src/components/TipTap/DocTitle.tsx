@@ -127,7 +127,7 @@ const DocTitle = ({ className }: { className?: string }) => {
   }, [])
 
   return (
-    <div className={twMerge(className, 'flex items-center gap-1')}>
+    <div className={twMerge('flex min-w-0 items-center gap-1', className)}>
       <Tooltip
         title={canEdit ? 'Rename' : 'Only the owner can rename this document'}
         placement="bottom">
@@ -138,10 +138,10 @@ const DocTitle = ({ className }: { className?: string }) => {
           aria-label={canEdit ? 'Pad title' : undefined}
           aria-multiline={canEdit ? 'false' : undefined}
           className={twMerge(
-            'rounded-field truncate border border-transparent px-1 py-0 text-lg font-medium',
-            canEdit && 'hover:border-base-300 cursor-text'
+            'rounded-field min-w-0 flex-1 truncate border border-transparent px-1 py-0 text-lg font-medium',
+            canEdit &&
+              'hover:border-base-300 focus:border-primary/40 cursor-text focus:outline-none'
           )}
-          style={{ flex: 1 }}
           onBlur={saveData}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
@@ -155,7 +155,7 @@ const DocTitle = ({ className }: { className?: string }) => {
         </div>
       </Tooltip>
       <div
-        className={`mx-2 flex size-4 items-center ${isPending || showSaved ? 'flex' : 'hidden'}`}>
+        className={`mx-2 size-4 shrink-0 items-center ${isPending || showSaved ? 'flex' : 'hidden'}`}>
         {/* Status, not interaction: the spinner inherits the title ink. */}
         <span
           aria-hidden

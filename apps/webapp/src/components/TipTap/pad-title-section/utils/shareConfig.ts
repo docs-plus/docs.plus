@@ -1,8 +1,9 @@
 import { Icons } from '@icons'
-import type {
-  DocumentEffectiveRole,
-  DocumentGeneralAccess,
-  DocumentGrantRole
+import {
+  type DocumentEffectiveRole,
+  type DocumentGeneralAccess,
+  type DocumentGrantRole,
+  formatGeneralAccessLabel
 } from '@utils/documentAccessPolicy'
 import type { DocumentAgentAccessPolicy } from '@utils/fetchDocument'
 import { BsReddit } from 'react-icons/bs'
@@ -49,22 +50,22 @@ export const INVITE_LINK_EXPIRY_OPTIONS: readonly InviteLinkExpiryOption[] = [
 export const GENERAL_ACCESS_OPTIONS: readonly GeneralAccessOption[] = [
   {
     value: 'invite',
-    label: 'Invite only',
+    label: formatGeneralAccessLabel('invite'),
     helper: 'Only people with access can open with the link.'
   },
   {
     value: 'view',
-    label: 'Anyone with the link can view',
+    label: formatGeneralAccessLabel('view'),
     helper: 'Anyone on the internet with the link can read this document.'
   },
   {
     value: 'comment',
-    label: 'Anyone with the link can comment',
+    label: formatGeneralAccessLabel('comment'),
     helper: 'Anyone on the internet with the link can read and comment.'
   },
   {
     value: 'edit',
-    label: 'Anyone with the link can edit',
+    label: formatGeneralAccessLabel('edit'),
     helper: 'Anyone on the internet with the link can edit this document.'
   }
 ]

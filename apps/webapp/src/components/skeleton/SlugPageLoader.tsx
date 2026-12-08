@@ -44,59 +44,62 @@ const StatusPill = () => (
 // paints the bones EXACTLY as in-layout. Cohesion comes by cascade, not from a
 // hand-mirrored utility copy that can drift. Header rows are h-14 (56px); the bones
 // className matches DesktopEditor's EditorContent call verbatim.
-const DesktopSkeleton = ({ tocWidth, isAuthed }: { tocWidth: number; isAuthed: boolean }) => (
-  <div className="pad tiptap flex min-h-0 w-full flex-1 flex-col">
-    <header className="border-base-300 bg-base-100 flex h-14 w-full shrink-0 items-center border-b px-3">
-      <div className="flex flex-1 items-center gap-2">
-        <div className="shrink-0">
-          <DocsPlusIcon size={34} />
-        </div>
-        <div className="flex min-w-0 items-center gap-2">
-          {/* DocTitle's box: a 1px border and px-1 around a text-lg line. */}
-          <div className="border border-transparent px-1">
-            <div className="flex h-7 items-center">
-              <div className="skeleton h-5 w-40" />
+const DesktopSkeleton = ({ isAuthed }: { isAuthed: boolean }) => {
+  const tocWidth = usePersistedTocWidth()
+  return (
+    <div className="pad tiptap flex min-h-0 w-full flex-1 flex-col">
+      <header className="border-base-300 bg-base-100 flex h-14 w-full shrink-0 items-center gap-3 border-b px-3">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <div className="shrink-0">
+            <DocsPlusIcon size={34} />
+          </div>
+          <div className="flex min-w-0 items-center gap-2">
+            {/* DocTitle's box: a 1px border and px-1 around a text-lg line. */}
+            <div className="border border-transparent px-1">
+              <div className="flex h-7 items-center">
+                <div className="skeleton h-5 w-40" />
+              </div>
+            </div>
+            {/* The pre-sync Connecting chip of ProviderSyncStatus. */}
+            <div className="flex items-center gap-1.5 px-3 py-1">
+              <div className="skeleton size-[18px] rounded-full" />
+              <div className="flex h-5 items-center">
+                <div className="skeleton h-3.5 w-[71px]" />
+              </div>
             </div>
           </div>
-          {/* The pre-sync Connecting chip of ProviderSyncStatus. */}
-          <div className="flex items-center gap-1.5 px-3 py-1">
-            <div className="skeleton size-[18px] rounded-full" />
-            <div className="flex h-5 items-center">
-              <div className="skeleton h-3.5 w-[71px]" />
-            </div>
-          </div>
         </div>
-      </div>
-      <div className="flex shrink-0 items-center gap-3">
-        <div className="skeleton rounded-field h-10 w-[132px]" />
-        <div className="skeleton size-10 rounded-full" />
-        <div className="skeleton size-10 rounded-full" />
-        {isAuthed ? (
-          <div className="skeleton size-12 rounded-full" />
-        ) : (
-          <div className="skeleton rounded-field h-10 w-20" />
-        )}
-      </div>
-    </header>
+        <div className="flex shrink-0 items-center gap-3">
+          <div className="skeleton rounded-field h-8 w-[112px]" />
+          <div className="skeleton size-10 rounded-full" />
+          <div className="skeleton size-10 rounded-full" />
+          {isAuthed ? (
+            <div className="skeleton size-12 rounded-full" />
+          ) : (
+            <div className="skeleton rounded-field h-8 w-[72px]" />
+          )}
+        </div>
+      </header>
 
-    {/* DesktopEditor's toolbars wrapper: below 640px the bar sits at the bottom. */}
-    <div className="toolbars bg-base-100 border-base-300 fixed bottom-0 z-[9] h-auto w-full border-t sm:relative sm:block sm:border-t-0">
-      <ToolbarSkeleton isSignedIn={isAuthed} hasQr />
-    </div>
-
-    <div className="editor flex min-h-0 w-full flex-1 flex-row-reverse bg-[var(--pad-well)]">
-      <div className="editorWrapper scrollbar-custom flex h-full min-w-0 flex-1 scrollbar-thin items-start justify-center overflow-y-auto scroll-smooth border-t-0 bg-[var(--pad-well)] px-3 py-4 sm:px-6 sm:py-6">
-        <EditorContentSkeleton className="mb-12 border-t-0 px-6 pt-8 sm:mb-0 sm:p-8" />
+      {/* DesktopEditor's toolbars wrapper: below 640px the bar sits at the bottom. */}
+      <div className="toolbars bg-base-100 border-base-300 fixed bottom-0 z-[9] h-auto w-full border-t sm:relative sm:block sm:border-t-0">
+        <ToolbarSkeleton isSignedIn={isAuthed} hasQr />
       </div>
-      {/* The TOC sash idle hairline: 1px at the split, inside the editor column (ResizeHandle). */}
-      <aside
-        className="relative h-full shrink-0 bg-[var(--pad-well)] after:absolute after:inset-y-0 after:left-full after:w-px after:bg-[var(--resize-sash-idle)] after:content-['']"
-        style={{ width: tocWidth }}>
-        <TableOfContentsLoader />
-      </aside>
+
+      <div className="editor flex min-h-0 w-full flex-1 flex-row-reverse bg-[var(--pad-well)]">
+        <div className="editorWrapper scrollbar-custom flex h-full min-w-0 flex-1 scrollbar-thin items-start justify-center overflow-y-auto scroll-smooth border-t-0 bg-[var(--pad-well)] px-3 py-4 sm:px-6 sm:py-6">
+          <EditorContentSkeleton className="mb-12 border-t-0 px-6 pt-8 sm:mb-0 sm:p-8" />
+        </div>
+        {/* The TOC sash idle hairline: 1px at the split, inside the editor column (ResizeHandle). */}
+        <aside
+          className="relative h-full shrink-0 bg-[var(--pad-well)] after:absolute after:inset-y-0 after:left-full after:w-px after:bg-[var(--resize-sash-idle)] after:content-['']"
+          style={{ width: tocWidth }}>
+          <TableOfContentsLoader />
+        </aside>
+      </div>
     </div>
-  </div>
-)
+  )
+}
 
 // Mirrors MobilePadTitle's header (min-h-12 py-2 border-b), where the bones set the row
 // height. It also mirrors the m_mobile `.editor.editorWrapper` padding (12px 0 20px 16px),
@@ -117,7 +120,7 @@ const MobileSkeleton = ({ isAuthed }: { isAuthed: boolean }) => (
             <div className="skeleton rounded-field size-8" />
             {isAuthed ? (
               <>
-                <div className="skeleton rounded-field size-8" />
+                <div className="skeleton rounded-field min-h-11 min-w-11" />
                 <div className="skeleton size-10 rounded-full" />
               </>
             ) : (
@@ -142,19 +145,11 @@ export const SlugPageLoader = ({
 }: {
   isMobile?: boolean
   isAuthed?: boolean
-}) => {
-  const tocWidth = usePersistedTocWidth()
-
-  return (
-    <div className="bg-base-100 flex h-dvh w-full flex-col overflow-hidden">
-      <div aria-hidden="true" className="flex h-full min-h-0 flex-1 flex-col">
-        {isMobile ? (
-          <MobileSkeleton isAuthed={isAuthed} />
-        ) : (
-          <DesktopSkeleton tocWidth={tocWidth} isAuthed={isAuthed} />
-        )}
-      </div>
-      <StatusPill />
+}) => (
+  <div className="bg-base-100 flex h-dvh w-full flex-col overflow-hidden">
+    <div aria-hidden="true" className="flex h-full min-h-0 flex-1 flex-col">
+      {isMobile ? <MobileSkeleton isAuthed={isAuthed} /> : <DesktopSkeleton isAuthed={isAuthed} />}
     </div>
-  )
-}
+    <StatusPill />
+  </div>
+)

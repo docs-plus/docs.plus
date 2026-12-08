@@ -45,6 +45,13 @@ const GENERAL_ACCESS_LABELS: Record<DocumentGeneralAccess, string> = {
   edit: 'Anyone with the link can edit'
 }
 
+const GENERAL_ACCESS_SHORT_LABELS = {
+  invite: 'Invite only',
+  view: 'Can view',
+  comment: 'Can comment',
+  edit: 'Can edit'
+} as const satisfies Record<DocumentGeneralAccess, string>
+
 /**
  * Single client caller identity across auth hydration stages: prefers `profile.id`,
  * falling back to `session.id` before the profile query lands.
@@ -99,6 +106,10 @@ export const formatAccessRoleLabel = (role: DocumentEffectiveRole): string =>
 
 export const formatGeneralAccessLabel = (generalAccess: DocumentGeneralAccess): string =>
   GENERAL_ACCESS_LABELS[generalAccess] ?? GENERAL_ACCESS_LABELS.edit
+
+export const formatGeneralAccessShortLabel = <T extends DocumentGeneralAccess>(
+  generalAccess: T
+): (typeof GENERAL_ACCESS_SHORT_LABELS)[T] => GENERAL_ACCESS_SHORT_LABELS[generalAccess]
 
 /**
  * Duplicate is allowed for any readable document: owners, public/open pads, and

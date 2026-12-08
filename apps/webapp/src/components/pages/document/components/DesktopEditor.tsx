@@ -10,6 +10,7 @@ import ResizeHandle from '@components/ui/ResizeHandle'
 import { useDesktopPadGeometry, useDesktopPadShell } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
 import { useStore } from '@stores'
+import { resolveGeneralAccess } from '@utils/documentAccessPolicy'
 import { isSessionExpired, shouldShowSyncErrorWhileLoading } from '@utils/providerCollabStatus'
 import { TOC_RAIL_WIDTH } from '@utils/resolveDesktopPadGeometry'
 import { twMerge } from '@utils/twMerge'
@@ -85,7 +86,7 @@ const DesktopEditor = () => {
   const padPaneRef = useRef<HTMLDivElement>(null)
   const toolbarsRef = useRef<HTMLDivElement>(null)
   const documentId = useStore((state) => state.settings.metadata?.documentId)
-  const isPrivate = useStore((state) => Boolean(state.settings.metadata?.isPrivate))
+  const isPrivate = useStore((state) => resolveGeneralAccess(state.settings.metadata) === 'invite')
   const showLoadingSyncError = useStore(
     (state) =>
       state.settings.editor.providerSyncing &&

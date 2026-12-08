@@ -30,6 +30,7 @@ import type { Editor } from '@tiptap/core'
 import { yUndoPluginKey } from '@tiptap/y-tiptap'
 import {
   canEditDocumentMetadata,
+  formatGeneralAccessShortLabel,
   isDocumentOwner,
   resolveGeneralAccess,
   selectCallerUserId
@@ -42,6 +43,7 @@ import React, { useCallback, useRef, useState, useSyncExternalStore } from 'reac
 
 import FilterBar from './FilterBar'
 import ProviderSyncStatus from './ProviderSyncStatus'
+import { getGeneralAccessIcon } from './utils/shareConfig'
 
 interface UserProfileButtonProps {
   user: {
@@ -288,13 +290,12 @@ const MobilePadTitle = () => {
   }, [dropKeyboard])
 
   const accessSubstrip =
-    generalAccess === 'invite'
-      ? { icon: Icons.lock, label: 'Invite only' }
-      : generalAccess === 'view'
-        ? { icon: Icons.eye, label: 'Can view' }
-        : generalAccess === 'comment'
-          ? { icon: Icons.comment, label: 'Can comment' }
-          : null
+    generalAccess !== 'edit'
+      ? {
+          icon: getGeneralAccessIcon(generalAccess),
+          label: formatGeneralAccessShortLabel(generalAccess)
+        }
+      : null
 
   return (
     <>

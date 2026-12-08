@@ -106,7 +106,7 @@ const MirrorWarning = ({ withText, className }: { withText: boolean; className: 
     <div
       role="img"
       aria-label={MIRROR_WARNING_TEXT}
-      className={`rounded-field flex cursor-default items-center gap-1.5 text-sm font-medium text-[var(--warning-ink)] ${
+      className={`rounded-field flex shrink-0 cursor-default items-center gap-1.5 text-sm font-medium whitespace-nowrap text-[var(--warning-ink)] ${
         withText ? 'hover:bg-base-200 px-3 py-1 transition-colors' : 'px-1 py-1'
       } ${className}`}>
       <Icons.alert size={18} />
@@ -151,7 +151,7 @@ const ProviderSyncStatus = ({
     return (
       <>
         <Tooltip title="Loading the latest version of this document…" placement="bottom">
-          <div className="text-base-content/70 hover:bg-base-200 rounded-field flex cursor-default items-center gap-1.5 px-3 py-1 text-sm font-medium transition-colors">
+          <div className="text-base-content/70 hover:bg-base-200 rounded-field flex shrink-0 cursor-default items-center gap-1.5 px-3 py-1 text-sm font-medium whitespace-nowrap transition-colors">
             <Icons.sync className="animate-spin" size={18} />
             <span>Connecting</span>
           </div>
@@ -161,7 +161,7 @@ const ProviderSyncStatus = ({
     )
   }
 
-  const chipClassName = `flex items-center gap-1.5 px-3 py-1 text-sm font-medium ${config.className} hover:bg-base-200 rounded-field transition-colors ${entryClassName}`
+  const chipClassName = `flex shrink-0 items-center gap-1.5 px-3 py-1 text-sm font-medium whitespace-nowrap ${config.className} hover:bg-base-200 rounded-field transition-colors ${entryClassName}`
 
   if (providerStatus === 'unauthenticated') {
     return (

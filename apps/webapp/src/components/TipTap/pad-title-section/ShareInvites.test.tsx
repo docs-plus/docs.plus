@@ -36,42 +36,6 @@ jest.mock('@services/padUrl', () => ({
   }
 }))
 
-jest.mock('@services/notifications', () => ({
-  useNotificationCounts: () => ({ workspace: { direct: 0, passive: 0 } })
-}))
-
-jest.mock('@components/pages/document/hooks/useFadeAfterFirstSync', () => ({
-  useFadeAfterFirstSync: () => [false]
-}))
-
-jest.mock('@components/settings/hooks/useSettingsOpener', () => ({
-  useSettingsOpener: () => ({ open: jest.fn(), takeover: { open: false, onOpenChange: jest.fn() } })
-}))
-
-jest.mock('@components/settings/SettingsTakeover', () => ({
-  SettingsTakeover: () => null
-}))
-
-jest.mock('../DocTitle', () => ({
-  __esModule: true,
-  default: () => <span>DocTitle</span>
-}))
-
-jest.mock('./FilterBar', () => ({
-  __esModule: true,
-  default: () => null
-}))
-
-jest.mock('./PresentUsers', () => ({
-  __esModule: true,
-  default: () => null
-}))
-
-jest.mock('./ProviderSyncStatus', () => ({
-  __esModule: true,
-  default: () => null
-}))
-
 jest.mock('./PresentQrCode', () => ({
   InlineQrPreview: ({ value, onPresent }: { value: string; onPresent: () => void }) => (
     <button type="button" data-testid="mock-qr" data-value={value} onClick={onPresent}>
@@ -87,7 +51,7 @@ import { onlineManager } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { copyToClipboard } from '@utils/clipboard'
 
-import PadTitle from './PadTitle'
+import { ShareSplitButton } from './components/ShareSplitButton'
 import SharePopover from './SharePopover'
 import {
   COLLAB_ID,
@@ -302,7 +266,7 @@ describe('Share invites and chip composer', () => {
       ).not.toBeInTheDocument()
     })
 
-    it('wires Copy invite link in desktop PadTitle quick menu and fetches current links first on cold cache', async () => {
+    it('wires Copy invite link in desktop ShareSplitButton quick menu and fetches current links first on cold cache', async () => {
       const createdLink = makeInviteLink({ url: 'https://docs.plus/invite#dpi_quick.sig' })
       const requests: { url: string; method: string; body?: unknown }[] = []
       global.fetch = jest.fn(async (input, init) => {
@@ -319,7 +283,7 @@ describe('Share invites and chip composer', () => {
         return { ok: true, json: async () => ({ success: true, data: createdLink }) } as Response
       }) as unknown as typeof fetch
 
-      renderWithProviders(<PadTitle />)
+      renderWithProviders(<ShareSplitButton />)
 
       fireEvent.click(screen.getByRole('button', { name: 'More share options' }))
       const copyInviteItem = await screen.findByRole('menuitem', { name: 'Copy invite link' })
@@ -367,7 +331,7 @@ describe('Share invites and chip composer', () => {
         return { ok: true, json: async () => ({ success: true, data: {} }) } as Response
       }) as unknown as typeof fetch
 
-      const { unmount } = renderWithProviders(<PadTitle />)
+      const { unmount } = renderWithProviders(<ShareSplitButton />)
       fireEvent.click(screen.getByRole('button', { name: 'More share options' }))
       fireEvent.click(await screen.findByRole('menuitem', { name: 'Copy invite link' }))
 
@@ -391,7 +355,7 @@ describe('Share invites and chip composer', () => {
         return { ok: true, json: async () => ({ success: true, data: {} }) } as Response
       }) as unknown as typeof fetch
 
-      renderWithProviders(<PadTitle />)
+      renderWithProviders(<ShareSplitButton />)
       fireEvent.click(screen.getByRole('button', { name: 'More share options' }))
       fireEvent.click(await screen.findByRole('menuitem', { name: 'Copy invite link' }))
 

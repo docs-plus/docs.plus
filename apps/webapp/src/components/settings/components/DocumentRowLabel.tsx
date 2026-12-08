@@ -1,3 +1,4 @@
+import { getGeneralAccessIcon } from '@components/TipTap/pad-title-section/utils/shareConfig'
 import { Icons } from '@icons'
 import { twMerge } from '@utils/twMerge'
 
@@ -14,8 +15,7 @@ export function DocumentRowAccessIcon({
   className?: string
 }) {
   if (!badge) return null
-  const Icon =
-    badge.kind === 'invite' ? Icons.lock : badge.kind === 'comment' ? Icons.comment : Icons.eye
+  const Icon = getGeneralAccessIcon(badge.kind)
   return <Icon size={size} className={className} aria-label={badge.label} title={badge.label} />
 }
 

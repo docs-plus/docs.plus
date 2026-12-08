@@ -33,12 +33,12 @@ jest.mock('@utils/supabase', () => ({
 import PrivateDocumentGate from '@components/pages/document/components/PrivateDocumentGate'
 import { DocumentAccessWell } from '@components/TipTap/toolbar/desktop/DocumentAccessWell'
 import { documentSettingsRows } from '@components/TipTap/toolbar/desktop/documentSettingsRows'
-import { shareOpenRequest } from '@components/TipTap/toolbar/desktop/popoverOpenRequest'
+import { shareOpenRequest } from '@components/TipTap/popoverOpenRequest'
 import { Popover } from '@components/ui/Popover'
 import { useStore } from '@stores'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 
-import { PrivateIndicator, ReadOnlyIndicator } from './DocumentAccessChip'
+import { DocumentAccessIndicator } from './DocumentAccessIndicator'
 
 const OWNER_ID = '11111111-1111-4111-8111-111111111111'
 
@@ -131,12 +131,7 @@ describe('DocumentAccessWell, header access chips, and Invite only gate copy', (
       }
     }))
 
-    const { rerender } = render(
-      <>
-        <PrivateIndicator onClick={onClick} />
-        <ReadOnlyIndicator onClick={onClick} />
-      </>
-    )
+    const { rerender } = render(<DocumentAccessIndicator onClick={onClick} />)
 
     const inviteBtn = screen.getByRole('button', { name: 'Invite only' })
     expect(screen.queryByText(/Private/i)).not.toBeInTheDocument()
@@ -157,12 +152,7 @@ describe('DocumentAccessWell, header access chips, and Invite only gate copy', (
       }))
     })
 
-    rerender(
-      <>
-        <PrivateIndicator onClick={onClick} />
-        <ReadOnlyIndicator onClick={onClick} />
-      </>
-    )
+    rerender(<DocumentAccessIndicator onClick={onClick} />)
     expect(
       screen.getByRole('button', { name: 'Anyone with the link can comment' })
     ).toBeInTheDocument()
@@ -182,12 +172,7 @@ describe('DocumentAccessWell, header access chips, and Invite only gate copy', (
       }))
     })
 
-    rerender(
-      <>
-        <PrivateIndicator />
-        <ReadOnlyIndicator />
-      </>
-    )
+    rerender(<DocumentAccessIndicator />)
     expect(screen.getByText('Anyone with the link can view')).toBeInTheDocument()
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })

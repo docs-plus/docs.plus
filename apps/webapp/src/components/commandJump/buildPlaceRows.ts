@@ -2,7 +2,7 @@ import { selectPadOwnsKeyboard } from '@components/chatroom/utils/selectPadOwnsK
 import type { TabType } from '@components/settings/types'
 import { NEW_PAD_LINK } from '@components/TipTap/hyperlinkPopovers/internalDocumentLink'
 import { headingLabel } from '@components/TipTap/placeholders'
-import { filterOpenRequest } from '@components/TipTap/toolbar/desktop/popoverOpenRequest'
+import { filterOpenRequest } from '@components/TipTap/popoverOpenRequest'
 import { tocActions } from '@components/toc/hooks/tocActions'
 import { outlineOf } from '@components/toc/utils/outline'
 import { openOverlayHash } from '@hooks/useHashOverlay'
