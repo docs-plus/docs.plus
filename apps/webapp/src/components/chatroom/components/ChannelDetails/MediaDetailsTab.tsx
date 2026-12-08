@@ -45,7 +45,13 @@ function authorLabel(msg: MessageRow): string {
   return msg.user_details?.fullname?.trim() || msg.user_details?.username?.trim() || 'Member'
 }
 
-export function useChannelMediaSummary() {
+export type ChannelMediaSummary = {
+  files: readonly MediaEntry[]
+  links: readonly LinkEntry[]
+  totalCount: number
+}
+
+export function useChannelMediaSummary(): ChannelMediaSummary {
   const chatroomCtx = useOptionalChatroomContext()
   const listRef = chatroomCtx?.listRef
   const items = listRef?.current?.data.get() ?? []
@@ -92,9 +98,15 @@ export function useChannelMediaSummary() {
   return { files, links, totalCount: files.length + links.length }
 }
 
-export const MediaDetailsTab = ({ onJump }: { onJump?: () => void }) => {
+export const MediaDetailsTab = ({
+  summary,
+  onJump
+}: {
+  summary: ChannelMediaSummary
+  onJump?: () => void
+}) => {
   const chatroomCtx = useOptionalChatroomContext()
-  const { files, links, totalCount } = useChannelMediaSummary()
+  const { files, links, totalCount } = summary
 
   const handleJump = (messageId: string) => {
     if (chatroomCtx) void chatroomCtx.scrollToMessage(messageId)

@@ -1,42 +1,33 @@
 import { Avatar } from '@components/ui/Avatar'
 import Button from '@components/ui/Button'
 import { usePresentUsers } from '@hooks/usePresentUsers'
-import { selectPresenceOthers } from '@services/workspacePresenceSync'
 import { useAuthStore, useChatStore, useStore } from '@stores'
 import { selectCallerUserId, selectCanComment } from '@utils/documentAccessPolicy'
 import { useMemo } from 'react'
 
-import { useOptionalChatroomContext } from '../../chatroomContextBase'
+import {
+  type ChannelPeopleGroups,
+  type PersonEntry,
+  projectChannelPeopleGroups
+} from './utils/projectChannelPeopleGroups'
 
-type PersonEntry = {
-  id: string
-  displayName: string
-  username?: string | null
-  avatar_url?: string | null
-  avatar_updated_at?: string | number | null
-  online: boolean
-  isSelf: boolean
-}
-
-function resolveDisplayName(person: {
-  display_name?: string | null
-  full_name?: string | null
-  username?: string | null
-  email?: string | null
-}): string {
-  return (
-    person.display_name?.trim() ||
-    person.full_name?.trim() ||
-    person.username?.trim() ||
-    person.email?.trim() ||
-    'Collaborator'
-  )
-}
-
-function insertMentionIntoComposer(username: string): void {
+function insertMentionIntoComposer(id: string, username: string): void {
   const editor = useChatStore.getState().chatRoom.editorInstance
   if (!editor || editor.isDestroyed) return
-  editor.chain().focus().insertContent(`@${username} `).run()
+
+  const { $from } = editor.state.selection
+  const textBefore = $from.parent.textBetween(0, $from.parentOffset, '\uFFFC', '\uFFFC')
+  const needsLeadingSpace = textBefore.length > 0 && !/\s$/.test(textBefore)
+
+  editor
+    .chain()
+    .focus()
+    .insertContent([
+      ...(needsLeadingSpace ? [{ type: 'text', text: ' ' }] : []),
+      { type: 'mention', attrs: { id, label: username } },
+      { type: 'text', text: ' ' }
+    ])
+    .run()
 }
 
 const PersonRow = ({ person, canMention }: { person: PersonEntry; canMention: boolean }) => (
@@ -67,7 +58,7 @@ const PersonRow = ({ person, canMention }: { person: PersonEntry; canMention: bo
       <Button
         variant="ghost"
         size="xs"
-        onClick={() => insertMentionIntoComposer(person.username!)}
+        onClick={() => insertMentionIntoComposer(person.id, person.username!)}
         aria-label={`Mention ${person.displayName}`}
         className="text-base-content/70 hover:text-base-content hover:bg-base-300/70 rounded-field shrink-0 px-2 text-xs font-medium">
         @Mention
@@ -100,113 +91,30 @@ const PeopleGroup = ({
   )
 }
 
-export function useChannelPeopleGroups(channelId: string, headingId: string) {
+export function useChannelPeopleGroups(channelId: string, headingId: string): ChannelPeopleGroups {
   const profile = useAuthStore((state) => state.profile)
   const usersPresence = useStore((state) => state.usersPresence)
   const ownerProfile = useStore((state) => state.settings.metadata?.ownerProfile)
   const channelMembers = useChatStore((state) => state.channelMembers.get(channelId))
   const presentInChannel = usePresentUsers(headingId)
 
-  return useMemo(() => {
-    const seen = new Set<string>()
-    const inChannel: PersonEntry[] = []
-    const activeInDoc: PersonEntry[] = []
-    const collaborators: PersonEntry[] = []
-
-    if (profile?.id) {
-      seen.add(profile.id)
-      inChannel.push({
-        id: profile.id,
-        displayName: resolveDisplayName(profile),
-        username: profile.username,
-        avatar_url: profile.avatar_url,
-        avatar_updated_at: profile.avatar_updated_at,
-        online: true,
-        isSelf: true
-      })
-    }
-
-    for (const user of presentInChannel) {
-      if (!user.id || seen.has(user.id)) continue
-      seen.add(user.id)
-      inChannel.push({
-        id: user.id,
-        displayName: resolveDisplayName(user),
-        username: user.username,
-        avatar_url: user.avatar_url,
-        avatar_updated_at: user.avatar_updated_at,
-        online: true,
-        isSelf: false
-      })
-    }
-
-    if (usersPresence) {
-      for (const user of selectPresenceOthers(usersPresence.values(), profile?.id)) {
-        if (!user.id || seen.has(user.id)) continue
-        seen.add(user.id)
-        activeInDoc.push({
-          id: user.id,
-          displayName: resolveDisplayName(user),
-          username: user.username,
-          avatar_url: user.avatar_url,
-          avatar_updated_at: user.avatar_updated_at,
-          online: true,
-          isSelf: false
-        })
-      }
-    }
-
-    if (channelMembers) {
-      for (const member of channelMembers.values()) {
-        const id = member?.id ?? member?.member_id
-        if (!id || seen.has(id)) continue
-        seen.add(id)
-        collaborators.push({
-          id,
-          displayName: resolveDisplayName(member),
-          username: member.username,
-          avatar_url: member.avatar_url,
-          avatar_updated_at: member.avatar_updated_at,
-          online: false,
-          isSelf: false
-        })
-      }
-    }
-
-    if (ownerProfile?.id && !seen.has(ownerProfile.id)) {
-      seen.add(ownerProfile.id)
-      collaborators.push({
-        id: ownerProfile.id,
-        displayName: resolveDisplayName(ownerProfile),
-        username: ownerProfile.username,
-        avatar_url: ownerProfile.avatar_url,
-        avatar_updated_at: ownerProfile.avatar_updated_at,
-        online: false,
-        isSelf: false
-      })
-    }
-
-    return {
-      inChannel,
-      activeInDoc,
-      collaborators,
-      totalCount: inChannel.length + activeInDoc.length + collaborators.length
-    }
-  }, [channelMembers, ownerProfile, presentInChannel, profile, usersPresence])
+  return useMemo(
+    () =>
+      projectChannelPeopleGroups({
+        profile,
+        presentInChannel,
+        usersPresence: usersPresence?.values(),
+        channelMembers: channelMembers?.values(),
+        ownerProfile
+      }),
+    [channelMembers, ownerProfile, presentInChannel, profile, usersPresence]
+  )
 }
 
-export const PeopleDetailsTab = () => {
-  const chatroomCtx = useOptionalChatroomContext()
-  const storeChannelId = useChatStore((state) => state.chatRoom.channelId ?? '')
-  const channelId = chatroomCtx?.channelId || storeChannelId
-  const headingId = useChatStore((state) => state.chatRoom.headingId ?? '')
+export const PeopleDetailsTab = ({ groups }: { groups: ChannelPeopleGroups }) => {
   const callerUserId = useAuthStore(selectCallerUserId)
   const canComment = useStore((state) => selectCanComment(state.settings, callerUserId))
-
-  const { inChannel, activeInDoc, collaborators, totalCount } = useChannelPeopleGroups(
-    channelId,
-    headingId
-  )
+  const { inChannel, activeInDoc, collaborators, totalCount } = groups
 
   return (
     <div className="scrollbar-custom min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">

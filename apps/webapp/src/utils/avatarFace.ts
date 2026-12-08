@@ -35,7 +35,9 @@ export type StackUser = {
 
 export function resolveDisplayName(source: FaceSource | null | undefined): string | undefined {
   if (!source) return undefined
-  return source.display_name ?? source.full_name ?? source.username ?? undefined
+  return (
+    source.display_name?.trim() || source.full_name?.trim() || source.username?.trim() || undefined
+  )
 }
 
 /** Normalize avatar inputs for `<Avatar>` — bucket/OAuth/DiceBear stay in Avatar. */

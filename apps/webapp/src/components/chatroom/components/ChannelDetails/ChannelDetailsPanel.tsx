@@ -42,8 +42,8 @@ export const ChannelDetailsPanel = ({ mode, width, onClose }: Props) => {
   const isWorkspaceChat = Boolean(headingId && workspaceId && headingId === workspaceId)
   const sectionTabLabel = isWorkspaceChat ? 'Document' : 'Section'
 
-  const { totalCount: peopleCount } = useChannelPeopleGroups(channelId, headingId)
-  const { totalCount: mediaCount } = useChannelMediaSummary()
+  const peopleGroups = useChannelPeopleGroups(channelId, headingId)
+  const mediaSummary = useChannelMediaSummary()
 
   const closeAndRestoreFocus = useCallback(() => {
     onClose()
@@ -86,10 +86,10 @@ export const ChannelDetailsPanel = ({ mode, width, onClose }: Props) => {
   const tabs = useMemo<readonly PanelTabOption<string>[]>(
     () => [
       { label: sectionTabLabel },
-      { label: 'People', count: peopleCount },
-      { label: 'Media', count: mediaCount }
+      { label: 'People', count: peopleGroups.totalCount },
+      { label: 'Media', count: mediaSummary.totalCount }
     ],
-    [mediaCount, peopleCount, sectionTabLabel]
+    [mediaSummary.totalCount, peopleGroups.totalCount, sectionTabLabel]
   )
 
   const activeTabLabel =
@@ -146,9 +146,12 @@ export const ChannelDetailsPanel = ({ mode, width, onClose }: Props) => {
         aria-labelledby={`${tabIdPrefix}-tab-${activeTabIndex}`}
         className="flex min-h-0 flex-1 flex-col">
         {activeTab === 'section' && <SectionDetailsTab />}
-        {activeTab === 'people' && <PeopleDetailsTab />}
+        {activeTab === 'people' && <PeopleDetailsTab groups={peopleGroups} />}
         {activeTab === 'media' && (
-          <MediaDetailsTab onJump={isOverlay ? closeAndRestoreFocus : undefined} />
+          <MediaDetailsTab
+            summary={mediaSummary}
+            onJump={isOverlay ? closeAndRestoreFocus : undefined}
+          />
         )}
       </div>
     </aside>
