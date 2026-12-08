@@ -163,7 +163,7 @@ describe('Markdown Export', () => {
     // `[tooltip="Document Settings"]` selector never matched anything.
     beforeEach(() => {
       cy.get('button[aria-label="Document settings"]').click()
-      cy.get('input[name="gear-accordion"]').eq(1).click({ force: true })
+      cy.get('input[aria-label="Import & export"]').click({ force: true })
     })
 
     it('offers every format the conversion API implements', () => {
