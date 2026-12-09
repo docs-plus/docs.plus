@@ -58,6 +58,9 @@ function TocContextMenuBody({
   const locked = useStore((s) => selectDocumentEditingLocked(s.settings, profileId))
   const closeMenu = () => setIsOpen(false)
 
+  // Omit "Fold section" when an open heading has 0 body blocks; always keep "Unfold section".
+  const canFold = !isOpen || !editor || editor.isDestroyed || editor.can().toggleFold(headingId)
+
   const foldItem: MenuEntry = {
     title: isOpen ? 'Fold section' : 'Unfold section',
     icon: isOpen ? <Icons.foldVertical size={16} /> : <Icons.unfoldVertical size={16} />,
@@ -99,7 +102,7 @@ function TocContextMenuBody({
           icon: <Icons.link size={16} />,
           onClick: () => void copyChatLink()
         },
-        ...(!isWorkspaceRoot && hasChildren ? [foldItem] : []),
+        ...(!isWorkspaceRoot && hasChildren && canFold ? [foldItem] : []),
         ...(profileId && !isWorkspaceRoot ? [showChangesItem] : [])
       ]
     : [
@@ -109,7 +112,7 @@ function TocContextMenuBody({
           onClick: () =>
             headingChat.open({ kind: 'heading', headingId, toggle: true, scrollToHeading: true })
         },
-        foldItem,
+        ...(canFold ? [foldItem] : []),
         {
           title: 'Focus section',
           icon: <Icons.crosshair size={16} />,

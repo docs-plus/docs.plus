@@ -47,15 +47,23 @@ function reuseItems(prev: TocItem[], next: TocItem[]): TocItem[] {
   return changed ? merged : prev
 }
 
+const isEffectivelyClosed = (snap: FoldSnapshot, id: string): boolean =>
+  snap.foldedIds.has(id) && snap.animating.get(id) !== 'unfolding'
+
+function effectiveClosedCount(snap: FoldSnapshot): number {
+  let count = snap.foldedIds.size
+  for (const [id, phase] of snap.animating) {
+    if (phase === 'unfolding' && snap.foldedIds.has(id)) count--
+  }
+  return count
+}
+
 function foldSnapshotsEqual(a: FoldSnapshot, b: FoldSnapshot): boolean {
   if (a.foldedIds === b.foldedIds && a.animating === b.animating) return true
-  if (a.foldedIds.size !== b.foldedIds.size) return false
+  if (effectiveClosedCount(a) !== effectiveClosedCount(b)) return false
   for (const id of a.foldedIds) {
-    if (!b.foldedIds.has(id)) return false
-  }
-  if (a.animating.size !== b.animating.size) return false
-  for (const [k, v] of a.animating) {
-    if (b.animating.get(k) !== v) return false
+    if (a.animating.get(id) === 'unfolding') continue
+    if (!isEffectivelyClosed(b, id)) return false
   }
   return true
 }
@@ -73,16 +81,14 @@ export function useToc() {
   const buildTocItems = useCallback(() => {
     if (!editor || editor.isDestroyed) return
 
-    const foldState = headingFoldPluginKey.getState(editor.state)
-    const foldedIds = foldState?.foldedIds ?? new Set<string>()
-    const animating = foldState?.animating ?? new Map<string, 'folding' | 'unfolding'>()
+    const foldSnap = snapshotFoldState(headingFoldPluginKey.getState(editor.state))
 
     // An empty heading keeps its row, so the rows match the outline the move planner reads.
     const headings: TocItem[] = outlineOf(editor.state.doc).map((node) => ({
       id: node.id,
       level: node.level,
       textContent: node.text,
-      open: !foldedIds.has(node.id) || animating.get(node.id) === 'unfolding',
+      open: !isEffectivelyClosed(foldSnap, node.id),
       isTitle: node.isTitle
     }))
 
@@ -90,7 +96,7 @@ export function useToc() {
       const next = reuseItems(prev.items, headings)
       return next === prev.items ? prev : { items: next, nested: buildNestedToc(next, prev.nested) }
     })
-    foldSnapshotRef.current = snapshotFoldState(headingFoldPluginKey.getState(editor.state))
+    foldSnapshotRef.current = foldSnap
   }, [editor])
 
   const toggleSection = useCallback(
@@ -125,6 +131,8 @@ export function useToc() {
         buildTocItems()
         return
       }
+      // Keep reference-equality fast path warm after endAnimation clears `animating`.
+      foldSnapshotRef.current = nextSnap
 
       if (!transactionRequiresTocRebuild(transaction)) return
       throttledHeadingRebuild()

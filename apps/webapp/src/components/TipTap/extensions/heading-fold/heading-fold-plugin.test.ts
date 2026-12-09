@@ -3,10 +3,11 @@ import Document from '@tiptap/extension-document'
 import Heading from '@tiptap/extension-heading'
 import Paragraph from '@tiptap/extension-paragraph'
 import Text from '@tiptap/extension-text'
-import { EditorState } from '@tiptap/pm/state'
+import { EditorState, TextSelection } from '@tiptap/pm/state'
 import { EditorView } from '@tiptap/pm/view'
 
 import { createHeadingFoldPlugin, headingFoldPluginKey } from './heading-fold-plugin'
+import type { HeadingFoldMeta } from './types'
 
 const TocHeading = Heading.extend({
   addAttributes() {
@@ -20,7 +21,8 @@ const doc = schema.nodeFromJSON({
   content: [
     { type: 'heading', attrs: { level: 2, 'toc-id': 'a' }, content: [{ type: 'text', text: 'A' }] },
     { type: 'paragraph', content: [{ type: 'text', text: 'body' }] },
-    { type: 'heading', attrs: { level: 2, 'toc-id': 'b' }, content: [{ type: 'text', text: 'B' }] }
+    { type: 'heading', attrs: { level: 2, 'toc-id': 'b' }, content: [{ type: 'text', text: 'B' }] },
+    { type: 'heading', attrs: { level: 2, 'toc-id': 'c' }, content: [{ type: 'text', text: 'C' }] }
   ]
 })
 
@@ -32,12 +34,22 @@ const freshState = () =>
 
 const mountView = (state: EditorState) => new EditorView(document.createElement('div'), { state })
 
-const toggle = (view: EditorView) =>
-  view.dispatch(view.state.tr.setMeta(headingFoldPluginKey, { type: 'toggle', id: 'a' }))
+const toggle = (
+  view: EditorView,
+  id = 'a',
+  extra?: Partial<Extract<HeadingFoldMeta, { type: 'toggle' }>>
+) =>
+  view.dispatch(
+    view.state.tr.setMeta(headingFoldPluginKey, {
+      type: 'toggle',
+      id,
+      ...extra
+    } satisfies HeadingFoldMeta)
+  )
 
-const foldOf = (view: EditorView) => {
+const foldOf = (view: EditorView, id = 'a') => {
   const state = headingFoldPluginKey.getState(view.state)!
-  return { folded: state.foldedIds.has('a'), animating: state.animating.has('a') }
+  return { folded: state.foldedIds.has(id), animating: state.animating.has(id) }
 }
 
 // Tiptap's unmount and mount build a new view from the same plugin. Each view must end its
@@ -69,6 +81,231 @@ describe('heading fold across a view rebuild', () => {
 
     jest.advanceTimersByTime(500)
     expect(foldOf(view)).toEqual({ folded: true, animating: false })
+    view.destroy()
+  })
+})
+
+describe('heading fold lifecycle, widget reuse, and invariants', () => {
+  beforeEach(() => jest.useFakeTimers())
+  afterEach(() => jest.useRealTimers())
+
+  it('reuses the widget DOM node and DecorationSet across folding -> folded -> unfolding', () => {
+    const view = mountView(freshState())
+
+    toggle(view)
+    const foldingWidget = view.dom.querySelector<HTMLElement>('.heading-fold-crinkle')
+    const decosWhileFolding = headingFoldPluginKey.getState(view.state)!.decos
+    expect(foldingWidget).not.toBeNull()
+    expect(foldingWidget?.dataset.foldPhase).toBe('folding')
+    expect(foldingWidget?.getAttribute('role')).toBe('button')
+    expect(foldingWidget?.getAttribute('aria-label')).toBe('Unfold "A"')
+
+    jest.advanceTimersByTime(500)
+    const settledWidget = view.dom.querySelector<HTMLElement>('.heading-fold-crinkle')
+    const decosWhenFolded = headingFoldPluginKey.getState(view.state)!.decos
+    expect(settledWidget).toBe(foldingWidget)
+    expect(decosWhenFolded).toBe(decosWhileFolding)
+    expect(settledWidget?.dataset.foldPhase).toBe('folded')
+
+    toggle(view)
+    const unfoldingWidget = view.dom.querySelector<HTMLElement>('.heading-fold-crinkle')
+    const decosWhileUnfolding = headingFoldPluginKey.getState(view.state)!.decos
+    expect(unfoldingWidget).toBe(foldingWidget)
+    expect(decosWhileUnfolding).toBe(decosWhileFolding)
+    expect(unfoldingWidget?.dataset.foldPhase).toBe('unfolding')
+
+    jest.advanceTimersByTime(500)
+    expect(view.dom.querySelector('.heading-fold-crinkle')).toBeNull()
+    view.destroy()
+  })
+
+  it('reverses smoothly mid-animation without getting stuck', () => {
+    const view = mountView(freshState())
+
+    toggle(view)
+    expect(headingFoldPluginKey.getState(view.state)!.animating.get('a')).toBe('folding')
+
+    jest.advanceTimersByTime(100)
+    toggle(view)
+    expect(headingFoldPluginKey.getState(view.state)!.animating.get('a')).toBe('unfolding')
+
+    // Crinkle unfoldOnly click while already unfolding must not slam the section shut again.
+    toggle(view, 'a', { unfoldOnly: true })
+    expect(headingFoldPluginKey.getState(view.state)!.animating.get('a')).toBe('unfolding')
+
+    jest.advanceTimersByTime(500)
+    expect(foldOf(view)).toEqual({ folded: false, animating: false })
+    view.destroy()
+  })
+
+  it('bypasses animation synchronously when instant (reduced motion) is set', () => {
+    const view = mountView(freshState())
+
+    toggle(view, 'a', { instant: true })
+    expect(foldOf(view)).toEqual({ folded: true, animating: false })
+    expect(view.dom.querySelector<HTMLElement>('.heading-fold-crinkle')?.dataset.foldPhase).toBe(
+      'folded'
+    )
+
+    toggle(view, 'a', { instant: true })
+    expect(foldOf(view)).toEqual({ folded: false, animating: false })
+    expect(view.dom.querySelector('.heading-fold-crinkle')).toBeNull()
+    view.destroy()
+  })
+
+  it('lifts the caret out of a newly folded body onto the heading line', () => {
+    const view = mountView(freshState())
+    // Place caret inside the paragraph "body" (pos 5 is inside the paragraph under heading A)
+    const bodyPos = doc.child(0).nodeSize + 2
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, bodyPos)))
+    expect(view.state.selection.from).toBe(bodyPos)
+
+    toggle(view, 'a', { instant: true })
+    // Selection should now sit at the end of heading A (pos 2), never inside hidden body
+    const headingEnd = doc.child(0).nodeSize - 1
+    expect(view.state.selection.from).toBe(headingEnd)
+    expect(view.state.selection.to).toBe(headingEnd)
+    view.destroy()
+  })
+
+  it('refuses to fold a section with zero body blocks', () => {
+    const view = mountView(freshState())
+    // Heading B is followed immediately by heading C (0 body blocks)
+    toggle(view, 'b', { instant: true })
+    expect(foldOf(view, 'b')).toEqual({ folded: false, animating: false })
+    expect(view.dom.querySelector('.heading-fold-crinkle')).toBeNull()
+    view.destroy()
+  })
+
+  it('mounts sanitized facet content during fold and strips all cloned content at rest', () => {
+    // Use a NodeView-backed paragraph (ignoreMutation) so injecting media/live-region DOM mirrors
+    // real TipTap embed NodeViews without triggering ProseMirror DOMObserver reparses.
+    const view = new EditorView(document.createElement('div'), {
+      state: freshState(),
+      nodeViews: {
+        paragraph: (node) => {
+          const dom = document.createElement('p')
+          dom.id = 'orig-body-id'
+          dom.textContent = node.textContent
+          const status = document.createElement('span')
+          status.setAttribute('role', 'status')
+          status.setAttribute('aria-live', 'polite')
+          const frame = document.createElement('iframe')
+          dom.append(status, frame)
+          return { dom, ignoreMutation: () => true }
+        }
+      }
+    })
+
+    toggle(view, 'a', { contentHeight: 140, trailingBlocks: 1 })
+    const widget = view.dom.querySelector<HTMLElement>('.heading-fold-crinkle')!
+    const clones = widget.querySelectorAll('.heading-fold-facet__content')
+    expect(clones.length).toBeGreaterThan(0)
+    expect(widget.querySelector('#orig-body-id')).toBeNull()
+    expect(widget.querySelector('[role="status"], [aria-live]')).toBeNull()
+    expect(widget.querySelector('iframe')).toBeNull()
+    expect(widget.querySelectorAll('.heading-fold-media-stub').length).toBe(clones.length)
+
+    jest.advanceTimersByTime(600)
+    expect(widget.dataset.foldPhase).toBe('folded')
+    expect(widget.querySelectorAll('.heading-fold-facet__content').length).toBe(0)
+    view.destroy()
+  })
+
+  it('guards Enter/Delete/Backspace boundaries around folded sections and syncs renamed labels', () => {
+    const view = mountView(freshState())
+    toggle(view, 'a', { instant: true })
+
+    // Place caret at end of folded heading A (pos 2) and rename heading A -> "Alpha"
+    const headingEnd = doc.child(0).nodeSize - 1
+    view.dispatch(view.state.tr.insertText('lpha', headingEnd))
+    const widget = view.dom.querySelector<HTMLElement>('.heading-fold-crinkle')!
+    expect(widget.getAttribute('aria-label')).toBe('Unfold "Alpha"')
+
+    // Delete at end of folded heading must be intercepted (refuse pulling hidden body up)
+    const props = view.someProp('handleKeyDown')
+    expect(props).toBeDefined()
+    view.endOfTextblock = () => true
+    const deleteHandled = view.someProp('handleKeyDown', (fn) =>
+      fn(view, new KeyboardEvent('keydown', { key: 'Delete' }))
+    )
+    expect(deleteHandled).toBe(true)
+
+    // Backspace at start of heading B immediately after folded section A must be intercepted
+    const headingBStart = view.state.doc.child(0).nodeSize + view.state.doc.child(1).nodeSize + 1
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, headingBStart)))
+    const backspaceHandled = view.someProp('handleKeyDown', (fn) =>
+      fn(view, new KeyboardEvent('keydown', { key: 'Backspace' }))
+    )
+    expect(backspaceHandled).toBe(true)
+
+    // Enter at end of folded heading A must unfold section A instead of trapping caret in a hidden block
+    const alphaEnd = view.state.doc.child(0).nodeSize - 1
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, alphaEnd)))
+    const enterHandled = view.someProp('handleKeyDown', (fn) =>
+      fn(view, new KeyboardEvent('keydown', { key: 'Enter' }))
+    )
+    expect(enterHandled).toBe(true)
+    expect(headingFoldPluginKey.getState(view.state)!.animating.get('a')).toBe('unfolding')
+
+    jest.advanceTimersByTime(600)
+    expect(foldOf(view, 'a')).toEqual({ folded: false, animating: false })
+    view.destroy()
+  })
+
+  it('animates first crinkle unfold after Tiptap createView plugin reconfiguration on cold reload', () => {
+    // Reproduces Tiptap createView(): EditorView mounts with hydrated state + Plugin #1,
+    // then immediately calls state.reconfigure({ plugins: [Plugin #2] }) while ProseMirror
+    // reuses the mounted keyed crinkle widget DOM node.
+    const tallDoc = schema.nodeFromJSON({
+      type: 'doc',
+      content: [
+        {
+          type: 'heading',
+          attrs: { level: 2, 'toc-id': 'a' },
+          content: [{ type: 'text', text: 'Big' }]
+        },
+        { type: 'paragraph', content: [{ type: 'text', text: 'Paragraph one' }] },
+        { type: 'paragraph', content: [{ type: 'text', text: 'Paragraph two' }] },
+        { type: 'paragraph', content: [{ type: 'text', text: 'Paragraph three' }] },
+        { type: 'paragraph', content: [{ type: 'text', text: 'Paragraph four' }] },
+        { type: 'paragraph', content: [{ type: 'text', text: 'Paragraph five' }] },
+        {
+          type: 'heading',
+          attrs: { level: 2, 'toc-id': 'b' },
+          content: [{ type: 'text', text: 'Next' }]
+        }
+      ]
+    })
+
+    const initialState = EditorState.create({
+      doc: tallDoc,
+      plugins: [createHeadingFoldPlugin({ documentId: 'cold', initialFoldedIds: new Set(['a']) })]
+    })
+    const view = mountView(initialState)
+    const widgetBefore = view.dom.querySelector<HTMLElement>('.heading-fold-crinkle')!
+    expect(widgetBefore).not.toBeNull()
+    expect(widgetBefore.dataset.foldPhase).toBe('folded')
+
+    // Reconfigure with a brand-new plugin instance (exact Tiptap ExtensionManager.plugins behavior)
+    const reconfigured = view.state.reconfigure({
+      plugins: [createHeadingFoldPlugin({ documentId: 'cold', initialFoldedIds: new Set(['a']) })]
+    })
+    view.updateState(reconfigured)
+
+    const widgetAfter = view.dom.querySelector<HTMLElement>('.heading-fold-crinkle')!
+    expect(widgetAfter).toBe(widgetBefore)
+
+    // First click on the cold-loaded crinkle must enter `unfolding` and mount facet clones immediately
+    widgetAfter.click()
+    expect(headingFoldPluginKey.getState(view.state)!.animating.get('a')).toBe('unfolding')
+    expect(widgetAfter.dataset.foldPhase).toBe('unfolding')
+    expect(widgetAfter.getAttribute('aria-expanded')).toBe('true')
+    expect(widgetAfter.querySelectorAll('.heading-fold-facet__content').length).toBeGreaterThan(0)
+
+    jest.advanceTimersByTime(600)
+    expect(foldOf(view, 'a')).toEqual({ folded: false, animating: false })
+    expect(view.dom.querySelector('.heading-fold-crinkle')).toBeNull()
     view.destroy()
   })
 })

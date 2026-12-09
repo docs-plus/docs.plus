@@ -1,256 +1,363 @@
+import { announcePolite } from '@components/ui/AppLiveAnnouncer'
 import type { Node as PMNode } from '@tiptap/pm/model'
-import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
+import { Plugin, PluginKey, type Selection, TextSelection } from '@tiptap/pm/state'
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 
-import { canMapDecorations, computeSection, transactionAffectsNodeType } from '../shared'
+import { headingLabel } from '../../placeholders/headingLabel'
+import { canMapDecorations, getTocId, transactionAffectsNodeType } from '../shared'
+import {
+  captureUnfoldContentSnapshot,
+  consumeStagedSnapshot,
+  mountContentIntoPleats
+} from './helpers/fold-content-snapshot'
+import {
+  BOUNDED_HEIGHT_RATIO,
+  COMPOSITOR_ONLY_TRAILING_BLOCKS,
+  estimateBlockHeight,
+  isFoldReducedMotion,
+  MAX_ESTIMATED_HEIGHT,
+  pleatCountForHeight,
+  restingHeightForPleats,
+  scanSectionInDoc,
+  selectAnimMode
+} from './helpers/fold-metrics'
 import { saveFoldedIds } from './helpers/fold-storage'
+import {
+  createFoldWidget,
+  destroyFoldWidgetDom,
+  getFoldFocusRestoreSet,
+  getFoldWidgetRegistry,
+  readHoverLaunchSnapshot,
+  resolveFoldWidgetEntry,
+  stopFoldWidgetEvent,
+  updateFoldWidgetAttrs
+} from './helpers/fold-widget'
 import { foldedSectionsAt } from './helpers/folded-sections'
-
-export type HeadingFoldMeta =
-  | { type: 'toggle'; id: string; contentHeight?: number }
-  | { type: 'set'; ids: Set<string>; persist?: boolean }
-  | { type: 'endAnimation'; id: string }
-  | { type: 'reveal'; ids: Set<string> }
-
-interface HeadingFoldState {
-  foldedIds: Set<string>
-  contentHeights: Map<string, number>
-  animating: Map<string, 'folding' | 'unfolding'>
-  decos: DecorationSet
-  skipPersist: boolean
-  /** Saved folds a heading link opened for this session. The save still counts them folded. */
-  sessionOpen: Set<string>
-}
-
-export interface HeadingFoldPluginOptions {
-  documentId: string
-  initialFoldedIds: Set<string>
-  onFoldChange?: (foldedIds: Set<string>) => void
-}
+import { clearFoldContentFromPleats, playPaperFoldAnimation } from './helpers/paper-fold-animator'
+import type {
+  ActiveFoldAnim,
+  FoldAnimationMode,
+  FoldAnimationPhase,
+  FoldContentSnapshot,
+  FoldCrinklePhase,
+  FoldLiveState,
+  FoldMetrics,
+  FoldWidgetEntry,
+  HeadingFoldMeta,
+  HeadingFoldPluginOptions,
+  HeadingFoldState
+} from './types'
 
 export const headingFoldPluginKey = new PluginKey<HeadingFoldState>('headingFold')
 
-/** More folded content → more crinkle strips, capped for perf and layout. */
-const MIN_FOLD_STRIPS = 2
-const MAX_FOLD_STRIPS = 4
-const CONTENT_HEIGHT_PER_STRIP = 150
-const FOLD_ANIMATION_MS = 350
-const ANIMATION_SAFETY_MS = 50
-const FALLBACK_CONTENT_HEIGHT = 200
+type CoreFoldState = Omit<HeadingFoldState, 'decos' | 'skipPersist' | 'announcement'>
 
-const stopFoldWidgetEvent = (e: Event) => e.type === 'click' || e.type === 'mousedown'
+/**
+ * Drops folds of headings this edit removed. Other folds stay, even when their heading is
+ * missing (on a cold load saved folds arrive before synced content).
+ * Early-exits on `doc` when all tracked IDs still exist, avoiding a scan of `before`.
+ */
+function pruneStaleIds(state: CoreFoldState, doc: PMNode, before: PMNode): CoreFoldState {
+  if (state.foldedIds.size === 0 && state.sessionOpen.size === 0) return state
 
-export function measureContentHeight(
-  headingEl: HTMLElement,
-  contentNodes: HTMLElement[],
-  nextSiblingEl: HTMLElement | null
-): number {
-  if (contentNodes.length === 0) return 0
-  const headingBottom = headingEl.getBoundingClientRect().bottom
-
-  if (nextSiblingEl) {
-    return nextSiblingEl.getBoundingClientRect().top - headingBottom
-  }
-
-  const lastNode = contentNodes[contentNodes.length - 1]
-  const lastBottom = lastNode.getBoundingClientRect().bottom
-  const lastMargin = parseFloat(getComputedStyle(lastNode).marginBottom) || 0
-  return lastBottom - headingBottom + lastMargin
-}
-
-function isWidgetElement(el: Element): boolean {
-  return el.classList.contains('heading-fold-crinkle')
-}
-
-export function findSectionDom(
-  view: EditorView,
-  headingId: string
-): {
-  headingEl: HTMLElement | null
-  contentNodes: HTMLElement[]
-  nextSiblingEl: HTMLElement | null
-} {
-  const { doc } = view.state
-
-  const blockChildren: HTMLElement[] = []
-  for (let k = 0; k < view.dom.children.length; k++) {
-    const el = view.dom.children[k]
-    if (el instanceof HTMLElement && !isWidgetElement(el)) {
-      blockChildren.push(el)
-    }
-  }
-
-  let offset = 0
-
+  const missing = new Set<string>([...state.foldedIds, ...state.sessionOpen])
   for (let i = 0; i < doc.content.childCount; i++) {
-    const child = doc.content.child(i)
-    const pos = offset
-    offset += child.nodeSize
-
-    if (child.type.name === 'heading' && (child.attrs['toc-id'] as string) === headingId) {
-      const headingEl = blockChildren[i]
-      const headingLevel = child.attrs.level as number
-      const section = computeSection(doc, pos, headingLevel, i)
-
-      const contentNodes: HTMLElement[] = []
-      let contentOffset = pos + child.nodeSize
-      let j = i + 1
-      while (contentOffset < section.to && j < doc.content.childCount) {
-        const dom = blockChildren[j]
-        if (dom) contentNodes.push(dom)
-        contentOffset += doc.content.child(j).nodeSize
-        j++
-      }
-
-      const nextEl = blockChildren[j]
-      const nextSiblingEl = nextEl ?? null
-
-      return { headingEl, contentNodes, nextSiblingEl }
+    const node = doc.content.child(i)
+    if (node.type.name === 'heading') {
+      const id = getTocId(node.attrs)
+      if (id && missing.delete(id) && missing.size === 0) return state
     }
   }
-  return { headingEl: null, contentNodes: [], nextSiblingEl: null }
-}
 
-type FoldCrinklePhase = 'folding' | 'unfolding' | 'folded'
-
-function createFoldWidget(
-  headingId: string,
-  contentHeight: number,
-  view: EditorView,
-  foldPhase: FoldCrinklePhase
-): HTMLElement {
-  const wrapper = document.createElement('div')
-  wrapper.className = 'heading-fold-crinkle'
-  wrapper.dataset.foldPhase = foldPhase
-  wrapper.style.setProperty('--fold-content-height', `${contentHeight}px`)
-
-  const stripCount = Math.min(
-    MAX_FOLD_STRIPS,
-    Math.max(
-      MIN_FOLD_STRIPS,
-      MIN_FOLD_STRIPS + Math.floor(contentHeight / CONTENT_HEIGHT_PER_STRIP)
-    )
-  )
-  for (let i = 0; i < stripCount; i++) {
-    wrapper.appendChild(document.createElement('div'))
+  // Only inspect `before` for the subset of tracked IDs not found in `doc`.
+  const stale = new Set<string>()
+  for (let i = 0; i < before.content.childCount; i++) {
+    const node = before.content.child(i)
+    if (node.type.name === 'heading') {
+      const id = getTocId(node.attrs)
+      if (id && missing.has(id)) {
+        stale.add(id)
+        if (stale.size === missing.size) break
+      }
+    }
   }
+  if (stale.size === 0) return state
 
-  wrapper.addEventListener('click', () => {
-    const state = headingFoldPluginKey.getState(view.state)
-    if (state?.animating.has(headingId)) return
-    const { tr } = view.state
-    tr.setMeta(headingFoldPluginKey, { type: 'toggle', id: headingId })
-    view.dispatch(tr)
-  })
-
-  return wrapper
+  const foldedIds = new Set<string>()
+  const foldMetrics = new Map(state.foldMetrics)
+  const animating = new Map(state.animating)
+  for (const id of state.foldedIds) {
+    if (!stale.has(id)) {
+      foldedIds.add(id)
+    } else {
+      foldMetrics.delete(id)
+      animating.delete(id)
+    }
+  }
+  const sessionOpen = new Set<string>()
+  for (const id of state.sessionOpen) {
+    if (!stale.has(id)) sessionOpen.add(id)
+  }
+  return { foldedIds, foldMetrics, animating, sessionOpen }
 }
 
-function buildFoldDecorations(
-  doc: PMNode,
-  state: Omit<HeadingFoldState, 'decos' | 'skipPersist'>
-): DecorationSet {
-  const { foldedIds, contentHeights, animating } = state
+function getAnnouncementText(doc: PMNode, headingId: string, folded: boolean): string | null {
+  const scan = scanSectionInDoc(doc, headingId)
+  if (!scan) return null
+  const label = headingLabel({ text: scan.headingText, level: scan.headingLevel })
+  return folded ? `Folded ${label}` : `Unfolded ${label}`
+}
+
+function setsDiffer(a: Set<string>, b: Set<string>): boolean {
+  if (a.size !== b.size) return true
+  for (const id of a) {
+    if (!b.has(id)) return true
+  }
+  return false
+}
+
+function buildFoldDecorations(doc: PMNode, state: CoreFoldState): DecorationSet {
+  const { foldedIds, foldMetrics, animating } = state
   if (foldedIds.size === 0) return DecorationSet.empty
 
   const decorations: Decoration[] = []
+  const childCount = doc.content.childCount
   let offset = 0
-  let outerFoldEnd = -1
 
-  for (let i = 0; i < doc.content.childCount; i++) {
+  // Single-pass O(N): advancing `i` across folded body blocks skips nested headings in one walk.
+  for (let i = 0; i < childCount;) {
     const child = doc.content.child(i)
-    const pos = offset
     offset += child.nodeSize
+    i++
 
     if (child.type.name !== 'heading') continue
-    const tocId = child.attrs['toc-id'] as string
+    const tocId = getTocId(child.attrs)
     if (!tocId || !foldedIds.has(tocId)) continue
 
-    const phase = animating.get(tocId)
-    const height = contentHeights.get(tocId) ?? FALLBACK_CONTENT_HEIGHT
-    const isNested = pos < outerFoldEnd
+    const level = child.attrs.level as number
+    const widgetPos = offset
+    const hiddenNodes: Decoration[] = []
+    let estimatedHeight = 0
 
-    if (!isNested) {
-      const section = computeSection(doc, pos, child.attrs.level as number, i)
-      const widgetPos = pos + child.nodeSize
-      const foldPhase: FoldCrinklePhase =
-        phase === 'folding' ? 'folding' : phase === 'unfolding' ? 'unfolding' : 'folded'
-      const widgetKey =
-        phase === 'folding'
-          ? `fold-${tocId}-folding`
-          : phase === 'unfolding'
-            ? `fold-${tocId}-unfolding`
-            : `fold-${tocId}`
-
-      decorations.push(
-        Decoration.widget(widgetPos, (view) => createFoldWidget(tocId, height, view, foldPhase), {
-          key: widgetKey,
-          side: 1,
-          stopEvent: stopFoldWidgetEvent
-        })
+    while (i < childCount) {
+      const next = doc.content.child(i)
+      if (next.type.name === 'heading' && (next.attrs.level as number) <= level) break
+      hiddenNodes.push(
+        Decoration.node(offset, offset + next.nodeSize, { class: 'heading-fold-hidden' })
       )
-
-      let contentOffset = pos + child.nodeSize
-      let j = i + 1
-      while (contentOffset < section.to && j < doc.content.childCount) {
-        const contentChild = doc.content.child(j)
-        decorations.push(
-          Decoration.node(contentOffset, contentOffset + contentChild.nodeSize, {
-            class: 'heading-fold-hidden'
-          })
-        )
-        contentOffset += contentChild.nodeSize
-        j++
+      if (estimatedHeight < MAX_ESTIMATED_HEIGHT) {
+        estimatedHeight += estimateBlockHeight(next)
       }
-
-      if (section.to > outerFoldEnd) {
-        outerFoldEnd = section.to
-      }
+      offset += next.nodeSize
+      i++
     }
+
+    // Skip emitting a phantom crinkle if the section body is empty (e.g. deleted remotely via Yjs).
+    if (hiddenNodes.length === 0) continue
+
+    const trailingBlocks = childCount - i
+    const stored = foldMetrics.get(tocId)
+    const effectiveTrailing = stored?.trailingBlocks ?? trailingBlocks
+    const height = stored?.height ?? Math.min(estimatedHeight, MAX_ESTIMATED_HEIGHT)
+    const foldPhase: FoldCrinklePhase = animating.get(tocId) ?? 'folded'
+    const animMode = selectAnimMode(height, effectiveTrailing)
+    const label = `Unfold "${headingLabel({ text: child.textContent, level })}"`
+
+    decorations.push(
+      Decoration.widget(
+        widgetPos,
+        (view) =>
+          createFoldWidget(
+            headingFoldPluginKey,
+            tocId,
+            height,
+            effectiveTrailing,
+            foldPhase,
+            animMode,
+            label,
+            view
+          ),
+        {
+          key: `fold-${tocId}`,
+          side: 1,
+          ignoreSelection: true,
+          stopEvent: stopFoldWidgetEvent,
+          destroy: (dom) => destroyFoldWidgetDom(dom, tocId)
+        }
+      ),
+      ...hiddenNodes
+    )
   }
 
   return decorations.length > 0 ? DecorationSet.create(doc, decorations) : DecorationSet.empty
 }
 
-function headingIds(doc: PMNode): Set<string> {
-  const ids = new Set<string>()
-  doc.forEach((node) => {
-    if (node.type.name === 'heading' && node.attrs['toc-id'])
-      ids.add(node.attrs['toc-id'] as string)
-  })
-  return ids
-}
-
 /**
- * Drops folds of headings this edit removed. Other folds stay, even when their heading is
- * missing. On a cold load the saved folds come before the synced content.
+ * Resolves the final `animMode` and `openHeight` for a mounted widget and mounts per-facet
+ * sanitized content slices when running in `bounded` 3D mode.
+ * Also probes cold-loaded estimated sections on normal docs so wrapped single-paragraph sections
+ * upgrade to 3D unfold if their true height qualifies, and downgrades tiny 1-liners to compositor.
  */
-function pruneStaleIds(
-  state: Omit<HeadingFoldState, 'decos' | 'skipPersist'>,
-  doc: PMNode,
-  before: PMNode
-): Omit<HeadingFoldState, 'decos' | 'skipPersist'> {
-  if (state.foldedIds.size === 0 && state.sessionOpen.size === 0) return state
+function prepareBoundedPleatMount(params: {
+  view: EditorView
+  id: string
+  phase: FoldAnimationPhase
+  entry: FoldWidgetEntry
+  stagedSnapshot: FoldContentSnapshot | null
+  metrics: FoldMetrics | undefined
+  foldedIds: Set<string>
+  initialAnimMode: FoldAnimationMode
+  initialOpenHeight: number
+  contentHeight: number
+  restHeight: number
+  trailingBlocks: number
+  fromState: FoldLiveState | undefined
+}): { animMode: FoldAnimationMode; openHeight: number } {
+  const {
+    view,
+    id,
+    phase,
+    entry,
+    stagedSnapshot,
+    metrics,
+    foldedIds,
+    contentHeight,
+    restHeight,
+    trailingBlocks,
+    fromState
+  } = params
 
-  const liveIds = headingIds(doc)
-  const beforeIds = headingIds(before)
-  const isStale = (id: string) => beforeIds.has(id) && !liveIds.has(id)
-  if (![...state.foldedIds, ...state.sessionOpen].some(isStale)) return state
+  let animMode = params.initialAnimMode
+  let openHeight = params.initialOpenHeight
 
-  const foldedIds = new Set<string>()
-  const contentHeights = new Map(state.contentHeights)
-  const animating = new Map(state.animating)
+  const shouldProbeColdUnfold =
+    phase === 'unfolding' &&
+    animMode === 'compositor' &&
+    Boolean(metrics?.estimated) &&
+    trailingBlocks <= COMPOSITOR_ONLY_TRAILING_BLOCKS &&
+    !fromState
 
-  for (const id of state.foldedIds) {
-    if (!isStale(id)) {
-      foldedIds.add(id)
-    } else {
-      contentHeights.delete(id)
-      animating.delete(id)
+  if (animMode !== 'bounded' && !shouldProbeColdUnfold) {
+    return { animMode, openHeight }
+  }
+
+  const alreadyMounted = Boolean(entry.stackEl.querySelector('.heading-fold-facet__content'))
+  let snapshot: FoldContentSnapshot | null = phase === 'folding' ? stagedSnapshot : null
+  if (!snapshot && !alreadyMounted) {
+    snapshot = captureUnfoldContentSnapshot(
+      view,
+      id,
+      entry.el,
+      foldedIds,
+      contentHeight,
+      metrics?.topGap
+    )
+  }
+
+  if (snapshot) {
+    openHeight = snapshot.openHeight
+    entry.el.style.setProperty('--fold-content-height', `${Math.round(openHeight)}px`)
+    if (phase === 'folding' || openHeight >= restHeight * BOUNDED_HEIGHT_RATIO || fromState) {
+      if (animMode !== 'bounded') {
+        animMode = 'bounded'
+        entry.el.dataset.foldAnim = 'bounded'
+      }
+      mountContentIntoPleats(entry.stackEl, entry.pleatCount, openHeight, snapshot)
     }
   }
-  const sessionOpen = new Set([...state.sessionOpen].filter((id) => !isStale(id)))
-  return { foldedIds, contentHeights, animating, sessionOpen }
+
+  if (openHeight < restHeight * BOUNDED_HEIGHT_RATIO && !fromState) {
+    clearFoldContentFromPleats(entry.el, entry.stackEl)
+    animMode = 'compositor'
+    entry.el.dataset.foldAnim = 'compositor'
+  }
+
+  return { animMode, openHeight }
+}
+
+function handleFoldBoundaryKeyDown(view: EditorView, event: KeyboardEvent): boolean {
+  if (event.altKey || event.ctrlKey || event.metaKey) return false
+  const { key } = event
+  const pluginState = headingFoldPluginKey.getState(view.state)
+  if (!pluginState || pluginState.foldedIds.size === 0) return false
+
+  const { doc, selection } = view.state
+  const { $head } = selection
+  if ($head.depth === 0) return false
+
+  // Guard editing boundaries around folded sections so Enter never traps the caret inside
+  // a newly hidden paragraph and Backspace/Delete never silently merge across hidden blocks.
+  if (!event.shiftKey && selection.empty) {
+    const parentBlock = $head.node(1)
+    const parentTocId =
+      parentBlock.type.name === 'heading' ? getTocId(parentBlock.attrs) : undefined
+    const isOnFoldedHeading = Boolean(parentTocId && pluginState.foldedIds.has(parentTocId))
+
+    if (key === 'Enter' && isOnFoldedHeading && parentTocId && view.endOfTextblock('forward')) {
+      const { tr } = view.state
+      tr.setMeta(headingFoldPluginKey, {
+        type: 'toggle',
+        id: parentTocId,
+        unfoldOnly: true,
+        instant: isFoldReducedMotion(),
+        announce: true
+      } satisfies HeadingFoldMeta)
+      view.dispatch(tr)
+      return true
+    }
+
+    if (key === 'Delete' && isOnFoldedHeading && view.endOfTextblock('forward')) {
+      return true
+    }
+
+    if (key === 'Backspace' && view.endOfTextblock('backward')) {
+      const prevIndex = $head.index(0) - 1
+      if (prevIndex >= 0) {
+        const prevPos = $head.before(1) - doc.content.child(prevIndex).nodeSize
+        if (foldedSectionsAt(doc, prevPos, pluginState.foldedIds).length > 0) return true
+      }
+    }
+  }
+
+  const direction =
+    key === 'ArrowDown'
+      ? 'down'
+      : key === 'ArrowUp'
+        ? 'up'
+        : key === 'ArrowRight'
+          ? 'forward'
+          : key === 'ArrowLeft'
+            ? 'backward'
+            : null
+  if (!direction || !view.endOfTextblock(direction)) return false
+
+  const isForward = direction === 'down' || direction === 'forward'
+  let targetPos: number
+  if (isForward) {
+    targetPos = $head.after(1)
+    if (targetPos >= doc.content.size) return false
+  } else {
+    const prevIndex = $head.index(0) - 1
+    if (prevIndex < 0) return false
+    targetPos = $head.before(1) - doc.content.child(prevIndex).nodeSize
+  }
+
+  // Check `targetPos` directly so 1-token leaf blocks (<hr>, media atoms) at section end skip cleanly.
+  const [outer] = foldedSectionsAt(doc, targetPos, pluginState.foldedIds)
+  if (!outer) return false
+
+  let nextSel: Selection
+  if (isForward) {
+    if (outer.to >= doc.content.size) return true
+    const near = TextSelection.near(doc.resolve(Math.min(outer.to + 1, doc.content.size)), 1)
+    nextSel = event.shiftKey ? TextSelection.between(selection.$anchor, near.$head) : near
+  } else {
+    const near = TextSelection.near(doc.resolve(outer.headingEnd), -1)
+    nextSel = event.shiftKey ? TextSelection.between(selection.$anchor, near.$head) : near
+  }
+
+  view.dispatch(view.state.tr.setSelection(nextSel).scrollIntoView())
+  return true
 }
 
 export function createHeadingFoldPlugin(
@@ -261,112 +368,223 @@ export function createHeadingFoldPlugin(
 
     state: {
       init(_, { doc }): HeadingFoldState {
-        const foldedIds = new Set(options.initialFoldedIds)
-        const contentHeights = new Map<string, number>()
-        const animating = new Map<string, 'folding' | 'unfolding'>()
-        const base = { foldedIds, contentHeights, animating, sessionOpen: new Set<string>() }
+        const base: CoreFoldState = {
+          foldedIds: new Set(options.initialFoldedIds),
+          foldMetrics: new Map(),
+          animating: new Map(),
+          sessionOpen: new Set()
+        }
         return {
           ...base,
           decos: buildFoldDecorations(doc, base),
-          skipPersist: false
+          skipPersist: false,
+          announcement: null
         }
       },
 
       apply(tr, prev): HeadingFoldState {
+        const clearAnnounce = () => (prev.announcement ? { ...prev, announcement: null } : prev)
         const meta = tr.getMeta(headingFoldPluginKey) as HeadingFoldMeta | undefined
 
         if (meta) {
           if (meta.type === 'toggle' && meta.id) {
-            if (prev.animating.has(meta.id)) return prev
+            const { id } = meta
+            const prevPhase = prev.animating.get(id)
+            const isFolded = prev.foldedIds.has(id)
 
-            const foldedIds = new Set(prev.foldedIds)
-            const contentHeights = new Map(prev.contentHeights)
-            const animating = new Map(prev.animating)
-            const isFolded = foldedIds.has(meta.id)
-
-            if (isFolded) {
-              animating.set(meta.id, 'unfolding')
-            } else {
-              foldedIds.add(meta.id)
-              if (meta.contentHeight !== undefined) {
-                contentHeights.set(meta.id, meta.contentHeight)
-              }
-              animating.set(meta.id, 'folding')
+            // Crinkle click is unfold-only; ignore if already unfolding or already open.
+            if (meta.unfoldOnly && (prevPhase === 'unfolding' || !isFolded)) {
+              return clearAnnounce()
             }
 
-            // A hand toggle owns this section's saved state again.
+            const instant = meta.instant ?? isFoldReducedMotion()
+            const foldedIds = new Set(prev.foldedIds)
+            const foldMetrics = new Map(prev.foldMetrics)
+            const animating = new Map(prev.animating)
             const sessionOpen = new Set(prev.sessionOpen)
-            sessionOpen.delete(meta.id)
-            const base = { foldedIds, contentHeights, animating, sessionOpen }
+            // A hand toggle owns this section's saved state again.
+            sessionOpen.delete(id)
+
+            // Mid-animation reversal: flip phase smoothly without rebuilding DecorationSet.
+            if (prevPhase) {
+              const becomingFolded = prevPhase === 'unfolding'
+              const announcement = meta.announce ? { id, folded: becomingFolded } : null
+
+              if (instant) {
+                animating.delete(id)
+                if (!becomingFolded) {
+                  foldedIds.delete(id)
+                  foldMetrics.delete(id)
+                  const base = { foldedIds, foldMetrics, animating, sessionOpen }
+                  return {
+                    ...base,
+                    decos: buildFoldDecorations(tr.doc, base),
+                    skipPersist: prev.skipPersist,
+                    announcement
+                  }
+                }
+                return {
+                  foldedIds,
+                  foldMetrics,
+                  animating,
+                  sessionOpen,
+                  decos: prev.decos,
+                  skipPersist: prev.skipPersist,
+                  announcement
+                }
+              }
+
+              animating.set(id, becomingFolded ? 'folding' : 'unfolding')
+              return {
+                foldedIds,
+                foldMetrics,
+                animating,
+                sessionOpen,
+                decos: prev.decos,
+                skipPersist: prev.skipPersist,
+                announcement
+              }
+            }
+
+            if (isFolded) {
+              const announcement = meta.announce ? { id, folded: false } : null
+              if (instant) {
+                foldedIds.delete(id)
+                foldMetrics.delete(id)
+                const base = { foldedIds, foldMetrics, animating, sessionOpen }
+                return {
+                  ...base,
+                  decos: buildFoldDecorations(tr.doc, base),
+                  skipPersist: prev.skipPersist,
+                  announcement
+                }
+              }
+
+              // Populate metrics for cold-loaded / filter-folded sections without DOM reads.
+              if (!foldMetrics.has(id)) {
+                const scan = scanSectionInDoc(tr.doc, id)
+                if (scan) {
+                  foldMetrics.set(id, {
+                    height: scan.estimatedHeight,
+                    trailingBlocks: scan.trailingBlocks,
+                    estimated: true
+                  })
+                }
+              }
+
+              animating.set(id, 'unfolding')
+              // Hidden blocks and widget position stay identical during unfold — reuse decos!
+              return {
+                foldedIds,
+                foldMetrics,
+                animating,
+                sessionOpen,
+                decos: prev.decos,
+                skipPersist: prev.skipPersist,
+                announcement
+              }
+            }
+
+            // Folding from open state
+            let height = meta.contentHeight
+            let trailingBlocks = meta.trailingBlocks
+            if (height === undefined || trailingBlocks === undefined) {
+              const scan = scanSectionInDoc(tr.doc, id)
+              if (!scan || scan.bodyCount === 0) return clearAnnounce()
+              height = height ?? scan.estimatedHeight
+              trailingBlocks = trailingBlocks ?? scan.trailingBlocks
+            }
+
+            foldedIds.add(id)
+            foldMetrics.set(id, { height, trailingBlocks, topGap: meta.topGap })
+            if (!instant) animating.set(id, 'folding')
+
+            const base = { foldedIds, foldMetrics, animating, sessionOpen }
             return {
               ...base,
               decos: buildFoldDecorations(tr.doc, base),
-              skipPersist: prev.skipPersist
+              skipPersist: prev.skipPersist,
+              announcement: meta.announce ? { id, folded: true } : null
             }
           }
 
           if (meta.type === 'endAnimation' && meta.id) {
             const phase = prev.animating.get(meta.id)
-            if (!phase) return prev
-
-            const foldedIds = new Set(prev.foldedIds)
-            const contentHeights = new Map(prev.contentHeights)
-            const animating = new Map(prev.animating)
-
-            animating.delete(meta.id)
-            if (phase === 'unfolding') {
-              foldedIds.delete(meta.id)
-              contentHeights.delete(meta.id)
+            if (!phase || (meta.expectedPhase && phase !== meta.expectedPhase)) {
+              return clearAnnounce()
             }
 
-            const base = { foldedIds, contentHeights, animating, sessionOpen: prev.sessionOpen }
+            const animating = new Map(prev.animating)
+            animating.delete(meta.id)
+
+            if (phase === 'folding') {
+              // Widget stays mounted with stable key; hidden nodes unchanged — skip DecorationSet rebuild!
+              return { ...prev, animating, announcement: null }
+            }
+
+            const foldedIds = new Set(prev.foldedIds)
+            const foldMetrics = new Map(prev.foldMetrics)
+            foldedIds.delete(meta.id)
+            foldMetrics.delete(meta.id)
+            const base = { foldedIds, foldMetrics, animating, sessionOpen: prev.sessionOpen }
             return {
               ...base,
               decos: buildFoldDecorations(tr.doc, base),
-              skipPersist: prev.skipPersist
+              skipPersist: prev.skipPersist,
+              announcement: null
             }
           }
 
           if (meta.type === 'set' && meta.ids) {
-            const base = {
-              foldedIds: meta.ids,
-              contentHeights: new Map<string, number>(),
-              animating: new Map<string, 'folding' | 'unfolding'>(),
-              sessionOpen: new Set([...prev.sessionOpen].filter((id) => !meta.ids.has(id)))
+            const nextIds = new Set(meta.ids)
+            const sessionOpen = new Set<string>()
+            for (const id of prev.sessionOpen) {
+              if (!nextIds.has(id)) sessionOpen.add(id)
+            }
+            const base: CoreFoldState = {
+              foldedIds: nextIds,
+              foldMetrics: new Map(),
+              animating: new Map(),
+              sessionOpen
             }
             return {
               ...base,
               decos: buildFoldDecorations(tr.doc, base),
-              skipPersist: meta.persist === false
+              skipPersist: meta.persist === false,
+              announcement: null
             }
           }
 
           // No animation, so the target shows before the scroll. Under a Filter or Find
           // fold layout the opened ids are not saved folds, so they stay out of sessionOpen.
           if (meta.type === 'reveal') {
-            const foldedIds = new Set([...prev.foldedIds].filter((id) => !meta.ids.has(id)))
-            const contentHeights = new Map(prev.contentHeights)
+            const foldedIds = new Set<string>()
+            for (const id of prev.foldedIds) {
+              if (!meta.ids.has(id)) foldedIds.add(id)
+            }
+            const foldMetrics = new Map(prev.foldMetrics)
             const animating = new Map(prev.animating)
             for (const id of meta.ids) {
-              contentHeights.delete(id)
+              foldMetrics.delete(id)
               animating.delete(id)
             }
             const sessionOpen = prev.skipPersist
               ? prev.sessionOpen
               : new Set([...prev.sessionOpen, ...meta.ids])
-            const base = { foldedIds, contentHeights, animating, sessionOpen }
+            const base = { foldedIds, foldMetrics, animating, sessionOpen }
             return {
               ...base,
               decos: buildFoldDecorations(tr.doc, base),
-              skipPersist: prev.skipPersist
+              skipPersist: prev.skipPersist,
+              announcement: null
             }
           }
         }
 
-        if (!tr.docChanged) return prev
+        if (!tr.docChanged) return clearAnnounce()
 
         if (canMapDecorations(tr, tr.before) || !transactionAffectsNodeType(tr, 'heading')) {
-          if (prev.foldedIds.size === 0) return prev
+          if (prev.foldedIds.size === 0) return clearAnnounce()
           // A Yjs change (remote, undo, redo) replaces whole top-level blocks. That drops
           // their hidden node decoration, so the block would show. Rebuild on any drop.
           let dropped = false
@@ -375,125 +593,290 @@ export function createHeadingFoldPlugin(
               dropped = true
             }
           })
-          if (!dropped) return { ...prev, decos }
+          if (!dropped) return { ...prev, decos, announcement: null }
         }
 
         const pruned = pruneStaleIds(prev, tr.doc, tr.before)
         return {
           ...pruned,
           decos: buildFoldDecorations(tr.doc, pruned),
-          skipPersist: prev.skipPersist
+          skipPersist: prev.skipPersist,
+          announcement: null
         }
       }
+    },
+
+    // Safety net: if a raw toggle meta folds a section containing the active selection,
+    // lift the caret onto the still-visible heading line so typing never edits hidden nodes.
+    appendTransaction(transactions, _oldState, newState) {
+      const state = headingFoldPluginKey.getState(newState)
+      if (!state || state.foldedIds.size === 0) return null
+
+      const foldedNow = transactions.some((tr) => {
+        const meta = tr.getMeta(headingFoldPluginKey) as HeadingFoldMeta | undefined
+        return meta?.type === 'toggle' && state.foldedIds.has(meta.id)
+      })
+      if (!foldedNow) return null
+
+      const { from, to } = newState.selection
+      const [outerFrom] = foldedSectionsAt(newState.doc, from, state.foldedIds)
+      const [outerTo] =
+        from === to ? [outerFrom] : foldedSectionsAt(newState.doc, to, state.foldedIds)
+      const outer = outerFrom ?? outerTo
+      if (!outer) return null
+
+      return newState.tr.setSelection(
+        TextSelection.near(newState.doc.resolve(outer.headingEnd), -1)
+      )
     },
 
     props: {
       decorations(state) {
         return headingFoldPluginKey.getState(state)?.decos ?? DecorationSet.empty
       },
-
-      handleKeyDown(view, event) {
-        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return false
-        const pluginState = headingFoldPluginKey.getState(view.state)
-        if (!pluginState || pluginState.foldedIds.size === 0) return false
-
-        const { doc, selection } = view.state
-        const { $head } = selection
-        const isDown = event.key === 'ArrowDown'
-
-        let offset = 0
-        let currentIndex = -1
-        let currentOffset = 0
-        for (let i = 0; i < doc.content.childCount; i++) {
-          const child = doc.content.child(i)
-          if ($head.pos >= offset && $head.pos < offset + child.nodeSize) {
-            currentIndex = i
-            currentOffset = offset
-            break
-          }
-          offset += child.nodeSize
-        }
-        if (currentIndex < 0) return false
-
-        const nextIndex = isDown ? currentIndex + 1 : currentIndex - 1
-        if (nextIndex < 0 || nextIndex >= doc.content.childCount) return false
-
-        const nextPos = isDown
-          ? currentOffset + doc.content.child(currentIndex).nodeSize
-          : currentOffset - doc.content.child(nextIndex).nodeSize
-
-        const [outer] = foldedSectionsAt(doc, nextPos + 1, pluginState.foldedIds)
-        if (!outer) return false
-
-        if (isDown) {
-          if (outer.to < doc.content.size) {
-            const $pos = doc.resolve(Math.min(outer.to + 1, doc.content.size))
-            const tr = view.state.tr.setSelection(TextSelection.near($pos))
-            view.dispatch(tr.scrollIntoView())
-          }
-        } else {
-          const $pos = doc.resolve(outer.headingEnd)
-          const tr = view.state.tr.setSelection(TextSelection.near($pos))
-          view.dispatch(tr.scrollIntoView())
-        }
-
-        return true
-      }
+      handleKeyDown: handleFoldBoundaryKeyDown
     },
 
-    // Tiptap's unmount and mount rebuild the view but keep this plugin, so lifecycle state
-    // lives per view. A shared `destroyed` flag stuck every later fold in `animating`.
+    // Tiptap's unmount and mount rebuild the view (and createView reconfigures plugins) while
+    // ProseMirror preserves keyed widget DOM nodes; lifecycle timers live per plugin view while
+    // widget registries live per EditorView at module scope.
     view(editorView) {
       let destroyed = false
-      const pendingTimers = new Map<string, ReturnType<typeof setTimeout>>()
-      const initial = headingFoldPluginKey.getState(editorView.state)
-      let prevFoldedIds = new Set(initial?.foldedIds)
-      let prevAnimating = new Map(initial?.animating)
+      const registry = getFoldWidgetRegistry(editorView)
+      const focusRestore = getFoldFocusRestoreSet(editorView)
+      const activeAnims = new Map<string, ActiveFoldAnim>()
+      const liveOpenHeights = new Map<string, number>()
 
-      const scheduleEnd = (view: EditorView, id: string) => {
-        if (pendingTimers.has(id)) clearTimeout(pendingTimers.get(id))
-        const timer = setTimeout(() => {
-          if (destroyed) return
-          pendingTimers.delete(id)
-          const { tr } = view.state
-          tr.setMeta(headingFoldPluginKey, { type: 'endAnimation', id })
-          view.dispatch(tr)
-        }, FOLD_ANIMATION_MS + ANIMATION_SAFETY_MS)
-        pendingTimers.set(id, timer)
+      const initial = headingFoldPluginKey.getState(editorView.state)
+      let prevDoc = editorView.state.doc
+      let prevFoldedIds = initial?.foldedIds ?? new Set<string>()
+      let prevAnimating = initial?.animating ?? new Map<string, FoldAnimationPhase>()
+
+      const cancelAnim = (id: string) => {
+        const active = activeAnims.get(id)
+        if (!active) return
+        active.handle.cancel()
+        activeAnims.delete(id)
       }
 
-      // The old view's destroy cleared its timers, so finish what it left mid-animation.
-      for (const id of prevAnimating.keys()) scheduleEnd(editorView, id)
+      const syncFoldedHeadingLabels = (view: EditorView, doc: PMNode, foldedIds: Set<string>) => {
+        if (foldedIds.size === 0) return
+        for (let i = 0; i < doc.content.childCount; i++) {
+          const child = doc.content.child(i)
+          if (child.type.name !== 'heading') continue
+          const id = getTocId(child.attrs)
+          if (!id || !foldedIds.has(id)) continue
+          const entry = resolveFoldWidgetEntry(view, registry, id)
+          if (!entry) continue
+          const nextLabel = `Unfold "${headingLabel({ text: child.textContent, level: child.attrs.level as number })}"`
+          if (entry.el.getAttribute('aria-label') !== nextLabel) {
+            entry.el.setAttribute('aria-label', nextLabel)
+            if (entry.el.dataset.foldPhase === 'folded') entry.el.title = nextLabel
+          }
+        }
+      }
+
+      const restoreFocusAfterUnfold = (view: EditorView, id: string) => {
+        if (!focusRestore.delete(id)) return
+        if (view.editable) {
+          const scan = scanSectionInDoc(view.state.doc, id)
+          if (scan && scan.bodyCount > 0) {
+            const target = Math.min(scan.headingEnd + 1, view.state.doc.content.size)
+            view.dispatch(
+              view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(target), 1))
+            )
+          }
+          view.focus()
+        } else {
+          view.dom.closest<HTMLElement>('main')?.focus({ preventScroll: true })
+        }
+      }
+
+      const startFoldAnimation = (
+        view: EditorView,
+        id: string,
+        phase: FoldAnimationPhase,
+        entry: FoldWidgetEntry | undefined,
+        metrics: FoldMetrics | undefined,
+        foldedIds: Set<string>,
+        fromState?: FoldLiveState,
+        fromVisualHeight?: number,
+        fromShadeOpacity?: number
+      ) => {
+        cancelAnim(id)
+        // Consume any staged snapshot unconditionally so compositor / unmounted paths never leak DOM.
+        const stagedSnapshot = phase === 'folding' ? consumeStagedSnapshot(view, id) : null
+        const contentHeight = metrics?.height ?? 140
+        const trailingBlocks = metrics?.trailingBlocks ?? 0
+        const pleats = entry?.pleatCount || pleatCountForHeight(contentHeight)
+        const restHeight = restingHeightForPleats(pleats)
+        const initialAnimMode = selectAnimMode(contentHeight, trailingBlocks)
+
+        const finish = () => {
+          if (destroyed) return
+          activeAnims.delete(id)
+          const { tr } = view.state
+          tr.setMeta(headingFoldPluginKey, {
+            type: 'endAnimation',
+            id,
+            expectedPhase: phase
+          } satisfies HeadingFoldMeta)
+          view.dispatch(tr)
+        }
+
+        if (!entry) {
+          // Nested folded heading or unmounted widget: settle via fallback timer.
+          const timer = setTimeout(finish, 340)
+          activeAnims.set(id, {
+            el: null,
+            phase,
+            handle: {
+              cancel: () => clearTimeout(timer),
+              getCurrentState: () => ({
+                openHeight: contentHeight,
+                totalHeight: restHeight,
+                pleatThetas: Array.from({ length: pleats }, () => 0.8)
+              })
+            }
+          })
+          return
+        }
+
+        const { animMode, openHeight } = prepareBoundedPleatMount({
+          view,
+          id,
+          phase,
+          entry,
+          stagedSnapshot,
+          metrics,
+          foldedIds,
+          initialAnimMode,
+          initialOpenHeight: fromState?.openHeight ?? liveOpenHeights.get(id) ?? contentHeight,
+          contentHeight,
+          restHeight,
+          trailingBlocks,
+          fromState
+        })
+
+        liveOpenHeights.set(id, openHeight)
+        const handle = playPaperFoldAnimation({
+          el: entry.el,
+          stackEl: entry.stackEl,
+          direction: phase,
+          openHeight,
+          restHeight,
+          pleatCount: entry.pleatCount,
+          animMode,
+          fromState,
+          fromVisualHeight,
+          fromShadeOpacity,
+          onComplete: finish
+        })
+        activeAnims.set(id, { el: entry.el, phase, handle })
+      }
+
+      // The old plugin view's destroy cleared its animations, so finish what it left mid-animation.
+      for (const [id, phase] of prevAnimating) {
+        const entry = resolveFoldWidgetEntry(editorView, registry, id)
+        startFoldAnimation(
+          editorView,
+          id,
+          phase,
+          entry,
+          initial?.foldMetrics.get(id),
+          prevFoldedIds
+        )
+      }
 
       return {
         update(view) {
           const currentState = headingFoldPluginKey.getState(view.state)
           if (!currentState) return
 
-          const { foldedIds, animating } = currentState
-          if (foldedIds.size === 0 && prevFoldedIds.size === 0 && animating.size === 0) {
-            return
+          const { foldedIds, foldMetrics, animating, announcement } = currentState
+
+          if (announcement) {
+            const msg = getAnnouncementText(view.state.doc, announcement.id, announcement.folded)
+            if (msg) announcePolite(msg)
           }
 
-          let animChanged = animating.size !== prevAnimating.size
-          for (const id of animating.keys()) {
-            if (!prevAnimating.has(id)) {
-              animChanged = true
-              scheduleEnd(view, id)
-            }
+          if (view.state.doc !== prevDoc) {
+            prevDoc = view.state.doc
+            syncFoldedHeadingLabels(view, view.state.doc, foldedIds)
           }
 
-          let foldChanged = foldedIds.size !== prevFoldedIds.size
-          if (!foldChanged) {
-            for (const id of foldedIds) {
-              if (!prevFoldedIds.has(id)) {
-                foldChanged = true
-                break
+          // O(1) reference-equality fast path: typing/selection edits pay zero Set/Map scans.
+          if (foldedIds === prevFoldedIds && animating === prevAnimating) return
+
+          // Cancel animations that left `animating`, strip transient clones, and settle DOM.
+          for (const [id, prevPhase] of prevAnimating) {
+            if (animating.has(id)) continue
+            cancelAnim(id)
+            liveOpenHeights.delete(id)
+            if (foldedIds.has(id)) {
+              const entry = resolveFoldWidgetEntry(view, registry, id)
+              if (entry) {
+                clearFoldContentFromPleats(entry.el, entry.stackEl)
+                entry.el.dataset.foldPhase = 'folded'
+                entry.el.setAttribute('aria-expanded', 'false')
+                const label = entry.el.getAttribute('aria-label')
+                if (label) entry.el.title = label
               }
+            } else if (prevPhase === 'unfolding') {
+              restoreFocusAfterUnfold(view, id)
             }
           }
 
-          if (foldChanged) {
+          // Handle instant (reduced-motion) keyboard unfold that bypassed `animating`.
+          for (const id of [...focusRestore]) {
+            if (!foldedIds.has(id) && !animating.has(id)) {
+              restoreFocusAfterUnfold(view, id)
+            }
+          }
+
+          // Start, reverse, or rebind active animations on reused widgets.
+          for (const [id, phase] of animating) {
+            const prevPhase = prevAnimating.get(id)
+            const entry = resolveFoldWidgetEntry(view, registry, id)
+            const active = activeAnims.get(id)
+            if (prevPhase === phase && active?.el === (entry?.el ?? null)) continue
+
+            const metrics = foldMetrics.get(id)
+            const height = metrics?.height ?? 140
+            const animMode = selectAnimMode(height, metrics?.trailingBlocks ?? 0)
+            let fromState: FoldLiveState | undefined
+            let fromVisualHeight: number | undefined
+            let fromShadeOpacity: number | undefined
+
+            if (entry) {
+              if (prevPhase && prevPhase !== phase) {
+                entry.hover.reset()
+                fromState = active?.handle.getCurrentState()
+              } else if (!prevPhase && phase === 'unfolding') {
+                const launch = readHoverLaunchSnapshot(entry)
+                fromVisualHeight = launch.height
+                fromShadeOpacity = launch.shade
+              } else {
+                entry.hover.reset()
+              }
+              const existingLabel = entry.el.getAttribute('aria-label') ?? 'Unfold section'
+              updateFoldWidgetAttrs(entry, height, phase, animMode, existingLabel)
+            }
+
+            startFoldAnimation(
+              view,
+              id,
+              phase,
+              entry,
+              metrics,
+              foldedIds,
+              fromState,
+              fromVisualHeight,
+              fromShadeOpacity
+            )
+          }
+
+          if (setsDiffer(foldedIds, prevFoldedIds)) {
             options.onFoldChange?.(foldedIds)
             if (!currentState.skipPersist) {
               const { sessionOpen } = currentState
@@ -502,16 +885,17 @@ export function createHeadingFoldPlugin(
                 sessionOpen.size ? new Set([...foldedIds, ...sessionOpen]) : foldedIds
               )
             }
-            prevFoldedIds = new Set(foldedIds)
           }
 
-          if (animChanged) prevAnimating = new Map(animating)
+          prevFoldedIds = foldedIds
+          prevAnimating = animating
         },
 
         destroy() {
           destroyed = true
-          for (const timer of pendingTimers.values()) clearTimeout(timer)
-          pendingTimers.clear()
+          for (const id of [...activeAnims.keys()]) cancelAnim(id)
+          for (const entry of registry.values()) entry.hover.reset()
+          liveOpenHeights.clear()
         }
       }
     }

@@ -1,234 +1,854 @@
-// Tall enough that 5 strips each get ~7px+ — at 20px total the skew read as a flat gray line.
-$crinkle-height: 40px;
-$crinkle-height-peek: 58px;
-$crinkle-fold-duration: 350ms;
-$crinkle-easing: cubic-bezier(0.4, 0, 0.2, 1);
-$crinkle-skew: 44deg;
-// Folded hover “peek”: same fold handedness, smaller angle (flatter crinkle).
-$crinkle-skew-hover: 30deg;
-$crinkle-strip-offset: -47px;
-$crinkle-strip-offset-hover: -46px;
+// Realistic 3D pleated paper-fold crinkle (per-pleat perspective + physical Lambertian/AO lighting).
+// During active fold/unfold, sanitized per-facet live-content slices bend in true 3D via a zero-read rAF
+// wave-physics driver (0.000px valley/ridge lock); at rest, cloned content is stripped leaving zero DOM
+// bloat and a physical 3D hover-open peek (0-layout fallback on massive >400 trailing-block docs).
+// All custom properties stay local to .heading-fold-crinkle — never add :root tokens in globals.scss.
+
+$crinkle-peek-enter: 220ms cubic-bezier(0.22, 1, 0.36, 1);
+$crinkle-peek-leave: 180ms cubic-bezier(0.32, 0, 0.2, 1);
 
 .heading-fold-hidden {
   display: none !important;
 }
 
 .heading-fold-crinkle {
-  display: flex;
-  flex-direction: column;
-  height: $crinkle-height;
-  user-select: none;
-  background-color: var(--color-base-300);
+  // Layout & geometry defaults (safe fallback outside .pad / .m_mobile)
+  --crinkle-bleed-start: 0px;
+  --crinkle-bleed-end: 0px;
+  --crinkle-pad-start: 0px;
+  --crinkle-pad-end: 0px;
+  --crinkle-perspective: 760px;
+  --crinkle-height: 40px;
+
+  // Chromatic shadow anchor inheriting each of the 7 themes' exact hue temperature
+  // (warm umber on docsplus-paper, warm espresso on paper-dark, cool slate on docsplus/dark, obsidian on graphite-dark).
+  // Never uses base-content for shadows (which glows white in dark mode).
+  --crinkle-shadow-tint: light-dark(
+    color-mix(in oklab, var(--color-base-300) 80%, black),
+    color-mix(in oklab, black 80%, var(--pad-well))
+  );
+
+  // Receding --back face: sharp ridge terminator → paper radiosity bounce → deep valley AO
+  --crinkle-back-lip: light-dark(
+    color-mix(in oklab, color-mix(in oklab, var(--color-base-300) 88%, black) 82%, transparent),
+    color-mix(in oklab, var(--crinkle-shadow-tint) 66%, transparent)
+  );
+  --crinkle-back-lip-top: light-dark(
+    color-mix(in oklab, color-mix(in oklab, var(--color-base-300) 74%, black) 92%, transparent),
+    color-mix(in oklab, color-mix(in oklab, black 86%, var(--pad-well)) 84%, transparent)
+  );
+  --crinkle-back-top-penumbra: light-dark(
+    color-mix(in oklab, color-mix(in oklab, var(--color-base-300) 86%, black) 76%, transparent),
+    color-mix(in oklab, var(--crinkle-shadow-tint) 60%, transparent)
+  );
+  --crinkle-back-bounce: light-dark(
+    color-mix(in oklab, var(--color-base-300) 50%, transparent),
+    color-mix(in oklab, var(--crinkle-shadow-tint) 34%, transparent)
+  );
+  --crinkle-back-low: light-dark(
+    color-mix(in oklab, var(--color-base-300) 86%, transparent),
+    color-mix(in oklab, var(--crinkle-shadow-tint) 62%, transparent)
+  );
+
+  // Matched chromatic valley AO core (shared across --back 100% and --front 0% for 0-step seam continuity)
+  --crinkle-valley-core: light-dark(
+    color-mix(in oklab, var(--crinkle-shadow-tint) 90%, transparent),
+    color-mix(in oklab, color-mix(in oklab, black 84%, var(--pad-well)) 84%, transparent)
+  );
+  --crinkle-front-valley: light-dark(
+    color-mix(in oklab, var(--crinkle-shadow-tint) 82%, transparent),
+    color-mix(in oklab, color-mix(in oklab, black 82%, var(--pad-well)) 72%, transparent)
+  );
+  --crinkle-front-cast: light-dark(
+    color-mix(in oklab, var(--color-base-300) 56%, transparent),
+    color-mix(in oklab, var(--crinkle-shadow-tint) 36%, transparent)
+  );
+
+  // Rising --front face: whisper ambient headroom in light so pure-white ridge pops; theme-tinted matte sheen in dark
+  --crinkle-front-mid: light-dark(
+    color-mix(in oklab, var(--color-base-200) 42%, transparent),
+    color-mix(in oklab, var(--color-base-300) 14%, transparent)
+  );
+  --crinkle-front-lit: light-dark(
+    color-mix(in oklab, var(--color-base-200) 14%, transparent),
+    color-mix(in oklab, color-mix(in oklab, var(--color-base-300) 65%, white) 11%, transparent)
+  );
+  --crinkle-ridge-glint: light-dark(
+    color-mix(in oklab, white 94%, transparent),
+    color-mix(in oklab, color-mix(in oklab, var(--color-base-300) 45%, white) 20%, transparent)
+  );
+
+  // Continuous-sheet top roll-off bevel & concave bottom return crease (never glowing white in dark)
+  --crinkle-top-bevel: light-dark(
+    color-mix(in oklab, var(--color-base-300) 42%, transparent),
+    color-mix(in oklab, color-mix(in oklab, var(--color-base-300) 55%, white) 12%, transparent)
+  );
+  --crinkle-return-crease: light-dark(
+    color-mix(in oklab, color-mix(in oklab, var(--color-base-300) 84%, black) 50%, transparent),
+    color-mix(in oklab, black 44%, transparent)
+  );
+  --crinkle-bottom-return-wash: light-dark(
+    color-mix(in oklab, var(--color-base-300) 36%, transparent),
+    color-mix(in oklab, black 30%, transparent)
+  );
+
+  // 1px cut-paper edge stroke (painted under __shade so V-notch valleys darken it naturally) & desk cavity AO
+  --crinkle-edge-stroke: var(--pad-sheet-border);
+  --crinkle-well-cavity-mid: light-dark(
+    color-mix(in oklab, black 4%, transparent),
+    color-mix(in oklab, black 26%, transparent)
+  );
+  --crinkle-well-cavity: light-dark(
+    color-mix(in oklab, black 9%, transparent),
+    color-mix(in oklab, black 50%, transparent)
+  );
+
+  // 2D matte paper lateral edge bevel + subtle vignette (keeps central 86% prose 100% pure transparent)
+  --crinkle-back-edge-bevel: light-dark(
+    color-mix(in oklab, black 6%, transparent),
+    color-mix(in oklab, black 28%, transparent)
+  );
+  --crinkle-front-edge-bevel: light-dark(
+    color-mix(in oklab, black 3%, transparent),
+    color-mix(in oklab, color-mix(in oklab, var(--color-base-300) 60%, white) 10%, transparent)
+  );
+  --crinkle-lateral-vignette: light-dark(
+    color-mix(in oklab, var(--color-base-300) 24%, transparent),
+    color-mix(in oklab, black 16%, transparent)
+  );
+  --crinkle-back-lateral: linear-gradient(
+    to right,
+    var(--crinkle-back-edge-bevel) 0px,
+    var(--crinkle-lateral-vignette) 2px,
+    transparent 7%,
+    transparent 93%,
+    var(--crinkle-lateral-vignette) calc(100% - 2px),
+    var(--crinkle-back-edge-bevel) 100%
+  );
+  --crinkle-front-lateral: linear-gradient(
+    to right,
+    var(--crinkle-front-edge-bevel) 0px,
+    var(--crinkle-lateral-vignette) 2px,
+    transparent 6%,
+    transparent 94%,
+    var(--crinkle-lateral-vignette) calc(100% - 2px),
+    var(--crinkle-front-edge-bevel) 100%
+  );
+
+  // Mass-encoded resting thickness
+  &[data-pleats='2'] {
+    --crinkle-height: 32px;
+  }
+
+  &[data-pleats='3'] {
+    --crinkle-height: 40px;
+  }
+
+  &[data-pleats='4'] {
+    --crinkle-height: 48px;
+  }
+
   position: relative;
   z-index: 2;
-  margin-top: -2px;
+  display: block;
+  height: var(--crinkle-height);
+  margin-inline-start: calc(-1 * var(--crinkle-bleed-start));
+  margin-inline-end: calc(-1 * var(--crinkle-bleed-end));
+  contain: layout style;
+  overflow-anchor: none;
+  user-select: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 
-  // Strips are wider than the crinkle and shifted left, so the skewed faces leave no gap at
-  // either edge. Every strip uses the same skew pair; odd strips add a top seam.
-  > div {
-    flex: 1 1 0;
-    position: relative;
-    min-height: 0;
-    width: calc(100% + 5rem + 6px);
-    left: $crinkle-strip-offset;
-    padding: 0 10px;
-    transition: left 250ms ease;
-    margin-top: -2px;
-    display: flex;
-    flex-direction: column;
-    background-color: var(--color-base-200);
+  &:focus {
+    outline: none;
+  }
+}
 
-    // Dark ::before face and light ::after face skew opposite ways, so each seam reads as a fold.
-    &:nth-child(odd) {
-      --skew-before: -#{$crinkle-skew};
-      --skew-after: #{$crinkle-skew};
-      &::before {
-        border-top: 1px solid var(--color-base-300) !important;
+// Clear breathing room above (heading descenders + GPU hover-peek) and below
+.editorWrapper .ProseMirror > .heading-fold-crinkle {
+  margin-top: 0.75rem;
+  margin-bottom: 0.625rem;
+}
+
+// Bare desktop sheet (e.g. unpadded /editor playground): align 1px edge stroke to sheet border, 0px prose drift
+.pad .editor .tiptap__editor .heading-fold-crinkle {
+  --crinkle-bleed-start: 1px;
+  --crinkle-bleed-end: 1px;
+  --crinkle-pad-start: 1px;
+  --crinkle-pad-end: 1px;
+}
+
+// Padded desktop sheet (DesktopEditor + HistoryEditorContent: px-6 / sm:p-8): exact 0px prose & border alignment
+.pad .editor .tiptap__editor.px-6 .heading-fold-crinkle {
+  --crinkle-bleed-start: calc(var(--tiptap-inline-pad-end, 1.5rem) + 1px);
+  --crinkle-bleed-end: calc(var(--tiptap-inline-pad-end, 1.5rem) + 1px);
+  --crinkle-pad-start: calc(var(--tiptap-inline-pad-end, 1.5rem) + 1px);
+  --crinkle-pad-end: calc(var(--tiptap-inline-pad-end, 1.5rem) + 1px);
+}
+
+// Mobile full-bleed sheet: flush to viewport edges, tighter perspective for proportional V-notch angle
+.m_mobile .editor.editorWrapper .heading-fold-crinkle {
+  --crinkle-bleed-start: 16px;
+  --crinkle-bleed-end: var(--tiptap-inline-pad-end, 16px);
+  --crinkle-pad-start: 16px;
+  --crinkle-pad-end: var(--tiptap-inline-pad-end, 16px);
+  --crinkle-perspective: 420px;
+  --crinkle-edge-stroke: light-dark(
+    color-mix(in oklab, var(--color-base-300) 60%, transparent),
+    color-mix(in oklab, var(--color-base-300) 40%, transparent)
+  );
+}
+
+.m_mobile .history_editor .editor.editorWrapper .heading-fold-crinkle {
+  --crinkle-bleed-start: 16px;
+  --crinkle-bleed-end: 16px;
+  --crinkle-pad-start: 16px;
+  --crinkle-pad-end: 16px;
+}
+
+// WCAG 2.2 SC 2.5.5 / HIG minimum 44px touch target on mobile & coarse pointers
+@mixin crinkle-touch-heights {
+  &[data-pleats='2'] {
+    --crinkle-height: 44px;
+  }
+
+  &[data-pleats='3'] {
+    --crinkle-height: 44px;
+  }
+
+  &[data-pleats='4'] {
+    --crinkle-height: 50px;
+  }
+}
+
+.m_mobile .heading-fold-crinkle {
+  @include crinkle-touch-heights;
+}
+
+@media (pointer: coarse) {
+  .heading-fold-crinkle {
+    @include crinkle-touch-heights;
+  }
+}
+
+.heading-fold-stack {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  transform: scaleY(1);
+  transform-origin: center center;
+  transition: transform $crinkle-peek-leave;
+
+  // Masks the sheet's straight vertical 1px borders behind inward-pinched V-notches and adds soft
+  // under-paper desk cavity AO. Strictly transparent at 0px/100% so zero seam appears against --pad-well.
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 1px 0;
+    z-index: 0;
+    background-color: var(--pad-well);
+    background-image:
+      linear-gradient(
+        to right,
+        transparent 0px,
+        var(--crinkle-well-cavity-mid) 3px,
+        var(--crinkle-well-cavity) 9px,
+        transparent 18px
+      ),
+      linear-gradient(
+        to left,
+        transparent 0px,
+        var(--crinkle-well-cavity-mid) 3px,
+        var(--crinkle-well-cavity) 9px,
+        transparent 18px
+      );
+    pointer-events: none;
+  }
+
+  // Continuous flat-sheet top roll-off bevel (2px) & bottom concave return wash (3px).
+  // Lives inside .heading-fold-stack so it rides 1:1 with GPU hover-peek without extra DOM nodes.
+  &::after {
+    content: '';
+    position: absolute;
+    inset: -2px 1px -3px 1px;
+    z-index: 3;
+    pointer-events: none;
+    opacity: 0.92;
+    background-image:
+      linear-gradient(to bottom, transparent 0px, var(--crinkle-top-bevel) 2px, transparent 2px),
+      linear-gradient(
+        to top,
+        transparent 0px,
+        var(--crinkle-bottom-return-wash) 2px,
+        transparent 3px
+      );
+    background-repeat: no-repeat;
+    background-position: top, bottom;
+    background-size:
+      100% 3px,
+      100% 4px;
+    transition: opacity $crinkle-peek-leave;
+  }
+}
+
+.heading-fold-pleat {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  perspective: var(--crinkle-perspective);
+  perspective-origin: 50% 50%;
+  contain: layout style;
+}
+
+.heading-fold-facet {
+  position: relative;
+  width: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+  overflow: clip;
+  border-inline: none;
+  background-color: var(--color-base-100);
+  // 1px outer sheet border painted on facet surface UNDER __shade so V-notch valleys darken it naturally
+  background-image:
+    linear-gradient(to right, var(--crinkle-edge-stroke) 1px, transparent 1px),
+    linear-gradient(to left, var(--crinkle-edge-stroke) 1px, transparent 1px);
+  backface-visibility: hidden;
+  contain: layout style;
+  transition: transform $crinkle-peek-leave;
+}
+
+// Static directional lighting + valley AO + pixel-clamped ridge micro-crest + 2D lateral falloff.
+// Sits above cloned prose so real crease shadows fall across the folding words. Only opacity animates.
+.heading-fold-facet__shade {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0.92;
+  transition: opacity $crinkle-peek-leave;
+}
+
+// Clipped opacity host clamped strictly to W x S (prevents Retina/Safari unclipped backing-store VRAM spikes).
+.heading-fold-facet__content {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  overflow: clip;
+  pointer-events: none;
+  user-select: none;
+}
+
+// Unpromoted inner wrapper holding only the blocks overlapping this facet's vertical slice.
+.heading-fold-facet__inner {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  padding-inline-start: var(--crinkle-pad-start, 0px);
+  padding-inline-end: var(--crinkle-pad-end, 0px);
+  pointer-events: none;
+  user-select: none;
+
+  &:not(.heading-fold-measure-probe--raw-top) > :first-child {
+    margin-top: 0 !important;
+  }
+
+  // Prevent OS scrollbars from appearing across 3D folding creases inside cloned code/tables
+  :is(pre, .tableWrapper) {
+    overflow: hidden !important;
+    scrollbar-width: none;
+  }
+}
+
+// Exact (0,2,0) specificity mirror of `.editorWrapper .ProseMirror > * + *` in `_blocks.scss`:
+// beats `.ProseMirror blockquote`/`hr` (0,1,1) while letting `.tiptap.ProseMirror h1..h6` (0,2,1)
+// and subtitle rules (0,3,1) win identically to live ProseMirror.
+.editorWrapper .ProseMirror :where(.heading-fold-facet__inner) {
+  > * + * {
+    margin-top: 0.75em;
+  }
+
+  > p:not([data-paragraph-style]) + p:not([data-paragraph-style]) {
+    margin-top: 0.25em;
+  }
+}
+
+// Temporary off-flow measurement probe used once on cold-loaded unfold before animation starts.
+.heading-fold-measure-probe {
+  position: absolute !important;
+  top: 0;
+  left: 0;
+  right: 0;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  height: auto !important;
+  overflow: visible !important;
+}
+
+.heading-fold-media-stub {
+  width: 100%;
+  background-color: var(--color-base-200);
+  border: 1px solid var(--color-base-300);
+  border-radius: var(--radius-field);
+}
+
+// Inert static spacer/replica representing a nested folded child heading's resting crinkle during parent fold.
+.heading-fold-nested-stub {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: calc(100% + var(--crinkle-bleed-start) + var(--crinkle-bleed-end));
+  margin-inline-start: calc(-1 * var(--crinkle-pad-start));
+  margin-top: 0.75rem;
+  margin-bottom: 0.625rem;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.heading-fold-facet--back {
+  z-index: 1;
+  // +0.5px tucked under --front seals subpixel valley cracks at rest on 1.25x/1.5x DPR
+  height: calc(50% + 0.5px);
+  margin-bottom: -0.5px;
+  transform-origin: 50% 0%;
+  transform: rotateX(-64deg) scaleY(2.281);
+
+  > .heading-fold-facet__shade {
+    background-image:
+      var(--crinkle-back-lateral),
+      linear-gradient(
+        to bottom,
+        var(--crinkle-back-lip) 0%,
+        var(--crinkle-back-bounce) clamp(1.5px, 34%, 38%),
+        var(--crinkle-back-low) 76%,
+        var(--crinkle-back-low) calc(100% - clamp(1.5px, 18%, 5px)),
+        var(--crinkle-valley-core) 100%
+      );
+  }
+}
+
+.heading-fold-facet--front {
+  z-index: 2;
+  height: 50%;
+  transform-origin: 50% 100%;
+  transform: rotateX(64deg) scaleY(2.281);
+
+  > .heading-fold-facet__shade {
+    background-image:
+      var(--crinkle-front-lateral),
+      linear-gradient(
+        to bottom,
+        var(--crinkle-front-valley) 0%,
+        var(--crinkle-front-cast) clamp(1.5px, 16%, 4.5px),
+        var(--crinkle-front-mid) 36%,
+        var(--crinkle-front-lit) calc(100% - clamp(1.25px, 14%, 3px)),
+        var(--crinkle-ridge-glint) 100%
+      );
+  }
+}
+
+// Top junction: upper flat sheet casts a deeper 2-stage overhang shadow onto the first receding face
+.heading-fold-pleat:first-child .heading-fold-facet--back > .heading-fold-facet__shade {
+  background-image:
+    var(--crinkle-back-lateral),
+    linear-gradient(
+      to bottom,
+      var(--crinkle-back-lip-top) 0%,
+      var(--crinkle-back-top-penumbra) clamp(2px, 24%, 7px),
+      var(--crinkle-back-bounce) 46%,
+      var(--crinkle-back-low) 78%,
+      var(--crinkle-back-low) calc(100% - clamp(1.5px, 18%, 5px)),
+      var(--crinkle-valley-core) 100%
+    );
+}
+
+// Bottom junction: last rising face rejoins flat paper via a dark concave return crease (never a bright ridge)
+.heading-fold-pleat:last-child .heading-fold-facet--front > .heading-fold-facet__shade {
+  background-image:
+    var(--crinkle-front-lateral),
+    linear-gradient(
+      to bottom,
+      var(--crinkle-front-valley) 0%,
+      var(--crinkle-front-cast) clamp(1.5px, 16%, 4.5px),
+      var(--crinkle-front-mid) 36%,
+      transparent 80%,
+      transparent calc(100% - clamp(1.5px, 16%, 4px)),
+      var(--crinkle-return-crease) 100%
+    );
+}
+
+// One-frame transition lock applied on live -> folded handoff so clearing inline 3D transforms
+// commits resting rotateX(±64deg) scaleY(2.281) atomically without firing a phantom 180ms CSS transition.
+.heading-fold-crinkle[data-fold-settled-lock='true'] {
+  .heading-fold-stack,
+  .heading-fold-stack::after,
+  .heading-fold-facet,
+  .heading-fold-facet__shade {
+    transition: none !important;
+  }
+}
+
+// Shared fixed-facet-length 3D geometry driven by zero-read rAF (hover peek & live fold/unfold):
+// container height is `auto` (exact sum of per-pleat heights -> 0px subpixel drift), facets anchor
+// cleanly to top/bottom edges with 0.000px valley/ridge seam lock, and hover continues seamlessly
+// into live click-to-unfold with zero recoil.
+.heading-fold-crinkle:is([data-fold-hover='true'], [data-fold-live='true']) {
+  height: auto;
+
+  .heading-fold-stack {
+    display: block;
+    height: auto;
+    transition: none;
+  }
+
+  .heading-fold-pleat {
+    display: block;
+    flex: 0 0 auto;
+  }
+
+  .heading-fold-facet {
+    position: absolute;
+    left: 0;
+    right: 0;
+    outline: 1px solid transparent;
+    transition: none;
+    will-change: transform;
+  }
+
+  .heading-fold-facet--back {
+    top: 0;
+    margin-bottom: 0;
+  }
+
+  .heading-fold-facet--front {
+    bottom: 0;
+    height: var(--facet-slice-h, 50%);
+  }
+
+  // +0.5px inter-pleat ridge seal prevents 1px --pad-well cracks under fractional staggered heights
+  .heading-fold-pleat:not(:last-child) .heading-fold-facet--front {
+    bottom: -0.5px;
+    height: calc(var(--facet-slice-h, 50%) + 0.5px);
+  }
+
+  .heading-fold-facet__shade {
+    transition: none;
+    will-change: opacity;
+  }
+}
+
+.heading-fold-crinkle[data-fold-hover='true'] {
+  .heading-fold-stack::after {
+    opacity: 0.7;
+  }
+
+  .heading-fold-facet--back {
+    height: calc(var(--facet-slice-h, 50%) + 1px);
+  }
+}
+
+.heading-fold-crinkle[data-fold-live='true'] {
+  outline: none;
+
+  .heading-fold-stack::after {
+    opacity: 0;
+    transition: none;
+  }
+
+  .heading-fold-facet--back {
+    // +1.5px tucked behind opaque --front seals valleys even at steep 87.7° angles on tall folds
+    height: calc(var(--facet-slice-h, 50%) + 1.5px);
+
+    > .heading-fold-facet__shade {
+      mix-blend-mode: multiply;
+    }
+  }
+
+  .heading-fold-facet__content {
+    will-change: opacity;
+  }
+
+  .heading-fold-crinkle__cue {
+    opacity: 0 !important;
+  }
+}
+
+// Quiet centered unfold micro-affordance (sibling of .heading-fold-stack so scaleY never distorts icon).
+// Static Tooltip-tier shadow grounds it over creases without animating box-shadow on hover.
+.heading-fold-crinkle__cue {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.25rem;
+  border-radius: 9999px;
+  border: 1px solid var(--color-base-300);
+  background-color: color-mix(in oklab, var(--color-base-100) 96%, transparent);
+  color: color-mix(in oklab, var(--color-base-content) 70%, transparent);
+  box-shadow: var(--shadow-tooltip);
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.92);
+  transition:
+    opacity var(--motion-overlay-out, 80ms) var(--motion-ease-exit, ease-in),
+    transform var(--motion-overlay-out, 80ms) var(--motion-ease-exit, ease-in),
+    color var(--motion-overlay-in, 120ms) var(--motion-ease-enter, ease-out),
+    border-color var(--motion-overlay-in, 120ms) var(--motion-ease-enter, ease-out);
+
+  > svg {
+    display: block;
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+  }
+}
+
+// Projector high-contrast dark theme: keep a calm resting cue so folded sections read clearly on projectors
+[data-theme='docsplus-dark-hc']
+  .heading-fold-crinkle[data-fold-phase='folded']
+  .heading-fold-crinkle__cue {
+  opacity: 0.85;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+@mixin crinkle-cue-touch-rest {
+  opacity: 0.92;
+  color: color-mix(in oklab, var(--color-base-content) 60%, transparent);
+  transform: translate(-50%, -50%) scale(1);
+}
+
+@mixin crinkle-cue-active {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+  border-color: color-mix(in oklch, var(--color-primary) 35%, var(--color-base-300));
+  color: var(--color-primary);
+  transition:
+    opacity var(--motion-overlay-in, 120ms) var(--motion-ease-enter, ease-out),
+    transform var(--motion-overlay-in, 120ms) var(--motion-ease-enter, ease-out),
+    color var(--motion-overlay-in, 120ms) var(--motion-ease-enter, ease-out),
+    border-color var(--motion-overlay-in, 120ms) var(--motion-ease-enter, ease-out);
+}
+
+// Touch / coarse pointers have no hover: keep the calm unfold cue visible at rest when folded,
+// and give tactile thumb-press compression on :active before unfolding.
+.m_mobile .heading-fold-crinkle[data-fold-phase='folded'] .heading-fold-crinkle__cue {
+  @include crinkle-cue-touch-rest;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .heading-fold-crinkle[data-fold-phase='folded'] {
+    .heading-fold-crinkle__cue {
+      @include crinkle-cue-touch-rest;
+    }
+
+    &:active {
+      .heading-fold-stack {
+        transform: scaleY(0.95);
+        transition: transform 80ms ease-out;
+
+        &::after {
+          opacity: 0.96;
+          transition: opacity 80ms ease-out;
+        }
       }
-    }
 
-    &:nth-child(even) {
-      --skew-before: -#{$crinkle-skew};
-      --skew-after: #{$crinkle-skew};
-    }
-
-    &:nth-last-of-type(1) {
-      &::after {
-        border-bottom: 1px solid var(--color-base-300);
-        box-shadow: none;
+      .heading-fold-facet {
+        transition: transform 80ms ease-out;
       }
-    }
 
-    &:first-of-type {
-      &::before {
-        border-top: 1px solid
-          color-mix(in oklch, var(--color-base-content) 3%, var(--color-base-300)) !important;
-        box-shadow: none !important;
+      .heading-fold-facet--back {
+        transform: rotateX(-67deg) scaleY(2.56);
       }
-    }
 
-    &::before,
-    &::after {
-      content: '';
-      display: block;
-      flex: 1 1 50%;
-      min-height: 0;
-      width: 100%;
-      transition:
-        transform $crinkle-fold-duration $crinkle-easing,
-        box-shadow $crinkle-fold-duration $crinkle-easing;
-      border-right: 1px solid
-        color-mix(in oklch, var(--color-base-content) 1%, var(--color-base-300));
-      border-left: 1px solid
-        color-mix(in oklch, var(--color-base-content) 1%, var(--color-base-300));
-      transform-origin: center center;
-    }
+      .heading-fold-facet--front {
+        transform: rotateX(67deg) scaleY(2.56);
+      }
 
-    &::before {
-      background-color: var(--color-base-300);
-      transform: skew(var(--skew-before, -#{$crinkle-skew}));
-      box-shadow: 0 1px 5px 1px color-mix(in oklch, var(--color-base-content) 12%, transparent);
-    }
+      .heading-fold-facet__shade {
+        opacity: 0.98;
+        transition: opacity 80ms ease-out;
+      }
 
-    &::after {
-      background-color: var(--color-base-100);
-      transform: skew(var(--skew-after, #{$crinkle-skew}));
+      .heading-fold-crinkle__cue {
+        opacity: 1;
+        transform: translate(-50%, -50%) scale(0.94);
+        border-color: color-mix(in oklch, var(--color-primary) 40%, var(--color-base-300));
+        background-color: color-mix(in oklch, var(--color-primary) 10%, var(--color-base-100));
+        color: var(--color-primary);
+        transition: transform 80ms ease-out;
+      }
     }
   }
 }
 
-// Fold / unfold: animate skew from 0 → strip-specific angle (inherits --skew-* from parent row)
-.heading-fold-crinkle[data-fold-phase='folding'] {
-  animation: fold-crinkle $crinkle-fold-duration $crinkle-easing forwards;
-
-  > div::before {
-    animation: foldCrinkle_before $crinkle-fold-duration $crinkle-easing forwards;
-  }
-
-  > div::after {
-    animation: foldCrinkle_after $crinkle-fold-duration $crinkle-easing forwards;
-  }
-}
-
-.heading-fold-crinkle[data-fold-phase='unfolding'] {
-  animation: unfold-crinkle $crinkle-fold-duration $crinkle-easing forwards;
-
-  > div::before {
-    animation: unfoldCrinkle_before $crinkle-fold-duration $crinkle-easing forwards;
-  }
-
-  > div::after {
-    animation: unfoldCrinkle_after $crinkle-fold-duration $crinkle-easing forwards;
+// Whisper-subtle paired discoverability on desktop: hovering a folded heading wakes its crinkle cue gently
+@media (hover: hover) and (pointer: fine) {
+  .editorWrapper
+    .ProseMirror
+    > :is(h1, h2, h3, h4, h5, h6):hover
+    + .heading-fold-crinkle[data-fold-phase='folded']
+    .heading-fold-crinkle__cue {
+    opacity: 0.65;
+    transform: translate(-50%, -50%) scale(0.96);
   }
 }
 
+// Resting folded interactions:
+// - Normal docs (`bounded`): real-paper 3D opening driven by `createPaperHoverController` (`data-fold-hover='true'`),
+//   paired with crisp cue reveal here.
+// - Huge docs (`compositor`, >400 trailing blocks): 0-layout static shade lift + cue reveal only.
 .heading-fold-crinkle[data-fold-phase='folded'] {
   cursor: pointer;
-  transition:
-    height 250ms ease,
-    box-shadow 200ms ease;
 
-  &:hover {
-    height: $crinkle-height-peek;
-    box-shadow:
-      inset 0 1px 2px color-mix(in oklch, var(--color-base-content) 8%, transparent),
-      inset 0 -1px 2px color-mix(in oklch, var(--color-base-content) 8%, transparent);
+  &:focus-visible {
+    z-index: 3;
+    outline: var(--focus-ring-soft);
+    outline-offset: 2px;
+    border-radius: 2px;
 
-    > div {
-      left: $crinkle-strip-offset-hover;
+    .heading-fold-crinkle__cue {
+      @include crinkle-cue-active;
+    }
+  }
+
+  // Zero-layout quiet hover/focus shade brightening for massive (>400 trailing-block) compositor docs
+  &[data-fold-anim='compositor'] {
+    &:focus-visible,
+    &:hover {
+      .heading-fold-facet--back > .heading-fold-facet__shade {
+        opacity: 0.74;
+        transition: opacity $crinkle-peek-enter;
+      }
+
+      .heading-fold-facet--front > .heading-fold-facet__shade {
+        opacity: 0.56;
+        transition: opacity $crinkle-peek-enter;
+      }
+    }
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      z-index: 3;
+
+      .heading-fold-crinkle__cue {
+        @include crinkle-cue-active;
+      }
     }
 
-    // Ease toward flatter folds while peeking (transform transitions on pseudos)
-    > div::before {
-      transform: skew(-$crinkle-skew-hover);
-    }
-
-    > div::after {
-      transform: skew($crinkle-skew-hover);
+    &:hover:active {
+      .heading-fold-crinkle__cue {
+        transform: translate(-50%, -50%) scale(0.95);
+        transition: transform 80ms ease-out;
+      }
     }
   }
 }
 
-@keyframes fold-crinkle {
-  from {
-    height: var(--fold-content-height, #{$crinkle-height});
+// Windows High Contrast / forced colors: guarantee folded boundaries and cue stay visible without jagged ticks
+@media (forced-colors: active) {
+  .heading-fold-crinkle {
+    border-top: 1px solid ButtonBorder;
+    border-bottom: 1px solid ButtonBorder;
   }
-  to {
-    height: #{$crinkle-height};
-  }
-}
 
-@keyframes unfold-crinkle {
-  from {
-    height: #{$crinkle-height};
+  .heading-fold-stack::after {
+    display: none;
   }
-  to {
-    height: var(--fold-content-height, #{$crinkle-height});
-  }
-}
 
-@keyframes foldCrinkle_before {
-  from {
-    transform: skew(0deg);
+  .heading-fold-facet {
+    background-image: none;
+  }
+
+  .heading-fold-crinkle__cue {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+    border-color: ButtonBorder;
+    color: ButtonText;
+    background-color: Canvas;
     box-shadow: none;
   }
-  to {
-    transform: skew(var(--skew-before, -#{$crinkle-skew}));
-    box-shadow: 0 1px 5px 1px color-mix(in oklch, var(--color-base-content) 15%, transparent);
+
+  .heading-fold-crinkle:is(:hover, :focus-visible) .heading-fold-crinkle__cue {
+    border-color: Highlight;
+    color: Highlight;
   }
 }
 
-@keyframes foldCrinkle_after {
-  from {
-    transform: skew(0deg);
-  }
-  to {
-    transform: skew(var(--skew-after, #{$crinkle-skew}));
-  }
-}
-
-@keyframes unfoldCrinkle_before {
-  from {
-    transform: skew(var(--skew-before, -#{$crinkle-skew}));
-    box-shadow: 0 1px 5px 1px color-mix(in oklch, var(--color-base-content) 15%, transparent);
-  }
-  to {
-    transform: skew(0deg);
-    box-shadow: none;
-  }
-}
-
-@keyframes unfoldCrinkle_after {
-  from {
-    transform: skew(var(--skew-after, #{$crinkle-skew}));
-  }
-  to {
-    transform: skew(0deg);
-  }
-}
-
+// Reduced motion: zero transforms/animations; keep subtle static hover lighting + cue
 @media (prefers-reduced-motion: reduce) {
   .heading-fold-crinkle[data-fold-phase='folding'],
   .heading-fold-crinkle[data-fold-phase='unfolding'] {
-    animation: none;
+    animation: none !important;
 
-    > div::before,
-    > div::after {
-      animation: none;
+    .heading-fold-stack,
+    .heading-fold-stack::after,
+    .heading-fold-facet,
+    .heading-fold-facet__shade {
+      animation: none !important;
     }
   }
 
+  .heading-fold-stack,
+  .heading-fold-stack::after,
+  .heading-fold-facet,
+  .heading-fold-facet__shade,
+  .heading-fold-crinkle__cue {
+    transition: none !important;
+  }
+
   .heading-fold-crinkle[data-fold-phase='folded'] {
-    transition: none;
+    &:hover,
+    &:focus-visible,
+    &:hover:active,
+    &:active {
+      .heading-fold-stack {
+        transform: none;
+      }
+
+      .heading-fold-facet--back {
+        transform: rotateX(-64deg) scaleY(2.281);
+
+        > .heading-fold-facet__shade {
+          opacity: 0.78;
+        }
+      }
+
+      .heading-fold-facet--front {
+        transform: rotateX(64deg) scaleY(2.281);
+
+        > .heading-fold-facet__shade {
+          opacity: 0.62;
+        }
+      }
+
+      .heading-fold-crinkle__cue {
+        transform: translate(-50%, -50%);
+      }
+    }
   }
 }
 
+// Print: reveal folded blocks with natural display (preserves tables/lists) and hide crinkle
 @media print {
   .heading-fold-hidden {
     display: block !important;
+    display: revert !important;
   }
 
   .heading-fold-crinkle {
-    display: none;
+    display: none !important;
   }
 }

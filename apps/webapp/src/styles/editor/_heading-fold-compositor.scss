@@ -1,0 +1,187 @@
+// Zero-layout GPU compositor fallback animations for .heading-fold-crinkle
+// (automatic on massive >400 trailing-block docs or tiny 1-line sections).
+$crinkle-fold-duration: 260ms;
+$crinkle-fold-facet-duration: 230ms;
+$crinkle-unfold-duration: 210ms;
+$crinkle-unfold-facet-duration: 190ms;
+
+.heading-fold-crinkle[data-fold-anim='compositor']:is(
+    [data-fold-phase='folding'],
+    [data-fold-phase='unfolding']
+  ) {
+  .heading-fold-crinkle__cue {
+    opacity: 0;
+  }
+
+  .heading-fold-facet {
+    will-change: transform;
+  }
+
+  .heading-fold-facet__shade {
+    will-change: opacity;
+  }
+}
+
+.heading-fold-crinkle[data-fold-anim='compositor'][data-fold-phase='folding'] {
+  .heading-fold-stack {
+    will-change: transform;
+    animation: heading-fold-stack-in $crinkle-fold-duration linear both;
+
+    &::after {
+      animation: heading-fold-shade-in $crinkle-fold-facet-duration linear both;
+    }
+  }
+
+  .heading-fold-facet__shade {
+    animation: heading-fold-shade-in $crinkle-fold-facet-duration linear both;
+  }
+
+  .heading-fold-facet--back {
+    animation: heading-fold-back-in $crinkle-fold-facet-duration linear both;
+  }
+
+  .heading-fold-facet--front {
+    animation: heading-fold-front-in $crinkle-fold-facet-duration linear both;
+  }
+}
+
+.heading-fold-crinkle[data-fold-anim='compositor'][data-fold-phase='unfolding'] {
+  .heading-fold-stack {
+    will-change: transform, opacity;
+    animation: heading-fold-stack-out $crinkle-unfold-duration linear both;
+
+    &::after {
+      animation: heading-fold-shade-out $crinkle-unfold-facet-duration linear both;
+    }
+  }
+
+  .heading-fold-facet__shade {
+    animation: heading-fold-shade-out $crinkle-unfold-facet-duration linear both;
+  }
+
+  .heading-fold-facet--back {
+    animation: heading-fold-back-out $crinkle-unfold-facet-duration linear both;
+  }
+
+  .heading-fold-facet--front {
+    animation: heading-fold-front-out $crinkle-unfold-facet-duration linear both;
+  }
+}
+
+@mixin crinkle-facet-fold-in($name, $sign) {
+  @keyframes #{$name} {
+    0% {
+      transform: rotateX(0deg) scaleY(1);
+    }
+    18% {
+      transform: rotateX($sign * 24deg) scaleY(1.095);
+    }
+    45% {
+      transform: rotateX($sign * 48deg) scaleY(1.494);
+    }
+    74% {
+      transform: rotateX($sign * 63deg) scaleY(2.203);
+    }
+    88% {
+      transform: rotateX($sign * 66.5deg) scaleY(2.508);
+    }
+    100% {
+      transform: rotateX($sign * 64deg) scaleY(2.281);
+    }
+  }
+}
+
+@mixin crinkle-facet-fold-out($name, $sign) {
+  @keyframes #{$name} {
+    0% {
+      transform: rotateX($sign * 64deg) scaleY(2.281);
+    }
+    20% {
+      transform: rotateX($sign * 48deg) scaleY(1.494);
+    }
+    48% {
+      transform: rotateX($sign * 26deg) scaleY(1.113);
+    }
+    78% {
+      transform: rotateX($sign * 9deg) scaleY(1.012);
+    }
+    100% {
+      transform: rotateX(0deg) scaleY(1);
+    }
+  }
+}
+
+@keyframes heading-fold-stack-in {
+  0% {
+    transform: scaleY(1.22);
+  }
+  45% {
+    transform: scaleY(1.06);
+  }
+  88% {
+    transform: scaleY(0.95);
+  }
+  100% {
+    transform: scaleY(1);
+  }
+}
+
+@include crinkle-facet-fold-in(heading-fold-back-in, -1);
+@include crinkle-facet-fold-in(heading-fold-front-in, 1);
+
+@keyframes heading-fold-shade-in {
+  0% {
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.2;
+  }
+  45% {
+    opacity: 0.58;
+  }
+  74% {
+    opacity: 0.91;
+  }
+  88% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.92;
+  }
+}
+
+@keyframes heading-fold-stack-out {
+  0% {
+    transform: scaleY(var(--unfold-from-scale, 1));
+    opacity: 1;
+  }
+  48% {
+    transform: scaleY(1.16);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scaleY(1.24);
+    opacity: 0;
+  }
+}
+
+@include crinkle-facet-fold-out(heading-fold-back-out, -1);
+@include crinkle-facet-fold-out(heading-fold-front-out, 1);
+
+@keyframes heading-fold-shade-out {
+  0% {
+    opacity: var(--unfold-from-shade, 0.92);
+  }
+  20% {
+    opacity: 0.56;
+  }
+  48% {
+    opacity: 0.22;
+  }
+  78% {
+    opacity: 0.05;
+  }
+  100% {
+    opacity: 0;
+  }
+}
