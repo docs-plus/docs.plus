@@ -123,10 +123,11 @@ export function DropdownMenu({
             getInsideElements={editorRoots}>
             <ul
               ref={refs.setFloating}
-              style={{ ...floatingStyles, ...transitionStyles, maxWidth: '100%' }}
+              style={{ ...floatingStyles, ...transitionStyles }}
               {...getFloatingProps()}
               className={twMerge(
                 contextMenuPanelClassName,
+                'max-w-full',
                 isNested ? 'z-[60]' : 'z-50',
                 className
               )}>
