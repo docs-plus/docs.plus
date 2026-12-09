@@ -21,7 +21,9 @@
   column-gap: 0.25rem;
 }
 
-// A wrapped desktop title keeps its fold, grip and chat on its first line (ruling 2026-11-06).
+// A wrapped desktop title keeps its fold chevron on its first line (ruling 2026-11-06);
+// the drag grip (middle left, ruling 2026-12-09) and trail overlay (middle right, ruling 2026-12-08)
+// center vertically on `.toc__row`.
 // The link is a flex box, so the title span starts at the row's top edge, like the fold.
 .m_desktop .toc__item > .toc__row {
   align-items: flex-start;

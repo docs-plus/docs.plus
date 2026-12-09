@@ -147,18 +147,16 @@ function TocItemBodyComponent({
       <>
         <span className="toc__level-badge">H{item.level}</span>
         {canDrag && (
-          <span className="relative flex shrink-0 items-center self-stretch">
-            <button
-              type="button"
-              className={TOC_DOM.dragHandle}
-              aria-label="Drag to reorder"
-              data-toc-tip="Drag to reorder"
-              data-toc-tip-placement="bottom"
-              {...draggable.listeners}
-              onClick={(e) => e.preventDefault()}>
-              <Icons.gripVertical size={16} aria-hidden className="stroke-[1.75]" />
-            </button>
-          </span>
+          <button
+            type="button"
+            className={TOC_DOM.dragHandle}
+            aria-label="Drag to reorder"
+            data-toc-tip="Drag to reorder"
+            data-toc-tip-placement="bottom"
+            {...draggable.listeners}
+            onClick={(e) => e.preventDefault()}>
+            <Icons.gripVertical size={16} aria-hidden className="stroke-[1.75]" />
+          </button>
         )}
         {fold}
       </>
