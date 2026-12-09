@@ -23,13 +23,16 @@ export const ChatroomBreadcrumbSkeleton = ({ className, variant = 'desktop' }: P
   }
 
   return (
-    <nav className={twMerge('flex min-w-0 flex-1 items-center gap-1', className)} aria-hidden>
-      <div className="flex h-5 items-center">
-        <div className="skeleton h-3.5 w-10" />
+    <nav className={twMerge('flex min-w-0 flex-1 items-center gap-0', className)} aria-hidden>
+      <div className="flex h-7 items-center pr-1.5 pointer-coarse:h-9">
+        <div className="skeleton h-3.5 w-16" />
       </div>
-      <Icons.chevronRight size={14} className="text-base-content/40 shrink-0" />
-      <div className="flex h-5 min-w-0 items-center">
-        <div className="skeleton h-3.5 w-20 max-w-[min(100%,8rem)]" />
+      <Icons.chevronRight
+        size={14}
+        className="text-base-content/40 shrink-0 stroke-[1.75] rtl:rotate-180"
+      />
+      <div className="flex h-7 min-w-0 items-center px-1.5 pointer-coarse:h-9">
+        <div className="skeleton h-3.5 w-28 max-w-[min(100%,10rem)]" />
       </div>
     </nav>
   )

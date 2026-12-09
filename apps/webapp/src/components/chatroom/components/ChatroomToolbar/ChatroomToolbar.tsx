@@ -88,7 +88,7 @@ const DesktopToolbarContent = ({ toolbarEl }: { toolbarEl: HTMLElement | null })
 
   return (
     <>
-      <div className="flex min-w-0 flex-1 items-center overflow-hidden">
+      <div className="flex min-w-0 flex-1 items-center">
         <Breadcrumb headingPath={headingPath} isCoarsePointer={isCoarsePointer} />
       </div>
 

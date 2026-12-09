@@ -1,16 +1,32 @@
+import Button from '@components/ui/Button'
 import { ContextMenuRow, MenuItem, useContextMenuContext } from '@components/ui/ContextMenu'
 import { DropdownMenu } from '@components/ui/DropdownMenu'
+import { Tooltip } from '@components/ui/Tooltip'
 import { Icons } from '@icons'
 import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
 import { selectDocumentId, useChatStore, useStore } from '@stores'
 import { arriveAtHeading } from '@utils/arriveAtHeading'
 import { twMerge } from '@utils/twMerge'
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 
 import type { HeadingBreadcrumbItem } from '../../../utils/buildHeadingPath'
 import { ChatroomBreadcrumbSkeleton } from '../../skeleton'
-import { solveSmartBreadcrumb } from '../utils/solveSmartBreadcrumb'
+import {
+  type BreadcrumbFontMetrics,
+  createCrumbTextMeasurer,
+  solveSmartBreadcrumb
+} from '../utils/solveSmartBreadcrumb'
+
+const DEPTH_INDENT_CLASSES = ['pl-2.5', 'pl-5', 'pl-8', 'pl-11'] as const
 
 type Props = {
   className?: string
@@ -21,58 +37,222 @@ type Props = {
 type OverflowRowProps = {
   ancestor: HeadingBreadcrumbItem
   depth: number
+  isRoot: boolean
   onSelect: (ancestor: HeadingBreadcrumbItem) => void
 }
 
-const BreadcrumbOverflowRow = ({ ancestor, depth, onSelect }: OverflowRowProps) => {
+const BreadcrumbChevron = () => (
+  <Icons.chevronRight
+    size={14}
+    className="text-base-content/40 shrink-0 stroke-[1.75] rtl:rotate-180"
+    aria-hidden
+  />
+)
+
+const BreadcrumbOverflowRow = ({ ancestor, depth, isRoot, onSelect }: OverflowRowProps) => {
   const { setIsOpen } = useContextMenuContext()
-  const Icon = depth === 0 ? Icons.fileText : Icons.chatroom
+  const Icon = isRoot ? Icons.fileText : Icons.heading
+  const indentClass = DEPTH_INDENT_CLASSES[Math.min(depth, DEPTH_INDENT_CLASSES.length - 1)]
 
   return (
     <MenuItem
-      style={{ paddingLeft: `${depth * 10}px` }}
       onClick={() => {
         setIsOpen(false)
         onSelect(ancestor)
       }}>
-      <ContextMenuRow icon={<Icon size={15} aria-hidden />} className="py-1.5">
-        <span className="block truncate">{ancestor.text}</span>
+      <ContextMenuRow
+        icon={<Icon size={16} className="stroke-[1.75]" aria-hidden />}
+        className={twMerge('py-1.5 pointer-coarse:py-2.5', indentClass)}>
+        <span className="line-clamp-2 break-words" title={ancestor.text}>
+          <bdi>{ancestor.text}</bdi>
+        </span>
       </ContextMenuRow>
     </MenuItem>
   )
 }
 
+type OverflowMenuProps = {
+  hiddenAncestors: readonly HeadingBreadcrumbItem[]
+  rootId: string
+  onSelect: (ancestor: HeadingBreadcrumbItem) => void
+}
+
+function sameAncestors(
+  prev: readonly HeadingBreadcrumbItem[],
+  next: readonly HeadingBreadcrumbItem[]
+): boolean {
+  if (prev.length !== next.length) return false
+  for (let i = 0; i < prev.length; i += 1) {
+    if (prev[i]?.id !== next[i]?.id || prev[i]?.text !== next[i]?.text) return false
+  }
+  return true
+}
+
+const BreadcrumbOverflowMenu = memo(
+  ({ hiddenAncestors, rootId, onSelect }: OverflowMenuProps) => {
+    const [overflowOpen, setOverflowOpen] = useState(false)
+    const hiddenCount = hiddenAncestors.length
+    const ariaLabel = `Show ${hiddenCount} hidden parent ${hiddenCount === 1 ? 'heading' : 'headings'}`
+    const previewTrail = hiddenAncestors.map((h) => h.text).join(' › ')
+
+    return (
+      <li className="flex shrink-0 items-center">
+        <DropdownMenu
+          placement="bottom-start"
+          onOpenChange={setOverflowOpen}
+          className="max-w-[min(20rem,calc(100vw-1rem))] min-w-52"
+          trigger={({ ref, getProps }) => (
+            <Button
+              ref={ref}
+              variant="ghost"
+              shape="square"
+              size="sm"
+              startIcon={Icons.moreHorizontal}
+              iconSize={16}
+              tooltip={overflowOpen ? undefined : previewTrail}
+              tooltipPlacement="bottom"
+              {...getProps({
+                'aria-label': ariaLabel,
+                'aria-expanded': overflowOpen
+              })}
+              className={twMerge(
+                'text-base-content/70 hover:bg-base-200 hover:text-base-content active:bg-base-300 focus-visible:ring-primary rounded-field size-7 min-h-7 min-w-7 shrink-0 p-0 focus-visible:ring-2 focus-visible:outline-none motion-safe:transition-colors pointer-coarse:size-9 pointer-coarse:min-h-9 pointer-coarse:min-w-9 [&_svg]:stroke-[1.75]',
+                overflowOpen && 'bg-primary/15 hover:bg-primary/20 text-[var(--primary-ink)]'
+              )}
+            />
+          )}>
+          {hiddenAncestors.map((ancestor, depth) => (
+            <BreadcrumbOverflowRow
+              key={ancestor.id}
+              ancestor={ancestor}
+              depth={depth}
+              isRoot={ancestor.id === rootId}
+              onSelect={onSelect}
+            />
+          ))}
+        </DropdownMenu>
+        <BreadcrumbChevron />
+      </li>
+    )
+  },
+  (prev, next) =>
+    prev.rootId === next.rootId &&
+    prev.onSelect === next.onSelect &&
+    sameAncestors(prev.hiddenAncestors, next.hiddenAncestors)
+)
+
+BreadcrumbOverflowMenu.displayName = 'BreadcrumbOverflowMenu'
+
+function readNavFontMetrics(el: HTMLElement): BreadcrumbFontMetrics {
+  const style = window.getComputedStyle(el)
+  const parsedSize = Number.parseFloat(style.fontSize)
+  const parsedTracking = Number.parseFloat(style.letterSpacing)
+  return {
+    fontSizePx: Number.isFinite(parsedSize) && parsedSize > 0 ? parsedSize : 14,
+    fontFamily: style.fontFamily || 'Helvetica, Arial, sans-serif',
+    letterSpacingPx: Number.isFinite(parsedTracking) ? parsedTracking : 0
+  }
+}
+
+function sameFontMetrics(a: BreadcrumbFontMetrics | null, b: BreadcrumbFontMetrics): boolean {
+  return (
+    a !== null &&
+    a.fontSizePx === b.fontSizePx &&
+    a.fontFamily === b.fontFamily &&
+    (a.letterSpacingPx ?? 0) === (b.letterSpacingPx ?? 0)
+  )
+}
+
+function resolveFallbackAvailPx(isFull: boolean, isCoarsePointer: boolean): number {
+  const g = useDesktopPadGeometry.getState()
+  const controlsPx = isFull ? (isCoarsePointer ? 276 : 252) : isCoarsePointer ? 192 : 176
+  const panelWidthPx =
+    g.effectiveLayout === 'bottom'
+      ? g.editorWidth > 0
+        ? g.editorWidth - (g.effectiveTocIsRail ? 0 : g.effectiveTocWidth)
+        : 0
+      : g.effectiveLayout === 'full'
+        ? g.effectiveFeedWidth || g.effectiveChatWidth
+        : g.effectiveChatWidth
+
+  if (panelWidthPx <= 0) return g.effectiveLayout === 'bottom' ? 640 : 280
+  return Math.max(148, Math.floor(panelWidthPx - controlsPx))
+}
+
 export const Breadcrumb = ({ className, headingPath, isCoarsePointer }: Props) => {
   const headingId = useChatStore((state) => state.chatRoom.headingId)
   const effectiveLayout = useDesktopPadGeometry((g) => g.effectiveLayout)
-  const resolvedChatWidth = useDesktopPadGeometry((g) => g.effectiveChatWidth)
-  const [overflowOpen, setOverflowOpen] = useState(false)
 
   const [navEl, setNavEl] = useState<HTMLElement | null>(null)
   const [measuredWidth, setMeasuredWidth] = useState<number | null>(null)
+  const [fontMetrics, setFontMetrics] = useState<BreadcrumbFontMetrics | null>(null)
+  const leafBtnRef = useRef<HTMLButtonElement | null>(null)
+  const focusRescueRafRef = useRef<number | null>(null)
 
   const workspaceId = useStore(selectDocumentId)
   const metadata = useStore((state) => state.settings.metadata)
 
   useEffect(() => {
+    return () => {
+      if (focusRescueRafRef.current !== null) cancelAnimationFrame(focusRescueRafRef.current)
+    }
+  }, [])
+
+  useLayoutEffect(() => {
     if (!navEl) {
       setMeasuredWidth(null)
       return
     }
-    if (typeof ResizeObserver === 'undefined') return
 
-    const sync = (width: number) => {
-      if (width <= 0) return
-      setMeasuredWidth((prev) => (prev !== null && Math.abs(prev - width) < 2 ? prev : width))
+    const syncFont = () => {
+      const next = readNavFontMetrics(navEl)
+      setFontMetrics((prev) => (sameFontMetrics(prev, next) ? prev : next))
     }
 
-    sync(navEl.clientWidth)
+    const syncWidth = (rawWidth: number) => {
+      const next = Math.floor(rawWidth)
+      if (next <= 0) return
+      setMeasuredWidth((prev) => (prev === next ? prev : next))
+    }
+
+    syncFont()
+    syncWidth(navEl.getBoundingClientRect().width)
+
+    let cancelled = false
+    if (document.fonts?.ready) {
+      void document.fonts.ready.then(() => {
+        if (!cancelled) syncFont()
+      })
+    }
+
+    if (typeof ResizeObserver === 'undefined') {
+      return () => {
+        cancelled = true
+      }
+    }
+
+    let rafId: number | null = null
+    let pendingWidth = 0
+
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0]
-      if (entry) sync(entry.contentRect.width)
+      if (!entry) return
+      const width = entry.contentBoxSize?.[0]?.inlineSize ?? entry.contentRect.width
+      if (width <= 0) return
+      pendingWidth = width
+      if (rafId !== null) return
+      rafId = requestAnimationFrame(() => {
+        rafId = null
+        syncWidth(pendingWidth)
+      })
     })
     observer.observe(navEl)
-    return () => observer.disconnect()
+
+    return () => {
+      cancelled = true
+      if (rafId !== null) cancelAnimationFrame(rafId)
+      observer.disconnect()
+    }
   }, [navEl])
 
   const openHeadingChat = useCallback((heading: HeadingBreadcrumbItem) => {
@@ -86,8 +266,26 @@ export const Breadcrumb = ({ className, headingPath, isCoarsePointer }: Props) =
     })
   }, [])
 
+  const selectOverflowAncestor = useCallback(
+    (ancestor: HeadingBreadcrumbItem) => {
+      openHeadingChat(ancestor)
+      if (focusRescueRafRef.current !== null) cancelAnimationFrame(focusRescueRafRef.current)
+      focusRescueRafRef.current = requestAnimationFrame(() => {
+        focusRescueRafRef.current = null
+        if (
+          document.activeElement === document.body ||
+          document.activeElement === document.documentElement
+        ) {
+          leafBtnRef.current?.focus({ preventScroll: true })
+        }
+      })
+    },
+    [openHeadingChat]
+  )
+
   const openChatContainerHandler = useCallback(
     (e: React.MouseEvent, heading: HeadingBreadcrumbItem) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
       e.preventDefault()
       // The crumb href is the pad base for Copy link address; the click keeps the live filter.
       openHeadingChat(heading)
@@ -115,42 +313,60 @@ export const Breadcrumb = ({ className, headingPath, isCoarsePointer }: Props) =
     [effectiveLayout]
   )
 
+  const normalizedPath = useMemo(() => {
+    if (!headingPath) return null
+    if (headingPath.every((item) => item.text.length > 0 && item.text === item.text.trim())) {
+      return headingPath
+    }
+    return headingPath.map((item) => ({
+      ...item,
+      text: item.text.trim() || 'Untitled section'
+    }))
+  }, [headingPath])
+
+  const measureText = useMemo(
+    () => createCrumbTextMeasurer(fontMetrics ?? undefined),
+    [fontMetrics]
+  )
+
   const isFull = effectiveLayout === 'full'
-  const fallbackAvailPx =
-    resolvedChatWidth > 0 ? Math.max(148, resolvedChatWidth - (isFull ? 250 : 180)) : 280
-  const availPx = measuredWidth ?? fallbackAvailPx
+  const availPx = measuredWidth ?? resolveFallbackAvailPx(isFull, isCoarsePointer)
 
   const { hidden: hiddenAncestors, visible: visibleTrail } = useMemo(() => {
-    if (!headingPath || headingPath.length === 0) {
+    if (!normalizedPath || normalizedPath.length === 0) {
       return { hidden: [], visible: [] }
     }
-    return solveSmartBreadcrumb(headingPath, availPx, {
-      minLeafPx: 144,
-      maxCrumbPx: isFull ? 204 : 164,
-      isCoarsePointer
+    return solveSmartBreadcrumb(normalizedPath, availPx, {
+      isCoarsePointer,
+      measureText
     })
-  }, [headingPath, availPx, isFull, isCoarsePointer])
+  }, [normalizedPath, availPx, isCoarsePointer, measureText])
 
   if (headingId === workspaceId) {
     const docLabel = metadata.title || 'Document chat'
     return (
       <span
         title={docLabel}
-        className={twMerge('text-base-content truncate text-sm font-semibold', className)}>
-        {docLabel}
+        className={twMerge(
+          'text-base-content inline-flex h-7 min-w-0 flex-1 items-center text-sm font-semibold pointer-coarse:h-9',
+          className
+        )}>
+        <span className="truncate">
+          <bdi>{docLabel}</bdi>
+        </span>
       </span>
     )
   }
 
-  if (!headingPath || !headingId) {
+  if (!normalizedPath || !headingId) {
     return <ChatroomBreadcrumbSkeleton variant="desktop" />
   }
 
-  if (!headingPath.length) {
+  if (!normalizedPath.length) {
     return (
       <span
         className={twMerge(
-          'text-base-content/60 min-w-0 flex-1 truncate text-sm font-medium',
+          'text-base-content/60 inline-flex h-7 min-w-0 flex-1 items-center truncate text-sm font-medium pointer-coarse:h-9',
           className
         )}>
         Removed section
@@ -158,80 +374,82 @@ export const Breadcrumb = ({ className, headingPath, isCoarsePointer }: Props) =
     )
   }
 
-  const fullPathTitle = headingPath.map((h) => h.text).join(' › ')
+  const rootId = normalizedPath[0].id
+  const leafActionLabel = isFull ? 'View in document' : 'Jump to section'
 
   return (
     <nav
       ref={setNavEl}
       aria-label="Breadcrumb"
       data-bc-hidden-count={hiddenAncestors.length}
-      className={twMerge('flex min-w-0 items-center overflow-hidden', className)}>
-      <ol className="m-0 flex min-w-0 flex-1 list-none items-center gap-1 overflow-hidden p-0">
+      className={twMerge('flex w-full min-w-0 flex-1 items-center text-sm', className)}>
+      <ol className="m-0 -ml-1.5 flex min-w-0 flex-1 list-none items-center gap-0 p-0">
         {hiddenAncestors.length > 0 && (
-          <li className="flex shrink-0 items-center gap-1">
-            <DropdownMenu
-              placement="bottom-start"
-              onOpenChange={setOverflowOpen}
-              className="max-w-72 min-w-44"
-              trigger={({ ref, getProps }) => (
-                <button
-                  ref={ref}
-                  type="button"
-                  {...getProps({
-                    'aria-label': `Show parent headings (${hiddenAncestors.length} hidden)`,
-                    'aria-expanded': overflowOpen,
-                    title: hiddenAncestors.map((h) => h.text).join(' › ')
-                  })}
-                  className="btn btn-ghost btn-xs rounded-field text-base-content/60 hover:bg-base-200 hover:text-base-content focus-visible:ring-primary h-6 min-h-6 min-w-6 shrink-0 px-1 focus-visible:ring-2 focus-visible:outline-none pointer-coarse:h-7 pointer-coarse:min-h-7 pointer-coarse:min-w-7">
-                  <Icons.moreHorizontal size={15} aria-hidden />
-                </button>
-              )}>
-              {hiddenAncestors.map((ancestor, depth) => (
-                <BreadcrumbOverflowRow
-                  key={ancestor.id}
-                  ancestor={ancestor}
-                  depth={depth}
-                  onSelect={openHeadingChat}
-                />
-              ))}
-            </DropdownMenu>
-            <Icons.chevronRight size={14} className="text-base-content/40 shrink-0" aria-hidden />
-          </li>
+          <BreadcrumbOverflowMenu
+            hiddenAncestors={hiddenAncestors}
+            rootId={rootId}
+            onSelect={selectOverflowAncestor}
+          />
         )}
 
-        {visibleTrail.map((heading, index) => {
+        {visibleTrail.map((crumb, index) => {
           const isLast = visibleTrail.length - 1 === index
+          const heading = crumb.item
+
+          if (isLast) {
+            const leafTooltip = crumb.truncated ? (
+              <span className="flex flex-col gap-0.5">
+                <span className="font-medium break-words">
+                  <bdi>{heading.text}</bdi>
+                </span>
+                <span className="opacity-75">{leafActionLabel}</span>
+              </span>
+            ) : (
+              leafActionLabel
+            )
+
+            return (
+              <li key={heading.id} className="flex min-w-0 flex-1 items-center">
+                {index > 0 && <BreadcrumbChevron />}
+                <Tooltip placement="bottom" title={leafTooltip}>
+                  <button
+                    ref={leafBtnRef}
+                    type="button"
+                    aria-current="page"
+                    onClick={(e) => scroll2Heading(e, heading)}
+                    className="text-base-content hover:bg-base-200 active:bg-base-300 focus-visible:ring-primary rounded-field inline-flex h-7 max-w-full min-w-0 cursor-pointer items-center px-1.5 text-left text-sm font-semibold transition-colors focus-visible:ring-2 focus-visible:outline-none pointer-coarse:h-9">
+                    <span className="truncate">
+                      <bdi>{heading.text}</bdi>
+                    </span>
+                  </button>
+                </Tooltip>
+              </li>
+            )
+          }
+
+          const ancestorLink = (
+            <a
+              onClick={(e) => openChatContainerHandler(e, heading)}
+              href={heading.url}
+              style={
+                crumb.maxWidthPx !== undefined ? { maxWidth: `${crumb.maxWidthPx}px` } : undefined
+              }
+              className="text-base-content/60 hover:bg-base-200 hover:text-base-content active:bg-base-300 focus-visible:ring-primary rounded-field [[data-theme='docsplus-dark-hc']_&]:text-base-content/70 inline-flex h-7 min-w-0 items-center px-1.5 text-sm font-normal no-underline transition-colors focus-visible:ring-2 focus-visible:outline-none pointer-coarse:h-9">
+              <span className="truncate">
+                <bdi>{heading.text}</bdi>
+              </span>
+            </a>
+          )
+
           return (
-            <li
-              key={heading.id}
-              className={twMerge(
-                'flex min-w-0 items-center gap-1',
-                isLast ? 'flex-1' : 'shrink-[100]'
-              )}
-              aria-current={isLast ? 'page' : undefined}>
-              {index > 0 && (
-                <Icons.chevronRight
-                  size={14}
-                  className="text-base-content/40 shrink-0"
-                  aria-hidden
-                />
-              )}
-              {isLast ? (
-                <button
-                  type="button"
-                  onClick={(e) => scroll2Heading(e, heading)}
-                  title={isFull ? `${fullPathTitle} · View in document` : fullPathTitle}
-                  className="text-base-content hover:text-primary focus-visible:ring-primary rounded-field inline-flex max-w-full min-w-0 cursor-pointer items-center text-left text-sm font-semibold transition-colors focus-visible:ring-2 focus-visible:outline-none">
-                  <span className="truncate">{heading.text}</span>
-                </button>
+            <li key={heading.id} className="flex min-w-0 shrink-0 items-center">
+              {index > 0 && <BreadcrumbChevron />}
+              {crumb.truncated ? (
+                <Tooltip placement="bottom" title={heading.text}>
+                  {ancestorLink}
+                </Tooltip>
               ) : (
-                <a
-                  onClick={(e) => openChatContainerHandler(e, heading)}
-                  href={heading.url}
-                  title={`Open ${heading.text}`}
-                  className="text-base-content/60 hover:text-primary focus-visible:ring-primary rounded-field inline-flex max-w-[210px] min-w-0 items-center text-sm no-underline transition-colors focus-visible:ring-2 focus-visible:outline-none">
-                  <span className="truncate">{heading.text}</span>
-                </a>
+                ancestorLink
               )}
             </li>
           )
