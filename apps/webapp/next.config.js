@@ -57,10 +57,11 @@ const withPWA = require('next-pwa')({
     '!icons/og-card-*',
     '!badges/**/*'
   ],
-  // Exclude files that don't exist in Next.js 15+
+  // Exclude files that don't exist in Next.js 15+ and source maps (next-pwa replaces Workbox's default /\.map$/).
   buildExcludes: [
     /dynamic-css-manifest\.json$/,
     /middleware-manifest\.json$/,
+    /\.map$/,
     // One function only: workbox ignores any after the first.
     (args) => nextPwaProdExcludes(args) || excludesPeleChunks(args)
   ],
