@@ -6,8 +6,9 @@ import Text from '@tiptap/extension-text'
 import { EditorState, TextSelection } from '@tiptap/pm/state'
 import { EditorView } from '@tiptap/pm/view'
 
-import { createHeadingFoldPlugin, headingFoldPluginKey } from './heading-fold-plugin'
-import type { HeadingFoldMeta } from './types'
+import { headingFoldPluginKey, revealFoldIds, toggleFold } from './fold-state'
+import { createHeadingFoldPlugin } from './heading-fold-plugin'
+import type { ToggleFoldOptions } from './types'
 
 const TocHeading = Heading.extend({
   addAttributes() {
@@ -34,18 +35,8 @@ const freshState = () =>
 
 const mountView = (state: EditorState) => new EditorView(document.createElement('div'), { state })
 
-const toggle = (
-  view: EditorView,
-  id = 'a',
-  extra?: Partial<Extract<HeadingFoldMeta, { type: 'toggle' }>>
-) =>
-  view.dispatch(
-    view.state.tr.setMeta(headingFoldPluginKey, {
-      type: 'toggle',
-      id,
-      ...extra
-    } satisfies HeadingFoldMeta)
-  )
+const toggle = (view: EditorView, id = 'a', extra?: ToggleFoldOptions) =>
+  view.dispatch(toggleFold(view.state.tr, id, extra))
 
 const foldOf = (view: EditorView, id = 'a') => {
   const state = headingFoldPluginKey.getState(view.state)!
@@ -396,6 +387,101 @@ describe('heading fold lifecycle, widget reuse, and invariants', () => {
     const headingEnd = view.state.doc.child(0).nodeSize - 1
     expect(view.state.selection.from).toBe(headingEnd)
     expect(view.state.selection.to).toBe(headingEnd)
+    view.destroy()
+  })
+
+  it('keeps foldedIds and sessionRevealed intact across doc replacements when pruneStale is false', () => {
+    const onFoldChange = jest.fn()
+    const view = mountView(
+      EditorState.create({
+        doc,
+        plugins: [
+          createHeadingFoldPlugin({
+            documentId: 'history:doc-1',
+            initialFoldedIds: new Set(['a']),
+            pruneStale: false,
+            onFoldChange
+          })
+        ]
+      })
+    )
+
+    expect(view.dom.querySelector('.heading-fold-crinkle[data-fold-id="a"]')).not.toBeNull()
+
+    // Simulate switching to an older history snapshot that does not contain heading 'a'.
+    const olderDoc = schema.nodeFromJSON({
+      type: 'doc',
+      content: [
+        {
+          type: 'heading',
+          attrs: { level: 2, 'toc-id': 'b' },
+          content: [{ type: 'text', text: 'B' }]
+        },
+        { type: 'paragraph', content: [{ type: 'text', text: 'older body' }] }
+      ]
+    })
+    view.dispatch(view.state.tr.replaceWith(0, view.state.doc.content.size, olderDoc.content))
+
+    const stateAfterOlder = headingFoldPluginKey.getState(view.state)!
+    expect(stateAfterOlder.foldedIds.has('a')).toBe(true)
+    expect(onFoldChange).not.toHaveBeenCalled()
+    expect(view.dom.querySelector('.heading-fold-crinkle[data-fold-id="a"]')).toBeNull()
+
+    // Switching back to a snapshot that contains heading 'a' restores its fold decoration.
+    view.dispatch(view.state.tr.replaceWith(0, view.state.doc.content.size, doc.content))
+    expect(headingFoldPluginKey.getState(view.state)!.foldedIds.has('a')).toBe(true)
+    expect(view.dom.querySelector('.heading-fold-crinkle[data-fold-id="a"]')).not.toBeNull()
+    expect(onFoldChange).not.toHaveBeenCalled()
+    view.destroy()
+  })
+
+  it('clears stale foldMetrics and animating state on doc replacement when pruneStale is false', () => {
+    const view = mountView(
+      EditorState.create({
+        doc,
+        plugins: [
+          createHeadingFoldPlugin({
+            documentId: 'history:doc-2',
+            initialFoldedIds: new Set(['b']),
+            pruneStale: false
+          })
+        ]
+      })
+    )
+
+    // Seed sessionRevealed via reveal on 'b' and start an active fold animation with custom metrics on 'a'.
+    view.dispatch(revealFoldIds(view.state.tr, ['b']))
+    toggle(view, 'a', { contentHeight: 420, trailingBlocks: 5 })
+
+    const midAnimState = headingFoldPluginKey.getState(view.state)!
+    expect(midAnimState.foldMetrics.get('a')?.height).toBe(420)
+    expect(midAnimState.animating.get('a')).toBe('folding')
+    expect(midAnimState.sessionRevealed.has('b')).toBe(true)
+
+    // Replacing the document with another snapshot keeps foldedIds + sessionRevealed but resets transient metrics/animations.
+    const nextSnapshot = schema.nodeFromJSON({
+      type: 'doc',
+      content: [
+        {
+          type: 'heading',
+          attrs: { level: 2, 'toc-id': 'a' },
+          content: [{ type: 'text', text: 'A v2' }]
+        },
+        { type: 'paragraph', content: [{ type: 'text', text: 'new body 1' }] },
+        { type: 'paragraph', content: [{ type: 'text', text: 'new body 2' }] }
+      ]
+    })
+    view.dispatch(view.state.tr.replaceWith(0, view.state.doc.content.size, nextSnapshot.content))
+
+    const afterReplace = headingFoldPluginKey.getState(view.state)!
+    expect(afterReplace.foldedIds.has('a')).toBe(true)
+    expect(afterReplace.sessionRevealed.has('b')).toBe(true)
+    expect(afterReplace.foldMetrics.size).toBe(0)
+    expect(afterReplace.animating.size).toBe(0)
+    expect(
+      view.dom.querySelector<HTMLElement>('.heading-fold-crinkle[data-fold-id="a"]')?.dataset
+        .foldPhase
+    ).toBe('folded')
     view.destroy()
   })
 })

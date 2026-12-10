@@ -51,8 +51,13 @@ export const CaretFind = Extension.create({
 
       stepCaretFind:
         (direction: 1 | -1) =>
-        ({ state, tr, dispatch }) =>
-          dispatch ? stepFindTr(state, tr, direction) : true
+        ({ state, tr, dispatch }) => {
+          if (!dispatch) {
+            const find = caretFindPluginKey.getState(state)
+            return Boolean(find?.open && find.hits.length > 0)
+          }
+          return stepFindTr(state, tr, direction)
+        }
     }
   },
 

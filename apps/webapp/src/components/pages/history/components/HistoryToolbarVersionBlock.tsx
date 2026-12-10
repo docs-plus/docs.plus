@@ -1,9 +1,21 @@
 import Button from '@components/ui/Button'
 import { useHistoryStore } from '@stores'
 
-import { formatVersionDate } from '../helpers'
+import { formatRestoreActionCopy } from '../helpers'
 import { useHistoryHash } from '../historyShareUrl'
-import type { HistoryToolbarVersion } from '../hooks/useGetVersionInfo'
+import type { HistoryToolbarVersion } from '../types'
+
+export function CompareRangeText({ fromLabel, toLabel }: { fromLabel: string; toLabel: string }) {
+  return (
+    <>
+      <span className="text-base-content font-medium">{fromLabel}</span>
+      <span aria-hidden className="text-base-content/50 mx-1.5">
+        →
+      </span>
+      <span className="text-base-content font-medium">{toLabel}</span>
+    </>
+  )
+}
 
 type Props = {
   versionInfo: HistoryToolbarVersion | null
@@ -24,6 +36,7 @@ export function HistoryToolbarVersionBlock({
 }: Props) {
   const { version: linkedVersion } = useHistoryHash()
   const loading = useHistoryStore((state) => state.loading)
+  const isSectionScoped = useHistoryStore((state) => state.sectionScope.tocId != null)
 
   if (!versionInfo) {
     if (!loading) return null
@@ -45,10 +58,13 @@ export function HistoryToolbarVersionBlock({
     )
   }
 
-  const { date, time } = formatVersionDate(versionInfo.createdAt)
+  const {
+    date,
+    time,
+    buttonText,
+    label: restoreLabel
+  } = formatRestoreActionCopy(versionInfo.createdAt, isSectionScoped)
   const showRestore = allowRestore && !versionInfo.isLatestVersion
-  // The date and time is what the sidebar shows; a version number appears nowhere a reader can see.
-  const restoreLabel = `Restore this version from ${date} at ${time}`
 
   return (
     <div className="flex min-w-0 items-center justify-end gap-2">
@@ -67,7 +83,7 @@ export function HistoryToolbarVersionBlock({
           aria-label={restoreLabel}
           tooltip={restoreLabel}
           tooltipPlacement="bottom">
-          Restore this version
+          {buttonText}
         </Button>
       )}
       <div className="text-base-content/60 text-sm whitespace-nowrap">

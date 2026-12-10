@@ -1,5 +1,5 @@
+import { headingChat } from '@services/headingChat'
 import { whenHistoryDismissSettles } from '@services/historyDismiss'
-import { useChatStore } from '@stores'
 import Router from 'next/router'
 import { useEffect } from 'react'
 
@@ -62,7 +62,7 @@ export function useChatPaneHistory(isOpen: boolean): void {
 
     const onPopState = () => {
       if (isPaneStackMarker(window.history.state)) return
-      useChatStore.getState().destroyChatRoom()
+      headingChat.close('interactive')
     }
 
     // A push to another path lands above the marker, and Close cannot pop it from under

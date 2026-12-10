@@ -5,7 +5,7 @@ import { twMerge } from '@utils/twMerge'
 import { memo, useMemo } from 'react'
 
 import { formatTime, sessionContainsVersion } from '../helpers'
-import type { VersionSession } from '../types'
+import type { HistoryVersionRowOptions, VersionSession } from '../types'
 import {
   CompareVersionMarker,
   CopyVersionLinkButton,
@@ -13,31 +13,38 @@ import {
   HistoryTimelineDot,
   PeopleAttribution,
   peopleFromHistoryItems,
+  resolveVersionRowState,
   VersionAttribution,
   VersionTriggerBadge
 } from './HistorySidebarRowParts'
 
+type HistorySessionRowProps = HistoryVersionRowOptions & {
+  session: VersionSession
+  expanded: boolean
+  onToggleSession: (sessionId: string) => void
+}
+
 export const HistorySessionRow = memo(function HistorySessionRow({
   session,
   expanded,
-  activeVersion,
-  latestVersion,
   onToggleSession,
   onSelectVersion,
   comparePick = false,
-  disableActivePick = false
-}: {
-  session: VersionSession
-  expanded: boolean
-  activeVersion: number
-  latestVersion: number
-  onToggleSession: (sessionId: string) => void
-  onSelectVersion: (version: number) => void
-  comparePick?: boolean
-  disableActivePick?: boolean
-}) {
-  const isActive = sessionContainsVersion(session, activeVersion)
+  sectionEditLog = false,
+  ...rowOptions
+}: HistorySessionRowProps) {
+  const { activeVersion, highlightedVersions, sectionEditedVersions } = rowOptions
+  const isActive = sectionEditLog
+    ? session.versions.some((v) => highlightedVersions?.has(v.version))
+    : sessionContainsVersion(session, activeVersion)
   const isLatestSession = session.isLatest
+  const hasCollapsedSectionEdit =
+    !sectionEditLog &&
+    !isActive &&
+    !expanded &&
+    Boolean(
+      sectionEditedVersions && session.versions.some((v) => sectionEditedVersions.has(v.version))
+    )
   const profiles = useHistoryStore((state) => state.profiles)
   const people = useMemo(
     () => peopleFromHistoryItems(session.versions, profiles),
@@ -79,6 +86,9 @@ export const HistorySessionRow = memo(function HistorySessionRow({
               )}>
               {formatTime(session.startTime)} – {formatTime(session.endTime)}
             </span>
+            {hasCollapsedSectionEdit && (
+              <HistoryTimelineDot active={false} sectionEdited className="size-1.5 shrink-0" />
+            )}
             {isLatestSession && <HistoryLatestBadge />}
           </div>
           <p className="text-base-content/60 mt-0.5 text-xs">
@@ -103,9 +113,17 @@ export const HistorySessionRow = memo(function HistorySessionRow({
             role="list"
             aria-label={`${session.versions.length} versions in this session`}>
             {session.versions.map((version) => {
-              const isCurrentActive = version.version === activeVersion
-              const isLatest = version.version === latestVersion
-              const pickBlocked = (comparePick || disableActivePick) && isCurrentActive
+              const {
+                isActive: isCurrentActive,
+                isLatest,
+                pickBlocked,
+                isSectionEditedDot,
+                exceptionLabel
+              } = resolveVersionRowState(version.version, {
+                ...rowOptions,
+                comparePick,
+                sectionEditLog
+              })
 
               return (
                 <li
@@ -125,7 +143,11 @@ export const HistorySessionRow = memo(function HistorySessionRow({
                       'rounded-field focus-visible:ring-primary flex min-h-11 min-w-0 flex-1 cursor-pointer items-center justify-start gap-2 px-2.5 py-2 text-left focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset disabled:cursor-not-allowed md:min-h-10',
                       comparePick && 'disabled:opacity-40'
                     )}>
-                    <HistoryTimelineDot active={isCurrentActive} className="size-1.5 shrink-0" />
+                    <HistoryTimelineDot
+                      active={isCurrentActive}
+                      sectionEdited={isSectionEditedDot}
+                      className="size-1.5 shrink-0"
+                    />
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-2">
                         <span
@@ -139,14 +161,21 @@ export const HistorySessionRow = memo(function HistorySessionRow({
                         {/* Trailing group: one line, so the badge and faces share an
                             anchor instead of doubling the height of the majority row. */}
                         <span className="ml-auto flex min-w-0 shrink items-center gap-1.5">
-                          <CompareVersionMarker
-                            version={version.version}
-                            isActive={isCurrentActive}
-                          />
+                          {!sectionEditLog && (
+                            <CompareVersionMarker
+                              version={version.version}
+                              isActive={isCurrentActive}
+                            />
+                          )}
                           <VersionTriggerBadge trigger={version.trigger} />
                           <VersionAttribution item={version} inline />
                         </span>
                       </span>
+                      {exceptionLabel && (
+                        <span className="mt-0.5 block text-xs text-[var(--info-ink)]">
+                          {exceptionLabel}
+                        </span>
+                      )}
                       {/* A restore always mints its two rows seconds apart, so they always
                           group here — this is the only place their names can be read.
                           Autosaves carry an empty message, so row density is untouched. */}

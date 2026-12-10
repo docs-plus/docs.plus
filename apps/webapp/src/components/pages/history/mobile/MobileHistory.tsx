@@ -13,6 +13,11 @@ import { useHistorySession } from '../historySession'
 import HistorySidebar from '../HistorySidebar'
 import Toolbar from './Toolbar'
 
+function HistorySessionBridge() {
+  useHistorySession()
+  return null
+}
+
 function MobileHistorySidebar() {
   const close = useModalDrawerClose()
   return (
@@ -28,7 +33,6 @@ function MobileHistorySidebar() {
 
 const MobileHistory = () => {
   const drawerRef = useRef<ModalDrawerHandle>(null)
-  useHistorySession()
   useVisualViewportCssSyncOnFocus(true)
 
   const openCompareSheet = useCallback(() => {
@@ -38,6 +42,7 @@ const MobileHistory = () => {
 
   return (
     <div className="mobileLayoutRoot pad tiptap history_editor border-base-300 flex min-h-0 w-full flex-col overflow-hidden border-solid">
+      <HistorySessionBridge />
       <Toolbar onOpenCompareSheet={openCompareSheet} />
       <HistoryCompareBanner />
       <div className="min-h-0 flex-1 overflow-hidden">

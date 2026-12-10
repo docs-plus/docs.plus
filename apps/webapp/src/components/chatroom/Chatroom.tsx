@@ -1,5 +1,5 @@
 import { padUrl } from '@services/padUrl'
-import { useChatStore } from '@stores'
+import { DOCKED_WINDOW_ID, selectDockedWindow, useChatWindowsStore } from '@stores'
 import { twMerge } from '@utils/twMerge'
 import { useEffect, useRef } from 'react'
 
@@ -18,10 +18,16 @@ const ChatRoom = ({
   children,
   deepLinkMessageId = null
 }: ChatroomProps) => {
-  const headingId = useChatStore((state) => state.chatRoom.headingId)
-  const channelId = useChatStore((state) => state.chatRoom.channelId)
-  const storeMsgId = useChatStore((state) => state.chatRoom.fetchMsgsFromId) ?? null
-  const resolveError = useHeadingChannel()
+  const docked = useChatWindowsStore(selectDockedWindow)
+  const headingId = docked?.headingId
+  const channelId = docked?.channelId
+  const storeMsgId = docked?.fetchMsgsFromId ?? null
+  const resolveError = useHeadingChannel({
+    windowId: DOCKED_WINDOW_ID,
+    headingId,
+    channelId,
+    documentId: docked?.documentId
+  })
   const isFirstOpenRef = useRef(true)
   const animateEntry = isFirstOpenRef.current
 
@@ -31,7 +37,7 @@ const ChatRoom = ({
 
   if (!headingId) return null
 
-  // Every opener, a cold-load shared link included, puts `fetchMsgsFromId` in the store.
+  // Every opener, a cold-load shared link included, puts `fetchMsgsFromId` in the window state.
   // The URL id covers a reopen while `?msg_id=` is still in the address. It is
   // room-matched, so a stale id never anchors a different room. A prop wins.
   const urlMsgId = padUrl.messageFor({ headingId, channelId }) ?? null
@@ -40,15 +46,20 @@ const ChatRoom = ({
   return (
     <div className={twMerge('chatroom', `chatroom--${variant}`, className)}>
       {/* Provider wraps the layout: the pane header, a sibling of {children}, reads the
-          context. Keyed by the heading and its resolve state, it remounts when the row resolves,
-          even when the row id equals the heading id. So no hook holds a value from the
-          unresolved state. */}
+          context. Keyed by the window, heading, and resolve state (`undefined` | `null` | id),
+          it remounts when the row resolves, even when the row id equals the heading id. So no
+          hook holds a value from the unresolved state. */}
       <ChatroomProvider
+        windowId={DOCKED_WINDOW_ID}
+        headingId={headingId}
         channelId={channelId ?? ''}
+        channelMissing={channelId === null}
+        fetchMsgsFromId={storeMsgId}
+        surface={variant === 'mobile' ? 'mobile' : 'docked'}
         resolveError={resolveError}
         variant={variant}
         deepLinkMessageId={effectiveDeepLink}
-        key={`${headingId}:${channelId}`}>
+        key={`${DOCKED_WINDOW_ID}:${headingId}:${String(channelId)}`}>
         {variant === 'desktop' ? (
           <ChatroomPanelLayout animateEntry={animateEntry}>{children}</ChatroomPanelLayout>
         ) : (

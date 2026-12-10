@@ -13,8 +13,15 @@ import { HISTORY_SIDEBAR_VIRTUALIZE_THRESHOLD } from '../types'
 export default function HistoryCompareSheet() {
   const close = useSheetStore((state) => state.closeSheet)
   const historyHasMore = useHistoryStore((state) => state.pagination.hasMore)
-  const { historyList, activeVersion, rows, openDays, toggleDay, toggleSession } =
-    useHistorySidebarRows()
+  const {
+    historyList,
+    activeVersion,
+    rows,
+    openDays,
+    toggleDay,
+    toggleSession,
+    sectionEditedVersions
+  } = useHistorySidebarRows({ forceAllVersions: true })
 
   const handleSelectVersion = useCallback(
     (version: number) => {
@@ -46,6 +53,7 @@ export default function HistoryCompareSheet() {
           onToggleDay={toggleDay}
           onToggleSession={toggleSession}
           comparePick
+          sectionEditedVersions={sectionEditedVersions}
           onSelectVersion={handleSelectVersion}
         />
       )}

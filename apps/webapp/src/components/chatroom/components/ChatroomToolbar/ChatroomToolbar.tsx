@@ -3,7 +3,14 @@ import { useCoarsePointer } from '@hooks/useCoarsePointer'
 import { useRovingToolbar } from '@hooks/useRovingToolbar'
 import { Icons } from '@icons'
 import { desktopPadGeometryActions, useDesktopPadGeometry } from '@services/desktopPadGeometry'
-import { selectDocumentId, selectIsSignedIn, useAuthStore, useChatStore, useStore } from '@stores'
+import {
+  selectDockedHeadingId,
+  selectDocumentId,
+  selectIsSignedIn,
+  useAuthStore,
+  useChatWindowsStore,
+  useStore
+} from '@stores'
 import { twMerge } from '@utils/twMerge'
 import { useEffect, useState } from 'react'
 
@@ -60,7 +67,7 @@ const DesktopToolbarContent = ({ toolbarEl }: { toolbarEl: HTMLElement | null })
   const effectiveLayout = useDesktopPadGeometry((g) => g.effectiveLayout)
   const effectiveChatWidth = useDesktopPadGeometry((g) => g.effectiveChatWidth)
   const storeInspectorOpen = useDesktopPadGeometry((g) => g.inspectorOpen)
-  const headingId = useChatStore((state) => state.chatRoom.headingId)
+  const headingId = useChatWindowsStore(selectDockedHeadingId)
   const workspaceId = useStore(selectDocumentId)
   const isSignedIn = useAuthStore(selectIsSignedIn)
   const isCoarsePointer = useCoarsePointer()

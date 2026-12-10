@@ -9,6 +9,8 @@ export const MIN_FOLD_PLEATS = 2
 export const MAX_FOLD_PLEATS = 4
 export const CONTENT_HEIGHT_PER_PLEAT = 150
 export const MAX_ESTIMATED_HEIGHT = 540
+/** Vertical margin allowance (top + bottom) for a nested resting crinkle strip. */
+export const NESTED_CRINKLE_MARGIN_PX = 22
 /** Above this many following blocks, keep crinkle height fixed (0 layout frames during animation). */
 export const COMPOSITOR_ONLY_TRAILING_BLOCKS = 400
 /** Minimum openHeight / restHeight ratio for bounded 3D live-content folding. */
@@ -151,51 +153,64 @@ export function computeMaxFoldWindow(view: EditorView, headingEl: HTMLElement | 
 }
 
 /**
- * Estimates the visible vertical height of a section while accounting for already-folded
- * nested children (counting each nested folded child as its resting crinkle height + margins
- * instead of summing its hidden body).
+ * Estimates the visible vertical height of a section starting at `headingIndex`, counting each
+ * nested folded child as its resting crinkle height + vertical margins instead of its hidden body.
  */
+export function estimateSectionHeightFromIndex(
+  doc: PMNode,
+  headingIndex: number,
+  headingId: string,
+  headingLevel: number,
+  nestedFoldedIds: ReadonlySet<string>
+): number {
+  const count = doc.content.childCount
+  let estimated = 0
+  for (let j = headingIndex + 1; j < count;) {
+    const next = doc.content.child(j)
+    if (next.type.name === 'heading' && (next.attrs.level as number) <= headingLevel) break
+    if (estimated >= MAX_ESTIMATED_HEIGHT) break
+
+    estimated += estimateBlockHeight(next)
+    j++
+
+    if (next.type.name !== 'heading') continue
+    const childId = getTocId(next.attrs)
+    if (!childId || childId === headingId || !nestedFoldedIds.has(childId)) continue
+
+    const childLevel = next.attrs.level as number
+    let childBody = 0
+    let childEst = 0
+    while (j < count) {
+      const inner = doc.content.child(j)
+      if (inner.type.name === 'heading' && (inner.attrs.level as number) <= childLevel) break
+      if (childEst < MAX_ESTIMATED_HEIGHT) childEst += estimateBlockHeight(inner)
+      childBody++
+      j++
+    }
+    if (childBody > 0) {
+      const childPleats = pleatCountForHeight(Math.min(childEst, MAX_ESTIMATED_HEIGHT))
+      estimated += restingHeightForPleats(childPleats) + NESTED_CRINKLE_MARGIN_PX
+    }
+  }
+  return Math.min(estimated, MAX_ESTIMATED_HEIGHT)
+}
+
 export function estimateVisibleSectionHeight(
   doc: PMNode,
   headingId: string,
-  nestedFoldedIds: Set<string>
+  nestedFoldedIds: ReadonlySet<string>
 ): number {
   const count = doc.content.childCount
   for (let i = 0; i < count; i++) {
     const child = doc.content.child(i)
     if (child.type.name !== 'heading' || getTocId(child.attrs) !== headingId) continue
-
-    const level = child.attrs.level as number
-    let estimated = 0
-    for (let j = i + 1; j < count;) {
-      const next = doc.content.child(j)
-      if (next.type.name === 'heading' && (next.attrs.level as number) <= level) break
-      if (estimated >= MAX_ESTIMATED_HEIGHT) break
-
-      estimated += estimateBlockHeight(next)
-      j++
-
-      if (next.type.name === 'heading') {
-        const childId = getTocId(next.attrs)
-        if (childId && childId !== headingId && nestedFoldedIds.has(childId)) {
-          const childLevel = next.attrs.level as number
-          let childBody = 0
-          let childEst = 0
-          while (j < count) {
-            const inner = doc.content.child(j)
-            if (inner.type.name === 'heading' && (inner.attrs.level as number) <= childLevel) break
-            if (childEst < MAX_ESTIMATED_HEIGHT) childEst += estimateBlockHeight(inner)
-            childBody++
-            j++
-          }
-          if (childBody > 0) {
-            const childPleats = pleatCountForHeight(Math.min(childEst, MAX_ESTIMATED_HEIGHT))
-            estimated += restingHeightForPleats(childPleats) + 22
-          }
-        }
-      }
-    }
-    return Math.min(estimated, MAX_ESTIMATED_HEIGHT)
+    return estimateSectionHeightFromIndex(
+      doc,
+      i,
+      headingId,
+      child.attrs.level as number,
+      nestedFoldedIds
+    )
   }
   return 0
 }
@@ -250,21 +265,14 @@ export function scanSectionInDoc(doc: PMNode, headingId: string): SectionScanRes
   return null
 }
 
-/** O(1) lookup of a heading's live DOM element via ProseMirror position (no CSS selector escaping). */
-export function findHeadingElement(view: EditorView, headingId: string): HTMLElement | null {
-  const scan = scanSectionInDoc(view.state.doc, headingId)
-  if (!scan) return null
-  const dom = view.nodeDOM(scan.headingPos)
-  return dom instanceof HTMLElement ? dom : null
-}
-
 /** O(1) DOM measurement using `view.nodeDOM(pos)` (immune to widget drift, 0 array allocations). */
 export function measureSectionForFold(
   view: EditorView,
-  headingId: string
+  headingId: string,
+  precomputedScan?: SectionScanResult | null
 ): MeasuredSectionFold | null {
   const { doc } = view.state
-  const section = scanSectionInDoc(doc, headingId)
+  const section = precomputedScan !== undefined ? precomputedScan : scanSectionInDoc(doc, headingId)
   if (!section) return null
 
   const headingDom = view.nodeDOM(section.headingPos)

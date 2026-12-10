@@ -75,8 +75,8 @@ export default function usePadSession(doc: DocumentMetadata): void {
   const channelsLoadedKeyRef = useRef('')
   const joinKeyRef = useRef('')
 
-  // Close A's room before B paints, while the presence channel is still A's.
-  useLayoutEffect(() => () => headingChat.close('silent'), [documentId])
+  // Close A's rooms and flush drafts before B paints, while the presence channel is still A's.
+  useLayoutEffect(() => () => headingChat.closeAll('silent'), [documentId])
 
   // Reset channels, optimistic unreads, member rows, and tail suppression atomically
   // on pad switch. Forget the loaded key too: A -> B -> A must reload A's channels.

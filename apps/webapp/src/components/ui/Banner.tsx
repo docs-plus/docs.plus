@@ -49,7 +49,9 @@ export function Banner({ tone, title, children, actions, icon, role, className }
         {children}
       </div>
       {actions ? (
-        <div className="ms-auto flex shrink-0 items-center gap-4 self-center">{actions}</div>
+        <div className="ms-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-x-4 gap-y-1 self-center">
+          {actions}
+        </div>
       ) : null}
     </div>
   )

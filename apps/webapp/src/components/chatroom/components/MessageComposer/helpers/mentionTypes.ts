@@ -1,5 +1,6 @@
+import { composerEditorRegistry } from '@components/chatroom/services/composerEditorRegistry'
 import { overlayRegistry } from '@services/overlayRegistry'
-import { useChatStore } from '@stores'
+import { DOCKED_WINDOW_ID, useChatWindowsStore } from '@stores'
 import type { Editor } from '@tiptap/core'
 import type { Database } from '@types'
 
@@ -39,10 +40,12 @@ function syncMentionOverlay(active: boolean): void {
       unregisterMentionOverlay = overlayRegistry.register({
         layer: 'popover',
         dismissOnLayoutSwitch: true,
-        dismiss: () =>
+        dismiss: () => {
+          const fallbackWindowId = useChatWindowsStore.getState().activeWindowId ?? DOCKED_WINDOW_ID
           dismissComposerMentionSuggestion(
-            activeMentionEditor ?? useChatStore.getState().chatRoom.editorInstance
+            activeMentionEditor ?? composerEditorRegistry.get(fallbackWindowId)
           )
+        }
       })
     }
   } else {

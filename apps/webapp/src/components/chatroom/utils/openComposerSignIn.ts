@@ -1,4 +1,4 @@
-import { useChatStore } from '@stores'
+import { selectActiveWindow, selectWindowById, useChatWindowsStore } from '@stores'
 import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
 
 /**
@@ -6,11 +6,12 @@ import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
  * It carries the heading id (because a heading with no chat row has no channel id, #402)
  * and preserves `fetchMsgsFromId` so a deep-linked message still anchors after sign-in.
  */
-export function openComposerSignIn() {
-  const { headingId, fetchMsgsFromId } = useChatStore.getState().chatRoom
+export function openComposerSignIn(windowId?: string) {
+  const state = useChatWindowsStore.getState()
+  const win = windowId ? selectWindowById(state, windowId) : selectActiveWindow(state)
   const url = new URL(window.location.href)
-  if (headingId) url.searchParams.set('open_heading_chat', headingId)
-  if (fetchMsgsFromId) url.searchParams.set('msg_id', fetchMsgsFromId)
+  if (win?.headingId) url.searchParams.set('open_heading_chat', win.headingId)
+  if (win?.fetchMsgsFromId) url.searchParams.set('msg_id', win.fetchMsgsFromId)
   openInlineSignInDialog({
     returnTo: `${url.pathname}${url.search}${url.hash}`
   })

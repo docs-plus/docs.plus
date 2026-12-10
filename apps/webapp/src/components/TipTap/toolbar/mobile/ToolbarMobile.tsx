@@ -1,7 +1,6 @@
-import { selectPadOwnsKeyboard } from '@components/chatroom/utils/selectPadOwnsKeyboard'
 import useReRenderOnEditorTransaction from '@hooks/useReRenderOnEditorTransaction'
 import { Icons } from '@icons'
-import { useChatStore, useSheetStore, useStore } from '@stores'
+import { selectPadOwnsKeyboard, useChatWindowsStore, useSheetStore, useStore } from '@stores'
 import { commentOnEditorSelection } from '@utils/commentOnEditorSelection'
 import React, { useEffect, useRef, useState } from 'react'
 
@@ -24,7 +23,7 @@ const ToolbarMobile = () => {
   const isEditable = useStore((state) => state.settings.editor.isEditable)
   const isKeyboardOpen = useStore((state) => state.isKeyboardOpen)
   // Without this the toolbar renders pad controls under the chat and steals height.
-  const padOwnsKeyboard = useChatStore(selectPadOwnsKeyboard)
+  const padOwnsKeyboard = useChatWindowsStore(selectPadOwnsKeyboard)
 
   // Keep format-button is-active / aria-pressed live. The pad editor doesn't re-render this tree
   // on selection change, so without this hook the highlights go stale as the caret moves.

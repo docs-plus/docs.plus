@@ -1,6 +1,6 @@
 import Chatroom from '@components/chatroom/Chatroom'
 import { GlobalDialog } from '@components/ui/GlobalDialog'
-import { useAuthStore, useChatStore, useStore } from '@stores'
+import { useAuthStore, useChatStore, useChatWindowsStore, useStore } from '@stores'
 import type { User } from '@supabase/supabase-js'
 import type { DocumentMetadata } from '@utils/fetchDocument'
 import { GetServerSideProps } from 'next'
@@ -21,14 +21,14 @@ function bootstrapE2EChannel(channelId: string, fetchMsgsFromId?: string | null)
 
   // Cypress seeds the browser session; do not replace it with an invalid JWT.
 
-  useChatStore.getState().setChatRoom(channelId, E2E_DOCUMENT_ID, fetchMsgsFromId ?? undefined)
-  if (channelId !== E2E_DOCUMENT_ID) {
-    useChatStore
-      .getState()
-      .setOrUpdateChatRoom('headingPath', [
-        { id: channelId, text: channelId, url: `/c/${channelId}` }
-      ])
-  }
+  useChatWindowsStore.getState().openDocked({
+    headingId: channelId,
+    documentId: E2E_DOCUMENT_ID,
+    fetchMsgsFromId: fetchMsgsFromId ?? undefined,
+    ...(channelId !== E2E_DOCUMENT_ID
+      ? { headingPath: [{ id: channelId, text: channelId, url: `/c/${channelId}` }] }
+      : {})
+  })
   useChatStore.getState().bootstrapChannel(
     channelId,
     {

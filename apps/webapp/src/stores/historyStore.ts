@@ -1,16 +1,19 @@
 import type {
   CompareChangeStep,
-  CompareDiffState,
   CompareSinceOrigin,
+  HistorySectionScopeState,
   PendingCompare,
-  SectionCompareStatus
+  SectionSuggestedCompare,
+  SectionTimelineChangeKind,
+  SectionTimelineCoverage,
+  SectionTimelineEntry
 } from '@components/pages/history/types'
 import * as toast from '@components/toast'
 import {
+  getResolvedLastLeft,
   isValidIsoTimestamp,
   isValidSectionTocId,
-  sectionChanges,
-  useSectionChanges
+  sectionChanges
 } from '@services/sectionChanges'
 import type { Editor } from '@tiptap/react'
 import type { ClientAuthorBinding, HistoryAnchor, HistoryItem, HistoryProfileMap } from '@types'
@@ -20,11 +23,11 @@ import { useStore } from './useStore'
 import { selectDocumentId } from './workspace'
 
 export type {
-  CompareChangeStep,
-  CompareDiffState,
-  CompareSinceOrigin,
-  PendingCompare,
-  SectionCompareStatus
+  HistorySectionScopeState,
+  SectionSuggestedCompare,
+  SectionTimelineChangeKind,
+  SectionTimelineCoverage,
+  SectionTimelineEntry
 }
 
 export interface HistoryCompareState {
@@ -35,18 +38,12 @@ export interface HistoryCompareState {
   readonly pendingBaseVersion: number | null
   /** Last left instant for the active Compare view, driving the shared banner copy. */
   readonly since: string | null
-  /** Active section `toc-id` filter while viewing History at a Section (`null` = whole document). */
-  readonly sectionTocId: string | null
   /** Stepper targets from the current Compare diff, in document order. */
   readonly steps: readonly CompareChangeStep[]
   /** Zero-based active step index into `steps` (-1 when empty). */
   readonly activeStepIndex: number
   /** True when block-sharded diffing fell back to a coarse span for a huge block. */
   readonly coarse: boolean
-  /** Outcome of a section-scoped Compare diff (`null` in whole-document mode). */
-  readonly sectionStatus: SectionCompareStatus | null
-  /** Heading label of the active section-scoped Compare target, if resolved. */
-  readonly sectionHeadingText: string | null
 }
 
 export interface HistoryPaginationState {
@@ -58,6 +55,8 @@ export interface HistoryPaginationState {
 export interface HistorySessionState {
   readonly list: readonly HistoryItem[]
   readonly active: HistoryItem | null
+  /** Version currently hydrated into `editor`; null until applied or after decode failure / editor swap. */
+  readonly appliedVersion: number | null
   readonly profiles: HistoryProfileMap
   readonly clientAuthors: readonly ClientAuthorBinding[]
   readonly loading: boolean
@@ -67,13 +66,16 @@ export interface HistorySessionState {
   readonly pendingWatchVersion: number | null
   /** Single unified pending Compare intent (whole-doc `since` or section-scoped `section`). */
   readonly pendingCompare: PendingCompare | null
-  /** Originating Heading chat `toc-id` to refocus on desktop "Back to document". */
-  readonly returnToHeadingChatTocId: string | null
+  /** Originating Heading chat target to refocus on desktop "Back to document", scoped by document. */
+  readonly returnToHeadingChat: { readonly documentId: string; readonly tocId: string } | null
+  /** Section target to scroll to and unfold after leaving History back to the live pad, scoped by document. */
+  readonly pendingReturnToc: { readonly documentId: string; readonly tocId: string } | null
   /** The server's Anchor for one `since`, from a list reply that echoed it. Never part of `list`. */
   readonly anchor: HistoryAnchor | null
   /** A background `document:saved` re-list is in flight; its failure must not blank the sidebar. */
   readonly silentListRefresh: boolean
   readonly compare: HistoryCompareState
+  readonly sectionScope: HistorySectionScopeState
   readonly pagination: HistoryPaginationState
 }
 
@@ -82,12 +84,32 @@ export const INITIAL_HISTORY_COMPARE: HistoryCompareState = {
   baseItem: null,
   pendingBaseVersion: null,
   since: null,
-  sectionTocId: null,
   steps: [],
   activeStepIndex: -1,
-  coarse: false,
+  coarse: false
+}
+
+export const INITIAL_HISTORY_SECTION_SCOPE: HistorySectionScopeState = {
+  documentId: null,
+  tocId: null,
+  headingText: null,
   sectionStatus: null,
-  sectionHeadingText: null
+  hasSubheadings: false,
+  includeSubheadings: false,
+  includeSubheadingsUserChoice: false,
+  sidebarFilter: 'section',
+  timelineStatus: 'idle',
+  timelineEntries: [],
+  timelineHasMore: false,
+  timelineNextBefore: null,
+  timelinePendingBefore: null,
+  timelineHeadVersion: null,
+  coverage: null,
+  oldestTrackedVersion: null,
+  suggestedCompare: null,
+  inspectedEditVersion: null,
+  lastEditAt: null,
+  lastEditVersion: null
 }
 
 export const INITIAL_HISTORY_PAGINATION: HistoryPaginationState = {
@@ -102,6 +124,7 @@ export function createInitialHistoryState(
   return {
     list: [],
     active: null,
+    appliedVersion: null,
     profiles: {},
     clientAuthors: [],
     loading: true,
@@ -109,19 +132,20 @@ export function createInitialHistoryState(
     editor: null,
     pendingWatchVersion: null,
     pendingCompare: null,
-    returnToHeadingChatTocId: null,
+    returnToHeadingChat: null,
+    pendingReturnToc: null,
     anchor: null,
     silentListRefresh: false,
     compare: INITIAL_HISTORY_COMPARE,
+    sectionScope: INITIAL_HISTORY_SECTION_SCOPE,
     pagination: INITIAL_HISTORY_PAGINATION,
     ...overrides
   }
 }
 
 /**
- * Standalone atomic History store — extracted out of global `useStore` and kept 100%
- * zero-Yjs / zero-TipTap at runtime so Home `/` (`NotificationPanel`) never bundles
- * the History/Yjs/diff engine.
+ * Standalone History store — kept zero-Yjs / zero-TipTap at runtime so Home `/`
+ * (`NotificationPanel`) never bundles the History/Yjs/diff engine.
  */
 export const useHistoryStore: UseBoundStore<StoreApi<HistorySessionState>> =
   create<HistorySessionState>(() => createInitialHistoryState())
@@ -138,26 +162,77 @@ export function registerHistorySignOutCleanup(fn: () => void): () => void {
   }
 }
 
-/** Called on `SIGNED_OUT`: resets store, clears pending compare, and invokes `#history` cleanups. */
-export function resetHistoryOnSignOut(): void {
-  armSinceToken += 1
+/** Shared monotonic token so the newest `armCompareSince` / `armCompareSection` always wins. */
+let armToken = 0
+let armSinceInFlightKey: string | null = null
+let armSinceInFlightPromise: Promise<void> | null = null
+
+export function cancelPendingCompareArm(): void {
+  armToken += 1
   armSinceInFlightKey = null
+  armSinceInFlightPromise = null
+}
+
+export function resetHistoryOnSignOut(): void {
+  cancelPendingCompareArm()
   for (const cleanup of Array.from(signOutCleanups)) {
     cleanup()
   }
   useHistoryStore.setState(createInitialHistoryState())
 }
 
-/** The newest View owns the slot, whatever order two async reads land in. */
-let armSinceToken = 0
-let armSinceInFlightKey: string | null = null
+/** Shared Compare exit routine reconciling `inspectedEditVersion` for both active controller and proxy fallback. */
+export function exitCompareState(): void {
+  useHistoryStore.setState((s) => ({
+    compare: INITIAL_HISTORY_COMPARE,
+    ...(s.sectionScope.tocId != null && s.sectionScope.inspectedEditVersion != null
+      ? {
+          sectionScope: {
+            ...s.sectionScope,
+            inspectedEditVersion: s.sectionScope.timelineEntries.some(
+              (entry) => entry.version === s.active?.version
+            )
+              ? (s.active?.version ?? null)
+              : null
+          }
+        }
+      : {})
+  }))
+}
+
+/** Shared section sub-heading toggle routine for both the active controller and the unmounted proxy fallback. */
+export function toggleSectionSubheadingsState(): void {
+  useHistoryStore.setState((s) => ({
+    sectionScope: {
+      ...s.sectionScope,
+      includeSubheadings: !s.sectionScope.includeSubheadings,
+      includeSubheadingsUserChoice: true
+    }
+  }))
+}
+
+export function setSectionSidebarFilterState(filter: 'section' | 'all'): void {
+  useHistoryStore.setState((s) =>
+    s.sectionScope.sidebarFilter === filter
+      ? s
+      : { sectionScope: { ...s.sectionScope, sidebarFilter: filter } }
+  )
+}
+
+const setWholeDocPending = (pendingCompare: PendingCompare | null): void => {
+  useHistoryStore.setState({
+    pendingCompare,
+    sectionScope: INITIAL_HISTORY_SECTION_SCOPE,
+    returnToHeadingChat: null
+  })
+}
 
 /**
  * Used by `NotificationPanel` (Home `/` & Pad) and `#history?compare=since` deep links.
  * Uses immutable `baselineAt` when provided; otherwise resolves `Last left` via
  * single-flight `sectionChanges.resolveLastLeft`.
  */
-export async function armCompareSince(args: {
+export function armCompareSince(args: {
   documentId: string | null
   memberId?: string
   baselineAt?: string | null
@@ -165,100 +240,93 @@ export async function armCompareSince(args: {
 }): Promise<void> {
   const { documentId, memberId, baselineAt, origin = 'notification' } = args
 
-  if (!documentId) {
-    armSinceToken += 1
-    armSinceInFlightKey = null
-    useHistoryStore.setState({ pendingCompare: null })
-    return
-  }
-
   // Prefer the immutable baseline stamped on the notification row so a brief
   // reconnect before clicking never erases the compare window.
-  if (isValidIsoTimestamp(baselineAt)) {
-    armSinceToken += 1
-    armSinceInFlightKey = null
-    useHistoryStore.setState({
-      pendingCompare: {
-        kind: 'since',
-        documentId,
-        since: baselineAt,
-        origin
-      }
-    })
-    return
+  if (documentId && isValidIsoTimestamp(baselineAt)) {
+    cancelPendingCompareArm()
+    setWholeDocPending({ kind: 'since', documentId, since: baselineAt, origin })
+    return Promise.resolve()
   }
 
-  // Signed-out reader: no membership row to read; open History quietly without compare.
-  if (!memberId) {
-    armSinceToken += 1
-    armSinceInFlightKey = null
-    useHistoryStore.setState({ pendingCompare: null })
-    return
+  // Missing documentId or signed-out reader: open History quietly without compare.
+  if (!documentId || !memberId) {
+    cancelPendingCompareArm()
+    setWholeDocPending(null)
+    return Promise.resolve()
   }
 
   const key = `${documentId}:${memberId}`
-  if (armSinceInFlightKey === key) return
+  if (armSinceInFlightKey === key && armSinceInFlightPromise) {
+    return armSinceInFlightPromise
+  }
 
-  const token = ++armSinceToken
+  const token = ++armToken
   armSinceInFlightKey = key
   // Synchronous clear before the async read so a stale pendingCompare cannot arm while in flight.
-  useHistoryStore.setState({ pendingCompare: null })
+  setWholeDocPending(null)
 
-  try {
-    const { lastLeft, error } = await sectionChanges.resolveLastLeft(documentId, memberId)
-    if (token !== armSinceToken) return
-    if (error) return
-
-    if (!lastLeft) {
-      toast.Info('No earlier visit to compare against.')
-      return
-    }
-    useHistoryStore.setState({
-      pendingCompare: {
-        kind: 'since',
-        documentId,
-        since: lastLeft,
-        origin
+  const request = (async () => {
+    try {
+      const { lastLeft, error } = await sectionChanges.resolveLastLeft(documentId, memberId)
+      if (token !== armToken || error) return
+      if (!lastLeft) {
+        toast.Info('No earlier visit to compare against.')
+        return
       }
-    })
-  } finally {
-    if (token === armSinceToken) armSinceInFlightKey = null
-  }
+      setWholeDocPending({ kind: 'since', documentId, since: lastLeft, origin })
+    } finally {
+      if (token === armToken) {
+        armSinceInFlightKey = null
+        armSinceInFlightPromise = null
+      }
+    }
+  })()
+
+  armSinceInFlightPromise = request
+  return request
 }
 
-/**
- * Used by `TocContextMenu` and `SectionChangeLine`. Marks viewed, sets `pendingCompare`
- * (`kind: 'section'`), closes mobile Chat pane via Part A `headingChat.close('silent')` +
- * `whenPaneStackSettles()` when `fromMobileChat` is true, then navigates to `#history`.
- */
+/** Arms section-scoped History compare; `markViewed` waits for `useHistorySession` mount. */
 export async function armCompareSection(args: {
   tocId: string
+  headingText?: string | null
   documentId?: string | null
   since?: string | null
   returnToHeadingChat?: boolean
   fromMobileChat?: boolean
 }): Promise<void> {
-  const documentId = args.documentId ?? selectDocumentId(useStore.getState()) ?? null
+  const initialStoreDocId = selectDocumentId(useStore.getState())
+  const documentId = args.documentId ?? initialStoreDocId ?? null
   if (!documentId || !isValidSectionTocId(args.tocId)) return
 
-  let resolvedSince: string | null = args.since ?? null
-  if (args.since === undefined) {
-    const sc = useSectionChanges.getState()
-    if (sc.visitKey?.endsWith(`:${documentId}`) && sc.lastLeftStatus === 'resolved') {
-      resolvedSince = sc.lastLeft
-    }
-  }
+  const token = ++armToken
+  armSinceInFlightKey = null
+  armSinceInFlightPromise = null
 
-  sectionChanges.markViewed(args.tocId)
+  const resolvedSince = args.since === undefined ? getResolvedLastLeft(documentId) : args.since
+
   useHistoryStore.setState({
+    sectionScope: {
+      ...INITIAL_HISTORY_SECTION_SCOPE,
+      documentId,
+      tocId: args.tocId,
+      headingText: args.headingText?.trim() || null
+    },
     pendingCompare: {
       kind: 'section',
       documentId,
       tocId: args.tocId,
       since: resolvedSince,
       ...(args.returnToHeadingChat ? { returnToHeadingChat: true } : {})
-    }
+    },
+    returnToHeadingChat: args.returnToHeadingChat ? { documentId, tocId: args.tocId } : null
   })
+
+  const isStillCurrentDoc = () => {
+    const currentStoreDocId = selectDocumentId(useStore.getState())
+    if (initialStoreDocId) return currentStoreDocId === documentId
+    return !currentStoreDocId || currentStoreDocId === documentId
+  }
 
   if (args.fromMobileChat) {
     // Dynamic imports keep Home `/` free of headingChat & chatroom pane modules.
@@ -266,11 +334,13 @@ export async function armCompareSection(args: {
       import('@services/headingChat'),
       import('@components/chatroom/hooks/useChatPaneHistory')
     ])
+    if (token !== armToken || !isStillCurrentDoc()) return
     headingChat.close('silent')
     await whenPaneStackSettles()
+    if (token !== armToken || !isStillCurrentDoc()) return
   }
 
   if (typeof window !== 'undefined') {
-    window.location.hash = 'history'
+    window.location.hash = `history?section=${encodeURIComponent(args.tocId)}`
   }
 }

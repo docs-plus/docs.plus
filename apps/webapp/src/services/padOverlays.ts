@@ -1,4 +1,4 @@
-import { selectPadOwnsKeyboard } from '@components/chatroom/utils/selectPadOwnsKeyboard'
+import { composerEditorRegistry } from '@components/chatroom/services/composerEditorRegistry'
 import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import {
   dismissTransient,
@@ -8,7 +8,14 @@ import {
   register,
   usePadOverlay
 } from '@services/overlayRegistry'
-import { useChatStore, useSheetStore, useStore } from '@stores'
+import {
+  selectActiveWindow,
+  selectPadOwnsKeyboard,
+  useChatStore,
+  useChatWindowsStore,
+  useSheetStore,
+  useStore
+} from '@stores'
 
 export { type OverlayHandle, type OverlayLayer, usePadOverlay }
 
@@ -24,12 +31,14 @@ function hasModal(): boolean {
 }
 
 function hasActiveComposerMemory(): boolean {
-  const { chatRoom, workspaceSettings } = useChatStore.getState()
-  // `useHandleEscKey` only runs inside a mounted `MessageComposer`; without an editor instance
-  // (e.g. Can view, anonymous-view, join, or archive channels), stale memory cannot be cleared
-  // by Escape and must not block `full-chat-exit`.
-  if (!chatRoom.editorInstance) return false
-  const { channelId, headingId } = chatRoom
+  const activeWindow = selectActiveWindow(useChatWindowsStore.getState())
+  if (!activeWindow) return false
+  // `useHandleEscKey` only runs inside a mounted `MessageComposer`; without a registered
+  // editor instance (e.g. Can view, anonymous-view, join, or archive channels), stale
+  // memory cannot be cleared by Escape and must not block `full-chat-exit`.
+  if (!composerEditorRegistry.get(activeWindow.id)) return false
+  const { workspaceSettings } = useChatStore.getState()
+  const { channelId, headingId } = activeWindow
   for (const key of [channelId, headingId]) {
     if (!key) continue
     const ch = workspaceSettings.channels.get(key)
@@ -59,7 +68,7 @@ export const padOverlays = {
       case 'pad-find': {
         if (hasModal()) return false
         if (useStore.getState().settings.editor.isMobile) {
-          return selectPadOwnsKeyboard(useChatStore.getState())
+          return selectPadOwnsKeyboard(useChatWindowsStore.getState())
         }
         return useDesktopPadGeometry.getState().effectiveLayout !== 'full'
       }

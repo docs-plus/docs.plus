@@ -15,6 +15,7 @@ import {
   useDwellTimer,
   usePassiveHoverOverlay
 } from '../hooks/usePassiveHoverOverlay'
+import { escapeAttrValue } from '../tocDom'
 import { inBox, inPreviewCorridor, type Point } from './previewCorridor'
 
 /** Dwell on one tick before its card opens. Reduced motion keeps it: it is input, not motion. */
@@ -44,7 +45,6 @@ function focusNextAfter(from: HTMLElement, skip: HTMLElement | null): boolean {
 export function useRailPreview(navRef: RefObject<HTMLElement | null>) {
   const [openId, setOpenIdState] = useState<string | null>(null)
   const cardRef = useRef<HTMLElement | null>(null)
-  const actionRef = useRef<HTMLButtonElement | null>(null)
   const dwell = useDwellTimer<string>(PREVIEW_OPEN_MS)
 
   const [controller] = useState(() => {
@@ -76,7 +76,7 @@ export function useRailPreview(navRef: RefObject<HTMLElement | null>) {
       setOpenIdState(id)
     }
     const trigger = (id: string) =>
-      navRef.current?.querySelector<HTMLElement>(`[data-toc-id="${CSS.escape(id)}"]`) ?? null
+      navRef.current?.querySelector<HTMLElement>(`[data-toc-id="${escapeAttrValue(id)}"]`) ?? null
 
     // Once per exit: continuous movement outside must not push the close back.
     const startGrace = () => {
@@ -152,7 +152,6 @@ export function useRailPreview(navRef: RefObject<HTMLElement | null>) {
 
       dwell.cancel()
       if (!open) return
-      if (sample.kind === 'rail') from = null
       if (holds) cancelGrace()
       else startGrace()
     }
@@ -166,6 +165,8 @@ export function useRailPreview(navRef: RefObject<HTMLElement | null>) {
         isBusy: () => open !== null || dwell.isPending() || keyboard !== null,
         /** Drops a card whose heading or anchor is gone, with no suppression. */
         drop,
+        /** Dismisses an open card after a user action, suppressing pointer re-open on the same tick. */
+        dismiss: () => dismiss(false),
         tickFocus: (event: FocusEvent<HTMLElement>, id: string) => {
           if (!isFocusVisible(event.currentTarget) || suppressedFocus === id) return
           claimKeyboard(id)
@@ -182,9 +183,17 @@ export function useRailPreview(navRef: RefObject<HTMLElement | null>) {
           if (event.key === 'Escape') {
             event.stopPropagation()
             dismiss(true)
-          } else if (event.key === 'Tab' && !event.shiftKey && actionRef.current) {
+          } else if (
+            event.key === 'Tab' &&
+            !event.shiftKey &&
+            !event.ctrlKey &&
+            !event.metaKey &&
+            !event.altKey
+          ) {
+            const first = cardRef.current ? tabbablesIn(cardRef.current)[0] : null
+            if (!first) return
             event.preventDefault()
-            actionRef.current.focus()
+            first.focus()
           }
         },
         cardFocus: () => {
@@ -211,12 +220,35 @@ export function useRailPreview(navRef: RefObject<HTMLElement | null>) {
             back?.focus({ preventScroll: true })
             return
           }
-          const tick = event.key === 'Tab' ? trigger(open) : null
-          if (!tick) return
+          if (event.key !== 'Tab' || event.ctrlKey || event.metaKey || event.altKey) return
+          const items = cardRef.current ? tabbablesIn(cardRef.current) : []
+          const active = document.activeElement
+          const index = active instanceof HTMLElement ? items.indexOf(active) : -1
           if (event.shiftKey) {
+            if (index > 0) {
+              event.preventDefault()
+              items[index - 1].focus({ preventScroll: true })
+              return
+            }
+            const tick = trigger(open)
+            if (tick) {
+              event.preventDefault()
+              tick.focus({ preventScroll: true })
+            }
+            return
+          }
+          if (index >= 0 && index < items.length - 1) {
             event.preventDefault()
-            tick.focus({ preventScroll: true })
-          } else if (focusNextAfter(tick, cardRef.current)) {
+            items[index + 1].focus({ preventScroll: true })
+            return
+          }
+          if (index < 0 && active === cardRef.current && items.length > 0) {
+            event.preventDefault()
+            items[0].focus({ preventScroll: true })
+            return
+          }
+          const tick = trigger(open)
+          if (tick && focusNextAfter(tick, cardRef.current)) {
             event.preventDefault()
           }
         },
@@ -253,7 +285,7 @@ export function useRailPreview(navRef: RefObject<HTMLElement | null>) {
     return () => document.removeEventListener('pointerdown', onDown, true)
   }, [controller, navRef, openId])
 
-  return { openId, api: controller.api, cardRef, actionRef }
+  return { openId, api: controller.api, cardRef }
 }
 
 export type RailPreviewApi = ReturnType<typeof useRailPreview>['api']

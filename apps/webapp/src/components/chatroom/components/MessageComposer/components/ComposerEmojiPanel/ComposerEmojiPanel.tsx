@@ -1,6 +1,7 @@
 import { EmojiPanel } from '@components/chatroom/components/EmojiPanel'
+import { composerEditorRegistry } from '@components/chatroom/services/composerEditorRegistry'
 import { usePadOverlay } from '@services/padOverlays'
-import { useChatStore } from '@stores'
+import { DOCKED_WINDOW_ID } from '@stores'
 import { PANEL_TWEEN } from '@utils/motion'
 import { AnimatePresence, motion, type PanInfo } from 'motion/react'
 import { type KeyboardEvent, type RefObject, useCallback, useEffect, useRef, useState } from 'react'
@@ -92,7 +93,7 @@ export const ComposerEmojiPanel = () => {
   }
 
   const handleSelect = useCallback((native: string) => {
-    const editor = useChatStore.getState().chatRoom.editorInstance
+    const editor = composerEditorRegistry.get(DOCKED_WINDOW_ID)
     editor?.chain().insertContent(native).run()
     const { mode: m, collapse } = useComposerEmojiPanelStore.getState()
     if (m === 'expanded') collapse()

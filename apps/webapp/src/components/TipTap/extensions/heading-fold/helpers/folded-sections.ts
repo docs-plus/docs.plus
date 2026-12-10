@@ -1,6 +1,6 @@
 import type { Node as PMNode } from '@tiptap/pm/model'
 
-import { computeSection } from '../../shared'
+import { computeSection, getTocId } from '../../shared'
 
 /** A folded section: `headingEnd` is the caret spot at the heading's end, `to` the section end. */
 interface FoldedSection {
@@ -13,7 +13,7 @@ interface FoldedSection {
 export function foldedSectionsAt(
   doc: PMNode,
   pos: number,
-  foldedIds: Set<string>
+  foldedIds: ReadonlySet<string>
 ): FoldedSection[] {
   const found: FoldedSection[] = []
   if (foldedIds.size === 0) return found
@@ -26,7 +26,7 @@ export function foldedSectionsAt(
     if (nodePos > pos) break
     if (child.type.name !== 'heading') continue
 
-    const id = child.attrs['toc-id'] as string | undefined
+    const id = getTocId(child.attrs)
     if (!id || !foldedIds.has(id) || pos < offset) continue
 
     const { to } = computeSection(doc, nodePos, child.attrs.level as number, i)

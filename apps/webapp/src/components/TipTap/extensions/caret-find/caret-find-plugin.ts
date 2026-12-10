@@ -9,12 +9,21 @@ import {
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { scrollElementInMobilePadEditor } from '@utils/scrollMobilePadEditor'
 
-import { foldedSectionsAt, type HeadingFoldMeta, headingFoldPluginKey } from '../heading-fold'
+import {
+  clearTransientReveal,
+  foldedSectionsAt,
+  getFoldedIdsWithoutTransient,
+  headingFoldPluginKey,
+  isFoldCaretLiftTransaction,
+  setTransientReveal
+} from '../heading-fold'
+import { setsDiffer } from '../shared'
 
 export const CARET_FIND_HIT_CAP = 9999
 // Paint only a window around the current hit, so a huge count stays cheap to draw.
 const CARET_FIND_PAINT_CAP = 200
 const PREFILL_MAX_CHARS = 100
+const EMPTY_SET: ReadonlySet<string> = new Set()
 
 interface FindHit {
   from: number
@@ -27,10 +36,6 @@ interface CaretFindState {
   hits: FindHit[]
   capped: boolean
   current: number
-  /** Folded sections Find opened so the current hit shows. */
-  opened: Set<string>
-  /** Fold persist mode from before Find first changed folds; null while Find has not. */
-  restorePersist: boolean | null
   /**
    * Bumped when Find picks a hit (open, query, step), so the view scrolls only then,
    * never on a remote edit.
@@ -40,10 +45,7 @@ interface CaretFindState {
 }
 
 type CaretFindPatch = Partial<
-  Pick<
-    CaretFindState,
-    'query' | 'hits' | 'capped' | 'current' | 'opened' | 'restorePersist' | 'revealSeq'
-  >
+  Pick<CaretFindState, 'query' | 'hits' | 'capped' | 'current' | 'revealSeq'>
 >
 
 type CaretFindMeta =
@@ -103,12 +105,6 @@ function findHits(
   return { hits, capped }
 }
 
-function sameIds(a: Set<string>, b: Set<string>): boolean {
-  if (a.size !== b.size) return false
-  for (const id of a) if (!b.has(id)) return false
-  return true
-}
-
 function buildDecorations(doc: PMNode, hits: FindHit[], current: number): DecorationSet {
   if (hits.length === 0) return DecorationSet.empty
   const half = CARET_FIND_PAINT_CAP / 2
@@ -130,51 +126,37 @@ function hitAtCaret(hits: FindHit[], pos: number): number {
   return index === -1 ? 0 : index
 }
 
+function neededTransientReveal(
+  state: EditorState,
+  doc: PMNode,
+  hits: FindHit[],
+  index: number
+): Set<string> {
+  const hit = hits[index]
+  if (!hit) return new Set()
+  const baselineFolded = getFoldedIdsWithoutTransient(state, 'caret-find')
+  return new Set(foldedSectionsAt(doc, hit.from, baselineFolded).map((s) => s.id))
+}
+
+function applyTransientReveal(tr: Transaction, needed: ReadonlySet<string>): Transaction {
+  return needed.size > 0
+    ? setTransientReveal(tr, 'caret-find', needed)
+    : clearTransientReveal(tr, 'caret-find')
+}
+
 /**
- * Unfolds only the sections that hide hit `index`. Sections Find opened for the last hit
- * fold again. Temporary folds never persist.
+ * Reveals only the folded sections that hide hit `index` via a transient reveal.
+ * Sections Find opened for the previous hit fold back automatically; persisted folds stay intact.
  */
 function revealHit(
   state: EditorState,
   tr: Transaction,
-  find: Pick<CaretFindState, 'opened' | 'restorePersist' | 'revealSeq'>,
+  find: Pick<CaretFindState, 'revealSeq'>,
   hits: FindHit[],
   index: number
 ): CaretFindPatch {
-  const hit = hits[index]
-  let { opened, restorePersist } = find
-  const fold = headingFoldPluginKey.getState(state)
-
-  if (fold) {
-    const all = new Set([...fold.foldedIds, ...opened])
-    const needed = new Set(hit ? foldedSectionsAt(tr.doc, hit.from, all).map((s) => s.id) : [])
-    const next = new Set([...all].filter((id) => !needed.has(id)))
-    opened = needed
-    if (!sameIds(next, fold.foldedIds)) {
-      if (restorePersist === null) restorePersist = !fold.skipPersist
-      tr.setMeta(headingFoldPluginKey, {
-        type: 'set',
-        ids: next,
-        persist: false
-      } satisfies HeadingFoldMeta)
-    }
-  }
-
-  return { current: index, opened, restorePersist, revealSeq: find.revealSeq + 1 }
-}
-
-/**
- * Folded ids plus the sections Find or a heading link opened for the session, so a
- * Filter restore never saves them open.
- */
-export function foldedIdsIncludingFind(state: EditorState): Set<string> {
-  const fold = headingFoldPluginKey.getState(state)
-  const folded = fold?.foldedIds ?? new Set<string>()
-  const opened = [
-    ...(caretFindPluginKey.getState(state)?.opened ?? []),
-    ...(fold?.sessionOpen ?? [])
-  ]
-  return opened.length ? new Set([...folded, ...opened]) : folded
+  applyTransientReveal(tr, neededTransientReveal(state, tr.doc, hits, index))
+  return { current: index, revealSeq: find.revealSeq + 1 }
 }
 
 /** A short selection inside one textblock, as find text; null otherwise. */
@@ -226,26 +208,16 @@ export function stepFindTr(state: EditorState, tr: Transaction, direction: 1 | -
 }
 
 /**
- * Selects the current hit, then folds back what Find opened, in the persist mode seen
- * before Find touched folds. A hit inside a folded body leaves the caret on its heading.
+ * Selects the current hit and clears Find's transient reveals so sections Find opened fold back.
+ * HeadingFold's caret lift moves any selection inside a re-folded body onto its visible heading.
  */
 export function closeFindTr(state: EditorState, tr: Transaction): void {
   const find = caretFindPluginKey.getState(state)
   if (!find) return
-  const fold = headingFoldPluginKey.getState(state)
   const hit = find.hits[find.current]
   if (hit) tr.setSelection(TextSelection.create(tr.doc, hit.from, hit.to))
 
-  if (fold && find.restorePersist !== null) {
-    const ids = new Set([...fold.foldedIds, ...find.opened])
-    tr.setMeta(headingFoldPluginKey, {
-      type: 'set',
-      ids,
-      persist: find.restorePersist
-    } satisfies HeadingFoldMeta)
-    const [outer] = foldedSectionsAt(tr.doc, tr.selection.head, ids)
-    if (outer) tr.setSelection(TextSelection.near(tr.doc.resolve(outer.headingEnd), -1))
-  }
+  clearTransientReveal(tr, 'caret-find')
   tr.setMeta(caretFindPluginKey, { type: 'close' } satisfies CaretFindMeta)
 }
 
@@ -256,8 +228,6 @@ function closedState(query: string, revealSeq: number): CaretFindState {
     hits: [],
     capped: false,
     current: -1,
-    opened: new Set(),
-    restorePersist: null,
     revealSeq,
     decos: DecorationSet.empty
   }
@@ -281,31 +251,48 @@ export function createCaretFindPlugin(): Plugin<CaretFindState> {
         if (meta?.type === 'close') return closedState(prev.query, prev.revealSeq)
         if (meta?.type === 'open') return withPatch({ ...prev, open: true }, meta.patch, tr.doc)
         if (meta?.type === 'update') return withPatch(prev, meta.patch, tr.doc)
-        if (!prev.open) return prev
-
-        let next = prev
-        // A fold `set` from Filter now owns the fold state and its persist mode.
-        const foldMeta = tr.getMeta(headingFoldPluginKey) as HeadingFoldMeta | undefined
-        if (foldMeta?.type === 'set' && prev.restorePersist !== null) {
-          next = { ...next, opened: new Set(), restorePersist: null }
-        }
-
-        if (!next.query) return next
+        if (!prev.open || !prev.query) return prev
 
         // The current hit is the one at the caret. Typing leaves the caret alone, a step puts
         // it on the hit, and a caret move picks a new one. A y-sync change replaces the whole
         // doc, so mapping the old hit loses it, but the restored caret keeps the index.
         if (!tr.docChanged) {
-          if (!tr.selectionSet) return next
-          const current = hitAtCaret(next.hits, tr.selection.from)
-          return current === next.current ? next : withPatch(next, { current }, tr.doc)
+          if (!tr.selectionSet || isFoldCaretLiftTransaction(tr)) return prev
+          const current = hitAtCaret(prev.hits, tr.selection.from)
+          return current === prev.current ? prev : withPatch(prev, { current }, tr.doc)
         }
 
         // A full rescan per doc change, only while Find is open; hits cap at 9,999.
-        const { hits, capped } = findHits(tr.doc, next.query)
+        const { hits, capped } = findHits(tr.doc, prev.query)
         const current = hitAtCaret(hits, tr.selection.from)
-        return withPatch(next, { hits, capped, current }, tr.doc)
+        return withPatch(prev, { hits, capped, current }, tr.doc)
       }
+    },
+
+    // Stateless sync: when a caret click or doc edit changes the active Find hit outside
+    // CaretFind's own meta transactions, update or clear `'caret-find'` transientReveal.
+    appendTransaction(transactions, oldState, newState) {
+      if (transactions.some((tr) => tr.getMeta(caretFindPluginKey))) return null
+      if (transactions.some((tr) => isFoldCaretLiftTransaction(tr))) return null
+
+      const prev = caretFindPluginKey.getState(oldState)
+      const next = caretFindPluginKey.getState(newState)
+      if (!prev || !next || !next.open) return null
+
+      const docChanged = transactions.some((tr) => tr.docChanged)
+      if (!docChanged && prev.current === next.current) return null
+
+      const nextNeeded = neededTransientReveal(newState, newState.doc, next.hits, next.current)
+      if (prev.current === next.current) {
+        const prevNeeded = neededTransientReveal(oldState, oldState.doc, prev.hits, prev.current)
+        if (!setsDiffer(prevNeeded, nextNeeded)) return null
+      }
+
+      const currentTransient =
+        headingFoldPluginKey.getState(newState)?.transientReveal.get('caret-find') ?? EMPTY_SET
+      if (!setsDiffer(currentTransient, nextNeeded)) return null
+
+      return applyTransientReveal(newState.tr, nextNeeded)
     },
 
     props: {

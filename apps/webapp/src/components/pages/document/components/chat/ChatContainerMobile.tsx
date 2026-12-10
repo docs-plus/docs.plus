@@ -2,15 +2,15 @@ import Chatroom from '@components/chatroom/Chatroom'
 import MsgComposer from '@components/chatroom/components/MessageComposer/MessageComposer'
 import { useComposerEmojiPanelStore } from '@components/chatroom/components/MessageComposer/stores/composerEmojiPanelStore'
 import { closeMessageReaction } from '@components/chatroom/utils/messageReaction'
-import { useChatStore } from '@stores'
+import { selectDockedHeadingId, useChatWindowsStore } from '@stores'
 import { useEffect } from 'react'
 
 const ChatContainerMobile = () => {
-  const headingId = useChatStore((state) => state.chatRoom.headingId)
+  const headingId = useChatWindowsStore(selectDockedHeadingId)
 
   useEffect(() => {
     return () => {
-      const paneClosed = useChatStore.getState().chatRoom.paneMode === 'closed'
+      const paneClosed = useChatWindowsStore.getState().mobilePaneMode === 'closed'
       useComposerEmojiPanelStore.getState().close({ consumeHistory: !paneClosed })
       closeMessageReaction()
     }

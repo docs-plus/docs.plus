@@ -29,7 +29,7 @@ export function loadFoldedIds(documentId: string): Set<string> {
   }
 }
 
-export function saveFoldedIds(documentId: string, foldedIds: Set<string>): void {
+export function saveFoldedIds(documentId: string, foldedIds: ReadonlySet<string>): void {
   try {
     if (foldedIds.size === 0) {
       localStorage.removeItem(`${STORAGE_PREFIX}${documentId}`)

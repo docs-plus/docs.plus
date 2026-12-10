@@ -18,8 +18,8 @@ import { Icons } from '@icons'
 import { desktopPadGeometryActions, useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
 import { padUrl } from '@services/padUrl'
-import { useChatStore } from '@stores'
-import { arriveAtHeading } from '@utils/arriveAtHeading'
+import { selectDockedHeadingId, useChatWindowsStore } from '@stores'
+import { arriveAtHeading } from '@utils/padHeadingNavigation'
 import { twMerge } from '@utils/twMerge'
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 
@@ -65,7 +65,7 @@ export const MoreActionsMenu = ({ canJumpToSection, foldNotifications = false }:
   const effectiveLayout = useDesktopPadGeometry((g) => g.effectiveLayout)
   const canDockRight = useDesktopPadGeometry((g) => g.canDockRight)
   const isDetailsOpen = useDesktopPadGeometry((g) => g.inspectorOpen)
-  const headingId = useChatStore((state) => state.chatRoom.headingId)
+  const headingId = useChatWindowsStore(selectDockedHeadingId)
   const [menuOpen, setMenuOpen] = useState(false)
   const [notifPopoverOpen, setNotifPopoverOpen] = useState(false)
 

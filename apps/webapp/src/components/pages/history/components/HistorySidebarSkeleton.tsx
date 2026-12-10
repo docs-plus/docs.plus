@@ -7,10 +7,30 @@ import { HistoryLatestBadge, HistoryTimelineDot } from './HistorySidebarRowParts
 const SESSIONS = ['active', 'closed'] as const
 
 /** Body bones for HistorySidebar. The sidebar renders them inside its real frame and header. */
-export const HistorySidebarSkeleton = ({ tabs = false }: { tabs?: boolean }) => {
+export const HistorySidebarSkeleton = ({
+  tabs = false,
+  sectionScoped = false,
+  showLatestBadge = !sectionScoped,
+  variant = 'desktop'
+}: {
+  tabs?: boolean
+  sectionScoped?: boolean
+  showLatestBadge?: boolean
+  variant?: 'desktop' | 'mobile'
+}) => {
   return (
     <div aria-hidden className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      {tabs && <PanelTabBarSkeleton tabCount={2} />}
+      {tabs && <PanelTabBarSkeleton tabCount={2} variant="underline" />}
+      {sectionScoped && (
+        <div className="border-base-300 shrink-0 border-b px-3 py-2">
+          <div
+            className={twMerge(
+              'skeleton rounded-field w-full',
+              variant === 'mobile' ? 'h-11' : 'h-8'
+            )}
+          />
+        </div>
+      )}
 
       {/* Only the day that holds the active version opens; on first load that is the newest day. */}
       {[0, 1, 2].map((day) => {
@@ -18,7 +38,7 @@ export const HistorySidebarSkeleton = ({ tabs = false }: { tabs?: boolean }) => 
         return (
           <div key={day}>
             <div className="border-base-300 border-b">
-              <div className="bg-base-200 flex min-h-10 items-center justify-between gap-2 px-3 py-2">
+              <div className="bg-base-200 flex min-h-11 items-center justify-between gap-2 px-3 py-2 md:min-h-10">
                 <div className="skeleton h-3 w-24" />
                 <DayChevron className="text-base-content/50 shrink-0" size={16} />
               </div>
@@ -45,7 +65,7 @@ export const HistorySidebarSkeleton = ({ tabs = false }: { tabs?: boolean }) => 
                             <div className="flex h-5 items-center">
                               <div className="skeleton h-3.5 w-24" />
                             </div>
-                            {active && <HistoryLatestBadge />}
+                            {active && showLatestBadge && <HistoryLatestBadge />}
                           </div>
                           <div className="flex h-4 items-center">
                             <div className="skeleton h-3 w-16" />
@@ -75,7 +95,10 @@ function ActiveSessionVersions() {
         {['w-12', 'w-14'].map((width, index) => (
           <div
             key={width}
-            className={twMerge('rounded-field flex min-h-10', index === 0 && 'bg-primary/10')}>
+            className={twMerge(
+              'rounded-field flex min-h-11 md:min-h-10',
+              index === 0 && 'bg-primary/10'
+            )}>
             <div className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-2">
               <HistoryTimelineDot active={index === 0} className="size-1.5 shrink-0" />
               <div className="flex h-5 items-center">
@@ -84,7 +107,7 @@ function ActiveSessionVersions() {
             </div>
             <span
               className={twMerge(
-                'flex min-w-10 shrink-0 items-center justify-center md:min-w-9',
+                'flex min-w-11 shrink-0 items-center justify-center md:min-w-9',
                 index === 0 ? 'text-primary' : 'text-base-content/70 opacity-0 max-md:opacity-100'
               )}>
               <Icons.link size={16} className="stroke-[1.75]" />

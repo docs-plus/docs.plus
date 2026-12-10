@@ -334,7 +334,7 @@ describe('buildCompareDecorations', () => {
     expect(res.steps.length).toBeGreaterThan(0)
   })
 
-  it('handles all five History at a Section states cleanly', () => {
+  it('handles all History at a Section states, auto-expand, sub-heading toggles, and scoped added diffs', () => {
     const base = {
       type: 'doc',
       content: [
@@ -348,7 +348,7 @@ describe('buildCompareDecorations', () => {
       ]
     }
 
-    // 1. changed (flat range edited; Beta edits outside Alpha are ignored)
+    // 1. changed (flat range edited; Beta edits outside Alpha are ignored; hasSubheadings accurate)
     const alphaChanged = {
       type: 'doc',
       content: [
@@ -366,7 +366,16 @@ describe('buildCompareDecorations', () => {
     )
     expect(rChanged.sectionStatus).toBe('changed')
     expect(rChanged.sectionHeadingText).toBe('Alpha')
+    expect(rChanged.hasSubheadings).toBe(true)
+    expect(rChanged.autoExpandedSubheadings).toBe(false)
     expect(rChanged.steps.length).toBe(1)
+
+    // Leaf heading reports hasSubheadings: false.
+    const rLeafChanged = okResult(
+      buildCompareDecorations(schema, base, alphaChanged, { sectionTocId: 'sec-b' })
+    )
+    expect(rLeafChanged.sectionStatus).toBe('changed')
+    expect(rLeafChanged.hasSubheadings).toBe(false)
 
     // 2. unchanged (only sibling Beta changed)
     const betaOnlyChanged = {
@@ -385,10 +394,12 @@ describe('buildCompareDecorations', () => {
       buildCompareDecorations(schema, base, betaOnlyChanged, { sectionTocId: 'sec-a' })
     )
     expect(rUnchanged.sectionStatus).toBe('unchanged')
+    expect(rUnchanged.hasSubheadings).toBe(true)
+    expect(rUnchanged.autoExpandedSubheadings).toBe(false)
     expect(rUnchanged.decorations).toEqual([])
     expect(rUnchanged.steps).toEqual([])
 
-    // 3. subheadings-only (flat Alpha untouched; nested H3 child edited)
+    // 3a. subheadings-only auto-expand (user has not explicitly picked "This heading only")
     const subOnlyChanged = {
       type: 'doc',
       content: [
@@ -401,31 +412,196 @@ describe('buildCompareDecorations', () => {
         para('Beta body')
       ]
     }
-    const rSub = okResult(
+    const rSubAuto = okResult(
       buildCompareDecorations(schema, base, subOnlyChanged, { sectionTocId: 'sec-a' })
     )
-    expect(rSub.sectionStatus).toBe('subheadings-only')
-    expect(rSub.decorations).toEqual([])
-    expect(rSub.steps).toEqual([])
+    expect(rSubAuto.sectionStatus).toBe('subheadings-only')
+    expect(rSubAuto.hasSubheadings).toBe(true)
+    expect(rSubAuto.autoExpandedSubheadings).toBe(true)
+    expect(rSubAuto.decorations.length).toBeGreaterThan(0)
+    expect(rSubAuto.steps.length).toBe(1)
 
-    // 4. not-in-baseline (new section added after baseline -> falls back to whole-doc diff)
-    const withNewSection = {
+    // 3b. explicit "This heading only" (includeSubheadings: false, includeSubheadingsUserChoice: true)
+    const rSubFlatOnly = okResult(
+      buildCompareDecorations(schema, base, subOnlyChanged, {
+        sectionTocId: 'sec-a',
+        includeSubheadings: false,
+        includeSubheadingsUserChoice: true
+      })
+    )
+    expect(rSubFlatOnly.sectionStatus).toBe('subheadings-only')
+    expect(rSubFlatOnly.hasSubheadings).toBe(true)
+    expect(rSubFlatOnly.autoExpandedSubheadings).toBe(false)
+    expect(rSubFlatOnly.decorations).toEqual([])
+    expect(rSubFlatOnly.steps).toEqual([])
+
+    // 3c. explicit includeSubheadings: true when both flat and nested changed
+    const bothFlatAndNestedChanged = {
       type: 'doc',
-      content: [...base.content, headingNode(2, 'Gamma', 'sec-g'), para('Brand new section')]
+      content: [
+        headingNode(1, 'Doc', 'doc-root'),
+        headingNode(2, 'Alpha', 'sec-a'),
+        para('Alpha body updated'),
+        headingNode(3, 'Alpha child', 'sec-a-sub'),
+        para('Child body updated'),
+        headingNode(2, 'Beta', 'sec-b'),
+        para('Beta also updated')
+      ]
     }
-    const rNotInBaseline = okResult(
-      buildCompareDecorations(schema, base, withNewSection, { sectionTocId: 'sec-g' })
+    const rBothIncluded = okResult(
+      buildCompareDecorations(schema, base, bothFlatAndNestedChanged, {
+        sectionTocId: 'sec-a',
+        includeSubheadings: true,
+        includeSubheadingsUserChoice: true
+      })
     )
-    expect(rNotInBaseline.sectionStatus).toBe('not-in-baseline')
-    expect(rNotInBaseline.sectionHeadingText).toBe('Gamma')
-    expect(rNotInBaseline.decorations.length).toBeGreaterThan(0)
+    expect(rBothIncluded.sectionStatus).toBe('changed')
+    expect(rBothIncluded.hasSubheadings).toBe(true)
+    expect(rBothIncluded.autoExpandedSubheadings).toBe(false)
+    expect(rBothIncluded.steps.length).toBe(2)
 
-    // 5. not-in-latest (section deleted or duplicated in B)
-    const rNotInLatest = okResult(
-      buildCompareDecorations(schema, withNewSection, base, { sectionTocId: 'sec-g' })
+    // 4. added (!secA): strictly scoped to new section (text <ins>, media leaf, Mermaid diagram),
+    // with zero decorations or steps leaking from simultaneous edits outside the section.
+    const withNewSectionAndOutsideEdit = schema.nodeFromJSON({
+      type: 'doc',
+      content: [
+        headingNode(1, 'Doc', 'doc-root'),
+        headingNode(2, 'Alpha', 'sec-a'),
+        para('Alpha edited outside new section'),
+        headingNode(3, 'Alpha child', 'sec-a-sub'),
+        para('Child body'),
+        headingNode(2, 'Beta', 'sec-b'),
+        para('Beta body'),
+        headingNode(2, 'Gamma', 'sec-g'),
+        para('Brand new text ', {
+          type: 'image',
+          attrs: { src: 'https://cdn.example/new-shot.png', alt: 'Shot' }
+        }),
+        {
+          type: 'codeBlock',
+          attrs: { language: 'mermaid' },
+          content: [{ type: 'text', text: 'graph LR\nA-->B' }]
+        }
+      ]
+    })
+    const rAdded = okResult(
+      buildCompareDecorations(schema, base, withNewSectionAndOutsideEdit, {
+        sectionTocId: 'sec-g'
+      })
     )
-    expect(rNotInLatest.sectionStatus).toBe('not-in-latest')
-    expect(rNotInLatest.decorations).toEqual([])
+    expect(rAdded.sectionStatus).toBe('added')
+    expect(rAdded.sectionHeadingText).toBe('Gamma')
+    expect(rAdded.hasSubheadings).toBe(false)
+    expect(rAdded.autoExpandedSubheadings).toBe(false)
+    expect(rAdded.sectionHeadingPos).not.toBeNull()
+    expect(rAdded.decorations.some((d) => decoAttrs(d)?.nodeName === 'ins')).toBe(true)
+    expect(
+      rAdded.decorations.some((d) => decoAttrs(d)?.class?.includes('history-diff-added-leaf'))
+    ).toBe(true)
+    expect(
+      rAdded.decorations.some((d) => decoAttrs(d)?.class === 'history-diff-diagram-changed')
+    ).toBe(true)
+    expect(rAdded.steps.length).toBeGreaterThan(0)
+    // Every decoration and stepper target must stay strictly at or after Gamma's headingPos.
+    for (const d of rAdded.decorations) {
+      expect(d.from).toBeGreaterThanOrEqual(rAdded.sectionHeadingPos!)
+    }
+    for (const step of rAdded.steps) {
+      expect(step.from).toBeGreaterThanOrEqual(rAdded.sectionHeadingPos!)
+    }
+
+    // 5. not-in-active (section missing in B)
+    const rNotInActive = okResult(
+      buildCompareDecorations(schema, withNewSectionAndOutsideEdit, base, {
+        sectionTocId: 'sec-g'
+      })
+    )
+    expect(rNotInActive.sectionStatus).toBe('not-in-active')
+    expect(rNotInActive.sectionHeadingText).toBe('Gamma')
+    expect(rNotInActive.sectionHeadingPos).toBeNull()
+    expect(rNotInActive.hasSubheadings).toBe(false)
+    expect(rNotInActive.decorations).toEqual([])
+    expect(rNotInActive.steps).toEqual([])
+
+    // 6. duplicate (duplicate toc-id in B, and duplicate toc-id in A)
+    const dupInB = {
+      type: 'doc',
+      content: [
+        headingNode(2, 'Alpha 1', 'sec-a'),
+        para('First'),
+        headingNode(2, 'Alpha 2', 'sec-a'),
+        para('Second')
+      ]
+    }
+    const rDupB = okResult(buildCompareDecorations(schema, base, dupInB, { sectionTocId: 'sec-a' }))
+    expect(rDupB.sectionStatus).toBe('duplicate')
+    expect(rDupB.sectionHeadingText).toBe('Alpha')
+    expect(rDupB.sectionHeadingPos).toBeNull()
+    expect(rDupB.decorations).toEqual([])
+    expect(rDupB.steps).toEqual([])
+
+    const rDupA = okResult(buildCompareDecorations(schema, dupInB, base, { sectionTocId: 'sec-a' }))
+    expect(rDupA.sectionStatus).toBe('duplicate')
+    expect(rDupA.sectionHeadingText).toBe('Alpha')
+    expect(rDupA.decorations).toEqual([])
+    expect(rDupA.steps).toEqual([])
+  })
+
+  it('decorates bare empty newly-added headings and auto-expands empty parent headings with sub-headings', () => {
+    const base = {
+      type: 'doc',
+      content: [headingNode(1, 'Doc', 'doc-root'), para('Intro')]
+    }
+
+    // 1. Bare empty newly-added leaf heading emits a node highlight and 1 stepper stop.
+    const withEmptyLeaf = {
+      type: 'doc',
+      content: [...base.content, headingNode(2, '', 'sec-empty')]
+    }
+    const rEmptyLeaf = okResult(
+      buildCompareDecorations(schema, base, withEmptyLeaf, { sectionTocId: 'sec-empty' })
+    )
+    expect(rEmptyLeaf.sectionStatus).toBe('added')
+    expect(rEmptyLeaf.autoExpandedSubheadings).toBe(false)
+    expect(rEmptyLeaf.decorations).toHaveLength(1)
+    expect(decoAttrs(rEmptyLeaf.decorations[0])?.class).toBe('history-diff-added')
+    expect(rEmptyLeaf.steps).toHaveLength(1)
+    expect(rEmptyLeaf.steps[0].from).toBe(rEmptyLeaf.sectionHeadingPos)
+
+    // 2. Empty newly-added parent heading with non-empty child sub-heading auto-expands.
+    const withEmptyParentAndChild = {
+      type: 'doc',
+      content: [
+        ...base.content,
+        headingNode(2, '', 'sec-empty-parent'),
+        headingNode(3, 'Nested child', 'sec-empty-child'),
+        para('Child content')
+      ]
+    }
+    const rEmptyParentAuto = okResult(
+      buildCompareDecorations(schema, base, withEmptyParentAndChild, {
+        sectionTocId: 'sec-empty-parent'
+      })
+    )
+    expect(rEmptyParentAuto.sectionStatus).toBe('added')
+    expect(rEmptyParentAuto.hasSubheadings).toBe(true)
+    expect(rEmptyParentAuto.autoExpandedSubheadings).toBe(true)
+    expect(rEmptyParentAuto.decorations.some((d) => decoAttrs(d)?.nodeName === 'ins')).toBe(true)
+    expect(rEmptyParentAuto.steps.length).toBeGreaterThan(0)
+
+    // 3. Explicit "This heading only" on empty newly-added parent skips auto-expand and highlights the heading node.
+    const rEmptyParentFlatOnly = okResult(
+      buildCompareDecorations(schema, base, withEmptyParentAndChild, {
+        sectionTocId: 'sec-empty-parent',
+        includeSubheadings: false,
+        includeSubheadingsUserChoice: true
+      })
+    )
+    expect(rEmptyParentFlatOnly.sectionStatus).toBe('added')
+    expect(rEmptyParentFlatOnly.autoExpandedSubheadings).toBe(false)
+    expect(rEmptyParentFlatOnly.decorations).toHaveLength(1)
+    expect(decoAttrs(rEmptyParentFlatOnly.decorations[0])?.class).toBe('history-diff-added')
+    expect(rEmptyParentFlatOnly.steps).toHaveLength(1)
   })
 
   it('builds an isolated active-step decoration for both range and point steps', () => {
@@ -694,5 +870,67 @@ describe('buildCompareDecorations', () => {
     )
     expect(sectionMedia.sectionStatus).toBe('changed')
     expect(sectionMedia.steps.length).toBe(1)
+  })
+
+  it('classifies boundary deletions at secB.flat.to accurately under includeSubheadings without a second diff', () => {
+    const base = {
+      type: 'doc',
+      content: [
+        headingNode(1, 'Doc', 'doc-root'),
+        headingNode(2, 'Alpha', 'sec-a'),
+        para('Alpha intro'),
+        para('Alpha trailing flat paragraph'),
+        headingNode(3, 'Child 1', 'sec-a-sub-1'),
+        para('Child 1 body'),
+        headingNode(3, 'Child 2', 'sec-a-sub-2'),
+        para('Child 2 body')
+      ]
+    }
+
+    // Deleting the last flat paragraph right before Child 1 places the widget at secB.flat.to
+    // (step.from === secB.flat.to), yet change.fromA < secA.flat.to -> MUST report 'changed'.
+    const deletedLastFlatPara = {
+      type: 'doc',
+      content: [
+        headingNode(1, 'Doc', 'doc-root'),
+        headingNode(2, 'Alpha', 'sec-a'),
+        para('Alpha intro'),
+        headingNode(3, 'Child 1', 'sec-a-sub-1'),
+        para('Child 1 body'),
+        headingNode(3, 'Child 2', 'sec-a-sub-2'),
+        para('Child 2 body')
+      ]
+    }
+    const rFlatBoundaryDel = okResult(
+      buildCompareDecorations(schema, base, deletedLastFlatPara, {
+        sectionTocId: 'sec-a',
+        includeSubheadings: true,
+        includeSubheadingsUserChoice: true
+      })
+    )
+    expect(rFlatBoundaryDel.sectionStatus).toBe('changed')
+    expect(rFlatBoundaryDel.steps).toHaveLength(1)
+
+    // Deleting Child 1 right at secA.flat.to / secB.flat.to touches ONLY nested -> 'subheadings-only'.
+    const deletedFirstSubheading = {
+      type: 'doc',
+      content: [
+        headingNode(1, 'Doc', 'doc-root'),
+        headingNode(2, 'Alpha', 'sec-a'),
+        para('Alpha intro'),
+        para('Alpha trailing flat paragraph'),
+        headingNode(3, 'Child 2', 'sec-a-sub-2'),
+        para('Child 2 body')
+      ]
+    }
+    const rNestedBoundaryDel = okResult(
+      buildCompareDecorations(schema, base, deletedFirstSubheading, {
+        sectionTocId: 'sec-a',
+        includeSubheadings: true,
+        includeSubheadingsUserChoice: true
+      })
+    )
+    expect(rNestedBoundaryDel.sectionStatus).toBe('subheadings-only')
+    expect(rNestedBoundaryDel.steps).toHaveLength(1)
   })
 })

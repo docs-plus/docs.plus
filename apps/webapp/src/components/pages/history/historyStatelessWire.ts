@@ -4,21 +4,34 @@
  * List and watch replies echo the request's `since`, `version` and `beforeVersion`.
  * List is one page of rows (legacy: plain array).
  */
+import { HISTORY_ERROR, HISTORY_RESPONSE, HISTORY_SECTION_MSG } from '@services/sectionChanges'
 import type {
   ClientAuthorBinding,
   HistoryItem,
   HistoryProfile,
   HistoryProfileMap,
-  VersionFailureReason
+  VersionFailureReason,
+  VersionTrigger
 } from '@types'
 
-export const HISTORY_CLIENT_MSG = 'history' as const
-export const HISTORY_RESPONSE = 'history.response' as const
-export const HISTORY_ERROR = 'history_failed' as const
+import type {
+  SectionSuggestedCompare,
+  SectionTimelineChangeKind,
+  SectionTimelineCoverage,
+  SectionTimelineEntry
+} from './types'
+
+export { HISTORY_ERROR }
+const HISTORY_CLIENT_MSG = 'history' as const
+const HISTORY_SECTION_TYPE = HISTORY_SECTION_MSG
+const HISTORY_SECTION_TIMELINE_MODE = 'section-timeline' as const
 /** Worker broadcast after a version row lands: `{ msg, documentId, version, timestamp }`. */
 export const HISTORY_SAVED_MSG = 'document:saved' as const
 /** The server refuses a second list within 250 ms per connection, and a fast reply beats that. */
 export const HISTORY_LIST_GAP_MS = 300
+/** Server per-connection cooldowns for `section-timeline`: 500 ms signed-in, 1,500 ms anon. */
+export const SECTION_TIMELINE_RETRY_SIGNED_IN_MS = 550
+export const SECTION_TIMELINE_RETRY_ANON_MS = 1_550
 
 export type HistoryListWireResponse =
   | HistoryItem[]
@@ -84,6 +97,41 @@ export type HistoryStatelessPayload =
   | HistoryWatchResponsePayload
   | HistoryRevertResponsePayload
 
+export type HistorySectionTimelineSuccessPayload = {
+  msg: typeof HISTORY_RESPONSE
+  type: typeof HISTORY_SECTION_TYPE
+  mode: typeof HISTORY_SECTION_TIMELINE_MODE
+  error?: undefined
+  documentId?: string
+  tocId: string
+  beforeVersion?: number
+  since?: string
+  headVersion: number | null
+  entries: SectionTimelineEntry[]
+  hasMoreOlder: boolean
+  nextBeforeVersion: number | null
+  coverage: SectionTimelineCoverage
+  oldestTrackedVersion: number | null
+  profiles: HistoryProfileMap
+  suggestedCompare?: SectionSuggestedCompare
+  degraded?: true
+}
+
+export type HistorySectionTimelineFailedPayload = {
+  msg: typeof HISTORY_RESPONSE
+  type: typeof HISTORY_SECTION_TYPE
+  mode: typeof HISTORY_SECTION_TIMELINE_MODE
+  error: typeof HISTORY_ERROR
+  documentId?: string
+  tocId?: string
+  beforeVersion?: number
+  since?: string
+  reason?: VersionFailureReason
+}
+
+export type HistorySectionTimelinePayload =
+  HistorySectionTimelineSuccessPayload | HistorySectionTimelineFailedPayload
+
 export type HistoryStatelessSender = {
   sendStateless: (payload: string) => void
 }
@@ -97,6 +145,44 @@ const FAILURE_REASONS: readonly VersionFailureReason[] = [
   'draft-document',
   'rate-limited'
 ]
+
+const TIMELINE_CHANGE_KINDS: readonly SectionTimelineChangeKind[] = [
+  'edited',
+  'added',
+  'removed',
+  'gap'
+]
+
+const TIMELINE_COVERAGES: readonly SectionTimelineCoverage[] = [
+  'complete',
+  'partial-unprinted',
+  'format-mismatch',
+  'unprinted'
+]
+
+const VERSION_TRIGGERS: readonly VersionTrigger[] = [
+  'websocket',
+  'api',
+  'mcp',
+  'checkpoint',
+  'revert',
+  'revert-backup',
+  'schema-migration'
+]
+
+const SUGGESTED_COMPARE_REASONS: readonly SectionSuggestedCompare['reason'][] = [
+  'since-changed',
+  'last-section-edit',
+  'none'
+]
+
+function parseEnum<T extends string>(allowed: readonly T[], value: unknown): T | undefined {
+  return typeof value === 'string' ? allowed.find((item) => item === value) : undefined
+}
+
+function sendStatelessJson(sender: HistoryStatelessSender, payload: Record<string, unknown>): void {
+  sender.sendStateless(JSON.stringify(payload))
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -160,7 +246,6 @@ function parseListWireResponse(raw: unknown): HistoryListWireResponse | null | u
   }
 }
 
-/** Validates an untyped stateless frame into a typed History wire payload, or null if unrelated. */
 export function parseHistoryStatelessPayload(
   data: Record<string, unknown>
 ): HistoryStatelessPayload | null {
@@ -176,7 +261,7 @@ export function parseHistoryStatelessPayload(
 
   if (data.error === HISTORY_ERROR) {
     if (data.type != null && !isHistoryOpType(data.type)) return null
-    const reason = FAILURE_REASONS.find((r) => r === data.reason)
+    const reason = parseEnum(FAILURE_REASONS, data.reason)
     return {
       msg: HISTORY_RESPONSE,
       error: HISTORY_ERROR,
@@ -223,15 +308,13 @@ export function sendHistoryListRequest(
   documentId: string | undefined,
   options?: { beforeVersion?: number; since?: string | null }
 ): void {
-  sender.sendStateless(
-    JSON.stringify({
-      msg: HISTORY_CLIENT_MSG,
-      type: 'history.list',
-      documentId,
-      ...(options?.beforeVersion != null ? { beforeVersion: options.beforeVersion } : {}),
-      ...(options?.since ? { since: options.since } : {})
-    })
-  )
+  sendStatelessJson(sender, {
+    msg: HISTORY_CLIENT_MSG,
+    type: 'history.list',
+    documentId,
+    ...(options?.beforeVersion != null ? { beforeVersion: options.beforeVersion } : {}),
+    ...(options?.since ? { since: options.since } : {})
+  })
 }
 
 export function sendHistoryWatchRequest(
@@ -239,14 +322,12 @@ export function sendHistoryWatchRequest(
   version: number,
   documentId: string | undefined
 ): void {
-  sender.sendStateless(
-    JSON.stringify({
-      msg: HISTORY_CLIENT_MSG,
-      type: 'history.watch',
-      version,
-      documentId
-    })
-  )
+  sendStatelessJson(sender, {
+    msg: HISTORY_CLIENT_MSG,
+    type: 'history.watch',
+    version,
+    documentId
+  })
 }
 
 export function sendHistoryRevertRequest(
@@ -254,12 +335,125 @@ export function sendHistoryRevertRequest(
   version: number,
   documentId: string | undefined
 ): void {
-  sender.sendStateless(
-    JSON.stringify({
-      msg: HISTORY_CLIENT_MSG,
-      type: 'history.revert',
-      version,
-      documentId
-    })
-  )
+  sendStatelessJson(sender, {
+    msg: HISTORY_CLIENT_MSG,
+    type: 'history.revert',
+    version,
+    documentId
+  })
+}
+
+function parseSectionTimelineEntry(raw: unknown): SectionTimelineEntry | null {
+  if (!isRecord(raw)) return null
+  if (typeof raw.version !== 'number' || typeof raw.createdAt !== 'string') return null
+  if (raw.beforeVersion !== null && typeof raw.beforeVersion !== 'number') return null
+  const changeKind = parseEnum(TIMELINE_CHANGE_KINDS, raw.changeKind)
+  if (!changeKind) return null
+
+  return {
+    version: raw.version,
+    beforeVersion: raw.beforeVersion,
+    createdAt: raw.createdAt,
+    commitMessage: typeof raw.commitMessage === 'string' ? raw.commitMessage : null,
+    trigger: parseEnum(VERSION_TRIGGERS, raw.trigger) ?? null,
+    triggeredBy: typeof raw.triggeredBy === 'string' ? raw.triggeredBy : null,
+    contributors: Array.isArray(raw.contributors)
+      ? raw.contributors.filter((id): id is string => typeof id === 'string')
+      : [],
+    changeKind
+  }
+}
+
+function parseSuggestedCompare(raw: unknown): SectionSuggestedCompare | undefined {
+  if (!isRecord(raw)) return undefined
+  const reason = parseEnum(SUGGESTED_COMPARE_REASONS, raw.reason)
+  if (!reason) return undefined
+  const baseVersion = typeof raw.baseVersion === 'number' ? raw.baseVersion : null
+  const targetVersion = typeof raw.targetVersion === 'number' ? raw.targetVersion : null
+  return {
+    baseVersion,
+    targetVersion,
+    reason,
+    ...(typeof raw.lastEditVersion === 'number' ? { lastEditVersion: raw.lastEditVersion } : {}),
+    ...(typeof raw.lastEditAt === 'string' ? { lastEditAt: raw.lastEditAt } : {})
+  }
+}
+
+export function parseHistorySectionTimelinePayload(
+  data: Record<string, unknown>
+): HistorySectionTimelinePayload | null {
+  if (
+    data.msg !== HISTORY_RESPONSE ||
+    data.type !== HISTORY_SECTION_TYPE ||
+    data.mode !== HISTORY_SECTION_TIMELINE_MODE
+  ) {
+    return null
+  }
+
+  if (data.error === HISTORY_ERROR) {
+    const reason = parseEnum(FAILURE_REASONS, data.reason)
+    return {
+      msg: HISTORY_RESPONSE,
+      type: HISTORY_SECTION_TYPE,
+      mode: HISTORY_SECTION_TIMELINE_MODE,
+      error: HISTORY_ERROR,
+      ...(typeof data.documentId === 'string' ? { documentId: data.documentId } : {}),
+      ...(typeof data.tocId === 'string' ? { tocId: data.tocId } : {}),
+      ...(typeof data.beforeVersion === 'number' ? { beforeVersion: data.beforeVersion } : {}),
+      ...(typeof data.since === 'string' ? { since: data.since } : {}),
+      ...(reason ? { reason } : {})
+    }
+  }
+
+  if (typeof data.tocId !== 'string') return null
+
+  const entries: SectionTimelineEntry[] = []
+  if (Array.isArray(data.entries)) {
+    for (const rawEntry of data.entries) {
+      const parsed = parseSectionTimelineEntry(rawEntry)
+      if (parsed) entries.push(parsed)
+    }
+  }
+
+  const coverage = parseEnum(TIMELINE_COVERAGES, data.coverage) ?? 'unprinted'
+  const suggestedCompare = parseSuggestedCompare(data.suggestedCompare)
+
+  return {
+    msg: HISTORY_RESPONSE,
+    type: HISTORY_SECTION_TYPE,
+    mode: HISTORY_SECTION_TIMELINE_MODE,
+    tocId: data.tocId,
+    ...(typeof data.documentId === 'string' ? { documentId: data.documentId } : {}),
+    ...(typeof data.beforeVersion === 'number' ? { beforeVersion: data.beforeVersion } : {}),
+    ...(typeof data.since === 'string' ? { since: data.since } : {}),
+    headVersion: typeof data.headVersion === 'number' ? data.headVersion : null,
+    entries,
+    hasMoreOlder: data.hasMoreOlder === true,
+    nextBeforeVersion: typeof data.nextBeforeVersion === 'number' ? data.nextBeforeVersion : null,
+    coverage,
+    oldestTrackedVersion:
+      typeof data.oldestTrackedVersion === 'number' ? data.oldestTrackedVersion : null,
+    profiles: parseProfileMap(data.profiles) ?? {},
+    ...(suggestedCompare ? { suggestedCompare } : {}),
+    ...(data.degraded === true ? { degraded: true as const } : {})
+  }
+}
+
+export function sendHistorySectionTimelineRequest(
+  sender: HistoryStatelessSender,
+  params: {
+    documentId: string | undefined
+    tocId: string
+    since?: string | null
+    beforeVersion?: number
+  }
+): void {
+  sendStatelessJson(sender, {
+    msg: HISTORY_SECTION_TYPE,
+    mode: HISTORY_SECTION_TIMELINE_MODE,
+    documentId: params.documentId,
+    tocId: params.tocId,
+    ...(params.since ? { since: params.since } : {}),
+    ...(params.beforeVersion != null ? { beforeVersion: params.beforeVersion } : {})
+  })
 }

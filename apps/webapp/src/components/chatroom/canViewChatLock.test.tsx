@@ -26,6 +26,10 @@ jest.mock('@components/chatroom/components/MessageComposer/MessageComposer', () 
   }
 }))
 
+jest.mock('@components/chatroom/components/MessageComposer/hooks/useTiptapEditor', () => ({
+  useTiptapEditor: jest.fn()
+}))
+
 jest.mock('@components/chatroom/components/skeleton', () => ({
   ChatroomComposerSkeleton: () => <div data-testid="composer-skeleton" />
 }))
@@ -61,9 +65,10 @@ import { useDeleteMessageHandler } from '@components/chatroom/components/Message
 import { useMessageActionMenuItems } from '@components/chatroom/components/MessageCard/hooks/useMessageActionMenuItems'
 import { useReplyInThreadHandler } from '@components/chatroom/components/MessageCard/hooks/useReplyInThreadHandler'
 import { MessageCardProvider } from '@components/chatroom/components/MessageCard/MessageCardContext'
-import { useComposerSubmit } from '@components/chatroom/components/MessageComposer/hooks/useComposerSubmit'
+import { useComposerSession } from '@components/chatroom/components/MessageComposer/hooks/useComposerSession'
+import { useTiptapEditor } from '@components/chatroom/components/MessageComposer/hooks/useTiptapEditor'
 import { addMessageReaction } from '@components/chatroom/utils/messageReactionWrite'
-import { authStore, useChatStore, useStore } from '@stores'
+import { authStore, DOCKED_WINDOW_ID, useChatStore, useChatWindowsStore, useStore } from '@stores'
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import type { Profile, TGroupedMsgRow, TMsgRow } from '@types'
 import type { DocumentEffectiveRole, DocumentGeneralAccess } from '@utils/documentAccessPolicy'
@@ -139,8 +144,11 @@ function setDocumentAccess(args: {
 
 function seedChannelMembership(channelId: string, userId: string | null) {
   act(() => {
-    useChatStore.getState().setChatRoom('heading-1', 'doc-1')
-    useChatStore.getState().setOrUpdateChatRoom('channelId', channelId)
+    useChatWindowsStore.getState().openDocked({
+      headingId: 'heading-1',
+      documentId: 'doc-1',
+      channelId
+    })
     useChatStore.getState().bootstrapChannel(
       channelId,
       {
@@ -161,8 +169,11 @@ describe('Can view chatroom read-only lock', () => {
   beforeEach(() => {
     jest.clearAllMocks()
     useChatStore.getState().resetPadChatState()
-    useChatStore.getState().commitChatRoomClose({ clearMemories: true })
+    useChatWindowsStore.getState().resetAll()
     jest.mocked(useChatroomContext).mockReturnValue({
+      windowId: DOCKED_WINDOW_ID,
+      headingId: 'heading-1',
+      surface: 'docked',
       channelId: 'ch-1',
       variant: 'desktop',
       error: null,
@@ -455,27 +466,26 @@ describe('Can view chatroom read-only lock', () => {
       getHTML: () => '<p>Updated</p>',
       getText: () => 'Updated',
       view: { dom: document.createElement('div') },
-      chain: () => ({ clearContent: () => ({ run: jest.fn(), focus: () => ({ run: jest.fn() }) }) })
+      commands: { setContent: jest.fn() },
+      chain: () => ({
+        setContent: () => ({ focus: () => ({ run: jest.fn() }) }),
+        clearContent: () => ({ run: jest.fn(), focus: () => ({ run: jest.fn() }) })
+      })
     }
+    jest.mocked(useTiptapEditor).mockReturnValue(composerEditor as never)
+    act(() => {
+      useChatStore.getState().setEditMessageMemory('ch-1', ownMessage as never)
+    })
     const contextSend = jest.fn().mockResolvedValue('sent')
     const editSubmitHook = renderHook(() =>
-      useComposerSubmit({
+      useComposerSession({
+        windowId: DOCKED_WINDOW_ID,
         channelId: 'ch-1',
         workspaceId: 'doc-1',
         user: { id: 'viewer-1' },
-        editor: composerEditor as never,
         contextSend,
-        getReadyAttachments: () => [],
-        clearAttachments: jest.fn(),
-        releaseSentAttachments: () => jest.fn(),
-        flushRemovedPersistedStorage: jest.fn(),
-        replyMessageMemory: null,
-        editMessageMemory: ownMessage as never,
-        commentMessageMemory: null,
-        setReplyMsgMemory: jest.fn(),
-        setEditMsgMemory: jest.fn(),
-        setCommentMsgMemory: jest.fn(),
-        cancelPendingEditorDraftCapture: jest.fn()
+        isMobile: false,
+        editorRef: { current: null }
       })
     )
     await act(async () => {

@@ -1,4 +1,4 @@
-import { headingFoldPluginKey } from '@components/TipTap/extensions/heading-fold'
+import { isHeadingFolded } from '@components/TipTap/extensions/heading-fold'
 import { type DragStartEvent, PointerSensor, useSensor, useSensors } from '@dnd-kit/core'
 import { useStore } from '@stores'
 import type { TocItem } from '@types'
@@ -252,9 +252,8 @@ export function useTocDrag(items: TocItem[], listRef: RefObject<HTMLElement | nu
     commitTocMove(editor, plan)
 
     // A drop onto a folded row opens it, so the moved section stays in view.
-    if (target.kind === 'inside') {
-      const folded = headingFoldPluginKey.getState(editor.state)?.foldedIds.has(target.id)
-      if (folded) editor.commands.toggleFold(target.id)
+    if (target.kind === 'inside' && isHeadingFolded(editor.state, target.id)) {
+      editor.commands.toggleFold(target.id)
     }
 
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current)

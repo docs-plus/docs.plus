@@ -39,10 +39,10 @@ import ShortUniqueId from 'short-unique-id'
 import * as Y from 'yjs'
 
 import { ClearFormatting } from './clearFormatting'
-import { CaretFind, foldedIdsIncludingFind } from './extensions/caret-find'
+import { CaretFind } from './extensions/caret-find'
 import { CodeBlockLowlight } from './extensions/code-block-lowlight'
 import { HeadingFilter } from './extensions/heading-filter'
-import { HeadingFold, type HeadingFoldMeta, headingFoldPluginKey } from './extensions/heading-fold'
+import { HeadingFold } from './extensions/heading-fold'
 import { HeadingIdRepair } from './extensions/heading-id-repair'
 import { HeadingScale } from './extensions/heading-scale'
 import { HeadingActionsExtension } from './extensions/HeadingActions'
@@ -163,41 +163,23 @@ const Editor = ({
     // as the callable module export; the manager uses only methods a Marked has.
     Markdown.configure({ marked: new Marked() as unknown as typeof marked }),
 
-    TitleDocument,
+    TitleDocument.configure({ editable }),
 
     PadUniqueID.configure({
       attributeName: 'toc-id',
       types: [TIPTAP_NODES.HEADING_TYPE, TIPTAP_NODES.HYPERLINK_TYPE, TIPTAP_NODES.TABLE_TYPE],
       filterTransaction: (transaction: Transaction) => !isChangeOrigin(transaction),
       generateID: () => headingTableUid.stamp(16),
-      padId: docName
+      padId: docName,
+      updateDocument: editable
     }),
 
     HeadingScale,
     HeadingFold.configure({
-      documentId: docName
+      documentId: docName,
+      pruneStale: editable
     }),
-    HeadingFilter.configure({
-      foldAdapter: {
-        getFoldedIds: foldedIdsIncludingFind,
-        setTemporaryFolds: (tr, ids) => {
-          tr.setMeta(headingFoldPluginKey, {
-            type: 'set',
-            ids,
-            persist: false
-          } satisfies HeadingFoldMeta)
-          return tr
-        },
-        restoreFolds: (tr, savedIds) => {
-          tr.setMeta(headingFoldPluginKey, {
-            type: 'set',
-            ids: savedIds,
-            persist: true
-          } satisfies HeadingFoldMeta)
-          return tr
-        }
-      }
-    }),
+    HeadingFilter,
     CaretFind,
 
     Indent.configure({

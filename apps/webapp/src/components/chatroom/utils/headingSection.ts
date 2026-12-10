@@ -9,14 +9,6 @@ export type HeadingSectionMatch = {
   directContentEnd: number
 }
 
-/** Prefer the current chatroom window's heading (Floating cards own theirs) over docked state. */
-export function resolveActiveHeadingId(
-  ctxHeadingId: string | null | undefined,
-  dockedHeadingId: string | null | undefined
-): string | undefined {
-  return ctxHeadingId || dockedHeadingId || undefined
-}
-
 /** Locate a heading in the cached `outlineOf(doc)` walk and return its section bounds. */
 export function findHeadingSection(
   doc: ProseMirrorNode,

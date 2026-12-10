@@ -4,7 +4,7 @@ import type { Editor } from '@tiptap/core'
 import { NodeSelection } from '@tiptap/pm/state'
 import type { CommentAnchorV1, MediaCommentAnchor, TextCommentAnchor } from '@types'
 
-import { arriveAtHeading, revealHeadingSection } from './arriveAtHeading'
+import { arriveAtHeading, revealHeadingSection } from './padHeadingNavigation'
 import { scrollElementInMobilePadEditor } from './scrollMobilePadEditor'
 
 const BOTTOM_DOCK_TOP_PADDING_PX = 24

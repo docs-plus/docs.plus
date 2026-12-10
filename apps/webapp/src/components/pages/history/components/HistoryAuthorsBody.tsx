@@ -1,3 +1,4 @@
+import { resolveVersionMetadata } from '@components/pages/history/helpers'
 import { historySession } from '@components/pages/history/historySession'
 import { useHistoryAuthorDecorations } from '@components/pages/history/hooks/useHistoryAuthorDecorations'
 import { useHistoryAuthorship } from '@components/pages/history/hooks/useHistoryAuthorship'
@@ -56,15 +57,17 @@ function AuthorsBodySkeleton() {
 }
 
 export function HistoryAuthorsBody() {
-  const { editor, profiles, historyList, activeHistory, compareMode } = useHistoryStore(
-    useShallow((s) => ({
-      editor: s.editor,
-      profiles: s.profiles,
-      historyList: s.list,
-      activeHistory: s.active,
-      compareMode: s.compare.active
-    }))
-  )
+  const { editor, profiles, historyList, activeHistory, compareMode, timelineEntries } =
+    useHistoryStore(
+      useShallow((s) => ({
+        editor: s.editor,
+        profiles: s.profiles,
+        historyList: s.list,
+        activeHistory: s.active,
+        compareMode: s.compare.active,
+        timelineEntries: s.sectionScope.timelineEntries
+      }))
+    )
   const authorship = useHistoryAuthorship()
 
   const [selection, setSelection] = useState<string | null>(null)
@@ -143,7 +146,7 @@ export function HistoryAuthorsBody() {
 
   if (authorship.status === 'pending') return <AuthorsBodySkeleton />
 
-  const trigger = historyList.find((item) => item.version === activeHistory?.version)?.trigger
+  const trigger = resolveVersionMetadata(activeHistory, historyList, timelineEntries)?.trigger
   const triggerNote = trigger ? TRIGGER_NOTE[trigger] : undefined
 
   // `ranges === null` means the live doc's block types do not line up with the decoded

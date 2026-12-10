@@ -5,10 +5,10 @@ import { Icons } from '@icons'
 import { headingChat } from '@services/headingChat'
 import { padUrl } from '@services/padUrl'
 import { selectPresenceOthers } from '@services/workspacePresenceSync'
-import { selectDocumentId, useAuthStore, useChatStore, useStore } from '@stores'
+import { selectDocumentId, useAuthStore, useChatWindowsStore, useStore } from '@stores'
 import type { Transaction } from '@tiptap/pm/state'
-import { arriveAtHeading } from '@utils/arriveAtHeading'
 import { selectCallerUserId, selectDocumentEditingLocked } from '@utils/documentAccessPolicy'
+import { arriveAtHeading } from '@utils/padHeadingNavigation'
 import { formatDistanceToNow } from 'date-fns'
 import throttle from 'lodash/throttle'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -29,7 +29,8 @@ function formatLastEdited(value: string | Date | null | undefined): string {
 export const SectionDetailsTab = () => {
   const chatroomCtx = useOptionalChatroomContext()
   const listRef = chatroomCtx?.listRef
-  const headingId = useChatStore((state) => state.chatRoom.headingId ?? '')
+  const dockedHeadingId = useChatWindowsStore((state) => state.docked?.headingId ?? '')
+  const headingId = chatroomCtx?.headingId || dockedHeadingId
   const workspaceId = useStore(selectDocumentId)
   const metadata = useStore((state) => state.settings.metadata)
   const editor = useStore((state) => state.settings.editor.instance)

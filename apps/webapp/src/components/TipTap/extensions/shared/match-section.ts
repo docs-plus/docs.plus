@@ -1,6 +1,8 @@
 import { padUrlCore } from '@docs.plus/pad-url'
 import type { Node as PMNode } from '@tiptap/pm/model'
 
+import { getTocId } from './get-toc-id'
+
 interface TextMatch {
   from: number
   to: number
@@ -39,7 +41,7 @@ export function findAllSections(doc: PMNode): SectionInfo[] {
     if (child.type.name !== 'heading') continue
     if (i === 0) continue
 
-    const id = child.attrs['toc-id'] as string
+    const id = getTocId(child.attrs)
     if (!id) continue
 
     sections.push({

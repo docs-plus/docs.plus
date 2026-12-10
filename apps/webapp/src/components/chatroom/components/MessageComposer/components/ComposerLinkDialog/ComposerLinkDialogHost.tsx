@@ -1,4 +1,4 @@
-import { useChatStore } from '@stores'
+import { selectDockedHeadingId, useChatWindowsStore } from '@stores'
 import { AnimatePresence } from 'motion/react'
 import { useEffect } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -25,8 +25,8 @@ export function ComposerLinkDialogHost() {
       }))
     )
   const form = phase === 'create' ? create : phase === 'edit' ? edit : null
-  const headingId = useChatStore((s) => s.chatRoom.headingId)
-  const isChatroomOpen = useChatStore((s) => s.chatRoom.paneMode !== 'closed')
+  const headingId = useChatWindowsStore(selectDockedHeadingId)
+  const isChatroomOpen = useChatWindowsStore((s) => s.mobilePaneMode !== 'closed')
 
   useEffect(() => {
     const onPopState = () => handleComposerLinkDialogPopState()

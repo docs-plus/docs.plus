@@ -7,11 +7,15 @@ import * as Y from 'yjs'
 
 import {
   bindHistoryDecodeCache,
+  cacheHistoryWatchItem,
   clearHistoryDecodeCache,
   createHistoryDecodeCache,
   decodeHistorySnapshot,
   estimateClientIdsBytes,
   estimateDecodedDocBytes,
+  estimateWatchItemBytes,
+  evictHistoryDecodeCacheEntry,
+  getCachedHistoryWatchItem,
   getHistoryDecodeCacheStats
 } from './historyDecodeCache'
 
@@ -127,5 +131,108 @@ describe('historyDecodeCache', () => {
     resetHistoryOnSignOut()
     expect(getHistoryDecodeCacheStats().entries).toBe(0)
     expect(getHistoryDecodeCacheStats().bytes).toBe(0)
+  })
+
+  it('bounds cached history.watch snapshots under the same LRU budget and evicts them on cap, doc switch, and SIGNED_OUT', () => {
+    const v1Payload = encodeParagraphDoc(['watch-v1'], 11)
+    const v2Payload = encodeParagraphDoc(['watch-v2'], 22)
+    const v3Payload = encodeParagraphDoc(['watch-v3'], 33)
+
+    const cache = createHistoryDecodeCache({ maxEntries: 2 })
+    cache.bindDocument('doc-watch')
+
+    cache.cacheWatchItem({
+      version: 1,
+      createdAt: '2026-12-01T10:01:00.000Z',
+      commitMessage: 'First',
+      data: v1Payload
+    })
+    expect(cache.decode(1, v1Payload)).not.toBeNull()
+    expect(cache.getWatchItem(1)).toEqual({
+      version: 1,
+      createdAt: '2026-12-01T10:01:00.000Z',
+      commitMessage: 'First',
+      data: v1Payload
+    })
+
+    cache.cacheWatchItem({
+      version: 2,
+      createdAt: '2026-12-01T10:02:00.000Z',
+      data: v2Payload
+    })
+    expect(cache.stats().entries).toBe(2)
+
+    // Adding v3 evicts oldest entry (v1) atomically — both decoded and watch snapshot are gone.
+    cache.cacheWatchItem({
+      version: 3,
+      createdAt: '2026-12-01T10:03:00.000Z',
+      data: v3Payload
+    })
+    expect(cache.stats().entries).toBe(2)
+    expect(cache.getWatchItem(1)).toBeNull()
+    expect(cache.getWatchItem(2)?.version).toBe(2)
+    expect(cache.getWatchItem(3)?.version).toBe(3)
+
+    // Module singleton helpers clear on evict, doc switch, and SIGNED_OUT.
+    bindHistoryDecodeCache('doc-module-a')
+    cacheHistoryWatchItem({
+      version: 10,
+      createdAt: '2026-12-01T10:10:00.000Z',
+      data: v1Payload
+    })
+    expect(getCachedHistoryWatchItem(10)?.version).toBe(10)
+
+    evictHistoryDecodeCacheEntry(10)
+    expect(getCachedHistoryWatchItem(10)).toBeNull()
+
+    cacheHistoryWatchItem({
+      version: 11,
+      createdAt: '2026-12-01T10:11:00.000Z',
+      data: v2Payload
+    })
+    bindHistoryDecodeCache('doc-module-b')
+    expect(getCachedHistoryWatchItem(11)).toBeNull()
+
+    cacheHistoryWatchItem({
+      version: 12,
+      createdAt: '2026-12-01T10:12:00.000Z',
+      data: v3Payload
+    })
+    resetHistoryOnSignOut()
+    expect(getCachedHistoryWatchItem(12)).toBeNull()
+  })
+
+  it('preserves an already-cached watchItem when a later decode() exceeds maxBytes', () => {
+    const payload = encodeParagraphDoc(['paragraph-a', 'paragraph-b', 'paragraph-c'], 77)
+    const item = {
+      version: 9,
+      createdAt: '2026-12-01T10:09:00.000Z',
+      data: payload
+    }
+
+    const probe = createHistoryDecodeCache()
+    const probed = probe.decode(9, payload)!
+    const decodedBytes =
+      estimateDecodedDocBytes(probed.doc, payload.length) + estimateClientIdsBytes(probed.clientIds)
+    const watchItemBytes = estimateWatchItemBytes(item)
+
+    // Pick a budget strictly between watchItemBytes and decodedBytes.
+    expect(decodedBytes).toBeGreaterThan(watchItemBytes)
+    const cap = watchItemBytes + Math.floor((decodedBytes - watchItemBytes) / 2)
+    expect(cap).toBeGreaterThanOrEqual(watchItemBytes)
+    expect(cap).toBeLessThan(decodedBytes)
+
+    const cache = createHistoryDecodeCache({ maxBytes: cap })
+    cache.bindDocument('doc-oversize-decode')
+    cache.cacheWatchItem(item)
+    expect(cache.getWatchItem(9)).toEqual(item)
+    expect(cache.stats().bytes).toBe(watchItemBytes)
+
+    // Oversized decode returns the decoded doc uncached WITHOUT destroying the cached watchItem.
+    const decoded = cache.decode(9, payload)
+    expect(decoded).not.toBeNull()
+    expect(cache.getWatchItem(9)).toEqual(item)
+    expect(cache.stats().entries).toBe(1)
+    expect(cache.stats().bytes).toBe(watchItemBytes)
   })
 })

@@ -10,14 +10,10 @@ type HistorySidebarRowItemProps = HistorySidebarRowHandlers & { row: SidebarRow 
 
 export const HistorySidebarRowItem = memo(function HistorySidebarRowItem({
   row,
-  activeVersion,
-  latestVersion,
   openDays,
   onToggleDay,
   onToggleSession,
-  onSelectVersion,
-  comparePick,
-  disableActivePick
+  ...rowOptions
 }: HistorySidebarRowItemProps) {
   switch (row.kind) {
     case 'day-header': {
@@ -43,14 +39,7 @@ export const HistorySidebarRowItem = memo(function HistorySidebarRowItem({
     case 'single-version':
       return (
         <div className="px-3 py-1">
-          <HistorySingleVersionRow
-            version={row.version}
-            activeVersion={activeVersion}
-            latestVersion={latestVersion}
-            onSelectVersion={onSelectVersion}
-            comparePick={comparePick}
-            disableActivePick={disableActivePick}
-          />
+          <HistorySingleVersionRow version={row.version} {...rowOptions} />
         </div>
       )
 
@@ -60,12 +49,8 @@ export const HistorySidebarRowItem = memo(function HistorySidebarRowItem({
           <HistorySessionRow
             session={row.session}
             expanded={row.expanded}
-            activeVersion={activeVersion}
-            latestVersion={latestVersion}
             onToggleSession={onToggleSession}
-            onSelectVersion={onSelectVersion}
-            comparePick={comparePick}
-            disableActivePick={disableActivePick}
+            {...rowOptions}
           />
         </div>
       )

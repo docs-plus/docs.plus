@@ -1,12 +1,12 @@
 import { Icons } from '@icons'
-import { selectDocumentId, useChatStore, useStore } from '@stores'
+import { selectDockedHeadingId, selectDocumentId, useChatWindowsStore, useStore } from '@stores'
 import React from 'react'
 
 import { useHeadingBreadcrumbPath } from '../hooks/useHeadingBreadcrumbPath'
 import { ChatroomBreadcrumbSkeleton } from './skeleton'
 
 const BreadcrumbMobile = () => {
-  const headingId = useChatStore((state) => state.chatRoom.headingId)
+  const headingId = useChatWindowsStore(selectDockedHeadingId)
   const headingPath = useHeadingBreadcrumbPath()
 
   const workspaceId = useStore(selectDocumentId)

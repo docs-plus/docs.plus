@@ -9,9 +9,10 @@ import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
 import { padOverlays } from '@services/padOverlays'
 import {
+  DOCKED_WINDOW_ID,
   selectDocumentId,
   useChatStore,
-  useFloatingWindowsStore,
+  useChatWindowsStore,
   useHistoryStore,
   useStore
 } from '@stores'
@@ -35,12 +36,12 @@ const DesktopLayout = () => {
   const deviceClass = isMobile ? 'm_mobile' : 'm_desktop'
   const { isHistory } = useHistoryHash()
 
-  // Clear floating tray cleanly on pad switch.
+  // Clear chat windows cleanly on pad switch.
   useEffect(() => {
     if (!documentId) return
-    const currentFloatDoc = useFloatingWindowsStore.getState().documentId
-    if (currentFloatDoc && currentFloatDoc !== documentId) {
-      useFloatingWindowsStore.getState().resetAll(documentId)
+    const currentWinDoc = useChatWindowsStore.getState().documentId
+    if (currentWinDoc && currentWinDoc !== documentId) {
+      useChatWindowsStore.getState().resetAll(documentId)
     }
   }, [documentId])
 
@@ -50,14 +51,22 @@ const DesktopLayout = () => {
     if (!documentId) return
     if (isHistory) {
       composerEditorRegistry.flushAllDrafts()
-      useFloatingWindowsStore.getState().stashForHistory(documentId)
+      useChatWindowsStore.getState().stashForHistory(documentId)
       padOverlays.dismissTransient()
-      const pending = useHistoryStore.getState().pendingCompare
-      if (pending?.kind === 'section' && pending.returnToHeadingChat) return
+      const historyState = useHistoryStore.getState()
+      const pending = historyState.pendingCompare
+      if (
+        historyState.returnToHeadingChat?.documentId === documentId ||
+        (pending?.kind === 'section' &&
+          pending.documentId === documentId &&
+          pending.returnToHeadingChat)
+      ) {
+        return
+      }
       headingChat.setLayout('reveal-document', { silent: true })
       return
     }
-    useFloatingWindowsStore
+    useChatWindowsStore
       .getState()
       .restoreFromHistory(documentId, useDesktopPadGeometry.getState().editorWidth)
   }, [documentId, isHistory])
@@ -71,10 +80,11 @@ const DesktopLayout = () => {
     if (chat.emojiPicker.eventType === 'reactToMessage') {
       addMessageReaction(message, native)
     } else {
-      const targetWindowId = chat.emojiPicker.targetWindowId
-      const targetEditor =
-        (targetWindowId ? composerEditorRegistry.get(targetWindowId) : null) ??
-        chat.chatRoom.editorInstance
+      const targetWindowId =
+        chat.emojiPicker.targetWindowId ??
+        useChatWindowsStore.getState().activeWindowId ??
+        DOCKED_WINDOW_ID
+      const targetEditor = composerEditorRegistry.get(targetWindowId)
       targetEditor?.commands.insertContent(native)
     }
     chat.closeEmojiPicker()

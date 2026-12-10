@@ -1,5 +1,7 @@
 import type { EffectiveDesktopChatLayout } from '@services/desktopPadGeometry'
 
+import { maxOpenFloatsForViewport } from '../stores/chat/chatWindowsMachine'
+
 export const FLOAT_CARD_DEFAULT_WIDTH = 328
 export const FLOAT_CARD_WIDE_WIDTH = 360
 export const SHADED_BAR_WIDTH_FINE = 200
@@ -66,7 +68,7 @@ export function solveFloatingTraySlots(input: FloatingTraySlotInput): FloatingTr
 
   const stageW = tocIsRail ? editorW : Math.max(0, editorW - tocW)
   const availW = Math.max(0, stageW - TRAY_EDGE_PADDING_PX * 2)
-  const maxOpen = editorW >= 1280 ? 2 : 1
+  const maxOpen = maxOpenFloatsForViewport(editorW)
 
   const safeOpen = Math.min(Math.max(0, openCount), maxOpen)
   const safeShaded = Math.max(0, shadedCount)

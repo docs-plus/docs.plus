@@ -1,13 +1,16 @@
 import * as toast from '@components/toast'
-import { INITIAL_HISTORY_COMPARE, useHistoryStore } from '@stores'
+import { type HistorySessionState, INITIAL_HISTORY_COMPARE, useHistoryStore } from '@stores'
 import type { HistoryItem, VersionFailureReason } from '@types'
-import { logger } from '@utils/logger'
 
+import {
+  cacheHistoryWatchItem,
+  decodeHistorySnapshot,
+  evictHistoryDecodeCacheEntry
+} from '../historyDecodeCache'
 import {
   clearHistoryHash,
   normalizeToPlainHistoryHash,
   parseHistoryHash,
-  pickHistoryListItem,
   replaceHistoryHashVersion
 } from '../historyShareUrl'
 import {
@@ -19,13 +22,9 @@ import {
   type HistoryWatchResponsePayload,
   parseHistoryStatelessPayload
 } from '../historyStatelessWire'
-import {
-  applyDecodedToEditor,
-  HISTORY_DECODE_FAILED_MESSAGE,
-  mergeHistoryListReply
-} from './listMerge'
-
-export { applyDecodedToEditor, HISTORY_DECODE_FAILED_MESSAGE, mergeHistoryListReply }
+import type { HistoryDeepLinkWalker } from './deepLinkWalker'
+import { mergeHistoryListReply } from './listMerge'
+import { applySnapshotToEditor } from './snapshotApply'
 
 const REVERT_FAILURE_MESSAGE: Record<VersionFailureReason, string> = {
   unauthorized: 'Sign in to restore a version.',
@@ -44,57 +43,113 @@ export interface HistoryWireHandlerDeps {
   isDisposed: () => boolean
   getDocumentId: () => string | undefined
   getLocationHash: () => string
-  isDeepLinkWalk: (list: readonly HistoryItem[]) => boolean
-  hasDeepLinkRetried: () => boolean
-  setDeepLinkRetried: (retried: boolean) => void
-  cancelDeepLinkWalk: () => void
-  pageTowardDeepLink: () => void
+  deepLinkWalker: HistoryDeepLinkWalker
   clearRestoreTimer: () => void
   requestSilentListRefresh: () => void
-  watch: (version: number, options?: { updateUrl?: boolean }) => void
-  openListTarget: (list: readonly HistoryItem[]) => void
-  openResolvedTarget: (list: readonly HistoryItem[]) => void
+  watch: (
+    version: number,
+    options?: {
+      updateUrl?: boolean
+      extraPatch?: (s: HistorySessionState) => Partial<HistorySessionState>
+    }
+  ) => void
 }
 
 export function createHistoryWireHandlers(deps: HistoryWireHandlerDeps) {
-  const clearEmptyHistory = (notify: () => void): void => {
+  const clearEmptyHistory = (
+    notify?: () => void,
+    extraPatch?: Partial<HistorySessionState>
+  ): void => {
     useHistoryStore.setState({
       pendingWatchVersion: null,
       list: [],
       active: null,
-      loading: false
+      appliedVersion: null,
+      loading: false,
+      ...extraPatch
     })
-    notify()
+    notify?.()
     normalizeToPlainHistoryHash()
   }
 
-  const applySnapshot = (item: HistoryItem, logMessage: string): void => {
+  const failPendingCompareBase = (state: HistorySessionState, wholeDocMessage: string): void => {
+    useHistoryStore.setState({ compare: INITIAL_HISTORY_COMPARE })
+    toast.Error(
+      state.sectionScope.tocId != null
+        ? 'Could not load the changes for this section.'
+        : wholeDocMessage
+    )
+  }
+
+  const applySnapshot = (
+    item: HistoryItem,
+    logMessage: string,
+    extraPatch?: Partial<HistorySessionState>
+  ): void => {
     const state = useHistoryStore.getState()
-    const sameAsCompareA = state.compare.active && state.compare.baseItem?.version === item.version
-    const result = applyDecodedToEditor(state.editor, item)
-
-    if (result === 'decode_failed') {
-      logger.error(logMessage)
-      toast.Error(HISTORY_DECODE_FAILED_MESSAGE)
-    }
-
-    useHistoryStore.setState({
-      active: item,
-      pendingWatchVersion: null,
-      ...(sameAsCompareA ? { compare: INITIAL_HISTORY_COMPARE } : {}),
-      ...(result !== 'no_editor' ? { loading: false } : {})
+    const sameAsCompareA =
+      state.compare.active &&
+      (state.compare.baseItem?.version === item.version ||
+        state.compare.pendingBaseVersion === item.version)
+    applySnapshotToEditor({
+      editor: state.editor,
+      item,
+      logMessage,
+      cacheOnSuccess: true,
+      statePatch: {
+        active: item,
+        pendingWatchVersion: null,
+        ...(sameAsCompareA ? { compare: INITIAL_HISTORY_COMPARE } : {}),
+        ...extraPatch
+      }
     })
   }
 
+  const handleWatchSlotMiss = (
+    state: HistorySessionState,
+    echoedVersion: number | undefined,
+    compareErrorMessage: string,
+    watchErrorMessage?: string
+  ): void => {
+    if (echoedVersion != null && echoedVersion === state.compare.pendingBaseVersion) {
+      failPendingCompareBase(state, compareErrorMessage)
+      return
+    }
+    const pending = state.pendingWatchVersion
+    if (pending == null || (echoedVersion != null && echoedVersion !== pending)) return
+    if (watchErrorMessage) toast.Error(watchErrorMessage)
+    recoverAfterWatchFailure(pending)
+  }
+
   const recoverAfterWatchFailure = (failedVersion: number | null): void => {
-    const list = useHistoryStore.getState().list
+    const state = useHistoryStore.getState()
+    const list = state.list
+    const wasInspectedFailed =
+      failedVersion != null && state.sectionScope.inspectedEditVersion === failedVersion
+    const hashHasFailedVersion =
+      failedVersion != null && parseHistoryHash(deps.getLocationHash()).version === failedVersion
+    const syncRecoveryUrl = wasInspectedFailed || hashHasFailedVersion
+    const makeInspectReset = (s: HistorySessionState): Partial<HistorySessionState> =>
+      wasInspectedFailed
+        ? {
+            compare: INITIAL_HISTORY_COMPARE,
+            sectionScope: { ...s.sectionScope, inspectedEditVersion: null }
+          }
+        : {}
+
     const head = list[0]
     if (!head) {
-      useHistoryStore.setState({ pendingWatchVersion: null, loading: false })
+      useHistoryStore.setState((s) => ({
+        pendingWatchVersion: null,
+        loading: false,
+        ...makeInspectReset(s)
+      }))
       return
     }
 
-    const sidebarItem = pickHistoryListItem(list, failedVersion) ?? head
+    const sidebarItem =
+      (failedVersion != null ? list.find((item) => item.version === failedVersion) : undefined) ??
+      head
     const shouldEvict =
       sidebarItem.data == null && failedVersion != null && sidebarItem.version === failedVersion
 
@@ -106,36 +161,37 @@ export function createHistoryWireHandlers(deps: HistoryWireHandlerDeps) {
       toast.Error("That version isn't available anymore")
       target = nextList[0]
       if (!target) {
-        useHistoryStore.setState({
-          list: nextList,
-          active: null,
-          pendingWatchVersion: null,
-          loading: false
-        })
-        normalizeToPlainHistoryHash()
+        clearEmptyHistory(undefined, makeInspectReset(state))
         return
       }
     }
 
+    const recoveryPatch = (s: HistorySessionState): Partial<HistorySessionState> => ({
+      ...(nextList ? { list: nextList } : {}),
+      ...makeInspectReset(s)
+    })
+
     if (target.data != null) {
-      if (nextList) useHistoryStore.setState({ list: nextList })
+      if (syncRecoveryUrl) replaceHistoryHashVersion(target.version)
       applySnapshot(
         target,
         shouldEvict
           ? 'History: could not decode fallback row after eviction'
-          : 'History: could not decode list row after watch failed'
+          : 'History: could not decode list row after watch failed',
+        recoveryPatch(state)
       )
       return
     }
 
-    useHistoryStore.setState({ ...(nextList ? { list: nextList } : {}), active: target })
-    deps.watch(target.version, { updateUrl: false })
+    deps.watch(target.version, {
+      updateUrl: syncRecoveryUrl,
+      extraPatch: (s) => ({ ...recoveryPatch(s), active: target })
+    })
   }
 
   const handleHistoryFailed = (payload: HistoryFailedResponsePayload): void => {
     const failedType = payload.type
     const state = useHistoryStore.getState()
-    const failedVersion = state.pendingWatchVersion
 
     if (failedType === 'history.revert') {
       deps.clearRestoreTimer()
@@ -150,38 +206,51 @@ export function createHistoryWireHandlers(deps: HistoryWireHandlerDeps) {
 
     if (failedType === 'history.watch') {
       if (payload.reason === 'rate-limited') {
-        const watchRefused = state.pendingWatchVersion != null
-        const dropEmptyCompare = state.compare.active && state.compare.baseItem == null
+        const refusedB =
+          state.pendingWatchVersion != null &&
+          (payload.version == null || payload.version === state.pendingWatchVersion)
+        const refusedA =
+          state.compare.pendingBaseVersion != null &&
+          (payload.version == null || payload.version === state.compare.pendingBaseVersion)
+        if (!refusedB && !refusedA) return
+
+        const dropInspectCompare =
+          refusedB &&
+          state.sectionScope.inspectedEditVersion != null &&
+          state.sectionScope.inspectedEditVersion === state.pendingWatchVersion
+        const dropSameAsActiveCompare =
+          refusedB &&
+          state.compare.active &&
+          state.active != null &&
+          (state.compare.baseItem?.version === state.active.version ||
+            state.compare.pendingBaseVersion === state.active.version)
+        const dropEmptyCompare = refusedA && state.compare.active && state.compare.baseItem == null
+
         useHistoryStore.setState((s) => ({
-          pendingWatchVersion: null,
-          loading: false,
-          compare: dropEmptyCompare
-            ? INITIAL_HISTORY_COMPARE
-            : { ...s.compare, pendingBaseVersion: null }
+          ...(refusedB ? { pendingWatchVersion: null, loading: false } : {}),
+          pendingCompare: null,
+          ...(dropInspectCompare || dropSameAsActiveCompare || dropEmptyCompare
+            ? { compare: INITIAL_HISTORY_COMPARE }
+            : refusedA
+              ? { compare: { ...s.compare, pendingBaseVersion: null } }
+              : {}),
+          ...(dropInspectCompare
+            ? { sectionScope: { ...s.sectionScope, inspectedEditVersion: null } }
+            : {})
         }))
-        if (
-          watchRefused &&
-          state.active &&
-          parseHistoryHash(deps.getLocationHash()).version != null
-        ) {
+        if (refusedB && state.active && parseHistoryHash(deps.getLocationHash()).version != null) {
           replaceHistoryHashVersion(state.active.version)
         }
         toast.Info('Too many versions opened at once. Wait a moment and try again.')
         return
       }
 
-      if (payload.version != null && payload.version === state.compare.pendingBaseVersion) {
-        const wasSection = state.compare.sectionTocId != null
-        useHistoryStore.setState({ compare: INITIAL_HISTORY_COMPARE })
-        toast.Error(
-          wasSection ? 'Could not load the changes for this section.' : "Can't compare this version"
-        )
-        return
-      }
-
-      if (payload.version != null && payload.version !== failedVersion) return
-      toast.Error('Could not open this version. Try another or go back to the editor.')
-      recoverAfterWatchFailure(failedVersion)
+      handleWatchSlotMiss(
+        state,
+        payload.version,
+        "Can't compare this version",
+        'Could not open this version. Try another or go back to the editor.'
+      )
       return
     }
 
@@ -197,15 +266,7 @@ export function createHistoryWireHandlers(deps: HistoryWireHandlerDeps) {
             pagination: { ...s.pagination, pendingOlderBefore: null }
           }))
         }
-        if (deps.isDeepLinkWalk(state.list)) {
-          if (payload.reason === 'rate-limited' && !deps.hasDeepLinkRetried()) {
-            deps.setDeepLinkRetried(true)
-            deps.pageTowardDeepLink()
-          } else {
-            deps.openResolvedTarget(state.list)
-          }
-          return
-        }
+        if (deps.deepLinkWalker.onListFailure(state.list, payload.reason)) return
         if (payload.reason !== 'rate-limited') toast.Error('Could not load older versions.')
         return
       }
@@ -245,7 +306,7 @@ export function createHistoryWireHandlers(deps: HistoryWireHandlerDeps) {
       return
     }
 
-    const walking = deps.isDeepLinkWalk(state.list)
+    const walking = deps.deepLinkWalker.isWalking(state.list)
     const merged = mergeHistoryListReply(state, raw, payload.since)
     if (merged.kind === 'ignore') return
 
@@ -255,10 +316,7 @@ export function createHistoryWireHandlers(deps: HistoryWireHandlerDeps) {
         profiles: merged.profiles,
         pagination: merged.pagination
       })
-      if (walking) {
-        deps.setDeepLinkRetried(false)
-        deps.openListTarget(merged.list)
-      }
+      if (walking) deps.deepLinkWalker.onOlderPageArrived(merged.list)
       return
     }
 
@@ -281,8 +339,8 @@ export function createHistoryWireHandlers(deps: HistoryWireHandlerDeps) {
     })
 
     if (silent || state.pendingWatchVersion != null) return
-    deps.cancelDeepLinkWalk()
-    deps.openListTarget(merged.list)
+    deps.deepLinkWalker.cancel()
+    deps.deepLinkWalker.openListTarget(merged.list)
   }
 
   const handleHistoryWatch = (payload: HistoryWatchResponsePayload): void => {
@@ -293,6 +351,12 @@ export function createHistoryWireHandlers(deps: HistoryWireHandlerDeps) {
 
     // Compare's A side rides the same watch channel, so claim it before B.
     if (response != null && pendingCompare != null && pendingCompare === response.version) {
+      if (!response.data || !decodeHistorySnapshot(response.version, response.data)) {
+        evictHistoryDecodeCacheEntry(response.version)
+        failPendingCompareBase(state, "Can't compare this version")
+        return
+      }
+      cacheHistoryWatchItem(response)
       useHistoryStore.setState((s) => ({
         compare: { ...s.compare, pendingBaseVersion: null, baseItem: response }
       }))
@@ -300,18 +364,7 @@ export function createHistoryWireHandlers(deps: HistoryWireHandlerDeps) {
     }
 
     if (response == null) {
-      if (payload.version != null && payload.version === pendingCompare) {
-        const wasSection = state.compare.sectionTocId != null
-        useHistoryStore.setState({ compare: INITIAL_HISTORY_COMPARE })
-        toast.Error(
-          wasSection
-            ? 'Could not load the changes for this section.'
-            : 'Could not load the version to compare against.'
-        )
-        return
-      }
-      if (payload.version != null && payload.version !== pending) return
-      recoverAfterWatchFailure(pending)
+      handleWatchSlotMiss(state, payload.version, 'Could not load the version to compare against.')
       return
     }
 

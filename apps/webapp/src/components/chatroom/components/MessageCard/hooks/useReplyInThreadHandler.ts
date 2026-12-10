@@ -1,10 +1,7 @@
 import { useOptionalChatroomContext } from '@components/chatroom/chatroomContextBase'
-import {
-  findHeadingSection,
-  resolveActiveHeadingId
-} from '@components/chatroom/utils/headingSection'
+import { findHeadingSection } from '@components/chatroom/utils/headingSection'
 import { headingChat } from '@services/headingChat'
-import { useChatStore, useStore } from '@stores'
+import { selectDockedHeadingId, useChatWindowsStore, useStore } from '@stores'
 import { TIPTAP_NODES, TMsgRow, TRANSACTION_META } from '@types'
 import { isDocumentEditingLocked } from '@utils/documentAccessPolicy'
 import { useCallback } from 'react'
@@ -26,8 +23,8 @@ const createHeadingNodeJson = (messageContent: string, headingLevel: number) => 
 
 export const useReplyInThreadHandler = () => {
   const chatroomCtx = useOptionalChatroomContext()
-  const dockedHeadingId = useChatStore((state) => state.chatRoom.headingId)
-  const activeHeadingId = resolveActiveHeadingId(chatroomCtx?.headingId, dockedHeadingId)
+  const dockedHeadingId = useChatWindowsStore(selectDockedHeadingId)
+  const activeHeadingId = chatroomCtx?.headingId || dockedHeadingId
 
   const replyInThreadHandler = useCallback(
     (message: TMsgRow) => {

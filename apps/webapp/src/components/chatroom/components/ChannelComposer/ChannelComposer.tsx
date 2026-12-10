@@ -3,13 +3,13 @@ import { Icons } from '@icons'
 import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
 import { useAuthStore, useChatStore, useStore } from '@stores'
-import { arriveAtHeading } from '@utils/arriveAtHeading'
 import {
   canRoleComment,
   selectCallerUserId,
   selectCanComment,
   selectDocumentEffectiveRole
 } from '@utils/documentAccessPolicy'
+import { arriveAtHeading } from '@utils/padHeadingNavigation'
 import { twMerge } from '@utils/twMerge'
 
 import MsgComposer from '../MessageComposer/MessageComposer'
@@ -31,7 +31,8 @@ const ChannelComposerWrapper = ({ children, className }: ChannelComposerProps) =
 )
 
 const AccessControl = () => {
-  const { channelId, error, isChannelDataLoaded, isFeedReady, variant } = useChatroomContext()
+  const { channelId, headingId, surface, error, isChannelDataLoaded, isFeedReady, variant } =
+    useChatroomContext()
   const user = useAuthStore((state) => state.profile)
   const callerUserId = useAuthStore(selectCallerUserId)
   const effectiveRole = useStore((state) =>
@@ -43,7 +44,6 @@ const AccessControl = () => {
   const effectiveLayout = useDesktopPadGeometry((g) => g.effectiveLayout)
   const inspectorMode = useDesktopPadGeometry((g) => g.inspectorMode)
   const inspectorTab = useDesktopPadGeometry((g) => g.inspectorTab)
-  const headingId = useChatStore((state) => state.chatRoom.headingId)
   const channelSettings = useChatStore(
     (state) => state.workspaceSettings.channels.get(channelId) ?? null
   )
@@ -58,6 +58,7 @@ const AccessControl = () => {
         effectiveLayout === 'full' && inspectorMode !== 'closed' && inspectorTab === 'section'
       const showViewInDoc =
         variant === 'desktop' &&
+        surface !== 'floating' &&
         effectiveLayout === 'full' &&
         Boolean(headingId) &&
         !sectionDetailsOpen

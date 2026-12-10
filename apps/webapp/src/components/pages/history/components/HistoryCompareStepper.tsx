@@ -12,26 +12,22 @@ type HistoryCompareStepperProps = {
   className?: string
 }
 
-/**
- * O(1) change stepper for desktop and mobile History Compare bars.
- * Announces stepped positions and empty diffs outside `.ProseMirror` via `AppLiveAnnouncer`.
- */
 export function HistoryCompareStepper({ variant, className }: HistoryCompareStepperProps) {
   const {
     compareSteps,
     compareActiveStepIndex,
     pendingCompareVersion,
     compareBaseItem,
-    compareSectionTocId,
-    compareSectionStatus
+    sectionTocId,
+    sectionStatus
   } = useHistoryStore(
     useShallow((s) => ({
       compareSteps: s.compare.steps,
       compareActiveStepIndex: s.compare.activeStepIndex,
       pendingCompareVersion: s.compare.pendingBaseVersion,
       compareBaseItem: s.compare.baseItem,
-      compareSectionTocId: s.compare.sectionTocId,
-      compareSectionStatus: s.compare.sectionStatus
+      sectionTocId: s.sectionScope.tocId,
+      sectionStatus: s.sectionScope.sectionStatus
     }))
   )
 
@@ -57,15 +53,12 @@ export function HistoryCompareStepper({ variant, className }: HistoryCompareStep
   }
 
   if (!compareBaseItem) return null
+  if (sectionStatus === 'not-in-active' || sectionStatus === 'duplicate') return null
 
   if (total === 0) {
-    const emptyLabel =
-      compareSectionTocId && compareSectionStatus !== 'not-in-baseline'
-        ? 'No changes in this section'
-        : 'No changes between these versions'
+    const emptyLabel = sectionTocId ? '0 changes' : 'No changes between these versions'
     return (
       <span
-        role="status"
         className={twMerge('text-base-content/60 shrink-0 text-xs whitespace-nowrap', className)}>
         {emptyLabel}
       </span>

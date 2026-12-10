@@ -1,7 +1,9 @@
+import { useOptionalChatroomContext } from '@components/chatroom/chatroomContextBase'
+import { composerEditorRegistry } from '@components/chatroom/services/composerEditorRegistry'
 import { Avatar } from '@components/ui/Avatar'
 import Button from '@components/ui/Button'
 import { usePresentUsers } from '@hooks/usePresentUsers'
-import { useAuthStore, useChatStore, useStore } from '@stores'
+import { DOCKED_WINDOW_ID, useAuthStore, useChatStore, useStore } from '@stores'
 import { selectCallerUserId, selectCanComment } from '@utils/documentAccessPolicy'
 import { useMemo } from 'react'
 
@@ -11,8 +13,8 @@ import {
   projectChannelPeopleGroups
 } from './utils/projectChannelPeopleGroups'
 
-function insertMentionIntoComposer(id: string, username: string): void {
-  const editor = useChatStore.getState().chatRoom.editorInstance
+function insertMentionIntoComposer(windowId: string, id: string, username: string): void {
+  const editor = composerEditorRegistry.get(windowId)
   if (!editor || editor.isDestroyed) return
 
   const { $from } = editor.state.selection
@@ -30,7 +32,15 @@ function insertMentionIntoComposer(id: string, username: string): void {
     .run()
 }
 
-const PersonRow = ({ person, canMention }: { person: PersonEntry; canMention: boolean }) => (
+const PersonRow = ({
+  person,
+  canMention,
+  windowId
+}: {
+  person: PersonEntry
+  canMention: boolean
+  windowId: string
+}) => (
   <li className="flex items-center gap-2.5 py-1.5">
     <Avatar
       face={{
@@ -58,7 +68,7 @@ const PersonRow = ({ person, canMention }: { person: PersonEntry; canMention: bo
       <Button
         variant="ghost"
         size="xs"
-        onClick={() => insertMentionIntoComposer(person.id, person.username!)}
+        onClick={() => insertMentionIntoComposer(windowId, person.id, person.username!)}
         aria-label={`Mention ${person.displayName}`}
         className="text-base-content/70 hover:text-base-content hover:bg-base-300/70 rounded-field shrink-0 px-2 text-xs font-medium">
         @Mention
@@ -70,11 +80,13 @@ const PersonRow = ({ person, canMention }: { person: PersonEntry; canMention: bo
 const PeopleGroup = ({
   title,
   people,
-  canMention
+  canMention,
+  windowId
 }: {
   title: string
   people: readonly PersonEntry[]
   canMention: boolean
+  windowId: string
 }) => {
   if (people.length === 0) return null
   return (
@@ -84,7 +96,7 @@ const PeopleGroup = ({
       </h3>
       <ul className="divide-base-300/40 divide-y">
         {people.map((person) => (
-          <PersonRow key={person.id} person={person} canMention={canMention} />
+          <PersonRow key={person.id} person={person} canMention={canMention} windowId={windowId} />
         ))}
       </ul>
     </section>
@@ -112,6 +124,8 @@ export function useChannelPeopleGroups(channelId: string, headingId: string): Ch
 }
 
 export const PeopleDetailsTab = ({ groups }: { groups: ChannelPeopleGroups }) => {
+  const chatroomCtx = useOptionalChatroomContext()
+  const windowId = chatroomCtx?.windowId ?? DOCKED_WINDOW_ID
   const callerUserId = useAuthStore(selectCallerUserId)
   const canComment = useStore((state) => selectCanComment(state.settings, callerUserId))
   const { inChannel, activeInDoc, collaborators, totalCount } = groups
@@ -122,9 +136,24 @@ export const PeopleDetailsTab = ({ groups }: { groups: ChannelPeopleGroups }) =>
         <p className="text-base-content/60 text-sm">No active participants yet.</p>
       ) : (
         <>
-          <PeopleGroup title="In this channel" people={inChannel} canMention={canComment} />
-          <PeopleGroup title="Active in document" people={activeInDoc} canMention={canComment} />
-          <PeopleGroup title="All collaborators" people={collaborators} canMention={canComment} />
+          <PeopleGroup
+            title="In this channel"
+            people={inChannel}
+            canMention={canComment}
+            windowId={windowId}
+          />
+          <PeopleGroup
+            title="Active in document"
+            people={activeInDoc}
+            canMention={canComment}
+            windowId={windowId}
+          />
+          <PeopleGroup
+            title="All collaborators"
+            people={collaborators}
+            canMention={canComment}
+            windowId={windowId}
+          />
         </>
       )}
     </div>

@@ -3,7 +3,7 @@ import { Tooltip } from '@components/ui/Tooltip'
 import { Icons } from '@icons'
 import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { useSectionChanges } from '@services/sectionChanges'
-import { useChatStore, useFocusedHeadingStore } from '@stores'
+import { selectDockedHeadingId, useChatWindowsStore, useFocusedHeadingStore } from '@stores'
 import type { TocItem } from '@types'
 import { MOTION_OVERLAY_IN_MS, prefersReducedMotion } from '@utils/motion'
 import { twMerge } from '@utils/twMerge'
@@ -28,6 +28,7 @@ import {
 } from './rail/planRail'
 import { TocSectionPreview } from './rail/TocSectionPreview'
 import { type RailPreviewApi, useRailPreview } from './rail/useRailPreview'
+import { escapeAttrValue } from './tocDom'
 
 const RAIL_USER_SCROLL_LOCK_MS = 800
 const TICK_HOVER_SLOP_PX = 72
@@ -237,65 +238,62 @@ function useTickHoverProximity(
 
 function useRailViewport(
   navRef: RefObject<HTMLElement | null>,
-  itemCount: number,
   onNavResizeRef: RefObject<(() => void) | null>
 ) {
   const [viewport, setViewport] = useState({ scrollTop: 0, height: 0, viewH: 0 })
+
+  const syncViewport = useCallback(() => {
+    const nav = navRef.current
+    if (!nav) return
+    const max = Math.max(0, nav.scrollHeight - nav.clientHeight)
+    if (nav.scrollTop > max) nav.scrollTop = max
+    const next = {
+      scrollTop: nav.scrollTop,
+      height: nav.clientHeight,
+      viewH: window.innerHeight
+    }
+    setViewport((prev) =>
+      prev.scrollTop === next.scrollTop && prev.height === next.height && prev.viewH === next.viewH
+        ? prev
+        : next
+    )
+  }, [navRef])
 
   useLayoutEffect(() => {
     const nav = navRef.current
     if (!nav) return
 
     let raf = 0
-    const apply = () => {
-      const next = {
-        scrollTop: nav.scrollTop,
-        height: nav.clientHeight,
-        viewH: window.innerHeight
-      }
-      setViewport((prev) =>
-        prev.scrollTop === next.scrollTop &&
-        prev.height === next.height &&
-        prev.viewH === next.viewH
-          ? prev
-          : next
-      )
-    }
-    const sync = () => {
-      const max = Math.max(0, nav.scrollHeight - nav.clientHeight)
-      if (nav.scrollTop > max) nav.scrollTop = max
-      apply()
-    }
     const schedule = () => {
       onNavResizeRef.current?.()
       if (raf) return
       raf = requestAnimationFrame(() => {
         raf = 0
-        sync()
+        syncViewport()
       })
     }
 
-    sync()
-    nav.addEventListener('scroll', sync, { passive: true })
+    syncViewport()
+    nav.addEventListener('scroll', syncViewport, { passive: true })
     window.addEventListener('resize', schedule)
     // Single ResizeObserver on `nav`: covers window resizes, Bottom Dock `--chat-panel-height`
     // drags/settles, and feeds hover proximity via `onNavResizeRef`.
     const observer = new ResizeObserver(schedule)
     observer.observe(nav)
     return () => {
-      nav.removeEventListener('scroll', sync)
+      nav.removeEventListener('scroll', syncViewport)
       window.removeEventListener('resize', schedule)
       observer.disconnect()
       if (raf) cancelAnimationFrame(raf)
     }
-  }, [itemCount, navRef, onNavResizeRef])
+  }, [navRef, onNavResizeRef, syncViewport])
 
-  return viewport
+  return { viewport, syncViewport }
 }
 
 function useRailSpyFollow(
   navRef: RefObject<HTMLElement | null>,
-  visible: TocItem[],
+  visibleIndexById: ReadonlyMap<string, number>,
   pausedRef: RefObject<boolean>,
   spyTickId: string | null
 ) {
@@ -320,10 +318,10 @@ function useRailSpyFollow(
     if (!nav || !spyTickId) return
     if (pausedRef.current) return
     if (Date.now() - userScrollAtRef.current < RAIL_USER_SCROLL_LOCK_MS) return
-    const index = visible.findIndex((item) => item.id === spyTickId)
-    if (index < 0) return
-    alignRailToSpy(nav, index, visible.length)
-  }, [navRef, pausedRef, spyTickId, visible])
+    const index = visibleIndexById.get(spyTickId)
+    if (index === undefined) return
+    alignRailToSpy(nav, index, visibleIndexById.size)
+  }, [navRef, pausedRef, spyTickId, visibleIndexById])
 }
 
 const TocTick = memo(function TocTick({
@@ -411,15 +409,26 @@ export function TocTickRail({ onOpenWide }: { onOpenWide: () => void }) {
   const isChatBottomDragging = useDesktopPadGeometry(
     (g) => g.activeDrag === 'chat-bottom' || (g.isSettlingChat && g.effectiveLayout === 'bottom')
   )
-  const viewport = useRailViewport(navRef, items.length, onNavResizeRef)
+  const { viewport, syncViewport } = useRailViewport(navRef, onNavResizeRef)
   const focusedHeadingId = useFocusedHeadingStore((s) => s.focusedHeadingId)
-  const chatHeadingId = useChatStore((s) => s.chatRoom.headingId)
+  const chatHeadingId = useChatWindowsStore(selectDockedHeadingId)
   const plan = useMemo(() => planRail(items), [items])
   const maxTicks = railTickBudget(viewport.height, viewport.viewH)
   const spyForFit = focusedHeadingId ?? chatHeadingId ?? null
   const visible = useMemo(() => plan.fit(maxTicks, spyForFit), [plan, maxTicks, spyForFit])
-  const spyTickId = plan.tickFor(visible, focusedHeadingId ?? null)
-  const chatTickId = plan.tickFor(visible, chatHeadingId ?? null)
+  const visibleIndexById = useMemo(() => {
+    const map = new Map<string, number>()
+    for (let i = 0; i < visible.length; i += 1) map.set(visible[i].id, i)
+    return map
+  }, [visible])
+  const spyTickId = useMemo(
+    () => plan.tickFor(visible, focusedHeadingId ?? null),
+    [plan, visible, focusedHeadingId]
+  )
+  const chatTickId = useMemo(
+    () => plan.tickFor(visible, chatHeadingId ?? null),
+    [plan, visible, chatHeadingId]
+  )
   const changedTickIds = useMemo(
     () => plan.changedTicksFor(visible, changedTocIds),
     [plan, visible, changedTocIds]
@@ -432,15 +441,21 @@ export function TocTickRail({ onOpenWide }: { onOpenWide: () => void }) {
   })
   const [slideStack, setSlideStack] = useState(false)
   const [previewAnchor, setPreviewAnchor] = useState<HTMLElement | null>(null)
-  const hoverIndex = hover.id ? visible.findIndex((item) => item.id === hover.id) : -1
+  const hoverIndex = hover.id ? (visibleIndexById.get(hover.id) ?? -1) : -1
   const reduced = prefersReducedMotion()
   const proximityDurationMs = !reduced && hover.inRail ? MOTION_OVERLAY_IN_MS : 0
-  const { openId: previewId, api: preview, cardRef, actionRef } = useRailPreview(navRef)
-  const previewItem = previewId ? visible.find((item) => item.id === previewId) : null
+  const { openId: previewId, api: preview, cardRef } = useRailPreview(navRef)
+  const previewIndex = previewId ? visibleIndexById.get(previewId) : undefined
+  const previewItem = previewIndex !== undefined ? visible[previewIndex] : null
   const previewLabel = previewItem ? tickLabel(previewItem) : ''
   // Spy follow must not scroll the rail under a reader who is using it or its card.
   const spyPausedRef = useRef(false)
   spyPausedRef.current = hover.inRail || previewId != null
+
+  // Clamp `nav.scrollTop` and re-sync viewport when fold/doc changes alter `visible.length`.
+  useLayoutEffect(() => {
+    syncViewport()
+  }, [visible.length, syncViewport])
 
   // A heading that left the rail, or a tick that scrolled out of view, takes its card with it.
   useLayoutEffect(() => {
@@ -450,7 +465,7 @@ export function TocTickRail({ onOpenWide }: { onOpenWide: () => void }) {
       return
     }
     const el = nav.querySelector<HTMLElement>(
-      `[data-toc-id="${CSS.escape(previewId)}"] [data-toc-tick]`
+      `[data-toc-id="${escapeAttrValue(previewId)}"] [data-toc-tick]`
     )
     const box = el?.getBoundingClientRect()
     const rail = nav.getBoundingClientRect()
@@ -462,8 +477,8 @@ export function TocTickRail({ onOpenWide }: { onOpenWide: () => void }) {
   }, [navRef, preview, previewId, start, end, viewport.scrollTop, viewport.height, visible])
 
   useEffect(() => {
-    if (hover.id && !visible.some((item) => item.id === hover.id)) setHover(HOVER_IDLE)
-  }, [hover.id, setHover, visible])
+    if (hover.id && !visibleIndexById.has(hover.id)) setHover(HOVER_IDLE)
+  }, [hover.id, setHover, visibleIndexById])
 
   useLayoutEffect(() => {
     if (reduced || isChatBottomDragging || viewport.height <= 0) {
@@ -476,7 +491,7 @@ export function TocTickRail({ onOpenWide }: { onOpenWide: () => void }) {
   }, [isChatBottomDragging, reduced, slideStack, viewport.height])
 
   useTickHoverProximity(navRef, visible, setHover, preview, onNavResizeRef)
-  useRailSpyFollow(navRef, visible, spyPausedRef, spyTickId)
+  useRailSpyFollow(navRef, visibleIndexById, spyPausedRef, spyTickId)
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col">
@@ -547,7 +562,6 @@ export function TocTickRail({ onOpenWide }: { onOpenWide: () => void }) {
         referenceEl={previewAnchor}
         api={preview}
         cardRef={cardRef}
-        actionRef={actionRef}
       />
     </div>
   )

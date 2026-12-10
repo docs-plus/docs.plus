@@ -60,24 +60,38 @@ export const copyLinkToClipboard = (url: string): Promise<boolean> => {
   return copyRichContentToClipboard(`<a href="${escapeHtml(url)}">${escapeHtml(label)}</a>`, url)
 }
 
-/** Writes both flavours so a paste target can keep the formatting. */
-export const copyRichContentToClipboard = async (
+/**
+ * Writes both HTML and plain text so rich paste targets preserve formatting, falling back
+ * to plain text when `ClipboardItem` or `navigator.clipboard.write` is unavailable or denied.
+ */
+export const copyRichContentWithMode = async (
   html: string,
   plainText: string
-): Promise<boolean> => {
-  try {
-    if (navigator.clipboard && navigator.clipboard.write) {
+): Promise<'rich' | 'plain' | 'failed'> => {
+  if (
+    typeof navigator !== 'undefined' &&
+    navigator.clipboard &&
+    typeof navigator.clipboard.write === 'function' &&
+    typeof ClipboardItem !== 'undefined'
+  ) {
+    try {
       await navigator.clipboard.write([
         new ClipboardItem({
           'text/html': new Blob([html], { type: 'text/html' }),
           'text/plain': new Blob([plainText], { type: 'text/plain' })
         })
       ])
-      return true
+      return 'rich'
+    } catch (err) {
+      logger.debug('Rich clipboard copy failed, falling back to plain text', { error: err })
     }
-    return copyToClipboard(plainText)
-  } catch (err) {
-    logger.debug('Rich clipboard copy failed', { error: err })
-    return copyToClipboard(plainText)
   }
+
+  return (await copyToClipboard(plainText)) ? 'plain' : 'failed'
 }
+
+/** Writes both flavours so a paste target can keep the formatting. */
+export const copyRichContentToClipboard = async (
+  html: string,
+  plainText: string
+): Promise<boolean> => (await copyRichContentWithMode(html, plainText)) !== 'failed'

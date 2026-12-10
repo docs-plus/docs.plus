@@ -288,4 +288,172 @@ describe('useChannelRealtime', () => {
     expect(newestSeqRef.current).toBe(3)
     unmount()
   })
+
+  it('defers drain behind replaceInFlightRef without burning rAF attempts and flushes once replace settles', async () => {
+    const list = makeListHandle([
+      { kind: 'message', id: 'old-1', seq: 1, status: 'sent', row: makeRow('old-1', 1) }
+    ])
+    const listRef = { current: list.handle }
+    const newestSeqRef = { current: 5 as number | null }
+    const dataIncludesTailRef = { current: true }
+
+    let resolveReplace!: () => void
+    const replacePromise = new Promise<void>((res) => {
+      resolveReplace = res
+    })
+    const replaceInFlightRef: { current: Promise<void> | null } = { current: replacePromise }
+
+    const { unmount } = renderHook(() =>
+      useChannelRealtime({
+        channelId: 'ch-a',
+        listRef,
+        newestSeqRef,
+        dataIncludesTailRef,
+        replaceInFlightRef,
+        currentUserId: 'u-1',
+        currentUsername: 'alice',
+        onBufferedArrival: jest.fn()
+      })
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    const chA = channelsByTopic.get('chatroom:ch-a')!
+    // Two arrivals while purge-replace is still landing in Virtuoso.
+    chA.insertCb?.({ new: makeRow('m-6', 6) })
+    act(() => {
+      flushRaf()
+    })
+    chA.insertCb?.({ new: makeRow('m-7', 7) })
+    act(() => {
+      flushRaf()
+    })
+
+    // Neither arrival should touch the old list while replaceInFlightRef is active,
+    // and no busy rAF poll should be queued while paused behind the replace promise.
+    expect(list.appendSpy).not.toHaveBeenCalled()
+    expect(rafQueue).toHaveLength(0)
+
+    // Purge-replace lands: clear ref and resolve the promise.
+    replaceInFlightRef.current = null
+    resolveReplace()
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+      flushRaf()
+    })
+
+    expect(list.appendSpy).toHaveBeenCalledTimes(1)
+    expect(list.getItems().map((i) => i.id)).toEqual(['old-1', 'm-6', 'm-7'])
+    expect(newestSeqRef.current).toBe(7)
+    unmount()
+  })
+
+  it('clears waitingReplaceRef on channel switch so a late replace from A never triggers a flush on B', async () => {
+    const list = makeListHandle()
+    const listRef = { current: list.handle }
+    const newestSeqRef = { current: 5 as number | null }
+    const dataIncludesTailRef = { current: true }
+
+    let resolveReplaceA!: () => void
+    const replacePromiseA = new Promise<void>((res) => {
+      resolveReplaceA = res
+    })
+    const replaceInFlightRef: { current: Promise<void> | null } = { current: replacePromiseA }
+
+    const { rerender, unmount } = renderHook(
+      ({ channelId }: { channelId: string }) =>
+        useChannelRealtime({
+          channelId,
+          listRef,
+          newestSeqRef,
+          dataIncludesTailRef,
+          replaceInFlightRef,
+          currentUserId: 'u-1',
+          currentUsername: 'alice',
+          onBufferedArrival: jest.fn()
+        }),
+      { initialProps: { channelId: 'ch-a' } }
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    const chA = channelsByTopic.get('chatroom:ch-a')!
+    chA.insertCb?.({ new: makeRow('a-6', 6, { channel_id: 'ch-a' }) })
+    act(() => {
+      flushRaf()
+    })
+    expect(list.appendSpy).not.toHaveBeenCalled()
+
+    // Switch channel before A's replace settles.
+    replaceInFlightRef.current = null
+    rerender({ channelId: 'ch-b' })
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    resolveReplaceA()
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+      flushRaf()
+    })
+
+    expect(list.appendSpy).not.toHaveBeenCalled()
+    expect(list.getItems()).toEqual([])
+    unmount()
+  })
+
+  it('skips catchup RPCs on historical windows (!dataIncludesTailRef) and never resurrects a message inserted and deleted in the same frame', async () => {
+    const list = makeListHandle([
+      { kind: 'message', id: 'm-1', seq: 1, status: 'sent', row: makeRow('m-1', 1) }
+    ])
+    const listRef = { current: list.handle }
+    const newestSeqRef = { current: 10 as number | null }
+    const dataIncludesTailRef = { current: false }
+
+    const { unmount } = renderHook(() =>
+      useChannelRealtime({
+        channelId: 'ch-a',
+        listRef,
+        newestSeqRef,
+        dataIncludesTailRef,
+        currentUserId: 'u-1',
+        currentUsername: 'alice',
+        onBufferedArrival: jest.fn()
+      })
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    const chA = channelsByTopic.get('chatroom:ch-a')!
+    // Scrolled into history: SUBSCRIBED / focus / online must NOT issue fetch_messages_since.
+    chA.subscribeCb?.('SUBSCRIBED')
+    window.dispatchEvent(new Event('focus'))
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(mockRpc).not.toHaveBeenCalled()
+
+    // Back at live tail: same-frame INSERT + DELETE must drop the deleted message cleanly.
+    dataIncludesTailRef.current = true
+    chA.insertCb?.({ new: makeRow('m-2', 2) })
+    chA.deleteCb?.({ payload: { id: 'm-2' } })
+    chA.insertCb?.({ new: makeRow('m-3', 3) })
+
+    act(() => {
+      flushRaf()
+    })
+
+    expect(list.getItems().map((i) => i.id)).toEqual(['m-1', 'm-3'])
+    expect(newestSeqRef.current).toBe(10)
+    unmount()
+  })
 })

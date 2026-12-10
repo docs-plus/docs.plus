@@ -61,7 +61,7 @@ type ContextMenuRowProps = {
 const contextMenuRowInk: Record<ContextMenuRowVariant, string> = {
   default: '',
   primary: 'text-primary',
-  danger: 'text-error'
+  danger: 'text-[var(--error-ink)]'
 }
 
 /**
@@ -112,7 +112,10 @@ export function ContextMenuDivider({
     <Tag
       role="separator"
       aria-hidden
-      className={twMerge('bg-base-300 pointer-events-none my-1 h-px shrink-0 p-0', className)}
+      className={twMerge(
+        'bg-base-300 pointer-events-none my-1 h-[var(--border,1px)] shrink-0 p-0',
+        className
+      )}
     />
   )
 }

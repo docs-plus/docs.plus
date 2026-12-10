@@ -1,14 +1,13 @@
 import { Extension } from '@tiptap/core'
-import { TextSelection } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
 
-import { createHeadingFoldPlugin, headingFoldPluginKey } from './heading-fold-plugin'
+import { getFoldSnapshot, toggleFold } from './fold-state'
+import { createHeadingFoldPlugin } from './heading-fold-plugin'
 import {
   captureFoldContentSnapshot,
   stageFoldContentSnapshot
 } from './helpers/fold-content-snapshot'
 import {
-  findHeadingElement,
   findPadScroller,
   isFoldReducedMotion,
   measureSectionForFold,
@@ -17,7 +16,7 @@ import {
 } from './helpers/fold-metrics'
 import { loadFoldedIds } from './helpers/fold-storage'
 import { foldedSectionsAt } from './helpers/folded-sections'
-import type { HeadingFoldMeta, HeadingFoldOptions } from './types'
+import type { HeadingFoldOptions } from './types'
 
 /**
  * Captures the first visible block below `scrollerRect.top` and returns a restorer that keeps
@@ -60,6 +59,7 @@ export const HeadingFold = Extension.create<HeadingFoldOptions>({
   addOptions() {
     return {
       documentId: 'default',
+      pruneStale: true,
       onFoldChange: undefined
     }
   },
@@ -69,9 +69,9 @@ export const HeadingFold = Extension.create<HeadingFoldOptions>({
       toggleFold:
         (headingId: string) =>
         ({ tr, dispatch, view }) => {
-          const state = headingFoldPluginKey.getState(view.state)
-          const isFolded = state?.foldedIds.has(headingId) ?? false
-          const animPhase = state?.animating.get(headingId)
+          const { foldedIds, animating } = getFoldSnapshot(view.state)
+          const isFolded = foldedIds.has(headingId)
+          const animPhase = animating.get(headingId)
 
           // Truthful dry-run for `editor.can().toggleFold(id)`: unfolding/reversing is always
           // allowed; folding an open section requires at least one body block.
@@ -84,9 +84,7 @@ export const HeadingFold = Extension.create<HeadingFoldOptions>({
           const reducedMotion = isFoldReducedMotion()
           const scan = scanSectionInDoc(view.state.doc, headingId)
           const hiddenInAncestor = Boolean(
-            scan &&
-            state &&
-            foldedSectionsAt(view.state.doc, scan.headingPos, state.foldedIds).length > 0
+            scan && foldedSectionsAt(view.state.doc, scan.headingPos, foldedIds).length > 0
           )
 
           // Mid-animation reversal or unfolding an already-folded section
@@ -98,7 +96,8 @@ export const HeadingFold = Extension.create<HeadingFoldOptions>({
             // when unfolding a section completely above the viewport.
             if (isFolded && !animPhase && !instant) {
               const scroller = findPadScroller(view)
-              const headingEl = scroller ? findHeadingElement(view, headingId) : null
+              const headingDom = scroller && scan ? view.nodeDOM(scan.headingPos) : null
+              const headingEl = headingDom instanceof HTMLElement ? headingDom : null
               if (scroller && headingEl) {
                 const scrollerRect = scroller.getBoundingClientRect()
                 const hr = headingEl.getBoundingClientRect()
@@ -117,12 +116,7 @@ export const HeadingFold = Extension.create<HeadingFoldOptions>({
               }
             }
 
-            tr.setMeta(headingFoldPluginKey, {
-              type: 'toggle',
-              id: headingId,
-              instant,
-              announce: true
-            } satisfies HeadingFoldMeta)
+            toggleFold(tr, headingId, { instant, announce: true })
             dispatch(tr)
             restoreScroll?.()
             return true
@@ -132,18 +126,13 @@ export const HeadingFold = Extension.create<HeadingFoldOptions>({
           // skip DOM measurement/snapshots and mark instant so metrics stay estimated until revealed.
           if (hiddenInAncestor) {
             if (!scan || scan.bodyCount === 0) return false
-            tr.setMeta(headingFoldPluginKey, {
-              type: 'toggle',
-              id: headingId,
-              instant: true,
-              announce: true
-            } satisfies HeadingFoldMeta)
+            toggleFold(tr, headingId, { instant: true, announce: true })
             dispatch(tr)
             return true
           }
 
           // Folding an open section: measure in O(1) via view.nodeDOM and refuse empty sections.
-          const measured = measureSectionForFold(view, headingId)
+          const measured = measureSectionForFold(view, headingId, scan)
           if (!measured || measured.section.bodyCount === 0) return false
 
           const {
@@ -173,37 +162,20 @@ export const HeadingFold = Extension.create<HeadingFoldOptions>({
           // Capture sanitized visual slice ONLY for bounded 3D animations (zero leaks in compositor mode).
           let topGap: number | undefined
           if (willUseBounded) {
-            const snapshot = captureFoldContentSnapshot(
-              view,
-              headingId,
-              contentHeight,
-              state?.foldedIds ?? new Set()
-            )
+            const snapshot = captureFoldContentSnapshot(view, headingId, contentHeight, foldedIds)
             if (snapshot) {
               topGap = snapshot.topGap
               stageFoldContentSnapshot(view, headingId, snapshot)
             }
           }
 
-          // Lift caret out of the body being hidden in the same transaction (without stealing focus).
-          const bodyStart = section.headingEnd + 1
-          const { from, to } = tr.selection
-          if (
-            (from >= bodyStart && from < section.sectionTo) ||
-            (to >= bodyStart && to < section.sectionTo)
-          ) {
-            tr.setSelection(TextSelection.near(tr.doc.resolve(section.headingEnd), -1))
-          }
-
-          tr.setMeta(headingFoldPluginKey, {
-            type: 'toggle',
-            id: headingId,
+          toggleFold(tr, headingId, {
             contentHeight,
             trailingBlocks: section.trailingBlocks,
             topGap,
             instant,
             announce: true
-          } satisfies HeadingFoldMeta)
+          })
           dispatch(tr)
 
           if (restoreScroll) {
@@ -227,6 +199,7 @@ export const HeadingFold = Extension.create<HeadingFoldOptions>({
       createHeadingFoldPlugin({
         documentId: this.options.documentId,
         initialFoldedIds,
+        pruneStale: this.options.pruneStale,
         onFoldChange: this.options.onFoldChange
       })
     ]

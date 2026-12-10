@@ -1,17 +1,6 @@
 import { Extension } from '@tiptap/core'
-import type { EditorState, Transaction } from '@tiptap/pm/state'
 
-import { createHeadingFilterPlugin, headingFilterPluginKey } from './heading-filter-plugin'
-
-export interface HeadingFilterFoldAdapter {
-  getFoldedIds: (state: EditorState) => Set<string>
-  setTemporaryFolds: (tr: Transaction, ids: Set<string>) => Transaction
-  restoreFolds: (tr: Transaction, savedIds: Set<string>) => Transaction
-}
-
-export interface HeadingFilterOptions {
-  foldAdapter?: HeadingFilterFoldAdapter
-}
+import { applyFilterTr, clearFilterTr, createHeadingFilterPlugin } from './heading-filter-plugin'
 
 declare module '@tiptap/core' {
   interface Commands<ReturnType> {
@@ -22,38 +11,28 @@ declare module '@tiptap/core' {
   }
 }
 
-export const HeadingFilter = Extension.create<HeadingFilterOptions>({
+export const HeadingFilter = Extension.create({
   name: 'headingFilter',
-
-  addOptions() {
-    return {
-      foldAdapter: undefined
-    }
-  },
 
   addCommands() {
     return {
       clearFilter:
         () =>
         ({ tr, dispatch }) => {
-          if (dispatch) {
-            tr.setMeta(headingFilterPluginKey, { type: 'clear' } as const)
-          }
+          if (dispatch) clearFilterTr(tr)
           return true
         },
 
       applyFilter:
         (slugs: string[], mode: 'or' | 'and') =>
         ({ tr, dispatch }) => {
-          if (dispatch) {
-            tr.setMeta(headingFilterPluginKey, { type: 'apply', slugs, mode } as const)
-          }
+          if (dispatch) applyFilterTr(tr, slugs, mode)
           return true
         }
     }
   },
 
   addProseMirrorPlugins() {
-    return [createHeadingFilterPlugin({ foldAdapter: this.options.foldAdapter })]
+    return [createHeadingFilterPlugin()]
   }
 })

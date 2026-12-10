@@ -5,7 +5,7 @@ import { channelUnread } from '@services/channelUnread'
 import { notifications } from '@services/notifications'
 import { pushDevice } from '@services/pushDevice'
 import { sectionChanges } from '@services/sectionChanges'
-import { resetHistoryOnSignOut, useAuthStore, useChatStore } from '@stores'
+import { resetHistoryOnSignOut, useAuthStore, useChatStore, useChatWindowsStore } from '@stores'
 import type { User } from '@supabase/supabase-js'
 import { useQueryClient } from '@tanstack/react-query'
 import { trackSignUpOnce } from '@utils/analytics'
@@ -75,6 +75,7 @@ export const useOnAuthStateChange = () => {
         resetNotificationPreferencesQueue()
         sectionChanges.reset()
         resetHistoryOnSignOut()
+        useChatWindowsStore.getState().resetAll()
         channelUnread.resetPad()
         queryClient.clear()
         const chatState = useChatStore.getState()

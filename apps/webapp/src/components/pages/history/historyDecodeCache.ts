@@ -2,10 +2,10 @@ import { collectBlockClientIds } from '@docs.plus/doc-diff'
 import { ProsemirrorTransformer } from '@hocuspocus/transformer'
 import { registerHistorySignOutCleanup } from '@stores'
 import type { JSONContent } from '@tiptap/core'
+import type { HistoryItem } from '@types'
 import * as Y from 'yjs'
 
-const decodeHistoryYdoc = (content: string | undefined): Y.Doc | null => {
-  if (content == null || content === '') return null
+const decodeHistoryYdoc = (content: string): Y.Doc | null => {
   const ydoc = new Y.Doc()
   try {
     const bin = atob(content)
@@ -21,7 +21,7 @@ const decodeHistoryYdoc = (content: string | undefined): Y.Doc | null => {
   }
 }
 
-export const HISTORY_DECODE_CACHE_MAX_BYTES = 16 * 1024 * 1024
+const HISTORY_DECODE_CACHE_MAX_BYTES = 16 * 1024 * 1024
 const DEFAULT_MAX_ENTRIES = 24
 
 export interface DecodedHistoryVersion {
@@ -30,13 +30,20 @@ export interface DecodedHistoryVersion {
   readonly blockTypes: readonly string[] | null
 }
 
-interface CacheEntry extends DecodedHistoryVersion {
+interface CacheEntry {
+  readonly decoded: DecodedHistoryVersion | null
+  readonly watchItem: HistoryItem | null
+  readonly decodedBytes: number
+  readonly watchItemBytes: number
   readonly bytes: number
 }
 
 export interface HistoryDecodeCache {
   bindDocument(documentId: string | undefined): void
   decode(version: number, data: string | undefined): DecodedHistoryVersion | null
+  cacheWatchItem(item: HistoryItem): void
+  getWatchItem(version: number): HistoryItem | null
+  evict(version: number): void
   clear(): void
   stats(): { entries: number; bytes: number; documentId: string | undefined }
 }
@@ -83,7 +90,6 @@ export function estimateDecodedDocBytes(value: unknown, base64Length = 0): numbe
   return Math.max(bytes, Math.ceil(base64Length * 0.75))
 }
 
-/** Heap-size estimate for per-block Yjs clientID arrays (`32 + sum(32 + row.length * 8)`). */
 export function estimateClientIdsBytes(clientIds: readonly (readonly number[])[] | null): number {
   if (!clientIds) return 0
   let bytes = 32
@@ -93,10 +99,43 @@ export function estimateClientIdsBytes(clientIds: readonly (readonly number[])[]
   return bytes
 }
 
+export function estimateWatchItemBytes(item: HistoryItem): number {
+  let bytes = 64
+  if (item.data) bytes += item.data.length * 2 + 16
+  if (item.createdAt) bytes += item.createdAt.length * 2 + 16
+  if (item.commitMessage) bytes += item.commitMessage.length * 2 + 16
+  return bytes
+}
+
+function compactWatchItem(item: HistoryItem): HistoryItem {
+  return {
+    version: item.version,
+    createdAt: item.createdAt,
+    ...(item.commitMessage !== undefined ? { commitMessage: item.commitMessage } : {}),
+    data: item.data
+  }
+}
+
+function makeCacheEntry(
+  decoded: DecodedHistoryVersion | null,
+  decodedBytes: number,
+  watchItem: HistoryItem | null,
+  watchItemBytes: number
+): CacheEntry {
+  return {
+    decoded,
+    watchItem,
+    decodedBytes,
+    watchItemBytes,
+    bytes: decodedBytes + watchItemBytes
+  }
+}
+
 /**
  * Single-pass LRU decode cache for `#history` snapshots.
  * Extracts `{ doc, clientIds, blockTypes }` inside ONE `Y.Doc` lifecycle (1 `Y.applyUpdate`
- * across editor apply, Compare, and Authors) with strict byte accounting including `clientIds`.
+ * across editor apply, Compare, and Authors) and caches compact `history.watch` snapshots
+ * within the same 16 MB / 24-entry LRU budget so revisiting a version sends 0 watch frames.
  */
 export function createHistoryDecodeCache(options?: {
   maxBytes?: number
@@ -109,23 +148,22 @@ export function createHistoryDecodeCache(options?: {
   let totalBytes = 0
   const cache = new Map<number, CacheEntry>()
 
-  const touch = (version: number, entry: CacheEntry): CacheEntry => {
+  const touch = (version: number, entry: CacheEntry): void => {
     cache.delete(version)
     cache.set(version, entry)
-    return entry
   }
 
-  const storeEntry = (version: number, decoded: DecodedHistoryVersion, bytes: number): void => {
+  const storeEntry = (version: number, entry: CacheEntry): void => {
+    // Oversized check runs BEFORE mutating or evicting any entry (including this version's watchItem).
+    if (entry.bytes > maxBytes) return
+
     const existing = cache.get(version)
     if (existing) {
       totalBytes -= existing.bytes
       cache.delete(version)
     }
 
-    // Oversized check runs BEFORE evicting other entries so siblings stay cached.
-    if (bytes > maxBytes) return
-
-    while (cache.size > 0 && (cache.size >= maxEntries || totalBytes + bytes > maxBytes)) {
+    while (cache.size > 0 && (cache.size >= maxEntries || totalBytes + entry.bytes > maxBytes)) {
       const oldestKey = cache.keys().next().value
       if (oldestKey === undefined) break
       const oldest = cache.get(oldestKey)
@@ -133,8 +171,8 @@ export function createHistoryDecodeCache(options?: {
       cache.delete(oldestKey)
     }
 
-    cache.set(version, { ...decoded, bytes })
-    totalBytes += bytes
+    cache.set(version, entry)
+    totalBytes += entry.bytes
   }
 
   return {
@@ -149,9 +187,9 @@ export function createHistoryDecodeCache(options?: {
       if (data == null || data === '') return null
 
       const hit = cache.get(version)
-      if (hit) {
-        const entry = touch(version, hit)
-        return { doc: entry.doc, clientIds: entry.clientIds, blockTypes: entry.blockTypes }
+      if (hit?.decoded) {
+        touch(version, hit)
+        return hit.decoded
       }
 
       const ydoc = decodeHistoryYdoc(data)
@@ -165,14 +203,56 @@ export function createHistoryDecodeCache(options?: {
         const clientIds = hasBlocks ? collectBlockClientIds(ydoc, doc.content.length) : null
         const blockTypes = hasBlocks ? doc.content.map((node) => node?.type ?? '') : null
         const decoded: DecodedHistoryVersion = { doc, clientIds, blockTypes }
-        const bytes = estimateDecodedDocBytes(doc, data.length) + estimateClientIdsBytes(clientIds)
-        storeEntry(version, decoded, bytes)
+        const decodedBytes =
+          estimateDecodedDocBytes(doc, data.length) + estimateClientIdsBytes(clientIds)
+
+        const retainedWatch =
+          hit?.watchItem && decodedBytes + hit.watchItemBytes <= maxBytes ? hit : null
+        storeEntry(
+          version,
+          makeCacheEntry(
+            decoded,
+            decodedBytes,
+            retainedWatch?.watchItem ?? null,
+            retainedWatch?.watchItemBytes ?? 0
+          )
+        )
         return decoded
       } catch {
         return null
       } finally {
         ydoc.destroy()
       }
+    },
+
+    cacheWatchItem(item: HistoryItem): void {
+      if (!item.data) return
+      const snapshot = compactWatchItem(item)
+      const watchItemBytes = estimateWatchItemBytes(snapshot)
+      const existing = cache.get(snapshot.version)
+      storeEntry(
+        snapshot.version,
+        makeCacheEntry(
+          existing?.decoded ?? null,
+          existing?.decodedBytes ?? 0,
+          snapshot,
+          watchItemBytes
+        )
+      )
+    },
+
+    getWatchItem(version: number): HistoryItem | null {
+      const hit = cache.get(version)
+      if (!hit?.watchItem?.data) return null
+      touch(version, hit)
+      return hit.watchItem
+    },
+
+    evict(version: number): void {
+      const existing = cache.get(version)
+      if (!existing) return
+      totalBytes -= existing.bytes
+      cache.delete(version)
     },
 
     clear() {
@@ -202,6 +282,18 @@ export function decodeHistorySnapshot(
   data: string | undefined
 ): DecodedHistoryVersion | null {
   return defaultCache.decode(version, data)
+}
+
+export function cacheHistoryWatchItem(item: HistoryItem): void {
+  defaultCache.cacheWatchItem(item)
+}
+
+export function getCachedHistoryWatchItem(version: number): HistoryItem | null {
+  return defaultCache.getWatchItem(version)
+}
+
+export function evictHistoryDecodeCacheEntry(version: number): void {
+  defaultCache.evict(version)
 }
 
 export function clearHistoryDecodeCache(): void {

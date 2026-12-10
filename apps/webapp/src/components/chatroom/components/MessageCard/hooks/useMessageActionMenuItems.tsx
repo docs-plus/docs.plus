@@ -7,10 +7,7 @@ import { useDownloadMessageMediaHandler } from '@components/chatroom/components/
 import { useReplyInThreadHandler } from '@components/chatroom/components/MessageCard/hooks/useReplyInThreadHandler'
 import { usePeerReadSeq } from '@components/chatroom/hooks'
 import { beginEditMessage, beginReplyToMessage } from '@components/chatroom/utils/composerMemory'
-import {
-  findHeadingSection,
-  resolveActiveHeadingId
-} from '@components/chatroom/utils/headingSection'
+import { findHeadingSection } from '@components/chatroom/utils/headingSection'
 import {
   type MessageCapabilities,
   type MessageHoverPlan,
@@ -20,7 +17,15 @@ import { openMessageReactionAt } from '@components/chatroom/utils/messageReactio
 import { Icons } from '@icons'
 import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
-import { selectDocumentId, useAuthStore, useChatStore, useStore } from '@stores'
+import {
+  DOCKED_WINDOW_ID,
+  selectDocumentId,
+  selectWindowById,
+  useAuthStore,
+  useChatStore,
+  useChatWindowsStore,
+  useStore
+} from '@stores'
 import { TMsgRow } from '@types'
 import {
   selectCallerUserId,
@@ -63,9 +68,12 @@ export const useMessageActionMenuItems = (
   )
   const canComment = useStore((state) => selectCanComment(state.settings, callerUserId))
   const workspaceId = useStore(selectDocumentId)
+  const windowId = chatroomCtx?.windowId ?? DOCKED_WINDOW_ID
   const editor = useStore((state) => state.settings.editor.instance)
-  const dockedHeadingId = useChatStore((state) => state.chatRoom.headingId)
-  const dockedHeadingPathLength = useChatStore((state) => state.chatRoom.headingPath.length)
+  const windowHeadingId = useChatWindowsStore((s) => selectWindowById(s, windowId)?.headingId)
+  const windowHeadingPathLength = useChatWindowsStore(
+    (s) => selectWindowById(s, windowId)?.headingPath.length ?? 0
+  )
   const isFullChat = useDesktopPadGeometry((g) => g.effectiveLayout === 'full')
 
   const channelId = chatroomCtx?.channelId ?? message.channel_id
@@ -74,7 +82,7 @@ export const useMessageActionMenuItems = (
   )
   const peerReadSeq = usePeerReadSeq(channelId)
 
-  const headingId = resolveActiveHeadingId(chatroomCtx?.headingId, dockedHeadingId)
+  const headingId = chatroomCtx?.headingId || windowHeadingId
   const isFloatingSurface = chatroomCtx?.surface === 'floating'
   const hasLiveHeading = isFloatingSurface
     ? Boolean(
@@ -83,7 +91,7 @@ export const useMessageActionMenuItems = (
         !editor.isDestroyed &&
         findHeadingSection(editor.state.doc, headingId)
       )
-    : dockedHeadingPathLength > 0
+    : windowHeadingPathLength > 0
 
   // Hide Copy to doc when the room is Workspace chat or its heading was removed.
   const canCopyToDoc =
@@ -147,7 +155,7 @@ export const useMessageActionMenuItems = (
           title: 'Reply',
           icon: <Icons.reply size={MESSAGE_MENU_ICON_SIZE} aria-hidden />,
           onClickFn: () => {
-            beginReplyToMessage(message)
+            beginReplyToMessage(message, chatroomCtx?.windowId)
           },
           display: visibleIds.has('reply'),
           group: 'primary'
@@ -284,6 +292,7 @@ export const useMessageActionMenuItems = (
   }, [
     bookmarkMessageHandler,
     capabilities,
+    chatroomCtx?.windowId,
     copyMessageLinkHandler,
     copyMessageToDocHandler,
     downloadMessageMediaHandler,

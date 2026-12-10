@@ -1,4 +1,3 @@
-import { HISTORY_ERROR, HISTORY_RESPONSE } from '@components/pages/history/historyStatelessWire'
 import type { HocuspocusProvider } from '@hocuspocus/provider'
 import { trackEvent } from '@utils/analytics'
 import { adaptHocuspocusProvider, type ProviderStatelessPort } from '@utils/providerStatelessRouter'
@@ -10,11 +9,14 @@ import { useAuthStore } from '../stores/authStore'
 import { useStore } from '../stores/useStore'
 import { selectDocumentId } from '../stores/workspace'
 
+export const HISTORY_RESPONSE = 'history.response' as const
+export const HISTORY_ERROR = 'history_failed' as const
 export const HISTORY_SECTION_MSG = 'history.section' as const
 const MAX_TOC_ID_LENGTH = 36
 const TOC_SECTION_TIMEOUT_MS = 15_000
 const HEADING_STATUS_TIMEOUT_MS = 10_000
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set()
+const EMPTY_HEADING_STATUS_MAP: ReadonlyMap<string, HeadingSectionStatusEntry> = new Map()
 
 export type LastLeftResult = { lastLeft: string | null; error: boolean }
 
@@ -48,7 +50,7 @@ export interface SectionChangesState {
 }
 
 export interface SectionChangesController {
-  /** Single-flight per `(memberId, documentId)`: returns frozen visit `Last left` or joins in-flight RPC (3 -> 1 RPC). */
+  /** Single-flight per `(memberId, documentId)`: returns frozen visit `Last left` or joins an in-flight RPC. */
   resolveLastLeft(documentId: string, memberId: string): Promise<LastLeftResult>
   probeHeading(tocId: string): void
   clearHeading(tocId: string): void
@@ -81,8 +83,10 @@ function parseSectionEnvelope(
 
   if (data.error === HISTORY_ERROR) {
     const modeOk = data.mode == null || data.mode === expectedMode
+    const docOk = data.documentId == null || data.documentId === expectedDocumentId
     const tocOk = !expectedTocId || data.tocId == null || data.tocId === expectedTocId
-    return modeOk && tocOk ? { kind: 'failed' } : null
+    const noBeforeVersion = data.beforeVersion == null
+    return modeOk && docOk && tocOk && noBeforeVersion ? { kind: 'failed' } : null
   }
   if (data.mode !== expectedMode || data.documentId !== expectedDocumentId) return null
   if (expectedTocId && data.tocId !== expectedTocId) return null
@@ -140,12 +144,17 @@ function withoutSetItem(set: ReadonlySet<string>, id: string): ReadonlySet<strin
   return next.size > 0 ? next : EMPTY_STRING_SET
 }
 
-function mutateMap<V>(map: ReadonlyMap<string, V>, key: string, value?: V): ReadonlyMap<string, V> {
+function mutateMap<V>(
+  map: ReadonlyMap<string, V>,
+  key: string,
+  value?: V,
+  emptyFallback?: ReadonlyMap<string, V>
+): ReadonlyMap<string, V> {
   if (value === undefined && !map.has(key)) return map
   const next = new Map(map)
   if (value === undefined) next.delete(key)
   else next.set(key, value)
-  return next
+  return next.size > 0 || !emptyFallback ? next : emptyFallback
 }
 
 const initialState = (): SectionChangesState => ({
@@ -154,7 +163,7 @@ const initialState = (): SectionChangesState => ({
   lastLeftStatus: 'idle',
   changedTocIds: EMPTY_STRING_SET,
   viewedTocIds: EMPTY_STRING_SET,
-  headingStatusByTocId: new Map()
+  headingStatusByTocId: EMPTY_HEADING_STATUS_MAP
 })
 
 type ActiveSyncContext = {
@@ -162,6 +171,12 @@ type ActiveSyncContext = {
   userId: string | null
   provider: ProviderStatelessPort | null
   ready: boolean
+}
+
+type SlotEntry = {
+  timer: ReturnType<typeof setTimeout>
+  handleMessage: (data: Record<string, unknown>) => void
+  onFailed?: (reason: StatelessFailReason) => void
 }
 
 export function createSectionChangesController(deps: {
@@ -188,17 +203,57 @@ export function createSectionChangesController(deps: {
   let lastLeftHadError = false
   let boundProvider: ProviderStatelessPort | null = null
   let syncCtx: ActiveSyncContext = { documentId: null, userId: null, provider: null, ready: false }
-  const activeCleanups = new Map<string, () => void>()
+  let unsubMessage: (() => void) | null = null
+  let unsubLifecycle: (() => void) | null = null
+  const activeSlots = new Map<string, SlotEntry>()
+  const pendingProbeTocIds = new Set<string>()
   const inFlightLastLeft = new Map<string, Promise<LastLeftResult>>()
 
-  const cleanupSlot = (slot: string): void => {
-    activeCleanups.get(slot)?.()
-    activeCleanups.delete(slot)
+  const detachListeners = (): void => {
+    unsubMessage?.()
+    unsubLifecycle?.()
+    unsubMessage = null
+    unsubLifecycle = null
+  }
+
+  const removeSlot = (slot: string): SlotEntry | undefined => {
+    const entry = activeSlots.get(slot)
+    if (!entry) return undefined
+    clearTimeout(entry.timer)
+    activeSlots.delete(slot)
+    if (activeSlots.size === 0) detachListeners()
+    return entry
+  }
+
+  const failSlot = (slot: string, reason: StatelessFailReason): void => {
+    const entry = removeSlot(slot)
+    entry?.onFailed?.(reason)
   }
 
   const cleanupAllSlots = (): void => {
-    activeCleanups.forEach((fn) => fn())
-    activeCleanups.clear()
+    for (const entry of activeSlots.values()) clearTimeout(entry.timer)
+    activeSlots.clear()
+    detachListeners()
+  }
+
+  const failAllSlots = (reason: StatelessFailReason): void => {
+    if (activeSlots.size === 0) return
+    const entries = Array.from(activeSlots.values())
+    cleanupAllSlots()
+    for (const entry of entries) entry.onFailed?.(reason)
+  }
+
+  const ensureListeners = (provider: ProviderStatelessPort): void => {
+    if (unsubMessage || unsubLifecycle) return
+    unsubMessage = provider.onMessage((data) => {
+      for (const [slot, entry] of Array.from(activeSlots.entries())) {
+        if (activeSlots.get(slot) !== entry) continue
+        entry.handleMessage(data)
+      }
+    })
+    unsubLifecycle = provider.onLifecycle({
+      onDestroy: () => failAllSlots('destroy')
+    })
   }
 
   function sendSectionRequest<T>(opts: {
@@ -211,67 +266,52 @@ export function createSectionChangesController(deps: {
     onFailed?: (reason: StatelessFailReason) => void
   }): void {
     const { slot, provider, payload, timeoutMs, parse, onMatched, onFailed } = opts
-    cleanupSlot(slot)
-    let settled = false
-    let unsubMessage: (() => void) | null = null
-    let unsubLifecycle: (() => void) | null = null
-
-    const cleanup = () => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      unsubMessage?.()
-      unsubLifecycle?.()
-      unsubMessage = null
-      unsubLifecycle = null
-      if (activeCleanups.get(slot) === cleanup) activeCleanups.delete(slot)
+    const prev = activeSlots.get(slot)
+    if (prev) {
+      clearTimeout(prev.timer)
+      activeSlots.delete(slot)
     }
 
-    const fail = (reason: StatelessFailReason) => {
-      cleanup()
-      onFailed?.(reason)
+    const entry: SlotEntry = {
+      timer: setTimeout(() => failSlot(slot, 'timeout'), timeoutMs),
+      handleMessage: (data) => {
+        const parsed = parse(data)
+        if (!parsed) return
+        if (parsed.kind === 'failed') {
+          failSlot(slot, 'reply-failed')
+          return
+        }
+        removeSlot(slot)
+        onMatched(parsed.reply)
+      },
+      onFailed
     }
-
-    const timer = setTimeout(() => fail('timeout'), timeoutMs)
-    activeCleanups.set(slot, cleanup)
-
-    unsubMessage = provider.onMessage((data) => {
-      const parsed = parse(data)
-      if (!parsed) return
-      if (parsed.kind === 'failed') {
-        fail('reply-failed')
-        return
-      }
-      cleanup()
-      onMatched(parsed.reply)
-    })
-
-    unsubLifecycle = provider.onLifecycle({
-      onDestroy: () => fail('destroy')
-    })
+    activeSlots.set(slot, entry)
+    ensureListeners(provider)
 
     try {
       provider.sendStateless(JSON.stringify(payload))
     } catch {
-      fail('send-error')
+      failSlot(slot, 'send-error')
     }
   }
 
-  const maybeRequestChangedToc = (): void => {
+  const getReadyVisit = () => {
     const { documentId, userId, provider, ready } = syncCtx
-    if (!documentId || !userId || !provider || !ready) return
+    if (!documentId || !userId || !provider || !ready) return null
     const visitKey = `${userId}:${documentId}`
     const state = store.getState()
-    if (
-      state.visitKey !== visitKey ||
-      state.lastLeftStatus !== 'resolved' ||
-      !state.lastLeft ||
-      tocFetchKey === visitKey
-    ) {
-      return
+    if (state.visitKey !== visitKey || state.lastLeftStatus !== 'resolved' || !state.lastLeft) {
+      return null
     }
+    return { documentId, userId, provider, visitKey, since: state.lastLeft, state }
+  }
 
-    const since = state.lastLeft
+  const maybeRequestChangedToc = (): void => {
+    const visit = getReadyVisit()
+    if (!visit || tocFetchKey === visit.visitKey) return
+
+    const { documentId, provider, visitKey, since } = visit
     tocFetchKey = visitKey
 
     sendSectionRequest({
@@ -338,56 +378,24 @@ export function createSectionChangesController(deps: {
     tocFetchKey = null
     lastLeftHadError = false
     boundProvider = null
+    pendingProbeTocIds.clear()
     cleanupAllSlots()
     inFlightLastLeft.clear()
     store.setState(initialState())
   }
 
-  const initVisit = (documentId: string | null, userId: string | null): void => {
-    if (!documentId || !userId) {
-      if (store.getState().visitKey !== null) reset()
-      return
-    }
-
-    const nextKey = `${userId}:${documentId}`
-    if (store.getState().visitKey === nextKey) return
-
-    const token = ++visitToken
-    tocFetchKey = null
-    lastLeftHadError = false
-    cleanupAllSlots()
-    store.setState({
-      ...initialState(),
-      visitKey: nextKey,
-      lastLeftStatus: 'loading'
-    })
-
-    void resolveLastLeft(documentId, userId).then((res) => {
-      if (token !== visitToken || store.getState().visitKey !== nextKey) return
-      lastLeftHadError = res.error
-      store.setState({ lastLeft: res.lastLeft, lastLeftStatus: 'resolved' })
-      maybeRequestChangedToc()
-    })
-  }
-
   const probeHeading = (tocId: string): void => {
-    const { documentId, userId, provider, ready } = syncCtx
-    if (!documentId || !userId || !provider || !ready) return
-    if (tocId === documentId || !isValidSectionTocId(tocId)) return
-
-    const visitKey = `${userId}:${documentId}`
-    const state = store.getState()
-    if (
-      state.visitKey !== visitKey ||
-      state.lastLeftStatus !== 'resolved' ||
-      !state.lastLeft ||
-      state.viewedTocIds.has(tocId)
-    ) {
+    if (!isValidSectionTocId(tocId)) return
+    if (!syncCtx.ready || !syncCtx.provider) {
+      if (tocId !== syncCtx.documentId && !store.getState().viewedTocIds.has(tocId)) {
+        pendingProbeTocIds.add(tocId)
+      }
       return
     }
 
-    const since = state.lastLeft
-    if (!isValidIsoTimestamp(since)) return
+    const visit = getReadyVisit()
+    if (!visit || tocId === visit.documentId || visit.state.viewedTocIds.has(tocId)) return
+    const { documentId, provider, visitKey, since, state } = visit
     if (state.headingStatusByTocId.get(tocId)?.since === since) return
 
     store.setState({
@@ -437,10 +445,56 @@ export function createSectionChangesController(deps: {
     })
   }
 
-  const clearHeading = (tocId: string): void => {
+  const drainPendingProbes = (): void => {
+    if (pendingProbeTocIds.size === 0) return
+    const { documentId, userId, provider, ready } = syncCtx
+    if (!documentId || !userId || !provider || !ready) return
     const state = store.getState()
-    if (state.visitKey) cleanupSlot(`${state.visitKey}:${tocId}`)
-    const next = mutateMap(state.headingStatusByTocId, tocId)
+    if (state.visitKey !== `${userId}:${documentId}` || state.lastLeftStatus !== 'resolved') {
+      return
+    }
+    const queued = Array.from(pendingProbeTocIds)
+    pendingProbeTocIds.clear()
+    if (!state.lastLeft) return
+    for (const tocId of queued) {
+      probeHeading(tocId)
+    }
+  }
+
+  const initVisit = (documentId: string | null, userId: string | null): void => {
+    if (!documentId || !userId) {
+      if (store.getState().visitKey !== null) reset()
+      return
+    }
+
+    const nextKey = `${userId}:${documentId}`
+    if (store.getState().visitKey === nextKey) return
+
+    const token = ++visitToken
+    tocFetchKey = null
+    lastLeftHadError = false
+    pendingProbeTocIds.clear()
+    cleanupAllSlots()
+    store.setState({
+      ...initialState(),
+      visitKey: nextKey,
+      lastLeftStatus: 'loading'
+    })
+
+    void resolveLastLeft(documentId, userId).then((res) => {
+      if (token !== visitToken || store.getState().visitKey !== nextKey) return
+      lastLeftHadError = res.error
+      store.setState({ lastLeft: res.lastLeft, lastLeftStatus: 'resolved' })
+      maybeRequestChangedToc()
+      drainPendingProbes()
+    })
+  }
+
+  const clearHeading = (tocId: string): void => {
+    pendingProbeTocIds.delete(tocId)
+    const state = store.getState()
+    if (state.visitKey) removeSlot(`${state.visitKey}:${tocId}`)
+    const next = mutateMap(state.headingStatusByTocId, tocId, undefined, EMPTY_HEADING_STATUS_MAP)
     if (next !== state.headingStatusByTocId) {
       store.setState({ headingStatusByTocId: next })
     }
@@ -448,8 +502,9 @@ export function createSectionChangesController(deps: {
 
   const markViewed = (tocId: string): void => {
     if (!tocId) return
+    pendingProbeTocIds.delete(tocId)
     const state = store.getState()
-    if (state.visitKey) cleanupSlot(`${state.visitKey}:${tocId}`)
+    if (state.visitKey) removeSlot(`${state.visitKey}:${tocId}`)
     if (
       state.viewedTocIds.has(tocId) &&
       !state.changedTocIds.has(tocId) &&
@@ -462,7 +517,12 @@ export function createSectionChangesController(deps: {
     store.setState({
       viewedTocIds: nextViewed,
       changedTocIds: withoutSetItem(state.changedTocIds, tocId),
-      headingStatusByTocId: mutateMap(state.headingStatusByTocId, tocId)
+      headingStatusByTocId: mutateMap(
+        state.headingStatusByTocId,
+        tocId,
+        undefined,
+        EMPTY_HEADING_STATUS_MAP
+      )
     })
   }
 
@@ -478,14 +538,14 @@ export function createSectionChangesController(deps: {
       provider: params.provider,
       ready: params.ready ?? true
     }
-    if (params.provider !== boundProvider) {
-      if (activeCleanups.has('toc')) tocFetchKey = null
-      cleanupAllSlots()
-      boundProvider = params.provider
-    }
     syncCtx = nextCtx
     initVisit(nextCtx.documentId, nextCtx.userId)
+    if (params.provider !== boundProvider) {
+      failAllSlots('destroy')
+      boundProvider = params.provider
+    }
     maybeRequestChangedToc()
+    drainPendingProbes()
 
     return () => {
       if (syncCtx === nextCtx) {
@@ -526,6 +586,15 @@ const defaultInstance = createSectionChangesController({
 export const useSectionChanges: UseBoundStore<StoreApi<SectionChangesState>> = defaultInstance.store
 
 export const sectionChanges: SectionChangesController = defaultInstance.controller
+
+/** Returns the frozen visit `Last left` timestamp when resolved for `documentId`, else null. */
+export function getResolvedLastLeft(documentId: string | null | undefined): string | null {
+  if (!documentId) return null
+  const sc = useSectionChanges.getState()
+  return sc.visitKey?.endsWith(`:${documentId}`) && sc.lastLeftStatus === 'resolved'
+    ? sc.lastLeft
+    : null
+}
 
 /** Mounted ONCE in `DocumentLayouts.tsx` so it survives `#history` & Wide TOC <-> Tick rail. */
 export function useSectionChangesSync(provider: HocuspocusProvider | null): void {

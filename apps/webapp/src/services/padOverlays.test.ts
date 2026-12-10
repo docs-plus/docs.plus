@@ -1,8 +1,17 @@
+import { composerEditorRegistry } from '@components/chatroom/services/composerEditorRegistry'
 import { beginReplyToMessage } from '@components/chatroom/utils/composerMemory'
 import { desktopPadGeometryActions } from '@services/desktopPadGeometry'
 import { overlayRegistry, usePadOverlay } from '@services/overlayRegistry'
 import { padOverlays } from '@services/padOverlays'
-import { authStore, useChatStore, useSheetStore, useStore, type Workspace } from '@stores'
+import {
+  authStore,
+  DOCKED_WINDOW_ID,
+  useChatStore,
+  useChatWindowsStore,
+  useSheetStore,
+  useStore,
+  type Workspace
+} from '@stores'
 import { render } from '@testing-library/react'
 import type { Editor } from '@tiptap/core'
 import type { TMsgRow } from '@types'
@@ -26,7 +35,8 @@ beforeEach(() => {
   useStore.getState().setWorkspaceEditorSetting('isMobile', false)
   useSheetStore.getState().closeSheet()
   useChatStore.getState().resetPadChatState()
-  useChatStore.getState().destroyChatRoom()
+  useChatWindowsStore.getState().resetAll()
+  composerEditorRegistry.unregister(DOCKED_WINDOW_ID)
   desktopPadGeometryActions.syncChatOpen(false)
 })
 
@@ -37,7 +47,8 @@ afterEach(() => {
   authStore.setState(initialAuth)
   useStore.setState({ settings: initialWorkspace })
   useChatStore.getState().resetPadChatState()
-  useChatStore.getState().destroyChatRoom()
+  useChatWindowsStore.getState().resetAll()
+  composerEditorRegistry.unregister(DOCKED_WINDOW_ID)
   document.body.innerHTML = ''
 })
 
@@ -110,13 +121,13 @@ describe('padOverlays', () => {
     // Mobile: closed pane allows Find; half/expanded block Find.
     desktopPadGeometryActions.syncChatOpen(false)
     useStore.getState().setWorkspaceEditorSetting('isMobile', true)
-    useChatStore.getState().setPaneMode('closed')
+    useChatWindowsStore.getState().setMobilePaneMode('closed')
     expect(padOverlays.canRun('pad-find')).toBe(true)
 
-    useChatStore.getState().setPaneMode('half')
+    useChatWindowsStore.getState().setMobilePaneMode('half')
     expect(padOverlays.canRun('pad-find')).toBe(false)
 
-    useChatStore.getState().setPaneMode('expanded')
+    useChatWindowsStore.getState().setMobilePaneMode('expanded')
     expect(padOverlays.canRun('pad-find')).toBe(false)
   })
 
@@ -188,23 +199,23 @@ describe('padOverlays', () => {
     unmount()
   })
 
-  it('gates full-chat-exit composer memory checks on a mounted editorInstance', () => {
-    const fakeEditor = {} as Editor
+  it('gates full-chat-exit composer memory checks on a registered composer editor', () => {
+    const fakeEditor = { isDestroyed: false } as Editor
     const msg = { id: 'msg-1', channel_id: 'ch-1' } as never
     const comment = { channel_id: 'h-1', content: 'quote', html: '<p>quote</p>' } as never
 
-    useChatStore.getState().setChatRoom('h-1', 'doc-1')
-    useChatStore.getState().setOrUpdateChatRoom('channelId', 'ch-1')
+    useChatWindowsStore.getState().openDocked({ headingId: 'h-1', documentId: 'doc-1' })
+    useChatWindowsStore.getState().setWindowChannelId(DOCKED_WINDOW_ID, 'h-1', 'ch-1')
 
-    // Without a mounted MessageComposer (`editorInstance` unset), stale reply/edit/comment memory
+    // Without a mounted MessageComposer (editor not registered), stale reply/edit/comment memory
     // on either `channelId` or `headingId` must never block `full-chat-exit`.
     useChatStore.getState().setReplyMessageMemory('ch-1', msg)
     useChatStore.getState().setEditMessageMemory('ch-1', msg)
     useChatStore.getState().setCommentMessageMemory('h-1', comment)
     expect(padOverlays.canRun('full-chat-exit')).toBe(true)
 
-    // With a mounted composer (`editorInstance` present), active memory yields Escape first.
-    useChatStore.getState().setOrUpdateChatRoom('editorInstance', fakeEditor)
+    // With a registered composer editor, active memory yields Escape first.
+    composerEditorRegistry.register(DOCKED_WINDOW_ID, fakeEditor)
     expect(padOverlays.canRun('full-chat-exit')).toBe(false)
 
     // Clearing reply and edit leaves comment memory on `headingId`, still blocking until cleared.
@@ -218,14 +229,14 @@ describe('padOverlays', () => {
     // Unmounting the composer while reply memory is active immediately unblocks `full-chat-exit`.
     useChatStore.getState().setReplyMessageMemory('ch-1', msg)
     expect(padOverlays.canRun('full-chat-exit')).toBe(false)
-    useChatStore.getState().setOrUpdateChatRoom('editorInstance', undefined)
+    composerEditorRegistry.unregister(DOCKED_WINDOW_ID, fakeEditor)
     expect(padOverlays.canRun('full-chat-exit')).toBe(true)
   })
 
   it('blocks beginReplyToMessage in Can view and anonymous-view channels so full-chat-exit stays unblocked', () => {
     const message = { id: 'msg-1', channel_id: 'ch-1' } as TMsgRow
-    useChatStore.getState().setChatRoom('h-1', 'doc-1')
-    useChatStore.getState().setOrUpdateChatRoom('channelId', 'ch-1')
+    useChatWindowsStore.getState().openDocked({ headingId: 'h-1', documentId: 'doc-1' })
+    useChatWindowsStore.getState().setWindowChannelId(DOCKED_WINDOW_ID, 'h-1', 'ch-1')
 
     // Signed-in Can view reader.
     authStore.setState({ profile: { id: 'viewer-1' } as never, session: null })
@@ -290,7 +301,7 @@ describe('padOverlays', () => {
     ).toEqual(message)
     expect(padOverlays.canRun('full-chat-exit')).toBe(true)
 
-    useChatStore.getState().setOrUpdateChatRoom('editorInstance', {} as Editor)
+    composerEditorRegistry.register(DOCKED_WINDOW_ID, { isDestroyed: false } as Editor)
     expect(padOverlays.canRun('full-chat-exit')).toBe(false)
   })
 })

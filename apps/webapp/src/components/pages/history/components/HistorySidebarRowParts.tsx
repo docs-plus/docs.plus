@@ -11,6 +11,44 @@ import { useMemo } from 'react'
 
 import { formatTime } from '../helpers'
 import { useCopyHistoryVersionLink } from '../hooks/useCopyHistoryVersionLink'
+import type { HistoryVersionRowOptions, SectionTimelineChangeKind } from '../types'
+
+/** Exception-only sublabel for `This section` Edit Log rows; `'edited'` and `'gap'` carry no sublabel. */
+function sectionChangeExceptionLabel(kind: SectionTimelineChangeKind | undefined): string | null {
+  if (kind === 'added') return 'Created this section'
+  if (kind === 'removed') return 'Removed this section'
+  return null
+}
+
+export function resolveVersionRowState(
+  version: number,
+  opts: Pick<
+    HistoryVersionRowOptions,
+    | 'activeVersion'
+    | 'latestVersion'
+    | 'comparePick'
+    | 'disableActivePick'
+    | 'sectionEditLog'
+    | 'highlightedVersions'
+    | 'changeKindByVersion'
+    | 'sectionEditedVersions'
+  >
+) {
+  const sectionEditLog = Boolean(opts.sectionEditLog)
+  const isActive = sectionEditLog
+    ? Boolean(opts.highlightedVersions?.has(version))
+    : version === opts.activeVersion
+  const isLatest = version === opts.latestVersion
+  const pickBlocked =
+    !sectionEditLog && Boolean(opts.comparePick || opts.disableActivePick) && isActive
+  const isSectionEditedDot =
+    !sectionEditLog && !isActive && Boolean(opts.sectionEditedVersions?.has(version))
+  const exceptionLabel = sectionEditLog
+    ? sectionChangeExceptionLabel(opts.changeKindByVersion?.get(version))
+    : null
+
+  return { isActive, isLatest, pickBlocked, isSectionEditedDot, exceptionLabel }
+}
 
 export function CopyVersionLinkButton({
   version,
@@ -58,13 +96,21 @@ export function CopyVersionLinkButton({
   )
 }
 
-export function HistoryTimelineDot({ active, className }: { active: boolean; className?: string }) {
+export function HistoryTimelineDot({
+  active,
+  sectionEdited = false,
+  className
+}: {
+  active: boolean
+  sectionEdited?: boolean
+  className?: string
+}) {
   return (
     <div
       aria-hidden
       className={twMerge(
         'rounded-full transition-colors',
-        active ? 'bg-primary' : 'bg-base-300',
+        active ? 'bg-primary' : sectionEdited ? 'bg-info' : 'bg-base-300',
         className
       )}
     />
@@ -216,12 +262,16 @@ export function VersionSummary({
   version,
   active,
   showLatest,
-  titleClassName
+  titleClassName,
+  hideCompareMarker = false,
+  exceptionLabel
 }: {
   version: HistoryItem
   active: boolean
   showLatest: boolean
   titleClassName: string
+  hideCompareMarker?: boolean
+  exceptionLabel?: string | null
 }) {
   return (
     <div className="min-w-0 flex-1">
@@ -236,9 +286,10 @@ export function VersionSummary({
         </span>
         {showLatest && <HistoryLatestBadge />}
         <VersionTriggerBadge trigger={version.trigger} />
-        <CompareVersionMarker version={version.version} isActive={active} />
+        {!hideCompareMarker && <CompareVersionMarker version={version.version} isActive={active} />}
       </div>
       <p className="text-base-content/60 mt-0.5 text-xs">{formatRelativeTime(version.createdAt)}</p>
+      {exceptionLabel && <p className="mt-0.5 text-xs text-[var(--info-ink)]">{exceptionLabel}</p>}
       <VersionAttribution item={version} />
       {version.commitMessage && (
         <p className="text-base-content/70 mt-1 truncate text-sm">{version.commitMessage}</p>

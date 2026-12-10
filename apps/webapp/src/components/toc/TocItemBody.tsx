@@ -6,7 +6,7 @@ import { useChannelUnread } from '@services/channelUnread'
 import { headingChat } from '@services/headingChat'
 import { padUrl } from '@services/padUrl'
 import { useSectionChanges } from '@services/sectionChanges'
-import { useChatStore, useFocusedHeadingStore } from '@stores'
+import { useChatWindowsStore, useFocusedHeadingStore } from '@stores'
 import type { TocItem as TocItemType } from '@types'
 import { twMerge } from '@utils/twMerge'
 import { memo, type MouseEvent, type ReactNode, useCallback, useMemo } from 'react'
@@ -45,7 +45,7 @@ function TocItemBodyComponent({
 }: TocItemBodyProps) {
   const { isDesktop, isFullChat, activeDragId, collapsedDragIds, onToggle } = useTocSurface()
   const isFocused = useFocusedHeadingStore((s) => s.focusedHeadingId === item.id)
-  const isActive = useChatStore((state) => state.chatRoom.headingId === item.id)
+  const isActive = useChatWindowsStore((state) => state.docked?.headingId === item.id)
   const hasSectionChange = useSectionChanges((s) => s.changedTocIds.has(item.id))
   const modal = useModal()
 

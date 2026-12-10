@@ -28,7 +28,13 @@ import * as toast from '@components/toast'
 import { desktopPadGeometryActions, useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
 import { overlayRegistry } from '@services/overlayRegistry'
-import { authStore, useChatStore, useStore } from '@stores'
+import {
+  authStore,
+  selectDockedHeadingId,
+  useChatStore,
+  useChatWindowsStore,
+  useStore
+} from '@stores'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { DocumentFetchError, type DocumentMetadata, fetchDocument } from '@utils/fetchDocument'
 
@@ -74,7 +80,7 @@ describe('documentAccessLifecycle', () => {
   beforeEach(() => {
     jest.clearAllMocks()
     useChatStore.getState().resetPadChatState()
-    useChatStore.getState().commitChatRoomClose({ clearMemories: true })
+    useChatWindowsStore.getState().resetAll()
     desktopPadGeometryActions.syncViewportMetrics(1280, 900)
     desktopPadGeometryActions.setDesktopLayout('bottom', true)
     desktopPadGeometryActions.syncChatOpen(false)
@@ -92,7 +98,8 @@ describe('documentAccessLifecycle', () => {
     jest.useRealTimers()
     restoreIndexedDb()
     useStore.getState().setWorkspaceSetting('accessRemoved', false)
-    useChatStore.getState().commitChatRoomClose({ clearMemories: true })
+    useChatStore.getState().resetPadChatState()
+    useChatWindowsStore.getState().resetAll()
     desktopPadGeometryActions.syncChatOpen(false)
   })
 
@@ -377,7 +384,7 @@ describe('documentAccessLifecycle', () => {
     expect(clearData).toHaveBeenCalledTimes(1)
     expect(leaveRealtime).toHaveBeenCalledWith('doc-evict')
     expect(useDesktopPadGeometry.getState().effectiveLayout).toBe('closed')
-    expect(useChatStore.getState().chatRoom.headingId).toBeUndefined()
+    expect(selectDockedHeadingId(useChatWindowsStore.getState())).toBeUndefined()
 
     const navigate = jest.fn()
     const dialogView = render(<AccessRemovedDialog open navigate={navigate} />)

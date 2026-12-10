@@ -19,7 +19,7 @@ import {
 } from '@floating-ui/react'
 import { Icons } from '@icons'
 import { usePadOverlay } from '@services/overlayRegistry'
-import { useChatStore } from '@stores'
+import { selectActiveWindow, useChatWindowsStore } from '@stores'
 import {
   MOTION_DIALOG_IN_MS,
   MOTION_DIALOG_OUT_MS,
@@ -51,7 +51,7 @@ export function ChatMediaGallery() {
   const step = useChatMediaGalleryStore((s) => s.step)
   const requestZoomIn = useChatMediaGalleryStore((s) => s.requestZoomIn)
   const requestZoomReset = useChatMediaGalleryStore((s) => s.requestZoomReset)
-  const activeChannelId = useChatStore((s) => s.chatRoom.channelId)
+  const activeChannelId = useChatWindowsStore((s) => selectActiveWindow(s)?.channelId ?? undefined)
   const stageRef = useRef<HTMLDivElement>(null)
   const openerRef = useRef<Element | null>(null)
   const prevChannelIdRef = useRef<string | undefined>(undefined)

@@ -3,7 +3,7 @@ import { PanelTabBar, type PanelTabOption } from '@components/ui/PanelTabBar'
 import { Icons } from '@icons'
 import { desktopPadGeometryActions, useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { usePadOverlay } from '@services/overlayRegistry'
-import { selectDocumentId, useChatStore, useStore } from '@stores'
+import { selectDocumentId, useChatWindowsStore, useStore } from '@stores'
 import type { ChannelDetailsTab, FullChatInspectorMode } from '@utils/resolveDesktopPadGeometry'
 import { twMerge } from '@utils/twMerge'
 import { useCallback, useEffect, useId, useMemo, useRef } from 'react'
@@ -29,9 +29,10 @@ function restoreDetailsToggleFocus(): void {
 
 export const ChannelDetailsPanel = ({ mode, width, onClose }: Props) => {
   const chatroomCtx = useOptionalChatroomContext()
-  const storeChannelId = useChatStore((state) => state.chatRoom.channelId ?? '')
+  const storeChannelId = useChatWindowsStore((state) => state.docked?.channelId ?? '')
+  const storeHeadingId = useChatWindowsStore((state) => state.docked?.headingId ?? '')
   const channelId = chatroomCtx?.channelId || storeChannelId
-  const headingId = useChatStore((state) => state.chatRoom.headingId ?? '')
+  const headingId = chatroomCtx?.headingId || storeHeadingId
   const workspaceId = useStore(selectDocumentId)
   const activeTab = useDesktopPadGeometry((g) => g.inspectorTab)
   const asideRef = useRef<HTMLElement>(null)

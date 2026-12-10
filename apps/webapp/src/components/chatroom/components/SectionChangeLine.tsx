@@ -1,9 +1,17 @@
 import { useChatroomContext } from '@components/chatroom/ChatroomContext'
 import { useChatPaneMode } from '@components/chatroom/hooks/useChatPaneMode'
 import { CHAT_PANE_SELECTOR } from '@components/chatroom/utils/chatPaneGeometry'
+import { findHeadingText } from '@components/toc/utils/findHeadingText'
 import Button from '@components/ui/Button'
 import { sectionChanges, useSectionChanges } from '@services/sectionChanges'
-import { armCompareSection, selectDocumentId, useChatStore, useStore } from '@stores'
+import {
+  armCompareSection,
+  selectDocumentId,
+  selectWindowById,
+  useChatStore,
+  useChatWindowsStore,
+  useStore
+} from '@stores'
 import { trackEvent } from '@utils/analytics'
 import { formatRelativeTime } from '@utils/formatTime'
 import { twMerge } from '@utils/twMerge'
@@ -33,17 +41,20 @@ export async function openSectionHistoryFromHeadingChat({
   documentId,
   tocId,
   since,
+  headingText,
   variant
 }: {
   documentId: string
   tocId: string
   since: string
+  headingText?: string | null
   variant: 'desktop' | 'mobile'
 }): Promise<void> {
   trackEvent('section_change_line_view', { surface: variant })
   await armCompareSection({
     documentId,
     tocId,
+    headingText,
     since,
     returnToHeadingChat: true,
     fromMobileChat: variant === 'mobile'
@@ -55,40 +66,29 @@ export interface SectionChangeLineProps {
 }
 
 export function SectionChangeLine({ paneContainerRef }: SectionChangeLineProps) {
-  const { documentId, providerReady } = useStore(
-    useShallow((s) => ({
-      documentId: selectDocumentId(s),
-      providerReady:
-        Boolean(s.settings.hocuspocusProvider) &&
-        !s.settings.editor.providerSyncing &&
-        s.settings.providerStatus !== 'offline'
-    }))
-  )
-  const { channelId, variant, isFeedReady } = useChatroomContext()
+  const documentId = useStore(selectDocumentId)
+  const { channelId, variant, isFeedReady, windowId, headingId } = useChatroomContext()
   const isMobile = variant === 'mobile'
 
-  const { headingId, hasComposerFocusRequest, hasOpenComment, hasPins, passesDuplicateGuard } =
-    useChatStore(
-      useShallow((s) => {
-        const hId = s.chatRoom.headingId
-        return {
-          headingId: hId,
-          hasComposerFocusRequest: Boolean(
-            hId && s.chatRoom.composerFocusRequest?.headingId === hId
-          ),
-          hasOpenComment: Boolean(
-            (channelId && s.workspaceSettings.channels.get(channelId)?.commentMessageMemory) ||
-            (hId && s.workspaceSettings.channels.get(hId)?.commentMessageMemory)
-          ),
-          hasPins: (s.pinnedMessages.get(channelId)?.size ?? 0) > 0,
-          passesDuplicateGuard: Boolean(
-            documentId &&
-            hId &&
-            passesDuplicateWorkspaceGuard(s.channels, { channelId, headingId: hId, documentId })
-          )
-        }
-      })
-    )
+  const hasComposerFocusRequest = useChatWindowsStore((s) => {
+    const win = selectWindowById(s, windowId)
+    return Boolean(headingId && win?.composerFocusRequest?.headingId === headingId)
+  })
+
+  const { hasOpenComment, hasPins, passesDuplicateGuard } = useChatStore(
+    useShallow((s) => ({
+      hasOpenComment: Boolean(
+        (channelId && s.workspaceSettings.channels.get(channelId)?.commentMessageMemory) ||
+        (headingId && s.workspaceSettings.channels.get(headingId)?.commentMessageMemory)
+      ),
+      hasPins: (s.pinnedMessages.get(channelId)?.size ?? 0) > 0,
+      passesDuplicateGuard: Boolean(
+        documentId &&
+        headingId &&
+        passesDuplicateWorkspaceGuard(s.channels, { channelId, headingId, documentId })
+      )
+    }))
+  )
   const paneMode = useChatPaneMode()
   const { lastLeft, lastLeftStatus, isViewed, headingStatus } = useSectionChanges(
     useShallow((s) => ({
@@ -146,7 +146,9 @@ export function SectionChangeLine({ paneContainerRef }: SectionChangeLineProps) 
       observer.observe(paneEl)
     }
 
+    let disposed = false
     const syncFocused = (el: Element | null) => {
+      if (disposed) return
       const focused = Boolean(el?.closest('.channel-composer, [data-chat-composer-surface]'))
       setIsComposerFocused((prev) => (prev === focused ? prev : focused))
     }
@@ -160,6 +162,7 @@ export function SectionChangeLine({ paneContainerRef }: SectionChangeLineProps) 
     document.addEventListener('focusin', onFocusIn)
     document.addEventListener('focusout', onFocusOut)
     return () => {
+      disposed = true
       observer?.disconnect()
       document.removeEventListener('focusin', onFocusIn)
       document.removeEventListener('focusout', onFocusOut)
@@ -172,41 +175,54 @@ export function SectionChangeLine({ paneContainerRef }: SectionChangeLineProps) 
       lastLeftStatus !== 'resolved' ||
       !lastLeft ||
       isViewed ||
-      (isMobile && hasComposerFocusRequest) ||
-      !providerReady
+      (isMobile && hasComposerFocusRequest)
     ) {
       return
     }
     sectionChanges.probeHeading(headingId)
-  }, [
-    headingId,
-    lastLeftStatus,
-    lastLeft,
-    isViewed,
-    isMobile,
-    hasComposerFocusRequest,
-    providerReady
-  ])
+  }, [headingId, lastLeftStatus, lastLeft, isViewed, isMobile, hasComposerFocusRequest])
 
-  // Clear transient status only on real close/switch, not `#402` channel-resolve remount.
+  // Clear transient status only when no open (non-shaded) window still holds `headingId`
+  // (preserves status across `#402` channel-resolve remounts and Dock <-> Float / Full handoffs).
   useEffect(() => {
     if (!headingId) return
     return () => {
-      if (useChatStore.getState().chatRoom.headingId !== headingId) {
+      const st = useChatWindowsStore.getState()
+      const stillOpen =
+        st.docked?.headingId === headingId ||
+        st.floating.some((w) => w.headingId === headingId && !w.shaded)
+      if (!stillOpen) {
         sectionChanges.clearHeading(headingId)
       }
     }
   }, [headingId])
 
+  const openingHeadingRef = useRef<string | null>(null)
+  useEffect(() => {
+    openingHeadingRef.current = null
+  }, [headingId])
+
   const handleViewChanges = useCallback(() => {
     if (!documentId || !headingId || !headingStatus?.since) return
+    if (openingHeadingRef.current === headingId) return
+    openingHeadingRef.current = headingId
+    const path = selectWindowById(useChatWindowsStore.getState(), windowId)?.headingPath ?? []
+    const lastPathNode = path[path.length - 1]
+    const pathHeadingText = lastPathNode?.id === headingId ? lastPathNode.text.trim() || null : null
+    const liveEditor = useStore.getState().settings.editor.instance
+    const headingText = pathHeadingText ?? findHeadingText(liveEditor, headingId)
     void openSectionHistoryFromHeadingChat({
       documentId,
       tocId: headingId,
+      headingText,
       since: headingStatus.since,
       variant
+    }).finally(() => {
+      if (openingHeadingRef.current === headingId) {
+        openingHeadingRef.current = null
+      }
     })
-  }, [documentId, headingId, headingStatus?.since, variant])
+  }, [documentId, headingId, headingStatus?.since, variant, windowId])
 
   const hiddenOnMobile =
     isMobile &&

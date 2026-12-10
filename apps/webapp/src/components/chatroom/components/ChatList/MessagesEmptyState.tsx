@@ -1,13 +1,19 @@
 import { useOptionalChatroomContext } from '@components/chatroom/chatroomContextBase'
 import { EmptyState } from '@components/ui/EmptyState'
 import { Icons } from '@icons'
-import { selectDocumentId, useAuthStore, useChatStore, useStore } from '@stores'
+import {
+  selectDockedHeadingId,
+  selectDocumentId,
+  useAuthStore,
+  useChatWindowsStore,
+  useStore
+} from '@stores'
 import { selectCallerUserId, selectCanComment } from '@utils/documentAccessPolicy'
 
 /** Virtuoso `EmptyPlaceholder` slot: shown when the channel has zero messages. */
 export const MessagesEmptyState = () => {
   const ctx = useOptionalChatroomContext()
-  const storeHeadingId = useChatStore((state) => state.chatRoom.headingId)
+  const storeHeadingId = useChatWindowsStore(selectDockedHeadingId)
   const workspaceId = useStore(selectDocumentId)
   const callerUserId = useAuthStore(selectCallerUserId)
   const canComment = useStore((state) => selectCanComment(state.settings, callerUserId))

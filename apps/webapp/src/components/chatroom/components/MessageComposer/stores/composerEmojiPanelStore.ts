@@ -1,8 +1,9 @@
-import { useChatStore, useStore } from '@stores'
+import { composerEditorRegistry } from '@components/chatroom/services/composerEditorRegistry'
+import { DOCKED_WINDOW_ID, useStore } from '@stores'
 import type { Editor } from '@tiptap/core'
 import { create } from 'zustand'
 
-import { dismissComposerMentionSuggestion } from '../helpers/mentionTypes'
+import { dismissComposerMentionSuggestion, getActiveMentionEditor } from '../helpers/mentionTypes'
 import { useComposerLinkDialogStore } from './composerLinkDialogStore'
 
 export type ComposerEmojiPanelMode = 'peek' | 'expanded'
@@ -32,7 +33,9 @@ export const useComposerEmojiPanelStore = create<ComposerEmojiPanelState>((set, 
     // Symmetric closure with the composer link dialog (its open() mirrors this).
     // close() is idempotent on `idle`, so safe before the isOpen early-return below.
     useComposerLinkDialogStore.getState().close()
-    dismissComposerMentionSuggestion(editor ?? useChatStore.getState().chatRoom.editorInstance)
+    dismissComposerMentionSuggestion(
+      editor ?? getActiveMentionEditor() ?? composerEditorRegistry.get(DOCKED_WINDOW_ID)
+    )
     // Idempotent — guard against double-push of history entries from any
     // accidental second call (e.g., a future deep-link / programmatic opener).
     if (get().isOpen) return

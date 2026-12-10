@@ -1,11 +1,10 @@
-import { selectPadOwnsKeyboard } from '@components/chatroom/utils/selectPadOwnsKeyboard'
 import { popoverPanelClassName } from '@components/ui/Popover'
 import TextInput from '@components/ui/TextInput'
 import { useEntryExitTransition } from '@hooks/useEntryExitTransition'
 import { Icons } from '@icons'
 import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { padOverlays } from '@services/padOverlays'
-import { useChatStore } from '@stores'
+import { selectPadOwnsKeyboard, useChatWindowsStore } from '@stores'
 import type { Editor, EditorEvents } from '@tiptap/core'
 import { MOTION_OVERLAY_OUT_MS } from '@utils/motion'
 import { isModShortcut } from '@utils/platform'
@@ -97,7 +96,7 @@ const FindBar = ({ editor, variant }: { editor: Editor; variant: 'desktop' | 'mo
   const returnFocusRef = useRef<HTMLElement | null>(null)
   const isDesktop = variant === 'desktop'
   const isDesktopFullChat = useDesktopPadGeometry((g) => g.effectiveLayout === 'full')
-  const mobilePadOwnsKeyboard = useChatStore(selectPadOwnsKeyboard)
+  const mobilePadOwnsKeyboard = useChatWindowsStore(selectPadOwnsKeyboard)
   const yieldsToChat = isDesktop ? isDesktopFullChat : !mobilePadOwnsKeyboard
   const { mounted, shown, show, hide, nodeRef } = useEntryExitTransition({
     durationMs: MOTION_OVERLAY_OUT_MS

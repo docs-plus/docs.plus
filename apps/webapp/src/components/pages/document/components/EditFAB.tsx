@@ -1,9 +1,8 @@
-import { selectPadOwnsKeyboard } from '@components/chatroom/utils/selectPadOwnsKeyboard'
 import { useFadeAfterFirstSync } from '@components/pages/document/hooks/useFadeAfterFirstSync'
 import Button from '@components/ui/Button'
 import { useEnableEditor } from '@hooks/useCaretPosition'
 import { Icons } from '@icons'
-import { useAuthStore, useChatStore, useStore } from '@stores'
+import { selectPadOwnsKeyboard, useAuthStore, useChatWindowsStore, useStore } from '@stores'
 import { selectCallerUserId, selectDocumentEditingLocked } from '@utils/documentAccessPolicy'
 import { twMerge } from '@utils/twMerge'
 import React, { useCallback, useRef } from 'react'
@@ -20,7 +19,7 @@ const EditFAB = () => {
   )
   const { isKeyboardOpen, enableAndFocus } = useEnableEditor()
   // This control is `fixed`, so without the gate it floats over an open pane.
-  const padOwnsKeyboard = useChatStore(selectPadOwnsKeyboard)
+  const padOwnsKeyboard = useChatWindowsStore(selectPadOwnsKeyboard)
   const suppressClickRef = useRef(false)
   const hidden = isKeyboardOpen || !padOwnsKeyboard || editingLocked
   // Also fade in when the FAB comes back after the keyboard or the pane.

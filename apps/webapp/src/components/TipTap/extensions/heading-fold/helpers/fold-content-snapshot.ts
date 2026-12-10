@@ -8,6 +8,7 @@ import {
   estimateBlockHeight,
   estimateVisibleSectionHeight,
   findDirectChild,
+  NESTED_CRINKLE_MARGIN_PX,
   pleatCountForHeight,
   restingHeightForPleats
 } from './fold-metrics'
@@ -115,6 +116,12 @@ function collectDirectFacets(stackEl: HTMLElement): HTMLElement[] {
     }
   }
   return facets
+}
+
+export function hasDirectMountedFacetContent(stackEl: HTMLElement): boolean {
+  return collectDirectFacets(stackEl).some((facet) =>
+    Boolean(findDirectChild(facet, 'heading-fold-facet__content'))
+  )
 }
 
 function collectScrollables(root: HTMLElement): HTMLElement[] {
@@ -348,7 +355,7 @@ interface VisibleBodyItem {
 function collectVisibleBodyItems(
   doc: PMNode,
   headingId: string,
-  nestedFoldedIds: Set<string>,
+  nestedFoldedIds: ReadonlySet<string>,
   maxBlocks: number
 ): { headingPos: number; items: VisibleBodyItem[]; truncated: boolean } | null {
   let offset = 0
@@ -411,7 +418,7 @@ export function captureFoldContentSnapshot(
   view: EditorView,
   headingId: string,
   actualContentHeight: number,
-  nestedFoldedIds: Set<string>
+  nestedFoldedIds: ReadonlySet<string>
 ): FoldContentSnapshot | null {
   const info = collectVisibleBodyItems(view.state.doc, headingId, nestedFoldedIds, MAX_CLONE_BLOCKS)
   if (!info || info.items.length === 0) return null
@@ -494,10 +501,10 @@ export function captureUnfoldContentSnapshot(
   view: EditorView,
   headingId: string,
   crinkleEl: HTMLElement,
-  nestedFoldedIds: Set<string>,
+  nestedFoldedIds: ReadonlySet<string>,
   fallbackHeight: number,
   knownTopGap?: number,
-  foldMetrics?: Map<string, FoldMetrics>
+  foldMetrics?: ReadonlyMap<string, FoldMetrics>
 ): FoldContentSnapshot | null {
   const info = collectVisibleBodyItems(view.state.doc, headingId, nestedFoldedIds, MAX_CLONE_BLOCKS)
   if (!info || info.items.length === 0) return null
@@ -534,7 +541,7 @@ export function captureUnfoldContentSnapshot(
           el: buildNestedFoldStub(childRestH, childPleats),
           elCount: 2 + childPleats * 3
         })
-        estTotal += childRestH + 22
+        estTotal += childRestH + NESTED_CRINKLE_MARGIN_PX
       }
     }
   }

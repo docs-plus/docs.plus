@@ -244,14 +244,14 @@ export const useComposerAttachments = ({ workspaceId, channelId, userId }: Args)
 
   const getReadyAttachments = useCallback(
     (): MessageMediaItem[] =>
-      attachments
+      attachmentsRef.current
         .filter((attachment) => attachment.status === 'ready' && attachment.item)
         .map((attachment) =>
           attachment.spoiler && attachment.item
             ? { ...attachment.item, spoiler: true }
             : attachment.item!
         ),
-    [attachments]
+    []
   )
 
   const toggleAttachmentSpoiler = useCallback(

@@ -1,4 +1,10 @@
-import { headingFoldPluginKey } from '@components/TipTap/extensions/heading-fold'
+import {
+  type FoldSnapshot,
+  getFoldSnapshot,
+  hasFoldChange,
+  isFoldTransaction,
+  isHeadingFolded
+} from '@components/TipTap/extensions/heading-fold'
 import { useStore } from '@stores'
 import type { Transaction } from '@tiptap/pm/state'
 import type { TocItem } from '@types'
@@ -8,20 +14,6 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { buildNestedToc, type NestedTocNode } from '../utils/buildNestedToc'
 import { transactionRequiresTocRebuild } from '../utils/headingTransaction'
 import { outlineOf } from '../utils/outline'
-
-type HeadingFoldSlice = ReturnType<typeof headingFoldPluginKey.getState>
-
-type FoldSnapshot = {
-  foldedIds: Set<string>
-  animating: Map<string, 'folding' | 'unfolding'>
-}
-
-const NO_FOLDS: FoldSnapshot = { foldedIds: new Set(), animating: new Map() }
-
-// The fold plugin copies its Set and Map on write, so references are a safe snapshot.
-function snapshotFoldState(state: HeadingFoldSlice): FoldSnapshot {
-  return state ? { foldedIds: state.foldedIds, animating: state.animating } : NO_FOLDS
-}
 
 const sameItem = (a: TocItem | undefined, b: TocItem): a is TocItem =>
   a !== undefined &&
@@ -47,27 +39,6 @@ function reuseItems(prev: TocItem[], next: TocItem[]): TocItem[] {
   return changed ? merged : prev
 }
 
-const isEffectivelyClosed = (snap: FoldSnapshot, id: string): boolean =>
-  snap.foldedIds.has(id) && snap.animating.get(id) !== 'unfolding'
-
-function effectiveClosedCount(snap: FoldSnapshot): number {
-  let count = snap.foldedIds.size
-  for (const [id, phase] of snap.animating) {
-    if (phase === 'unfolding' && snap.foldedIds.has(id)) count--
-  }
-  return count
-}
-
-function foldSnapshotsEqual(a: FoldSnapshot, b: FoldSnapshot): boolean {
-  if (a.foldedIds === b.foldedIds && a.animating === b.animating) return true
-  if (effectiveClosedCount(a) !== effectiveClosedCount(b)) return false
-  for (const id of a.foldedIds) {
-    if (a.animating.get(id) === 'unfolding') continue
-    if (!isEffectivelyClosed(b, id)) return false
-  }
-  return true
-}
-
 type TocState = { items: TocItem[]; nested: NestedTocNode<TocItem>[] }
 const EMPTY_TOC: TocState = { items: [], nested: [] }
 
@@ -76,19 +47,19 @@ export function useToc() {
 
   const editor = useStore((state) => state.settings.editor.instance)
 
-  const foldSnapshotRef = useRef<FoldSnapshot>(snapshotFoldState(undefined))
+  const foldSnapshotRef = useRef<FoldSnapshot>(getFoldSnapshot(undefined))
 
   const buildTocItems = useCallback(() => {
     if (!editor || editor.isDestroyed) return
 
-    const foldSnap = snapshotFoldState(headingFoldPluginKey.getState(editor.state))
+    const foldSnap = getFoldSnapshot(editor.state)
 
     // An empty heading keeps its row, so the rows match the outline the move planner reads.
     const headings: TocItem[] = outlineOf(editor.state.doc).map((node) => ({
       id: node.id,
       level: node.level,
       textContent: node.text,
-      open: !isEffectivelyClosed(foldSnap, node.id),
+      open: !isHeadingFolded(editor.state, node.id),
       isTitle: node.isTitle
     }))
 
@@ -113,7 +84,7 @@ export function useToc() {
       return
     }
 
-    foldSnapshotRef.current = snapshotFoldState(headingFoldPluginKey.getState(editor.state))
+    foldSnapshotRef.current = getFoldSnapshot(editor.state)
 
     const HEADING_REBUILD_THROTTLE_MS = 100
     const throttledHeadingRebuild = throttle(() => buildTocItems(), HEADING_REBUILD_THROTTLE_MS, {
@@ -122,11 +93,10 @@ export function useToc() {
     })
 
     const handleTransaction = ({ transaction }: { transaction: Transaction }) => {
-      const foldMeta = transaction.getMeta(headingFoldPluginKey)
-      if (!transaction.docChanged && !foldMeta) return
+      if (!transaction.docChanged && !isFoldTransaction(transaction)) return
 
-      const nextSnap = snapshotFoldState(headingFoldPluginKey.getState(editor.state))
-      if (!foldSnapshotsEqual(foldSnapshotRef.current, nextSnap)) {
+      const nextSnap = getFoldSnapshot(editor.state)
+      if (hasFoldChange(foldSnapshotRef.current, nextSnap)) {
         throttledHeadingRebuild.cancel()
         buildTocItems()
         return

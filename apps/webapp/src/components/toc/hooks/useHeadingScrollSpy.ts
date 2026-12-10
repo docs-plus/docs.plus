@@ -1,8 +1,14 @@
 import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
-import { useChatStore, useFocusedHeadingStore, useStore } from '@stores'
+import {
+  selectDockedHeadingId,
+  useChatWindowsStore,
+  useFocusedHeadingStore,
+  useStore
+} from '@stores'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import type { Transaction } from '@tiptap/pm/state'
 import { clampToContainerFraction } from '@utils/clampToContainerFraction'
+import { HEADING_WITH_TOC_ID_SELECTOR } from '@utils/padHeadingNavigation'
 import { scrollNearestInScroller } from '@utils/scrollNearestInScroller'
 import debounce from 'lodash/debounce'
 import throttle from 'lodash/throttle'
@@ -21,13 +27,7 @@ const SPY_HYSTERESIS_BOTTOM = 150
 const SPY_PAST_MAX = -300
 
 const TOC_ALIGN_THROTTLE_MS = 160
-
-/**
- * UniqueID also stamps `data-toc-id` on hyperlinks and tables. TOC rows only
- * exist for headings — observing all `[data-toc-id]` can set focus to an id
- * with no `.toc__item`, so the focus rail never appears.
- */
-const HEADING_WITH_TOC_ID_SELECTOR = ':is(h1,h2,h3,h4,h5,h6)[data-toc-id]'
+const DIRECT_HEADING_WITH_TOC_ID_SELECTOR = `.ProseMirror > ${HEADING_WITH_TOC_ID_SELECTOR}`
 
 function isHeadingWithTocId(el: Element): boolean {
   return el.matches(HEADING_WITH_TOC_ID_SELECTOR)
@@ -48,10 +48,12 @@ interface ObservedHeadings {
 function scanVisibleHeadings(container: HTMLElement): Array<{ id: string; el: Element }> {
   const cr = container.getBoundingClientRect()
   const out: Array<{ id: string; el: Element }> = []
-  container.querySelectorAll(HEADING_WITH_TOC_ID_SELECTOR).forEach((el) => {
+  container.querySelectorAll(DIRECT_HEADING_WITH_TOC_ID_SELECTOR).forEach((el) => {
+    if (el.classList.contains('heading-fold-hidden')) return
     const id = el.getAttribute('data-toc-id')
     if (!id) return
     const r = el.getBoundingClientRect()
+    if (r.height === 0 && r.width === 0) return
     if (r.bottom <= cr.top || r.top >= cr.bottom) return
     out.push({ id, el })
   })
@@ -66,9 +68,9 @@ function useScrollFocusScheduler(
   scrollContainerRef: RefObject<HTMLElement | null>,
   visibleHeadingsRef: RefObject<Map<string, Element>>,
   observedRef: RefObject<ObservedHeadings | null>,
-  rafRef: RefObject<number | null>,
   pausedRef: RefObject<boolean>
 ) {
+  const rafRef = useRef<number | null>(null)
   const setFocusedHeadingId = useFocusedHeadingStore((s) => s.setFocusedHeadingId)
 
   const updateFocus = useCallback(() => {
@@ -77,13 +79,17 @@ function useScrollFocusScheduler(
     if (!container) return
 
     let entries = Array.from(visibleHeadingsRef.current.entries())
-      .filter(([, el]) => isHeadingWithTocId(el))
+      .filter(
+        ([, el]) =>
+          el.isConnected && isHeadingWithTocId(el) && !el.classList.contains('heading-fold-hidden')
+      )
       .map(([id, el]) => ({ id, el }))
     if (entries.length === 0) {
       // Inside a long section no heading is in the top half. Keep the focus; the IO reports
       // the next heading that crosses in. Scan only on first paint or when the focus is gone.
       const focusedId = useFocusedHeadingStore.getState().focusedHeadingId
-      if (focusedId && observedRef.current?.byId.get(focusedId)?.isConnected) return
+      const focusedEl = focusedId ? observedRef.current?.byId.get(focusedId) : undefined
+      if (focusedEl?.isConnected && !focusedEl.classList.contains('heading-fold-hidden')) return
       entries = scanVisibleHeadings(container)
     }
     if (entries.length === 0) return
@@ -131,7 +137,7 @@ function useScrollFocusScheduler(
       // A TOC click can set the lock after this frame was queued.
       if (!pausedRef.current && !useFocusedHeadingStore.getState().isScrollLocked) updateFocus()
     })
-  }, [pausedRef, rafRef, updateFocus])
+  }, [pausedRef, updateFocus])
 
   useEffect(() => {
     const container = scrollContainerRef.current
@@ -142,14 +148,7 @@ function useScrollFocusScheduler(
     }
     container.addEventListener('scroll', onScroll, { passive: true })
 
-    let resizeRafId: number | null = null
-    const ro = new ResizeObserver(() => {
-      if (resizeRafId !== null) return
-      resizeRafId = window.requestAnimationFrame(() => {
-        resizeRafId = null
-        scheduleUpdateFocus()
-      })
-    })
+    const ro = new ResizeObserver(() => scheduleUpdateFocus())
     ro.observe(container)
 
     return () => {
@@ -158,13 +157,9 @@ function useScrollFocusScheduler(
         window.cancelAnimationFrame(rafRef.current)
         rafRef.current = null
       }
-      if (resizeRafId !== null) {
-        window.cancelAnimationFrame(resizeRafId)
-        resizeRafId = null
-      }
       ro.disconnect()
     }
-  }, [rafRef, scrollContainerRef, scheduleUpdateFocus])
+  }, [scrollContainerRef, scheduleUpdateFocus])
 
   return scheduleUpdateFocus
 }
@@ -177,7 +172,6 @@ export function useHeadingScrollSpy(
   const observerRef = useRef<IntersectionObserver | null>(null)
   const visibleHeadingsRef = useRef<Map<string, Element>>(new Map())
   const observedRef = useRef<ObservedHeadings | null>(null)
-  const rafRef = useRef<number | null>(null)
   const setupRafIdsRef = useRef<number[]>([])
   const pausedRef = useRef(paused)
   pausedRef.current = paused
@@ -187,7 +181,6 @@ export function useHeadingScrollSpy(
     scrollContainerRef,
     visibleHeadingsRef,
     observedRef,
-    rafRef,
     pausedRef
   )
 
@@ -199,14 +192,14 @@ export function useHeadingScrollSpy(
     observerRef.current = null
     visibleHeadingsRef.current.clear()
 
-    const headings = container.querySelectorAll(HEADING_WITH_TOC_ID_SELECTOR)
+    const headings = container.querySelectorAll(DIRECT_HEADING_WITH_TOC_ID_SELECTOR)
     const byId = new Map<string, Element>()
     headings.forEach((el) => {
       const id = el.getAttribute('data-toc-id')
       if (id) byId.set(id, el)
     })
     const { signature, count } = headingSignature(editor.state.doc)
-    observedRef.current = { signature: byId.size < count ? null : signature, byId }
+    observedRef.current = { signature: headings.length < count ? null : signature, byId }
     if (headings.length === 0) return
 
     observerRef.current = new IntersectionObserver(
@@ -262,6 +255,7 @@ export function useHeadingScrollSpy(
 
   useEffect(() => {
     if (!editor) return
+    const visibleHeadings = visibleHeadingsRef.current
     observedRef.current = null
     debouncedRebuild()
 
@@ -278,10 +272,7 @@ export function useHeadingScrollSpy(
       observerRef.current?.disconnect()
       observerRef.current = null
       observedRef.current = null
-      if (rafRef.current !== null) {
-        window.cancelAnimationFrame(rafRef.current)
-        rafRef.current = null
-      }
+      visibleHeadings.clear()
       for (const id of setupRafIdsRef.current) window.cancelAnimationFrame(id)
       setupRafIdsRef.current = []
     }
@@ -315,7 +306,7 @@ export function useTocAutoScroll() {
     const isFull = () => useDesktopPadGeometry.getState().effectiveLayout === 'full'
 
     let prevFocusedId = useFocusedHeadingStore.getState().focusedHeadingId
-    let prevChatHeadingId = useChatStore.getState().chatRoom.headingId
+    let prevChatHeadingId = selectDockedHeadingId(useChatWindowsStore.getState())
     let prevWasFull = isFull()
 
     if (prevWasFull && prevChatHeadingId) {
@@ -325,7 +316,7 @@ export function useTocAutoScroll() {
     }
 
     const syncChatOrLayout = () => {
-      const nextHeadingId = useChatStore.getState().chatRoom.headingId
+      const nextHeadingId = selectDockedHeadingId(useChatWindowsStore.getState())
       const nextIsFull = isFull()
       if (nextIsFull === prevWasFull && nextHeadingId === prevChatHeadingId) return
       prevWasFull = nextIsFull
@@ -344,12 +335,12 @@ export function useTocAutoScroll() {
       if (!isFull() && nextId) alignTocItem(nextId)
     })
 
-    const unsubChat = useChatStore.subscribe(syncChatOrLayout)
+    const unsubWindows = useChatWindowsStore.subscribe(syncChatOrLayout)
     const unsubGeo = useDesktopPadGeometry.subscribe(syncChatOrLayout)
 
     return () => {
       unsubFocused()
-      unsubChat()
+      unsubWindows()
       unsubGeo()
       alignTocItem.cancel()
     }

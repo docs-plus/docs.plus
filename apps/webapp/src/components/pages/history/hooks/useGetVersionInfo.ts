@@ -1,21 +1,29 @@
 import { useHistoryStore } from '@stores'
-import type { HistoryItem } from '@types'
 import { useMemo } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 
-export type HistoryToolbarVersion = HistoryItem & { isLatestVersion: boolean }
+import { resolveVersionMetadata } from '../helpers'
+import type { HistoryToolbarVersion } from '../types'
 
 export const useGetVersionInfo = () => {
-  const activeHistory = useHistoryStore((state) => state.active)
-  const historyList = useHistoryStore((state) => state.list)
+  const { activeHistory, historyList, timelineEntries } = useHistoryStore(
+    useShallow((state) => ({
+      activeHistory: state.active,
+      historyList: state.list,
+      timelineEntries: state.sectionScope.timelineEntries
+    }))
+  )
 
   return useMemo(() => {
-    if (!activeHistory || !historyList.length) return null
-    const versionInfo = historyList.find((item) => item.version === activeHistory.version)
+    if (!activeHistory) return null
+    if (!historyList.length && !timelineEntries.length) return null
+    const versionInfo = resolveVersionMetadata(activeHistory, historyList, timelineEntries)
     if (!versionInfo) return null
 
+    const headVersion = historyList[0]?.version ?? null
     return {
       ...versionInfo,
-      isLatestVersion: historyList[0]?.version === activeHistory.version
+      isLatestVersion: headVersion != null && activeHistory.version === headVersion
     } satisfies HistoryToolbarVersion
-  }, [activeHistory, historyList])
+  }, [activeHistory, historyList, timelineEntries])
 }

@@ -1,11 +1,12 @@
+import { composerEditorRegistry } from '@components/chatroom/services/composerEditorRegistry'
 import { closeMessageReaction } from '@components/chatroom/utils/messageReaction'
-import { useChatStore } from '@stores'
+import { DOCKED_WINDOW_ID, useChatStore, useChatWindowsStore } from '@stores'
 
 import type { EmojiPickerEventType } from '../../../../../stores/chat/emojiPickerStore'
 import { useComposerEmojiPanelStore } from '../stores/composerEmojiPanelStore'
 import { useComposerLinkDialogStore } from '../stores/composerLinkDialogStore'
 import { discardComposerVoiceNote } from './composerVoiceRecording'
-import { dismissComposerMentionSuggestion } from './mentionTypes'
+import { dismissComposerMentionSuggestion, getActiveMentionEditor } from './mentionTypes'
 
 type ComposerEmojiPicker = { isOpen: boolean; eventType: EmojiPickerEventType | null }
 
@@ -36,7 +37,10 @@ export function dismissComposerOverlaysBeforeMention(): void {
 export function dismissComposerOverlaysBeforeVoice(): void {
   useComposerEmojiPanelStore.getState().close()
   closeMessageReaction()
-  dismissComposerMentionSuggestion(useChatStore.getState().chatRoom.editorInstance)
+  const fallbackWindowId = useChatWindowsStore.getState().activeWindowId ?? DOCKED_WINDOW_ID
+  dismissComposerMentionSuggestion(
+    getActiveMentionEditor() ?? composerEditorRegistry.get(fallbackWindowId)
+  )
 }
 
 export function dismissComposerEmojiAndMentionOverlays(): void {

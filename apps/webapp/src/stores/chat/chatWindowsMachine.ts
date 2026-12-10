@@ -1,11 +1,22 @@
-import type { ChatJumpRequest } from './chatroom'
+import type { ChatPaneMode } from '@types'
 
+export const DOCKED_WINDOW_ID = 'docked'
 export const HARD_MAX_SHADED = 5
 export const FLOAT_CAP_WIDE_VIEWPORT = 1280
 export const FLOAT_MAX_OPEN_WIDE = 2
 export const FLOAT_MAX_OPEN_NARROW = 1
 
 export type ChatWindowSurface = 'docked' | 'floating'
+
+export type ChatJumpRequest = {
+  messageId: string
+  nonce: number
+}
+
+export type ChatComposerFocusRequest = {
+  headingId: string
+  focusOrigin: Element | null
+}
 
 export type ChatWindowBreadcrumb = {
   id: string
@@ -16,6 +27,11 @@ export type ChatWindowBreadcrumb = {
 export type ChatWindow = {
   id: string
   headingId: string
+  /**
+   * The channel row of `headingId` in this document.
+   * `undefined` while resolving, `null` when the heading has no row yet, `string` when resolved.
+   * Database reads and writes use this, never `headingId`.
+   */
   channelId?: string | null
   documentId: string
   headingPath: ChatWindowBreadcrumb[]
@@ -23,11 +39,13 @@ export type ChatWindow = {
   shaded: boolean
   lastFocusedAt: number
   fetchMsgsFromId?: string
+  /** In-place same-room message jump request consumed by `ChatroomContext` without remounting. */
   jumpRequest?: ChatJumpRequest
-  composerFocusRequest?: { headingId: string; focusOrigin: Element | null }
+  /** Only the composer of `headingId` takes it, and only if focus stayed on `focusOrigin`. */
+  composerFocusRequest?: ChatComposerFocusRequest
 }
 
-export type ChatWindowsState = {
+export type ChatWindowsSnapshot = {
   documentId: string | null
   docked: ChatWindow | null
   floating: ChatWindow[]
@@ -36,8 +54,17 @@ export type ChatWindowsState = {
   parkedTray: ChatWindow[] | null
   /** Window currently holding the microphone mutex (protected from LRU shading). */
   activeVoiceWindowId: string | null
+  /** Read only on mobile. Desktop layout & sizing live in `useDesktopPadGeometry`. */
+  mobilePaneMode: ChatPaneMode
   /** Monotonic focus clock for deterministic LRU without wall-clock ties. */
   focusSeq: number
+  /** Monotonic jump nonce so in-place message jumps never collide. */
+  jumpSeq: number
+}
+
+export type ChatWindowsState = ChatWindowsSnapshot & {
+  /** Per-document snapshot so `#history` round-trip restores open/shaded rooms for the same doc. */
+  sessionsByDocumentId: Map<string, ChatWindowsSnapshot>
 }
 
 export type OpenFloatingWindowInput = {
@@ -48,7 +75,7 @@ export type OpenFloatingWindowInput = {
   maxOpen: number
   fetchMsgsFromId?: string
   jumpRequest?: ChatJumpRequest
-  composerFocusRequest?: { headingId: string; focusOrigin: Element | null }
+  composerFocusRequest?: ChatComposerFocusRequest
 }
 
 export type OpenDockedWindowInput = {
@@ -58,9 +85,11 @@ export type OpenDockedWindowInput = {
   headingPath?: ChatWindowBreadcrumb[]
   /** When true, existing floats are snapshotted into `parkedTray` instead of dropped. */
   parkExistingFloats?: boolean
+  /** Explicit parked-tray snapshot to attach atomically (e.g., undo after Full Chat close). */
+  parkedTray?: readonly ChatWindow[] | null
   fetchMsgsFromId?: string
   jumpRequest?: ChatJumpRequest
-  composerFocusRequest?: { headingId: string; focusOrigin: Element | null }
+  composerFocusRequest?: ChatComposerFocusRequest
 }
 
 export function maxOpenFloatsForViewport(editorWidth: number): number {
@@ -68,7 +97,9 @@ export function maxOpenFloatsForViewport(editorWidth: number): number {
   return editorWidth >= FLOAT_CAP_WIDE_VIEWPORT ? FLOAT_MAX_OPEN_WIDE : FLOAT_MAX_OPEN_NARROW
 }
 
-export function createEmptyChatWindowsState(documentId: string | null = null): ChatWindowsState {
+export function createEmptyChatWindowsSnapshot(
+  documentId: string | null = null
+): ChatWindowsSnapshot {
   return {
     documentId,
     docked: null,
@@ -76,7 +107,16 @@ export function createEmptyChatWindowsState(documentId: string | null = null): C
     activeWindowId: null,
     parkedTray: null,
     activeVoiceWindowId: null,
-    focusSeq: 0
+    mobilePaneMode: 'closed',
+    focusSeq: 0,
+    jumpSeq: 0
+  }
+}
+
+export function createEmptyChatWindowsState(documentId: string | null = null): ChatWindowsState {
+  return {
+    ...createEmptyChatWindowsSnapshot(documentId),
+    sessionsByDocumentId: new Map()
   }
 }
 
@@ -84,10 +124,100 @@ export function makeWindowId(headingId: string): string {
   return `win:${headingId}`
 }
 
+export function selectDockedWindow(state: Pick<ChatWindowsState, 'docked'>): ChatWindow | null {
+  return state.docked
+}
+
+export function selectDockedHeadingId(state: Pick<ChatWindowsState, 'docked'>): string | undefined {
+  return state.docked?.headingId
+}
+
+export function selectMobilePaneMode(
+  state: Pick<ChatWindowsState, 'mobilePaneMode'>
+): ChatPaneMode {
+  return state.mobilePaneMode
+}
+
+export function selectWindowById(
+  state: Pick<ChatWindowsState, 'docked' | 'floating'>,
+  windowId: string
+): ChatWindow | null {
+  if (windowId === DOCKED_WINDOW_ID || state.docked?.id === windowId) {
+    return state.docked
+  }
+  return state.floating.find((w) => w.id === windowId) ?? null
+}
+
+export function selectActiveWindow(
+  state: Pick<ChatWindowsState, 'docked' | 'floating' | 'activeWindowId'>
+): ChatWindow | null {
+  if (state.docked) return state.docked
+  if (!state.activeWindowId) return null
+  return state.floating.find((w) => w.id === state.activeWindowId && !w.shaded) ?? null
+}
+
+export function selectActiveHeadingId(
+  state: Pick<ChatWindowsState, 'docked' | 'floating' | 'activeWindowId'>
+): string | null {
+  return selectActiveWindow(state)?.headingId ?? null
+}
+
+/**
+ * The pad can only take the keyboard while the mobile chat pane is closed — the document is
+ * scroll-only at every other mode. Deliberately separate from `selectDocumentEditingLocked`,
+ * which `CONTEXT.md` reserves for the durable access concept; this is transient layout state.
+ */
+export function selectPadOwnsKeyboard(state: Pick<ChatWindowsState, 'mobilePaneMode'>): boolean {
+  return state.mobilePaneMode === 'closed'
+}
+
+function sameBreadcrumbPath(
+  prev: readonly ChatWindowBreadcrumb[],
+  next: readonly ChatWindowBreadcrumb[]
+): boolean {
+  if (prev.length !== next.length) return false
+  for (let i = 0; i < prev.length; i += 1) {
+    if (
+      prev[i]?.id !== next[i]?.id ||
+      prev[i]?.text !== next[i]?.text ||
+      prev[i]?.url !== next[i]?.url
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+function extractSnapshot(state: ChatWindowsState): ChatWindowsSnapshot {
+  return {
+    documentId: state.documentId,
+    docked: state.docked ? { ...state.docked } : null,
+    floating: state.floating.map((w) => ({ ...w })),
+    activeWindowId: state.activeWindowId,
+    parkedTray: state.parkedTray ? state.parkedTray.map((w) => ({ ...w })) : null,
+    activeVoiceWindowId: state.activeVoiceWindowId,
+    mobilePaneMode: state.mobilePaneMode,
+    focusSeq: state.focusSeq,
+    jumpSeq: state.jumpSeq
+  }
+}
+
+function reconcileActiveVoice(
+  activeVoiceWindowId: string | null,
+  docked: ChatWindow | null,
+  floating: readonly ChatWindow[]
+): string | null {
+  if (!activeVoiceWindowId) return null
+  if (activeVoiceWindowId === DOCKED_WINDOW_ID) return docked ? activeVoiceWindowId : null
+  return floating.some((w) => w.id === activeVoiceWindowId && !w.shaded)
+    ? activeVoiceWindowId
+    : null
+}
+
 /**
  * Simple LRU cap enforcement:
  * - Never exceeds `maxOpen` open floating cards (shades oldest open non-protected victim).
- * - Protects `activeVoiceWindowId` and `protectedId` (typically the newly opened/focused window).
+ * - Protects `activeVoiceWindowId` (strictly ahead of `protectedId`) so live recordings survive.
  * - Never exceeds `HARD_MAX_SHADED` shaded cards (evicts oldest shaded entry; drafts stay in IDB).
  */
 function enforceFloatingCaps(
@@ -99,30 +229,25 @@ function enforceFloatingCaps(
   const safeMaxOpen = Math.max(1, Math.min(FLOAT_MAX_OPEN_WIDE, Math.floor(maxOpen)))
   const list = windows.map((w) => ({ ...w }))
 
-  // 1. Shade excess open windows (oldest lastFocusedAt first; protect voice & current).
-  let openList = list.filter((w) => !w.shaded)
-  while (openList.length > safeMaxOpen) {
-    const candidates = openList
-      .filter((w) => w.id !== protectedId && w.id !== activeVoiceWindowId)
-      .sort((a, b) => a.lastFocusedAt - b.lastFocusedAt)
-    const fallback = openList
-      .filter((w) => w.id !== protectedId)
-      .sort((a, b) => a.lastFocusedAt - b.lastFocusedAt)
-    const victim = candidates[0] ?? fallback[0] ?? openList[0]
-    if (!victim) break
-    victim.shaded = true
-    openList = list.filter((w) => !w.shaded)
+  const openList = list.filter((w) => !w.shaded)
+  if (openList.length > safeMaxOpen) {
+    const protectionTier = (id: string) =>
+      (id === activeVoiceWindowId ? 2 : 0) + (id === protectedId ? 1 : 0)
+    openList.sort(
+      (a, b) => protectionTier(a.id) - protectionTier(b.id) || a.lastFocusedAt - b.lastFocusedAt
+    )
+    for (let i = 0; i < openList.length - safeMaxOpen; i += 1) {
+      openList[i]!.shaded = true
+    }
   }
 
-  // 2. Evict oldest shaded entries beyond HARD_MAX_SHADED.
-  let shadedList = list.filter((w) => w.shaded)
-  while (shadedList.length > HARD_MAX_SHADED) {
-    const oldest = [...shadedList].sort((a, b) => a.lastFocusedAt - b.lastFocusedAt)[0]
-    if (!oldest) break
-    const idx = list.findIndex((w) => w.id === oldest.id)
-    if (idx < 0) break
-    list.splice(idx, 1)
-    shadedList = list.filter((w) => w.shaded)
+  const shadedList = list.filter((w) => w.shaded)
+  if (shadedList.length > HARD_MAX_SHADED) {
+    shadedList.sort((a, b) => a.lastFocusedAt - b.lastFocusedAt)
+    const evictedIds = new Set(
+      shadedList.slice(0, shadedList.length - HARD_MAX_SHADED).map((w) => w.id)
+    )
+    return list.filter((w) => !evictedIds.has(w.id))
   }
 
   return list
@@ -133,6 +258,66 @@ function nextActiveFloatingId(windows: readonly ChatWindow[]): string | null {
   return open[0]?.id ?? null
 }
 
+function finalizeFloating(
+  state: ChatWindowsState,
+  floating: readonly ChatWindow[],
+  maxOpen: number,
+  preferredActiveId: string | null,
+  voiceId: string | null
+): ChatWindowsState {
+  const capped = enforceFloatingCaps(floating, maxOpen, preferredActiveId, voiceId)
+  const activeWindowId =
+    preferredActiveId && capped.some((w) => w.id === preferredActiveId && !w.shaded)
+      ? preferredActiveId
+      : nextActiveFloatingId(capped)
+  return {
+    ...state,
+    floating: capped,
+    activeWindowId,
+    activeVoiceWindowId: reconcileActiveVoice(voiceId, state.docked, capped)
+  }
+}
+
+function resolveWindowNavigation({
+  prev,
+  canJumpInPlace,
+  inputFetchMsgsFromId,
+  inputJumpRequest,
+  jumpSeq
+}: {
+  prev: Pick<ChatWindow, 'fetchMsgsFromId' | 'jumpRequest'> | null
+  canJumpInPlace: boolean
+  inputFetchMsgsFromId: string | undefined
+  inputJumpRequest: ChatJumpRequest | undefined
+  jumpSeq: number
+}): {
+  fetchMsgsFromId: string | undefined
+  jumpRequest: ChatJumpRequest | undefined
+  jumpSeq: number
+} {
+  if (inputJumpRequest) {
+    return {
+      fetchMsgsFromId: prev ? prev.fetchMsgsFromId : inputFetchMsgsFromId,
+      jumpRequest: inputJumpRequest,
+      jumpSeq
+    }
+  }
+  if (canJumpInPlace && inputFetchMsgsFromId) {
+    const nextJumpSeq = jumpSeq + 1
+    return {
+      fetchMsgsFromId: prev?.fetchMsgsFromId,
+      jumpRequest: { messageId: inputFetchMsgsFromId, nonce: nextJumpSeq },
+      jumpSeq: nextJumpSeq
+    }
+  }
+  return {
+    fetchMsgsFromId:
+      inputFetchMsgsFromId !== undefined ? inputFetchMsgsFromId : prev?.fetchMsgsFromId,
+    jumpRequest: prev?.jumpRequest,
+    jumpSeq
+  }
+}
+
 /** Opens or promotes a floating card in exclusive mode (clears any active Dock). */
 export function openFloatingWindow(
   state: ChatWindowsState,
@@ -141,53 +326,71 @@ export function openFloatingWindow(
   const focusSeq = state.focusSeq + 1
   const id = makeWindowId(input.headingId)
   const existingIdx = state.floating.findIndex((w) => w.headingId === input.headingId)
+  const dockedSource =
+    state.docked &&
+    state.docked.headingId === input.headingId &&
+    state.docked.documentId === input.documentId
+      ? state.docked
+      : null
 
-  let nextFloating: ChatWindow[]
-  if (existingIdx >= 0) {
-    nextFloating = state.floating.map((w, idx) =>
-      idx === existingIdx
-        ? {
-            ...w,
-            shaded: false,
-            surface: 'floating',
-            lastFocusedAt: focusSeq,
-            channelId: input.channelId !== undefined ? input.channelId : w.channelId,
-            headingPath: input.headingPath ?? w.headingPath,
-            fetchMsgsFromId: input.fetchMsgsFromId ?? w.fetchMsgsFromId,
-            jumpRequest: input.jumpRequest ?? w.jumpRequest,
-            composerFocusRequest: input.composerFocusRequest ?? w.composerFocusRequest
-          }
-        : w
-    )
-  } else {
-    const created: ChatWindow = {
-      id,
-      headingId: input.headingId,
-      channelId: input.channelId,
-      documentId: input.documentId,
-      headingPath: input.headingPath ?? [],
-      surface: 'floating',
-      shaded: false,
-      lastFocusedAt: focusSeq,
-      fetchMsgsFromId: input.fetchMsgsFromId,
-      jumpRequest: input.jumpRequest,
-      composerFocusRequest: input.composerFocusRequest
-    }
-    nextFloating = [...state.floating, created]
-  }
+  const existing = existingIdx >= 0 ? state.floating[existingIdx]! : null
+  const nextChannelId =
+    input.channelId !== undefined
+      ? input.channelId
+      : dockedSource?.channelId !== undefined
+        ? dockedSource.channelId
+        : existing?.channelId
+  const nextHeadingPath =
+    input.headingPath ??
+    (dockedSource && dockedSource.headingPath.length > 0
+      ? dockedSource.headingPath
+      : existing?.headingPath) ??
+    []
 
-  const capped = enforceFloatingCaps(nextFloating, input.maxOpen, id, state.activeVoiceWindowId)
+  const nav = resolveWindowNavigation({
+    prev: existing,
+    canJumpInPlace: Boolean(existing && !existing.shaded && typeof nextChannelId === 'string'),
+    inputFetchMsgsFromId: input.fetchMsgsFromId,
+    inputJumpRequest: input.jumpRequest,
+    jumpSeq: state.jumpSeq
+  })
 
-  return {
-    ...state,
+  const nextWindow: ChatWindow = {
+    id,
+    headingId: input.headingId,
+    channelId: nextChannelId,
     documentId: input.documentId,
-    // Exclusive mode (I-1 / R8): opening a floating card closes any active Dock.
-    docked: null,
-    parkedTray: null,
-    floating: capped,
-    activeWindowId: id,
-    focusSeq
+    headingPath: nextHeadingPath,
+    surface: 'floating',
+    shaded: false,
+    lastFocusedAt: focusSeq,
+    fetchMsgsFromId: nav.fetchMsgsFromId,
+    jumpRequest: nav.jumpRequest,
+    composerFocusRequest: input.composerFocusRequest
   }
+
+  const nextFloating = existing
+    ? state.floating.map((w, idx) => (idx === existingIdx ? nextWindow : w))
+    : [...state.floating, nextWindow]
+
+  const nextActiveVoice =
+    state.activeVoiceWindowId === DOCKED_WINDOW_ID ? null : state.activeVoiceWindowId
+
+  return finalizeFloating(
+    {
+      ...state,
+      documentId: input.documentId,
+      docked: null,
+      parkedTray: null,
+      mobilePaneMode: 'closed',
+      focusSeq,
+      jumpSeq: nav.jumpSeq
+    },
+    nextFloating,
+    input.maxOpen,
+    id,
+    nextActiveVoice
+  )
 }
 
 export function shadeFloatingWindow(
@@ -203,25 +406,14 @@ export function shadeFloatingWindow(
   const updated = state.floating.map((w) =>
     w.id === id ? { ...w, shaded, lastFocusedAt: shaded ? w.lastFocusedAt : focusSeq } : w
   )
-  const capped = enforceFloatingCaps(
-    updated,
-    maxOpen,
-    shaded ? null : id,
-    state.activeVoiceWindowId
-  )
+  const preferredActiveId = shaded
+    ? state.activeWindowId === id
+      ? null
+      : state.activeWindowId
+    : id
+  const nextVoiceId = shaded && state.activeVoiceWindowId === id ? null : state.activeVoiceWindowId
 
-  return {
-    ...state,
-    floating: capped,
-    activeWindowId: shaded
-      ? state.activeWindowId === id
-        ? nextActiveFloatingId(capped)
-        : state.activeWindowId
-      : id,
-    activeVoiceWindowId:
-      shaded && state.activeVoiceWindowId === id ? null : state.activeVoiceWindowId,
-    focusSeq
-  }
+  return finalizeFloating({ ...state, focusSeq }, updated, maxOpen, preferredActiveId, nextVoiceId)
 }
 
 export function focusFloatingWindow(state: ChatWindowsState, id: string): ChatWindowsState {
@@ -251,13 +443,13 @@ export function closeFloatingWindow(state: ChatWindowsState, id: string): ChatWi
 }
 
 export function collapseAllFloatingWindows(state: ChatWindowsState): ChatWindowsState {
-  if (state.floating.length === 0) return state
-  const allShaded = state.floating.map((w) => ({ ...w, shaded: true }))
+  if (state.floating.every((w) => w.shaded)) return state
+  const allShaded = state.floating.map((w) => (w.shaded ? w : { ...w, shaded: true }))
   const capped = enforceFloatingCaps(allShaded, FLOAT_MAX_OPEN_WIDE, null, null)
   return {
     ...state,
     floating: capped,
-    activeWindowId: null,
+    activeWindowId: state.docked ? DOCKED_WINDOW_ID : null,
     activeVoiceWindowId: null
   }
 }
@@ -272,7 +464,7 @@ export function closeAllFloatingWindows(state: ChatWindowsState): {
     next: {
       ...state,
       floating: [],
-      activeWindowId: state.docked ? state.docked.id : null,
+      activeWindowId: state.docked ? DOCKED_WINDOW_ID : null,
       activeVoiceWindowId: null
     }
   }
@@ -285,15 +477,18 @@ export function restoreFloatingSnapshot(
 ): ChatWindowsState {
   if (snapshot.length === 0) return state
   const restored = snapshot.map((w) => ({ ...w, surface: 'floating' as const }))
-  const activeId = nextActiveFloatingId(restored)
-  const capped = enforceFloatingCaps(restored, maxOpen, activeId, state.activeVoiceWindowId)
-  return {
-    ...state,
-    docked: null,
-    parkedTray: null,
-    floating: capped,
-    activeWindowId: nextActiveFloatingId(capped)
-  }
+  return finalizeFloating(
+    {
+      ...state,
+      docked: null,
+      parkedTray: null,
+      mobilePaneMode: 'closed'
+    },
+    restored,
+    maxOpen,
+    nextActiveFloatingId(restored),
+    state.activeVoiceWindowId
+  )
 }
 
 export function clampFloatingOpenToViewport(
@@ -302,50 +497,81 @@ export function clampFloatingOpenToViewport(
 ): ChatWindowsState {
   const openCount = state.floating.filter((w) => !w.shaded).length
   if (openCount <= maxOpen) return state
-  const capped = enforceFloatingCaps(
+  return finalizeFloating(
+    state,
     state.floating,
     maxOpen,
     state.activeWindowId,
     state.activeVoiceWindowId
   )
-  return {
-    ...state,
-    floating: capped,
-    activeWindowId: capped.some((w) => w.id === state.activeWindowId && !w.shaded)
-      ? state.activeWindowId
-      : nextActiveFloatingId(capped)
-  }
 }
 
 /**
- * Opens or updates the single docked/Full Chat window.
+ * Opens or updates the single docked / Full Chat / mobile Chat pane window.
  * Exclusive mode: clears floating tray (or snapshots it into `parkedTray` when expanding to Full Chat).
+ * Inherits resolved `channelId` and `headingPath` when docking an open float.
+ * ADR-0002 mobile pane invariant: seeds `'expanded'` only from `'closed'`; switching headings in `'half'` stays `'half'`.
  */
 export function openDockedWindow(
   state: ChatWindowsState,
   input: OpenDockedWindowInput
 ): ChatWindowsState {
   const focusSeq = state.focusSeq + 1
-  const id = makeWindowId(input.headingId)
+  const prev = state.docked
+  const isSameHeading = prev?.headingId === input.headingId
+  const floatSource = !isSameHeading
+    ? (state.floating.find(
+        (w) => w.headingId === input.headingId && w.documentId === input.documentId
+      ) ?? null)
+    : null
+
+  const nextChannelId =
+    input.channelId !== undefined
+      ? input.channelId
+      : isSameHeading
+        ? prev.channelId
+        : floatSource?.channelId
+
+  const nextHeadingPath =
+    input.headingPath !== undefined
+      ? input.headingPath
+      : isSameHeading
+        ? prev.headingPath
+        : (floatSource?.headingPath ?? [])
+
+  const nav = resolveWindowNavigation({
+    prev: isSameHeading ? prev : null,
+    canJumpInPlace: isSameHeading && typeof nextChannelId === 'string',
+    inputFetchMsgsFromId: input.fetchMsgsFromId,
+    inputJumpRequest: input.jumpRequest,
+    jumpSeq: state.jumpSeq
+  })
+
   const docked: ChatWindow = {
-    id,
+    id: DOCKED_WINDOW_ID,
     headingId: input.headingId,
-    channelId: input.channelId,
+    channelId: nextChannelId,
     documentId: input.documentId,
-    headingPath: input.headingPath ?? [],
+    headingPath: nextHeadingPath,
     surface: 'docked',
     shaded: false,
     lastFocusedAt: focusSeq,
-    fetchMsgsFromId: input.fetchMsgsFromId,
-    jumpRequest: input.jumpRequest,
+    fetchMsgsFromId: nav.fetchMsgsFromId,
+    jumpRequest: nav.jumpRequest,
+    // Every open overwrites the focus request so stale requests never fire on a later composer.
     composerFocusRequest: input.composerFocusRequest
   }
 
-  const nextParkedTray = input.parkExistingFloats
-    ? state.floating.length > 0
-      ? state.floating.map((w) => ({ ...w }))
-      : state.parkedTray
-    : null
+  const nextParkedTray =
+    input.parkedTray !== undefined
+      ? input.parkedTray && input.parkedTray.length > 0
+        ? input.parkedTray.map((w) => ({ ...w }))
+        : null
+      : input.parkExistingFloats
+        ? state.floating.length > 0
+          ? state.floating.map((w) => ({ ...w }))
+          : state.parkedTray
+        : null
 
   return {
     ...state,
@@ -353,16 +579,20 @@ export function openDockedWindow(
     docked,
     floating: [],
     parkedTray: nextParkedTray,
-    activeWindowId: id,
-    activeVoiceWindowId: null,
-    focusSeq
+    activeWindowId: DOCKED_WINDOW_ID,
+    activeVoiceWindowId:
+      state.activeVoiceWindowId === DOCKED_WINDOW_ID && isSameHeading ? DOCKED_WINDOW_ID : null,
+    mobilePaneMode: state.mobilePaneMode === 'closed' ? 'expanded' : state.mobilePaneMode,
+    focusSeq,
+    jumpSeq: nav.jumpSeq
   }
 }
 
 /** Expands a floating window to Full Chat Mode, snapshotting all floats into `parkedTray`. */
 export function expandFloatToFullChat(
   state: ChatWindowsState,
-  headingId: string
+  headingId: string,
+  options?: { composerFocusRequest?: ChatComposerFocusRequest }
 ): ChatWindowsState {
   const source = state.floating.find((w) => w.headingId === headingId)
   const docId = source?.documentId ?? state.documentId ?? ''
@@ -371,75 +601,79 @@ export function expandFloatToFullChat(
     documentId: docId,
     channelId: source?.channelId,
     headingPath: source?.headingPath,
+    fetchMsgsFromId: source?.fetchMsgsFromId,
+    composerFocusRequest: options?.composerFocusRequest,
     parkExistingFloats: true
   })
 }
 
-/** Restores `parkedTray` on `← Doc` (`Esc` L8) with the active Full Chat room promoted open. */
+/** Restores `parkedTray` on `← Doc` (`Esc` L6) with the active Full Chat room promoted open. */
 export function restoreParkedTray(
   state: ChatWindowsState,
   promotedHeadingId: string | null,
   maxOpen: number
 ): ChatWindowsState {
   if (!state.parkedTray || state.parkedTray.length === 0) {
-    return { ...state, docked: null, parkedTray: null, activeWindowId: null }
+    return closeDockedWindow(state)
   }
 
-  const base: ChatWindowsState = {
-    ...state,
-    docked: null,
-    floating: state.parkedTray.map((w) => ({ ...w, surface: 'floating' })),
-    parkedTray: null
-  }
-
+  const floating = state.parkedTray.map((w) => ({ ...w, surface: 'floating' as const }))
   if (!promotedHeadingId) {
-    const capped = enforceFloatingCaps(base.floating, maxOpen, null, null)
-    return {
-      ...base,
-      floating: capped,
-      activeWindowId: nextActiveFloatingId(capped)
-    }
+    return finalizeFloating(
+      { ...state, docked: null, parkedTray: null, mobilePaneMode: 'closed' },
+      floating,
+      maxOpen,
+      null,
+      null
+    )
   }
 
-  return openFloatingWindow(base, {
-    headingId: promotedHeadingId,
-    documentId: state.documentId ?? state.docked?.documentId ?? '',
-    channelId: state.docked?.headingId === promotedHeadingId ? state.docked.channelId : undefined,
-    headingPath:
-      state.docked?.headingId === promotedHeadingId ? state.docked.headingPath : undefined,
-    maxOpen
-  })
+  return openFloatingWindow(
+    { ...state, floating, parkedTray: null },
+    {
+      headingId: promotedHeadingId,
+      documentId: state.documentId ?? state.docked?.documentId ?? '',
+      maxOpen
+    }
+  )
 }
 
-/** Pops Full Chat / Dock down to Floating, restoring any `parkedTray` with `headingId` promoted. */
+/**
+ * Pops Full Chat / Dock down to Floating, preserving resolved `channelId` & `headingPath`
+ * and restoring any `parkedTray`.
+ */
 export function popOutToFloating(
   state: ChatWindowsState,
   input: OpenFloatingWindowInput
 ): ChatWindowsState {
-  const seedFloating =
+  const floating =
     state.parkedTray && state.parkedTray.length > 0
       ? state.parkedTray.map((w) => ({ ...w, surface: 'floating' as const }))
       : state.floating
-
-  return openFloatingWindow(
-    {
-      ...state,
-      docked: null,
-      parkedTray: null,
-      floating: seedFloating
-    },
-    input
-  )
+  return openFloatingWindow({ ...state, floating, parkedTray: null }, input)
 }
 
 export function closeDockedWindow(state: ChatWindowsState): ChatWindowsState {
-  if (!state.docked && !state.parkedTray) return state
+  if (!state.docked && !state.parkedTray && state.mobilePaneMode === 'closed') return state
   return {
     ...state,
     docked: null,
     parkedTray: null,
-    activeWindowId: nextActiveFloatingId(state.floating)
+    mobilePaneMode: 'closed',
+    activeWindowId: nextActiveFloatingId(state.floating),
+    activeVoiceWindowId:
+      state.activeVoiceWindowId === DOCKED_WINDOW_ID ? null : state.activeVoiceWindowId
   }
+}
+
+export function clearParkedTray(state: ChatWindowsState): ChatWindowsState {
+  if (!state.parkedTray) return state
+  return { ...state, parkedTray: null }
+}
+
+export function setMobilePaneMode(state: ChatWindowsState, mode: ChatPaneMode): ChatWindowsState {
+  if (state.mobilePaneMode === mode) return state
+  return { ...state, mobilePaneMode: mode }
 }
 
 export function setActiveVoiceWindow(
@@ -450,20 +684,128 @@ export function setActiveVoiceWindow(
   return { ...state, activeVoiceWindowId: windowId }
 }
 
+function mapWindow(
+  state: ChatWindowsState,
+  windowId: string,
+  updater: (win: ChatWindow) => ChatWindow | null
+): ChatWindowsState {
+  if (windowId === DOCKED_WINDOW_ID || state.docked?.id === windowId) {
+    if (!state.docked) return state
+    const next = updater(state.docked)
+    if (!next || next === state.docked) return state
+    return { ...state, docked: next }
+  }
+
+  const idx = state.floating.findIndex((w) => w.id === windowId)
+  if (idx < 0) return state
+  const prev = state.floating[idx]!
+  const next = updater(prev)
+  if (!next || next === prev) return state
+
+  const nextFloating = state.floating.slice()
+  nextFloating[idx] = next
+  return { ...state, floating: nextFloating }
+}
+
+/**
+ * Updates `channelId` (`string | null | undefined`) on a single window only if it still owns `headingId`.
+ * Accepting `undefined` supports the `#402` post-join retry reset without racing other windows.
+ */
 export function updateWindowChannelId(
   state: ChatWindowsState,
+  windowId: string,
   headingId: string,
-  channelId: string | null
+  channelId: string | null | undefined
 ): ChatWindowsState {
-  let changed = false
-  const nextDocked =
-    state.docked && state.docked.headingId === headingId && state.docked.channelId !== channelId
-      ? ((changed = true), { ...state.docked, channelId })
-      : state.docked
-  const nextFloating = state.floating.map((w) => {
-    if (w.headingId !== headingId || w.channelId === channelId) return w
-    changed = true
-    return { ...w, channelId }
+  return mapWindow(state, windowId, (win) => {
+    if (win.headingId !== headingId || win.channelId === channelId) return null
+    return { ...win, channelId }
   })
-  return changed ? { ...state, docked: nextDocked, floating: nextFloating } : state
+}
+
+export function updateWindowHeadingPath(
+  state: ChatWindowsState,
+  windowId: string,
+  headingId: string,
+  headingPath: ChatWindowBreadcrumb[]
+): ChatWindowsState {
+  return mapWindow(state, windowId, (win) => {
+    if (win.headingId !== headingId || sameBreadcrumbPath(win.headingPath, headingPath)) return null
+    return { ...win, headingPath }
+  })
+}
+
+export function clearWindowJumpRequest(
+  state: ChatWindowsState,
+  windowId: string,
+  nonce: number
+): ChatWindowsState {
+  return mapWindow(state, windowId, (win) => {
+    if (win.jumpRequest?.nonce !== nonce) return null
+    return { ...win, jumpRequest: undefined }
+  })
+}
+
+export function consumeWindowFocusRequest(
+  state: ChatWindowsState,
+  windowId: string,
+  headingId: string
+): ChatWindowsState {
+  return mapWindow(state, windowId, (win) => {
+    if (!win.composerFocusRequest || win.composerFocusRequest.headingId !== headingId) return null
+    return { ...win, composerFocusRequest: undefined }
+  })
+}
+
+/** Stashes open/shaded floating rooms (or a Full-Chat `parkedTray`) per `documentId` before entering `#history`. */
+export function stashWindowsForHistory(
+  state: ChatWindowsState,
+  documentId: string
+): ChatWindowsState {
+  if (!documentId) return state
+  if (state.floating.length === 0) {
+    if (!state.parkedTray || state.parkedTray.length === 0) return state
+    const parkedFloats = state.parkedTray.map((w) => ({ ...w, surface: 'floating' as const }))
+    const nextSessions = new Map(state.sessionsByDocumentId)
+    nextSessions.set(documentId, {
+      ...extractSnapshot(state),
+      docked: null,
+      floating: parkedFloats,
+      activeWindowId: nextActiveFloatingId(parkedFloats),
+      parkedTray: null,
+      activeVoiceWindowId: null,
+      mobilePaneMode: 'closed'
+    })
+    return {
+      ...state,
+      parkedTray: null,
+      sessionsByDocumentId: nextSessions
+    }
+  }
+  const nextSessions = new Map(state.sessionsByDocumentId)
+  nextSessions.set(documentId, extractSnapshot(state))
+  return {
+    ...createEmptyChatWindowsSnapshot(documentId),
+    focusSeq: state.focusSeq,
+    jumpSeq: state.jumpSeq,
+    sessionsByDocumentId: nextSessions
+  }
+}
+
+export function restoreWindowsFromHistory(
+  state: ChatWindowsState,
+  documentId: string,
+  maxOpen: number
+): ChatWindowsState {
+  const saved = state.sessionsByDocumentId.get(documentId)
+  if (!saved) return state
+  const nextSessions = new Map(state.sessionsByDocumentId)
+  nextSessions.delete(documentId)
+  const restored: ChatWindowsState = {
+    ...saved,
+    focusSeq: Math.max(state.focusSeq, saved.focusSeq),
+    jumpSeq: Math.max(state.jumpSeq, saved.jumpSeq),
+    sessionsByDocumentId: nextSessions
+  }
+  return clampFloatingOpenToViewport(restored, maxOpen)
 }

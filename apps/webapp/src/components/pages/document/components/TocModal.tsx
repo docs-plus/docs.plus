@@ -1,4 +1,3 @@
-import { selectPadOwnsKeyboard } from '@components/chatroom/utils/selectPadOwnsKeyboard'
 import { SheetFooter } from '@components/SheetFooter'
 import TableOfContentsLoader from '@components/skeleton/TableOfContentsLoader'
 import { indicatorDotClassName } from '@components/TipTap/toolbar/indicatorDot'
@@ -11,8 +10,10 @@ import { DocsPlusIcon, Icons } from '@icons'
 import {
   selectInProgressBookmarkCount,
   selectIsSignedIn,
+  selectPadOwnsKeyboard,
   useAuthStore,
   useChatStore,
+  useChatWindowsStore,
   useSheetStore,
   useStore,
   withInProgressBookmarks
@@ -58,7 +59,7 @@ const TocModal = () => {
   const providerSyncing = useStore((state) => state.settings.editor.providerSyncing)
   const hasEditor = useStore((state) => Boolean(state.settings.editor.instance))
   // The drawer mounts only in MobileLayout, so this is always the phone rule.
-  const findAllowed = useChatStore(selectPadOwnsKeyboard)
+  const findAllowed = useChatWindowsStore(selectPadOwnsKeyboard)
   const inProgressBookmarks = useChatStore(selectInProgressBookmarkCount)
 
   const hasActiveFilters = useStore(

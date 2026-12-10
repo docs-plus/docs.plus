@@ -1,29 +1,16 @@
-import { useOptionalChatroomContext } from '@components/chatroom/chatroomContextBase'
-import { composerEditorRegistry } from '@components/chatroom/services/composerEditorRegistry'
-import {
-  composerAttachmentKey,
-  selectComposerAttachmentsByKey,
-  useComposerAttachmentsStore
-} from '@components/chatroom/stores/composerAttachmentsStore'
 import { ClearFormatting } from '@components/TipTap/clearFormatting'
 import { getHyperlinkPopoverConfigAtInvoke } from '@components/TipTap/hyperlinkPopovers/getHyperlinkPopoverConfig'
 import { padNavigate } from '@components/TipTap/hyperlinkPopovers/hrefEventHandler'
 import { ListGapJoin } from '@components/TipTap/listGapJoin'
 import { ListKeymapWithoutTab } from '@components/TipTap/listKeymapWithoutTab'
-import {
-  type ComposerState,
-  flushPendingWrites,
-  getComposerState,
-  syncComposerDraft
-} from '@db/messageComposerDB'
 import { HyperlinkBase, linkAtSelection } from '@docs.plus/extension-hyperlink'
 import { Indent } from '@docs.plus/extension-indent'
 import { InlineCode } from '@docs.plus/extension-inline-code'
+import { presenceRoom } from '@services/presenceRoom'
+import { DOCKED_WINDOW_ID, selectWindowById, useChatStore, useChatWindowsStore } from '@stores'
 import { CodeBlockLowlight } from '@tiptap/extension-code-block-lowlight'
 import { Mention } from '@tiptap/extension-mention'
 import { Placeholder } from '@tiptap/extensions'
-import { TextSelection } from '@tiptap/pm/state'
-import type { EditorView } from '@tiptap/pm/view'
 import { Editor, useEditor } from '@tiptap/react'
 import { StarterKit } from '@tiptap/starter-kit'
 import { TIPTAP_NODES } from '@types'
@@ -37,13 +24,14 @@ import ts from 'highlight.js/lib/languages/typescript'
 import html from 'highlight.js/lib/languages/xml'
 import yaml from 'highlight.js/lib/languages/yaml'
 import { createLowlight } from 'lowlight'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 
 import { isMentionSuggestionPopupVisible } from '../helpers/mentionTypes'
 import suggestion from '../helpers/suggestion'
 import { isComposerLinkDialogOpen } from '../stores/composerLinkDialogStore'
 import { snapshotComposerLinkSelection } from '../stores/composerLinkSelectionRef'
-import { readyAttachmentsToDraft } from './useComposerAttachmentDraft'
+import type { UseTiptapEditorArgs } from '../types'
+
 const lowlight = createLowlight()
 lowlight.register('html', html)
 lowlight.register('css', css)
@@ -57,88 +45,28 @@ lowlight.register('yaml', yaml)
 lowlight.register('json', json)
 lowlight.register('bash', bash as unknown as LowlightLanguage)
 
-import { presenceRoom } from '@services/presenceRoom'
-import { useChatStore, useFloatingWindowsStore } from '@stores'
-import { isOnlyEmoji } from '@utils/emojis'
-
-const UPDATE_DEBOUNCE_MS = 150
-
-function insertComposerNewline(view: EditorView, editor: Editor | null): boolean {
-  const { $from } = view.state.selection
-  const inList = $from.node(2)?.type.name === TIPTAP_NODES.LISTITEM_TYPE
-  if (inList) {
-    editor?.commands.splitListItem(TIPTAP_NODES.LISTITEM_TYPE)
-    return true
-  }
-
-  const isEmptyParagraph =
-    $from.parent.type.name === TIPTAP_NODES.PARAGRAPH_TYPE && $from.parent.content.size === 0
-
-  let tr
-  let newPos
-
-  if (isEmptyParagraph) {
-    const pos = $from.after()
-    const newNode = view.state.schema.nodes.paragraph.create()
-    tr = view.state.tr.insert(pos, newNode)
-    newPos = pos + 1
-  } else {
-    const newNode = view.state.schema.nodes.paragraph.create()
-    tr = view.state.tr.replaceSelectionWith(newNode)
-    newPos = $from.pos + 1
-  }
-
-  tr = tr.scrollIntoView()
-  tr = tr.setSelection(TextSelection.create(tr.doc, newPos))
-  view.dispatch(tr)
-
-  setTimeout(() => {
-    if (editor && !editor.isDestroyed) editor.commands.focus('end')
-  }, 0)
-
-  return true
-}
-
 export const useTiptapEditor = ({
   onSubmit,
+  onTextUpdate,
   workspaceId,
   channelId,
+  windowId = DOCKED_WINDOW_ID,
   submitOnEnter = true,
   isComposerMobile = false
-}: {
-  onSubmit: () => void
-  workspaceId?: string
-  channelId: string
-  submitOnEnter?: boolean
-  /** Chatroom surface — not `settings.editor.isMobile`, which is set in an effect after first paint. */
-  isComposerMobile?: boolean
-}) => {
-  const [text, setText] = useState('')
-  const [isEmojiOnly, setIsEmojiOnly] = useState(false)
-  const updateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const draftHydratedRef = useRef(false)
-  const [draftHydrated, setDraftHydratedState] = useState(false)
-  const setDraftHydrated = useCallback((hydrated: boolean) => {
-    draftHydratedRef.current = hydrated
-    setDraftHydratedState(hydrated)
-  }, [])
-
+}: UseTiptapEditorArgs): Editor | null => {
+  const onSubmitRef = useRef(onSubmit)
+  onSubmitRef.current = onSubmit
+  const onTextUpdateRef = useRef(onTextUpdate)
+  onTextUpdateRef.current = onTextUpdate
   const submitOnEnterRef = useRef(submitOnEnter)
   submitOnEnterRef.current = submitOnEnter
   const isComposerMobileRef = useRef(isComposerMobile)
   isComposerMobileRef.current = isComposerMobile
-  const editorInstanceRef = useRef<Editor | null>(null)
-
-  const chatroomCtx = useOptionalChatroomContext()
-  const windowIdRef = useRef(chatroomCtx?.windowId ?? 'docked')
-  windowIdRef.current = chatroomCtx?.windowId ?? 'docked'
-  const surfaceRef = useRef(chatroomCtx?.surface ?? 'docked')
-  surfaceRef.current = chatroomCtx?.surface ?? 'docked'
-
+  const windowIdRef = useRef(windowId)
+  windowIdRef.current = windowId
   const draftCtxRef = useRef({ workspaceId, channelId })
-  useEffect(() => {
-    draftCtxRef.current = { workspaceId, channelId }
-  }, [workspaceId, channelId])
+  draftCtxRef.current = { workspaceId, channelId }
+  const editorInstanceRef = useRef<Editor | null>(null)
 
   const editor: Editor | null = useEditor(
     {
@@ -177,20 +105,15 @@ export const useTiptapEditor = ({
         }),
         Placeholder.configure({
           placeholder: () => {
-            const { channelId, workspaceId: wsId } = draftCtxRef.current
+            const { channelId: cid, workspaceId: wsId } = draftCtxRef.current
             const chat = useChatStore.getState()
-            const memory = chat.workspaceSettings.channels.get(channelId)?.commentMessageMemory
+            const memory = chat.workspaceSettings.channels.get(cid)?.commentMessageMemory
             if (memory) return 'Add a comment…'
             if (isComposerMobileRef.current) return 'Write a message...'
 
-            const floatingWin =
-              surfaceRef.current === 'floating'
-                ? useFloatingWindowsStore
-                    .getState()
-                    .floating.find((w) => w.id === windowIdRef.current)
-                : null
-            const headingId = floatingWin?.headingId ?? chat.chatRoom.headingId
-            const headingPath = floatingWin?.headingPath ?? chat.chatRoom.headingPath
+            const win = selectWindowById(useChatWindowsStore.getState(), windowIdRef.current)
+            const headingId = win?.headingId
+            const headingPath = win?.headingPath ?? []
             if (headingId && wsId && headingId === wsId) {
               return 'Message Document chat…'
             }
@@ -212,44 +135,14 @@ export const useTiptapEditor = ({
           )
         })
       ],
-      onUpdate: ({ editor }) => {
-        if (editor?.getText().length) {
+      onUpdate: ({ editor: ed }) => {
+        if (ed?.getText().length) {
           presenceRoom.typing('start')
         }
-
-        if (updateTimerRef.current) clearTimeout(updateTimerRef.current)
-        updateTimerRef.current = setTimeout(() => {
-          updateTimerRef.current = null
-          const text = editor?.getText() ?? ''
-          const html = editor?.getHTML() ?? ''
-          setText(text)
-          setIsEmojiOnly(isOnlyEmoji(text))
-
-          const ctx = draftCtxRef.current
-          if (draftHydratedRef.current && ctx.workspaceId && ctx.channelId) {
-            const memory = useChatStore.getState().workspaceSettings.channels.get(ctx.channelId)
-            // Edit and comment text is not the unsent draft.
-            if (memory?.editMessageMemory || memory?.commentMessageMemory) return
-            const save = (attachments?: ComposerState['attachments']) =>
-              syncComposerDraft(ctx.workspaceId!, ctx.channelId!, { text, html, attachments })
-            if (memory?.replyMessageMemory) {
-              // A queued attachment write lands first, so this write keeps its attachments.
-              flushPendingWrites()
-              void getComposerState(ctx.workspaceId, ctx.channelId).then((row) =>
-                save(row?.attachments)
-              )
-            } else {
-              const draftKey = composerAttachmentKey(ctx.workspaceId, ctx.channelId)
-              const draft = selectComposerAttachmentsByKey(draftKey)(
-                useComposerAttachmentsStore.getState()
-              )
-              save(readyAttachmentsToDraft(draft))
-            }
-          }
-        }, UPDATE_DEBOUNCE_MS)
+        onTextUpdateRef.current(ed)
       },
-      onBlur: ({ editor }) => {
-        if (editor.getText().length) presenceRoom.typing('stop')
+      onBlur: ({ editor: ed }) => {
+        if (ed.getText().length) presenceRoom.typing('stop')
       },
       editable: true,
       immediatelyRender: false,
@@ -275,76 +168,60 @@ export const useTiptapEditor = ({
             return false
           }
 
+          if (!submitOnEnterRef.current && !event.altKey) {
+            return false
+          }
+
           if (event.shiftKey || !submitOnEnterRef.current) {
             event.preventDefault()
-            return insertComposerNewline(view, editorInstanceRef.current)
+            const ed = editorInstanceRef.current
+            if (!ed || ed.isDestroyed) return true
+            ed.chain()
+              .first(({ commands }) => [
+                () => commands.newlineInCode(),
+                () => commands.splitListItem(TIPTAP_NODES.LISTITEM_TYPE),
+                () => commands.createParagraphNear(),
+                () => commands.liftEmptyBlock(),
+                () => commands.splitBlock()
+              ])
+              .scrollIntoView()
+              .run()
+            return true
           }
 
           if (view.state.doc.textContent.length) {
             presenceRoom.typing('sent')
           }
           event.preventDefault()
-          onSubmit()
-          setIsEmojiOnly(false)
+          onSubmitRef.current()
           return true
         }
       }
     },
-    // Stable editor per mount; popover factories read isComposerMobileRef at invoke time.
+    // Stable editor per mount; popover factories and callbacks read refs at invoke time.
     []
   )
 
   editorInstanceRef.current = editor
 
-  // Re-evaluate desktop placeholder decoration when the active heading title resolves or renames.
-  const desktopPlaceholderKey = useChatStore((state) => {
+  // Re-evaluate placeholder decoration when this window's heading title or comment mode changes.
+  const desktopPlaceholderKey = useChatWindowsStore((state) => {
     if (isComposerMobile) return ''
-    const { headingId, headingPath } = state.chatRoom
-    const leaf = headingPath.length > 0 ? (headingPath[headingPath.length - 1]?.text ?? '') : ''
-    return `${headingId ?? ''}:${leaf}`
+    const win = selectWindowById(state, windowId)
+    const leaf =
+      win && win.headingPath.length > 0
+        ? (win.headingPath[win.headingPath.length - 1]?.text ?? '')
+        : ''
+    return `${win?.headingId ?? ''}:${leaf}`
   })
+  const isCommentMode = useChatStore((state) =>
+    Boolean(state.workspaceSettings.channels.get(channelId)?.commentMessageMemory)
+  )
 
   useEffect(() => {
-    if (isComposerMobile || !editor || editor.isDestroyed || !editor.isEmpty) return
+    if (!editor || editor.isDestroyed || !editor.isEmpty) return
     editor.view.dispatch(editor.state.tr.setMeta('placeholderSync', true))
-  }, [desktopPlaceholderKey, editor, isComposerMobile])
-
-  useEffect(() => {
-    if (!editor) return
-    const windowId = windowIdRef.current
-    const flushDraft = () => {
-      if (editor.isDestroyed) return
-      const ctx = draftCtxRef.current
-      if (!draftHydratedRef.current || !ctx.workspaceId || !ctx.channelId) return
-      const memory = useChatStore.getState().workspaceSettings.channels.get(ctx.channelId)
-      if (memory?.editMessageMemory) return
-      const currentText = editor.getText()
-      const currentHtml = editor.getHTML()
-      const draftKey = composerAttachmentKey(ctx.workspaceId, ctx.channelId)
-      const ready = readyAttachmentsToDraft(
-        selectComposerAttachmentsByKey(draftKey)(useComposerAttachmentsStore.getState())
-      )
-      syncComposerDraft(ctx.workspaceId, ctx.channelId, {
-        text: currentText,
-        html: currentHtml,
-        ...(ready.length > 0 ? { attachments: ready } : {})
-      })
-      flushPendingWrites()
-    }
-    composerEditorRegistry.register(windowId, editor, flushDraft)
-
-    const handleFocus = (event: Event) => {
-      const detail = (event as CustomEvent<{ windowId?: string }>).detail
-      if (detail?.windowId && detail.windowId !== windowId) return
-      if (!detail?.windowId && surfaceRef.current === 'floating') return
-      editor.commands.focus()
-    }
-    document.addEventListener('editor:focus', handleFocus)
-    return () => {
-      document.removeEventListener('editor:focus', handleFocus)
-      composerEditorRegistry.unregister(windowId, editor)
-    }
-  }, [editor])
+  }, [desktopPlaceholderKey, editor, isCommentMode])
 
   useEffect(() => {
     if (!editor || !isComposerMobile) return
@@ -357,28 +234,5 @@ export const useTiptapEditor = ({
     }
   }, [editor, isComposerMobile])
 
-  const cancelPendingEditorDraftCapture = () => {
-    if (updateTimerRef.current) {
-      clearTimeout(updateTimerRef.current)
-      updateTimerRef.current = null
-    }
-  }
-
-  // Flush debounced onUpdate on unmount so IDB doesn't write to a stale key.
-  useEffect(
-    () => () => {
-      cancelPendingEditorDraftCapture()
-    },
-    []
-  )
-
-  return {
-    editor,
-    text,
-    isEmojiOnly,
-    setIsEmojiOnly,
-    cancelPendingEditorDraftCapture,
-    setDraftHydrated,
-    draftHydrated
-  }
+  return editor
 }

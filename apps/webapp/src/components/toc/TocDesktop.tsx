@@ -5,7 +5,14 @@ import { DndContext, DragOverlay } from '@dnd-kit/core'
 import { Icons } from '@icons'
 import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
-import { selectDocumentId, useAuthStore, useChatStore, useStore } from '@stores'
+import {
+  selectDockedHeadingId,
+  selectDocumentId,
+  useAuthStore,
+  useChatStore,
+  useChatWindowsStore,
+  useStore
+} from '@stores'
 import type { TocItem as TocItemType } from '@types'
 import { selectCallerUserId, selectDocumentEditingLocked } from '@utils/documentAccessPolicy'
 import { twMerge } from '@utils/twMerge'
@@ -30,14 +37,6 @@ interface TocDesktopProps {
   className?: string
 }
 
-function removeContextMenuActiveClass() {
-  document
-    .querySelectorAll(
-      `.${TOC_DOM.item} > .${TOC_DOM.row}.${TOC_DOM.contextMenuActive}, .${TOC_DOM.header} .${TOC_DOM.row}.${TOC_DOM.contextMenuActive}`
-    )
-    .forEach((row) => row.classList.remove(TOC_DOM.contextMenuActive))
-}
-
 /**
  * Full Chat Mode `"Channels"` section header with right-aligned `Next unread (N)` triage action.
  * Isolated leaf subscribing only to `unreadRevision` + active heading id.
@@ -49,7 +48,7 @@ const FullChannelsTitleRow = React.memo(function FullChannelsTitleRow({
 }) {
   const workspaceId = useStore(selectDocumentId)
   const unreadRevision = useChatStore((state) => state.unreadRevision)
-  const activeHeadingId = useChatStore((state) => state.chatRoom.headingId)
+  const activeHeadingId = useChatWindowsStore(selectDockedHeadingId)
 
   const otherUnreadCount = useMemo(() => {
     void unreadRevision
@@ -76,7 +75,7 @@ const FullChannelsTitleRow = React.memo(function FullChannelsTitleRow({
     const nextId = findNextUnreadChannelId(
       editor.state.doc,
       workspaceId,
-      chat.chatRoom.headingId,
+      selectDockedHeadingId(useChatWindowsStore.getState()),
       1,
       chat
     )
@@ -126,41 +125,25 @@ function TocDesktopComponent({ className = '' }: TocDesktopProps) {
   const { activeId, collapsedIds, line, sourceRect } = state
   const descendantCount = collapsedIds.size
 
-  const [contextMenuState, setContextMenuState] = useState<{
-    headingId: string | null
-    isOpen: boolean
+  const [contextMenuTarget, setContextMenuTarget] = useState<{
+    headingId: string
     isWorkspaceRoot: boolean
-    hasChildren: boolean
-  }>({ headingId: null, isOpen: false, isWorkspaceRoot: false, hasChildren: false })
+  } | null>(null)
 
   const handleBeforeShow = useCallback(
     (target: Element) => {
       const tocItem = target.closest(`.${TOC_DOM.item}`)
       if (tocItem) {
-        removeContextMenuActiveClass()
         const tocId = tocItem.getAttribute('data-id')
-        const isOpen = !tocItem.classList.contains('closed')
-        setContextMenuState({
-          headingId: tocId,
-          isOpen,
-          isWorkspaceRoot: false,
-          hasChildren: Boolean(tocItem.querySelector(`:scope > .${TOC_DOM.children}`))
-        })
-        tocItem.querySelector(`:scope > .${TOC_DOM.row}`)?.classList.add(TOC_DOM.contextMenuActive)
+        if (!tocId) return null
+        setContextMenuTarget({ headingId: tocId, isWorkspaceRoot: false })
         return tocItem
       }
 
       if (isFullChat && workspaceId) {
         const headerEl = target.closest(`.${TOC_DOM.header}`)
         if (headerEl) {
-          removeContextMenuActiveClass()
-          setContextMenuState({
-            headingId: workspaceId,
-            isOpen: true,
-            isWorkspaceRoot: true,
-            hasChildren: false
-          })
-          headerEl.querySelector(`.${TOC_DOM.row}`)?.classList.add(TOC_DOM.contextMenuActive)
+          setContextMenuTarget({ headingId: workspaceId, isWorkspaceRoot: true })
           return headerEl
         }
       }
@@ -171,17 +154,23 @@ function TocDesktopComponent({ className = '' }: TocDesktopProps) {
   )
 
   const handleContextMenuClose = useCallback(() => {
-    setContextMenuState({
-      headingId: null,
-      isOpen: false,
-      isWorkspaceRoot: false,
-      hasChildren: false
-    })
-    removeContextMenuActiveClass()
+    setContextMenuTarget(null)
   }, [])
 
+  const contextMenuIndex =
+    contextMenuTarget && !contextMenuTarget.isWorkspaceRoot
+      ? items.findIndex((item) => item.id === contextMenuTarget.headingId)
+      : -1
+  const contextMenuItem = contextMenuIndex >= 0 ? items[contextMenuIndex] : null
+  const contextMenuIsOpen = contextMenuItem ? contextMenuItem.open : true
+  const contextMenuHasChildren =
+    contextMenuIndex >= 0 &&
+    contextMenuIndex + 1 < items.length &&
+    items[contextMenuIndex + 1].level > items[contextMenuIndex].level
+
   const hasItems = items.length > 0
-  const tooltipDisabled = Boolean(activeId) || Boolean(contextMenuState.headingId)
+  const activeContextMenuId = contextMenuTarget?.headingId ?? null
+  const tooltipDisabled = Boolean(activeId) || Boolean(activeContextMenuId)
 
   return (
     <div className={className} ref={contextMenuRef}>
@@ -196,6 +185,7 @@ function TocDesktopComponent({ className = '' }: TocDesktopProps) {
           dragLocked={dragLocked}
           activeDragId={activeId}
           collapsedDragIds={collapsedIds}
+          activeContextMenuId={activeContextMenuId}
           onToggle={toggleSection}>
           <ul
             ref={listRef}
@@ -205,22 +195,22 @@ function TocDesktopComponent({ className = '' }: TocDesktopProps) {
               <TocHeader />
             </li>
             {hasItems && isFullChat && <FullChannelsTitleRow items={items} />}
-            <ContextMenu
-              aria-label={isFullChat ? 'Channel options' : 'Section options'}
-              parentRef={contextMenuRef}
-              onBeforeShow={handleBeforeShow}
-              onClose={handleContextMenuClose}>
-              <TocContextMenu
-                headingId={contextMenuState.headingId}
-                isOpen={contextMenuState.isOpen}
-                isWorkspaceRoot={contextMenuState.isWorkspaceRoot}
-                hasChildren={contextMenuState.hasChildren}
-              />
-            </ContextMenu>
             {nestedItems.map(({ item, nodes }) => (
               <TocItemDesktop key={item.id} item={item} nestedNodes={nodes} />
             ))}
           </ul>
+          <ContextMenu
+            aria-label={isFullChat ? 'Channel options' : 'Section options'}
+            parentRef={contextMenuRef}
+            onBeforeShow={handleBeforeShow}
+            onClose={handleContextMenuClose}>
+            <TocContextMenu
+              headingId={activeContextMenuId}
+              isOpen={contextMenuIsOpen}
+              isWorkspaceRoot={contextMenuTarget?.isWorkspaceRoot ?? false}
+              hasChildren={contextMenuHasChildren}
+            />
+          </ContextMenu>
         </TocSurfaceProvider>
 
         {/* The scroller's fade mask would clip and fade the fixed drag card. */}

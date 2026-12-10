@@ -1,11 +1,11 @@
 import type { PluginKey } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
 
+import { toggleFold } from '../fold-state'
 import type {
   FoldAnimationMode,
   FoldCrinklePhase,
   FoldWidgetEntry,
-  HeadingFoldMeta,
   HeadingFoldState,
   PaperHoverSnapshot
 } from '../types'
@@ -281,15 +281,12 @@ export function createFoldWidget(
     // Crinkle is unfold-only: ignore double-clicks while already unfolding.
     if (state?.animating.get(headingId) === 'unfolding') return
     if (restoreFocus) getFoldFocusRestoreSet(view).add(headingId)
-    const { tr } = view.state
-    tr.setMeta(pluginKey, {
-      type: 'toggle',
-      id: headingId,
-      unfoldOnly: true,
-      restoreFocus,
-      announce: true
-    } satisfies HeadingFoldMeta)
-    view.dispatch(tr)
+    view.dispatch(
+      toggleFold(view.state.tr, headingId, {
+        unfoldOnly: true,
+        announce: true
+      })
+    )
   }
 
   // Prevent mouse clicks from stealing focus from `.ProseMirror` (or dropping mobile virtual keyboard)

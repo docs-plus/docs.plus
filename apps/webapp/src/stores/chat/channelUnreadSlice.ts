@@ -112,7 +112,7 @@ function markDirty(state: ChannelUnreadSliceState, dirty: DirtyHeadingIds): void
   state.unreadRevision += 1
 }
 
-function isChannelSuppressed(
+export function isChannelSuppressed(
   state: Pick<ChannelUnreadSliceState, 'unreadSuppressedChannelId' | 'unreadSuppressedChannelIds'>,
   channelId: string
 ): boolean {
@@ -121,7 +121,7 @@ function isChannelSuppressed(
   )
 }
 
-function firstOrNull(set: ReadonlySet<string>): string | null {
+export function firstOrNull(set: ReadonlySet<string>): string | null {
   for (const id of set) return id
   return null
 }
@@ -287,13 +287,7 @@ const channelUnreadSlice = immer<ChannelUnreadSlice>((set) => ({
 
   removeUnreadSuppression: (channelId) => {
     set((state) => {
-      if (!channelId) return
-      if (
-        !state.unreadSuppressedChannelIds.has(channelId) &&
-        state.unreadSuppressedChannelId !== channelId
-      ) {
-        return
-      }
+      if (!channelId || !isChannelSuppressed(state, channelId)) return
       const nextSet = new Set(state.unreadSuppressedChannelIds)
       nextSet.delete(channelId)
       state.unreadSuppressedChannelIds = nextSet

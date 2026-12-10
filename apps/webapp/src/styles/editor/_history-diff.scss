@@ -94,6 +94,59 @@
     border-radius: 2px;
     scroll-margin-top: 5rem;
   }
+
+  // Focused section boundary framing (isolated historySectionFocus plugin — independent of Compare).
+  .history-section-boundary {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    font-size: 0.75rem;
+    line-height: 1.25;
+    user-select: none;
+    pointer-events: none;
+
+    &::after {
+      content: '';
+      flex: 1 1 auto;
+      height: 0;
+      border-top: 1px solid color-mix(in oklch, var(--color-info) 35%, transparent);
+    }
+
+    &__label {
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+
+    &--start {
+      margin-block: 0.75rem 0.25rem;
+      color: var(--info-ink);
+      font-weight: 500;
+
+      &:first-child {
+        margin-block-start: 0;
+      }
+    }
+
+    &--end {
+      margin-block: 0.5rem 0.75rem;
+      color: color-mix(in oklch, var(--color-base-content) 60%, transparent);
+      font-weight: 400;
+    }
+  }
+
+  // Preserve the document title's 28pt scale when the start boundary widget precedes the first H1.
+  > .history-section-boundary--start:first-child + h1 {
+    font-size: 28pt;
+  }
+
+  // Matches `.history-author-block` rail geometry (3px border + 9px pad - 12px margin = 0 text shift)
+  // and yields cleanly whenever authorship marking or attr-only diff edge is active on the heading.
+  .history-section-focused-heading:not(.history-author-block):not(.history-diff-attr) {
+    border-inline-start: 3px solid var(--color-info);
+    padding-inline-start: 9px;
+    margin-inline-start: -12px;
+  }
 }
 
 @media (forced-colors: active) {
@@ -114,6 +167,24 @@
 
     .history-diff-step-current {
       outline: 2px solid Highlight;
+    }
+
+    .history-section-boundary {
+      &::after {
+        border-top-color: Highlight;
+      }
+
+      &--start {
+        color: Highlight;
+      }
+
+      &--end {
+        color: CanvasText;
+      }
+    }
+
+    .history-section-focused-heading:not(.history-author-block):not(.history-diff-attr) {
+      border-inline-start-color: Highlight;
     }
   }
 }

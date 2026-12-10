@@ -3,18 +3,22 @@ import {
   buildCopyToDocContent,
   insertCopyToDocNodes
 } from '@components/chatroom/utils/copyChatMediaToDocument'
-import {
-  findHeadingSection,
-  resolveActiveHeadingId
-} from '@components/chatroom/utils/headingSection'
+import { findHeadingSection } from '@components/chatroom/utils/headingSection'
 import * as toast from '@components/toast'
 import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
 import { padUrl } from '@services/padUrl'
-import { selectDocumentId, useChatStore, useStore } from '@stores'
+import {
+  DOCKED_WINDOW_ID,
+  selectDockedHeadingId,
+  selectDocumentId,
+  selectWindowById,
+  useChatWindowsStore,
+  useStore
+} from '@stores'
 import { TIPTAP_NODES, TMsgRow, TRANSACTION_META } from '@types'
-import { arriveAtHeading } from '@utils/arriveAtHeading'
 import { isDocumentEditingLocked } from '@utils/documentAccessPolicy'
+import { arriveAtHeading } from '@utils/padHeadingNavigation'
 import { useCallback } from 'react'
 
 const createParagraphNodeJson = (message: TMsgRow) => {
@@ -71,9 +75,10 @@ const createParagraphNodeJson = (message: TMsgRow) => {
 
 export const useCopyMessageToDocHandler = () => {
   const chatroomCtx = useOptionalChatroomContext()
+  const windowId = chatroomCtx?.windowId ?? DOCKED_WINDOW_ID
   const docMetadata = useStore((state) => state.settings.metadata)
-  const dockedHeadingId = useChatStore((state) => state.chatRoom.headingId)
-  const headingId = resolveActiveHeadingId(chatroomCtx?.headingId, dockedHeadingId)
+  const dockedHeadingId = useChatWindowsStore(selectDockedHeadingId)
+  const headingId = chatroomCtx?.headingId || dockedHeadingId
 
   const copyMessageToDocHandler = useCallback(
     (message: TMsgRow) => {
@@ -113,7 +118,8 @@ export const useCopyMessageToDocHandler = () => {
             .run()
 
           if (isFullChat) {
-            const path = useChatStore.getState().chatRoom.headingPath
+            const path =
+              selectWindowById(useChatWindowsStore.getState(), windowId)?.headingPath ?? []
             const headingTitle = path.length > 0 ? path[path.length - 1]?.text : ''
             toast.Success(headingTitle ? `Copied to “${headingTitle}”` : 'Copied to document', {
               actionLabel: 'View in doc',
@@ -133,7 +139,7 @@ export const useCopyMessageToDocHandler = () => {
         }
       })()
     },
-    [headingId, docMetadata]
+    [headingId, docMetadata, windowId]
   )
 
   return {

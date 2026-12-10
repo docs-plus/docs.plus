@@ -43,15 +43,26 @@ const syncChannel = async (
   useChatStore.getState().bootstrapChannel(channelId, channelData, uid || undefined)
 }
 
+export type UseChannelMetadataOptions = {
+  channelId: string
+  headingId: string
+  channelMissing: boolean
+  fetchMsgsFromId?: string | null
+}
+
 /**
  * Visitors skip the join, and a refused join shows no error badge. See chatroom
  * CLAUDE.md §Anonymous Chat Read Path. An empty `channelId` makes no read: the heading
  * has no row yet, so the feed shows its empty state once the resolve says so.
  */
-export const useChannelMetadata = (channelId: string) => {
+export const useChannelMetadata = ({
+  channelId,
+  headingId,
+  channelMissing,
+  fetchMsgsFromId
+}: UseChannelMetadataOptions) => {
   const [error, setError] = useState<unknown>(null)
   const [isChannelDataLoaded, setIsChannelDataLoaded] = useState(false)
-  const channelMissing = useChatStore((state) => state.chatRoom.channelId === null)
   const uid = useAuthStore((state) => state.profile?.id) ?? ''
   const joinedWorkspace = useStore((state) => state.settings.workspaceJoin === 'joined')
   // The uid whose sync ran with writes allowed. '' when none did, so the late effect runs it once.
@@ -68,7 +79,6 @@ export const useChannelMetadata = (channelId: string) => {
     const loadUid = useAuthStore.getState()?.profile?.id || ''
     const joinedAtLoad = useStore.getState().settings.workspaceJoin === 'joined'
     writeSyncUidRef.current = joinedAtLoad ? loadUid : ''
-    const { fetchMsgsFromId, headingId } = useChatStore.getState().chatRoom
     const startMsgId = fetchMsgsFromId || padUrl.messageFor({ headingId, channelId }) || null
     ;(async () => {
       try {
@@ -82,7 +92,7 @@ export const useChannelMetadata = (channelId: string) => {
     return () => {
       cancelled = true
     }
-  }, [channelId, channelMissing])
+  }, [channelId, channelMissing, fetchMsgsFromId, headingId])
 
   // The profile or the workspace join can land after the load (One Tap, a slow fetch).
   // Run the writes once then, and leave the loaded flag and the error alone.

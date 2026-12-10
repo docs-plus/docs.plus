@@ -4,7 +4,8 @@ import {
   resolveChatPaneHeight,
   snapChatPaneMode
 } from '@components/chatroom/utils/chatPaneGeometry'
-import { useChatStore } from '@stores'
+import { headingChat } from '@services/headingChat'
+import { useChatWindowsStore } from '@stores'
 import type { ChatPaneMode } from '@types'
 import { MOTION_PANEL_MS, prefersReducedMotion } from '@utils/motion'
 import { useCallback, useRef } from 'react'
@@ -74,7 +75,9 @@ export function useChatPaneGrabber(storedMode: Exclude<ChatPaneMode, 'closed'>) 
 
       if (!session.moved) {
         settleHeight(pane)
-        useChatStore.getState().setPaneMode(storedMode === 'expanded' ? 'half' : 'expanded')
+        useChatWindowsStore
+          .getState()
+          .setMobilePaneMode(storedMode === 'expanded' ? 'half' : 'expanded')
         return
       }
 
@@ -84,8 +87,8 @@ export function useChatPaneGrabber(storedMode: Exclude<ChatPaneMode, 'closed'>) 
         expandedHeight: bounds.expanded
       })
       settleHeight(pane)
-      if (next === 'closed') useChatStore.getState().destroyChatRoom()
-      else useChatStore.getState().setPaneMode(next)
+      if (next === 'closed') headingChat.close('interactive')
+      else useChatWindowsStore.getState().setMobilePaneMode(next)
     },
     [storedMode]
   )

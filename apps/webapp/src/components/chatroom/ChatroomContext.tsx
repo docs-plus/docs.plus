@@ -1,35 +1,33 @@
 import { useChannelUnread, useReadCursor } from '@services/channelUnread'
 import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
-import { useAuthStore, useChatStore } from '@stores'
+import {
+  DOCKED_WINDOW_ID,
+  selectWindowById,
+  useAuthStore,
+  useChatStore,
+  useChatWindowsStore
+} from '@stores'
 import {
   createTransitionGate,
   DESKTOP_LAYOUT_TRANSITION_GATE_MS
 } from '@utils/resolveDesktopPadGeometry'
-import type { VirtuosoMessageListMethods } from '@virtuoso.dev/message-list'
+import type { ItemLocationWithAlign, VirtuosoMessageListMethods } from '@virtuoso.dev/message-list'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 
 import {
   ChatroomContext,
   useChatroomContext,
   useOptionalChatroomContext
 } from './chatroomContextBase'
-import { useChannelMessages } from './hooks/useChannelMessages'
 import { useChannelMetadata } from './hooks/useChannelMetadata'
-import { type BufferedArrival, useChannelRealtime } from './hooks/useChannelRealtime'
-import { useJumpTo } from './hooks/useJumpTo'
-import { flashMessage } from './hooks/useMessageHighlight'
-import { useScrollToMessage } from './hooks/useScrollToMessage'
-import { useSendMessage } from './hooks/useSendMessage'
+import type { BufferedArrival } from './hooks/useChannelRealtime'
+import { useChannelStream } from './hooks/useChannelStream'
 import { useComposerAttachmentsStore } from './stores/composerAttachmentsStore'
 import type { ChatItem } from './types/chat-items'
 import { ChatroomContextValue, type ChatroomSurface, ChatroomVariant } from './types/chatroom.types'
 import type { ChannelFeedMode } from './utils/channelFeedProjection'
 import { clearFeedSpoilerReveal } from './utils/feedSpoilerReveal'
-import {
-  MESSAGE_FLASH_AFTER_INSTANT_SCROLL_MS,
-  scheduleMessageFlash,
-  scrollFlashGate
-} from './utils/messageJumpTiming'
 import type { AnchorKind } from './utils/messageWindow'
 import { findMessageItemIndex } from './utils/messageWindow'
 import { openComposerSignIn } from './utils/openComposerSignIn'
@@ -39,13 +37,15 @@ export { useChatroomContext, useOptionalChatroomContext }
 export const ChatroomProvider: React.FC<{
   /** The resolved channel row, or '' while it resolves or when the heading has none. */
   channelId: string
-  /** Optional per-window identifier (defaults to `'docked'` for Dock/Full/Mobile). */
+  /** True when `useHeadingChannel` confirmed this heading has no channel row yet (`channelId === null`). */
+  channelMissing?: boolean
+  /** Optional per-window identifier (defaults to `DOCKED_WINDOW_ID` for Dock/Full/Mobile). */
   windowId?: string
-  /** Optional per-window headingId (defaults to `useChatStore.chatRoom.headingId`). */
+  /** Optional per-window headingId (defaults to the window's `headingId` in `useChatWindowsStore`). */
   headingId?: string
-  /** Surface kind (`'docked' | 'floating' | 'mobile'`). */
+  /** Optional anchor message ID stored on this window for deep-link validation. */
+  fetchMsgsFromId?: string | null
   surface?: ChatroomSurface
-  /** Optional per-window hover portal ref. */
   hoverPortalRef?: React.RefObject<HTMLDivElement | null>
   /** A failed resolve (useHeadingChannel). It wins over loading, like a metadata error. */
   resolveError?: unknown
@@ -54,8 +54,10 @@ export const ChatroomProvider: React.FC<{
   children: React.ReactNode
 }> = ({
   channelId,
-  windowId = 'docked',
+  channelMissing: propChannelMissing,
+  windowId = DOCKED_WINDOW_ID,
   headingId: propHeadingId,
+  fetchMsgsFromId: propFetchMsgsFromId,
   surface: propSurface,
   hoverPortalRef: externalHoverPortalRef,
   resolveError = null,
@@ -63,29 +65,45 @@ export const ChatroomProvider: React.FC<{
   deepLinkMessageId = null,
   children
 }) => {
-  const storeHeadingId = useChatStore((s) => s.chatRoom.headingId ?? '')
+  const { storeHeadingId, storeChannelMissing, storeFetchMsgsFromId, jumpRequest } =
+    useChatWindowsStore(
+      useShallow((s) => {
+        const win = selectWindowById(s, windowId)
+        return {
+          storeHeadingId: win?.headingId ?? '',
+          storeChannelMissing: win?.channelId === null,
+          storeFetchMsgsFromId: win?.fetchMsgsFromId ?? null,
+          jumpRequest: win?.jumpRequest
+        }
+      })
+    )
   const headingId = propHeadingId ?? storeHeadingId
+  const channelMissing = propChannelMissing ?? storeChannelMissing
+  const fetchMsgsFromId = propFetchMsgsFromId ?? storeFetchMsgsFromId
   const surface: ChatroomSurface = propSurface ?? (variant === 'mobile' ? 'mobile' : 'docked')
   const internalHoverPortalRef = useRef<HTMLDivElement | null>(null)
   const hoverPortalRef = externalHoverPortalRef ?? internalHoverPortalRef
   const feedRef = useRef<HTMLDivElement | null>(null)
-  const windowTransitionGateRef = useRef(createTransitionGate(DESKTOP_LAYOUT_TRANSITION_GATE_MS))
+  const windowTransitionGateRef = useRef<ReturnType<typeof createTransitionGate> | null>(null)
   const listRef = useRef<VirtuosoMessageListMethods<ChatItem, unknown> | null>(null)
 
   useEffect(() => {
     if (surface === 'floating') {
+      if (!windowTransitionGateRef.current) {
+        windowTransitionGateRef.current = createTransitionGate(DESKTOP_LAYOUT_TRANSITION_GATE_MS)
+      }
       windowTransitionGateRef.current.pulse()
     }
   }, [surface, channelId])
 
   const isWindowTransitioning = useCallback(() => {
-    if (surface === 'floating') return windowTransitionGateRef.current.isTransitioning()
+    if (surface === 'floating') return windowTransitionGateRef.current?.isTransitioning() ?? false
     return variant === 'desktop' && useDesktopPadGeometry.getState().isTransitioning()
   }, [surface, variant])
   const [atBottom, setAtBottom] = useState(true)
-  const atBottomRef = useRef(true)
   const [newCount, setNewCount] = useState(0)
   const [hasMention, setHasMention] = useState(false)
+  const [feedMode, setFeedMode] = useState<ChannelFeedMode>('all')
 
   const profile = useAuthStore((s) => s.profile)
   const currentUserId = profile?.id ?? null
@@ -104,75 +122,68 @@ export const ChatroomProvider: React.FC<{
     setHasMention(false)
   }, [channelId, markReadNonce])
 
-  const anchorKind: AnchorKind = useMemo(
-    () => (deepLinkMessageId ? 'message_id' : 'first_unread'),
-    [deepLinkMessageId]
-  )
+  const anchorKind: AnchorKind = deepLinkMessageId ? 'message_id' : 'first_unread'
 
-  const { error: metadataError, isChannelDataLoaded } = useChannelMetadata(channelId)
-  const advanceRef = useRef<(idx: number) => void>(() => {})
-  const onInitialVisible = useCallback((idx: number) => {
-    advanceRef.current(idx)
-  }, [])
-  const onListScrollSettled = useCallback(() => {
-    if (!deepLinkMessageId) return
-    scheduleMessageFlash(flashMessage, deepLinkMessageId, MESSAGE_FLASH_AFTER_INSTANT_SCROLL_MS)
-  }, [deepLinkMessageId])
-  const [feedMode, setFeedMode] = useState<ChannelFeedMode>('all')
-  const {
-    loading: messagesLoading,
-    oldestSeqRef,
-    newestSeqRef,
-    dataIncludesTailRef,
-    loadOlder,
-    hasMoreOlder,
-    setHasMoreOlder,
-    loadingOlder,
-    loadNewer,
-    loadingNewer
-  } = useChannelMessages({
+  const { error: metadataError, isChannelDataLoaded } = useChannelMetadata({
     channelId,
-    listRef,
-    anchorKind,
-    anchorValue: deepLinkMessageId,
-    onInitialVisible,
-    onListScrollSettled,
-    feedMode
+    headingId,
+    channelMissing,
+    fetchMsgsFromId
   })
 
   const readCursor = useReadCursor(channelId)
+
+  const onLastVisibleIndexChange = useCallback(
+    (index: number) => {
+      readCursor.observeVisible(listRef.current?.data.get() ?? [], index)
+    },
+    [readCursor]
+  )
 
   const handleBufferedArrival = useCallback((delta: BufferedArrival) => {
     setNewCount((n) => n + delta.count)
     if (delta.hasMention) setHasMention(true)
   }, [])
 
-  useChannelRealtime({
-    channelId,
-    listRef,
+  const resetBufferedArrivals = useCallback(() => {
+    setNewCount(0)
+    setHasMention(false)
+  }, [])
+
+  const handleAuthRequired = useCallback(() => {
+    openComposerSignIn(windowId)
+  }, [windowId])
+
+  const {
+    loading: messagesLoading,
     newestSeqRef,
     dataIncludesTailRef,
+    loadOlder,
+    hasMoreOlder,
+    loadingOlder,
+    loadNewer,
+    loadingNewer,
+    snapToPresent,
+    scrollToMessage,
+    send,
+    retry
+  } = useChannelStream({
+    channelId,
+    listRef,
+    feedRef,
+    anchorKind,
+    anchorValue: deepLinkMessageId,
+    feedMode,
     currentUserId,
     currentUsername,
+    onInitialVisible: onLastVisibleIndexChange,
     onBufferedArrival: handleBufferedArrival,
     onTailAppend: readCursor.onTailAppend,
-    feedMode
+    onSnapToPresent: resetBufferedArrivals,
+    onAuthRequired: handleAuthRequired
   })
-  const windowSeqRefs = useMemo(
-    () => ({
-      oldestSeqRef,
-      newestSeqRef,
-      dataIncludesTailRef,
-      setHasMoreOlder
-    }),
-    [oldestSeqRef, newestSeqRef, dataIncludesTailRef, setHasMoreOlder]
-  )
-  const scrollToMessage = useScrollToMessage(channelId, listRef, windowSeqRefs, flashMessage)
-  const jumpTo = useJumpTo(channelId, listRef, windowSeqRefs)
-  const jumpRequest = useChatStore((s) => s.chatRoom.jumpRequest)
-  const lastHandledJumpNonceRef = useRef<number>(0)
 
-  useEffect(() => () => scrollFlashGate.invalidate(), [channelId, deepLinkMessageId])
+  const lastHandledJumpNonceRef = useRef(0)
 
   useEffect(() => {
     setFeedMode('all')
@@ -183,10 +194,8 @@ export const ChatroomProvider: React.FC<{
     if (jumpRequest.nonce === lastHandledJumpNonceRef.current) return
     lastHandledJumpNonceRef.current = jumpRequest.nonce
     void scrollToMessage(jumpRequest.messageId)
-    if (useChatStore.getState().chatRoom.jumpRequest?.nonce === jumpRequest.nonce) {
-      useChatStore.getState().setOrUpdateChatRoom('jumpRequest', undefined)
-    }
-  }, [channelId, isChannelDataLoaded, jumpRequest, messagesLoading, scrollToMessage])
+    useChatWindowsStore.getState().clearWindowJumpRequest(windowId, jumpRequest.nonce)
+  }, [channelId, isChannelDataLoaded, jumpRequest, messagesLoading, scrollToMessage, windowId])
 
   // Seed from persisted read cursor so the first viewport walk doesn't zero unread.
   useEffect(() => {
@@ -196,26 +205,10 @@ export const ChatroomProvider: React.FC<{
     if (lastReadSeq > 0) readCursor.seedPersistedSeq(lastReadSeq)
   }, [channelId, currentUserId, isChannelDataLoaded, readCursor])
 
-  const snapToPresent = useCallback(async () => {
-    setNewCount(0)
-    setHasMention(false)
-    await jumpTo()
-  }, [jumpTo])
-
-  const { send, retry } = useSendMessage({
-    channelId,
-    listRef,
-    dataIncludesTailRef,
-    snapToPresent,
-    onAuthRequired: openComposerSignIn,
-    feedMode
-  })
-
   // Advance read cursor only when the rendered window includes the live tail.
   const onAtBottomChange = useCallback(
     (b: boolean) => {
       if (isWindowTransitioning()) return
-      atBottomRef.current = b
       setAtBottom(b)
       if (!b) {
         readCursor.setAtTail(false)
@@ -227,20 +220,21 @@ export const ChatroomProvider: React.FC<{
     [readCursor, newestSeqRef, dataIncludesTailRef, isWindowTransitioning]
   )
 
-  const onLastVisibleIndexChange = useCallback(
-    (index: number) => {
-      readCursor.observeVisible(listRef.current?.data.get() ?? [], index)
-    },
-    [readCursor]
-  )
-  useEffect(() => {
-    advanceRef.current = onLastVisibleIndexChange
-  }, [onLastVisibleIndexChange])
-
   useEffect(() => {
     if (process.env.NEXT_PUBLIC_E2E !== 'true') return
-    ;(window as any).__chatTestApi = {
-      scrollToItem: (id: string, align?: any, behavior?: any) => {
+    const testWindow = window as Window & {
+      __chatTestApi?: {
+        scrollToItem: (
+          id: string,
+          align?: ItemLocationWithAlign['align'],
+          behavior?: ItemLocationWithAlign['behavior']
+        ) => void
+        clearFeedSpoilerReveal: typeof clearFeedSpoilerReveal
+        resetComposerAttachments: () => void
+      }
+    }
+    testWindow.__chatTestApi = {
+      scrollToItem: (id, align, behavior) => {
         const items = listRef.current?.data.get() ?? []
         const idx = findMessageItemIndex(items, id)
         if (idx < 0) return
@@ -254,7 +248,7 @@ export const ChatroomProvider: React.FC<{
       resetComposerAttachments: () => useComposerAttachmentsStore.getState().pruneExceptKeys([])
     }
     return () => {
-      delete (window as any).__chatTestApi
+      delete testWindow.__chatTestApi
     }
   }, [])
 

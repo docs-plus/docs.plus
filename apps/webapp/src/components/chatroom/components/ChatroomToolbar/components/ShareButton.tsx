@@ -1,9 +1,10 @@
+import { useOptionalChatroomContext } from '@components/chatroom/chatroomContextBase'
 import Button from '@components/ui/Button'
 import CopyButton, { CopyButtonSize } from '@components/ui/CopyButton'
 import useCopyToClipboard from '@hooks/useCopyToClipboard'
 import { Icons } from '@icons'
 import { padUrl } from '@services/padUrl'
-import { useChatStore } from '@stores'
+import { selectDockedHeadingId, useChatWindowsStore } from '@stores'
 import { twMerge } from '@utils/twMerge'
 import { useMemo } from 'react'
 
@@ -27,12 +28,14 @@ export const ShareButton = ({
   copyOnly = false,
   tooltip
 }: Props) => {
-  const chatRoom = useChatStore((state) => state.chatRoom)
+  const chatroomCtx = useOptionalChatroomContext()
+  const dockedHeadingId = useChatWindowsStore(selectDockedHeadingId)
+  const headingId = chatroomCtx?.headingId || dockedHeadingId
 
   const chatRoomUrl = useMemo(() => {
-    if (!chatRoom?.headingId) return ''
-    return padUrl.link({ kind: 'chat', linkId: chatRoom.headingId })
-  }, [chatRoom?.headingId])
+    if (!headingId) return ''
+    return padUrl.link({ kind: 'chat', linkId: headingId })
+  }, [headingId])
   const { copy } = useCopyToClipboard({ successMessage, errorMessage })
 
   if (!chatRoomUrl) return null

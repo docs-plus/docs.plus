@@ -1,4 +1,4 @@
-import { useFloatingWindowsStore } from '@stores'
+import { DOCKED_WINDOW_ID, useChatWindowsStore } from '@stores'
 
 const discardHandlers = new Map<string, () => void>()
 
@@ -11,8 +11,8 @@ export function registerComposerVoiceDiscard(
     else discardHandlers.delete(fnOrWindowId)
     return
   }
-  if (fnOrWindowId) discardHandlers.set('docked', fnOrWindowId)
-  else discardHandlers.delete('docked')
+  if (fnOrWindowId) discardHandlers.set(DOCKED_WINDOW_ID, fnOrWindowId)
+  else discardHandlers.delete(DOCKED_WINDOW_ID)
 }
 
 /**
@@ -23,11 +23,11 @@ export function claimVoiceRecordingMutex(windowId: string): void {
   for (const [id, discard] of discardHandlers) {
     if (id !== windowId) discard()
   }
-  useFloatingWindowsStore.getState().setActiveVoiceWindow(windowId)
+  useChatWindowsStore.getState().setActiveVoiceWindow(windowId)
 }
 
 export function releaseVoiceRecordingMutex(windowId: string): void {
-  const store = useFloatingWindowsStore.getState()
+  const store = useChatWindowsStore.getState()
   if (store.activeVoiceWindowId === windowId) {
     store.setActiveVoiceWindow(null)
   }
@@ -42,5 +42,5 @@ export function discardComposerVoiceNote(windowId?: string): void {
   for (const discard of discardHandlers.values()) {
     discard()
   }
-  useFloatingWindowsStore.getState().setActiveVoiceWindow(null)
+  useChatWindowsStore.getState().setActiveVoiceWindow(null)
 }

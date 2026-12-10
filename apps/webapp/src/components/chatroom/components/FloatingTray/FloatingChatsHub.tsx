@@ -183,7 +183,7 @@ export const FloatingChatsHub = ({ overflowRooms, allRooms, showOverflow }: Prop
   const workspaceId = useStore(selectDocumentId) ?? ''
   const docTitle = useStore((s) => s.settings.metadata?.title?.trim() || 'Document chat')
   const editor = useStore((s) => s.settings.editor.instance)
-  const headingRevision = useEditorHeadingRevision(editor)
+  const headingRevision = useEditorHeadingRevision(open ? editor : null)
 
   const resolveTitle = (win: ChatWindow) =>
     resolveFloatingHeadingTitle({
@@ -195,11 +195,12 @@ export const FloatingChatsHub = ({ overflowRooms, allRooms, showOverflow }: Prop
     })
 
   const sectionOptions = useMemo<HubSectionOption[]>(() => {
+    if (!open) return []
     void headingRevision
     const headings = editor && !editor.isDestroyed ? outlineOf(editor.state.doc) : []
     const allOptions = buildHubSectionOptions({ workspaceId, docTitle, headings, allRooms })
     return filterHubSectionOptions(allOptions, query)
-  }, [allRooms, docTitle, editor, headingRevision, query, workspaceId])
+  }, [allRooms, docTitle, editor, headingRevision, open, query, workspaceId])
 
   const clampedIndex =
     sectionOptions.length > 0 ? Math.min(highlightedIndex, sectionOptions.length - 1) : -1

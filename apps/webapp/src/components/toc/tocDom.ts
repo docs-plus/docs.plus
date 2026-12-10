@@ -21,13 +21,16 @@ export const TOC_DOM = {
 
 const rowSelector = `li.${TOC_DOM.item} > .${TOC_DOM.row}`
 
-function escapeId(id: string): string {
-  return typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(id) : id
+/** Escapes a dynamic value for use inside a double-quoted CSS attribute selector. */
+export function escapeAttrValue(value: string): string {
+  return typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+    ? CSS.escape(value)
+    : value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
 }
 
 /** The heading's `li` for `id`, scoped to `root` so editor headings and rail ticks cannot collide. */
 export function tocItemElement(id: string, root: ParentNode): HTMLLIElement | null {
-  return root.querySelector<HTMLLIElement>(`li.${TOC_DOM.item}[data-id="${escapeId(id)}"]`)
+  return root.querySelector<HTMLLIElement>(`li.${TOC_DOM.item}[data-id="${escapeAttrValue(id)}"]`)
 }
 
 /** The heading row for `id`, under its `li`. */
@@ -50,7 +53,7 @@ export function tocScrollTarget(id: string, root: ParentNode): HTMLElement | nul
   const row = tocRowElement(id, root)
   if (row) return row
   const headerMatch = root.querySelector<HTMLElement>(
-    `.${TOC_DOM.header} [data-id="${escapeId(id)}"]`
+    `.${TOC_DOM.header} [data-id="${escapeAttrValue(id)}"]`
   )
   return headerMatch?.closest<HTMLElement>(`.${TOC_DOM.header}`) ?? null
 }
@@ -67,12 +70,12 @@ export function tocFocusTarget(
 }
 
 export function tocRowLinkElement(id: string, root: ParentNode = document): HTMLElement | null {
-  return root.querySelector<HTMLElement>(`.${TOC_DOM.rowLink}[data-id="${escapeId(id)}"]`)
+  return root.querySelector<HTMLElement>(`.${TOC_DOM.rowLink}[data-id="${escapeAttrValue(id)}"]`)
 }
 
 export function tocChatTriggerElement(id: string, root: ParentNode = document): HTMLElement | null {
   return root.querySelector<HTMLElement>(
-    `.${TOC_DOM.chatTrigger}[data-heading-id="${escapeId(id)}"]`
+    `.${TOC_DOM.chatTrigger}[data-heading-id="${escapeAttrValue(id)}"]`
   )
 }
 

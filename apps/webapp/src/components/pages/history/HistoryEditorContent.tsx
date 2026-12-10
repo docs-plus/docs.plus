@@ -4,10 +4,11 @@ import EditorContentSkeleton from '@components/skeleton/EditorContentSkeleton'
 import { ScrollArea } from '@components/ui/ScrollArea'
 import { useHistoryStore, useStore } from '@stores'
 import { EditorContent as TiptapEditorContent } from '@tiptap/react'
-import { isSessionExpired, shouldShowSyncErrorWhileLoading } from '@utils/providerCollabStatus'
+import { isSessionExpired } from '@utils/providerCollabStatus'
 import { twMerge } from '@utils/twMerge'
 import { useShallow } from 'zustand/react/shallow'
 
+import { isHistorySyncError } from './helpers'
 import { HistoryPadTitleNotice } from './HistoryPadTitleNotice'
 import { useLatestPadTitleChange } from './hooks/useLatestPadTitleChange'
 
@@ -31,11 +32,12 @@ const EDITOR_CLASS: Record<HistoryEditorVariant, string> = {
 }
 
 export function HistoryEditorContent({ variant }: { variant: HistoryEditorVariant }) {
-  const { loadingHistory, editor, compareMode } = useHistoryStore(
+  const { loadingHistory, editor, compareMode, sectionTocId } = useHistoryStore(
     useShallow((s) => ({
       loadingHistory: s.loading,
       editor: s.editor,
-      compareMode: s.compare.active
+      compareMode: s.compare.active,
+      sectionTocId: s.sectionScope.tocId
     }))
   )
   const documentId = useStore((state) => state.settings.metadata?.documentId)
@@ -48,9 +50,7 @@ export function HistoryEditorContent({ variant }: { variant: HistoryEditorVarian
   const editorClass = EDITOR_CLASS[variant]
 
   const needsAuth = isSessionExpired(providerStatus)
-  const showSyncError =
-    (providerSyncing && shouldShowSyncErrorWhileLoading(providerStatus)) ||
-    (loadingHistory && providerStatus === 'offline')
+  const showSyncError = isHistorySyncError({ providerSyncing, providerStatus, loadingHistory })
   const hideEditor = showSyncError || loadingHistory || !editor
 
   // Keep TiptapEditorContent mounted with `hidden` while loading/offline so ProseMirror
@@ -69,8 +69,8 @@ export function HistoryEditorContent({ variant }: { variant: HistoryEditorVarian
         ) : (
           <>
             {needsAuth && <SessionExpiredBanner />}
-            {/* Never stack two info banners: HistoryCompareBanner owns the info slot in Compare mode. */}
-            {!compareMode && padTitleNotice ? (
+            {/* Never stack two info banners: HistoryCompareBanner owns the info slot in Compare or section mode. */}
+            {!compareMode && !sectionTocId && padTitleNotice ? (
               <HistoryPadTitleNotice notice={padTitleNotice} variant={variant} />
             ) : null}
           </>

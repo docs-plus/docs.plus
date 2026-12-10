@@ -1,22 +1,29 @@
-import * as toast from '@components/toast'
 import {
   ContextMenuDivider,
   ContextMenuRow,
+  type ContextMenuRowVariant,
   MenuItem,
   useContextMenuContext
 } from '@components/ui/ContextMenu'
 import { Icons } from '@icons'
 import { channelUnread, useChannelUnread } from '@services/channelUnread'
 import { headingChat } from '@services/headingChat'
-import { padUrl } from '@services/padUrl'
-import { armCompareSection, useAuthStore, useStore } from '@stores'
-import { arriveAtHeading } from '@utils/arriveAtHeading'
-import { copyLinkToClipboard } from '@utils/clipboard'
+import { useSectionChanges } from '@services/sectionChanges'
+import {
+  armCompareSection,
+  selectDocumentId,
+  useAuthStore,
+  useChatWindowsStore,
+  useStore
+} from '@stores'
 import { selectCallerUserId, selectDocumentEditingLocked } from '@utils/documentAccessPolicy'
-import type { ReactNode } from 'react'
+import { arriveAtHeading } from '@utils/padHeadingNavigation'
+import { Fragment, type ReactNode } from 'react'
+import type { IconType } from 'react-icons'
 
 import { canDeleteSection, tocActions } from './hooks'
 import { useTocSurface } from './TocSurfaceContext'
+import { findHeadingText } from './utils/findHeadingText'
 
 interface TocContextMenuProps {
   headingId: string | null
@@ -25,24 +32,30 @@ interface TocContextMenuProps {
   hasChildren?: boolean
 }
 
+type TocMenuGroup = 'interact' | 'reference' | 'danger'
+
 interface MenuEntry {
+  key: string
+  group: TocMenuGroup
   title: string
-  icon: ReactNode
+  icon: IconType
+  variant?: ContextMenuRowVariant
+  disabled?: boolean
+  trailing?: ReactNode
+  srSuffix?: string
   onClick: () => void
 }
 
-function MarkAsReadMenuItem({ headingId, onClose }: { headingId: string; onClose: () => void }) {
-  const { unreadCount } = useChannelUnread({ headingId })
-  if (unreadCount <= 0) return null
-  return (
-    <MenuItem
-      onClick={() => {
-        void channelUnread.markAsRead(headingId)
-        onClose()
-      }}>
-      <ContextMenuRow icon={<Icons.checkDouble size={16} />}>Mark as read</ContextMenuRow>
-    </MenuItem>
-  )
+function shouldSeparateGroups(
+  prevGroup: TocMenuGroup,
+  nextGroup: TocMenuGroup,
+  groupCounts: Record<TocMenuGroup, number>
+): boolean {
+  if (prevGroup === nextGroup) return false
+  // Destructive actions always sit isolated behind a hairline; non-danger groups only
+  // separate when both adjacent clusters hold >= 2 items (prevents 1-item noise groups).
+  if (nextGroup === 'danger') return true
+  return groupCounts[prevGroup] >= 2 && groupCounts[nextGroup] >= 2
 }
 
 function TocContextMenuBody({
@@ -56,38 +69,72 @@ function TocContextMenuBody({
   const editor = useStore((s) => s.settings.editor.instance)
   const profileId = useAuthStore(selectCallerUserId)
   const locked = useStore((s) => selectDocumentEditingLocked(s.settings, profileId))
+  const isChatOpen = useChatWindowsStore(
+    (s) => s.docked?.headingId === headingId && s.mobilePaneMode !== 'closed'
+  )
+  const hasSectionChange = useSectionChanges(
+    (s) => !isWorkspaceRoot && s.changedTocIds.has(headingId)
+  )
+  const { unreadCount } = useChannelUnread({
+    headingId: isFullChat && profileId ? headingId : ''
+  })
+
   const closeMenu = () => setIsOpen(false)
 
-  // Omit "Fold section" when an open heading has 0 body blocks; always keep "Unfold section".
-  const canFold = !isOpen || !editor || editor.isDestroyed || editor.can().toggleFold(headingId)
+  const liveHeadingText = findHeadingText(editor, headingId)
+
+  // Omit "Fold" when editor is absent/destroyed or an open heading has 0 body blocks; keep "Unfold".
+  const canFold = Boolean(
+    editor && !editor.isDestroyed && (!isOpen || editor.can().toggleFold(headingId))
+  )
+  const canDelete = !isFullChat && !locked && canDeleteSection(editor, headingId)
 
   const foldItem: MenuEntry = {
-    title: isOpen ? 'Fold section' : 'Unfold section',
-    icon: isOpen ? <Icons.foldVertical size={16} /> : <Icons.unfoldVertical size={16} />,
+    key: 'fold',
+    group: 'interact',
+    title: isOpen ? 'Fold' : 'Unfold',
+    icon: isOpen ? Icons.collapseSection : Icons.expandSection,
     onClick: () => onToggle(headingId)
   }
 
-  const showChangesItem: MenuEntry = {
-    title: 'Show changes',
-    icon: <Icons.history size={16} />,
-    onClick: () =>
+  const sectionHistoryItem: MenuEntry = {
+    key: 'section-history',
+    group: 'reference',
+    title: 'Section history',
+    icon: Icons.history,
+    trailing: hasSectionChange ? (
+      <span className="bg-info size-1.5 rounded-full" aria-hidden />
+    ) : undefined,
+    srSuffix: hasSectionChange ? ', changed since you left' : undefined,
+    onClick: () => {
+      const state = useStore.getState()
       void armCompareSection({
         tocId: headingId,
+        headingText: findHeadingText(state.settings.editor.instance, headingId),
+        documentId: selectDocumentId(state),
         ...(isFullChat ? { returnToHeadingChat: true } : {})
       })
+    }
   }
 
-  const copyChatLink = async () => {
-    const success = await copyLinkToClipboard(padUrl.link({ kind: 'chat', linkId: headingId }))
-    if (success) toast.Success('Chat link copied')
-    else toast.Error('Failed to copy link')
-  }
-
-  const items: MenuEntry[] = isFullChat
+  const entries: MenuEntry[] = isFullChat
     ? [
+        ...(profileId && unreadCount > 0
+          ? [
+              {
+                key: 'mark-read',
+                group: 'interact' as const,
+                title: 'Mark as read',
+                icon: Icons.checkDouble,
+                onClick: () => void channelUnread.markAsRead(headingId)
+              }
+            ]
+          : []),
         {
+          key: 'view-in-doc',
+          group: 'interact',
           title: 'View in document',
-          icon: <Icons.fileOpen size={16} />,
+          icon: Icons.fileText,
           onClick: () =>
             headingChat.setLayout('reveal-document', {
               focusMain: 'always',
@@ -97,67 +144,89 @@ function TocContextMenuBody({
               }
             })
         },
-        {
-          title: 'Copy chat link',
-          icon: <Icons.link size={16} />,
-          onClick: () => void copyChatLink()
-        },
         ...(!isWorkspaceRoot && hasChildren && canFold ? [foldItem] : []),
-        ...(profileId && !isWorkspaceRoot ? [showChangesItem] : [])
+        {
+          key: 'copy-chat-link',
+          group: 'reference',
+          title: 'Copy chat link',
+          icon: Icons.link,
+          onClick: () => void tocActions.copyLink(headingId, 'chat')
+        },
+        ...(!isWorkspaceRoot ? [sectionHistoryItem] : [])
       ]
     : [
         {
-          title: 'Chat room',
-          icon: <Icons.chatroom size={16} />,
+          key: 'chat',
+          group: 'interact',
+          title: isChatOpen ? 'Close chat' : 'Open chat',
+          icon: Icons.chatroom,
           onClick: () =>
             headingChat.open({ kind: 'heading', headingId, toggle: true, scrollToHeading: true })
         },
         ...(canFold ? [foldItem] : []),
         {
+          key: 'focus-section',
+          group: 'interact',
           title: 'Focus section',
-          icon: <Icons.crosshair size={16} />,
+          icon: Icons.focusSection,
+          disabled: !liveHeadingText,
           onClick: () => tocActions.focusSection(headingId)
         },
         {
+          key: 'copy-link',
+          group: 'reference',
           title: 'Copy link',
-          icon: <Icons.link size={16} />,
-          onClick: () => void tocActions.copyLink(headingId)
+          icon: Icons.link,
+          onClick: () => void tocActions.copyLink(headingId, 'heading')
         },
-        ...(profileId ? [showChangesItem] : [])
+        sectionHistoryItem,
+        ...(canDelete
+          ? [
+              {
+                key: 'delete-section',
+                group: 'danger' as const,
+                title: 'Delete section',
+                icon: Icons.trash,
+                variant: 'danger' as const,
+                onClick: () => tocActions.deleteSection(headingId)
+              }
+            ]
+          : [])
       ]
 
-  const canDelete = !isFullChat && !locked && canDeleteSection(editor, headingId)
+  const groupCounts: Record<TocMenuGroup, number> = { interact: 0, reference: 0, danger: 0 }
+  for (const entry of entries) {
+    groupCounts[entry.group] += 1
+  }
 
   return (
     <>
-      {isFullChat && profileId && <MarkAsReadMenuItem headingId={headingId} onClose={closeMenu} />}
-
-      {items.map((item) => (
-        <MenuItem
-          key={item.title}
-          onClick={() => {
-            item.onClick()
-            closeMenu()
-          }}>
-          <ContextMenuRow icon={item.icon}>{item.title}</ContextMenuRow>
-        </MenuItem>
-      ))}
-
-      {canDelete && (
-        <>
-          <ContextMenuDivider />
-
-          <MenuItem
-            onClick={() => {
-              tocActions.deleteSection(headingId)
-              closeMenu()
-            }}>
-            <ContextMenuRow icon={<Icons.trash size={16} />} variant="danger">
-              Delete section
-            </ContextMenuRow>
-          </MenuItem>
-        </>
-      )}
+      {entries.map((entry, idx) => {
+        const showDivider =
+          idx > 0 && shouldSeparateGroups(entries[idx - 1].group, entry.group, groupCounts)
+        const Icon = entry.icon
+        return (
+          <Fragment key={entry.key}>
+            {showDivider && <ContextMenuDivider />}
+            <MenuItem
+              disabled={entry.disabled}
+              onClick={() => {
+                if (entry.disabled) return
+                entry.onClick()
+                closeMenu()
+              }}>
+              <ContextMenuRow
+                icon={<Icon size={16} className="stroke-[1.75]" aria-hidden />}
+                variant={entry.variant}
+                disabled={entry.disabled}
+                trailing={entry.trailing}>
+                {entry.title}
+                {entry.srSuffix ? <span className="sr-only">{entry.srSuffix}</span> : null}
+              </ContextMenuRow>
+            </MenuItem>
+          </Fragment>
+        )
+      })}
     </>
   )
 }

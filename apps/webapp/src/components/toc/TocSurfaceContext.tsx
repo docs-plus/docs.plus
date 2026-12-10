@@ -13,6 +13,8 @@ export interface TocSurfaceState {
   activeDragId: string | null
   /** Descendant heading ids collapsed under the dragged heading (identity-stable during pointermove). */
   collapsedDragIds: ReadonlySet<string>
+  /** Heading or workspace id whose desktop context menu is currently open. */
+  activeContextMenuId: string | null
   onToggle: (id: string) => void
 }
 
@@ -29,6 +31,7 @@ const DEFAULT_TOC_SURFACE: TocSurfaceState = {
   dragLocked: true,
   activeDragId: null,
   collapsedDragIds: EMPTY_ID_SET,
+  activeContextMenuId: null,
   onToggle: NOOP_TOGGLE
 }
 
@@ -40,6 +43,7 @@ interface TocSurfaceProviderProps {
   dragLocked?: boolean
   activeDragId?: string | null
   collapsedDragIds?: ReadonlySet<string>
+  activeContextMenuId?: string | null
   onToggle: (id: string) => void
   children: ReactNode
 }
@@ -47,7 +51,7 @@ interface TocSurfaceProviderProps {
 /**
  * Single mode, density, and drag-state seam for the TOC tree (`TocHeader`, `TocItemDesktop`,
  * `TocItemBody`, `TocRow`, `TocRowTrail`, `TocContextMenu`). Memoizes its value so pointermove
- * drag updates and context-menu opens never re-render memoized TOC rows.
+ * drag updates never re-render memoized TOC rows.
  */
 export function TocSurfaceProvider({
   density,
@@ -55,6 +59,7 @@ export function TocSurfaceProvider({
   dragLocked = true,
   activeDragId = null,
   collapsedDragIds = EMPTY_ID_SET,
+  activeContextMenuId = null,
   onToggle,
   children
 }: TocSurfaceProviderProps) {
@@ -63,6 +68,7 @@ export function TocSurfaceProvider({
   const normalizedDragLocked = !isDesktop || dragLocked
   const normalizedActiveDragId = isDesktop ? activeDragId : null
   const normalizedCollapsedDragIds = isDesktop ? collapsedDragIds : EMPTY_ID_SET
+  const normalizedContextMenuId = isDesktop ? activeContextMenuId : null
 
   const value = useMemo<TocSurfaceState>(
     () => ({
@@ -72,6 +78,7 @@ export function TocSurfaceProvider({
       dragLocked: normalizedDragLocked,
       activeDragId: normalizedActiveDragId,
       collapsedDragIds: normalizedCollapsedDragIds,
+      activeContextMenuId: normalizedContextMenuId,
       onToggle
     }),
     [
@@ -81,6 +88,7 @@ export function TocSurfaceProvider({
       normalizedDragLocked,
       normalizedActiveDragId,
       normalizedCollapsedDragIds,
+      normalizedContextMenuId,
       onToggle
     ]
   )

@@ -1,14 +1,25 @@
-jest.mock('@utils/arriveAtHeading', () => ({
+jest.mock('@utils/padHeadingNavigation', () => ({
   arriveAtHeading: jest.fn(),
-  revealHeadingAncestors: jest.fn()
+  revealHeadingAncestors: jest.fn(),
+  scrollToHeading: jest.fn()
 }))
 
 import { desktopPadGeometryActions, useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { type ChannelLookupPort, createHeadingChatController } from '@services/headingChat'
 import { padUrl } from '@services/padUrl'
-import { useAuthStore, useChatStore, useFloatingWindowsStore, useStore } from '@stores'
+import {
+  DOCKED_WINDOW_ID,
+  makeWindowId,
+  selectDockedHeadingId,
+  selectDockedWindow,
+  selectWindowById,
+  useAuthStore,
+  useChatStore,
+  useChatWindowsStore,
+  useStore
+} from '@stores'
 import type { CommentAnchorV1 } from '@types'
-import { arriveAtHeading, revealHeadingAncestors } from '@utils/arriveAtHeading'
+import { arriveAtHeading, revealHeadingAncestors } from '@utils/padHeadingNavigation'
 import { CHAT_DOCK_STORAGE_KEY } from '@utils/resolveDesktopPadGeometry'
 
 const mockedArriveAtHeading = arriveAtHeading as jest.Mock
@@ -45,8 +56,7 @@ beforeEach(() => {
   mockedArriveAtHeading.mockReset()
   mockedRevealHeadingAncestors.mockReset()
   useChatStore.getState().resetPadChatState()
-  useChatStore.getState().commitChatRoomClose({ clearMemories: true })
-  useFloatingWindowsStore.getState().resetAll()
+  useChatWindowsStore.getState().resetAll()
   desktopPadGeometryActions.syncViewportMetrics(0, 0)
   desktopPadGeometryActions.setDesktopLayout('bottom', true)
   desktopPadGeometryActions.syncChatOpen(false)
@@ -59,8 +69,8 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.restoreAllMocks()
-  useChatStore.getState().commitChatRoomClose({ clearMemories: true })
-  useFloatingWindowsStore.getState().resetAll()
+  useChatStore.getState().resetPadChatState()
+  useChatWindowsStore.getState().resetAll()
   desktopPadGeometryActions.syncViewportMetrics(0, 0)
   desktopPadGeometryActions.setDesktopLayout('bottom', true)
   desktopPadGeometryActions.syncChatOpen(false)
@@ -80,7 +90,7 @@ describe('headingChat', () => {
 
     // Foreign channel from another document opens nothing.
     await controller.open({ kind: 'link', linkId: 'ch-other-doc', scrollToHeading: true })
-    expect(useChatStore.getState().chatRoom.headingId).toBeUndefined()
+    expect(selectDockedHeadingId(useChatWindowsStore.getState())).toBeUndefined()
     expect(mockedArriveAtHeading).not.toHaveBeenCalled()
 
     // Cold #402 link in doc-1 resolves channel UUID -> headingId and scrolls the RESOLVED heading.
@@ -90,8 +100,8 @@ describe('headingChat', () => {
       fetchMsgsFromId: 'msg-1',
       scrollToHeading: true
     })
-    expect(useChatStore.getState().chatRoom.headingId).toBe('h-resolved')
-    expect(useChatStore.getState().chatRoom.fetchMsgsFromId).toBe('msg-1')
+    expect(selectDockedHeadingId(useChatWindowsStore.getState())).toBe('h-resolved')
+    expect(selectDockedWindow(useChatWindowsStore.getState())?.fetchMsgsFromId).toBe('msg-1')
     expect(mockedArriveAtHeading).toHaveBeenCalledTimes(1)
     expect(mockedArriveAtHeading).toHaveBeenCalledWith('h-resolved')
 
@@ -103,7 +113,7 @@ describe('headingChat', () => {
 
     map.set('doc-1:ch-next', 'h-next')
     await controller.open({ kind: 'link', linkId: 'ch-next', scrollToHeading: true })
-    expect(useChatStore.getState().chatRoom.headingId).toBe('h-next')
+    expect(selectDockedHeadingId(useChatWindowsStore.getState())).toBe('h-next')
     expect(mockedArriveAtHeading).not.toHaveBeenCalled()
     expect(mockedRevealHeadingAncestors).toHaveBeenCalledWith('h-next')
   })
@@ -127,7 +137,7 @@ describe('headingChat', () => {
     controller.open({ kind: 'heading', headingId: 'h-fast' })
     firstLookup.resolve('h-stale')
     await pendingFirst
-    expect(useChatStore.getState().chatRoom.headingId).toBe('h-fast')
+    expect(selectDockedHeadingId(useChatWindowsStore.getState())).toBe('h-fast')
 
     // Case 2: switching documents while lookup is pending drops the stale link.
     controller.close('silent')
@@ -135,7 +145,7 @@ describe('headingChat', () => {
     setActiveDocument('doc-2')
     secondLookup.resolve('h-from-doc1')
     await pendingSecond
-    expect(useChatStore.getState().chatRoom.headingId).toBeUndefined()
+    expect(selectDockedHeadingId(useChatWindowsStore.getState())).toBeUndefined()
   })
 
   it('jumps in-place via jumpRequest on same-heading message link without remounting, while toggle:true closes and clears memories', async () => {
@@ -148,32 +158,34 @@ describe('headingChat', () => {
 
     // Desktop Full Chat: open h-1, simulate channel resolution to ch-1, enter Full Chat.
     controller.open({ kind: 'heading', headingId: 'h-1' })
-    useChatStore.getState().setOrUpdateChatRoom('channelId', 'ch-1')
+    useChatWindowsStore.getState().setWindowChannelId(DOCKED_WINDOW_ID, 'h-1', 'ch-1')
     controller.setLayout('full')
     expect(useDesktopPadGeometry.getState().effectiveLayout).toBe('full')
 
     // Same-heading message link writes jumpRequest without clearing channelId or leaving Full Chat.
     await controller.open({ kind: 'link', linkId: 'ch-1', fetchMsgsFromId: 'msg-42' })
-    const afterDesktopJump = useChatStore.getState().chatRoom
-    expect(afterDesktopJump.headingId).toBe('h-1')
-    expect(afterDesktopJump.channelId).toBe('ch-1')
-    expect(afterDesktopJump.jumpRequest?.messageId).toBe('msg-42')
+    const afterDesktopJump = selectDockedWindow(useChatWindowsStore.getState())
+    expect(afterDesktopJump?.headingId).toBe('h-1')
+    expect(afterDesktopJump?.channelId).toBe('ch-1')
+    expect(afterDesktopJump?.jumpRequest?.messageId).toBe('msg-42')
     expect(useDesktopPadGeometry.getState().effectiveLayout).toBe('full')
 
-    // Mobile half pane: same-heading message link preserves paneMode: 'half' and channelId.
+    // Mobile half pane: same-heading message link preserves mobilePaneMode: 'half' and channelId.
     setActiveDocument('doc-1', { isMobile: true })
-    useChatStore.getState().setPaneMode('half')
+    useChatWindowsStore.getState().setMobilePaneMode('half')
     await controller.open({ kind: 'link', linkId: 'ch-1', fetchMsgsFromId: 'msg-99' })
-    expect(useChatStore.getState().chatRoom.channelId).toBe('ch-1')
-    expect(useChatStore.getState().chatRoom.paneMode).toBe('half')
-    expect(useChatStore.getState().chatRoom.jumpRequest?.messageId).toBe('msg-99')
+    expect(selectDockedWindow(useChatWindowsStore.getState())?.channelId).toBe('ch-1')
+    expect(useChatWindowsStore.getState().mobilePaneMode).toBe('half')
+    expect(selectDockedWindow(useChatWindowsStore.getState())?.jumpRequest?.messageId).toBe(
+      'msg-99'
+    )
 
     // Seed memories under both headingId and channelId; toggle:true closes and clears BOTH.
     useChatStore.getState().setReplyMessageMemory('h-1', { id: 'r1' } as never)
     useChatStore.getState().setEditMessageMemory('ch-1', { id: 'e1' } as never)
     controller.open({ kind: 'heading', headingId: 'h-1', toggle: true })
 
-    expect(useChatStore.getState().chatRoom.headingId).toBeUndefined()
+    expect(selectDockedHeadingId(useChatWindowsStore.getState())).toBeUndefined()
     expect(
       useChatStore.getState().workspaceSettings.channels.get('h-1')?.replyMessageMemory
     ).toBeNull()
@@ -202,7 +214,7 @@ describe('headingChat', () => {
     // Blocked when providerStatus === 'error' (`canCommentInDocument()` is false).
     setActiveDocument('doc-1', { providerError: true })
     controller.open({ kind: 'comment', anchor })
-    expect(useChatStore.getState().chatRoom.headingId).toBeUndefined()
+    expect(selectDockedHeadingId(useChatWindowsStore.getState())).toBeUndefined()
     expect(
       useChatStore.getState().workspaceSettings.channels.get('h-comment')?.commentMessageMemory
     ).toBeUndefined()
@@ -210,14 +222,14 @@ describe('headingChat', () => {
     // Allowed when healthy: atomically opens room and keys comment memory under headingId.
     setActiveDocument('doc-1', { providerError: false })
     controller.open({ kind: 'comment', anchor })
-    expect(useChatStore.getState().chatRoom.headingId).toBe('h-comment')
+    expect(selectDockedHeadingId(useChatWindowsStore.getState())).toBe('h-comment')
     expect(
       useChatStore.getState().workspaceSettings.channels.get('h-comment')?.commentMessageMemory
         ?.anchor
     ).toEqual(anchor)
 
     // When channelId is already resolved on the same heading, keys comment memory under channelId.
-    useChatStore.getState().setOrUpdateChatRoom('channelId', 'ch-resolved')
+    useChatWindowsStore.getState().setWindowChannelId(DOCKED_WINDOW_ID, 'h-comment', 'ch-resolved')
     controller.open({ kind: 'comment', anchor })
     expect(
       useChatStore.getState().workspaceSettings.channels.get('ch-resolved')?.commentMessageMemory
@@ -231,7 +243,7 @@ describe('headingChat', () => {
     pendingLookup.resolve('h-pending')
     await inFlight
 
-    expect(useChatStore.getState().chatRoom.headingId).toBeUndefined()
+    expect(selectDockedHeadingId(useChatWindowsStore.getState())).toBeUndefined()
     expect(
       useChatStore.getState().workspaceSettings.channels.get('ch-resolved')?.commentMessageMemory
     ).toBeNull()
@@ -321,59 +333,87 @@ describe('headingChat', () => {
 
     // No floating tray active -> plain click opens docked chat.
     controller.openFromTrigger({ headingId: 'h-1' })
-    expect(useChatStore.getState().chatRoom.headingId).toBe('h-1')
-    expect(useFloatingWindowsStore.getState().floating).toHaveLength(0)
+    expect(selectDockedHeadingId(useChatWindowsStore.getState())).toBe('h-1')
+    expect(useChatWindowsStore.getState().floating).toHaveLength(0)
 
     // Shift+click opens a floating room and closes the dock.
     controller.openFromTrigger({ headingId: 'h-2', shiftKey: true })
-    expect(useChatStore.getState().chatRoom.headingId).toBeUndefined()
-    expect(useFloatingWindowsStore.getState().floating.map((w) => w.headingId)).toEqual(['h-2'])
+    expect(selectDockedHeadingId(useChatWindowsStore.getState())).toBeUndefined()
+    expect(useChatWindowsStore.getState().floating.map((w) => w.headingId)).toEqual(['h-2'])
 
     // Shading all rooms still counts as an active floating tray -> plain click opens floating.
     controller.collapseAllFloating()
-    expect(useFloatingWindowsStore.getState().floating[0]?.shaded).toBe(true)
+    expect(useChatWindowsStore.getState().floating[0]?.shaded).toBe(true)
 
     controller.openFromTrigger({ headingId: 'h-3' })
-    expect(useChatStore.getState().chatRoom.headingId).toBeUndefined()
-    expect(useFloatingWindowsStore.getState().floating.map((w) => w.headingId)).toEqual([
-      'h-2',
-      'h-3'
-    ])
+    expect(selectDockedHeadingId(useChatWindowsStore.getState())).toBeUndefined()
+    expect(useChatWindowsStore.getState().floating.map((w) => w.headingId)).toEqual(['h-2', 'h-3'])
   })
 
-  it('supports closeAllFloatingWithUndo and closeAllWithUndo (restoring parkedTray) and persists dock on persistDock', () => {
+  it('supports closeAllFloatingWithUndo, closeAllWithUndo (restoring parkedTray), lossless expand/popOut, and persists dock on persistDock', () => {
     const controller = createHeadingChatController({
       channelLookup: { resolveHeadingId: async () => null }
     })
     desktopPadGeometryActions.syncViewportMetrics(1440, 900)
 
     controller.openFloating('h-1')
+    useChatWindowsStore.getState().setWindowChannelId(makeWindowId('h-1'), 'h-1', 'ch-1')
     controller.openFloating('h-2')
     const floatClose = controller.closeAllFloatingWithUndo()
     expect(floatClose?.count).toBe(2)
-    expect(useFloatingWindowsStore.getState().floating).toHaveLength(0)
+    expect(useChatWindowsStore.getState().floating).toHaveLength(0)
 
     floatClose?.undo()
-    expect(useFloatingWindowsStore.getState().floating.map((w) => w.headingId)).toEqual([
-      'h-1',
-      'h-2'
-    ])
+    expect(useChatWindowsStore.getState().floating.map((w) => w.headingId)).toEqual(['h-1', 'h-2'])
 
-    // Expand to Full Chat (parks floats) -> closeAllWithUndo -> undo restores parkedTray + Full Chat.
+    // Expand to Full Chat (parks floats & preserves resolved channelId) -> closeAllWithUndo -> undo restores parkedTray + Full Chat.
     controller.expandFloatToFullChat('h-1')
-    expect(useFloatingWindowsStore.getState().parkedTray?.length).toBeGreaterThan(0)
+    expect(selectDockedWindow(useChatWindowsStore.getState())?.channelId).toBe('ch-1')
+    expect(useChatWindowsStore.getState().parkedTray?.length).toBeGreaterThan(0)
     const fullClose = controller.closeAllWithUndo()
     expect(fullClose).not.toBeNull()
-    expect(useChatStore.getState().chatRoom.headingId).toBeUndefined()
+    expect(selectDockedHeadingId(useChatWindowsStore.getState())).toBeUndefined()
 
     fullClose?.undo()
-    expect(useChatStore.getState().chatRoom.headingId).toBe('h-1')
+    expect(selectDockedHeadingId(useChatWindowsStore.getState())).toBe('h-1')
     expect(useDesktopPadGeometry.getState().effectiveLayout).toBe('full')
-    expect(useFloatingWindowsStore.getState().parkedTray?.length).toBeGreaterThan(0)
+    expect(useChatWindowsStore.getState().parkedTray?.length).toBeGreaterThan(0)
+
+    // Pop out preserves resolved channelId back to the floating window.
+    useChatWindowsStore.getState().setWindowChannelId(DOCKED_WINDOW_ID, 'h-1', 'ch-1')
+    controller.popOutToFloating('h-1')
+    expect(selectDockedHeadingId(useChatWindowsStore.getState())).toBeUndefined()
+    expect(selectWindowById(useChatWindowsStore.getState(), makeWindowId('h-1'))?.channelId).toBe(
+      'ch-1'
+    )
 
     // persistDock persists dock side when switching from floating to docked.
     controller.open({ kind: 'heading', headingId: 'h-2', layout: 'right', persistDock: true })
     expect(useDesktopPadGeometry.getState().preferredDock).toBe('right')
     expect(window.localStorage.getItem(CHAT_DOCK_STORAGE_KEY)).toBe('right')
+  })
+
+  it('drops in-flight async link opens when setLayout transitions manually and toggles desktop closed even when mobilePaneMode is closed', async () => {
+    const pendingLookup = deferred<string | null>()
+    const controller = createHeadingChatController({
+      channelLookup: {
+        resolveHeadingId: () => pendingLookup.promise
+      }
+    })
+    desktopPadGeometryActions.syncViewportMetrics(1280, 900)
+
+    controller.open({ kind: 'heading', headingId: 'h-1' })
+    const inFlight = controller.open({ kind: 'link', linkId: 'ch-slow' })
+
+    // Manual layout change bumps transitionEpoch so the stale async link cannot hijack the room.
+    expect(controller.setLayout('right')).toBe(true)
+    pendingLookup.resolve('h-stale')
+    await inFlight
+    expect(selectDockedHeadingId(useChatWindowsStore.getState())).toBe('h-1')
+
+    // Desktop toggle:true must close even if mobilePaneMode is 'closed'.
+    useChatWindowsStore.getState().setMobilePaneMode('closed')
+    controller.open({ kind: 'heading', headingId: 'h-1', toggle: true })
+    expect(selectDockedHeadingId(useChatWindowsStore.getState())).toBeUndefined()
   })
 })

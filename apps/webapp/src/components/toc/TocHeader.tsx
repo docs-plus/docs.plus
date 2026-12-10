@@ -3,7 +3,7 @@ import { Icons } from '@icons'
 import { useChannelUnread } from '@services/channelUnread'
 import { headingChat } from '@services/headingChat'
 import { padUrl } from '@services/padUrl'
-import { selectDocumentId, useChatStore, useStore } from '@stores'
+import { selectDocumentId, useChatWindowsStore, useStore } from '@stores'
 import { twMerge } from '@utils/twMerge'
 
 import { tocActions } from './hooks'
@@ -19,7 +19,7 @@ export function TocHeader() {
   const modal = useModal()
   const closeModal = !isDesktop ? modal?.close : undefined
 
-  const isActive = useChatStore((state) => state.chatRoom.headingId === workspaceId)
+  const isActive = useChatWindowsStore((state) => state.docked?.headingId === workspaceId)
   const { unreadCount, hasMessages } = useChannelUnread({
     headingId: workspaceId ?? '',
     includeActivity: isFullChat

@@ -1,8 +1,8 @@
+import { useOptionalChatroomContext } from '@components/chatroom/chatroomContextBase'
 import type { ChatItem } from '@components/chatroom/types/chat-items'
 import { computeItemKey } from '@components/chatroom/types/chat-items'
 import type { ChatroomVariant } from '@components/chatroom/types/chatroom.types'
 import { desktopPadGeometryActions, useDesktopPadGeometry } from '@services/desktopPadGeometry'
-import { useChatStore } from '@stores'
 import {
   type ListScrollLocation,
   VirtuosoMessageList,
@@ -88,8 +88,11 @@ export const ChatList = forwardRef<
   ) => {
     const internalRef = useRef<VirtuosoMessageListMethods<ChatItem, ChatListContext>>(null)
     useImperativeHandle(externalRef, () => internalRef.current!)
+    const chatroomCtx = useOptionalChatroomContext()
     const effectiveDesktopLayout = useDesktopPadGeometry((g) => g.effectiveLayout)
-    const activeHeadingId = useChatStore((state) => state.chatRoom.headingId)
+    const activeHeadingId = chatroomCtx?.headingId
+    const surface = chatroomCtx?.surface ?? (variant === 'mobile' ? 'mobile' : 'docked')
+    const isWindowTransitioning = chatroomCtx?.isWindowTransitioning
     const prevDesktopLayoutRef = useRef(effectiveDesktopLayout)
     const lastScrollAnchorRef = useRef<{ index: number; isAtBottom: boolean } | null>(null)
 
@@ -98,7 +101,7 @@ export const ChatList = forwardRef<
     }, [activeHeadingId])
 
     useEffect(() => {
-      if (variant !== 'desktop') return
+      if (variant !== 'desktop' || surface === 'floating') return
       if (prevDesktopLayoutRef.current === effectiveDesktopLayout) return
       prevDesktopLayoutRef.current = effectiveDesktopLayout
 
@@ -116,7 +119,7 @@ export const ChatList = forwardRef<
         })
       })
       return () => window.cancelAnimationFrame(frame)
-    }, [effectiveDesktopLayout, variant])
+    }, [effectiveDesktopLayout, surface, variant])
 
     const context = useMemo<ChatListContext>(
       () => ({
@@ -130,9 +133,12 @@ export const ChatList = forwardRef<
     )
     const onScroll = useCallback(
       (location: ListScrollLocation) => {
-        // Suppress cursor advances and edge pagination while desktop layout resizes or switches,
-        // so 2x viewport height shifts never irreversibly mark unread messages as read.
-        if (variant === 'desktop' && useDesktopPadGeometry.getState().isTransitioning()) return
+        // Suppress cursor advances and edge pagination while the host window resizes or switches,
+        // so viewport height shifts never irreversibly mark unread messages as read.
+        const transitioning = isWindowTransitioning
+          ? isWindowTransitioning()
+          : variant === 'desktop' && useDesktopPadGeometry.getState().isTransitioning()
+        if (transitioning) return
 
         if (typeof location.lastVisibleItemIndex === 'number') {
           lastScrollAnchorRef.current = {
@@ -161,7 +167,7 @@ export const ChatList = forwardRef<
           void loadNewer()
         }
       },
-      [loadOlder, hasMoreOlder, loadNewer, onLastVisibleIndexChange, variant]
+      [isWindowTransitioning, loadOlder, hasMoreOlder, loadNewer, onLastVisibleIndexChange, variant]
     )
     // The license wraps the one list here, so the pad shell carries no Virtuoso code.
     return (

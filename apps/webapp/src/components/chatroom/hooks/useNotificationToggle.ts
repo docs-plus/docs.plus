@@ -1,7 +1,7 @@
 import { getChannelNotifState, updateChannelNotifState } from '@api'
 import { useChatroomContext } from '@components/chatroom/ChatroomContext'
 import * as toast from '@components/toast'
-import { useAuthStore, useChatStore } from '@stores'
+import { selectWindowById, useAuthStore, useChatWindowsStore } from '@stores'
 import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query'
 import { supabaseClient } from '@utils/supabase'
 import { useCallback, useState } from 'react'
@@ -71,11 +71,11 @@ export async function setChannelNotificationState(
 }
 
 export const useNotificationToggle = () => {
-  // The resolved row, never the heading id (#402). A heading with no row has no setting.
-  const channelId = useChatStore((state) => state.chatRoom.channelId)
-  const userId = useAuthStore((state) => state.profile?.id)
   // A failed channel resolve leaves the row undefined, so the room error ends the bone.
-  const { error: roomError } = useChatroomContext()
+  const { windowId, error: roomError } = useChatroomContext()
+  // The resolved row, never the heading id (#402). A heading with no row has no setting.
+  const channelId = useChatWindowsStore((state) => selectWindowById(state, windowId)?.channelId)
+  const userId = useAuthStore((state) => state.profile?.id)
   const queryClient = useQueryClient()
   const [updateLoading, setUpdateLoading] = useState(false)
   // The state is per person, so a background sign-in does not keep the anonymous answer.

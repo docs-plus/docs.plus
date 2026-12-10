@@ -3,12 +3,14 @@ import {
   copyVersionLinkTitle
 } from '@components/pages/history/historyShareUrl'
 import { useCopyToClipboard } from '@hooks/useCopyToClipboard'
+import { useHistoryStore } from '@stores'
 import { useCallback } from 'react'
 
 export function useCopyHistoryVersionLink(
   version: number | undefined,
   createdAt: string | undefined
 ) {
+  const sectionTocId = useHistoryStore((s) => s.sectionScope.tocId)
   const { copy: copyText, copied } = useCopyToClipboard({
     successMessage: 'Link copied',
     errorMessage: "Couldn't copy link"
@@ -16,8 +18,8 @@ export function useCopyHistoryVersionLink(
 
   const copy = useCallback(async () => {
     if (version == null) return
-    await copyText(buildHistoryShareUrl(version))
-  }, [version, copyText])
+    await copyText(buildHistoryShareUrl(version, { section: sectionTocId }))
+  }, [version, sectionTocId, copyText])
 
   const idleLabel = createdAt ? copyVersionLinkTitle(createdAt) : 'Copy link'
 

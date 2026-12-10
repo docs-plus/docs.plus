@@ -2,6 +2,8 @@ import { MEDIA_INSERT_REGISTRY } from '@components/TipTap/mediaPopovers/mediaIns
 import type { MediaNodeType } from '@docs.plus/extension-hypermultimedia'
 import { useStore } from '@stores'
 
+import { escapeAttrValue } from '../tocDom'
+
 // Section preview clone: strips live widgets, keeps text and one still media cover.
 const DEFAULT_PREVIEW_MAX_BLOCKS = 16
 
@@ -73,7 +75,9 @@ function collectSectionElements(headingId: string, maxBlocks: number): HTMLEleme
   const editor = useStore.getState().settings.editor.instance
   if (!editor || editor.isDestroyed) return []
 
-  const heading = editor.view.dom.querySelector(`[data-toc-id="${CSS.escape(headingId)}"]`)
+  const heading = editor.view.dom.querySelector(
+    `:is(h1,h2,h3,h4,h5,h6)[data-toc-id="${escapeAttrValue(headingId)}"]`
+  )
   if (!(heading instanceof HTMLElement)) return []
 
   const level = headingLevel(heading)

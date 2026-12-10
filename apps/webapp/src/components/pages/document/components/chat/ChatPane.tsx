@@ -6,14 +6,14 @@ import {
   readChatPaneShell,
   resolveChatPaneHeight
 } from '@components/chatroom/utils/chatPaneGeometry'
-import { useChatStore } from '@stores'
+import { selectDockedHeadingId, selectMobilePaneMode, useChatWindowsStore } from '@stores'
 import { MOTION_PANEL_MS, prefersReducedMotion } from '@utils/motion'
 import { useEffect, useRef } from 'react'
 
 import ChatContainerMobile from './ChatContainerMobile'
 
 const ChatPaneGrabber = () => {
-  const storedMode = useChatStore((state) => state.chatRoom.paneMode)
+  const storedMode = useChatWindowsStore(selectMobilePaneMode)
   const grabber = useChatPaneGrabber(storedMode === 'half' ? 'half' : 'expanded')
 
   if (storedMode === 'closed') return null
@@ -35,12 +35,12 @@ const ChatPaneGrabber = () => {
       onKeyDown={(event) => {
         if (event.key === 'ArrowUp' || event.key === 'Home') {
           event.preventDefault()
-          useChatStore.getState().setPaneMode('expanded')
+          useChatWindowsStore.getState().setMobilePaneMode('expanded')
           return
         }
         if (event.key === 'ArrowDown' || event.key === 'End') {
           event.preventDefault()
-          useChatStore.getState().setPaneMode('half')
+          useChatWindowsStore.getState().setMobilePaneMode('half')
         }
       }}
       className="focus-visible:ring-primary flex h-6 w-full shrink-0 cursor-grab touch-none items-center justify-center focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset active:cursor-grabbing">
@@ -56,7 +56,7 @@ const ChatPaneGrabber = () => {
  */
 const ChatPane = () => {
   const paneMode = useChatPaneMode()
-  const headingId = useChatStore((state) => state.chatRoom.headingId)
+  const headingId = useChatWindowsStore(selectDockedHeadingId)
   const ref = useRef<HTMLElement>(null)
 
   const isOpen = paneMode !== 'closed' && Boolean(headingId)

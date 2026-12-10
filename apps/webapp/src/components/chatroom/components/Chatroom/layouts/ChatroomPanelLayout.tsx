@@ -8,7 +8,7 @@ import {
 } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
 import { padOverlays } from '@services/padOverlays'
-import { selectDocumentId, useChatStore, useStore } from '@stores'
+import { selectDockedHeadingId, selectDocumentId, useChatWindowsStore, useStore } from '@stores'
 import { CHAT_DEFAULT_HEIGHT, CHAT_DEFAULT_WIDTH } from '@utils/resolveDesktopPadGeometry'
 import { twMerge } from '@utils/twMerge'
 import dynamic from 'next/dynamic'
@@ -42,8 +42,8 @@ export const ChatroomPanelLayout = ({ children, animateEntry = true }: Props) =>
   const closeInspector = useCallback(() => {
     desktopPadGeometryActions.setInspectorOpen(false)
   }, [])
-  const headingTitle = useChatStore((state) => state.chatRoom.headingPath.at(-1)?.text ?? '')
-  const headingId = useChatStore((state) => state.chatRoom.headingId)
+  const headingTitle = useChatWindowsStore((state) => state.docked?.headingPath.at(-1)?.text ?? '')
+  const headingId = useChatWindowsStore(selectDockedHeadingId)
   const workspaceId = useStore(selectDocumentId)
   const docTitle = useStore((state) => state.settings.metadata?.title)
   const isWorkspaceChat = Boolean(headingId && workspaceId && headingId === workspaceId)

@@ -1,4 +1,3 @@
-import { selectPadOwnsKeyboard } from '@components/chatroom/utils/selectPadOwnsKeyboard'
 import type { TabType } from '@components/settings/types'
 import { NEW_PAD_LINK } from '@components/TipTap/hyperlinkPopovers/internalDocumentLink'
 import { headingLabel } from '@components/TipTap/placeholders'
@@ -10,14 +9,16 @@ import { Icons } from '@icons'
 import { desktopPadGeometryActions, useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
 import {
+  selectDockedHeadingId,
   selectDocumentId,
+  selectPadOwnsKeyboard,
   useChatStore,
-  useFloatingWindowsStore,
+  useChatWindowsStore,
   useSheetStore,
   useStore
 } from '@stores'
 import type { Editor } from '@tiptap/core'
-import { arriveAtHeading, revealHeadingAncestors } from '@utils/arriveAtHeading'
+import { arriveAtHeading } from '@utils/padHeadingNavigation'
 import { resolveHeadingUnreadCount } from '@utils/unreadDisplay'
 import type { IconType } from 'react-icons'
 
@@ -69,7 +70,7 @@ export function buildHeadingRows(ctx: PlaceContext): HeadingJumpGroup {
   const livePad = ctx.surface === 'pad' && !ctx.isHistory
   const editor = livePad && ctx.editor && !ctx.editor.isDestroyed ? ctx.editor : null
   const chat = useChatStore.getState()
-  const isChatOpen = Boolean(chat.chatRoom.headingId)
+  const isChatOpen = Boolean(selectDockedHeadingId(useChatWindowsStore.getState()))
   const label: 'Channels' | 'Headings' = isChatOpen ? 'Channels' : 'Headings'
 
   if (!editor) return { label, rows: [] }
@@ -124,7 +125,6 @@ export function buildHeadingRows(ctx: PlaceContext): HeadingJumpGroup {
           return
         }
         if (isChatOpen && !ctx.isMobile) {
-          revealHeadingAncestors(node.id)
           tocActions.navigateToHeading(node.id, { openChat: true })
           return
         }
@@ -151,7 +151,7 @@ export function buildPlaceRows(ctx: PlaceContext): PlaceRow[] {
     const { effectiveLayout, canDockRight, inspectorOpen, editorWidth } =
       useDesktopPadGeometry.getState()
     const isFullChat = effectiveLayout === 'full'
-    const floatingRooms = useFloatingWindowsStore.getState().floating
+    const floatingRooms = useChatWindowsStore.getState().floating
 
     // Pin active and collapsed floating tray rooms at the top of CommandJump.
     for (const win of floatingRooms) {
@@ -164,8 +164,8 @@ export function buildPlaceRows(ctx: PlaceContext): PlaceRow[] {
         icon: Icons.chatroom,
         keywords: ['tray', 'floating', 'chat', win.shaded ? 'collapsed' : 'open', title],
         run: () => {
-          useFloatingWindowsStore.getState().shadeFloating(win.id, false, editorWidth)
-          useFloatingWindowsStore.getState().focusFloating(win.id)
+          useChatWindowsStore.getState().shadeFloating(win.id, false, editorWidth)
+          useChatWindowsStore.getState().focusFloating(win.id)
         }
       })
     }
@@ -270,7 +270,7 @@ export function buildPlaceRows(ctx: PlaceContext): PlaceRow[] {
 
   // The phone find bar yields to an open chat pane, so it would close at once.
   // On desktop, keep "Find in document" available in Full Chat to step down & open Find.
-  if (editor && (!ctx.isMobile || selectPadOwnsKeyboard(useChatStore.getState()))) {
+  if (editor && (!ctx.isMobile || selectPadOwnsKeyboard(useChatWindowsStore.getState()))) {
     rows.push({
       id: 'find',
       label: 'Find in document',

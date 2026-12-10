@@ -1,15 +1,14 @@
 import * as toast from '@components/toast'
 import { openConfirmDialog } from '@components/ui/dialogs/ConfirmDialog'
+import { headingChat } from '@services/headingChat'
 import { padUrl } from '@services/padUrl'
 import { useStore } from '@stores'
 import type { Editor } from '@tiptap/core'
 import type { TocOutlineNode } from '@types'
 import { copyLinkToClipboard } from '@utils/clipboard'
+import { arriveAtHeading, scrollToHeading } from '@utils/padHeadingNavigation'
 
-import {
-  navigateToDocTitle as navigateToDocTitleAction,
-  navigateToHeading as navigateToHeadingAction
-} from '../utils/navigateToHeading'
+import { findHeadingText } from '../utils/findHeadingText'
 import { outlineOf } from '../utils/outline'
 import { isTocMoveLocked } from '../utils/tocMove'
 
@@ -46,25 +45,53 @@ function removeSectionNow(headingId: string): void {
 
 /** Call-time getState — one stable object, no per-row subscriptions. */
 export const tocActions = {
-  /** Never sets focusEditor. */
+  /** TOC navigate: URL h/id + unfold/scroll with spy lock. Optional headingChat.open — never focusComposer. */
   navigateToHeading(headingId: string, options?: { openChat?: boolean }): void {
-    if (!editorOrNull()) return
-    navigateToHeadingAction(headingId, options)
+    const editor = editorOrNull()
+    if (!editor || editor.isDestroyed) return
+    void padUrl.go({ kind: 'heading', headingId })
+    arriveAtHeading(headingId)
+    if (options?.openChat) {
+      headingChat.open({ kind: 'heading', headingId, toggle: false })
+    }
   },
 
-  navigateToDocTitle(options: { openChat?: boolean }): void {
-    navigateToDocTitleAction({
-      workspaceId: useStore.getState().settings.metadata.documentId,
-      openChat: options.openChat
-    })
+  /** Doc-title row: scroll to first H1 toc-id (or top of pad) + URL/chat for workspace channel. */
+  navigateToDocTitle(options: { openChat?: boolean } = {}): void {
+    const editor = editorOrNull()
+    const titleId =
+      (editor && !editor.isDestroyed
+        ? outlineOf(editor.state.doc).find((n) => n.isTitle)?.id
+        : undefined) ??
+      document.querySelector('.ProseMirror h1[data-toc-id]')?.getAttribute('data-toc-id') ??
+      null
+
+    if (titleId) {
+      scrollToHeading(titleId, { behavior: 'smooth', block: 'start', lockSpy: true })
+    } else {
+      const wrapper = document.querySelector<HTMLElement>('.editorWrapper')
+      if (wrapper) wrapper.scrollTop = 0
+    }
+
+    const workspaceId = useStore.getState().settings.metadata.documentId
+    if (!workspaceId) return
+
+    void padUrl.go({ kind: 'heading', headingId: workspaceId })
+    if (options.openChat) {
+      headingChat.open({ kind: 'heading', headingId: workspaceId, toggle: false })
+    }
   },
 
-  async copyLink(headingId: string): Promise<void> {
+  async copyLink(headingId: string, kind: 'heading' | 'chat' = 'heading'): Promise<void> {
     if (!headingId) return
 
-    const success = await copyLinkToClipboard(padUrl.link({ kind: 'heading', headingId }))
+    const url =
+      kind === 'chat'
+        ? padUrl.link({ kind: 'chat', linkId: headingId })
+        : padUrl.link({ kind: 'heading', headingId })
+    const success = await copyLinkToClipboard(url)
     if (success) {
-      toast.Success('Section link copied')
+      toast.Success(kind === 'chat' ? 'Chat link copied' : 'Section link copied')
     } else {
       toast.Error('Failed to copy link')
     }
@@ -72,11 +99,9 @@ export const tocActions = {
 
   focusSection(headingId: string): void {
     const editor = editorOrNull()
-    if (!headingId || !editor) return
+    if (!headingId || !editor || editor.isDestroyed) return
 
-    const headingText = outlineOf(editor.state.doc)
-      .find((n) => n.id === headingId)
-      ?.text.trim()
+    const headingText = findHeadingText(editor, headingId)
     if (!headingText) return
 
     void padUrl.go({ kind: 'focus', headingId, term: headingText })

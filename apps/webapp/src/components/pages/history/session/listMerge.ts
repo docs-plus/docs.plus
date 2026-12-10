@@ -1,28 +1,14 @@
-import { type HistoryPaginationState, type HistorySessionState } from '@stores'
-import type { Editor } from '@tiptap/react'
+import type { HistoryPaginationState, HistorySessionState } from '@stores'
 import type { ClientAuthorBinding, HistoryAnchor, HistoryItem, HistoryProfileMap } from '@types'
 
-import { decodeHistorySnapshot } from '../historyDecodeCache'
 import type { HistoryListWireResponse } from '../historyStatelessWire'
 
-export const HISTORY_DECODE_FAILED_MESSAGE =
-  'Could not display this version. Try another revision or reload the page.'
-
-export type ApplyResult = 'applied' | 'decode_failed' | 'no_editor'
-
-export function applyDecodedToEditor(
-  editor: Editor | null,
-  item: Pick<HistoryItem, 'data' | 'version'>
-): ApplyResult {
-  const decoded = decodeHistorySnapshot(item.version, item.data)
-  if (!decoded) return 'decode_failed'
-  if (!editor || editor.isDestroyed) return 'no_editor'
-  try {
-    editor.commands.setContent(decoded.doc)
-    return 'applied'
-  } catch {
-    return 'decode_failed'
-  }
+export function mergeHistoryProfiles(
+  existing: HistoryProfileMap,
+  incoming: HistoryProfileMap | undefined
+): HistoryProfileMap {
+  if (!incoming || Object.keys(incoming).length === 0) return existing
+  return { ...existing, ...incoming }
 }
 
 export type MergedHistoryListReply =
@@ -42,7 +28,6 @@ export type MergedHistoryListReply =
       anchor: HistoryAnchor | null
     }
 
-/** Pure O(N + M) list reply merger using `Set<number>` version deduplication. */
 export function mergeHistoryListReply(
   state: Pick<HistorySessionState, 'list' | 'profiles' | 'pagination' | 'anchor'>,
   raw: HistoryListWireResponse,
@@ -55,7 +40,7 @@ export function mergeHistoryListReply(
     return {
       kind: 'older',
       list: [...state.list, ...page.filter((item) => !existingVersions.has(item.version))],
-      profiles: { ...state.profiles, ...(raw.profiles ?? {}) },
+      profiles: mergeHistoryProfiles(state.profiles, raw.profiles),
       pagination: {
         hasMore: Boolean(raw.hasMore),
         nextBefore: raw.nextBefore ?? null,
@@ -68,7 +53,7 @@ export function mergeHistoryListReply(
     return {
       kind: 'head',
       list: raw,
-      profiles: {},
+      profiles: state.profiles,
       clientAuthors: [],
       pagination: { hasMore: false, nextBefore: null, pendingOlderBefore: null },
       anchor: state.anchor
@@ -87,27 +72,19 @@ export function mergeHistoryListReply(
       ? []
       : current.filter((row) => row.version < pageTail && !pageVersions.has(row.version))
 
-  if (kept.length > 0) {
-    return {
-      kind: 'head',
-      list: [...page, ...kept],
-      profiles: { ...state.profiles, ...(raw.profiles ?? {}) },
-      clientAuthors: raw.clientAuthors ?? [],
-      pagination: state.pagination,
-      anchor: nextAnchor
-    }
-  }
-
+  const hasKept = kept.length > 0
   return {
     kind: 'head',
-    list: page,
-    profiles: raw.profiles ?? {},
+    list: hasKept ? [...page, ...kept] : page,
+    profiles: mergeHistoryProfiles(state.profiles, raw.profiles),
     clientAuthors: raw.clientAuthors ?? [],
-    pagination: {
-      hasMore: Boolean(raw.hasMore),
-      nextBefore: raw.nextBefore ?? null,
-      pendingOlderBefore: null
-    },
+    pagination: hasKept
+      ? state.pagination
+      : {
+          hasMore: Boolean(raw.hasMore),
+          nextBefore: raw.nextBefore ?? null,
+          pendingOlderBefore: null
+        },
     anchor: nextAnchor
   }
 }

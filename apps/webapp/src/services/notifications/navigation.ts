@@ -121,7 +121,9 @@ export async function openNotificationTarget(params: {
       window.location.hash = compareHash
       return
     }
-    if (historyHash.version != null) normalizeToPlainHistoryHash()
+    if (historyHash.version != null || historyHash.section != null) {
+      normalizeToPlainHistoryHash({ stripSection: true })
+    }
     return
   }
 

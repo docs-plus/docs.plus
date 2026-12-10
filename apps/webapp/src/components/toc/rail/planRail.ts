@@ -97,32 +97,33 @@ function fitRailItems<T extends RailItem>(items: T[], maxTicks: number, spyId: s
   return items.filter((item) => keep.has(item.id))
 }
 
-function visibleTickId(items: RailItem[], visible: RailItem[], id: string | null): string | null {
+function visibleTickId(
+  items: readonly RailItem[],
+  indexById: ReadonlyMap<string, number>,
+  visibleIds: ReadonlySet<string>,
+  id: string | null
+): string | null {
   if (!id) return null
-  if (visible.some((item) => item.id === id)) return id
-  const idx = items.findIndex((item) => item.id === id)
-  if (idx < 0) return null
+  if (visibleIds.has(id)) return id
+  const idx = indexById.get(id)
+  if (idx === undefined) return null
   let need = items[idx].level
-  for (let i = idx - 1; i >= 0; i--) {
+  for (let i = idx - 1; i >= 0; i -= 1) {
     const ancestor = items[i]
     if (ancestor.level >= need) continue
     need = ancestor.level
-    if (visible.some((item) => item.id === ancestor.id)) return ancestor.id
+    if (visibleIds.has(ancestor.id)) return ancestor.id
   }
   return null
 }
 
 function visibleChangedTicks(
-  items: RailItem[],
-  visible: RailItem[],
+  items: readonly RailItem[],
+  indexById: ReadonlyMap<string, number>,
+  visibleIds: ReadonlySet<string>,
   changedIds: ReadonlySet<string>
 ): ReadonlySet<string> {
-  if (changedIds.size === 0 || visible.length === 0) return EMPTY_TICK_SET
-  const visibleIds = new Set<string>()
-  for (const item of visible) visibleIds.add(item.id)
-
-  const indexById = new Map<string, number>()
-  for (let i = 0; i < items.length; i += 1) indexById.set(items[i].id, i)
+  if (changedIds.size === 0 || visibleIds.size === 0) return EMPTY_TICK_SET
 
   const out = new Set<string>()
   for (const id of changedIds) {
@@ -152,10 +153,24 @@ function visibleChangedTicks(
  */
 export function planRail<T extends RailItem>(items: T[]): RailPlan<T> {
   const folded = foldRail(items)
+  const indexById = new Map<string, number>()
+  for (let i = 0; i < items.length; i += 1) indexById.set(items[i].id, i)
+
+  const visibleIdCache = new WeakMap<readonly RailItem[], ReadonlySet<string>>()
+  const getVisibleIds = (visible: readonly RailItem[]): ReadonlySet<string> => {
+    let set = visibleIdCache.get(visible)
+    if (!set) {
+      set = new Set(visible.map((item) => item.id))
+      visibleIdCache.set(visible, set)
+    }
+    return set
+  }
+
   return {
     fit: (maxTicks, spyId) => fitRailItems(folded, maxTicks, spyId),
-    tickFor: (visible, id) => visibleTickId(items, visible, id),
-    changedTicksFor: (visible, changedIds) => visibleChangedTicks(items, visible, changedIds)
+    tickFor: (visible, id) => visibleTickId(items, indexById, getVisibleIds(visible), id),
+    changedTicksFor: (visible, changedIds) =>
+      visibleChangedTicks(items, indexById, getVisibleIds(visible), changedIds)
   }
 }
 

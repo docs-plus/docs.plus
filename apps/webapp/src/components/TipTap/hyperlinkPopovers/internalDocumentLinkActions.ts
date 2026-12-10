@@ -2,7 +2,7 @@ import { pushAppUrlThenNotifyHashChange } from '@components/pages/history/histor
 import { getDefaultController } from '@docs.plus/extension-hyperlink'
 import { headingChat } from '@services/headingChat'
 import { padUrl } from '@services/padUrl'
-import { arriveAtHeading } from '@utils/arriveAtHeading'
+import { arriveAtHeading } from '@utils/padHeadingNavigation'
 
 import type { InternalDocumentLink } from './types'
 

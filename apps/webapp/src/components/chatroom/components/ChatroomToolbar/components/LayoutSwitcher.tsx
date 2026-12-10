@@ -2,7 +2,7 @@ import Button from '@components/ui/Button'
 import { Icons } from '@icons'
 import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
-import { useFloatingWindowsStore } from '@stores'
+import { useChatWindowsStore } from '@stores'
 import { isApplePlatform } from '@utils/platform'
 import { resolveReturnDock } from '@utils/resolveDesktopPadGeometry'
 import { twMerge } from '@utils/twMerge'
@@ -20,7 +20,7 @@ export const LayoutSwitcher = ({ className }: Props) => {
   const effectiveLayout = useDesktopPadGeometry((g) => g.effectiveLayout)
   const preferredDock = useDesktopPadGeometry((g) => g.preferredDock)
   const canDockRight = useDesktopPadGeometry((g) => g.canDockRight)
-  const parkedCount = useFloatingWindowsStore((s) => s.parkedTray?.length ?? 0)
+  const parkedCount = useChatWindowsStore((s) => s.parkedTray?.length ?? 0)
 
   const isFull = effectiveLayout === 'full'
   const returnDock = resolveReturnDock(preferredDock, canDockRight)

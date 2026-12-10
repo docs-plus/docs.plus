@@ -1,5 +1,5 @@
 import { useComposerEmojiPanelStore } from '@components/chatroom/components/MessageComposer/stores/composerEmojiPanelStore'
-import { useChatStore } from '@stores'
+import { selectMobilePaneMode, useChatWindowsStore } from '@stores'
 import type { ChatPaneMode } from '@types'
 
 /**
@@ -9,7 +9,7 @@ import type { ChatPaneMode } from '@types'
  * mode survives untouched, so dismissing the panel restores it with no bookkeeping.
  */
 export const useChatPaneMode = (): ChatPaneMode => {
-  const stored = useChatStore((state) => state.chatRoom.paneMode)
+  const stored = useChatWindowsStore(selectMobilePaneMode)
   const emojiPanelOpen = useComposerEmojiPanelStore((state) => state.isOpen)
 
   return stored !== 'closed' && emojiPanelOpen ? 'expanded' : stored

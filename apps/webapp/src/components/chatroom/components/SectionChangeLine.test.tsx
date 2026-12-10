@@ -8,7 +8,7 @@ jest.mock('@utils/analytics', () => ({
 
 import { headingChat } from '@services/headingChat'
 import { sectionChanges, useSectionChanges } from '@services/sectionChanges'
-import { createInitialHistoryState, useHistoryStore } from '@stores'
+import { armCompareSince, createInitialHistoryState, useHistoryStore } from '@stores'
 import { formatRelativeTime } from '@utils/formatTime'
 
 import {
@@ -98,35 +98,43 @@ describe('openSectionHistoryFromHeadingChat', () => {
     window.history.replaceState(null, '', '/doc-slug')
   })
 
-  it('desktop marks heading viewed, sets pendingCompare with returnToHeadingChat, and opens #history', async () => {
+  it('desktop eagerly sets sectionScope + pendingCompare + returnToHeadingChat, defers markViewed, and opens #history?section=<tocId>', async () => {
     useSectionChanges.setState({ changedTocIds: new Set(['h-1', 'h-2']) })
 
     await openSectionHistoryFromHeadingChat({
       documentId: 'doc-1',
       tocId: 'h-1',
+      headingText: 'Intro',
       since: '2026-12-01T10:00:00.000Z',
       variant: 'desktop'
     })
 
     expect(closeSpy).not.toHaveBeenCalled()
-    expect(useSectionChanges.getState().viewedTocIds.has('h-1')).toBe(true)
-    expect(useSectionChanges.getState().changedTocIds.has('h-1')).toBe(false)
-    expect(useHistoryStore.getState().pendingCompare).toEqual({
+    // markViewed is deferred until History actually mounts/loads for (documentId, tocId).
+    expect(useSectionChanges.getState().viewedTocIds.has('h-1')).toBe(false)
+    expect(useSectionChanges.getState().changedTocIds.has('h-1')).toBe(true)
+    const historyState = useHistoryStore.getState()
+    expect(historyState.sectionScope.documentId).toBe('doc-1')
+    expect(historyState.sectionScope.tocId).toBe('h-1')
+    expect(historyState.sectionScope.headingText).toBe('Intro')
+    expect(historyState.returnToHeadingChat).toEqual({ documentId: 'doc-1', tocId: 'h-1' })
+    expect(historyState.pendingCompare).toEqual({
       kind: 'section',
       documentId: 'doc-1',
       tocId: 'h-1',
       since: '2026-12-01T10:00:00.000Z',
       returnToHeadingChat: true
     })
-    expect(window.location.hash).toBe('#history')
+    expect(window.location.hash).toBe('#history?section=h-1')
   })
 
-  it('mobile closes ChatPane and waits for { chatPane: true } history marker pop before writing #history', async () => {
+  it('mobile closes ChatPane and waits for { chatPane: true } history marker pop before writing #history?section=<tocId>', async () => {
     window.history.replaceState({ chatPane: true }, '', '/doc-slug')
 
     const promise = openSectionHistoryFromHeadingChat({
       documentId: 'doc-1',
       tocId: 'h-2',
+      headingText: 'Details',
       since: '2026-12-01T10:00:00.000Z',
       variant: 'mobile'
     })
@@ -140,9 +148,37 @@ describe('openSectionHistoryFromHeadingChat', () => {
     window.dispatchEvent(new PopStateEvent('popstate'))
     await promise
 
-    expect(window.location.hash).toBe('#history')
-    sectionChanges.markViewed('h-2')
-    expect(useSectionChanges.getState().viewedTocIds.has('h-2')).toBe(true)
+    expect(window.location.hash).toBe('#history?section=h-2')
+    expect(useHistoryStore.getState().sectionScope.tocId).toBe('h-2')
+    expect(useHistoryStore.getState().sectionScope.headingText).toBe('Details')
+    expect(useSectionChanges.getState().viewedTocIds.has('h-2')).toBe(false)
+  })
+
+  it('mobile armCompareSection bails without writing #history if superseded by armCompareSince while awaiting pane settle', async () => {
+    window.history.replaceState({ chatPane: true }, '', '/doc-slug')
+
+    const promise = openSectionHistoryFromHeadingChat({
+      documentId: 'doc-1',
+      tocId: 'h-2',
+      since: '2026-12-01T10:00:00.000Z',
+      variant: 'mobile'
+    })
+
+    await new Promise((r) => setTimeout(r, 0))
+    expect(closeSpy).toHaveBeenCalledWith('silent')
+
+    // Another arm wins before popstate settles.
+    await armCompareSince({
+      documentId: 'doc-1',
+      baselineAt: '2026-12-01T09:00:00.000Z'
+    })
+
+    window.history.replaceState(null, '', '/doc-slug')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    await promise
+
+    expect(window.location.hash).toBe('')
+    expect(useHistoryStore.getState().sectionScope.tocId).toBeNull()
   })
 })
 

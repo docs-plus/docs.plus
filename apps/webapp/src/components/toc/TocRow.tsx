@@ -4,7 +4,7 @@ import type { MouseEvent, ReactNode } from 'react'
 import { TOC_DOM } from './tocDom'
 import { useTocSurface } from './TocSurfaceContext'
 
-const SECTION_CHANGED_TOOLTIP = 'Changed since you left · Right-click for changes'
+const SECTION_CHANGED_TOOLTIP = 'Changed since you left · Right-click for section history'
 
 type TocRowProps = {
   headingId: string
@@ -49,7 +49,7 @@ export function TocRow({
   onRowClick,
   titleHref
 }: TocRowProps) {
-  const { isDesktop, isFullChat } = useTocSurface()
+  const { isDesktop, isFullChat, activeContextMenuId } = useTocSurface()
 
   const handleRowClick = onRowClick
     ? (e: MouseEvent<HTMLDivElement>) => {
@@ -83,6 +83,7 @@ export function TocRow({
         isDesktop ? 'min-h-8' : 'min-h-11',
         isActive && 'menu-active',
         !isFullChat && !isActive && isFocused && 'menu-focus',
+        isDesktop && activeContextMenuId === headingId && TOC_DOM.contextMenuActive,
         hasSectionChange && 'toc__row--changed',
         onRowClick && 'cursor-pointer',
         className

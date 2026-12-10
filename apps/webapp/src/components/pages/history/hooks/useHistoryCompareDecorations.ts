@@ -1,149 +1,305 @@
+import { isHistorySyncError } from '@components/pages/history/helpers'
 import { decodeHistorySnapshot } from '@components/pages/history/historyDecodeCache'
+import type {
+  CompareChangeStep,
+  HistorySectionScopeState,
+  SectionCompareStatus,
+  SectionLookupResult
+} from '@components/pages/history/types'
 import {
   buildActiveCompareStepDecoration,
   buildCompareDecorations
 } from '@components/pages/history/utils/compareDecorations'
 import {
+  buildSectionFocusDecorations,
+  createHistorySectionFoldSession,
+  revealFoldedSectionsAtPos
+} from '@components/pages/history/utils/historySectionFocus'
+import {
+  captureRestoreScrollAnchor,
+  createHistoryScrollCoordinator
+} from '@components/pages/history/utils/historySectionScroll'
+import {
   createMetaDecorationPlugin,
   dispatchDecorationSet
 } from '@components/pages/history/utils/metaDecorationPlugin'
+import { lookupUniqueSectionRanges } from '@components/pages/history/utils/sectionRanges'
 import * as toast from '@components/toast'
 import { announcePolite } from '@components/ui/AppLiveAnnouncer'
-import { useHistoryStore } from '@stores'
+import { exitCompareState, useHistoryStore, useStore } from '@stores'
+import type { Node as PMNode } from '@tiptap/pm/model'
 import { PluginKey } from '@tiptap/pm/state'
 import { DecorationSet } from '@tiptap/pm/view'
 import type { Editor } from '@tiptap/react'
 import { prefersReducedMotion } from '@utils/motion'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 
+const historySectionFocusPluginKey = new PluginKey<DecorationSet>('historySectionFocus')
 const historyComparePluginKey = new PluginKey<DecorationSet>('historyCompare')
 const historyCompareActiveStepPluginKey = new PluginKey<DecorationSet>('historyCompareActiveStep')
 
-function scrollDocPosIntoView(
-  editor: Editor,
-  pos: number,
-  options: { behavior: ScrollBehavior; block: ScrollLogicalPosition }
-): void {
-  if (editor.isDestroyed) return
-  const clamped = Math.max(0, Math.min(pos, editor.state.doc.content.size))
+const SECTION_STATUS_ANNOUNCEMENTS: Record<Exclude<SectionCompareStatus, 'changed'>, string> = {
+  unchanged: 'This section did not change between these versions.',
+  'subheadings-only': 'Only sub-headings changed in this section.',
+  added: 'This section was added in this version.',
+  'not-in-active': 'This section is not in the viewed version.',
+  duplicate: 'Duplicate section ID in this version.'
+}
 
-  let target: HTMLElement | null = null
-  const nodeDom = editor.view.nodeDOM(clamped)
-  if (nodeDom instanceof HTMLElement) {
-    target = nodeDom
-  } else {
-    try {
-      const domAt = editor.view.domAtPos(clamped)
-      if (domAt.node instanceof HTMLElement) {
-        target = domAt.node
-      } else if (domAt.node.parentElement) {
-        target = domAt.node.parentElement
-      }
-    } catch {
-      target = null
-    }
+type SectionScopePatch = Partial<
+  Pick<
+    HistorySectionScopeState,
+    'sectionStatus' | 'hasSubheadings' | 'headingText' | 'includeSubheadings'
+  >
+>
+
+function buildSectionScopePatch(
+  lookup: SectionLookupResult,
+  compareActive: boolean
+): SectionScopePatch | null {
+  if (lookup.status === 'found') {
+    return compareActive
+      ? { headingText: lookup.ranges.headingText }
+      : {
+          sectionStatus: null,
+          hasSubheadings: lookup.ranges.hasSubheadings,
+          headingText: lookup.ranges.headingText
+        }
   }
-
-  if (target && typeof target.scrollIntoView === 'function') {
-    target.scrollIntoView({ block: options.block, behavior: options.behavior })
+  if (compareActive) return null
+  return {
+    sectionStatus: lookup.status === 'duplicate' ? 'duplicate' : 'not-in-active',
+    hasSubheadings: false
   }
 }
 
-function clearDiffState(): void {
+function patchSectionScope(
+  scope: HistorySectionScopeState,
+  patch: SectionScopePatch
+): HistorySectionScopeState {
+  const sectionStatus =
+    patch.sectionStatus !== undefined ? patch.sectionStatus : scope.sectionStatus
+  const hasSubheadings =
+    patch.hasSubheadings !== undefined ? patch.hasSubheadings : scope.hasSubheadings
+  const headingText = patch.headingText !== undefined ? patch.headingText : scope.headingText
+  const includeSubheadings =
+    patch.includeSubheadings !== undefined ? patch.includeSubheadings : scope.includeSubheadings
+  if (
+    scope.sectionStatus === sectionStatus &&
+    scope.hasSubheadings === hasSubheadings &&
+    scope.headingText === headingText &&
+    scope.includeSubheadings === includeSubheadings
+  ) {
+    return scope
+  }
+  return { ...scope, sectionStatus, hasSubheadings, headingText, includeSubheadings }
+}
+
+function syncSectionScopeFromDoc(doc: PMNode, sectionTocId: string): SectionLookupResult {
+  const lookup = lookupUniqueSectionRanges(doc, sectionTocId)
   useHistoryStore.setState((s) => {
-    if (
-      s.compare.steps.length === 0 &&
-      s.compare.activeStepIndex === -1 &&
-      !s.compare.coarse &&
-      s.compare.sectionStatus === null &&
-      s.compare.sectionHeadingText === null
-    ) {
-      return s
-    }
+    if (s.sectionScope.tocId !== sectionTocId) return s
+    const patch = buildSectionScopePatch(lookup, s.compare.active)
+    if (!patch) return s
+    const nextScope = patchSectionScope(s.sectionScope, patch)
+    return nextScope === s.sectionScope ? s : { sectionScope: nextScope }
+  })
+  return lookup
+}
+
+function clearDiffState(
+  editor: Editor | null,
+  sectionTocId: string | null,
+  canReadDoc: boolean
+): void {
+  const cleanPatch: SectionScopePatch =
+    sectionTocId && canReadDoc && editor && !editor.isDestroyed
+      ? (buildSectionScopePatch(
+          lookupUniqueSectionRanges(editor.state.doc, sectionTocId),
+          false
+        ) ?? { sectionStatus: null })
+      : { sectionStatus: null }
+  useHistoryStore.setState((s) => {
+    const compareClear =
+      s.compare.steps.length === 0 && s.compare.activeStepIndex === -1 && !s.compare.coarse
+    const nextScope = patchSectionScope(s.sectionScope, {
+      ...cleanPatch,
+      includeSubheadings: s.sectionScope.includeSubheadingsUserChoice
+        ? s.sectionScope.includeSubheadings
+        : false
+    })
+    if (compareClear && nextScope === s.sectionScope) return s
     return {
-      compare: {
-        ...s.compare,
-        steps: [],
-        activeStepIndex: -1,
-        coarse: false,
-        sectionStatus: null,
-        sectionHeadingText: null
-      }
+      ...(compareClear
+        ? {}
+        : { compare: { ...s.compare, steps: [], activeStepIndex: -1, coarse: false } }),
+      ...(nextScope === s.sectionScope ? {} : { sectionScope: nextScope })
     }
   })
 }
 
-/**
- * Compare marks live in two isolated plugin states moved by transaction metadata:
- * 1) `historyComparePluginKey` holds the base diff decorations (rebuilt only on pair/section change).
- * 2) `historyCompareActiveStepPluginKey` holds only the 1 active-step decoration (O(1) on Next/Prev).
- */
-export const useHistoryCompareDecorations = () => {
+export function useHistoryCompareDecorations(): void {
   const {
     editor,
     loading,
+    appliedVersion,
     compareActive,
     compareBaseItem,
-    active,
-    compareSectionTocId,
+    activeVersion,
+    sectionTocId,
+    includeSubheadings,
+    includeSubheadingsUserChoice,
     compareSteps,
     compareActiveStepIndex
   } = useHistoryStore(
     useShallow((s) => ({
       editor: s.editor,
       loading: s.loading,
+      appliedVersion: s.appliedVersion,
       compareActive: s.compare.active,
       compareBaseItem: s.compare.baseItem,
-      active: s.active,
-      compareSectionTocId: s.compare.sectionTocId,
+      activeVersion: s.active?.version ?? null,
+      sectionTocId: s.sectionScope.tocId,
+      includeSubheadings: s.sectionScope.includeSubheadings,
+      includeSubheadingsUserChoice: s.sectionScope.includeSubheadingsUserChoice,
       compareSteps: s.compare.steps,
       compareActiveStepIndex: s.compare.activeStepIndex
     }))
   )
 
-  const autoScrollKeyRef = useRef<string | null>(null)
-  const skipNextStepScrollRef = useRef(false)
+  const { providerSyncing, providerStatus } = useStore(
+    useShallow((s) => ({
+      providerSyncing: s.settings.editor.providerSyncing,
+      providerStatus: s.settings.providerStatus
+    }))
+  )
+
+  const hideEditor =
+    isHistorySyncError({ providerSyncing, providerStatus, loadingHistory: loading }) ||
+    loading ||
+    !editor
+
+  const [scroll] = useState(createHistoryScrollCoordinator)
+  const [foldSession] = useState(createHistorySectionFoldSession)
+  const lastFocusDecoRef = useRef<{ doc: PMNode; key: string } | null>(null)
+  const prevStepsRef = useRef<readonly CompareChangeStep[] | null>(null)
 
   useEffect(() => {
     if (!editor || editor.isDestroyed) return
-
+    editor.registerPlugin(createMetaDecorationPlugin(historySectionFocusPluginKey))
     editor.registerPlugin(createMetaDecorationPlugin(historyComparePluginKey))
     editor.registerPlugin(createMetaDecorationPlugin(historyCompareActiveStepPluginKey))
     return () => {
+      lastFocusDecoRef.current = null
+      prevStepsRef.current = null
+      scroll.resetAll()
+      foldSession.exit(editor)
       if (editor.isDestroyed) return
       editor.unregisterPlugin(historyCompareActiveStepPluginKey)
       editor.unregisterPlugin(historyComparePluginKey)
+      editor.unregisterPlugin(historySectionFocusPluginKey)
     }
-  }, [editor])
+  }, [editor, foldSession, scroll])
 
-  // Effect 1: Compute base diff decorations and stepper ranges when the compare pair or section changes.
   useEffect(() => {
     if (!editor || editor.isDestroyed) return
 
-    if (!compareActive || !compareBaseItem || !active || loading) {
+    if (!sectionTocId) {
+      scroll.resetSection()
+      const compensateScroll = foldSession.isActive(editor)
+        ? captureRestoreScrollAnchor(editor)
+        : null
+      lastFocusDecoRef.current = null
+      dispatchDecorationSet(editor, historySectionFocusPluginKey, DecorationSet.empty)
+      foldSession.exit(editor)
+      compensateScroll?.()
+      return
+    }
+
+    if (hideEditor || activeVersion == null || appliedVersion !== activeVersion) {
+      scroll.cancelLanding()
+      return
+    }
+
+    const lookup = syncSectionScopeFromDoc(editor.state.doc, sectionTocId)
+    if (lookup.status !== 'found') {
+      scroll.resetSection()
+      lastFocusDecoRef.current = null
+      dispatchDecorationSet(editor, historySectionFocusPluginKey, DecorationSet.empty)
+      foldSession.revealMissing(editor)
+      return
+    }
+
+    const { ranges } = lookup
+    const showSubheadings = includeSubheadings && ranges.hasSubheadings
+    const sectionKey = `section:${activeVersion}:${sectionTocId}`
+    foldSession.sync(editor, { baseKey: sectionKey, ranges, sectionTocId, showSubheadings })
+
+    const focusKey = `${sectionTocId}:${showSubheadings}`
+    const currentDecos = historySectionFocusPluginKey.getState(editor.state)
+    if (
+      lastFocusDecoRef.current?.doc !== editor.state.doc ||
+      lastFocusDecoRef.current.key !== focusKey ||
+      !currentDecos ||
+      currentDecos === DecorationSet.empty
+    ) {
+      const decos = buildSectionFocusDecorations(ranges, sectionTocId, includeSubheadings)
+      dispatchDecorationSet(
+        editor,
+        historySectionFocusPluginKey,
+        DecorationSet.create(editor.state.doc, decos)
+      )
+      lastFocusDecoRef.current = { doc: editor.state.doc, key: focusKey }
+    }
+
+    scroll.landOnSection(editor, sectionKey, ranges.headingPos)
+  }, [
+    editor,
+    hideEditor,
+    activeVersion,
+    appliedVersion,
+    sectionTocId,
+    includeSubheadings,
+    foldSession,
+    scroll
+  ])
+
+  // Only forward `includeSubheadings` on explicit user choice so auto-expansion neither
+  // triggers a redundant second diff nor leaks across version pairs.
+  const requestedIncludeSubheadings = includeSubheadingsUserChoice ? includeSubheadings : false
+
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return
+
+    if (!compareActive || !compareBaseItem) {
+      scroll.resetWholeDoc()
+      dispatchDecorationSet(editor, historyComparePluginKey, DecorationSet.empty)
       if (!compareActive) {
-        autoScrollKeyRef.current = null
-        dispatchDecorationSet(editor, historyComparePluginKey, DecorationSet.empty)
-        clearDiffState()
+        clearDiffState(
+          editor,
+          sectionTocId,
+          !hideEditor && activeVersion != null && appliedVersion === activeVersion
+        )
       }
       return
     }
 
+    if (activeVersion == null || hideEditor || appliedVersion !== activeVersion) return
+
     const capturedDoc = editor.state.doc
     const decodedA = decodeHistorySnapshot(compareBaseItem.version, compareBaseItem.data)
-    if (!decodedA) {
+    const result = decodedA
+      ? buildCompareDecorations(editor.schema, decodedA.doc, capturedDoc, {
+          sectionTocId,
+          includeSubheadings: requestedIncludeSubheadings,
+          includeSubheadingsUserChoice
+        })
+      : null
+    if (!result || 'error' in result) {
       dispatchDecorationSet(editor, historyComparePluginKey, DecorationSet.empty)
-      clearDiffState()
-      return
-    }
-
-    const result = buildCompareDecorations(editor.schema, decodedA.doc, capturedDoc, {
-      sectionTocId: compareSectionTocId
-    })
-    if ('error' in result) {
-      dispatchDecorationSet(editor, historyComparePluginKey, DecorationSet.empty)
-      clearDiffState()
+      exitCompareState()
+      clearDiffState(editor, sectionTocId, true)
       toast.Error("Can't compare this version")
       return
     }
@@ -156,60 +312,63 @@ export const useHistoryCompareDecorations = () => {
         : DecorationSet.empty
     )
 
-    const initialStepIndex = result.steps.length > 0 ? 0 : -1
-    skipNextStepScrollRef.current = true
     useHistoryStore.setState((s) => ({
       compare: {
         ...s.compare,
         steps: result.steps,
-        activeStepIndex: initialStepIndex,
-        coarse: result.coarse,
-        sectionStatus: result.sectionStatus,
-        sectionHeadingText: result.sectionHeadingText
-      }
+        activeStepIndex: result.steps.length > 0 ? 0 : -1,
+        coarse: result.coarse
+      },
+      sectionScope:
+        sectionTocId && s.sectionScope.tocId === sectionTocId
+          ? patchSectionScope(s.sectionScope, {
+              sectionStatus: result.sectionStatus,
+              hasSubheadings: result.hasSubheadings,
+              headingText: result.sectionHeadingText ?? s.sectionScope.headingText,
+              includeSubheadings: s.sectionScope.includeSubheadingsUserChoice
+                ? s.sectionScope.includeSubheadings
+                : result.autoExpandedSubheadings
+            })
+          : patchSectionScope(s.sectionScope, { sectionStatus: null })
     }))
 
-    if (result.steps.length === 0) {
-      if (result.sectionStatus === 'unchanged') {
-        announcePolite('This section did not change between these versions.')
-      } else if (result.sectionStatus === 'subheadings-only') {
-        announcePolite('Only sub-headings changed in this section.')
-      } else if (result.sectionStatus === 'not-in-latest') {
-        announcePolite('History cannot find this section in the latest saved version.')
-      } else {
-        announcePolite('No changes between these versions')
-      }
+    if (result.sectionStatus === 'added') {
+      announcePolite(SECTION_STATUS_ANNOUNCEMENTS.added)
+    } else if (result.steps.length === 0) {
+      const status = result.sectionStatus
+      announcePolite(
+        status && status !== 'changed'
+          ? SECTION_STATUS_ANNOUNCEMENTS[status]
+          : 'No changes between these versions'
+      )
     }
 
-    const scrollKey = `${compareBaseItem.version}:${active.version}:${compareSectionTocId ?? 'whole'}`
-    if (autoScrollKeyRef.current === scrollKey) return
-    autoScrollKeyRef.current = scrollKey
+    if (sectionTocId || result.steps.length === 0) return
 
-    let scrollPos: number | null = null
-    let scrollBlock: ScrollLogicalPosition = 'center'
-    let scrollBehavior: ScrollBehavior = 'auto'
+    return scroll.landOnWholeDocStep(
+      editor,
+      `whole:${compareBaseItem.version}:${activeVersion}`,
+      result.steps[0].from,
+      () => revealFoldedSectionsAtPos(editor, result.steps[0].from)
+    )
+  }, [
+    editor,
+    hideEditor,
+    compareActive,
+    compareBaseItem,
+    activeVersion,
+    appliedVersion,
+    sectionTocId,
+    requestedIncludeSubheadings,
+    includeSubheadingsUserChoice,
+    scroll
+  ])
 
-    if (compareSectionTocId && result.sectionHeadingPos != null) {
-      scrollPos = result.sectionHeadingPos
-      scrollBlock = 'start'
-      scrollBehavior = 'instant'
-    } else if (result.steps.length > 0) {
-      scrollPos = result.steps[0].from
-      scrollBlock = 'center'
-      scrollBehavior = 'auto'
-    }
-
-    if (scrollPos == null) return
-    const targetPos = scrollPos
-    const rafId = requestAnimationFrame(() => {
-      scrollDocPosIntoView(editor, targetPos, { behavior: scrollBehavior, block: scrollBlock })
-    })
-    return () => cancelAnimationFrame(rafId)
-  }, [editor, loading, compareActive, compareBaseItem, active, compareSectionTocId])
-
-  // Effect 2: Update only the isolated active-step DecorationSet (O(1)) and scroll on manual step.
   useEffect(() => {
     if (!editor || editor.isDestroyed) return
+
+    const stepsChanged = compareSteps !== prevStepsRef.current
+    prevStepsRef.current = compareSteps
 
     if (
       !compareActive ||
@@ -217,7 +376,6 @@ export const useHistoryCompareDecorations = () => {
       compareActiveStepIndex < 0 ||
       compareActiveStepIndex >= compareSteps.length
     ) {
-      skipNextStepScrollRef.current = false
       dispatchDecorationSet(editor, historyCompareActiveStepPluginKey, DecorationSet.empty)
       return
     }
@@ -230,15 +388,13 @@ export const useHistoryCompareDecorations = () => {
       activeDeco ? DecorationSet.create(editor.state.doc, [activeDeco]) : DecorationSet.empty
     )
 
-    if (skipNextStepScrollRef.current) {
-      skipNextStepScrollRef.current = false
-      return
-    }
+    if (stepsChanged) return
 
-    const behavior: ScrollBehavior = prefersReducedMotion() ? 'auto' : 'smooth'
-    const rafId = requestAnimationFrame(() => {
-      scrollDocPosIntoView(editor, activeStep.from, { behavior, block: 'center' })
-    })
-    return () => cancelAnimationFrame(rafId)
-  }, [editor, compareActive, compareSteps, compareActiveStepIndex])
+    return scroll.scrollToStep(
+      editor,
+      activeStep.from,
+      prefersReducedMotion() ? 'instant' : 'smooth',
+      () => revealFoldedSectionsAtPos(editor, activeStep.from)
+    )
+  }, [editor, compareActive, compareSteps, compareActiveStepIndex, scroll])
 }

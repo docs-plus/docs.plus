@@ -2,7 +2,8 @@ import { type PluginKey, type Selection, TextSelection } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
 
 import { getTocId } from '../../shared'
-import type { HeadingFoldMeta, HeadingFoldState } from '../types'
+import { toggleFold } from '../fold-state'
+import type { HeadingFoldState } from '../types'
 import { isFoldReducedMotion } from './fold-metrics'
 import { foldedSectionsAt } from './folded-sections'
 
@@ -42,15 +43,13 @@ export function handleFoldBoundaryKeyDown(
         ? view.endOfTextblock('forward')
         : selection.$to.parentOffset === parentBlock.content.size)
     ) {
-      const { tr } = view.state
-      tr.setMeta(pluginKey, {
-        type: 'toggle',
-        id: parentTocId,
-        unfoldOnly: true,
-        instant: isFoldReducedMotion(),
-        announce: true
-      } satisfies HeadingFoldMeta)
-      view.dispatch(tr)
+      view.dispatch(
+        toggleFold(view.state.tr, parentTocId, {
+          unfoldOnly: true,
+          instant: isFoldReducedMotion(),
+          announce: true
+        })
+      )
       return true
     }
 

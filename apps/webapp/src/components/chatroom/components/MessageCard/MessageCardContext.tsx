@@ -43,12 +43,12 @@ export const MessageCardProvider: React.FC<{
   mode?: 'inline' | 'highlighted'
 }> = ({ message, children, index, className, mode = 'inline' }) => {
   const cardRef = useRef<HTMLDivElement>(null)
-  const { variant } = useChatroomContext()
+  const { variant, windowId } = useChatroomContext()
   const isHighlighted = mode === 'highlighted'
   const handleDoubleClick = useCallback(() => {
     if (isHighlighted) return
-    beginReplyToMessage(message)
-  }, [isHighlighted, message])
+    beginReplyToMessage(message, windowId)
+  }, [isHighlighted, message, windowId])
 
   const isEmojiOnlyMessage = isOnlyEmoji(message?.content?.trim() || '')
   const isGroupStart = message.isGroupStart

@@ -1,4 +1,4 @@
-import { useChatStore, useStore } from '@stores'
+import { useChatWindowsStore, useStore } from '@stores'
 import { act, cleanup, renderHook } from '@testing-library/react'
 import type { Editor } from '@tiptap/core'
 import { TIPTAP_NODES, TRANSACTION_META } from '@types'
@@ -63,7 +63,7 @@ describe('useHeadingBreadcrumbPath', () => {
 
   beforeEach(() => {
     window.history.replaceState(null, '', '/test-pad')
-    useChatStore.getState().destroyChatRoom()
+    useChatWindowsStore.getState().resetAll()
     useStore.setState({
       settings: {
         ...initialWorkspaceSettings,
@@ -80,7 +80,7 @@ describe('useHeadingBreadcrumbPath', () => {
 
   afterEach(() => {
     cleanup()
-    useChatStore.getState().destroyChatRoom()
+    useChatWindowsStore.getState().resetAll()
     useStore.setState({ settings: initialWorkspaceSettings })
   })
 
@@ -97,7 +97,7 @@ describe('useHeadingBreadcrumbPath', () => {
     })
   }
 
-  it('syncs one headingPath truth in useChatStore and avoids stale paths across room switches', () => {
+  it('syncs one headingPath truth in useChatWindowsStore and avoids stale paths across room switches', () => {
     const fake = createFakeEditor([
       { id: 'doc-title', level: 1, text: 'Doc' },
       { id: 'h-1', level: 2, text: 'Intro' },
@@ -105,7 +105,7 @@ describe('useHeadingBreadcrumbPath', () => {
     ])
 
     setEditorPatch({ instance: fake.editor })
-    useChatStore.getState().commitChatRoomOpen({ headingId: 'h-1', documentId: 'doc-1' })
+    useChatWindowsStore.getState().openDocked({ headingId: 'h-1', documentId: 'doc-1' })
 
     const { result } = renderHook(() => useHeadingBreadcrumbPath())
 
@@ -115,7 +115,7 @@ describe('useHeadingBreadcrumbPath', () => {
     ])
     expect(result.current?.[1]?.url).toContain('id=h-1')
     // Returns the exact store slice — no parallel local state copy.
-    expect(result.current).toBe(useChatStore.getState().chatRoom.headingPath)
+    expect(result.current).toBe(useChatWindowsStore.getState().docked?.headingPath)
 
     // Live rename updates store and hook together on heading transaction.
     act(() => {
@@ -126,19 +126,19 @@ describe('useHeadingBreadcrumbPath', () => {
       ])
     })
     expect(result.current?.[1]?.text).toBe('Introduction')
-    expect(useChatStore.getState().chatRoom.headingPath[1]?.text).toBe('Introduction')
+    expect(useChatWindowsStore.getState().docked?.headingPath[1]?.text).toBe('Introduction')
 
     // Missing heading resolves to [] (confirmed removed, not null skeleton and not stale h-1).
     act(() => {
-      useChatStore.getState().commitChatRoomOpen({ headingId: 'h-removed', documentId: 'doc-1' })
+      useChatWindowsStore.getState().openDocked({ headingId: 'h-removed', documentId: 'doc-1' })
     })
     expect(result.current).toEqual([])
-    expect(useChatStore.getState().chatRoom.headingPath).toEqual([])
+    expect(useChatWindowsStore.getState().docked?.headingPath).toEqual([])
 
     // Switching while providerSyncing stays null (skeleton) until sync completes.
     act(() => {
       setEditorPatch({ providerSyncing: true })
-      useChatStore.getState().commitChatRoomOpen({ headingId: 'h-2', documentId: 'doc-1' })
+      useChatWindowsStore.getState().openDocked({ headingId: 'h-2', documentId: 'doc-1' })
     })
     expect(result.current).toBeNull()
 

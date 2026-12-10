@@ -36,35 +36,57 @@ export interface PaperFoldAnimationHandle {
   getCurrentState: () => FoldLiveState
 }
 
-export type HeadingFoldMeta =
+export type FoldOverrideOwner = 'filter' | 'history-section'
+export type TransientRevealOwner = 'caret-find'
+
+export interface ToggleFoldOptions {
+  contentHeight?: number
+  trailingBlocks?: number
+  topGap?: number
+  /** Crinkle click/keyboard is an unfold-only control; ignore if already unfolding. */
+  unfoldOnly?: boolean
+  /** Skip animation (used automatically under prefers-reduced-motion). */
+  instant?: boolean
+  /** Announce fold/unfold politely via AppLiveAnnouncer. */
+  announce?: boolean
+}
+
+export interface FoldOverridePatch {
+  add?: Iterable<string>
+  remove?: Iterable<string>
+}
+
+export type HeadingFoldOp =
+  | ({ type: 'toggle'; id: string } & ToggleFoldOptions)
+  | { type: 'foldAll'; ids?: ReadonlySet<string> }
+  | { type: 'unfoldAll' }
+  | { type: 'reveal'; ids: ReadonlySet<string> }
+  | { type: 'setOverride'; owner: FoldOverrideOwner; ids: ReadonlySet<string> }
   | {
-      type: 'toggle'
-      id: string
-      contentHeight?: number
-      trailingBlocks?: number
-      topGap?: number
-      /** Crinkle click/keyboard is an unfold-only control; ignore if already unfolding. */
-      unfoldOnly?: boolean
-      /** Triggered via keyboard on the crinkle — restore focus once unfold finishes. */
-      restoreFocus?: boolean
-      /** Skip animation (used automatically under prefers-reduced-motion). */
-      instant?: boolean
-      /** Announce fold/unfold politely via AppLiveAnnouncer. */
-      announce?: boolean
+      type: 'patchOverride'
+      owner: FoldOverrideOwner
+      add?: ReadonlySet<string>
+      remove?: ReadonlySet<string>
     }
-  | { type: 'set'; ids: Set<string>; persist?: boolean }
-  | { type: 'endAnimation'; id: string; expectedPhase?: FoldAnimationPhase }
-  | { type: 'reveal'; ids: Set<string> }
+  | { type: 'clearOverride'; owner: FoldOverrideOwner }
+  | { type: 'setTransientReveal'; owner: TransientRevealOwner; ids: ReadonlySet<string> }
+  | { type: 'clearTransientReveal'; owner: TransientRevealOwner }
+
+export type HeadingFoldMeta = readonly HeadingFoldOp[]
+
+/** Internal op union including animation completion (dispatched by the plugin view only). */
+export type InternalFoldOp =
+  HeadingFoldOp | { type: 'endAnimation'; id: string; expectedPhase?: FoldAnimationPhase }
 
 export interface HeadingFoldOptions {
   documentId: string
-  onFoldChange?: (foldedIds: Set<string>) => void
+  /** When false (read-only History snapshots), keep fold layers intact across version switches. */
+  pruneStale?: boolean
+  onFoldChange?: (foldedIds: ReadonlySet<string>) => void
 }
 
-export interface HeadingFoldPluginOptions {
-  documentId: string
-  initialFoldedIds: Set<string>
-  onFoldChange?: (foldedIds: Set<string>) => void
+export interface HeadingFoldPluginOptions extends HeadingFoldOptions {
+  initialFoldedIds: ReadonlySet<string>
 }
 
 export interface FoldMetrics {
@@ -80,17 +102,30 @@ export interface FoldAnnouncement {
   folded: boolean
 }
 
+export interface FoldSnapshot {
+  foldedIds: ReadonlySet<string>
+  animating: ReadonlyMap<string, FoldAnimationPhase>
+}
+
 export interface HeadingFoldState {
-  foldedIds: Set<string>
-  foldMetrics: Map<string, FoldMetrics>
-  animating: Map<string, FoldAnimationPhase>
+  /** Persisted layer: user's saved fold set. Only layer ever written to storage. */
+  baseFolded: ReadonlySet<string>
+  /** Session-only reveals (heading links / step jumps) subtracted from `baseFolded` when no override is active. */
+  sessionRevealed: ReadonlySet<string>
+  /** Session-only overrides replacing `baseFolded \ sessionRevealed`. Precedence: `'history-section' > 'filter'`. */
+  overrides: ReadonlyMap<FoldOverrideOwner, ReadonlySet<string>>
+  /** Transient reveals subtracted last on top of whichever baseline is active (e.g. `'caret-find'`). */
+  transientReveal: ReadonlyMap<TransientRevealOwner, ReadonlySet<string>>
+  /** Derived effective fold set (reference-stable across non-fold edits). */
+  foldedIds: ReadonlySet<string>
+  foldMetrics: ReadonlyMap<string, FoldMetrics>
+  animating: ReadonlyMap<string, FoldAnimationPhase>
   decos: DecorationSet
-  skipPersist: boolean
-  /** Saved folds a heading link opened for this session. The save still counts them folded. */
-  sessionOpen: Set<string>
   /** Ephemeral one-transaction polite announcement payload (consumed once in view.update). */
   announcement: FoldAnnouncement | null
 }
+
+export type FoldCoreState = Omit<HeadingFoldState, 'decos' | 'announcement'>
 
 export interface SectionScanResult {
   headingPos: number

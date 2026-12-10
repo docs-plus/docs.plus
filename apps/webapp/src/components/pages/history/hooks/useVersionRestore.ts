@@ -4,15 +4,18 @@ import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 
 import { openHistoryRestoreConfirm } from '../components/historyRestoreConfirm'
-import { countVersionsAfter } from '../helpers'
+import {
+  canCopyActiveSectionFromState,
+  countVersionsAfter,
+  resolveVersionMetadata
+} from '../helpers'
 import { historySession } from '../historySession'
 
 export const useVersionRestore = () => {
   const userId = useAuthStore(selectCallerUserId)
   const editingLocked = useStore((state) => selectDocumentEditingLocked(state.settings, userId))
-  const { activeHistory, pendingWatchVersion, restoring } = useHistoryStore(
+  const { pendingWatchVersion, restoring } = useHistoryStore(
     useShallow((s) => ({
-      activeHistory: s.active,
       pendingWatchVersion: s.pendingWatchVersion,
       restoring: s.restoring
     }))
@@ -50,20 +53,31 @@ export const useVersionRestore = () => {
   })
 
   const requestRestore = useCallback(() => {
-    if (!allowRestore) return
-    if (!activeHistory?.version) return
-    if (pendingWatchVersion != null) return
-    if (shownRef.current) return
+    if (!allowRestore || shownRef.current) return
+    const state = useHistoryStore.getState()
+    const active = state.active
+    if (!active?.version || state.pendingWatchVersion != null) return
     shownRef.current = true
+    const workspace = useStore.getState().settings
+    const isSectionScoped = state.sectionScope.tocId != null
+    const showCopySectionHint =
+      !workspace.editor.isMobile && canCopyActiveSectionFromState(state, workspace)
+    const resolvedActive = resolveVersionMetadata(
+      active,
+      state.list,
+      state.sectionScope.timelineEntries
+    )
     openHistoryRestoreConfirm({
-      createdAt: activeHistory.createdAt,
-      newerCount: countVersionsAfter(useHistoryStore.getState().list, activeHistory.version),
+      createdAt: resolvedActive?.createdAt ?? active.createdAt,
+      newerCount: countVersionsAfter(state.list, active.version),
+      isSectionScoped,
+      showCopySectionHint,
       onConfirm: () => confirmRef.current(),
       onDismiss: () => {
         shownRef.current = false
       }
     })
-  }, [activeHistory, allowRestore, pendingWatchVersion])
+  }, [allowRestore])
 
   return { requestRestore, restoring, canRestore, allowRestore }
 }

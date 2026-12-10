@@ -3,15 +3,26 @@ import { Node } from '@tiptap/core'
 import { Fragment, type ResolvedPos, Slice } from '@tiptap/pm/model'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 
+export interface TitleDocumentOptions {
+  /** When false (read-only History snapshots), leave legacy H2-first docs untouched. */
+  editable: boolean
+}
+
 /**
  * Title-first document. `enforceH1Title` resets any level change on the first
  * node back to H1. `titlePasteHandler` promotes a non-heading first block on
  * select-all paste, so a full-document paste can never drop the title.
  */
-export const TitleDocument = Node.create({
+export const TitleDocument = Node.create<TitleDocumentOptions>({
   name: 'doc',
   topNode: true,
   content: 'heading block*',
+
+  addOptions() {
+    return {
+      editable: true
+    }
+  },
 
   renderMarkdown: (node: JSONContent, helpers: MarkdownRendererHelpers) => {
     if (!node.content?.length) return ''
@@ -19,6 +30,8 @@ export const TitleDocument = Node.create({
   },
 
   addProseMirrorPlugins() {
+    if (!this.options.editable) return []
+
     return [
       new Plugin({
         key: new PluginKey('enforceH1Title'),

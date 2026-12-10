@@ -45,6 +45,8 @@ export type FeedWindowScenario =
       anchorKind: string
       anchorValue?: string | null
       pageLimit: number
+      beforeLimit?: number
+      afterLimit?: number
     }
   | { kind: 'older'; channelId: string; beforeSeq: number; pageLimit: number }
 
@@ -56,12 +58,16 @@ export const feedWindowRpcBody = (
   const rpc = feedWindowRpc(mode)
   if (isMediaOnlyFeedMode(mode)) {
     const beforeSeq = scenario.kind === 'older' ? scenario.beforeSeq : undefined
+    const limit =
+      scenario.kind === 'initial'
+        ? (scenario.beforeLimit ?? scenario.pageLimit)
+        : scenario.pageLimit
     return {
       rpc,
       body: {
         p_channel_id: scenario.channelId,
         p_before_seq: beforeSeq,
-        p_limit: scenario.pageLimit
+        p_limit: limit
       }
     }
   }
@@ -72,8 +78,8 @@ export const feedWindowRpcBody = (
         p_channel_id: scenario.channelId,
         p_anchor_kind: scenario.anchorKind,
         p_anchor_value: scenario.anchorValue ?? undefined,
-        p_before_limit: scenario.pageLimit,
-        p_after_limit: scenario.pageLimit
+        p_before_limit: scenario.beforeLimit ?? scenario.pageLimit,
+        p_after_limit: scenario.afterLimit ?? scenario.pageLimit
       }
     }
   }

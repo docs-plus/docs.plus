@@ -8,7 +8,7 @@ import {
   selectCallerUserId,
   selectDocumentEditingLocked
 } from '@utils/documentAccessPolicy'
-import { scrollToHeading } from '@utils/scrollToHeading'
+import { scrollToHeading } from '@utils/padHeadingNavigation'
 import React, { useCallback } from 'react'
 
 const SCROLL_DELAY_MS = 150

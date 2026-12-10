@@ -1,8 +1,9 @@
 import { ChatroomProvider } from '@components/chatroom/ChatroomContext'
 import ChannelComposer from '@components/chatroom/components/ChannelComposer/ChannelComposer'
 import MessageFeed from '@components/chatroom/components/MessageFeed/MessageFeed'
+import { useHeadingBreadcrumbPath } from '@components/chatroom/hooks/useHeadingBreadcrumbPath'
+import { useHeadingChannel } from '@components/chatroom/hooks/useHeadingChannel'
 import { useSectionEditors } from '@components/chatroom/hooks/useSectionEditors'
-import { composerEditorRegistry } from '@components/chatroom/services/composerEditorRegistry'
 import Button from '@components/ui/Button'
 import {
   ContextMenuDivider,
@@ -20,17 +21,13 @@ import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
 import { padOverlays } from '@services/padOverlays'
 import { padUrl } from '@services/padUrl'
-import { type ChatWindow, selectDocumentId, useFloatingWindowsStore, useStore } from '@stores'
-import { arriveAtHeading } from '@utils/arriveAtHeading'
+import { type ChatWindow, selectDocumentId, useChatWindowsStore, useStore } from '@stores'
 import { formatCappedCount } from '@utils/formatCappedCount'
+import { arriveAtHeading } from '@utils/padHeadingNavigation'
 import { PAD_MAIN_ID } from '@utils/resolveDesktopPadGeometry'
 import { FLOAT_CARD_DEFAULT_WIDTH } from '@utils/solveFloatingTraySlots'
 import { twMerge } from '@utils/twMerge'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-
-import { useFloatingHeadingChannel } from './useFloatingHeadingChannel'
-import { resolveFloatingHeadingBreadcrumbs } from './utils/floatingHubModel'
-import { useEditorHeadingRevision } from './utils/useEditorHeadingRevision'
 
 type Props = {
   win: ChatWindow
@@ -71,30 +68,30 @@ export const FloatingChatCard = ({ win, isFocused }: Props) => {
 
   const workspaceId = useStore(selectDocumentId) ?? ''
   const docTitle = useStore((s) => s.settings.metadata?.title?.trim() || 'Document chat')
-  const editor = useStore((s) => s.settings.editor.instance)
-  const headingRevision = useEditorHeadingRevision(editor)
   const canDockRight = useDesktopPadGeometry((g) => g.canDockRight)
 
   const isWorkspaceChat = Boolean(win.headingId && workspaceId && win.headingId === workspaceId)
-  const liveCrumbs = useMemo(() => {
-    void headingRevision
-    return resolveFloatingHeadingBreadcrumbs(
-      editor,
-      win.headingId,
-      win.headingPath,
-      isWorkspaceChat
-    )
-  }, [editor, headingRevision, isWorkspaceChat, win.headingId, win.headingPath])
+  const headingPath = useHeadingBreadcrumbPath(win.id)
+  const isRemovedSection = !isWorkspaceChat && headingPath !== null && headingPath.length === 0
+  const effectiveCrumbs = isWorkspaceChat ? null : (headingPath ?? win.headingPath)
 
   const leafTitle = isWorkspaceChat
     ? docTitle
-    : liveCrumbs?.at(-1)?.text?.trim() || win.headingPath.at(-1)?.text?.trim() || 'Section chat'
+    : isRemovedSection
+      ? 'Removed section'
+      : effectiveCrumbs?.at(-1)?.text?.trim() || 'Section chat'
   const parentTitle =
-    !isWorkspaceChat && liveCrumbs && liveCrumbs.length > 1
-      ? (liveCrumbs[liveCrumbs.length - 2]?.text?.trim() ?? '')
+    !isWorkspaceChat && effectiveCrumbs && effectiveCrumbs.length > 1
+      ? (effectiveCrumbs[effectiveCrumbs.length - 2]?.text?.trim() ?? '')
       : ''
 
-  const { channelId, error: resolveError } = useFloatingHeadingChannel(win.headingId, win.channelId)
+  const resolveError = useHeadingChannel({
+    windowId: win.id,
+    headingId: win.headingId,
+    channelId: win.channelId,
+    documentId: win.documentId
+  })
+  const channelId = win.channelId
   const { unreadCount } = useChannelUnread({ headingId: win.headingId })
   const presentInChannel = usePresentUsers(win.headingId)
   const sectionEditors = useSectionEditors(win.headingId, !isWorkspaceChat)
@@ -123,7 +120,7 @@ export const FloatingChatCard = ({ win, isFocused }: Props) => {
   })
 
   const handleFocus = useCallback(() => {
-    useFloatingWindowsStore.getState().focusFloating(win.id)
+    useChatWindowsStore.getState().focusFloating(win.id)
   }, [win.id])
 
   const handleShade = useCallback(() => {
@@ -140,7 +137,6 @@ export const FloatingChatCard = ({ win, isFocused }: Props) => {
 
   const handleDock = useCallback(
     (side: 'right' | 'bottom') => {
-      composerEditorRegistry.flushAllDrafts()
       headingChat.open({
         kind: 'heading',
         headingId: win.headingId,
@@ -157,16 +153,17 @@ export const FloatingChatCard = ({ win, isFocused }: Props) => {
     if (!isWorkspaceChat) arriveAtHeading(win.headingId)
   }, [isWorkspaceChat, win.headingId])
 
-  // Escape Layer 6 (Floating card blur): when Escape is pressed inside this focused floating
-  // card and no modal/menu/popover/composer-memory handled it, blur to #pad-main without closing.
+  // Escape Layer 6 (Floating card blur): capture phase runs before ProseMirror / @tiptap/suggestion
+  // closes popovers or prevents default, and `full-chat-exit` yields to modals, menus, popovers,
+  // passive previews, and active reply/edit/comment memory (cleared by `useHandleEscKey`).
   useEffect(() => {
     const el = cardRef.current
     if (!el) return
 
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
+    const onKeyDownCapture = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing) return
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
-      if (!padOverlays.canRun('chat-layout')) return
+      if (!padOverlays.canRun('full-chat-exit')) return
 
       event.preventDefault()
       event.stopPropagation()
@@ -177,8 +174,8 @@ export const FloatingChatCard = ({ win, isFocused }: Props) => {
       document.getElementById(PAD_MAIN_ID)?.focus({ preventScroll: true })
     }
 
-    el.addEventListener('keydown', onKeyDown)
-    return () => el.removeEventListener('keydown', onKeyDown)
+    el.addEventListener('keydown', onKeyDownCapture, true)
+    return () => el.removeEventListener('keydown', onKeyDownCapture, true)
   }, [])
 
   const {
@@ -293,7 +290,7 @@ export const FloatingChatCard = ({ win, isFocused }: Props) => {
                 if (chatRoomUrl) copy(chatRoomUrl)
               }}
             />
-            {!isWorkspaceChat && (
+            {!isWorkspaceChat && !isRemovedSection && (
               <FloatMenuAction
                 icon={<Icons.fileText size={15} aria-hidden />}
                 label="Jump to section"
@@ -346,12 +343,16 @@ export const FloatingChatCard = ({ win, isFocused }: Props) => {
         </div>
       </header>
 
-      {/* Mounted ChatroomProvider for this open floating window (unmounts strictly on shade/park). */}
+      {/* Mounted ChatroomProvider for this open floating window (unmounts strictly on shade/park).
+          Keyed on `(id, headingId, String(channelId))` so `undefined` -> `null` -> `string` remounts
+          identically to the docked chatroom (#402). */}
       <ChatroomProvider
-        key={`${win.id}:${channelId ?? ''}`}
+        key={`${win.id}:${win.headingId}:${String(channelId)}`}
         windowId={win.id}
         headingId={win.headingId}
         channelId={channelId ?? ''}
+        channelMissing={channelId === null}
+        fetchMsgsFromId={win.fetchMsgsFromId ?? null}
         surface="floating"
         hoverPortalRef={hoverPortalRef}
         resolveError={resolveError}

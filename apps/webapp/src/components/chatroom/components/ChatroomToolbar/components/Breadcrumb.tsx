@@ -5,8 +5,14 @@ import { Tooltip } from '@components/ui/Tooltip'
 import { Icons } from '@icons'
 import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
-import { selectDocumentId, useChatStore, useStore } from '@stores'
-import { arriveAtHeading } from '@utils/arriveAtHeading'
+import {
+  type ChatWindowBreadcrumb,
+  selectDockedHeadingId,
+  selectDocumentId,
+  useChatWindowsStore,
+  useStore
+} from '@stores'
+import { arriveAtHeading } from '@utils/padHeadingNavigation'
 import { twMerge } from '@utils/twMerge'
 import React, {
   memo,
@@ -18,7 +24,6 @@ import React, {
   useState
 } from 'react'
 
-import type { HeadingBreadcrumbItem } from '../../../utils/buildHeadingPath'
 import { ChatroomBreadcrumbSkeleton } from '../../skeleton'
 import {
   type BreadcrumbFontMetrics,
@@ -30,15 +35,15 @@ const DEPTH_INDENT_CLASSES = ['pl-2.5', 'pl-5', 'pl-8', 'pl-11'] as const
 
 type Props = {
   className?: string
-  headingPath: HeadingBreadcrumbItem[] | null
+  headingPath: ChatWindowBreadcrumb[] | null
   isCoarsePointer: boolean
 }
 
 type OverflowRowProps = {
-  ancestor: HeadingBreadcrumbItem
+  ancestor: ChatWindowBreadcrumb
   depth: number
   isRoot: boolean
-  onSelect: (ancestor: HeadingBreadcrumbItem) => void
+  onSelect: (ancestor: ChatWindowBreadcrumb) => void
 }
 
 const BreadcrumbChevron = () => (
@@ -72,14 +77,14 @@ const BreadcrumbOverflowRow = ({ ancestor, depth, isRoot, onSelect }: OverflowRo
 }
 
 type OverflowMenuProps = {
-  hiddenAncestors: readonly HeadingBreadcrumbItem[]
+  hiddenAncestors: readonly ChatWindowBreadcrumb[]
   rootId: string
-  onSelect: (ancestor: HeadingBreadcrumbItem) => void
+  onSelect: (ancestor: ChatWindowBreadcrumb) => void
 }
 
 function sameAncestors(
-  prev: readonly HeadingBreadcrumbItem[],
-  next: readonly HeadingBreadcrumbItem[]
+  prev: readonly ChatWindowBreadcrumb[],
+  next: readonly ChatWindowBreadcrumb[]
 ): boolean {
   if (prev.length !== next.length) return false
   for (let i = 0; i < prev.length; i += 1) {
@@ -180,7 +185,7 @@ function resolveFallbackAvailPx(isFull: boolean, isCoarsePointer: boolean): numb
 }
 
 export const Breadcrumb = ({ className, headingPath, isCoarsePointer }: Props) => {
-  const headingId = useChatStore((state) => state.chatRoom.headingId)
+  const headingId = useChatWindowsStore(selectDockedHeadingId)
   const effectiveLayout = useDesktopPadGeometry((g) => g.effectiveLayout)
 
   const [navEl, setNavEl] = useState<HTMLElement | null>(null)
@@ -255,7 +260,7 @@ export const Breadcrumb = ({ className, headingPath, isCoarsePointer }: Props) =
     }
   }, [navEl])
 
-  const openHeadingChat = useCallback((heading: HeadingBreadcrumbItem) => {
+  const openHeadingChat = useCallback((heading: ChatWindowBreadcrumb) => {
     const isFull = useDesktopPadGeometry.getState().effectiveLayout === 'full'
     headingChat.open({
       kind: 'heading',
@@ -267,7 +272,7 @@ export const Breadcrumb = ({ className, headingPath, isCoarsePointer }: Props) =
   }, [])
 
   const selectOverflowAncestor = useCallback(
-    (ancestor: HeadingBreadcrumbItem) => {
+    (ancestor: ChatWindowBreadcrumb) => {
       openHeadingChat(ancestor)
       if (focusRescueRafRef.current !== null) cancelAnimationFrame(focusRescueRafRef.current)
       focusRescueRafRef.current = requestAnimationFrame(() => {
@@ -284,7 +289,7 @@ export const Breadcrumb = ({ className, headingPath, isCoarsePointer }: Props) =
   )
 
   const openChatContainerHandler = useCallback(
-    (e: React.MouseEvent, heading: HeadingBreadcrumbItem) => {
+    (e: React.MouseEvent, heading: ChatWindowBreadcrumb) => {
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
       e.preventDefault()
       // The crumb href is the pad base for Copy link address; the click keeps the live filter.
@@ -294,7 +299,7 @@ export const Breadcrumb = ({ className, headingPath, isCoarsePointer }: Props) =
   )
 
   const scroll2Heading = useCallback(
-    (e: React.MouseEvent, heading: HeadingBreadcrumbItem) => {
+    (e: React.MouseEvent, heading: ChatWindowBreadcrumb) => {
       e.preventDefault()
       if (effectiveLayout === 'full') {
         headingChat.setLayout('reveal-document', {

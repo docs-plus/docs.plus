@@ -1,4 +1,4 @@
-import { foldedSectionsAt, headingFoldPluginKey } from '@components/TipTap/extensions/heading-fold'
+import { foldedSectionsAt, getFoldedIds } from '@components/TipTap/extensions/heading-fold'
 import type { Editor } from '@tiptap/core'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import type { TocItem } from '@types'
@@ -34,17 +34,13 @@ export function getOrderedChannelIds(doc: PMNode, workspaceId: string | undefine
 /** Visible channels in TOC order (skips headings hidden inside a currently folded ancestor). */
 export function getVisibleChannelIds(editor: Editor, workspaceId: string | undefined): string[] {
   const { doc } = editor.state
-  const foldedIds = headingFoldPluginKey.getState(editor.state)?.foldedIds
+  const foldedIds = getFoldedIds(editor.state)
   const ids: string[] = []
   if (workspaceId) ids.push(workspaceId)
 
   for (const heading of outlineOf(doc)) {
     if (!heading.id || heading.id === workspaceId) continue
-    if (
-      foldedIds &&
-      foldedIds.size > 0 &&
-      foldedSectionsAt(doc, heading.pos, foldedIds).length > 0
-    ) {
+    if (foldedIds.size > 0 && foldedSectionsAt(doc, heading.pos, foldedIds).length > 0) {
       continue
     }
     ids.push(heading.id)

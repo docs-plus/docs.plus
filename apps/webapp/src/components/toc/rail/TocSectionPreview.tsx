@@ -18,35 +18,33 @@ import {
 } from '@floating-ui/react'
 import { Icons } from '@icons'
 import { useChannelUnread } from '@services/channelUnread'
-import { useChatStore } from '@stores'
+import { armCompareSection, useChatWindowsStore, useStore } from '@stores'
 import { formatCappedCount } from '@utils/formatCappedCount'
 import { twMerge } from '@utils/twMerge'
-import { type RefObject, useLayoutEffect, useState } from 'react'
+import { type MouseEvent, type RefObject, useLayoutEffect, useState } from 'react'
 
 import { TOC_DOM } from '../tocDom'
+import { findHeadingText } from '../utils/findHeadingText'
 import { buildSectionPreview, type SectionPreview } from '../utils/sectionPreviewClone'
 import type { RailPreviewApi } from './useRailPreview'
 
 function PreviewChatAction({
   headingId,
   label,
-  actionRef,
   onClick
 }: {
   headingId: string
   label: string
-  actionRef: RefObject<HTMLButtonElement | null>
   onClick: RailPreviewApi['openChat']
 }) {
   const { unreadCount } = useChannelUnread({ headingId })
   // Never the ancestor-mapped chat tick: only this exact heading's open room counts.
-  const isActive = useChatStore(
-    (s) => s.chatRoom.headingId === headingId && s.chatRoom.paneMode !== 'closed'
+  const isActive = useChatWindowsStore(
+    (s) => s.docked?.headingId === headingId && s.mobilePaneMode !== 'closed'
   )
 
   return (
     <button
-      ref={actionRef}
       type="button"
       data-toc-rail-preview-chat=""
       // The name replaces the badge, so it carries the count a keyboard user would miss.
@@ -78,8 +76,7 @@ export function TocSectionPreview({
   sectionEdited = false,
   referenceEl,
   api,
-  cardRef,
-  actionRef
+  cardRef
 }: {
   headingId: string | null
   label: string
@@ -87,7 +84,6 @@ export function TocSectionPreview({
   referenceEl: HTMLElement | null
   api: RailPreviewApi
   cardRef: RefObject<HTMLElement | null>
-  actionRef: RefObject<HTMLButtonElement | null>
 }) {
   const open = headingId != null && referenceEl != null
   const { refs, floatingStyles, context } = useFloating({
@@ -127,8 +123,21 @@ export function TocSectionPreview({
 
   const preview = previewState?.headingId === headingId ? previewState.data : null
 
+  const handleViewChanges = (event: MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault()
+    event.stopPropagation()
+    api.dismiss()
+    const liveEditor = useStore.getState().settings.editor.instance
+    const headingText =
+      liveEditor && !liveEditor.isDestroyed
+        ? findHeadingText(liveEditor, headingId)
+        : label.trim() || null
+    void armCompareSection({ tocId: headingId, headingText })
+  }
+
   return (
-    <FloatingPortal>
+    // `useRailPreview` owns Tab order; FloatingPortal's default `preserveTabOrder` sets `tabindex="-1"` on focusout.
+    <FloatingPortal preserveTabOrder={false}>
       <div
         ref={floatingRef}
         role="dialog"
@@ -149,20 +158,24 @@ export function TocSectionPreview({
               fallback={label}
               className="flex-1"
             />
-            <PreviewChatAction
-              headingId={headingId}
-              label={label}
-              actionRef={actionRef}
-              onClick={api.openChat}
-            />
+            <PreviewChatAction headingId={headingId} label={label} onClick={api.openChat} />
           </div>
           {sectionEdited && (
-            <div
+            <button
+              type="button"
               data-toc-preview-edited=""
-              className="flex items-center gap-1.5 text-xs font-medium text-[var(--info-ink)]">
+              aria-label="Section edited, view changes"
+              onClick={handleViewChanges}
+              className="group rounded-field hover:bg-info/10 active:bg-info/15 focus-visible:outline-primary -mx-1.5 inline-flex max-w-[calc(100%+0.75rem)] cursor-pointer flex-wrap items-center gap-x-1.5 gap-y-0.5 self-start px-1.5 py-1 text-left text-xs font-medium text-[var(--info-ink)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2">
               <span className="bg-info size-1.5 shrink-0 rounded-full" aria-hidden="true" />
               <span>Section edited</span>
-            </div>
+              <span className="text-base-content/50" aria-hidden="true">
+                ·
+              </span>
+              <span className="font-semibold whitespace-nowrap group-hover:underline group-focus-visible:underline">
+                View changes
+              </span>
+            </button>
           )}
           {preview?.body && <SectionPreviewBody node={preview.body} />}
         </div>

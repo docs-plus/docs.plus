@@ -1,34 +1,51 @@
 import type { Node as PMNode } from '@tiptap/pm/model'
-import { Plugin, PluginKey, TextSelection, type Transaction } from '@tiptap/pm/state'
+import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 
+import { clearFoldOverride, patchFoldOverride, setFoldOverride } from '../heading-fold'
 import {
   canMapDecorations,
-  computeSection,
   filterSections,
   findAllSections,
   matchSections,
+  setsDiffer,
   transactionAffectsNodeType
 } from '../shared'
 import type { SectionMatch } from '../shared/match-section'
-import type { HeadingFilterFoldAdapter } from './heading-filter'
-
-export type HeadingFilterMeta =
-  { type: 'clear' } | { type: 'apply'; slugs: string[]; mode: 'or' | 'and' }
 
 export interface HeadingFilterState {
   slugs: string[]
   mode: 'or' | 'and'
   matchedSectionIds: Set<string>
+  unmatchedSectionIds: ReadonlySet<string>
   totalSections: number
   decos: DecorationSet
 }
 
-export interface HeadingFilterPluginOptions {
-  foldAdapter?: HeadingFilterFoldAdapter
-}
+export type HeadingFilterMeta =
+  | { type: 'clear' }
+  | {
+      type: 'apply'
+      slugs: string[]
+      mode: 'or' | 'and'
+      precomputed?: { doc: PMNode; state: HeadingFilterState }
+    }
 
 export const headingFilterPluginKey = new PluginKey<HeadingFilterState>('headingFilter')
+
+const EMPTY_SET: ReadonlySet<string> = new Set()
+
+function idleFilterState(doc: PMNode): HeadingFilterState {
+  const sections = findAllSections(doc)
+  return {
+    slugs: [],
+    mode: 'or',
+    matchedSectionIds: new Set(sections.map((s) => s.id)),
+    unmatchedSectionIds: EMPTY_SET,
+    totalSections: sections.length,
+    decos: DecorationSet.empty
+  }
+}
 
 function buildFilterDecorations(
   doc: PMNode,
@@ -56,75 +73,82 @@ function buildFilterDecorations(
   return decorations.length > 0 ? DecorationSet.create(doc, decorations) : DecorationSet.empty
 }
 
-function computeNewState(
-  base: { slugs: string[]; mode: 'or' | 'and' },
-  doc: PMNode
-): HeadingFilterState {
+function computeFilterResult(doc: PMNode, slugs: string[], mode: 'or' | 'and'): HeadingFilterState {
+  if (slugs.length === 0) return idleFilterState(doc)
+
   const sections = findAllSections(doc)
   const totalSections = sections.length
 
   // One matchSections pass per slug, reused for the matched-id set + highlights.
   const perQueryMatches = new Map<string, SectionMatch[]>()
-  for (const q of new Set(base.slugs)) perQueryMatches.set(q, matchSections(doc, q, sections))
+  for (const q of new Set(slugs)) perQueryMatches.set(q, matchSections(doc, q, sections))
 
-  let matchedSectionIds: Set<string>
-  if (base.slugs.length > 0) {
-    const { matchedIds } = filterSections(doc, base.slugs, base.mode, { sections, perQueryMatches })
-    matchedSectionIds = matchedIds
-  } else {
-    matchedSectionIds = new Set(sections.map((s) => s.id))
+  const { matchedIds: matchedSectionIds } = filterSections(doc, slugs, mode, {
+    sections,
+    perQueryMatches
+  })
+  const unmatchedIds = new Set<string>()
+  for (const s of sections) {
+    if (!matchedSectionIds.has(s.id)) unmatchedIds.add(s.id)
   }
 
   return {
-    ...base,
+    slugs,
+    mode,
     matchedSectionIds,
+    unmatchedSectionIds: unmatchedIds.size > 0 ? unmatchedIds : EMPTY_SET,
     totalSections,
-    decos: buildFilterDecorations(doc, base.slugs, perQueryMatches)
+    decos: buildFilterDecorations(doc, slugs, perQueryMatches)
   }
 }
 
-function applyMeta(
-  meta: HeadingFilterMeta,
-  prev: HeadingFilterState,
-  doc: PMNode
-): HeadingFilterState {
+/** Applies filter highlights and sets the `'filter'` fold override on the same transaction. */
+export function applyFilterTr(tr: Transaction, slugs: string[], mode: 'or' | 'and'): Transaction {
+  if (slugs.length === 0) return clearFilterTr(tr)
+
+  const state = computeFilterResult(tr.doc, slugs, mode)
+  tr.setMeta(headingFilterPluginKey, {
+    type: 'apply',
+    slugs,
+    mode,
+    precomputed: { doc: tr.doc, state }
+  } satisfies HeadingFilterMeta)
+  return setFoldOverride(tr, 'filter', state.unmatchedSectionIds)
+}
+
+/** Clears filter highlights and releases the `'filter'` fold override on the same transaction. */
+export function clearFilterTr(tr: Transaction): Transaction {
+  tr.setMeta(headingFilterPluginKey, { type: 'clear' } satisfies HeadingFilterMeta)
+  return clearFoldOverride(tr, 'filter')
+}
+
+function applyMeta(meta: HeadingFilterMeta, doc: PMNode): HeadingFilterState {
   switch (meta.type) {
     case 'clear':
-      return computeNewState({ slugs: [], mode: 'or' }, doc)
+      return idleFilterState(doc)
 
     case 'apply':
-      return computeNewState({ slugs: meta.slugs, mode: meta.mode }, doc)
+      if (meta.precomputed && meta.precomputed.doc === doc) {
+        return meta.precomputed.state
+      }
+      return computeFilterResult(doc, meta.slugs, meta.mode)
   }
 }
 
-export function createHeadingFilterPlugin(
-  options: HeadingFilterPluginOptions
-): Plugin<HeadingFilterState> {
-  let prevSlugs: string[] = []
-  let prevMode: 'or' | 'and' = 'or'
-  let prevMatchedIds: Set<string> = new Set()
-  let savedFoldIds: Set<string> | null = null
-
+export function createHeadingFilterPlugin(): Plugin<HeadingFilterState> {
   return new Plugin<HeadingFilterState>({
     key: headingFilterPluginKey,
 
     state: {
       init(_, { doc }): HeadingFilterState {
-        const sections = findAllSections(doc)
-        return {
-          slugs: [],
-          mode: 'or',
-          matchedSectionIds: new Set(sections.map((s) => s.id)),
-          totalSections: sections.length,
-          decos: DecorationSet.empty
-        }
+        return idleFilterState(doc)
       },
 
       apply(tr, prev): HeadingFilterState {
         const meta = tr.getMeta(headingFilterPluginKey) as HeadingFilterMeta | undefined
 
         if (meta) {
-          return applyMeta(meta, prev, tr.doc)
+          return applyMeta(meta, tr.doc)
         }
 
         if (!tr.docChanged) return prev
@@ -146,128 +170,38 @@ export function createHeadingFilterPlugin(
           return { ...prev, decos: dropped ? buildFilterDecorations(tr.doc, prev.slugs) : decos }
         }
 
-        if (!isActive) {
-          const sections = findAllSections(tr.doc)
-          return {
-            ...prev,
-            matchedSectionIds: new Set(sections.map((s) => s.id)),
-            totalSections: sections.length
-          }
-        }
+        if (!isActive) return idleFilterState(tr.doc)
 
-        return computeNewState({ slugs: prev.slugs, mode: prev.mode }, tr.doc)
+        return computeFilterResult(tr.doc, prev.slugs, prev.mode)
       }
+    },
+
+    // Stateless sync: when a heading-affecting live edit changes filter matches while a filter is
+    // active, patch only the diff onto `'filter'` so manually unfolded sections stay open.
+    appendTransaction(transactions, oldState, newState) {
+      if (!transactions.some((tr) => tr.docChanged)) return null
+      if (transactions.some((tr) => tr.getMeta(headingFilterPluginKey))) return null
+
+      const prev = headingFilterPluginKey.getState(oldState)
+      const next = headingFilterPluginKey.getState(newState)
+      if (!prev || !next || next.slugs.length === 0) return null
+      if (!setsDiffer(prev.unmatchedSectionIds, next.unmatchedSectionIds)) return null
+
+      const add: string[] = []
+      const remove: string[] = []
+      for (const id of next.unmatchedSectionIds) {
+        if (!prev.unmatchedSectionIds.has(id)) add.push(id)
+      }
+      for (const id of prev.unmatchedSectionIds) {
+        if (!next.unmatchedSectionIds.has(id)) remove.push(id)
+      }
+
+      return patchFoldOverride(newState.tr, 'filter', { add, remove })
     },
 
     props: {
       decorations(state) {
         return headingFilterPluginKey.getState(state)?.decos ?? DecorationSet.empty
-      }
-    },
-
-    view() {
-      return {
-        update(view) {
-          const current = headingFilterPluginKey.getState(view.state)
-          if (!current) return
-
-          if (current.slugs.length === 0 && prevSlugs.length === 0) {
-            return
-          }
-
-          const slugsChanged =
-            current.slugs.length !== prevSlugs.length ||
-            current.slugs.some((s, i) => s !== prevSlugs[i])
-
-          const modeChanged = current.mode !== prevMode
-
-          let matchedIdsChanged = current.matchedSectionIds.size !== prevMatchedIds.size
-          if (!matchedIdsChanged) {
-            for (const id of current.matchedSectionIds) {
-              if (!prevMatchedIds.has(id)) {
-                matchedIdsChanged = true
-                break
-              }
-            }
-          }
-
-          const hadFilters = prevSlugs.length > 0
-          const hasFilters = current.slugs.length > 0
-
-          if (slugsChanged) prevSlugs = [...current.slugs]
-          if (modeChanged) prevMode = current.mode
-          if (matchedIdsChanged) prevMatchedIds = current.matchedSectionIds
-
-          const foldNeedsSync = slugsChanged || modeChanged || (matchedIdsChanged && hasFilters)
-          if (options.foldAdapter && foldNeedsSync) {
-            try {
-              if (!hadFilters && hasFilters) {
-                savedFoldIds = new Set(options.foldAdapter.getFoldedIds(view.state))
-              }
-
-              const allSections = findAllSections(view.state.doc)
-              let tr: Transaction | null = null
-
-              if (hasFilters) {
-                const sectionsToFold = new Set<string>()
-                for (const s of allSections) {
-                  if (!current.matchedSectionIds.has(s.id)) {
-                    sectionsToFold.add(s.id)
-                  }
-                }
-
-                tr = options.foldAdapter.setTemporaryFolds(view.state.tr, sectionsToFold)
-              } else if (hadFilters && !hasFilters) {
-                tr = options.foldAdapter.restoreFolds(
-                  view.state.tr,
-                  savedFoldIds ?? new Set<string>()
-                )
-                savedFoldIds = null
-              }
-
-              // If the caret sits in the BODY of a now-folded section, lift it to
-              // that section's (still-visible) heading line — same tr, single dispatch.
-              if (
-                tr &&
-                (slugsChanged || matchedIdsChanged) &&
-                hasFilters &&
-                current.matchedSectionIds.size > 0
-              ) {
-                const { doc } = view.state
-                const cursorPos = view.state.selection.$head.pos
-                let restorePos: number | null = null
-
-                for (const s of allSections) {
-                  if (current.matchedSectionIds.has(s.id)) continue
-                  const heading = doc.content.child(s.childIndex)
-                  const bodyFrom = s.pos + heading.nodeSize
-                  const { to: sectionTo } = computeSection(doc, s.pos, s.level, s.childIndex)
-                  if (cursorPos >= bodyFrom && cursorPos < sectionTo) {
-                    // end of the heading line stays visible while the body folds
-                    restorePos = s.pos + heading.nodeSize - 1
-                    break
-                  }
-                }
-
-                if (restorePos !== null) {
-                  const $pos = doc.resolve(restorePos)
-                  tr.setSelection(TextSelection.near($pos, -1)).scrollIntoView()
-                }
-              }
-
-              if (tr) view.dispatch(tr)
-            } catch {
-              /* adapter error — degrade gracefully */
-            }
-          }
-        },
-
-        destroy() {
-          prevSlugs = []
-          prevMode = 'or'
-          prevMatchedIds = new Set()
-          savedFoldIds = null
-        }
       }
     }
   })

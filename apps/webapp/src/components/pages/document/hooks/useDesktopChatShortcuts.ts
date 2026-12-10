@@ -1,3 +1,4 @@
+import { composerEditorRegistry } from '@components/chatroom/services/composerEditorRegistry'
 import { isWithinTocRowOrHeader, tocFocusTarget } from '@components/toc/tocDom'
 import {
   findNextUnreadChannelId,
@@ -7,7 +8,14 @@ import {
 import { desktopPadGeometryActions, useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
 import { padOverlays } from '@services/padOverlays'
-import { selectDocumentId, useChatStore, useFloatingWindowsStore, useStore } from '@stores'
+import {
+  DOCKED_WINDOW_ID,
+  selectDockedHeadingId,
+  selectDocumentId,
+  useChatStore,
+  useChatWindowsStore,
+  useStore
+} from '@stores'
 import { isModCodeShortcut } from '@utils/platform'
 import { useEffect } from 'react'
 
@@ -23,7 +31,9 @@ function isEditableBlockingChannelStep(target: EventTarget | null): boolean {
   if (!editable) return false
 
   if (editable.closest('[data-chatroom-editor]')) {
-    const composer = useChatStore.getState().chatRoom.editorInstance
+    const windowEl = editable.closest<HTMLElement>('[data-chat-window-id]')
+    const windowId = windowEl?.dataset.chatWindowId ?? DOCKED_WINDOW_ID
+    const composer = composerEditorRegistry.get(windowId)
     return !composer || composer.isDestroyed || !composer.isEmpty
   }
 
@@ -54,7 +64,7 @@ export function useDesktopChatShortcuts(): void {
         if (!padOverlays.canRun('chat-toggle')) return
         event.preventDefault()
 
-        if (useChatStore.getState().chatRoom.headingId) {
+        if (selectDockedHeadingId(useChatWindowsStore.getState())) {
           cancelFocusRaf()
           headingChat.close('interactive')
         } else {
@@ -73,11 +83,11 @@ export function useDesktopChatShortcuts(): void {
         event.preventDefault()
         event.stopPropagation()
 
-        const floatState = useFloatingWindowsStore.getState()
+        const winState = useChatWindowsStore.getState()
         const activeFloat =
           useDesktopPadGeometry.getState().effectiveLayout === 'closed'
-            ? (floatState.floating.find((w) => w.id === floatState.activeWindowId && !w.shaded) ??
-              floatState.floating.find((w) => !w.shaded))
+            ? (winState.floating.find((w) => w.id === winState.activeWindowId && !w.shaded) ??
+              winState.floating.find((w) => !w.shaded))
             : null
         if (activeFloat) {
           headingChat.expandFloatToFullChat(activeFloat.headingId)
@@ -106,14 +116,15 @@ export function useDesktopChatShortcuts(): void {
         !event.ctrlKey &&
         (event.key === 'ArrowUp' || event.key === 'ArrowDown')
       ) {
-        const chat = useChatStore.getState()
-        if (!chat.chatRoom.headingId) return
+        const currentHeadingId = selectDockedHeadingId(useChatWindowsStore.getState())
+        if (!currentHeadingId) return
         if (!padOverlays.canRun('channel-step')) return
         if (isEditableBlockingChannelStep(event.target)) return
 
         const editor = useStore.getState().settings.editor.instance
         if (!editor || editor.isDestroyed) return
 
+        const chat = useChatStore.getState()
         const workspaceId = selectDocumentId(useStore.getState())
         const direction: 1 | -1 = event.key === 'ArrowDown' ? 1 : -1
 
@@ -121,17 +132,13 @@ export function useDesktopChatShortcuts(): void {
           ? findNextUnreadChannelId(
               editor.state.doc,
               workspaceId,
-              chat.chatRoom.headingId,
+              currentHeadingId,
               direction,
               chat
             )
-          : stepChannelId(
-              getVisibleChannelIds(editor, workspaceId),
-              chat.chatRoom.headingId,
-              direction
-            )
+          : stepChannelId(getVisibleChannelIds(editor, workspaceId), currentHeadingId, direction)
 
-        if (!nextId || nextId === chat.chatRoom.headingId) return
+        if (!nextId || nextId === currentHeadingId) return
 
         const fromComposer =
           event.target instanceof Element && Boolean(event.target.closest('[data-chatroom-editor]'))
@@ -150,7 +157,7 @@ export function useDesktopChatShortcuts(): void {
           cancelFocusRaf()
           focusRaf = window.requestAnimationFrame(() => {
             focusRaf = null
-            if (useChatStore.getState().chatRoom.headingId !== nextId) return
+            if (selectDockedHeadingId(useChatWindowsStore.getState()) !== nextId) return
             tocFocusTarget(nextId, { isHeader: nextId === workspaceId })?.focus({
               preventScroll: true
             })
@@ -159,13 +166,13 @@ export function useDesktopChatShortcuts(): void {
       }
     }
 
-    const unsubscribeChat = useChatStore.subscribe((state, prev) => {
-      if (state.chatRoom.headingId !== prev.chatRoom.headingId) cancelFocusRaf()
+    const unsubscribeWindows = useChatWindowsStore.subscribe((state, prev) => {
+      if (state.docked?.headingId !== prev.docked?.headingId) cancelFocusRaf()
     })
 
     window.addEventListener('keydown', onKeyDownCapture, true)
     return () => {
-      unsubscribeChat()
+      unsubscribeWindows()
       cancelFocusRaf()
       window.removeEventListener('keydown', onKeyDownCapture, true)
     }

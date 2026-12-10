@@ -9,6 +9,7 @@ import {
   messageItemVisibleInFeed,
   shouldIncludeMessageInFeed
 } from '@components/chatroom/utils/channelFeedProjection'
+import { toSentMessageItem } from '@components/chatroom/utils/messageWindow'
 import { useChatStore } from '@stores'
 import { captureMessageOnce } from '@utils/observability'
 import { supabaseClient } from '@utils/supabase'
@@ -45,15 +46,6 @@ const mergeRowPreservingComputedColumns = (
   }
 }
 
-const toSentMessageItem = (row: MessageRow): MessageItem => ({
-  kind: 'message',
-  id: row.id,
-  client_id: row.client_id,
-  seq: row.seq,
-  status: 'sent',
-  row
-})
-
 const parseReadAdvancedPayload = (msg: unknown): { user_id: string; seq: number } | null => {
   if (!msg || typeof msg !== 'object' || !('payload' in msg)) return null
   const payload = msg.payload
@@ -70,6 +62,8 @@ export type ChannelRealtimeArgs = {
   listRef: React.MutableRefObject<VirtuosoMessageListMethods<ChatItem, unknown> | null>
   newestSeqRef: React.MutableRefObject<number | null>
   dataIncludesTailRef: React.MutableRefObject<boolean>
+  /** While a purge-replace is landing in Virtuoso, drain defers behind this promise. */
+  replaceInFlightRef?: React.MutableRefObject<Promise<void> | null>
   currentUserId: string | null
   currentUsername: string | null
   onBufferedArrival: (delta: BufferedArrival) => void
@@ -82,6 +76,7 @@ export const useChannelRealtime = ({
   listRef,
   newestSeqRef,
   dataIncludesTailRef,
+  replaceInFlightRef,
   currentUserId,
   currentUsername,
   onBufferedArrival,
@@ -90,6 +85,8 @@ export const useChannelRealtime = ({
 }: ChannelRealtimeArgs) => {
   const feedModeRef = useRef(feedMode)
   feedModeRef.current = feedMode
+  const onBufferedArrivalRef = useRef(onBufferedArrival)
+  onBufferedArrivalRef.current = onBufferedArrival
   const onTailAppendRef = useRef(onTailAppend)
   onTailAppendRef.current = onTailAppend
   const currentUsernameRef = useRef(currentUsername)
@@ -99,8 +96,9 @@ export const useChannelRealtime = ({
   const deleteBufferRef = useRef<Set<string>>(new Set())
   const detachedBufferRef = useRef<MessageItem[]>([])
   const flushScheduledRef = useRef(false)
-  const mountedRef = useRef(true)
+  const mountedRef = useRef(false)
   const pendingRafRef = useRef<number | null>(null)
+  const waitingReplaceRef = useRef<Promise<void> | null>(null)
   // Upper bound on Virtuoso mount-wait. At 60fps this is ~5s, well past any realistic
   // measure delay. Past that limit the rAF poll would spin on a permanently-empty handle,
   // so dropping the poll is safe. The handle stays empty when an error boundary trips,
@@ -121,6 +119,22 @@ export const useChannelRealtime = ({
       pendingRafRef.current = null
       if (!mountedRef.current) {
         flushScheduledRef.current = false
+        return
+      }
+      // Pause behind an in-flight purge-replace so arrivals aren't dropped by the
+      // delayed Virtuoso landing and background tabs don't burn MAX_DRAIN_ATTEMPTS.
+      const inFlightReplace = replaceInFlightRef?.current
+      if (inFlightReplace) {
+        flushScheduledRef.current = false
+        if (waitingReplaceRef.current !== inFlightReplace) {
+          waitingReplaceRef.current = inFlightReplace
+          const resume = () => {
+            if (waitingReplaceRef.current !== inFlightReplace) return
+            waitingReplaceRef.current = null
+            if (mountedRef.current) scheduleFlush()
+          }
+          void inFlightReplace.then(resume, resume)
+        }
         return
       }
       const listData = listRef.current?.data
@@ -155,8 +169,10 @@ export const useChannelRealtime = ({
       }
 
       const sorted = arrivals
+        .filter(
+          (item) => !idsToDelete.has(item.id) && messageItemVisibleInFeed(item, feedModeRef.current)
+        )
         .sort((a, b) => (a.seq ?? Infinity) - (b.seq ?? Infinity))
-        .filter((item) => messageItemVisibleInFeed(item, feedModeRef.current))
 
       const includeTail = dataIncludesTailRef.current
       const arrivalsById = new Map<string, MessageItem>()
@@ -193,7 +209,7 @@ export const useChannelRealtime = ({
           if (pendingIdx >= 0) {
             listData.insert(unmerged, pendingIdx)
           } else {
-            // Always defer to `atBottom`: the optimistic append in useSendMessage
+            // Always defer to `atBottom`: the optimistic append in useChannelStream
             // already moved the viewport when needed. An own-echo arriving while
             // scrolled up must not pull the reader back down.
             listData.append(unmerged, ({ atBottom }) => (atBottom ? 'smooth' : false))
@@ -204,40 +220,32 @@ export const useChannelRealtime = ({
         for (const item of sorted) {
           if (typeof item.seq === 'number') {
             newestSeqRef.current = Math.max(newestSeqRef.current ?? 0, item.seq)
-            if (item.status === 'sent') {
-              maxAppendedSentSeq = Math.max(maxAppendedSentSeq, item.seq)
-            }
+            maxAppendedSentSeq = Math.max(maxAppendedSentSeq, item.seq)
           }
         }
         if (maxAppendedSentSeq > 0) {
           onTailAppendRef.current?.(maxAppendedSentSeq)
         }
-      } else if (detached.length > 0) {
-        const username = currentUsernameRef.current
-        const tag = username ? `@${username}` : null
-        const hasMention = tag
-          ? detached.some((m) => typeof m.row.content === 'string' && m.row.content.includes(tag))
-          : false
-        onBufferedArrival({ count: detached.length, hasMention })
+      } else {
+        const liveDetached = detached.filter((m) => !idsToDelete.has(m.id))
+        if (liveDetached.length > 0) {
+          const username = currentUsernameRef.current
+          const tag = username ? `@${username}` : null
+          const hasMention = tag
+            ? liveDetached.some(
+                (m) => typeof m.row.content === 'string' && m.row.content.includes(tag)
+              )
+            : false
+          onBufferedArrivalRef.current({ count: liveDetached.length, hasMention })
+        }
       }
     }
     pendingRafRef.current = requestAnimationFrame(drain)
-  }, [listRef, newestSeqRef, dataIncludesTailRef, onBufferedArrival])
-
-  useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-      if (pendingRafRef.current != null) {
-        cancelAnimationFrame(pendingRafRef.current)
-        pendingRafRef.current = null
-      }
-      flushScheduledRef.current = false
-    }
-  }, [])
+  }, [listRef, newestSeqRef, dataIncludesTailRef, replaceInFlightRef])
 
   useEffect(() => {
     if (!channelId) return
+    mountedRef.current = true
 
     const arrivalBuffer = arrivalBufferRef.current
     const updateBuffer = updateBufferRef.current
@@ -262,6 +270,9 @@ export const useChannelRealtime = ({
     }
 
     const catchUpInner = async () => {
+      // Historical windows never append realtime tail rows; skip the 20-page catchup RPC storm
+      // on focus/online when scrolled back in history (loadNewer / snapToPresent own resync).
+      if (!dataIncludesTailRef.current) return
       // Wait for the initial fetch_message_window to set newestSeqRef. A fast SUBSCRIBED
       // on a slow fetch would fall through with `since=0`. That fall-through pulls the whole
       // channel history into arrivalBuffer and piles it at the tail after data.replace.
@@ -271,16 +282,15 @@ export const useChannelRealtime = ({
         await new Promise((r) => setTimeout(r, 50))
         waitAttempts++
       }
-      if (!active || newestSeqRef.current == null) return
+      if (!active || newestSeqRef.current == null || !dataIncludesTailRef.current) return
       // Page until a short response: `fetch_messages_since` truncates at
       // p_limit, so one call drops the middle of a long gap; MAX_PAGES bounds
-      // a runaway. `sinceLocal` stays local — on mid-channel mounts these rows
-      // go to detachedBuffer, so bumping newestSeqRef would disarm loadNewer.
+      // a runaway.
       const CATCHUP_PAGE = 100
       const MAX_PAGES = 20
       let sinceLocal = newestSeqRef.current
       for (let page = 0; page < MAX_PAGES; page++) {
-        if (!active) return
+        if (!active || !dataIncludesTailRef.current) return
         const catchupRpc = feedCatchupRpc(feedModeRef.current)
         const { data, error } = await supabaseClient.rpc(catchupRpc, {
           p_channel_id: channelId,
@@ -396,6 +406,7 @@ export const useChannelRealtime = ({
 
     return () => {
       active = false
+      mountedRef.current = false
       window.removeEventListener('online', onOnline)
       window.removeEventListener('focus', onFocus)
       unsubscribePublicTopic()
@@ -409,6 +420,7 @@ export const useChannelRealtime = ({
         pendingRafRef.current = null
       }
       flushScheduledRef.current = false
+      waitingReplaceRef.current = null
     }
   }, [channelId, listRef, newestSeqRef, dataIncludesTailRef, currentUserId, scheduleFlush])
 }

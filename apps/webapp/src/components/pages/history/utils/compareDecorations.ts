@@ -1,20 +1,20 @@
 import type {
+  BuildCompareDecorationsOptions,
   CompareChangeStep,
-  CompareDecorationsResult,
-  SectionCompareStatus
+  CompareDecorationsResult
 } from '@components/pages/history/types'
 import {
   collectCompleteMermaidBlocks,
   collectTouchedMermaidBlocks,
   collectTrackedLeaves,
   diffDocRanges,
-  type DocRange,
   humanizeNodeType,
   isMediaSourceReplaced,
   isMermaidCodeBlock,
+  isPMNode,
   isTrackedNonTextLeaf,
-  LEGACY_MEDIA_NODE_RENAMES,
   type NodeHit,
+  normalizeLegacyMediaJson,
   readNodeDetail,
   SILENT_LEAF_NODE_TYPES,
   type TextChangeSpan
@@ -22,123 +22,24 @@ import {
 import type { Node as PMNode, ResolvedPos, Schema } from '@tiptap/pm/model'
 import { Decoration } from '@tiptap/pm/view'
 
-export interface BuildCompareDecorationsOptions {
-  /** When set, diff only the flat Section matching this `toc-id` (History at a Section). */
-  sectionTocId?: string | null
-  maxBlockTokens?: number
-  maxLcsCells?: number
-}
-
-interface SectionRanges {
-  headingPos: number
-  headingText: string
-  flat: DocRange
-  nested: DocRange
-}
+import { getActiveSectionSpan, lookupUniqueSectionRanges } from './sectionRanges'
 
 const LIST_CONTAINER_NAMES = new Set(['bulletList', 'orderedList', 'taskList'])
 
-function isPMNode(value: unknown): value is PMNode {
-  return (
-    value != null &&
-    typeof value === 'object' &&
-    typeof (value as PMNode).nodeSize === 'number' &&
-    typeof (value as PMNode).textBetween === 'function' &&
-    typeof (value as PMNode).resolve === 'function'
-  )
-}
+type CompareSuccess = Exclude<CompareDecorationsResult, { error: 'undecodable' }>
+type DiffSpanOptions = Pick<BuildCompareDecorationsOptions, 'maxBlockTokens' | 'maxLcsCells'>
 
-/**
- * Rewrites pre-HyperMultimedia-2.0 PascalCase media types (`Image`, `Youtube`, `Twitter`, ...)
- * when the active schema knows only their camelCase names, allocating nothing on modern docs.
- */
-function normalizeLegacyMediaJson(input: unknown, schema: Schema): unknown {
-  if (input == null || typeof input !== 'object') return input
-  if (Array.isArray(input)) {
-    let changed = false
-    const next = input.map((item) => {
-      const normalized = normalizeLegacyMediaJson(item, schema)
-      if (normalized !== item) changed = true
-      return normalized
-    })
-    return changed ? next : input
-  }
-
-  const record = input as Record<string, unknown>
-  const rawType = typeof record.type === 'string' ? record.type : null
-  const renamedType =
-    rawType &&
-    !(rawType in schema.nodes) &&
-    rawType in LEGACY_MEDIA_NODE_RENAMES &&
-    LEGACY_MEDIA_NODE_RENAMES[rawType] in schema.nodes
-      ? LEGACY_MEDIA_NODE_RENAMES[rawType]
-      : null
-
-  const nextContent = Array.isArray(record.content)
-    ? normalizeLegacyMediaJson(record.content, schema)
-    : record.content
-
-  if (renamedType === null && nextContent === record.content) return input
+function makeCompareResult(overrides: Partial<CompareSuccess> = {}): CompareSuccess {
   return {
-    ...record,
-    ...(renamedType !== null ? { type: renamedType } : {}),
-    ...(nextContent !== record.content ? { content: nextContent } : {})
-  }
-}
-
-/**
- * Finds the unique top-level heading matching `tocId` and computes both its flat
- * range (up to the next heading of any level) and its nested sub-headings range
- * (up to the next heading of equal or shallower level). Duplicate `toc-id`s count
- * as not found, matching server Section print rules.
- */
-function findUniqueSectionRanges(doc: PMNode, tocId: string): SectionRanges | null {
-  let matchIndex = -1
-  let matchPos = -1
-  let matchCount = 0
-  let offset = 0
-
-  for (let i = 0; i < doc.childCount; i += 1) {
-    const child = doc.child(i)
-    if (child.type.name === 'heading' && child.attrs?.['toc-id'] === tocId) {
-      matchIndex = i
-      matchPos = offset
-      matchCount += 1
-    }
-    offset += child.nodeSize
-  }
-
-  if (matchCount !== 1 || matchIndex < 0) return null
-
-  const heading = doc.child(matchIndex)
-  const targetLevel = Number(heading.attrs?.level) || 1
-  const headingText = heading.textContent.trim() || 'Untitled section'
-
-  let flatEnd = matchPos + heading.nodeSize
-  let nextHeadingIndex = doc.childCount
-  for (let i = matchIndex + 1; i < doc.childCount; i += 1) {
-    const child = doc.child(i)
-    if (child.type.name === 'heading') {
-      nextHeadingIndex = i
-      break
-    }
-    flatEnd += child.nodeSize
-  }
-
-  let nestedEnd = flatEnd
-  for (let i = nextHeadingIndex; i < doc.childCount; i += 1) {
-    const child = doc.child(i)
-    if (child.type.name === 'heading' && (Number(child.attrs?.level) || 1) <= targetLevel) {
-      break
-    }
-    nestedEnd += child.nodeSize
-  }
-
-  return {
-    headingPos: matchPos,
-    headingText,
-    flat: { from: matchPos, to: flatEnd },
-    nested: { from: flatEnd, to: nestedEnd }
+    decorations: [],
+    steps: [],
+    coarse: false,
+    sectionStatus: null,
+    sectionHeadingText: null,
+    sectionHeadingPos: null,
+    hasSubheadings: false,
+    autoExpandedSubheadings: false,
+    ...overrides
   }
 }
 
@@ -193,12 +94,7 @@ function maxTableColumns(tableNode: PMNode): number {
   return maxCols
 }
 
-/**
- * Wraps a removal `<del>` element so it is always legal inside `$pos.parent`'s DOM
- * (`<tr><td>` inside `table`/`<tbody>`, `<td>` inside `tableRow`, `<li>` inside lists,
- * `<div>` between blocks, and bare inline `<del>` inside textblocks). Prevents browser
- * HTML foster-parenting of deleted table rows/cells outside `<table>`.
- */
+/** Wraps `<del>` in DOM valid for `$pos.parent` so browsers never foster-parent deleted table rows/cells outside `<table>`. */
 function wrapRemovalWidget($pos: ResolvedPos, delEl: HTMLElement): HTMLElement {
   const parentName = $pos.parent.type.name
   if (parentName === 'table') {
@@ -291,34 +187,32 @@ function decorateAddedSide(params: {
     mediaB,
     sameSrcMergedLeafAttrEdit,
     textBForCompare,
+    stepTo,
     decorations
   } = params
-  let { stepTo } = params
-  let skipRemovedMediaForAttrEdit = false
 
   if (isSingleNonTextNodeB && nodeAtB) {
-    if (!SILENT_LEAF_NODE_TYPES.has(nodeAtB.type.name)) {
-      const nodeAtA = change.toA - change.fromA === 1 ? docA.nodeAt(change.fromA) : null
-      const isInsertedOrReplacedLeaf =
-        nodeAtB.isLeaf &&
-        (nodeAtA == null ||
-          nodeAtA.type.name !== nodeAtB.type.name ||
-          isMediaSourceReplaced(nodeAtA, nodeAtB))
-
-      if (!isInsertedOrReplacedLeaf) {
-        skipRemovedMediaForAttrEdit = true
-      }
-
-      decorations.push(
-        Decoration.node(change.fromB, change.fromB + nodeAtB.nodeSize, {
-          class: isInsertedOrReplacedLeaf
-            ? 'history-diff-added history-diff-added-leaf'
-            : 'history-diff-attr'
-        })
-      )
-      stepTo = change.fromB + nodeAtB.nodeSize
+    if (SILENT_LEAF_NODE_TYPES.has(nodeAtB.type.name)) {
+      return { stepTo, skipRemovedMediaForAttrEdit: false }
     }
-    return { stepTo, skipRemovedMediaForAttrEdit }
+    const nodeAtA = change.toA - change.fromA === 1 ? docA.nodeAt(change.fromA) : null
+    const isInsertedOrReplacedLeaf =
+      nodeAtB.isLeaf &&
+      (nodeAtA == null ||
+        nodeAtA.type.name !== nodeAtB.type.name ||
+        isMediaSourceReplaced(nodeAtA, nodeAtB))
+
+    decorations.push(
+      Decoration.node(change.fromB, change.fromB + nodeAtB.nodeSize, {
+        class: isInsertedOrReplacedLeaf
+          ? 'history-diff-added history-diff-added-leaf'
+          : 'history-diff-attr'
+      })
+    )
+    return {
+      stepTo: change.fromB + nodeAtB.nodeSize,
+      skipRemovedMediaForAttrEdit: !isInsertedOrReplacedLeaf
+    }
   }
 
   for (const hit of mediaB) {
@@ -330,8 +224,6 @@ function decorateAddedSide(params: {
       })
     )
   }
-  // Only emit native `<ins>` inline decoration when the span holds text; pure
-  // leaf-only or closing-tag boundary spans are already handled above.
   if (textBForCompare.length > 0) {
     decorations.push(
       Decoration.inline(change.fromB, change.toB, {
@@ -340,7 +232,7 @@ function decorateAddedSide(params: {
       })
     )
   }
-  return { stepTo, skipRemovedMediaForAttrEdit }
+  return { stepTo, skipRemovedMediaForAttrEdit: false }
 }
 
 function decorateRemovedSide(params: {
@@ -357,7 +249,6 @@ function decorateRemovedSide(params: {
   const widgetPos = Math.max(0, Math.min(change.fromB, docB.content.size))
   const $widgetPos = docB.resolve(widgetPos)
 
-  // Emit removed-media / removed-diagram chips from `docA.nodesBetween`.
   const removedLeavesA = sameSrcMergedLeafAttrEdit ? [] : mediaA
   const removedChips = [...removedLeavesA, ...removedDiagramsA].sort((a, b) => a.pos - b.pos)
   for (const hit of removedChips) {
@@ -388,11 +279,13 @@ function decorateRemovedSide(params: {
 function buildDecorationsForChanges(
   docA: PMNode,
   docB: PMNode,
-  changes: readonly TextChangeSpan[]
-): { decorations: Decoration[]; steps: CompareChangeStep[] } {
+  changes: readonly TextChangeSpan[],
+  flatBounds?: { endA: number; endB: number }
+): { decorations: Decoration[]; steps: CompareChangeStep[]; hasFlatChange: boolean } {
   const decorations: Decoration[] = []
   const rawSteps: CompareChangeStep[] = []
   const decoratedMermaidPositions = new Set<number>()
+  let hasFlatChange = false
 
   for (const change of changes) {
     const beforeCount = decorations.length
@@ -403,9 +296,6 @@ function buildDecorationsForChanges(
     const mediaB = collectTrackedLeaves(docB, change.fromB, change.toB)
     const removedDiagramsA = collectCompleteMermaidBlocks(docA, change.fromA, change.toA)
 
-    // Detect mark-only edits: identical non-empty text on both sides, no media leaf change,
-    // and not a single non-text node token edit. Paint format-changed inline marks without
-    // emitting duplicate `<del>` text.
     const nodeAtB = change.toB > change.fromB ? docB.nodeAt(change.fromB) : null
     const isSingleNonTextNodeB =
       nodeAtB != null && !nodeAtB.isText && change.toB - change.fromB === 1
@@ -426,45 +316,49 @@ function buildDecorationsForChanges(
 
     if (isMarkOnly) {
       decorations.push(Decoration.inline(change.fromB, change.toB, { class: 'history-diff-mark' }))
-    } else {
-      // When a wider span (e.g. resized media + adjacent text edit merged by simplifyChanges)
-      // contains one same-type leaf whose source URL did not change, treat it as an attr edit
-      // instead of emitting a false "Removed <media>" chip.
-      const sameSrcMergedLeafAttrEdit =
-        !isSingleNonTextNodeB &&
-        mediaA.length === 1 &&
-        mediaB.length === 1 &&
-        mediaA[0].node.type.name === mediaB[0].node.type.name &&
-        !isMediaSourceReplaced(mediaA[0].node, mediaB[0].node)
-
-      let skipRemovedMediaForAttrEdit = false
-      if (change.toB > change.fromB) {
-        const added = decorateAddedSide({
-          docA,
-          change,
-          nodeAtB,
-          isSingleNonTextNodeB,
-          mediaB,
-          sameSrcMergedLeafAttrEdit,
-          textBForCompare,
-          stepTo,
-          decorations
-        })
-        stepTo = added.stepTo
-        skipRemovedMediaForAttrEdit = added.skipRemovedMediaForAttrEdit
+      pushTouchedMermaidDecorations(docB, stepFrom, stepTo, decoratedMermaidPositions, decorations)
+      rawSteps.push({ from: stepFrom, to: stepTo })
+      if (flatBounds && (change.fromA < flatBounds.endA || change.fromB < flatBounds.endB)) {
+        hasFlatChange = true
       }
+      continue
+    }
 
-      if (change.toA > change.fromA && !skipRemovedMediaForAttrEdit) {
-        decorateRemovedSide({
-          docA,
-          docB,
-          change,
-          mediaA,
-          removedDiagramsA,
-          sameSrcMergedLeafAttrEdit,
-          decorations
-        })
-      }
+    // A wider merged span holding one same-type, same-src leaf is an attr edit, not a removal.
+    const sameSrcMergedLeafAttrEdit =
+      !isSingleNonTextNodeB &&
+      mediaA.length === 1 &&
+      mediaB.length === 1 &&
+      mediaA[0].node.type.name === mediaB[0].node.type.name &&
+      !isMediaSourceReplaced(mediaA[0].node, mediaB[0].node)
+
+    let skipRemovedMediaForAttrEdit = false
+    if (change.toB > change.fromB) {
+      const added = decorateAddedSide({
+        docA,
+        change,
+        nodeAtB,
+        isSingleNonTextNodeB,
+        mediaB,
+        sameSrcMergedLeafAttrEdit,
+        textBForCompare,
+        stepTo,
+        decorations
+      })
+      stepTo = added.stepTo
+      skipRemovedMediaForAttrEdit = added.skipRemovedMediaForAttrEdit
+    }
+
+    if (change.toA > change.fromA && !skipRemovedMediaForAttrEdit) {
+      decorateRemovedSide({
+        docA,
+        docB,
+        change,
+        mediaA,
+        removedDiagramsA,
+        sameSrcMergedLeafAttrEdit,
+        decorations
+      })
     }
 
     if (change.toB > change.fromB || decorations.length > beforeCount) {
@@ -473,21 +367,171 @@ function buildDecorationsForChanges(
 
     if (decorations.length > beforeCount) {
       rawSteps.push({ from: stepFrom, to: stepTo })
+      if (flatBounds && (change.fromA < flatBounds.endA || change.fromB < flatBounds.endB)) {
+        hasFlatChange = true
+      }
     }
   }
 
   return {
     decorations,
-    steps: normalizeSteps(rawSteps)
+    steps: normalizeSteps(rawSteps),
+    hasFlatChange
   }
 }
 
+function diffSpan(
+  docA: PMNode,
+  docB: PMNode,
+  diffOpts: DiffSpanOptions,
+  rangeA?: { from: number; to: number },
+  rangeB?: { from: number; to: number }
+): { decorations: Decoration[]; steps: CompareChangeStep[]; coarse: boolean } {
+  const diff = diffDocRanges(docA, docB, {
+    ...diffOpts,
+    ...(rangeA ? { rangeA } : {}),
+    ...(rangeB ? { rangeB } : {})
+  })
+  const built = buildDecorationsForChanges(docA, docB, diff.changes)
+  return { decorations: built.decorations, steps: built.steps, coarse: diff.coarse }
+}
+
+function diffCombinedSectionSpan(
+  docA: PMNode,
+  docB: PMNode,
+  diffOpts: DiffSpanOptions,
+  rangeA: { from: number; to: number },
+  rangeB: { from: number; to: number },
+  flatBounds: { endA: number; endB: number }
+): {
+  span: { decorations: Decoration[]; steps: CompareChangeStep[]; coarse: boolean }
+  hasFlatChange: boolean
+} {
+  const diff = diffDocRanges(docA, docB, { ...diffOpts, rangeA, rangeB })
+  const built = buildDecorationsForChanges(docA, docB, diff.changes, flatBounds)
+  return {
+    span: { decorations: built.decorations, steps: built.steps, coarse: diff.coarse },
+    hasFlatChange: built.hasFlatChange
+  }
+}
+
+function buildSectionCompareDecorations(
+  docA: PMNode,
+  docB: PMNode,
+  sectionTocId: string,
+  diffOpts: DiffSpanOptions,
+  options?: BuildCompareDecorationsOptions
+): CompareSuccess {
+  const lookupB = lookupUniqueSectionRanges(docB, sectionTocId)
+  const lookupA = lookupUniqueSectionRanges(docA, sectionTocId)
+  const secA = lookupA.status === 'found' ? lookupA.ranges : null
+
+  if (lookupB.status !== 'found') {
+    return makeCompareResult({
+      sectionStatus: lookupB.status === 'duplicate' ? 'duplicate' : 'not-in-active',
+      sectionHeadingText: secA?.headingText ?? null
+    })
+  }
+
+  const secB = lookupB.ranges
+  const includeSubheadings = Boolean(options?.includeSubheadings)
+  const includeSubheadingsUserChoice = Boolean(options?.includeSubheadingsUserChoice)
+  const sectionMeta = (hasSubheadings: boolean) => ({
+    sectionHeadingText: secB.headingText,
+    sectionHeadingPos: secB.headingPos,
+    hasSubheadings
+  })
+
+  if (lookupA.status === 'duplicate') {
+    return makeCompareResult({ ...sectionMeta(secB.hasSubheadings), sectionStatus: 'duplicate' })
+  }
+
+  if (!secA) {
+    // Newly added section in B: diff empty baseline strictly against B's active section span
+    // so changes outside this section never leak into the diff.
+    const emptyRange = { from: 0, to: 0 }
+    let autoExpandedSubheadings = false
+    let built = diffSpan(
+      docA,
+      docB,
+      diffOpts,
+      emptyRange,
+      getActiveSectionSpan(secB, includeSubheadings)
+    )
+
+    if (
+      built.decorations.length === 0 &&
+      secB.hasSubheadings &&
+      !includeSubheadings &&
+      !includeSubheadingsUserChoice
+    ) {
+      built = diffSpan(docA, docB, diffOpts, emptyRange, getActiveSectionSpan(secB, true))
+      if (built.decorations.length > 0) autoExpandedSubheadings = true
+    }
+
+    if (built.decorations.length === 0) {
+      built = {
+        decorations: [
+          Decoration.node(secB.headingPos, secB.headingEndPos, { class: 'history-diff-added' })
+        ],
+        steps: [{ from: secB.headingPos, to: secB.headingEndPos }],
+        coarse: built.coarse
+      }
+    }
+
+    return makeCompareResult({
+      ...built,
+      ...sectionMeta(secB.hasSubheadings),
+      sectionStatus: 'added',
+      autoExpandedSubheadings
+    })
+  }
+
+  const hasSubheadings = secB.hasSubheadings || secA.hasSubheadings
+
+  if (includeSubheadings && hasSubheadings) {
+    // Diff the combined span once and classify flat vs subheadings-only from change coordinates.
+    const { span: combined, hasFlatChange } = diffCombinedSectionSpan(
+      docA,
+      docB,
+      diffOpts,
+      getActiveSectionSpan(secA, true),
+      getActiveSectionSpan(secB, true),
+      { endA: secA.flat.to, endB: secB.flat.to }
+    )
+    if (combined.decorations.length === 0) {
+      return makeCompareResult({ ...sectionMeta(hasSubheadings), sectionStatus: 'unchanged' })
+    }
+    return makeCompareResult({
+      ...combined,
+      ...sectionMeta(hasSubheadings),
+      sectionStatus: hasFlatChange ? 'changed' : 'subheadings-only'
+    })
+  }
+
+  const flat = diffSpan(docA, docB, diffOpts, secA.flat, secB.flat)
+  if (flat.decorations.length > 0) {
+    return makeCompareResult({ ...flat, ...sectionMeta(hasSubheadings), sectionStatus: 'changed' })
+  }
+
+  // Flat range unchanged: inspect nested sub-headings and auto-expand unless the user pinned flat.
+  if (hasSubheadings) {
+    const nested = diffSpan(docA, docB, diffOpts, secA.nested, secB.nested)
+    if (nested.decorations.length > 0) {
+      return makeCompareResult({
+        ...(includeSubheadingsUserChoice ? {} : { ...nested, autoExpandedSubheadings: true }),
+        ...sectionMeta(true),
+        sectionStatus: 'subheadings-only'
+      })
+    }
+  }
+
+  return makeCompareResult({ ...sectionMeta(hasSubheadings), sectionStatus: 'unchanged' })
+}
+
 /**
- * Diffs two version documents into decorations and stepper positions for the read-only
- * history editor via `@docs.plus/doc-diff`'s block-sharded `diffDocRanges`.
- * Accepts `PMNode` directly (avoiding `toJSON() -> nodeFromJSON()` round-trips) or
- * ProseMirror JSON. No `.check()`: the title-first doc node rejects empty and
- * paragraph-first legacy rows that `nodeFromJSON` handles fine.
+ * Diffs two version documents (`PMNode` or ProseMirror JSON) into Compare decorations and steps.
+ * Skips `.check()` because the title-first doc schema rejects empty and paragraph-first legacy rows.
  */
 export function buildCompareDecorations(
   schema: Schema,
@@ -500,113 +544,29 @@ export function buildCompareDecorations(
   try {
     docA = isPMNode(docAInput)
       ? docAInput
-      : schema.nodeFromJSON(normalizeLegacyMediaJson(docAInput, schema))
+      : schema.nodeFromJSON(normalizeLegacyMediaJson(docAInput, schema.nodes))
     docB = isPMNode(docBInput)
       ? docBInput
-      : schema.nodeFromJSON(normalizeLegacyMediaJson(docBInput, schema))
+      : schema.nodeFromJSON(normalizeLegacyMediaJson(docBInput, schema.nodes))
   } catch {
     return { error: 'undecodable' }
   }
 
   // Omit custom `encoder` so `@docs.plus/doc-diff` keeps its fast fingerprint block-key path
   // while using `buildDiffTokenEncoder()` (which strips `VOLATILE_BLOCK_ATTRS`) internally.
-  const diffOpts = {
+  const diffOpts: DiffSpanOptions = {
     ...(options?.maxBlockTokens != null ? { maxBlockTokens: options.maxBlockTokens } : {}),
     ...(options?.maxLcsCells != null ? { maxLcsCells: options.maxLcsCells } : {})
   }
 
   const sectionTocId = options?.sectionTocId ?? null
-
   if (sectionTocId) {
-    const secB = findUniqueSectionRanges(docB, sectionTocId)
-    const secA = findUniqueSectionRanges(docA, sectionTocId)
-
-    if (!secB) {
-      return {
-        decorations: [],
-        steps: [],
-        coarse: false,
-        sectionStatus: 'not-in-latest',
-        sectionHeadingText: secA?.headingText ?? null,
-        sectionHeadingPos: null
-      }
-    }
-
-    if (!secA) {
-      // Heading has no match in baseline: fall back to whole-document compare.
-      const whole = diffDocRanges(docA, docB, diffOpts)
-      const built = buildDecorationsForChanges(docA, docB, whole.changes)
-      return {
-        decorations: built.decorations,
-        steps: built.steps,
-        coarse: whole.coarse,
-        sectionStatus: 'not-in-baseline',
-        sectionHeadingText: secB.headingText,
-        sectionHeadingPos: secB.headingPos
-      }
-    }
-
-    const flat = diffDocRanges(docA, docB, {
-      ...diffOpts,
-      rangeA: secA.flat,
-      rangeB: secB.flat
-    })
-    const built = buildDecorationsForChanges(docA, docB, flat.changes)
-
-    if (built.decorations.length > 0) {
-      return {
-        decorations: built.decorations,
-        steps: built.steps,
-        coarse: flat.coarse,
-        sectionStatus: 'changed',
-        sectionHeadingText: secB.headingText,
-        sectionHeadingPos: secB.headingPos
-      }
-    }
-
-    // Flat section range was unchanged: check nested sub-headings so the banner
-    // can distinguish "Only its sub-headings changed" from "did not change".
-    let sectionStatus: SectionCompareStatus = 'unchanged'
-    if (secA.nested.to > secA.nested.from || secB.nested.to > secB.nested.from) {
-      const nested = diffDocRanges(docA, docB, {
-        ...diffOpts,
-        rangeA: secA.nested,
-        rangeB: secB.nested
-      })
-      if (nested.changes.length > 0) {
-        const nestedBuilt = buildDecorationsForChanges(docA, docB, nested.changes)
-        if (nestedBuilt.decorations.length > 0) {
-          sectionStatus = 'subheadings-only'
-        }
-      }
-    }
-
-    return {
-      decorations: [],
-      steps: [],
-      coarse: false,
-      sectionStatus,
-      sectionHeadingText: secB.headingText,
-      sectionHeadingPos: secB.headingPos
-    }
+    return buildSectionCompareDecorations(docA, docB, sectionTocId, diffOpts, options)
   }
 
-  const whole = diffDocRanges(docA, docB, diffOpts)
-  const built = buildDecorationsForChanges(docA, docB, whole.changes)
-  return {
-    decorations: built.decorations,
-    steps: built.steps,
-    coarse: whole.coarse,
-    sectionStatus: null,
-    sectionHeadingText: null,
-    sectionHeadingPos: null
-  }
+  return makeCompareResult(diffSpan(docA, docB, diffOpts))
 }
 
-/**
- * Builds the single active-step highlight decoration for the isolated stepper plugin,
- * avoiding rebuilding the full diff `DecorationSet` and avoiding any `getClientRects()` calls.
- */
 export function buildActiveCompareStepDecoration(
   doc: PMNode,
   step: CompareChangeStep | null | undefined

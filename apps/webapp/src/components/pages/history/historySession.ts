@@ -1,67 +1,123 @@
 import editorConfig from '@components/TipTap/TipTap'
-import * as toast from '@components/toast'
+import { sectionChanges } from '@services/sectionChanges'
 import {
   createInitialHistoryState,
-  INITIAL_HISTORY_COMPARE,
+  exitCompareState,
+  type HistorySessionState,
+  INITIAL_HISTORY_SECTION_SCOPE,
   registerHistorySignOutCleanup,
+  setSectionSidebarFilterState,
+  toggleSectionSubheadingsState,
+  useAuthStore,
   useHistoryStore,
   useStore
 } from '@stores'
 import { useEditor } from '@tiptap/react'
-import { logger } from '@utils/logger'
 import { shouldShowSyncErrorWhileLoading } from '@utils/providerCollabStatus'
 import { adaptHocuspocusProvider } from '@utils/providerStatelessRouter'
-import { useCallback, useEffect, useLayoutEffect } from 'react'
+import { useEffect, useLayoutEffect } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 
 import {
   bindHistoryDecodeCache,
   clearHistoryDecodeCache,
-  type DecodedHistoryVersion,
   decodeHistorySnapshot
 } from './historyDecodeCache'
-import { parseHistoryHash } from './historyShareUrl'
+import { parseHistoryHash, readEffectiveHistoryVersion, useHistoryHash } from './historyShareUrl'
 import { useHistoryCompareDecorations } from './hooks/useHistoryCompareDecorations'
-import { useHistoryPendingCompare } from './hooks/useHistoryPendingCompare'
 import {
+  clearSectionScopeState,
   createHistorySessionController,
   exitHistoryView,
-  HISTORY_RESTORE_TIMEOUT_MS,
-  type HistoryCompareAction,
   type HistorySessionController,
   type InternalHistorySessionController
 } from './session/controller'
-import { applyDecodedToEditor, HISTORY_DECODE_FAILED_MESSAGE } from './session/wireHandlers'
+import { SECTION_TIMELINE_TIMEOUT_MS } from './session/sectionTimeline'
+import { applySnapshotToEditor, hasHistoryItemApplyFailed } from './session/snapshotApply'
 
-export {
-  createHistorySessionController,
-  type DecodedHistoryVersion,
-  HISTORY_RESTORE_TIMEOUT_MS,
-  type HistoryCompareAction,
-  type HistorySessionController
+export { createHistorySessionController, SECTION_TIMELINE_TIMEOUT_MS }
+
+function computeMountHistoryState(
+  prev: HistorySessionState,
+  documentId: string | undefined,
+  rawHash: string,
+  rawSearch: string
+): HistorySessionState {
+  const hashParsed = parseHistoryHash(rawHash)
+  const hashSection = hashParsed.section
+  const effectiveVersion = readEffectiveHistoryVersion(rawHash, rawSearch, hashParsed)
+
+  const keepPending =
+    prev.pendingCompare &&
+    (!documentId || prev.pendingCompare.documentId === documentId) &&
+    !(
+      prev.pendingCompare.kind === 'section' &&
+      hashSection &&
+      prev.pendingCompare.tocId !== hashSection
+    )
+      ? prev.pendingCompare
+      : null
+
+  const keepExistingScope =
+    Boolean(prev.sectionScope.tocId) &&
+    (!documentId ||
+      prev.sectionScope.documentId == null ||
+      prev.sectionScope.documentId === documentId) &&
+    (!hashSection || hashSection === prev.sectionScope.tocId)
+
+  const sectionScope = keepExistingScope
+    ? {
+        ...INITIAL_HISTORY_SECTION_SCOPE,
+        documentId: prev.sectionScope.documentId ?? documentId ?? null,
+        tocId: prev.sectionScope.tocId,
+        headingText: prev.sectionScope.headingText
+      }
+    : hashSection
+      ? { ...INITIAL_HISTORY_SECTION_SCOPE, documentId: documentId ?? null, tocId: hashSection }
+      : INITIAL_HISTORY_SECTION_SCOPE
+
+  // On cold reload (`⌘R`) or Back→Forward on `#history?section=<tocId>` without an explicit
+  // version, seed a section pendingCompare so signed-in readers still get `Last left` diff.
+  const pendingCompare =
+    keepPending ??
+    (hashSection &&
+    effectiveVersion == null &&
+    !hashParsed.versionQueryInvalid &&
+    !hashParsed.compareSince &&
+    documentId
+      ? { kind: 'section' as const, documentId, tocId: hashSection, since: null }
+      : null)
+
+  const returnToHeadingChat =
+    prev.returnToHeadingChat && (!documentId || prev.returnToHeadingChat.documentId === documentId)
+      ? prev.returnToHeadingChat
+      : null
+
+  return createInitialHistoryState({
+    editor: prev.editor,
+    pendingCompare,
+    sectionScope,
+    returnToHeadingChat
+  })
 }
 
 export function resetHistorySessionForMount(documentId: string | undefined): void {
   bindHistoryDecodeCache(documentId)
-  useHistoryStore.setState((s) => {
-    const keepPending =
-      s.pendingCompare && (!documentId || s.pendingCompare.documentId === documentId)
-        ? s.pendingCompare
-        : null
-    return createInitialHistoryState({
-      editor: s.editor,
-      pendingCompare: keepPending
-    })
-  })
+  const rawHash = typeof window !== 'undefined' ? window.location.hash : ''
+  const rawSearch = typeof window !== 'undefined' ? window.location.search : ''
+  useHistoryStore.setState((s) => computeMountHistoryState(s, documentId, rawHash, rawSearch))
 }
 
-function clearHistorySessionOnUnmount(): void {
+export function clearHistorySessionOnUnmount(): void {
   const leavingHistory =
     typeof window !== 'undefined' && !parseHistoryHash(window.location.hash).isHistory
   useHistoryStore.setState((s) =>
     createInitialHistoryState({
       editor: null,
-      pendingCompare: leavingHistory ? null : s.pendingCompare
+      pendingCompare: leavingHistory ? null : s.pendingCompare,
+      sectionScope: leavingHistory ? INITIAL_HISTORY_SECTION_SCOPE : s.sectionScope,
+      returnToHeadingChat: leavingHistory ? null : s.returnToHeadingChat,
+      pendingReturnToc: s.pendingReturnToc
     })
   )
   clearHistoryDecodeCache()
@@ -81,16 +137,43 @@ export const historySession: HistorySessionController = {
   loadOlder() {
     activeSessionController?.loadOlder()
   },
+  loadOlderSectionEdits() {
+    activeSessionController?.loadOlderSectionEdits()
+  },
+  setSectionSidebarFilter(filter) {
+    if (activeSessionController) {
+      activeSessionController.setSectionSidebarFilter(filter)
+      return
+    }
+    setSectionSidebarFilterState(filter)
+  },
+  inspectSectionEdit(entry, options) {
+    activeSessionController?.inspectSectionEdit(entry, options)
+  },
   compare(action) {
     if (activeSessionController) {
       activeSessionController.compare(action)
       return
     }
     if (action.kind === 'exit') {
-      useHistoryStore.setState({ compare: INITIAL_HISTORY_COMPARE })
+      exitCompareState()
     } else if (action.kind === 'show-whole-doc') {
-      useHistoryStore.setState((s) => ({ compare: { ...s.compare, sectionTocId: null } }))
+      historySession.clearSectionScope()
     }
+  },
+  clearSectionScope() {
+    if (activeSessionController) {
+      activeSessionController.clearSectionScope()
+      return
+    }
+    clearSectionScopeState()
+  },
+  toggleSectionSubheadings() {
+    if (activeSessionController) {
+      activeSessionController.toggleSectionSubheadings()
+      return
+    }
+    toggleSectionSubheadingsState()
   },
   restore() {
     activeSessionController?.restore()
@@ -105,11 +188,6 @@ export const historySession: HistorySessionController = {
   decode: decodeHistorySnapshot
 }
 
-/**
- * Single lifecycle hook called once by `DesktopHistory` and `MobileHistory`:
- * creates the read-only TipTap host, binds the stateless controller, hydrates the
- * active snapshot once the editor mounts, and wires pending-compare & diff decorations.
- */
 export function useHistorySession(): void {
   const { hocuspocusProvider, documentId, providerSyncing, providerStatus } = useStore(
     useShallow((s) => ({
@@ -120,14 +198,33 @@ export function useHistorySession(): void {
     }))
   )
 
-  const { storeEditor, active, loading, pendingWatchVersion } = useHistoryStore(
+  const {
+    storeEditor,
+    active,
+    appliedVersion,
+    pendingWatchVersion,
+    pendingCompare,
+    sectionScopeDocId,
+    sectionScopeTocId
+  } = useHistoryStore(
     useShallow((s) => ({
       storeEditor: s.editor,
       active: s.active,
-      loading: s.loading,
-      pendingWatchVersion: s.pendingWatchVersion
+      appliedVersion: s.appliedVersion,
+      pendingWatchVersion: s.pendingWatchVersion,
+      pendingCompare: s.pendingCompare,
+      sectionScopeDocId: s.sectionScope.documentId,
+      sectionScopeTocId: s.sectionScope.tocId
     }))
   )
+
+  const { memberId, authLoading } = useAuthStore(
+    useShallow((s) => ({
+      memberId: s.profile?.id,
+      authLoading: s.loading
+    }))
+  )
+  const historyHash = useHistoryHash()
 
   // Namespaced fold key so snapshot hydration never prunes the live document's saved folds.
   const editor = useEditor(
@@ -136,10 +233,10 @@ export function useHistorySession(): void {
   )
 
   useEffect(() => {
-    if (editor) useHistoryStore.setState({ editor })
+    if (editor) useHistoryStore.setState({ editor, appliedVersion: null })
     return () => {
       if (useHistoryStore.getState().editor === editor) {
-        useHistoryStore.setState({ editor: null })
+        useHistoryStore.setState({ editor: null, appliedVersion: null })
       }
     }
   }, [editor])
@@ -154,7 +251,7 @@ export function useHistorySession(): void {
     if (!providerSyncing) return
     if (!shouldShowSyncErrorWhileLoading(providerStatus)) return
     useHistoryStore.setState({ loading: false })
-  }, [providerSyncing, providerStatus])
+  }, [providerSyncing, providerStatus, hocuspocusProvider, documentId])
 
   useLayoutEffect(() => {
     if (!hocuspocusProvider) return
@@ -171,21 +268,40 @@ export function useHistorySession(): void {
       controller.dispose()
       if (activeSessionController === controller) activeSessionController = null
     }
-  }, [hocuspocusProvider])
+  }, [hocuspocusProvider, documentId])
 
   useEffect(() => {
-    if (!loading || pendingWatchVersion != null || !active?.data || !storeEditor) return
-    const result = applyDecodedToEditor(storeEditor, active)
-    if (result === 'decode_failed') {
-      logger.error('History: decode_failed when applying active (editor became ready)')
-      toast.Error(HISTORY_DECODE_FAILED_MESSAGE)
-      useHistoryStore.setState({ loading: false })
+    if (
+      !active?.data ||
+      !storeEditor ||
+      pendingWatchVersion != null ||
+      appliedVersion === active.version ||
+      hasHistoryItemApplyFailed(active)
+    ) {
       return
     }
-    if (result === 'applied') useHistoryStore.setState({ loading: false })
-  }, [storeEditor, active, loading, pendingWatchVersion])
+    const result = applySnapshotToEditor({
+      editor: storeEditor,
+      item: active,
+      logMessage: 'History: decode_failed when applying active (editor became ready)'
+    })
+    if (result === 'applied') {
+      activeSessionController?.resolvePendingCompare()
+    }
+  }, [storeEditor, active, pendingWatchVersion, appliedVersion])
 
-  const getController = useCallback(() => activeSessionController, [])
-  useHistoryPendingCompare({ documentId, providerKey: hocuspocusProvider, getController })
+  // Clear the TOC / Heading-chat change indicator once History mounts for `(documentId, tocId)`
+  // so aborted pre-navigation never drops the cue, while clicking Back immediately never
+  // re-flashes `SectionChangeLine`.
+  useEffect(() => {
+    if (!documentId || !sectionScopeTocId) return
+    if (sectionScopeDocId && sectionScopeDocId !== documentId) return
+    sectionChanges.markViewed(sectionScopeTocId)
+  }, [documentId, sectionScopeDocId, sectionScopeTocId])
+
+  useEffect(() => {
+    activeSessionController?.syncPendingCompare()
+  }, [hocuspocusProvider, documentId, pendingCompare, historyHash, memberId, authLoading])
+
   useHistoryCompareDecorations()
 }

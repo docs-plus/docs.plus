@@ -227,7 +227,7 @@ function StandardDesktopTocRowTrail({
   const isPinned = unreadCount > 0 || hasPresence
   const isHoverOnlyTrigger = unreadCount === 0 && hasPresence
   const chatTip =
-    unreadCount > 0 ? `${formatCappedCount(unreadCount)} unread — open chat` : 'Chat room'
+    unreadCount > 0 ? `${formatCappedCount(unreadCount)} unread — open chat` : 'Open chat'
 
   return (
     <span className={twMerge('toc__trail-overlay', isPinned && 'toc__trail-overlay--pinned')}>

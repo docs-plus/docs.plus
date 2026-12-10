@@ -2,7 +2,7 @@ import { HEADING_ACTIONS_CLASSES } from '@components/TipTap/extensions/HeadingAc
 import { transactionRequiresTocRebuild } from '@components/toc/utils/headingTransaction'
 import { useCoarsePointer } from '@hooks/useCoarsePointer'
 import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
-import { useFloatingWindowsStore, useStore } from '@stores'
+import { useChatWindowsStore, useStore } from '@stores'
 import { PAD_MAIN_ID } from '@utils/resolveDesktopPadGeometry'
 import { FLOAT_CARD_DEFAULT_WIDTH, solveFloatingTraySlots } from '@utils/solveFloatingTraySlots'
 import { memo, useEffect, useMemo, useRef } from 'react'
@@ -20,15 +20,15 @@ export const DesktopFloatingChatTray = memo(function DesktopFloatingChatTray() {
   const editorW = useDesktopPadGeometry((g) => g.editorWidth)
   const tocW = useDesktopPadGeometry((g) => g.effectiveTocWidth)
   const tocIsRail = useDesktopPadGeometry((g) => g.effectiveTocIsRail)
-  const floating = useFloatingWindowsStore((s) => s.floating)
-  const activeWindowId = useFloatingWindowsStore((s) => s.activeWindowId)
+  const floating = useChatWindowsStore((s) => s.floating)
+  const activeWindowId = useChatWindowsStore((s) => s.activeWindowId)
   const editor = useStore((s) => s.settings.editor.instance)
   const isCoarse = useCoarsePointer()
 
   // Enforce hard viewport open cap (2 at >= 1280px, 1 at < 1280px) on resize.
   useEffect(() => {
     if (editorW <= 0 || floating.length === 0) return
-    useFloatingWindowsStore.getState().clampOpenToViewport(editorW)
+    useChatWindowsStore.getState().clampOpenToViewport(editorW)
   }, [editorW, floating.length])
 
   const openRooms = useMemo(() => floating.filter((w) => !w.shaded), [floating])
@@ -78,9 +78,8 @@ export const DesktopFloatingChatTray = memo(function DesktopFloatingChatTray() {
     }
 
     const occludeButton = (el: HTMLElement) => {
-      if (!el.dataset.floatOccluded) {
-        el.dataset.prevTabIndex = String(el.tabIndex)
-      }
+      if (el.dataset.floatOccluded === 'true') return
+      el.dataset.prevTabIndex = String(el.tabIndex)
       el.dataset.floatOccluded = 'true'
       el.tabIndex = -1
       el.setAttribute('aria-hidden', 'true')
@@ -106,24 +105,30 @@ export const DesktopFloatingChatTray = memo(function DesktopFloatingChatTray() {
           ).map((el) => el.getBoundingClientRect())
         : []
 
+      // Pure read pass: compute occlusion before any DOM attribute mutations to avoid layout thrash.
+      const decisions: Array<{ btn: HTMLElement; shouldOcclude: boolean }> = []
       document.querySelectorAll<HTMLElement>(btnSelector).forEach((btn) => {
         const headingId = btn.dataset.headingId
         if (headingId && openHeadingIds.has(headingId)) {
-          occludeButton(btn)
+          decisions.push({ btn, shouldOcclude: true })
           return
         }
         const r = btn.getBoundingClientRect()
         const occluded = occluderRects.some(
           (o) => r.right > o.left && r.left < o.right && r.bottom > o.top && r.top < o.bottom
         )
-        if (occluded) occludeButton(btn)
-        else restoreButton(btn)
+        decisions.push({ btn, shouldOcclude: occluded })
       })
+
+      for (const { btn, shouldOcclude } of decisions) {
+        if (shouldOcclude) occludeButton(btn)
+        else restoreButton(btn)
+      }
     }
 
     let pendingRaf = 0
     const scheduleSyncOcclusion = () => {
-      if (pendingRaf) window.cancelAnimationFrame(pendingRaf)
+      if (pendingRaf) return
       pendingRaf = window.requestAnimationFrame(() => {
         pendingRaf = 0
         syncOcclusion()
@@ -141,15 +146,15 @@ export const DesktopFloatingChatTray = memo(function DesktopFloatingChatTray() {
     }
 
     scheduleSyncOcclusion()
-    padMain?.addEventListener('scroll', syncOcclusion, { passive: true })
-    window.addEventListener('resize', syncOcclusion, { passive: true })
+    padMain?.addEventListener('scroll', scheduleSyncOcclusion, { passive: true })
+    window.addEventListener('resize', scheduleSyncOcclusion, { passive: true })
     if (editor && !editor.isDestroyed) {
       editor.on('transaction', onTransaction)
     }
     return () => {
       if (pendingRaf) window.cancelAnimationFrame(pendingRaf)
-      padMain?.removeEventListener('scroll', syncOcclusion)
-      window.removeEventListener('resize', syncOcclusion)
+      padMain?.removeEventListener('scroll', scheduleSyncOcclusion)
+      window.removeEventListener('resize', scheduleSyncOcclusion)
       if (editor && !editor.isDestroyed) {
         editor.off('transaction', onTransaction)
       }

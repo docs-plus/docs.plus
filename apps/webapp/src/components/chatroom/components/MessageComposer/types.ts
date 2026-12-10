@@ -1,6 +1,12 @@
+import type { ChatroomSurface } from '@components/chatroom/types/chatroom.types'
+import type { SendDraft, SendResult } from '@components/chatroom/types/send.types'
 import type { DocSelectionRange } from '@components/TipTap/hyperlinkPopovers/types'
 import type { HyperlinkAttributes } from '@docs.plus/extension-hyperlink'
 import type { Editor } from '@tiptap/core'
+import type { Editor as ReactEditor } from '@tiptap/react'
+import type { CommentMessageMemory, ComposerMessageMemory, MessageMediaKind } from '@types'
+
+import type { ComposerAttachmentActions } from './context/ComposerAttachmentActionsContext'
 
 export type ComposerLinkPhase = 'idle' | 'preview' | 'create' | 'edit'
 
@@ -36,6 +42,50 @@ export type ComposerModeEdge = {
   to: ComposerModeKind
   draftLoad: 'keep' | 'fill' | 'replace'
   discardModeAdded: boolean
+}
+
+export type ComposerAttachmentDraft = {
+  id: string
+  path: string
+  name?: string
+  size?: number
+  type: MessageMediaKind
+}
+
+export type UseTiptapEditorArgs = {
+  onSubmit: () => void
+  onTextUpdate: (editor: ReactEditor) => void
+  workspaceId?: string
+  channelId: string
+  windowId?: string
+  submitOnEnter?: boolean
+  /** Chatroom surface — not `settings.editor.isMobile`, which is set in an effect after first paint. */
+  isComposerMobile?: boolean
+}
+
+export type UseComposerSessionArgs = {
+  windowId: string
+  channelId: string
+  workspaceId?: string
+  user: { id?: string } | null
+  contextSend: (draft: SendDraft) => Promise<SendResult>
+  isMobile: boolean
+  surface?: ChatroomSurface
+  editorRef: React.RefObject<HTMLDivElement | null>
+}
+
+export type ComposerSessionResult = {
+  editor: ReactEditor | null
+  replyMessageMemory: ComposerMessageMemory | null | undefined
+  editMessageMemory: ComposerMessageMemory | null | undefined
+  commentMessageMemory: CommentMessageMemory | null | undefined
+  setEditMsgMemory: (channelId: string, value: ComposerMessageMemory | null) => void
+  setReplyMsgMemory: (channelId: string, value: ComposerMessageMemory | null) => void
+  setCommentMsgMemory: (channelId: string, value: CommentMessageMemory | null) => void
+  submitMessage: (e?: { preventDefault?: () => void }) => Promise<void>
+  canSend: boolean
+  isEmojiOnly: boolean
+  attachmentActions: ComposerAttachmentActions
 }
 
 type VoicePoint = { x: number; y: number }

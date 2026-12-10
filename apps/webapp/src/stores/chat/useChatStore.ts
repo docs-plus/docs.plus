@@ -1,5 +1,5 @@
 import type { TAggregateChannelData } from '@api'
-import type { Channel as TChannel, TChannelSettings, TMsgRow } from '@types'
+import type { Channel as TChannel, TMsgRow } from '@types'
 import { enableMapSet } from 'immer'
 import { create } from 'zustand'
 
@@ -8,14 +8,10 @@ import channelMembersStore from './channelMembersStore'
 import channelPinnedMessagesStore from './channelPinnedMessagesStore'
 import channelUnreadSlice, {
   collectDirtyHeadingsForChannel,
+  firstOrNull,
+  isChannelSuppressed,
   syncHeadingIndexForUpsert
 } from './channelUnreadSlice'
-import chatRoom, {
-  type CommitChatRoomCloseOptions,
-  type CommitChatRoomOpenPatch,
-  createEmptyChatRoom,
-  type TChatRoom
-} from './chatroom'
 import emojiPickerStore from './emojiPickerStore'
 import peerReadCursorStore from './peerReadCursorStore'
 import workspaceSettingsStore from './workspaceSettingsStore'
@@ -27,17 +23,14 @@ export interface IStore
     ReturnType<typeof channelMembersStore>,
     ReturnType<typeof channelPinnedMessagesStore>,
     ReturnType<typeof channelUnreadSlice>,
-    ReturnType<typeof chatRoom>,
     ReturnType<typeof workspaceSettingsStore>,
     ReturnType<typeof bookmark>,
     ReturnType<typeof emojiPickerStore>,
     ReturnType<typeof peerReadCursorStore> {
   /** Atomically lands channel metadata, membership, pins, and peer read cursor in 1 set(). */
   bootstrapChannel: (channelId: string, channelData: TAggregateChannelData, userId?: string) => void
-  /** Atomically commits chatRoom + optional comment memory without proxying TipTap Editor or DOM nodes. */
-  commitChatRoomOpen: (patch: CommitChatRoomOpenPatch) => void
-  /** Atomically resets chatRoom and optionally clears composer memories in 1 set(). */
-  commitChatRoomClose: (options?: CommitChatRoomCloseOptions) => void
+  /** Atomically clears reply/edit/comment composer memories for the provided channel/heading keys in 1 set(). */
+  clearChannelComposerMemories: (keys: readonly (string | null | undefined)[]) => void
   /** Atomically clears optimisticUnread + peerReadSeq + tail suppression for a closing room in 1 set(). */
   detachChannelUnreadSession: (channelId: string) => void
   /** Atomically applies channel_members row + unread sync in 1 set(). */
@@ -57,7 +50,6 @@ export const useChatStore = create<IStore>((...props) => {
     ...workspaceSettingsStore(...props),
     ...channelMembersStore(...props),
     ...channelPinnedMessagesStore(...props),
-    ...chatRoom(...props),
     ...channelUnreadSlice(...props),
     ...bookmark(...props),
     ...emojiPickerStore(...props),
@@ -75,10 +67,7 @@ export const useChatStore = create<IStore>((...props) => {
           ...channelInfo,
           id: channelInfo.id ?? prev?.id ?? channelId
         }
-        if (
-          current.unreadSuppressedChannelIds.has(channelId) ||
-          current.unreadSuppressedChannelId === channelId
-        ) {
+        if (isChannelSuppressed(current, channelId)) {
           next.unread_message_count = 0
         }
         const nextChannels = new Map(current.channels)
@@ -133,91 +122,33 @@ export const useChatStore = create<IStore>((...props) => {
       set(patch)
     },
 
-    // Plain object `set()` (not an immer recipe): keeps TipTap `Editor` and DOM `focusOrigin`
-    // unproxied while landing chatRoom + commentMessageMemory in a single atomic transaction.
-    commitChatRoomOpen: (patch) => {
+    clearChannelComposerMemories: (keys) => {
+      const uniqueKeys = Array.from(new Set(keys.filter((key): key is string => Boolean(key))))
+      if (uniqueKeys.length === 0) return
+
       const current = get()
-      const prev = current.chatRoom
-      const isSameHeading = prev.headingId === patch.headingId
-
-      const nextRoom: TChatRoom = {
-        ...prev,
-        headingId: patch.headingId,
-        documentId: patch.documentId,
-        channelId: isSameHeading ? prev.channelId : undefined,
-        headingPath: isSameHeading ? prev.headingPath : [],
-        // Only seed mobile paneMode on a fresh open; switching headings preserves `half`.
-        paneMode: prev.paneMode === 'closed' ? 'expanded' : prev.paneMode,
-        // Every open overwrites the focus request so stale requests never fire on a later composer.
-        composerFocusRequest: patch.composerFocusRequest,
-        jumpRequest: patch.jumpRequest ?? (isSameHeading ? prev.jumpRequest : undefined),
-        fetchMsgsFromId: patch.jumpRequest
-          ? prev.fetchMsgsFromId
-          : patch.fetchMsgsFromId !== undefined || !isSameHeading
-            ? patch.fetchMsgsFromId
-            : prev.fetchMsgsFromId
-      }
-
-      let nextWorkspaceSettings: { channels: Map<string, TChannelSettings> } | undefined
-      if (patch.commentMemory) {
-        const memoryKey = (isSameHeading ? prev.channelId : undefined) || patch.headingId
-        const nextChannels = new Map(current.workspaceSettings.channels)
-        const existing = nextChannels.get(memoryKey) ?? {}
-        nextChannels.set(memoryKey, {
-          ...existing,
-          replyMessageMemory: null,
-          editMessageMemory: null,
-          commentMessageMemory: {
-            ...patch.commentMemory,
-            channel_id: memoryKey
-          }
-        })
-        nextWorkspaceSettings = { channels: nextChannels }
-      }
-
-      set({
-        chatRoom: nextRoom,
-        ...(nextWorkspaceSettings ? { workspaceSettings: nextWorkspaceSettings } : {})
-      })
-    },
-
-    commitChatRoomClose: (options) => {
-      const current = get()
-      const { headingId, channelId } = current.chatRoom
-      let nextWorkspaceSettings: { channels: Map<string, TChannelSettings> } | undefined
-
-      if (options?.clearMemories) {
-        const keysToClear = Array.from(
-          new Set([headingId, channelId].filter((key): key is string => Boolean(key)))
-        )
-        if (keysToClear.length > 0) {
-          const nextChannels = new Map(current.workspaceSettings.channels)
-          let mutated = false
-          for (const key of keysToClear) {
-            const existing = nextChannels.get(key)
-            if (!existing) continue
-            if (
-              existing.replyMessageMemory ||
-              existing.editMessageMemory ||
-              existing.commentMessageMemory
-            ) {
-              nextChannels.set(key, {
-                ...existing,
-                replyMessageMemory: null,
-                editMessageMemory: null,
-                commentMessageMemory: null
-              })
-              mutated = true
-            }
-          }
-          if (mutated) nextWorkspaceSettings = { channels: nextChannels }
+      const nextChannels = new Map(current.workspaceSettings.channels)
+      let mutated = false
+      for (const key of uniqueKeys) {
+        const existing = nextChannels.get(key)
+        if (!existing) continue
+        if (
+          existing.replyMessageMemory ||
+          existing.editMessageMemory ||
+          existing.commentMessageMemory
+        ) {
+          nextChannels.set(key, {
+            ...existing,
+            replyMessageMemory: null,
+            editMessageMemory: null,
+            commentMessageMemory: null
+          })
+          mutated = true
         }
       }
-
-      set({
-        chatRoom: createEmptyChatRoom(),
-        ...(nextWorkspaceSettings ? { workspaceSettings: nextWorkspaceSettings } : {})
-      })
+      if (mutated) {
+        set({ workspaceSettings: { channels: nextChannels } })
+      }
     },
 
     detachChannelUnreadSession: (channelId) => {
@@ -225,9 +156,7 @@ export const useChatStore = create<IStore>((...props) => {
       const current = get()
       const hadOptimistic = current.optimisticUnread.has(channelId)
       const hadPeerSeq = current.peerReadSeq.has(channelId)
-      const wasSuppressed =
-        current.unreadSuppressedChannelIds.has(channelId) ||
-        current.unreadSuppressedChannelId === channelId
+      const wasSuppressed = isChannelSuppressed(current, channelId)
       if (!hadOptimistic && !hadPeerSeq && !wasSuppressed) return
 
       const nextOptimistic = hadOptimistic
@@ -240,13 +169,7 @@ export const useChatStore = create<IStore>((...props) => {
 
       const nextSuppressedIds = wasSuppressed ? new Set(current.unreadSuppressedChannelIds) : null
       nextSuppressedIds?.delete(channelId)
-      let nextSuppressedSingle: string | null = null
-      if (nextSuppressedIds) {
-        for (const id of nextSuppressedIds) {
-          nextSuppressedSingle = id
-          break
-        }
-      }
+      const nextSuppressedSingle = nextSuppressedIds ? firstOrNull(nextSuppressedIds) : null
 
       const unreadChanged = hadOptimistic || wasSuppressed
       const row = current.channels.get(channelId)
@@ -290,10 +213,7 @@ export const useChatStore = create<IStore>((...props) => {
         return
       }
 
-      const suppressed =
-        current.unreadSuppressedChannelIds.has(channelId) ||
-        current.unreadSuppressedChannelId === channelId
-      const effectiveUnread = suppressed ? 0 : Math.max(0, unreadCount)
+      const effectiveUnread = isChannelSuppressed(current, channelId) ? 0 : Math.max(0, unreadCount)
       const nextChannels = new Map(current.channels)
       const nextRow = { ...prevRow, unread_message_count: effectiveUnread }
       nextChannels.set(channelId, nextRow)

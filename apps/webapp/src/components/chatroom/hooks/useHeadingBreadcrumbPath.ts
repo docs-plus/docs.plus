@@ -1,40 +1,34 @@
 import { transactionRequiresTocRebuild } from '@components/toc/utils/headingTransaction'
-import { selectDocumentId, useChatStore, useStore } from '@stores'
+import {
+  type ChatWindowBreadcrumb,
+  DOCKED_WINDOW_ID,
+  selectDocumentId,
+  selectWindowById,
+  useChatWindowsStore,
+  useStore
+} from '@stores'
 import type { Transaction } from '@tiptap/pm/state'
 import throttle from 'lodash/throttle'
 import { useEffect, useState } from 'react'
 
-import { type HeadingBreadcrumbItem, resolveHeadingBreadcrumbs } from '../utils/buildHeadingPath'
+import { resolveHeadingBreadcrumbs } from '../utils/buildHeadingPath'
 
 const BREADCRUMB_SYNC_THROTTLE_MS = 150
-
-const sameBreadcrumbPath = (
-  prev: readonly HeadingBreadcrumbItem[],
-  next: readonly HeadingBreadcrumbItem[]
-): boolean => {
-  if (prev.length !== next.length) return false
-  for (let i = 0; i < prev.length; i++) {
-    if (
-      prev[i]?.id !== next[i]?.id ||
-      prev[i]?.text !== next[i]?.text ||
-      prev[i]?.url !== next[i]?.url
-    ) {
-      return false
-    }
-  }
-  return true
-}
+const EMPTY_BREADCRUMBS: ChatWindowBreadcrumb[] = []
 
 /**
- * Keeps `useChatStore.chatRoom.headingPath` synced with the live ProseMirror document
+ * Keeps `useChatWindowsStore`'s window `headingPath` synced with the live ProseMirror document
  * for the active heading and returns it (`null` while resolving, `[]` when confirmed
  * removed). Subscribes to heading-affecting transactions so live collaborator renames,
  * moves, and deletes stay in sync with the TOC.
  */
-export const useHeadingBreadcrumbPath = (): HeadingBreadcrumbItem[] | null => {
-  const setOrUpdateChatRoom = useChatStore((state) => state.setOrUpdateChatRoom)
-  const headingId = useChatStore((state) => state.chatRoom.headingId)
-  const storeHeadingPath = useChatStore((state) => state.chatRoom.headingPath)
+export const useHeadingBreadcrumbPath = (
+  windowId: string = DOCKED_WINDOW_ID
+): ChatWindowBreadcrumb[] | null => {
+  const headingId = useChatWindowsStore((state) => selectWindowById(state, windowId)?.headingId)
+  const storeHeadingPath = useChatWindowsStore(
+    (state) => selectWindowById(state, windowId)?.headingPath ?? EMPTY_BREADCRUMBS
+  )
   const [resolvedHeadingId, setResolvedHeadingId] = useState<string | null>(null)
 
   const workspaceId = useStore(selectDocumentId)
@@ -52,10 +46,7 @@ export const useHeadingBreadcrumbPath = (): HeadingBreadcrumbItem[] | null => {
     const sync = () => {
       if (editor.isDestroyed) return
       const next = resolveHeadingBreadcrumbs(editor, headingId) ?? []
-      const current = useChatStore.getState().chatRoom.headingPath
-      if (!sameBreadcrumbPath(current, next)) {
-        setOrUpdateChatRoom('headingPath', next)
-      }
+      useChatWindowsStore.getState().setWindowHeadingPath(windowId, headingId, next)
       setResolvedHeadingId(headingId)
     }
 
@@ -75,7 +66,7 @@ export const useHeadingBreadcrumbPath = (): HeadingBreadcrumbItem[] | null => {
       editor.off('transaction', onTransaction)
       throttledSync.cancel()
     }
-  }, [headingId, editor, providerSyncing, loading, workspaceId, setOrUpdateChatRoom])
+  }, [windowId, headingId, editor, providerSyncing, loading, workspaceId])
 
   if (!headingId || headingId === workspaceId || resolvedHeadingId !== headingId) {
     return null

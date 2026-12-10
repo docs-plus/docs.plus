@@ -12,7 +12,12 @@ import { MOTION_OVERLAY_IN_MS, prefersReducedMotion } from '@utils/motion'
 
 import { dismissComposerOverlaysBeforeMention } from './dismissComposerOverlays'
 import MentionList, { type MentionListRef } from './MentionList'
-import { MENTION_LISTBOX_ID, setMentionPopupOpen, syncMentionPickerActive } from './mentionTypes'
+import {
+  MENTION_LISTBOX_ID,
+  setActiveMentionEditor,
+  setMentionPopupOpen,
+  syncMentionPickerActive
+} from './mentionTypes'
 
 type MentionSuggestionRenderProps = {
   editor: Editor
@@ -44,6 +49,7 @@ export default {
     let editorDom: HTMLElement | null = null
 
     const destroyPopup = () => {
+      setActiveMentionEditor(null)
       setMentionPopupOpen(false)
       cleanup?.()
       cleanup = null
@@ -85,6 +91,7 @@ export default {
         document.body.appendChild(popup)
         editorDom = props.editor.view.dom
         editorDom.setAttribute('aria-controls', MENTION_LISTBOX_ID)
+        setActiveMentionEditor(props.editor)
         setMentionPopupOpen(true)
 
         const virtualElement = {

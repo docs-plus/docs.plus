@@ -4,21 +4,23 @@ import { useHistorySession } from '../historySession'
 import HistorySidebar from '../HistorySidebar'
 import Toolbar from './Toolbar'
 
-const DesktopHistory = () => {
+function HistorySessionBridge() {
   useHistorySession()
-
-  return (
-    <div className="pad tiptap history_editor flex h-full min-h-0 flex-col overflow-hidden bg-[var(--pad-well)] motion-safe:animate-[doc-content-in_200ms_ease-out_both]">
-      <div className="editor relative flex min-h-0 min-w-0 flex-1 flex-row justify-around align-top">
-        <div className="mainWrapper relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden align-top">
-          <Toolbar />
-          <HistoryCompareBanner />
-          <HistoryEditorContent variant="desktop" />
-        </div>
-        <HistorySidebar />
-      </div>
-    </div>
-  )
+  return null
 }
+
+const DesktopHistory = () => (
+  <div className="pad tiptap history_editor flex h-full min-h-0 flex-col overflow-hidden bg-[var(--pad-well)] motion-safe:animate-[doc-content-in_200ms_ease-out_both]">
+    <HistorySessionBridge />
+    <div className="editor relative flex min-h-0 min-w-0 flex-1 flex-row justify-around align-top">
+      <div className="mainWrapper relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden align-top">
+        <Toolbar />
+        <HistoryCompareBanner />
+        <HistoryEditorContent variant="desktop" />
+      </div>
+      <HistorySidebar />
+    </div>
+  </div>
+)
 
 export default DesktopHistory
