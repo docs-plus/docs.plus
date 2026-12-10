@@ -262,20 +262,21 @@ The section card has a chat button that opens that heading's chatroom. Tab moves
 
 ## The row's menu
 
-**Right-click a row for its menu** — try it here. This page shows four entries:
+**Right-click a row for its menu** — try it here. This page shows five entries in two groups:
 
-| Entry         | What it does                                                                                     |
-| ------------- | ------------------------------------------------------------------------------------------------ |
-| Chat room     | Opens the chatroom on that heading                                                               |
-| Fold section  | Folds it. On a folded row, it reads Unfold section                                               |
-| Focus section | Writes the heading text into the address as the only filter term                                 |
-| Copy link     | Puts a link to that heading on your clipboard. The copied link scrolls there on a cold page load |
+| Entry           | What it does                                                                                             |
+| --------------- | -------------------------------------------------------------------------------------------------------- |
+| Open chat       | Opens the chatroom on that heading. When that chatroom is open, it reads Close chat                      |
+| Fold            | Folds the section. On a folded row, it reads Unfold                                                      |
+| Focus section   | Writes the heading text into the address as the only filter term                                         |
+| Copy link       | Puts a link to that heading on your clipboard. The copied link scrolls there on a cold page load         |
+| Section history | Opens Version History focused on that section, folding unrelated sections so you can inspect its changes |
 
 Paste the copied link into a rich text editor, and its text names the heading and the headings above it, like a breadcrumb. It never carries the filter or the chatroom you have open — try it here.
 
 On a focused row, Shift+F10 or the Menu key opens the same menu — try it here.
 
-A document you can edit adds a fifth entry, **Delete section**. ==It removes the whole section, body text and media with it.== It asks you to confirm first.
+A document you can edit adds a sixth entry, **Delete section**, separated at the bottom. ==It removes the whole section, body text and media with it.== It asks you to confirm first.
 
 The menu is desktop only. The document title row at the top has none.
 
