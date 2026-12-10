@@ -9,6 +9,8 @@ import {
   documentAccessChannel,
   type DocumentAccessEvent,
   handleDocumentAccessEvent,
+  isConnectionEvicted,
+  isRoomSealed,
   publishDocumentAccessEvent,
   sendToLocalConnections
 } from '../accessRealtime'
@@ -254,5 +256,101 @@ describe('handleDocumentAccessEvent', () => {
 
     expect(u1.sent).toEqual([])
     expect(u2.sent).toEqual([{ type: 'accessRemoved' }])
+  })
+
+  test('stamps isConnectionEvicted synchronously before close runs while sparing kept sockets', () => {
+    const owner = makeConnection('owner-1', false)
+    const evicted = makeConnection('peer-2', false)
+    let evictedInsideClose = false
+    evicted.webSocket.close = (code, reason) => {
+      evictedInsideClose = isConnectionEvicted(evicted)
+      evicted.wsClosed.push({ code, reason })
+    }
+    const doc = makeDocument([owner, evicted])
+
+    expect(isConnectionEvicted(owner)).toBe(false)
+    expect(isConnectionEvicted(evicted)).toBe(false)
+
+    handleDocumentAccessEvent(
+      doc,
+      'doc-access-1',
+      sampleEvent({ action: 'access-removed', userIds: ['peer-2'] })
+    )
+
+    expect(evictedInsideClose).toBe(true)
+    expect(isConnectionEvicted(evicted)).toBe(true)
+    expect(isConnectionEvicted(owner)).toBe(false)
+
+    // Purged delete stamps both sealed room and evicted connections before close().
+    let deletedInsideClose = false
+    owner.close = () => {
+      deletedInsideClose = isConnectionEvicted(owner)
+      owner.closed += 1
+    }
+    handleDocumentAccessEvent(doc, 'doc-access-1', sampleEvent({ deleted: true, purged: true }))
+    expect(isRoomSealed(doc)).toBe(true)
+    expect(deletedInsideClose).toBe(true)
+    expect(isConnectionEvicted(owner)).toBe(true)
+  })
+
+  test('continues evicting and closing remaining sockets when an earlier socket throws in sendStateless or close', () => {
+    // 1. access-removed: socket #1 throws in both sendStateless and webSocket.close; socket #2 still evicted.
+    const throwingPeer = makeConnection('peer-1', false)
+    throwingPeer.sendStateless = () => {
+      throw new Error('socket already closed')
+    }
+    throwingPeer.webSocket.close = () => {
+      throw new Error('close failed')
+    }
+    const survivorPeer = makeConnection('peer-2', false)
+    const doc1 = makeDocument([throwingPeer, survivorPeer])
+
+    handleDocumentAccessEvent(doc1, 'doc-access-1', sampleEvent({ action: 'access-removed' }))
+
+    expect(isConnectionEvicted(throwingPeer)).toBe(true)
+    expect(throwingPeer.readOnly).toBe(true)
+    expect(isConnectionEvicted(survivorPeer)).toBe(true)
+    expect(survivorPeer.readOnly).toBe(true)
+    expect(survivorPeer.sent).toEqual([{ type: 'accessRemoved' }])
+    expect(survivorPeer.wsClosed).toEqual([
+      { code: ACCESS_REMOVED_CLOSE_CODE, reason: ACCESS_REMOVED_CLOSE_REASON }
+    ])
+
+    // 2. deleted: socket #1 throws in sendStateless and close; socket #2 still gets deleted frame and close.
+    const deadOnDelete = makeConnection('owner-1', false)
+    deadOnDelete.sendStateless = () => {
+      throw new Error('write EPIPE')
+    }
+    deadOnDelete.close = () => {
+      throw new Error('close threw')
+    }
+    const peerOnDelete = makeConnection('peer-3', false)
+    const doc2 = makeDocument([deadOnDelete, peerOnDelete])
+
+    handleDocumentAccessEvent(doc2, 'doc-access-1', sampleEvent({ deleted: true, purged: true }))
+
+    expect(isConnectionEvicted(deadOnDelete)).toBe(true)
+    expect(deadOnDelete.readOnly).toBe(true)
+    expect(isConnectionEvicted(peerOnDelete)).toBe(true)
+    expect(peerOnDelete.readOnly).toBe(true)
+    expect(peerOnDelete.sent).toEqual([{ type: 'deleted', state: true }])
+    expect(peerOnDelete.closed).toBe(1)
+
+    // 3. legacy isPrivate: socket #1 throws in sendStateless; still stamped evicted and socket #2 closed.
+    const deadOnPrivate = makeConnection('peer-4', false)
+    deadOnPrivate.sendStateless = () => {
+      throw new Error('broken pipe')
+    }
+    const peerOnPrivate = makeConnection('peer-5', false)
+    const doc3 = makeDocument([deadOnPrivate, peerOnPrivate])
+
+    handleDocumentAccessEvent(doc3, 'doc-access-1', sampleEvent({ isPrivate: true }))
+
+    expect(isConnectionEvicted(deadOnPrivate)).toBe(true)
+    expect(deadOnPrivate.readOnly).toBe(true)
+    expect(deadOnPrivate.closed).toBe(1)
+    expect(isConnectionEvicted(peerOnPrivate)).toBe(true)
+    expect(peerOnPrivate.sent).toEqual([{ type: 'private', state: true, ownerId: 'owner-1' }])
+    expect(peerOnPrivate.closed).toBe(1)
   })
 })

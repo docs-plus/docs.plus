@@ -75,6 +75,7 @@ const makeSectionPrisma = (rows: VersionFixture[], options?: { throwOnQuery?: bo
       }
 
       stats.scanPages += 1
+      expect(sql).toContain('jsonb_typeof(d."sectionPrints") = \'object\'')
       const [tocId, documentId, anchorVersion, cursorMaxVersion, pageSize] = values as [
         string,
         string,

@@ -62,6 +62,51 @@ const sealedRooms = new WeakSet<object>()
 /** A purged room whose forced close-time flush must not recreate the metadata row. */
 export const isRoomSealed = (document: object): boolean => sealedRooms.has(document)
 
+// Keyed on the Connection instance so evicted sockets are rejected synchronously before close drains.
+const evictedConnections = new WeakSet<object>()
+
+/** True once an access-revocation, access-change, or delete handler has begun closing this socket. */
+export const isConnectionEvicted = (connection: object): boolean =>
+  evictedConnections.has(connection)
+
+type RoomConnection = ReturnType<Document['getConnections']>[number]
+
+const ACCESS_REMOVED_FRAME = JSON.stringify({ type: 'accessRemoved' })
+
+const trySendStateless = (conn: RoomConnection, payload: string): void => {
+  try {
+    conn.sendStateless(payload)
+  } catch {
+    // Closing or dead socket — never abort delivery or eviction for remaining room members.
+  }
+}
+
+const tryCloseSocket = (conn: RoomConnection, code?: number, reason?: string): void => {
+  try {
+    if (code !== undefined && conn.webSocket) {
+      conn.webSocket.close(code, reason)
+    } else {
+      conn.close()
+    }
+  } catch {
+    // Closing or dead socket — never abort eviction for remaining room members.
+  }
+}
+
+const forEachNonOwnerTarget = (
+  document: Document,
+  ownerId: string | null,
+  targets: ReadonlySet<string> | null,
+  fn: (conn: RoomConnection, sub: unknown) => void
+): void => {
+  for (const conn of document.getConnections()) {
+    const sub = conn.context?.user?.sub
+    if (ownerId != null && sub === ownerId) continue
+    if (targets && (typeof sub !== 'string' || !targets.has(sub))) continue
+    fn(conn, sub)
+  }
+}
+
 // Send to local connections only so multi-replica rooms do not duplicate Redis frames (#758).
 export const sendToLocalConnections = (
   document: Document,
@@ -70,31 +115,20 @@ export const sendToLocalConnections = (
 ) => {
   const targets = userIds ? new Set(userIds) : null
   const payload = JSON.stringify(frame)
-  for (const connection of document.getConnections()) {
+  for (const conn of document.getConnections()) {
     if (targets) {
-      const sub = connection.context?.user?.sub
+      const sub = conn.context?.user?.sub
       if (typeof sub !== 'string' || !targets.has(sub)) continue
     }
-    connection.sendStateless(payload)
+    trySendStateless(conn, payload)
   }
 }
 
-const closeSocketWithCode = (
-  connection: ReturnType<Document['getConnections']>[number],
-  code: number,
-  reason: string
-) => {
-  if (connection.webSocket) {
-    connection.webSocket.close(code, reason)
-  } else {
-    connection.close()
-  }
-}
-
-const evictConnection = (connection: ReturnType<Document['getConnections']>[number]) => {
-  connection.readOnly = true
-  connection.sendStateless(JSON.stringify({ type: 'accessRemoved' }))
-  closeSocketWithCode(connection, ACCESS_REMOVED_CLOSE_CODE, ACCESS_REMOVED_CLOSE_REASON)
+const evictConnection = (conn: RoomConnection): void => {
+  evictedConnections.add(conn)
+  conn.readOnly = true
+  trySendStateless(conn, ACCESS_REMOVED_FRAME)
+  tryCloseSocket(conn, ACCESS_REMOVED_CLOSE_CODE, ACCESS_REMOVED_CLOSE_REASON)
 }
 
 /** Applies access updates, targeted 4410 reconnects, or 4409 evictions on local sockets. */
@@ -105,8 +139,13 @@ export function handleDocumentAccessEvent(
 ): void {
   if (data.deleted === true) {
     if (data.purged === true) sealedRooms.add(document)
-    sendToLocalConnections(document, { type: 'deleted', state: true })
-    for (const connection of document.getConnections()) connection.close()
+    const deletedFrame = JSON.stringify({ type: 'deleted', state: true })
+    for (const conn of document.getConnections()) {
+      evictedConnections.add(conn)
+      conn.readOnly = true
+      trySendStateless(conn, deletedFrame)
+      tryCloseSocket(conn)
+    }
     redisLogger.info({ documentId, sealed: data.purged === true }, 'Closed deleted document room')
     return
   }
@@ -118,12 +157,7 @@ export function handleDocumentAccessEvent(
 
   if (data.action === 'access-removed') {
     const targets = data.userIds ? new Set(data.userIds) : null
-    for (const connection of document.getConnections()) {
-      const sub = connection.context?.user?.sub
-      if (data.ownerId != null && sub === data.ownerId) continue
-      if (targets && (typeof sub !== 'string' || !targets.has(sub))) continue
-      evictConnection(connection)
-    }
+    forEachNonOwnerTarget(document, data.ownerId, targets, evictConnection)
     redisLogger.info({ documentId, targeted: Boolean(targets) }, 'Evicted removed document sockets')
     return
   }
@@ -133,31 +167,28 @@ export function handleDocumentAccessEvent(
     if (data.ownerId) kept.add(data.ownerId)
     const changed = data.changedUserIds ? new Set<string>(data.changedUserIds) : null
 
-    for (const connection of document.getConnections()) {
-      const sub = connection.context?.user?.sub
-      if (data.ownerId != null && sub === data.ownerId) continue
+    forEachNonOwnerTarget(document, data.ownerId, null, (conn, sub) => {
       if (typeof sub !== 'string' || !kept.has(sub)) {
-        evictConnection(connection)
-        continue
+        evictConnection(conn)
+        return
       }
       if (!changed || changed.has(sub)) {
-        connection.readOnly = true
-        closeSocketWithCode(connection, ACCESS_CHANGED_CLOSE_CODE, ACCESS_CHANGED_CLOSE_REASON)
+        evictedConnections.add(conn)
+        conn.readOnly = true
+        tryCloseSocket(conn, ACCESS_CHANGED_CLOSE_CODE, ACCESS_CHANGED_CLOSE_REASON)
       }
-    }
+    })
     redisLogger.info({ documentId, keptCount: kept.size }, 'Applied invite-only transition')
     return
   }
 
   if (data.action === 'access-changed') {
     const targets = data.userIds ? new Set(data.userIds) : null
-    for (const connection of document.getConnections()) {
-      const sub = connection.context?.user?.sub
-      if (data.ownerId != null && sub === data.ownerId) continue
-      if (targets && (typeof sub !== 'string' || !targets.has(sub))) continue
-      if (typeof data.readOnly === 'boolean') connection.readOnly = data.readOnly
-      closeSocketWithCode(connection, ACCESS_CHANGED_CLOSE_CODE, ACCESS_CHANGED_CLOSE_REASON)
-    }
+    forEachNonOwnerTarget(document, data.ownerId, targets, (conn) => {
+      evictedConnections.add(conn)
+      if (typeof data.readOnly === 'boolean') conn.readOnly = data.readOnly
+      tryCloseSocket(conn, ACCESS_CHANGED_CLOSE_CODE, ACCESS_CHANGED_CLOSE_REASON)
+    })
     redisLogger.info({ documentId, targeted: Boolean(targets) }, 'Closed sockets for access change')
     return
   }
@@ -165,11 +196,12 @@ export function handleDocumentAccessEvent(
   if (typeof data.readOnly === 'boolean') {
     const readOnly = data.readOnly
     sendToLocalConnections(document, { type: 'readOnly', state: readOnly })
-    for (const connection of document.getConnections()) {
-      const isAffected = data.ownerId == null || connection.context?.user?.sub !== data.ownerId
-      connection.readOnly = readOnly && isAffected
+    for (const conn of document.getConnections()) {
+      const isAffected = data.ownerId == null || conn.context?.user?.sub !== data.ownerId
+      conn.readOnly = readOnly && isAffected
       if (isAffected && data.isPrivate !== true) {
-        closeSocketWithCode(connection, ACCESS_CHANGED_CLOSE_CODE, ACCESS_CHANGED_CLOSE_REASON)
+        evictedConnections.add(conn)
+        tryCloseSocket(conn, ACCESS_CHANGED_CLOSE_CODE, ACCESS_CHANGED_CLOSE_REASON)
       }
     }
   }
@@ -180,14 +212,17 @@ export function handleDocumentAccessEvent(
     const kept = new Set<string>(keptGrantees)
     if (ownerId) kept.add(ownerId)
     const privateFrame = JSON.stringify({ type: 'private', state: true, ownerId })
-    for (const connection of document.getConnections()) {
-      const sub = connection.context?.user?.sub
+    for (const conn of document.getConnections()) {
+      const sub = conn.context?.user?.sub
       // Never send legacy `{ type: 'private', state: true }` to kept grantees (clients evict on it).
       if (typeof sub === 'string' && keptGrantees.has(sub)) continue
-      connection.sendStateless(privateFrame)
-      if (typeof sub !== 'string' || !kept.has(sub)) {
-        connection.close()
+      const shouldEvict = typeof sub !== 'string' || !kept.has(sub)
+      if (shouldEvict) {
+        evictedConnections.add(conn)
+        conn.readOnly = true
       }
+      trySendStateless(conn, privateFrame)
+      if (shouldEvict) tryCloseSocket(conn)
     }
     redisLogger.info({ documentId }, 'Sealed private document room')
     return

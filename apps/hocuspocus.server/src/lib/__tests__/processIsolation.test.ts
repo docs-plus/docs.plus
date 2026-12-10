@@ -121,3 +121,54 @@ describe('rest-api vs hocuspocus-worker process isolation', () => {
     expect(existsSync(resolve(SRC_ROOT, 'lib/contentChangeAudience.ts'))).toBe(false)
   })
 })
+
+describe('ws-protocol zero-infra isolation', () => {
+  const WS_PROTOCOL_ENTRY = resolve(SRC_ROOT, 'modules/ws-protocol/index.ts')
+  const FORBIDDEN_WS_PROTOCOL_MODULES = new Set([
+    'lib/queue.ts',
+    'lib/prisma.ts',
+    'lib/redis.ts',
+    'config/env.ts',
+    'lib/accessRealtime.ts',
+    'lib/auth.ts',
+    'lib/metrics.ts',
+    'lib/instrument.ts'
+  ])
+  const FORBIDDEN_WS_PROTOCOL_PACKAGES = new Set([
+    '@hocuspocus/server',
+    'ioredis',
+    'bullmq',
+    'prom-client',
+    '@prisma/client',
+    '@sentry/bun'
+  ])
+
+  it('never transitively imports queue, prisma, redis, env, or @hocuspocus/server runtime from src/modules/ws-protocol', () => {
+    const { localFiles, externalPackages } = collectRuntimeGraph(WS_PROTOCOL_ENTRY)
+
+    // Sanity check that traversal actually walked the ws-protocol module graph.
+    expect(localFiles.has('modules/ws-protocol/index.ts')).toBe(true)
+    expect(localFiles.has('modules/ws-protocol/wsRoomProtocol.ts')).toBe(true)
+    expect(localFiles.has('modules/ws-protocol/types.ts')).toBe(true)
+
+    const leakedModules: Array<{ module: string; chain: string }> = []
+    for (const forbidden of FORBIDDEN_WS_PROTOCOL_MODULES) {
+      const chain = localFiles.get(forbidden)
+      if (chain) leakedModules.push({ module: forbidden, chain: chain.join(' -> ') })
+    }
+    expect(leakedModules).toEqual([])
+
+    const leakedPackages: Array<{ pkg: string; chain: string }> = []
+    for (const forbidden of FORBIDDEN_WS_PROTOCOL_PACKAGES) {
+      const chain = externalPackages.get(forbidden)
+      if (chain) leakedPackages.push({ pkg: forbidden, chain: chain.join(' -> ') })
+    }
+    expect(leakedPackages).toEqual([])
+  })
+
+  it('keeps absorbed ws-protocol helper files deleted', () => {
+    expect(existsSync(resolve(SRC_ROOT, 'lib/watchBudget.ts'))).toBe(false)
+    expect(existsSync(resolve(SRC_ROOT, 'extensions/statelessRelay.ts'))).toBe(false)
+    expect(existsSync(resolve(SRC_ROOT, 'lib/historySectionStateless.ts'))).toBe(false)
+  })
+})

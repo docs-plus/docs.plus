@@ -171,6 +171,7 @@ describe('resolveWsDocumentAccess', () => {
       })
     ).toEqual({
       access: 'deny',
+      reason: 'private',
       effectiveRole: 'none',
       storedGrantRole: null,
       readOnly: true

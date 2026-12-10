@@ -1,6 +1,13 @@
+import type { Document } from '@hocuspocus/server'
 import { describe, expect, test } from 'bun:test'
 
-import { createSectionChangeCache, sectionChangeCacheKey } from '../../lib/historySection'
+import {
+  createSectionChangeCache,
+  sectionChangeCache,
+  sectionChangeCacheKey,
+  sectionTimelineCache,
+  sectionTimelineCacheKey
+} from '../../lib/historySection'
 import { handleDocumentChannelMessage } from '../redis-subscriber.extension'
 
 describe('redis-subscriber handleDocumentChannelMessage', () => {
@@ -10,7 +17,7 @@ describe('redis-subscriber handleDocumentChannelMessage', () => {
     cache.set(sectionChangeCacheKey('other-doc', 1, 2), 'other-doc', ['sec-2'])
 
     // Unloaded room: instance.documents does NOT contain 'unloaded-doc'.
-    const instance = { documents: new Map<string, any>() }
+    const instance = { documents: new Map<string, Document>() }
     handleDocumentChannelMessage(
       instance,
       'doc:unloaded-doc:saved',
@@ -29,8 +36,8 @@ describe('redis-subscriber handleDocumentChannelMessage', () => {
     const sent: string[] = []
     const fakeDoc = {
       getConnections: () => [{ sendStateless: (payload: string) => sent.push(payload) }]
-    }
-    const instance = { documents: new Map([['loaded-doc', fakeDoc]]) }
+    } as unknown as Document
+    const instance = { documents: new Map<string, Document>([['loaded-doc', fakeDoc]]) }
 
     handleDocumentChannelMessage(
       instance,
@@ -47,5 +54,71 @@ describe('redis-subscriber handleDocumentChannelMessage', () => {
       version: 3,
       timestamp: 12345
     })
+  })
+
+  test('default evictor clears BOTH sectionChangeCache and sectionTimelineCache on doc:{id}:saved', () => {
+    sectionChangeCache.clear()
+    sectionTimelineCache.clear()
+    try {
+      sectionChangeCache.set(sectionChangeCacheKey('dual-doc', 1, 2), 'dual-doc', ['h1'])
+      sectionTimelineCache.set(
+        sectionTimelineCacheKey('dual-doc', 2, undefined, 'h1'),
+        'dual-doc',
+        2,
+        {
+          baseReply: {
+            mode: 'section-timeline',
+            tocId: 'h1',
+            headVersion: 2,
+            entries: [],
+            hasMoreOlder: false,
+            nextBeforeVersion: null,
+            coverage: 'complete',
+            oldestTrackedVersion: 1,
+            profiles: {}
+          },
+          formVersion: '1:colwidth,keyId,toc-id',
+          headPrint: 'p2',
+          anchorWindow: null,
+          windowComplete: true
+        }
+      )
+      sectionTimelineCache.set(
+        sectionTimelineCacheKey('other-doc', 2, undefined, 'h1'),
+        'other-doc',
+        2,
+        {
+          baseReply: {
+            mode: 'section-timeline',
+            tocId: 'h1',
+            headVersion: 2,
+            entries: [],
+            hasMoreOlder: false,
+            nextBeforeVersion: null,
+            coverage: 'complete',
+            oldestTrackedVersion: 1,
+            profiles: {}
+          },
+          formVersion: '1:colwidth,keyId,toc-id',
+          headPrint: 'p2',
+          anchorWindow: null,
+          windowComplete: true
+        }
+      )
+
+      const instance = { documents: new Map<string, Document>() }
+      handleDocumentChannelMessage(
+        instance,
+        'doc:dual-doc:saved',
+        JSON.stringify({ documentId: 'dual-doc', version: 3, timestamp: Date.now() })
+      )
+
+      expect(sectionChangeCache.get(sectionChangeCacheKey('dual-doc', 1, 2))).toBeUndefined()
+      expect(sectionTimelineCache.getLatest('dual-doc', undefined, 'h1')).toBeUndefined()
+      expect(sectionTimelineCache.getLatest('other-doc', undefined, 'h1')).toBeDefined()
+    } finally {
+      sectionChangeCache.clear()
+      sectionTimelineCache.clear()
+    }
   })
 })

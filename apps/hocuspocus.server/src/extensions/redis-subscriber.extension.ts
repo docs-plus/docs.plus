@@ -1,21 +1,27 @@
-import type { Extension } from '@hocuspocus/server'
+import type { Document, Extension, onConfigurePayload } from '@hocuspocus/server'
 
-import { handleDocumentAccessEvent, sendToLocalConnections } from '../lib/accessRealtime'
-import { type SectionChangeCache, sectionChangeCache } from '../lib/historySection'
+import {
+  type DocumentAccessEvent,
+  handleDocumentAccessEvent,
+  sendToLocalConnections
+} from '../lib/accessRealtime'
+import { type SectionCacheEvictor, sectionCaches } from '../lib/historySectionCache'
+import { isRecord } from '../lib/isRecord'
 import { redisLogger } from '../lib/logger'
 import { getRedisSubscriber } from '../lib/redis'
 import type { RedisClient, SaveConfirmation } from '../types'
 
 /**
  * Processes one `doc:*:saved` or `doc:*:access` pub/sub message.
- * Evicts `sectionChangeCache` entries on `:saved` BEFORE checking whether the
- * room is loaded on this replica so unloaded documents never serve stale TOC diffs.
+ * Evicts both `sectionChangeCache` and `sectionTimelineCache` on `:saved` BEFORE
+ * checking whether the room is loaded on this replica so unloaded documents never
+ * serve stale TOC diffs or section timelines.
  */
 export function handleDocumentChannelMessage(
-  instance: { documents: Map<string, any> },
+  instance: { documents: Map<string, Document> },
   channel: string,
   message: string,
-  cache: Pick<SectionChangeCache, 'evictDocument'> = sectionChangeCache
+  cache: SectionCacheEvictor = sectionCaches
 ): void {
   const documentId = channel.split(':')[1]
   if (!documentId) return
@@ -28,7 +34,12 @@ export function handleDocumentChannelMessage(
   if (!document) return
 
   if (channel.endsWith(':saved')) {
-    const data: SaveConfirmation = JSON.parse(message)
+    const parsed: unknown = JSON.parse(message)
+    if (!isRecord(parsed)) {
+      redisLogger.warn({ documentId, channel }, 'Ignoring non-object Redis save payload')
+      return
+    }
+    const data = parsed as unknown as SaveConfirmation
     sendToLocalConnections(document, {
       msg: 'document:saved',
       documentId: data.documentId,
@@ -40,7 +51,12 @@ export function handleDocumentChannelMessage(
   }
 
   if (channel.endsWith(':access')) {
-    handleDocumentAccessEvent(document, documentId, JSON.parse(message))
+    const parsed: unknown = JSON.parse(message)
+    if (!isRecord(parsed)) {
+      redisLogger.warn({ documentId, channel }, 'Ignoring non-object Redis access payload')
+      return
+    }
+    handleDocumentAccessEvent(document, documentId, parsed as unknown as DocumentAccessEvent)
   }
 }
 
@@ -49,7 +65,7 @@ export class RedisSubscriberExtension implements Extension {
   private pmessageHandler: ((pattern: string, channel: string, message: string) => void) | null =
     null
 
-  async onConfigure({ instance }: any) {
+  async onConfigure({ instance }: onConfigurePayload) {
     this.subscriber = getRedisSubscriber()
 
     if (!this.subscriber) {
@@ -80,13 +96,17 @@ export class RedisSubscriberExtension implements Extension {
   }
 
   async onDestroy() {
-    if (this.subscriber) {
-      try {
-        await this.subscriber.punsubscribe('doc:*:saved', 'doc:*:access')
-        if (this.pmessageHandler) this.subscriber.off('pmessage', this.pmessageHandler)
-        redisLogger.info('Unsubscribed from Redis document channels')
-      } catch (err) {
-        redisLogger.error({ err }, 'Error unsubscribing from Redis channels')
+    if (!this.subscriber) return
+    const subscriber = this.subscriber
+    try {
+      await subscriber.punsubscribe('doc:*:saved', 'doc:*:access')
+      redisLogger.info('Unsubscribed from Redis document channels')
+    } catch (err) {
+      redisLogger.error({ err }, 'Error unsubscribing from Redis channels')
+    } finally {
+      if (this.pmessageHandler) {
+        subscriber.off('pmessage', this.pmessageHandler)
+        this.pmessageHandler = null
       }
     }
   }

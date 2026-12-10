@@ -10,6 +10,7 @@ import {
 } from './documentAccess'
 
 export type WsAccess = 'allow' | 'deny'
+export type WsAccessDenyReason = 'lookup-failed' | 'purged' | 'deleted' | 'private'
 
 export interface WsDocumentAccessState {
   generalAccess: GeneralAccess
@@ -21,12 +22,28 @@ export interface WsDocumentAccessState {
   grant: DocumentGrantRecord | null
 }
 
-export interface WsAccessDecision {
-  access: WsAccess
-  effectiveRole: EffectiveRole
-  storedGrantRole: DocumentRole | null
-  readOnly: boolean
-}
+export type WsAccessDecision =
+  | {
+      access: 'allow'
+      effectiveRole: EffectiveRole
+      storedGrantRole: DocumentRole | null
+      readOnly: boolean
+    }
+  | {
+      access: 'deny'
+      reason: WsAccessDenyReason
+      effectiveRole: 'none'
+      storedGrantRole: null
+      readOnly: true
+    }
+
+const denyDecision = (reason: WsAccessDenyReason): WsAccessDecision => ({
+  access: 'deny',
+  reason,
+  effectiveRole: 'none',
+  storedGrantRole: null,
+  readOnly: true
+})
 
 /** Pure WS access and read-only verdict backed by `resolveDocumentAccess`. */
 export function resolveWsDocumentAccess(a: {
@@ -39,11 +56,13 @@ export function resolveWsDocumentAccess(a: {
   lookupFailed: boolean
   /** True for a soft delete or purge tombstone so stale mirrors cannot resurrect the doc. */
   deleted: boolean
+  /** True when a purge tombstone exists (takes precedence over `deleted` for deny reason). */
+  purged?: boolean
   now?: Date
 }): WsAccessDecision {
-  if (a.lookupFailed || a.deleted) {
-    return { access: 'deny', effectiveRole: 'none', storedGrantRole: null, readOnly: true }
-  }
+  if (a.lookupFailed) return denyDecision('lookup-failed')
+  if (a.purged) return denyDecision('purged')
+  if (a.deleted) return denyDecision('deleted')
 
   const res = resolveDocumentAccess(
     {
@@ -58,9 +77,7 @@ export function resolveWsDocumentAccess(a: {
     { now: a.now }
   )
 
-  if (res.status !== 'allow') {
-    return { access: 'deny', effectiveRole: 'none', storedGrantRole: null, readOnly: true }
-  }
+  if (res.status !== 'allow') return denyDecision('private')
 
   return {
     access: 'allow',

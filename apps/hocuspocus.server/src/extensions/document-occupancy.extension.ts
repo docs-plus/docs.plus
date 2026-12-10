@@ -22,14 +22,14 @@ import {
 import { logger } from '../lib/logger'
 import { documentLastLeftStampsTotal } from '../lib/metrics'
 import { getServiceRoleClient } from '../lib/supabase'
+import { READING_MSG } from '../modules/ws-protocol/types'
+
+export { READING_MSG }
 
 const occupancyLogger = logger.child({ service: 'document-occupancy' })
 
 /** A tab must stay visible this long before the visit counts as reading. */
 export const READ_DWELL_MS = 10_000
-
-/** The stateless `msg` the pad sends when its tab is shown or hidden. */
-export const READING_MSG = 'reading'
 
 /** Max wait for detached `Last left` stamps during SIGTERM teardown. */
 export const DISCONNECT_DRAIN_TIMEOUT_MS = 3_000
