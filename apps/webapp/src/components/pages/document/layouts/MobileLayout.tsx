@@ -3,7 +3,6 @@ import ChatPane from '@components/pages/document/components/chat/ChatPane'
 import EditFAB from '@components/pages/document/components/EditFAB'
 import TocModal from '@components/pages/document/components/TocModal'
 import { useHistoryHash } from '@components/pages/history/historyShareUrl'
-import MobileHistory from '@components/pages/history/mobile/MobileHistory'
 import FindBar from '@components/TipTap/find/FindBar'
 import MobilePadTitle from '@components/TipTap/pad-title-section/MobilePadTitle'
 import ToolbarMobile from '@components/TipTap/toolbar/mobile/ToolbarMobile'
@@ -12,10 +11,17 @@ import useVirtualKeyboard from '@hooks/useVirtualKeyboard'
 import { useVisualViewportCssSyncOnFocus } from '@hooks/useVisualViewportCssSyncOnFocus'
 import { headingChat } from '@services/headingChat'
 import { useSheetStore, useStore } from '@stores'
+import dynamic from 'next/dynamic'
 import { useEffect } from 'react'
 
+import { HistoryChunkFallback } from '../components/HistoryChunkFallback'
 import MobileEditor from '../components/MobileEditor'
 import SkipToPadMain from '../components/SkipToPadMain'
+
+const MobileHistory = dynamic(() => import('@components/pages/history/mobile/MobileHistory'), {
+  ssr: false,
+  loading: (props) => <HistoryChunkFallback {...props} variant="mobile" />
+})
 
 const MobileLeftSidePanel = () => {
   return (

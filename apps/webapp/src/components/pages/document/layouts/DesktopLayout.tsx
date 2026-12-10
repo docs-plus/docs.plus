@@ -1,7 +1,6 @@
 import { EmojiPanel } from '@components/chatroom/components/EmojiPanel'
 import { composerEditorRegistry } from '@components/chatroom/services/composerEditorRegistry'
 import { addMessageReaction } from '@components/chatroom/utils/messageReactionWrite'
-import DesktopHistory from '@components/pages/history/desktop/DesktopHistory'
 import { useHistoryHash } from '@components/pages/history/historyShareUrl'
 import PadTitle from '@components/TipTap/pad-title-section/PadTitle'
 import { PopoverInsideElementsProvider } from '@components/ui/Popover'
@@ -16,10 +15,17 @@ import {
   useHistoryStore,
   useStore
 } from '@stores'
+import dynamic from 'next/dynamic'
 import React, { useCallback, useEffect } from 'react'
 
 import DesktopEditor from '../components/DesktopEditor'
+import { HistoryChunkFallback } from '../components/HistoryChunkFallback'
 import SkipToPadMain from '../components/SkipToPadMain'
+
+const DesktopHistory = dynamic(() => import('@components/pages/history/desktop/DesktopHistory'), {
+  ssr: false,
+  loading: (props) => <HistoryChunkFallback {...props} variant="desktop" />
+})
 
 // Toolbar / pad-title popovers must not let FloatingFocusManager stamp `inert`
 // inside the pad editor or any floating chat composer — keep all ProseMirror roots inside.
