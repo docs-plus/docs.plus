@@ -12,6 +12,7 @@ import { config } from './env'
 import { isRoomSealed } from '../lib/accessRealtime'
 import { fanOutContentChange } from '../lib/contentChangeFanout'
 import { drainContributorsAcrossReplicas } from '../lib/contributors'
+import { sectionCaches } from '../lib/historySectionCache'
 import { buildStoreJobId, enqueueStoreDocument } from '../lib/queue'
 import { getRedisClient } from '../lib/redis'
 import { lockDocumentStore } from '../lib/lockDocumentStore'
@@ -82,7 +83,8 @@ async function persistMigratedSnapshot(
   migrated: Buffer<ArrayBuffer>
 ): Promise<Uint8Array> {
   try {
-    return await prisma.$transaction(async (tx) => {
+    let inserted = false
+    const result = await prisma.$transaction(async (tx) => {
       await lockDocumentStore(tx, documentName)
       const rows = await tx.$queryRaw<{ version: number; data: Uint8Array }[]>`
         SELECT version, data FROM "Documents"
@@ -107,8 +109,11 @@ async function persistMigratedSnapshot(
         },
         select: { version: true }
       })
+      inserted = true
       return migrated
     })
+    if (inserted) sectionCaches.evictDocument(documentName)
+    return result
   } catch (err) {
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
       const winner = await prisma.documents.findFirst({
@@ -373,6 +378,7 @@ const configureExtensions = (): { extensions: Extension[]; redisWired: boolean }
             }
 
             dbLogger.info({ documentName }, 'Document saved via fallback (direct DB)')
+            sectionCaches.evictDocument(documentName)
             if (saved.outcome !== 'unchanged') {
               void fanOutContentChange({
                 documentId: documentName,

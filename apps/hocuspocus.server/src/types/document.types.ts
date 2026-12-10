@@ -41,6 +41,24 @@ export interface SearchDocumentsParams {
 /** `Documents.version` is int4; anything past this is invalid rather than a Prisma throw. */
 export const MAX_VERSION_NUMBER = 2_147_483_647
 
+/** Validates a positive int4 `Documents.version` value (`1..MAX_VERSION_NUMBER`). */
+export const toValidVersion = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= MAX_VERSION_NUMBER
+    ? value
+    : undefined
+
+/** Every id an attribution row can name: the trigger, plus every contributor. */
+export const distinctUserIds = (
+  rows: readonly { triggeredBy: string | null; contributors: readonly string[] }[]
+): string[] => {
+  const ids = new Set<string>()
+  for (const row of rows) {
+    if (row.triggeredBy) ids.add(row.triggeredBy)
+    for (const contributor of row.contributors) if (contributor) ids.add(contributor)
+  }
+  return [...ids]
+}
+
 export interface HistoryPayload {
   type: string
   documentId: string

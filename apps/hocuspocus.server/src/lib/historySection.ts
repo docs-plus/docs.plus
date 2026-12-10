@@ -1,119 +1,71 @@
-/**
- * Zero-infra `history.section` (`changed-toc` & `heading-status`) seam:
- * bounded LRU cache, per-connection/per-process limiter, 1-RTT MVCC CTE,
- * and stateless router. Pure walk logic lives in `historySectionWalk.ts`.
- */
-
 import { diffSectionPrints, isUsableTocId, parseSectionPrints } from '@docs.plus/doc-diff'
 import type { Logger } from 'pino'
 
-import type { PrismaClient } from '../generated/prisma/client'
+import { distinctUserIds, toValidVersion } from '../types/document.types'
 import {
+  type CachedTimelinePage,
+  createSectionChangeCache,
   createSectionReadLimiter,
+  createSectionTimelineCache,
+  type SectionChangeCache,
+  sectionChangeCacheKey,
+  type SectionReadLimiter,
+  type SectionTimelineCache,
+  sectionTimelineCacheKey
+} from './historySectionCache'
+import {
+  readAnchorAndHead,
+  readAnchorPrint,
+  readBirthRekeyed,
+  readHeadingScanPage,
+  readTimelinePage,
+  type SectionPrismaClient
+} from './historySectionQueries'
+import {
+  computeSuggestedCompare,
+  evaluateSectionTimeline,
+  needsAnchorBirthRekeyCheck,
+  resolveAnchorFromWindow,
+  toTimelineAnchorRow
+} from './historySectionTimeline'
+import {
+  type CheckedBirthVerdict,
+  degradedTimelineReply,
   degradedTocReply,
-  evaluateHeadingStatus,
   type HistorySectionChangedTocReply,
   type HistorySectionContext,
   type HistorySectionHeadingStatusReply,
   type HistorySectionReply,
   type HistorySectionRequest,
+  type HistorySectionTimelineReply,
   SECTION_SCAN_MAX_ROWS,
   SECTION_SCAN_PAGE_SIZE,
-  type SectionScanRow,
+  SECTION_TIMELINE_PAGE_SIZE,
+  type SectionTimelineAnchorRow,
+  type SectionTimelineEntry,
   unknownHeadingReply
-} from './historySectionWalk'
+} from './historySectionTypes'
+import { evaluateHeadingStatus } from './historySectionWalk'
+import type { ProfileLite } from './profiles'
 
 export {
+  createSectionChangeCache,
   createSectionReadLimiter,
-  type HistorySectionChangedTocReply,
-  type HistorySectionChangedTocRequest,
-  type HistorySectionContext,
-  type HistorySectionHeadingStatusReply,
-  type HistorySectionHeadingStatusRequest,
-  type HistorySectionReply,
-  type HistorySectionRequest,
-  isRowBySomeoneElse,
+  createSectionTimelineCache,
+  sectionChangeCache,
+  sectionChangeCacheKey,
+  sectionTimelineCache,
+  sectionTimelineCacheKey
+} from './historySectionCache'
+export type { SectionPrismaClient } from './historySectionQueries'
+export { evaluateSectionTimeline } from './historySectionTimeline'
+export {
+  type HistorySectionTimelineReply,
   LIVE_VISIT_COMMIT_DELAY_MS,
-  SECTION_SCAN_MAX_ROWS,
-  SECTION_SCAN_PAGE_SIZE,
   sectionFallbackReply,
-  type SectionReadLimiter,
-  type SectionScanRow
-} from './historySectionWalk'
-
-export const SECTION_CHANGE_CACHE_MAX_ENTRIES = 500
-export const SECTION_CHANGE_CACHE_TTL_MS = 60_000
-export const sectionChangeCacheKey = (documentId: string, anchor: number, head: number): string =>
-  `${documentId}:${anchor}:${head}`
-
-interface CacheEntry {
-  documentId: string
-  changedTocIds: string[]
-  expiresAt: number
-}
-
-export interface SectionChangeCache {
-  get: (key: string) => string[] | undefined
-  set: (key: string, documentId: string, changedTocIds: readonly string[]) => void
-  evictDocument: (documentId: string) => number
-  clear: () => void
-  size: () => number
-}
-
-export interface SectionChangeCacheOptions {
-  maxEntries?: number
-  ttlMs?: number
-  now?: () => number
-}
-
-/** Bounded 500-entry 60 s Map LRU caching only `tocId[]` arrays (< 500 KB heap). */
-export function createSectionChangeCache(options?: SectionChangeCacheOptions): SectionChangeCache {
-  const maxEntries = options?.maxEntries ?? SECTION_CHANGE_CACHE_MAX_ENTRIES
-  const ttlMs = options?.ttlMs ?? SECTION_CHANGE_CACHE_TTL_MS
-  const now = options?.now ?? Date.now
-  const entries = new Map<string, CacheEntry>()
-
-  return {
-    get(key) {
-      const entry = entries.get(key)
-      if (!entry) return undefined
-      if (entry.expiresAt <= now()) {
-        entries.delete(key)
-        return undefined
-      }
-      entries.delete(key)
-      entries.set(key, entry)
-      return [...entry.changedTocIds]
-    },
-    set(key, documentId, changedTocIds) {
-      if (maxEntries <= 0) return
-      entries.delete(key)
-      while (entries.size >= maxEntries) {
-        const oldestKey = entries.keys().next().value
-        if (oldestKey === undefined) break
-        entries.delete(oldestKey)
-      }
-      entries.set(key, { documentId, changedTocIds: [...changedTocIds], expiresAt: now() + ttlMs })
-    },
-    evictDocument(documentId) {
-      let removed = 0
-      for (const [key, entry] of entries) {
-        if (entry.documentId === documentId) {
-          entries.delete(key)
-          removed += 1
-        }
-      }
-      return removed
-    },
-    clear: () => entries.clear(),
-    size: () => entries.size
-  }
-}
-
-/** Pure in-memory process LRU cache, safe to import from `redis-subscriber.extension.ts`. */
-export const sectionChangeCache: SectionChangeCache = createSectionChangeCache()
-
-export type SectionPrismaClient = Pick<PrismaClient, '$queryRaw'>
+  type SectionTimelineScanRow
+} from './historySectionTypes'
+export { isRowBySomeoneElse } from './historySectionWalk'
 
 export interface HistorySectionReader {
   handle(request: HistorySectionRequest, ctx: HistorySectionContext): Promise<HistorySectionReply>
@@ -123,92 +75,35 @@ export interface HistorySectionReader {
 export interface HistorySectionReaderDeps {
   prisma: SectionPrismaClient
   cache?: SectionChangeCache
+  timelineCache?: SectionTimelineCache
+  resolveProfiles?: (userIds: string[]) => Promise<Record<string, ProfileLite>>
   logger?: Pick<Logger, 'warn'>
   maxPerConnection?: number
   maxPerProcess?: number
+  timelineMaxPerConnection?: number
+  timelineMaxPerProcess?: number
 }
 
-interface HeadingScanSqlRow {
-  version: number
-  createdAt: Date | string
-  trigger: string | null
-  triggeredBy: string | null
-  contributors: string[] | null
-  hasPrints: boolean
-  printVersion: string | null
-  sectionPrint: string | null
-}
-
-interface AnchorAndHeadSqlRow {
-  headVersion: number
-  headCreatedAt: Date | string
-  headTrigger: string | null
-  headTriggeredBy: string | null
-  headContributors: string[] | null
-  headPrints: unknown
-  anchorVersion: number | null
-  anchorCreatedAt: Date | string | null
-  anchorPrints: unknown
-}
-
-const toDate = (value: Date | string): Date => (value instanceof Date ? value : new Date(value))
-
-/**
- * Single-pass MVCC-consistent Head + Anchor lookup in 1 RTT.
- * Comparing `"createdAt" <= ${sinceDate}` without `::timestamptz` preserves index scans.
- */
-const readAnchorAndHead = async (
-  db: SectionPrismaClient,
-  documentId: string,
-  sinceDate: Date
-): Promise<AnchorAndHeadSqlRow | null> => {
-  const rows = await db.$queryRaw<AnchorAndHeadSqlRow[]>`
-    WITH head AS (
-      SELECT version, "createdAt", trigger, "triggeredBy", contributors, "sectionPrints"
-      FROM "Documents" WHERE "documentId" = ${documentId} ORDER BY version DESC LIMIT 1
-    ),
-    anchor_exact AS (
-      SELECT version, "createdAt", "sectionPrints" FROM "Documents"
-      WHERE "documentId" = ${documentId} AND "createdAt" <= ${sinceDate}
-      ORDER BY "createdAt" DESC, version DESC LIMIT 1
-    ),
-    anchor_oldest AS (
-      SELECT version, "createdAt", "sectionPrints" FROM "Documents"
-      WHERE "documentId" = ${documentId} AND NOT EXISTS (SELECT 1 FROM anchor_exact)
-      ORDER BY "createdAt" ASC, version ASC LIMIT 1
-    ),
-    anchor AS (
-      SELECT version, "createdAt", "sectionPrints" FROM anchor_exact
-      UNION ALL
-      SELECT version, "createdAt", "sectionPrints" FROM anchor_oldest
-      LIMIT 1
-    )
-    SELECT
-      h.version AS "headVersion", h."createdAt" AS "headCreatedAt",
-      h.trigger AS "headTrigger", h."triggeredBy" AS "headTriggeredBy",
-      h.contributors AS "headContributors",
-      CASE WHEN a.version < h.version THEN h."sectionPrints" ELSE NULL END AS "headPrints",
-      a.version AS "anchorVersion", a."createdAt" AS "anchorCreatedAt",
-      CASE WHEN a.version < h.version THEN a."sectionPrints" ELSE NULL END AS "anchorPrints"
-    FROM head h LEFT JOIN anchor a ON true
-  `
-  return rows[0] ?? null
-}
-
-/** Creates a bounded, fail-safe `history.section` reader backed by 1-RTT MVCC reads. */
 export function createHistorySectionReader(deps: HistorySectionReaderDeps): HistorySectionReader {
   const db = deps.prisma
   const cache = deps.cache ?? createSectionChangeCache()
+  const timelineCache = deps.timelineCache ?? createSectionTimelineCache()
   const logger = deps.logger
   const limiter = createSectionReadLimiter(deps.maxPerConnection ?? 1, deps.maxPerProcess ?? 2)
+  // Strictly isolated from `changed-toc` / `heading-status` so visitor timeline reads never starve them.
+  const timelineLimiter = createSectionReadLimiter(
+    deps.timelineMaxPerConnection ?? 1,
+    deps.timelineMaxPerProcess ?? 2
+  )
 
   const withLimit = async <T extends HistorySectionReply>(
+    activeLimiter: SectionReadLimiter,
     request: Pick<HistorySectionRequest, 'documentId' | 'mode'>,
     connection: object,
     fallback: T,
     run: () => Promise<T>
   ): Promise<T> => {
-    const release = limiter.tryAcquire(connection)
+    const release = activeLimiter.tryAcquire(connection)
     if (!release) return fallback
     try {
       return await run()
@@ -221,6 +116,34 @@ export function createHistorySectionReader(deps: HistorySectionReaderDeps): Hist
     } finally {
       release()
     }
+  }
+
+  const resolveProfilesSafe = async (
+    entries: readonly SectionTimelineEntry[]
+  ): Promise<Record<string, ProfileLite>> => {
+    if (!deps.resolveProfiles || entries.length === 0) return {}
+    const userIds = distinctUserIds(entries)
+    if (userIds.length === 0) return {}
+    try {
+      return await deps.resolveProfiles(userIds)
+    } catch (err) {
+      logger?.warn({ err, count: userIds.length }, 'Section timeline attribution lookup failed')
+      return {}
+    }
+  }
+
+  const resolveAnchorWithFallback = async (
+    documentId: string,
+    tocId: string,
+    sinceMs: number,
+    anchorWindow: readonly SectionTimelineAnchorRow[] | null,
+    windowComplete: boolean,
+    formVersion: string | null
+  ): Promise<SectionTimelineAnchorRow | null> => {
+    if (!Number.isFinite(sinceMs) || !anchorWindow || !formVersion) return null
+    const inWindow = resolveAnchorFromWindow(anchorWindow, sinceMs, windowComplete)
+    if (inWindow !== null || windowComplete) return inWindow
+    return readAnchorPrint(db, documentId, new Date(sinceMs), tocId)
   }
 
   const handleChangedToc = async (
@@ -263,7 +186,6 @@ export function createHistorySectionReader(deps: HistorySectionReaderDeps): Hist
       return unknownHeadingReply(tocId)
     }
     const anchorVersion = row.anchorVersion
-
     const result = await evaluateHeadingStatus({
       tocId,
       userId,
@@ -271,41 +193,21 @@ export function createHistorySectionReader(deps: HistorySectionReaderDeps): Hist
       arrivedAtMs: arrivedAt,
       anchor: {
         version: anchorVersion,
-        createdAt: toDate(row.anchorCreatedAt),
+        createdAt: row.anchorCreatedAt,
         sectionPrints: row.anchorPrints
       },
       head: {
         version: row.headVersion,
-        createdAt: toDate(row.headCreatedAt),
+        createdAt: row.headCreatedAt,
         trigger: row.headTrigger,
         triggeredBy: row.headTriggeredBy,
-        contributors: Array.isArray(row.headContributors) ? row.headContributors : [],
+        contributors: row.headContributors,
         sectionPrints: row.headPrints
       },
       pageSize: SECTION_SCAN_PAGE_SIZE,
       maxRows: SECTION_SCAN_MAX_ROWS,
-      fetchPageDesc: async (cursorMaxVersion, pageSize): Promise<SectionScanRow[]> => {
-        const page = await db.$queryRaw<HeadingScanSqlRow[]>`
-          SELECT version, "createdAt", trigger, "triggeredBy", contributors,
-            ("sectionPrints" IS NOT NULL) AS "hasPrints",
-            ("sectionPrints"->>'v') AS "printVersion",
-            ("sectionPrints"->'s'->>${tocId}) AS "sectionPrint"
-          FROM "Documents"
-          WHERE "documentId" = ${documentId}
-            AND version > ${anchorVersion}::int4 AND version <= ${cursorMaxVersion}::int4
-          ORDER BY version DESC LIMIT ${pageSize}::int4
-        `
-        return page.map((r) => ({
-          version: r.version,
-          createdAt: toDate(r.createdAt),
-          trigger: r.trigger,
-          triggeredBy: r.triggeredBy,
-          contributors: Array.isArray(r.contributors) ? r.contributors : [],
-          hasPrints: r.hasPrints,
-          printVersion: r.printVersion,
-          sectionPrint: r.sectionPrint
-        }))
-      }
+      fetchPageDesc: (cursorMaxVersion, pageSize) =>
+        readHeadingScanPage(db, documentId, tocId, anchorVersion, cursorMaxVersion, pageSize)
     })
 
     return {
@@ -316,13 +218,166 @@ export function createHistorySectionReader(deps: HistorySectionReaderDeps): Hist
     }
   }
 
+  const handleSectionTimeline = async (
+    documentId: string,
+    tocId: string,
+    beforeVersion: number | undefined,
+    sinceMs: number
+  ): Promise<HistorySectionTimelineReply> => {
+    const cached = timelineCache.getLatest(documentId, beforeVersion, tocId)
+    if (cached) {
+      if (beforeVersion !== undefined) return cached.baseReply
+
+      const headVersion = cached.baseReply.headVersion
+      const anchor = await resolveAnchorWithFallback(
+        documentId,
+        tocId,
+        sinceMs,
+        cached.anchorWindow,
+        cached.windowComplete,
+        cached.formVersion
+      )
+      const birthCheck = {
+        headVersion,
+        headPrint: cached.headPrint,
+        formVersion: cached.formVersion,
+        anchor
+      }
+      let anchorBirthRekeyed = false
+      if (needsAnchorBirthRekeyCheck(birthCheck)) {
+        const lowerVersion = birthCheck.anchor.version
+        const upperVersion = birthCheck.headVersion
+        anchorBirthRekeyed =
+          cached.checkedBirth &&
+          cached.checkedBirth.lowerVersion === lowerVersion &&
+          cached.checkedBirth.upperVersion === upperVersion
+            ? cached.checkedBirth.rekeyed
+            : await readBirthRekeyed(
+                db,
+                documentId,
+                lowerVersion,
+                upperVersion,
+                birthCheck.headPrint
+              )
+      }
+
+      return {
+        ...cached.baseReply,
+        suggestedCompare: computeSuggestedCompare({
+          headVersion,
+          headPrint: cached.headPrint,
+          formVersion: cached.formVersion,
+          entries: cached.baseReply.entries,
+          anchor,
+          anchorBirthRekeyed
+        })
+      }
+    }
+
+    const readToken = timelineCache.beginRead(documentId)
+    try {
+      const pageResult = await readTimelinePage(db, documentId, tocId, beforeVersion)
+      const { rows } = pageResult
+      const formVersion =
+        pageResult.page === 1 && rows[0]?.hasPrints && rows[0].printVersion
+          ? rows[0].printVersion
+          : null
+      const windowComplete = rows.length <= SECTION_TIMELINE_PAGE_SIZE
+      const anchorWindow =
+        pageResult.page === 1 && formVersion ? rows.map(toTimelineAnchorRow) : null
+      const resolvedAnchor = await resolveAnchorWithFallback(
+        documentId,
+        tocId,
+        sinceMs,
+        anchorWindow,
+        windowComplete,
+        formVersion
+      )
+
+      let checkedBirth: CheckedBirthVerdict | null = null
+      let oldestBirthUnverified = false
+      const evaluated = await evaluateSectionTimeline({
+        tocId,
+        rows,
+        beforeVersion,
+        ...(pageResult.page === 2 ? pageResult.headMeta : undefined),
+        sinceMs,
+        resolvedAnchor,
+        onOldestBirthUnverified: () => {
+          oldestBirthUnverified = true
+        },
+        isBirthRekeyed: async ({ lowerVersion, upperVersion, upperPrint }) => {
+          const rekeyed = await readBirthRekeyed(
+            db,
+            documentId,
+            lowerVersion,
+            upperVersion,
+            upperPrint
+          )
+          checkedBirth = { lowerVersion, upperVersion, rekeyed }
+          return rekeyed
+        }
+      })
+
+      const { suggestedCompare, ...evaluatedBase } = evaluated
+      const baseReply: CachedTimelinePage['baseReply'] = {
+        ...evaluatedBase,
+        profiles: await resolveProfilesSafe(evaluated.entries)
+      }
+
+      // Prevent visitor cache-busting, malformed/unprinted caching, and cross-user birth contamination.
+      if (
+        !oldestBirthUnverified &&
+        baseReply.headVersion !== null &&
+        baseReply.coverage !== 'format-mismatch' &&
+        baseReply.coverage !== 'unprinted' &&
+        (pageResult.hasTocKey || baseReply.entries.length > 0)
+      ) {
+        timelineCache.set(
+          sectionTimelineCacheKey(documentId, baseReply.headVersion, beforeVersion, tocId),
+          documentId,
+          baseReply.headVersion,
+          {
+            baseReply,
+            formVersion,
+            headPrint: pageResult.page === 1 ? (rows[0]?.sectionPrint ?? null) : null,
+            anchorWindow,
+            windowComplete,
+            checkedBirth
+          },
+          readToken
+        )
+      }
+
+      return suggestedCompare ? { ...baseReply, suggestedCompare } : baseReply
+    } finally {
+      timelineCache.endRead(readToken)
+    }
+  }
+
   return {
     async handle(request, ctx) {
       const sinceMs = typeof request.since === 'string' ? Date.parse(request.since) : Number.NaN
       if (request.mode === 'changed-toc') {
         if (!ctx.enabled || !ctx.userId || !Number.isFinite(sinceMs)) return degradedTocReply()
-        return withLimit(request, ctx.connection, degradedTocReply(), () =>
+        return withLimit(limiter, request, ctx.connection, degradedTocReply(), () =>
           handleChangedToc(request.documentId, new Date(sinceMs))
+        )
+      }
+
+      if (request.mode === 'section-timeline') {
+        const tocId = isUsableTocId(request.tocId) ? request.tocId : ''
+        if (!tocId || ctx.timelineEnabled === false) return degradedTimelineReply(tocId)
+        const beforeVersion = toValidVersion(request.beforeVersion)
+        if (request.beforeVersion !== undefined && beforeVersion === undefined) {
+          return degradedTimelineReply(tocId)
+        }
+        return withLimit(
+          timelineLimiter,
+          request,
+          ctx.connection,
+          degradedTimelineReply(tocId),
+          () => handleSectionTimeline(request.documentId, tocId, beforeVersion, sinceMs)
         )
       }
 
@@ -333,16 +388,17 @@ export function createHistorySectionReader(deps: HistorySectionReaderDeps): Hist
         !ctx.enabled ||
         !userId ||
         !Number.isFinite(sinceMs) ||
-        typeof arrivedAt !== 'number' ||
+        arrivedAt === null ||
         !Number.isFinite(arrivedAt)
       ) {
         return unknownHeadingReply(tocId)
       }
-      return withLimit(request, ctx.connection, unknownHeadingReply(tocId), () =>
+      return withLimit(limiter, request, ctx.connection, unknownHeadingReply(tocId), () =>
         handleHeadingStatus(request.documentId, tocId, new Date(sinceMs), userId, arrivedAt)
       )
     },
 
-    evictDocument: (documentId) => cache.evictDocument(documentId)
+    evictDocument: (documentId) =>
+      cache.evictDocument(documentId) + timelineCache.evictDocument(documentId)
   }
 }

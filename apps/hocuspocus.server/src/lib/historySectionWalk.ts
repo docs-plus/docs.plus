@@ -1,158 +1,13 @@
-/**
- * Pure section-change types, fallback builders, attribution rules, and head-seeded
- * descending scan for `history.section`. Zero infra imports.
- */
+import { isRekeyedSectionPrint, parseSectionPrints } from '@docs.plus/doc-diff'
 
-import { isRekeyedSectionPrint, isUsableTocId, parseSectionPrints } from '@docs.plus/doc-diff'
-
-/** ~100 s: 60 s maxDebounce + 10 s debounce + ~30 s retries. */
-export const LIVE_VISIT_COMMIT_DELAY_MS = 100_000
-
-/** Descending scan page size for `history.section` (`heading-status`). */
-export const SECTION_SCAN_PAGE_SIZE = 25
-
-/** Hard cap on scanned version rows per `heading-status` read (8 x 25 = 200). */
-export const SECTION_SCAN_MAX_ROWS = 200
-
-export type HistorySectionChangedTocRequest = {
-  mode: 'changed-toc'
-  documentId: string
-  since?: string
-}
-
-export type HistorySectionHeadingStatusRequest = {
-  mode: 'heading-status'
-  documentId: string
-  tocId?: string
-  since?: string
-}
-
-export type HistorySectionRequest =
-  HistorySectionChangedTocRequest | HistorySectionHeadingStatusRequest
-
-export type HistorySectionChangedTocReply = {
-  mode: 'changed-toc'
-  changedTocIds: string[]
-  anchorVersion: number | null
-  headVersion: number | null
-  degraded?: true
-}
-
-export type HistorySectionHeadingStatusReply = {
-  mode: 'heading-status'
-  tocId: string
-  status: 'changed' | 'unchanged' | 'unknown'
-  changedAt?: string
-}
-
-export type HistorySectionReply = HistorySectionChangedTocReply | HistorySectionHeadingStatusReply
-
-export interface HistorySectionContext {
-  connection: object
-  userId: string | null
-  arrivedAt: number | null
-  enabled: boolean
-}
-
-export interface SectionScanRow {
-  version: number
-  createdAt: Date
-  trigger: string | null
-  triggeredBy: string | null
-  contributors: string[]
-  /** True when `"sectionPrints" IS NOT NULL` on the row; defaults to `printVersion !== null`. */
-  hasPrints?: boolean
-  /** Null when this version row has no `sectionPrints` stored (e.g., fallback or pre-deploy). */
-  printVersion: string | null
-  /** This `tocId`'s print string on a printed row, or null when absent/empty on that row. */
-  sectionPrint: string | null
-}
-
-export interface HeadingStatusResult {
-  status: 'changed' | 'unchanged' | 'unknown'
-  changedAt?: string
-}
-
-export interface EvaluateHeadingStatusInput {
-  tocId: string
-  userId: string
-  sinceMs: number
-  arrivedAtMs: number
-  anchor: { version: number; createdAt: Date; sectionPrints: unknown }
-  head: {
-    version: number
-    createdAt: Date
-    trigger: string | null
-    triggeredBy: string | null
-    contributors: string[]
-    sectionPrints: unknown
-  }
-  fetchPageDesc: (maxVersion: number, limit: number) => Promise<SectionScanRow[]>
-  pageSize?: number
-  maxRows?: number
-}
-
-export const degradedTocReply = (
-  anchorVersion: number | null = null,
-  headVersion: number | null = null
-): HistorySectionChangedTocReply => ({
-  mode: 'changed-toc',
-  changedTocIds: [],
-  anchorVersion,
-  headVersion,
-  degraded: true
-})
-
-export const unknownHeadingReply = (tocId: string): HistorySectionHeadingStatusReply => ({
-  mode: 'heading-status',
-  tocId,
-  status: 'unknown'
-})
-
-export function sectionFallbackReply(
-  mode: HistorySectionRequest['mode'],
-  rawTocId?: string
-): HistorySectionReply {
-  return mode === 'changed-toc'
-    ? degradedTocReply()
-    : unknownHeadingReply(isUsableTocId(rawTocId) ? rawTocId : '')
-}
-
-export interface SectionReadLimiter {
-  tryAcquire: (connectionKey: object) => (() => void) | null
-  inFlightCount: () => number
-}
-
-/** Bounds `history.section` DB concurrency to 1/connection and 2/process. */
-export function createSectionReadLimiter(
-  maxPerConnection = 1,
-  maxPerProcess = 2
-): SectionReadLimiter {
-  const perConnection = new WeakMap<object, number>()
-  let inFlight = 0
-
-  return {
-    tryAcquire(connectionKey: object) {
-      if (inFlight >= maxPerProcess) return null
-      const connCount = perConnection.get(connectionKey) ?? 0
-      if (connCount >= maxPerConnection) return null
-
-      inFlight += 1
-      perConnection.set(connectionKey, connCount + 1)
-
-      let released = false
-      return () => {
-        if (released) return
-        released = true
-        inFlight = Math.max(0, inFlight - 1)
-        const current = perConnection.get(connectionKey) ?? 0
-        if (current <= 1) perConnection.delete(connectionKey)
-        else perConnection.set(connectionKey, current - 1)
-      }
-    },
-    inFlightCount: () => inFlight
-  }
-}
+import {
+  type EvaluateHeadingStatusInput,
+  type HeadingStatusResult,
+  LIVE_VISIT_COMMIT_DELAY_MS,
+  SECTION_SCAN_MAX_ROWS,
+  SECTION_SCAN_PAGE_SIZE,
+  type SectionScanRow
+} from './historySectionTypes'
 
 /**
  * Section-change attribution predicate:
@@ -180,10 +35,7 @@ export function isRowBySomeoneElse(
 }
 
 /** True when `stepRowsDesc` (descending, all `> lowerVersion`) skip any version number. */
-export function hasVersionGap(
-  lowerVersion: number,
-  stepRowsDesc: readonly SectionScanRow[]
-): boolean {
+function hasVersionGap(lowerVersion: number, stepRowsDesc: readonly SectionScanRow[]): boolean {
   for (let i = 0; i < stepRowsDesc.length; i += 1) {
     const nextLower = i + 1 < stepRowsDesc.length ? stepRowsDesc[i + 1].version : lowerVersion
     if (stepRowsDesc[i].version - nextLower > 1) return true
@@ -191,7 +43,7 @@ export function hasVersionGap(
   return false
 }
 
-export function evaluateStep(params: {
+function evaluateStep(params: {
   lowerVersion: number
   lowerCreatedAt: Date
   lowerPrint: string | null
@@ -299,28 +151,27 @@ export async function evaluateHeadingStatus(
     if (page.length === 0) return closeAgainstAnchor()
 
     for (const row of page) {
-      const rowHasPrints = row.hasPrints ?? row.printVersion !== null
-      if (rowHasPrints) {
-        if (row.printVersion !== formVersion) return { status: 'unknown' }
-        const lowerPrint = row.sectionPrint ?? null
-        const step = evaluateStep({
-          lowerVersion: row.version,
-          lowerCreatedAt: row.createdAt,
-          lowerPrint,
-          upperPrint,
-          stepRowsDesc,
-          userId,
-          arrivalCutoffMs,
-          lastLeftGraceMs
-        })
-        if (step.counted) {
-          return { status: 'changed', ...(step.changedAt ? { changedAt: step.changedAt } : {}) }
-        }
-        upperPrint = lowerPrint
-        stepRowsDesc = [row]
-      } else {
+      if (!row.hasPrints) {
         stepRowsDesc.push(row)
+        continue
       }
+      if (row.printVersion !== formVersion) return { status: 'unknown' }
+      const lowerPrint = row.sectionPrint
+      const step = evaluateStep({
+        lowerVersion: row.version,
+        lowerCreatedAt: row.createdAt,
+        lowerPrint,
+        upperPrint,
+        stepRowsDesc,
+        userId,
+        arrivalCutoffMs,
+        lastLeftGraceMs
+      })
+      if (step.counted) {
+        return { status: 'changed', ...(step.changedAt ? { changedAt: step.changedAt } : {}) }
+      }
+      upperPrint = lowerPrint
+      stepRowsDesc = [row]
     }
 
     scanned += page.length
