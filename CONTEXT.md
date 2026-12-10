@@ -32,6 +32,8 @@ Shared names for docs.plus domain concepts. Architecture reviews and deepenings 
 - **Find** — caret find in the open pad (`TipTap/extensions/caret-find/`). A literal, case-insensitive text search that includes Title. It unfolds a hit only for the session and never writes folds to storage. Desktop opens it with ⌘F / Ctrl+F only; the pad toolbar has no Find button. The phone opens it from the TOC drawer.
   _Avoid_: Filter, Find in document (for Filter)
 - **Filter** — the heading filter (`matchSections`). It folds sections that do not match. It is not a text search.
+- **Crinkle** — the folded-paper widget decoration (`TipTap/extensions/heading-fold/`, `_heading-fold.scss`) drawn below a folded heading. It stacks 2–4 3D **pleats** (each a `--back` and `--front` **facet**) and animates live section content in `bounded` mode or falls back to zero-layout `compositor` mode. A folded child inside a folding parent renders as an isolated 2D `clip-path` **nested fold stub** (`.heading-fold-nested-stub`). Full rules: `apps/webapp/CLAUDE.md` §Heading Fold Crinkle.
+  _Avoid_: accordion divider, fold stub (for a live crinkle)
 - **Slash menu** — `/` on an empty textblock that is not Title opens a list of block inserts. Each row runs an existing editor command.
 - **Command jump** — Mod+Shift+K opens a dialog of places (including desktop chat layout actions on live pads), live document `Channels` (when chat is open) / `Headings` (from cached `outlineOf(doc)` + unreads), and owned pads. It moves the reader; it inserts nothing. Not the Slash menu.
 - **Link icon** — the 1em element before a pad link's text, class `hyperlink-icon`, from `padLinkIcon`: the docs.plus logo, a mail or phone glyph, or the site's favicon. Not stored in the document.
