@@ -5,6 +5,7 @@ import { usePadBookmarkStats } from '@hooks/usePadBookmarkStats'
 import useReportTabReading from '@hooks/useReportTabReading'
 import { useSectionChangesSync } from '@services/sectionChanges'
 import { useStore } from '@stores'
+import { registerPadPrintListeners } from '@utils/printDocument'
 import { useRouter } from 'next/router'
 import React, { useEffect } from 'react'
 
@@ -25,6 +26,7 @@ const DocumentLayouts = ({
   useEffect(() => {
     void adoptVersionQuery()
   }, [asPath])
+  useEffect(() => registerPadPrintListeners(), [])
   useReportTabReading(provider)
   // Single pad-wide section-changes sync mount (survives #history & Wide TOC <-> Tick rail).
   useSectionChangesSync(provider)

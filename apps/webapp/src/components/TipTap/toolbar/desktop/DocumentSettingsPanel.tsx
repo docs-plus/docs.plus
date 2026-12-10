@@ -13,6 +13,7 @@ import {
   selectDocumentEditingLocked
 } from '@utils/documentAccessPolicy'
 import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
+import { printPadDocument } from '@utils/printDocument'
 import React from 'react'
 
 import { DocumentAboutSection } from './DocumentAboutSection'
@@ -59,7 +60,7 @@ const DocumentSettingsPanel = ({ variant = 'popover' }: DocumentSettingsPanelPro
   // the sheet's spring runs longer than the popover's fade.
   const handlePrint = () => {
     dismissPanel()
-    setTimeout(() => window.print(), isSheet ? 320 : 100)
+    setTimeout(() => void printPadDocument(), isSheet ? 320 : 100)
   }
 
   const handleSignIn = () => {

@@ -45,6 +45,7 @@
   .mermaid-diagram__head,
   .floating-popover,
   .hyperlink-icon,
+  .hm-loading-shell,
   [data-floating-ui-portal],
   [role='separator'] {
     display: none !important;
@@ -149,6 +150,17 @@
     display: none !important;
   }
 
+  // Media loading shells animate `.hm-media-slot` from `opacity: 0` over 0.2 s;
+  // print snapshots must show decoded media immediately with no loading backdrop.
+  .hm-media-host {
+    background: transparent !important;
+  }
+
+  .hm-media-slot {
+    opacity: 1 !important;
+    transition: none !important;
+  }
+
   // break-inside would push an over-tall image to a fresh page and still clip it;
   // 100vh is the page area (A4 less the @page margin).
   img {
@@ -218,6 +230,14 @@
       margin-inline-start: 0;
       outline: none;
       padding-inline-start: 0;
+    }
+    .history-section-boundary {
+      display: none !important;
+    }
+    .history-section-focused-heading {
+      border-inline-start: none !important;
+      padding-inline-start: 0 !important;
+      margin-inline-start: 0 !important;
     }
   }
 }
