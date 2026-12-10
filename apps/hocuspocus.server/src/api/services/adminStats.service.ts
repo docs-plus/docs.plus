@@ -4,8 +4,8 @@ import {
   resolveGeneralAccess,
   resolveNextAccessFromLegacyFlags
 } from '../../lib/documentAccess'
-import { isMirrorUnavailableError } from '../../lib/documentAccessMirror'
 import { transitionDocumentAccess } from '../../lib/documentAccessTransactions'
+import { isServiceUnavailableError } from '../../lib/errors'
 import { adminLogger } from '../../lib/logger'
 import { parseSupabaseArray, supabaseUsersArraySchema } from '../../schemas/supabase.schema'
 import { getSupabaseClient, supabaseRest } from '../utils/supabase'
@@ -541,7 +541,7 @@ export async function updateDocumentFlags(
       }
     }
   } catch (err) {
-    if (isMirrorUnavailableError(err)) {
+    if (isServiceUnavailableError(err)) {
       adminLogger.error({ err, documentId: target.documentId }, 'Access mirror write failed')
       return { status: 'mirror_unavailable', message: 'Failed to sync document access mirror' }
     }

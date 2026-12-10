@@ -3,7 +3,7 @@ import { Hono } from 'hono'
 
 import { optionalUser, requireNonAnonymousUser, requireUser } from '../../../api/middleware/auth'
 import { houseEnvelopeHook } from '../../../http/envelope'
-import type { InitDeps } from '../types'
+import type { SharingRouterDeps } from '../types'
 import { createSharingHandlers } from './controller'
 import {
   patchEmailInviteBodySchema,
@@ -22,11 +22,11 @@ import {
   sharingInviteLinkRoleParamSchema
 } from './schema'
 
-export const createRouter = (deps: InitDeps): Hono => {
+export const createRouter = (deps: SharingRouterDeps): Hono => {
   const router = new Hono()
   const auth = deps.requireUser ?? requireUser
   const optionalAuth = deps.optionalUser ?? optionalUser
-  const handlers = createSharingHandlers(deps)
+  const handlers = createSharingHandlers({ operations: deps.operations, logger: deps.logger })
 
   // Static invite routes mounted BEFORE `/:documentId/*` so params never shadow them.
   router.post(
@@ -57,7 +57,7 @@ export const createRouter = (deps: InitDeps): Hono => {
     requireNonAnonymousUser('Sign in to change document access'),
     zValidator('param', sharingDocParamSchema, houseEnvelopeHook),
     zValidator('json', putGeneralAccessBodySchema, houseEnvelopeHook),
-    (c) => handlers.putGeneralAccess(c, c.req.valid('param'), c.req.valid('json'))
+    (c) => handlers.putGeneralAccess(c, { ...c.req.valid('param'), ...c.req.valid('json') })
   )
 
   router.put(
@@ -66,7 +66,7 @@ export const createRouter = (deps: InitDeps): Hono => {
     requireNonAnonymousUser('Sign in to change document settings'),
     zValidator('param', sharingDocParamSchema, houseEnvelopeHook),
     zValidator('json', putDocumentSettingsBodySchema, houseEnvelopeHook),
-    (c) => handlers.putDocumentSettings(c, c.req.valid('param'), c.req.valid('json'))
+    (c) => handlers.putDocumentSettings(c, { ...c.req.valid('param'), ...c.req.valid('json') })
   )
 
   router.post(
@@ -75,7 +75,7 @@ export const createRouter = (deps: InitDeps): Hono => {
     requireNonAnonymousUser('Sign in to change document access'),
     zValidator('param', sharingDocParamSchema, houseEnvelopeHook),
     zValidator('json', postInviteOnlyBodySchema, houseEnvelopeHook),
-    (c) => handlers.postInviteOnly(c, c.req.valid('param'), c.req.valid('json'))
+    (c) => handlers.postInviteOnly(c, { ...c.req.valid('param'), ...c.req.valid('json') })
   )
 
   router.post(
@@ -84,7 +84,7 @@ export const createRouter = (deps: InitDeps): Hono => {
     requireNonAnonymousUser('Sign in to manage invite links'),
     zValidator('param', sharingDocParamSchema, houseEnvelopeHook),
     zValidator('json', postInviteLinkBodySchema, houseEnvelopeHook),
-    (c) => handlers.postInviteLink(c, c.req.valid('param'), c.req.valid('json'))
+    (c) => handlers.postInviteLink(c, { ...c.req.valid('param'), ...c.req.valid('json') })
   )
 
   router.patch(
@@ -93,7 +93,7 @@ export const createRouter = (deps: InitDeps): Hono => {
     requireNonAnonymousUser('Sign in to manage invite links'),
     zValidator('param', sharingInviteLinkRoleParamSchema, houseEnvelopeHook),
     zValidator('json', patchInviteLinkBodySchema, houseEnvelopeHook),
-    (c) => handlers.patchInviteLink(c, c.req.valid('param'), c.req.valid('json'))
+    (c) => handlers.patchInviteLink(c, { ...c.req.valid('param'), ...c.req.valid('json') })
   )
 
   router.post(
@@ -127,7 +127,7 @@ export const createRouter = (deps: InitDeps): Hono => {
     requireNonAnonymousUser('Sign in to manage invitations'),
     zValidator('param', sharingEmailInviteParamSchema, houseEnvelopeHook),
     zValidator('json', patchEmailInviteBodySchema, houseEnvelopeHook),
-    (c) => handlers.patchEmailInvite(c, c.req.valid('param'), c.req.valid('json'))
+    (c) => handlers.patchEmailInvite(c, { ...c.req.valid('param'), ...c.req.valid('json') })
   )
 
   router.delete(
@@ -144,7 +144,14 @@ export const createRouter = (deps: InitDeps): Hono => {
     requireNonAnonymousUser('Sign in to manage document access'),
     zValidator('param', sharingGrantParamSchema, houseEnvelopeHook),
     zValidator('json', patchGrantBodySchema, houseEnvelopeHook),
-    (c) => handlers.patchGrant(c, c.req.valid('param'), c.req.valid('json'))
+    (c) => {
+      const { documentId, userId } = c.req.valid('param')
+      return handlers.patchGrant(c, {
+        documentId,
+        targetUserId: userId,
+        ...c.req.valid('json')
+      })
+    }
   )
 
   // Mounted before `/:userId` so `/grants/me` never falls into the UUID param route.

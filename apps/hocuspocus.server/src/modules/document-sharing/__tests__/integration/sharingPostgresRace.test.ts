@@ -6,8 +6,7 @@ import type { Logger } from 'pino'
 import { PrismaClient } from '../../../../generated/prisma/client'
 import { AppError } from '../../../../lib/errors'
 import { loadWsDocumentAccess } from '../../../../lib/wsAccess'
-import { revokeDocumentGrant, upsertDocumentGrant } from '../../infra/sharingStore'
-import type { InitDeps } from '../../types'
+import { buildDocumentSharingOperations } from '../../module'
 
 const DATABASE_URL = process.env.DATABASE_URL
 
@@ -92,31 +91,32 @@ describe('document-sharing real Postgres advisory locks and rollback', () => {
     let inCriticalSection = 0
     let maxOverlap = 0
 
-    const makeDeps = (): InitDeps => ({
-      prisma: prisma!,
-      logger: stubLogger,
-      mirror: {
-        upsertGrant: async (params) => {
-          inCriticalSection += 1
-          maxOverlap = Math.max(maxOverlap, inCriticalSection)
-          await Bun.sleep(25)
-          mirrorState.set(`${params.documentId}:${params.userId}`, params.role)
-          inCriticalSection -= 1
+    const makeOps = () =>
+      buildDocumentSharingOperations({
+        prisma: prisma!,
+        logger: stubLogger,
+        mirror: {
+          upsertGrant: async (params) => {
+            inCriticalSection += 1
+            maxOverlap = Math.max(maxOverlap, inCriticalSection)
+            await Bun.sleep(25)
+            mirrorState.set(`${params.documentId}:${params.userId}`, params.role)
+            inCriticalSection -= 1
+          },
+          deleteGrant: async (params) => {
+            inCriticalSection += 1
+            maxOverlap = Math.max(maxOverlap, inCriticalSection)
+            await Bun.sleep(25)
+            mirrorState.delete(`${params.documentId}:${params.userId}`)
+            inCriticalSection -= 1
+          }
         },
-        deleteGrant: async (params) => {
-          inCriticalSection += 1
-          maxOverlap = Math.max(maxOverlap, inCriticalSection)
-          await Bun.sleep(25)
-          mirrorState.delete(`${params.documentId}:${params.userId}`)
-          inCriticalSection -= 1
-        }
-      },
-      stampMembersLeft: async () => {},
-      publishAccessEvent: async () => ({ delivered: true })
-    })
+        stampMembersLeft: async () => {},
+        publishAccessEvent: async () => ({ delivered: true })
+      })
 
     // Seed an active grant first.
-    const seed = await upsertDocumentGrant(makeDeps(), {
+    const seed = await makeOps().upsertGrant({
       documentId,
       requesterId: ownerId,
       targetUserId,
@@ -127,13 +127,13 @@ describe('document-sharing real Postgres advisory locks and rollback', () => {
     // Run concurrent PATCH and DELETE races across 4 waves.
     for (let wave = 0; wave < 4; wave++) {
       await Promise.all([
-        upsertDocumentGrant(makeDeps(), {
+        makeOps().upsertGrant({
           documentId,
           requesterId: ownerId,
           targetUserId,
           role: wave % 2 === 0 ? 'edit' : 'comment'
         }),
-        revokeDocumentGrant(makeDeps(), {
+        makeOps().revokeGrant({
           documentId,
           requesterId: ownerId,
           targetUserId,
@@ -167,19 +167,16 @@ describe('document-sharing real Postgres advisory locks and rollback', () => {
 
     // Failed mirror upsert leaves zero DocumentGrant row in Postgres.
     await expect(
-      upsertDocumentGrant(
-        {
-          prisma,
-          logger: stubLogger,
-          mirror: {
-            upsertGrant: async () => {
-              throw mirrorErr()
-            }
-          },
-          publishAccessEvent: async () => ({ delivered: true })
+      buildDocumentSharingOperations({
+        prisma,
+        logger: stubLogger,
+        mirror: {
+          upsertGrant: async () => {
+            throw mirrorErr()
+          }
         },
-        { documentId, requesterId: ownerId, targetUserId, role: 'edit' }
-      )
+        publishAccessEvent: async () => ({ delivered: true })
+      }).upsertGrant({ documentId, requesterId: ownerId, targetUserId, role: 'edit' })
     ).rejects.toMatchObject({ statusCode: 503 })
 
     expect(
@@ -194,20 +191,17 @@ describe('document-sharing real Postgres advisory locks and rollback', () => {
     })
 
     await expect(
-      revokeDocumentGrant(
-        {
-          prisma,
-          logger: stubLogger,
-          mirror: {
-            deleteGrant: async () => {
-              throw mirrorErr()
-            }
-          },
-          stampMembersLeft: async () => {},
-          publishAccessEvent: async () => ({ delivered: true })
+      buildDocumentSharingOperations({
+        prisma,
+        logger: stubLogger,
+        mirror: {
+          deleteGrant: async () => {
+            throw mirrorErr()
+          }
         },
-        { documentId, requesterId: ownerId, targetUserId, selfLeave: false }
-      )
+        stampMembersLeft: async () => {},
+        publishAccessEvent: async () => ({ delivered: true })
+      }).revokeGrant({ documentId, requesterId: ownerId, targetUserId, selfLeave: false })
     ).rejects.toMatchObject({ statusCode: 503 })
 
     const surviving = await prisma.documentGrant.findUnique({

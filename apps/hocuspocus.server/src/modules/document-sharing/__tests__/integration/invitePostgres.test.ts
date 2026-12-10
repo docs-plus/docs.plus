@@ -7,10 +7,7 @@ import { searchDocuments } from '../../../../api/services/documentSearch.service
 import { setDocumentFavorite } from '../../../../api/services/documents.service'
 import { PrismaClient } from '../../../../generated/prisma/client'
 import { signInviteLinkToken } from '../../domain/inviteTokens'
-import { createOrGetInviteLink, resetInviteLink } from '../../infra/inviteLinkStore'
-import { redeemInvite } from '../../infra/inviteRedeemStore'
-import { revokeDocumentGrant } from '../../infra/sharingStore'
-import type { InitDeps } from '../../types'
+import { buildDocumentSharingOperations } from '../../module'
 
 const DATABASE_URL = process.env.DATABASE_URL
 const TEST_SECRET = 'postgres-integration-invite-secret-32c'
@@ -184,34 +181,36 @@ describe('real Postgres invites, constraints, advisory locks & shared scope', ()
     let inCriticalSection = 0
     let maxOverlap = 0
 
-    const makeDeps = (nowDate?: Date): InitDeps => ({
-      prisma: prisma!,
-      logger: stubLogger,
-      inviteLinkSecret: TEST_SECRET,
-      appUrl: 'https://docs.plus',
-      mirror: {
-        upsertGrant: async (params) => {
-          inCriticalSection += 1
-          maxOverlap = Math.max(maxOverlap, inCriticalSection)
-          await Bun.sleep(20)
-          mirrorState.set(`${params.documentId}:${params.userId}`, params.role)
-          inCriticalSection -= 1
+    const makeOps = (nowDate?: Date) =>
+      buildDocumentSharingOperations({
+        prisma: prisma!,
+        logger: stubLogger,
+        inviteLinkSecret: TEST_SECRET,
+        appUrl: 'https://docs.plus',
+        consumeRateLimit: async () => ({ kind: 'allowed' }),
+        mirror: {
+          upsertGrant: async (params) => {
+            inCriticalSection += 1
+            maxOverlap = Math.max(maxOverlap, inCriticalSection)
+            await Bun.sleep(20)
+            mirrorState.set(`${params.documentId}:${params.userId}`, params.role)
+            inCriticalSection -= 1
+          },
+          deleteGrant: async (params) => {
+            inCriticalSection += 1
+            maxOverlap = Math.max(maxOverlap, inCriticalSection)
+            await Bun.sleep(20)
+            mirrorState.delete(`${params.documentId}:${params.userId}`)
+            inCriticalSection -= 1
+          }
         },
-        deleteGrant: async (params) => {
-          inCriticalSection += 1
-          maxOverlap = Math.max(maxOverlap, inCriticalSection)
-          await Bun.sleep(20)
-          mirrorState.delete(`${params.documentId}:${params.userId}`)
-          inCriticalSection -= 1
-        }
-      },
-      stampMembersLeft: async () => {},
-      publishAccessEvent: async () => ({ delivered: true }),
-      ...(nowDate ? { now: () => nowDate } : {})
-    })
+        stampMembersLeft: async () => {},
+        publishAccessEvent: async () => ({ delivered: true }),
+        ...(nowDate ? { now: () => nowDate } : {})
+      })
 
     const t0 = new Date('2026-12-07T10:00:00.000Z')
-    const linkRes = await createOrGetInviteLink(makeDeps(t0), {
+    const linkRes = await makeOps(t0).createOrGetInviteLink({
       documentId,
       requesterId: ownerId,
       role: 'edit',
@@ -222,7 +221,7 @@ describe('real Postgres invites, constraints, advisory locks & shared scope', ()
     const oldToken = signInviteLinkToken(linkRes.data.id, TEST_SECRET)
 
     // Redeem initially, then race redeem against revoke using a fresh link per wave.
-    const firstRedeem = await redeemInvite(makeDeps(new Date(t0.getTime() + 1000)), {
+    const firstRedeem = await makeOps(new Date(t0.getTime() + 1000)).redeemInvite({
       token: oldToken,
       callerId: targetUserId,
       callerEmail: 'target@example.com'
@@ -231,24 +230,23 @@ describe('real Postgres invites, constraints, advisory locks & shared scope', ()
 
     for (let wave = 0; wave < 3; wave++) {
       const resetTime = new Date(t0.getTime() + (wave + 2) * 60_000)
-      const reset = await resetInviteLink(makeDeps(resetTime), {
+      const reset = await makeOps(resetTime).resetInviteLink({
         documentId,
         requesterId: ownerId,
         role: 'edit',
-        expiryDays: 7,
-        consumeResetBudget: async () => ({ kind: 'allowed' })
+        expiryDays: 7
       })
       if (reset.status !== 'ok') throw new Error('expected ok reset')
       const waveToken = signInviteLinkToken(reset.data.id, TEST_SECRET)
 
       const opTime = new Date(resetTime.getTime() + 5_000)
       await Promise.all([
-        redeemInvite(makeDeps(opTime), {
+        makeOps(opTime).redeemInvite({
           token: waveToken,
           callerId: targetUserId,
           callerEmail: 'target@example.com'
         }),
-        revokeDocumentGrant(makeDeps(opTime), {
+        makeOps(opTime).revokeGrant({
           documentId,
           requesterId: ownerId,
           targetUserId,
@@ -290,7 +288,7 @@ describe('real Postgres invites, constraints, advisory locks & shared scope', ()
       data: { revokedAt: null }
     })
 
-    const blocked = await redeemInvite(makeDeps(new Date(tRevoke.getTime() + 1000)), {
+    const blocked = await makeOps(new Date(tRevoke.getTime() + 1000)).redeemInvite({
       token: oldToken,
       callerId: targetUserId,
       callerEmail: 'target@example.com'
@@ -299,17 +297,16 @@ describe('real Postgres invites, constraints, advisory locks & shared scope', ()
 
     // A reset link created after revocation can re-admit the user.
     const tAfter = new Date(tRevoke.getTime() + 60_000)
-    const fresh = await resetInviteLink(makeDeps(tAfter), {
+    const fresh = await makeOps(tAfter).resetInviteLink({
       documentId,
       requesterId: ownerId,
       role: 'edit',
-      expiryDays: 7,
-      consumeResetBudget: async () => ({ kind: 'allowed' })
+      expiryDays: 7
     })
     if (fresh.status !== 'ok') throw new Error('expected ok')
     const freshToken = signInviteLinkToken(fresh.data.id, TEST_SECRET)
 
-    const readmitted = await redeemInvite(makeDeps(new Date(tAfter.getTime() + 1000)), {
+    const readmitted = await makeOps(new Date(tAfter.getTime() + 1000)).redeemInvite({
       token: freshToken,
       callerId: targetUserId,
       callerEmail: 'target@example.com'

@@ -16,9 +16,6 @@ const SUPABASE_PAGE_SIZE = 1000
 const unavailable = () =>
   new AppError('Document access could not be saved', 503, 'SERVICE_UNAVAILABLE')
 
-export const isMirrorUnavailableError = (err: unknown): err is AppError =>
-  err instanceof AppError && err.statusCode === 503
-
 const requireClient = (documentId: string, client?: SupabaseClient | null): SupabaseClient => {
   const supabase = client ?? getServiceRoleClient()
   if (!supabase) {

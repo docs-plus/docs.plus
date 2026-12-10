@@ -1,10 +1,11 @@
-import { describe, expect, test } from 'bun:test'
+import { randomUUID } from 'node:crypto'
+
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { randomUUID } from 'crypto'
+import { describe, expect, test } from 'bun:test'
 import { Hono, type MiddlewareHandler } from 'hono'
 import type { Logger } from 'pino'
 
-import { createMockPrisma, TestServer } from '../../../../../tests/helpers/test-server'
+import { TestServer } from '../../../../../tests/helpers/test-server'
 import type { AgentAccessPolicy, DocumentRole, GeneralAccess } from '../../../../lib/documentAccess'
 import type { DocumentInviteEmailRequest } from '../../../../types/email.types'
 import type { RedisClient } from '../../../../types/redis.types'
@@ -15,15 +16,19 @@ import {
   verifyInviteLinkToken
 } from '../../domain/inviteTokens'
 import * as documentSharing from '../../index'
-import { defaultLookupUsersByEmail } from '../../infra/sharingStore'
+import { defaultLookupUsersByEmail } from '../../infra/sharingDirectory'
 import {
   type ConsumeInviteRateLimit,
   type EmailInviteItemResult,
   type InitDeps,
-  type InviteRateLimitBucket,
-  MAX_PENDING_EMAIL_INVITES,
-  type MatchedEmailUser
+  type MatchedEmailUser,
+  MAX_PENDING_EMAIL_INVITES
 } from '../../types'
+import {
+  createInMemorySharingPorts,
+  type InMemoryEmailInvite,
+  type InMemoryInviteLink
+} from '../helpers/inMemorySharingPorts'
 
 const DOC_ID = 'DocInvites123456789'
 const OWNER_ID = '11111111-1111-4111-8111-111111111111'
@@ -43,44 +48,6 @@ const stubLogger = {
   child: () => stubLogger
 } as unknown as Logger
 
-interface StoredLink {
-  id: string
-  documentId: string
-  role: DocumentRole
-  createdBy: string
-  createdAt: Date
-  expiresAt: Date
-  revokedAt: Date | null
-  useCount: number
-}
-
-interface StoredEmailInvite {
-  id: string
-  documentId: string
-  email: string
-  role: DocumentRole
-  invitedBy: string
-  note: string | null
-  expiresAt: Date
-  acceptedAt: Date | null
-  acceptedByUserId: string | null
-  revokedAt: Date | null
-  createdAt: Date
-}
-
-interface StoredGrant {
-  documentId: string
-  userId: string
-  role: DocumentRole
-  grantedBy: string
-  inviteLinkId: string | null
-  emailInviteId: string | null
-  revokedAt: Date | null
-  expiresAt: Date | null
-  createdAt: Date
-  updatedAt: Date
-}
-
 interface HarnessOptions {
   callerId?: string | null
   callerEmail?: string | null
@@ -94,8 +61,8 @@ interface HarnessOptions {
   redis?: InitDeps['redis']
   consumeRateLimit?: ConsumeInviteRateLimit
   grants?: Array<{ userId: string; role: DocumentRole; revokedAt?: Date | null }>
-  links?: StoredLink[]
-  emailInvites?: StoredEmailInvite[]
+  links?: InMemoryInviteLink[]
+  emailInvites?: InMemoryEmailInvite[]
   matchedUsers?: MatchedEmailUser[]
   suppressedEmails?: string[]
   invalidEmails?: string[]
@@ -116,256 +83,34 @@ function createInviteHarness(options: HarnessOptions = {}) {
     isAnonymous: options.isAnonymous ?? false
   }
 
-  const doc = {
+  const ports = createInMemorySharingPorts({
     documentId: DOC_ID,
     slug: 'launch-spec',
     title: 'Launch Spec',
     ownerId: options.ownerId === undefined ? OWNER_ID : options.ownerId,
-    generalAccess: options.generalAccess ?? ('invite' as GeneralAccess),
-    agentAccessPolicy: options.agentAccessPolicy ?? ('owner_only' as AgentAccessPolicy),
-    isPrivate: (options.generalAccess ?? 'invite') === 'invite',
-    readOnly: options.generalAccess === 'comment' || options.generalAccess === 'view',
-    deletedAt: options.deletedAt ?? null
-  }
-  let purged = options.purged ?? false
-
-  const grants = new Map<string, StoredGrant>()
-  for (const g of options.grants ?? []) {
-    grants.set(g.userId, {
-      documentId: DOC_ID,
-      userId: g.userId,
-      role: g.role,
-      grantedBy: OWNER_ID,
-      inviteLinkId: null,
-      emailInviteId: null,
-      revokedAt: g.revokedAt ?? null,
-      expiresAt: null,
-      createdAt: currentNow,
-      updatedAt: currentNow
-    })
-  }
-
-  const links = new Map<string, StoredLink>()
-  for (const l of options.links ?? []) links.set(l.id, { ...l })
-
-  const emailInvites = new Map<string, StoredEmailInvite>()
-  for (const e of options.emailInvites ?? []) emailInvites.set(e.id, { ...e })
-
-  const queuedEmails: Array<{ request: DocumentInviteEmailRequest; jobId?: string }> = []
-  const mirrorUpserts: Array<{ documentId: string; userId: string; role: DocumentRole }> = []
-  const lockCalls: Array<{ inTx: boolean; values: unknown[] }> = []
-  const buckets = new Map<string, number>()
-
-  const defaultRateLimiter: ConsumeInviteRateLimit = async (
-    bucket: InviteRateLimitBucket,
-    key: string,
-    points = 1
-  ) => {
-    const limits: Record<InviteRateLimitBucket, number> = {
-      linkReset: 10,
-      preview: 30,
-      redeem: 10,
-      emailInvite: 30,
-      emailResend: 1
-    }
-    const mapKey = `${bucket}:${key}`
-    const used = buckets.get(mapKey) ?? 0
-    if (used + points > limits[bucket]) {
-      return { kind: 'limited', retryAfter: 60 }
-    }
-    buckets.set(mapKey, used + points)
-    return { kind: 'allowed' }
-  }
-
-  const prisma = createMockPrisma() as any
-  let txDepth = 0
-  const baseTransaction = prisma.$transaction
-  prisma.$transaction = async (arg: any) => {
-    txDepth += 1
-    try {
-      return await baseTransaction(arg)
-    } finally {
-      txDepth -= 1
-    }
-  }
-  prisma.$executeRaw = async (_strings: TemplateStringsArray, ...values: unknown[]) => {
-    lockCalls.push({ inTx: txDepth > 0, values })
-    return 0
-  }
-  prisma.documentMetadata.findUnique = async (arg: { where: { documentId?: string } }) =>
-    arg.where.documentId && arg.where.documentId !== DOC_ID ? null : { ...doc }
-  prisma.documentMetadata.update = async (arg: { data: Record<string, unknown> }) => {
-    Object.assign(doc, arg.data)
-    return { ...doc }
-  }
-  prisma.documentPurgeTombstone.findUnique = async () => (purged ? { documentId: DOC_ID } : null)
-
-  prisma.documentGrant = {
-    findUnique: async (arg: { where: { documentId_userId: { userId: string } } }) =>
-      grants.get(arg.where.documentId_userId.userId) ?? null,
-    findMany: async () =>
-      [...grants.values()].filter(
-        (g) => g.revokedAt == null && (g.expiresAt == null || g.expiresAt > currentNow)
-      ),
-    count: async () =>
-      [...grants.values()].filter(
-        (g) => g.revokedAt == null && (g.expiresAt == null || g.expiresAt > currentNow)
-      ).length,
-    upsert: async (arg: {
-      where: { documentId_userId: { userId: string } }
-      create: any
-      update: any
-    }) => {
-      const existing = grants.get(arg.where.documentId_userId.userId)
-      const next: StoredGrant = existing
-        ? { ...existing, ...arg.update, updatedAt: currentNow }
-        : {
-            documentId: DOC_ID,
-            userId: arg.create.userId,
-            role: arg.create.role,
-            grantedBy: arg.create.grantedBy,
-            inviteLinkId: arg.create.inviteLinkId ?? null,
-            emailInviteId: arg.create.emailInviteId ?? null,
-            revokedAt: null,
-            expiresAt: null,
-            createdAt: currentNow,
-            updatedAt: currentNow
-          }
-      grants.set(next.userId, next)
-      return next
-    }
-  }
-
-  prisma.documentInviteLink = {
-    findUnique: async (arg: { where: { id: string } }) => {
-      const row = links.get(arg.where.id)
-      return row ? { ...row, metadata: { ...doc } } : null
-    },
-    findFirst: async (arg: { where: Record<string, any> }) => {
-      const match = [...links.values()].find((l) => {
-        if (arg.where.documentId && l.documentId !== arg.where.documentId) return false
-        if (arg.where.role && l.role !== arg.where.role) return false
-        if (arg.where.revokedAt === null && l.revokedAt !== null) return false
-        if (arg.where.expiresAt?.gt && !(l.expiresAt > arg.where.expiresAt.gt)) return false
-        return true
-      })
-      return match ? { ...match } : null
-    },
-    findMany: async (arg: { where: Record<string, any> }) =>
-      [...links.values()]
-        .filter((l) => {
-          if (arg.where.documentId && l.documentId !== arg.where.documentId) return false
-          if (arg.where.revokedAt === null && l.revokedAt !== null) return false
-          if (arg.where.expiresAt?.gt && !(l.expiresAt > arg.where.expiresAt.gt)) return false
-          return true
-        })
-        .map((l) => ({ ...l })),
-    create: async (arg: { data: any }) => {
-      const row: StoredLink = {
-        id: randomUUID(),
-        documentId: arg.data.documentId,
-        role: arg.data.role,
-        createdBy: arg.data.createdBy,
-        createdAt: arg.data.createdAt ?? currentNow,
-        expiresAt: arg.data.expiresAt,
-        revokedAt: null,
-        useCount: 0
-      }
-      links.set(row.id, row)
-      return { ...row }
-    },
-    update: async (arg: { where: { id: string }; data: any }) => {
-      const row = links.get(arg.where.id)!
-      if (arg.data.useCount?.increment) {
-        row.useCount += arg.data.useCount.increment
-      } else {
-        Object.assign(row, arg.data)
-      }
-      return { ...row }
-    },
-    updateMany: async (arg: { where: Record<string, any>; data: any }) => {
-      let count = 0
-      for (const row of links.values()) {
-        if (arg.where.documentId && row.documentId !== arg.where.documentId) continue
-        if (arg.where.role && row.role !== arg.where.role) continue
-        if (arg.where.revokedAt === null && row.revokedAt !== null) continue
-        Object.assign(row, arg.data)
-        count += 1
-      }
-      return { count }
-    }
-  }
-
-  prisma.documentEmailInvite = {
-    findUnique: async (arg: { where: { id: string } }) => {
-      const row = emailInvites.get(arg.where.id)
-      return row ? { ...row, metadata: { ...doc } } : null
-    },
-    findFirst: async (arg: { where: Record<string, any> }) => {
-      const match = [...emailInvites.values()].find((e) => {
-        if (arg.where.id && e.id !== arg.where.id) return false
-        if (arg.where.documentId && e.documentId !== arg.where.documentId) return false
-        if (arg.where.email && e.email !== arg.where.email) return false
-        if (arg.where.acceptedAt === null && e.acceptedAt !== null) return false
-        if (arg.where.revokedAt === null && e.revokedAt !== null) return false
-        if (arg.where.expiresAt?.gt && !(e.expiresAt > arg.where.expiresAt.gt)) return false
-        return true
-      })
-      return match ? { ...match } : null
-    },
-    findMany: async (arg: { where: Record<string, any> }) =>
-      [...emailInvites.values()]
-        .filter((e) => {
-          if (arg.where.documentId && e.documentId !== arg.where.documentId) return false
-          if (arg.where.acceptedAt === null && e.acceptedAt !== null) return false
-          if (arg.where.revokedAt === null && e.revokedAt !== null) return false
-          if (arg.where.expiresAt?.gt && !(e.expiresAt > arg.where.expiresAt.gt)) return false
-          return true
-        })
-        .map((e) => ({ ...e })),
-    count: async (arg: { where: Record<string, any> }) =>
-      [...emailInvites.values()].filter((e) => {
-        if (arg.where.documentId && e.documentId !== arg.where.documentId) return false
-        if (arg.where.acceptedAt === null && e.acceptedAt !== null) return false
-        if (arg.where.revokedAt === null && e.revokedAt !== null) return false
-        if (arg.where.expiresAt?.gt && !(e.expiresAt > arg.where.expiresAt.gt)) return false
-        return true
-      }).length,
-    create: async (arg: { data: any }) => {
-      const row: StoredEmailInvite = {
-        id: randomUUID(),
-        documentId: arg.data.documentId,
-        email: arg.data.email,
-        role: arg.data.role,
-        invitedBy: arg.data.invitedBy,
-        note: arg.data.note ?? null,
-        expiresAt: arg.data.expiresAt,
-        acceptedAt: null,
-        acceptedByUserId: null,
-        revokedAt: null,
-        createdAt: arg.data.createdAt ?? currentNow
-      }
-      emailInvites.set(row.id, row)
-      return { ...row }
-    },
-    update: async (arg: { where: { id: string }; data: any }) => {
-      const row = emailInvites.get(arg.where.id)!
-      Object.assign(row, arg.data)
-      return { ...row }
-    },
-    updateMany: async (arg: { where: Record<string, any>; data: any }) => {
-      let count = 0
-      for (const row of emailInvites.values()) {
-        if (arg.where.documentId && row.documentId !== arg.where.documentId) continue
-        if (arg.where.email && row.email !== arg.where.email) continue
-        if (arg.where.acceptedAt === null && row.acceptedAt !== null) continue
-        if (arg.where.revokedAt === null && row.revokedAt !== null) continue
-        Object.assign(row, arg.data)
-        count += 1
-      }
-      return { count }
-    }
-  }
+    generalAccess: options.generalAccess ?? 'invite',
+    agentAccessPolicy: options.agentAccessPolicy ?? 'owner_only',
+    deletedAt: options.deletedAt ?? null,
+    purged: options.purged ?? false,
+    grants: options.grants,
+    links: options.links,
+    emailInvites: options.emailInvites,
+    matchedUsers: options.matchedUsers,
+    suppressedEmails: options.suppressedEmails,
+    invalidEmails: options.invalidEmails,
+    onValidateEmails: options.onValidateEmails,
+    onCheckSuppressed: options.onCheckSuppressed,
+    failEnqueueEmailFor: options.failEnqueueEmailFor,
+    profileBuilder: (id) => ({
+      id,
+      username: id === OWNER_ID ? 'alice' : 'member',
+      full_name: id === OWNER_ID ? 'Alice Owner' : 'Member User',
+      display_name: id === OWNER_ID ? 'Alice Owner' : 'Member User',
+      avatar_url: null,
+      avatar_updated_at: null
+    }),
+    now: () => currentNow
+  })
 
   const requireAuth: MiddlewareHandler = async (c, next) => {
     if (!caller.id) {
@@ -395,92 +140,28 @@ function createInviteHarness(options: HarnessOptions = {}) {
     await next()
   }
 
-  const matchedMap = new Map<string, MatchedEmailUser>()
-  for (const user of options.matchedUsers ?? []) {
-    matchedMap.set(user.email.toLowerCase(), user)
-  }
-  const suppressedSet = new Set((options.suppressedEmails ?? []).map((e) => e.toLowerCase()))
-  const invalidSet = new Set((options.invalidEmails ?? []).map((e) => e.toLowerCase()))
-
   const app = new Hono()
-  const initDeps: InitDeps = {
-    prisma,
-    logger: stubLogger,
-    requireUser: requireAuth,
-    optionalUser: optionalAuth,
-    inviteLinkSecret: options.inviteLinkSecret === undefined ? SECRET : options.inviteLinkSecret,
-    appUrl: APP_URL,
-    redis: options.redis,
-    consumeRateLimit:
-      options.consumeRateLimit ?? (options.redis === undefined ? defaultRateLimiter : undefined),
-    directory: {
-      getProfiles: async (ids) =>
-        ids.map((id) => ({
-          id,
-          username: id === OWNER_ID ? 'alice' : 'member',
-          full_name: id === OWNER_ID ? 'Alice Owner' : 'Member User',
-          display_name: id === OWNER_ID ? 'Alice Owner' : 'Member User',
-          avatar_url: null,
-          avatar_updated_at: null
-        })),
-      getWorkspaceMembers: async () => [],
-      getUserEmails: async () => new Map(),
-      lookupUsersByEmail: async (emails) => {
-        const out = new Map<string, MatchedEmailUser>()
-        for (const email of emails) {
-          const hit = matchedMap.get(email.toLowerCase())
-          if (hit) out.set(email.toLowerCase(), hit)
-        }
-        return out
-      },
-      getSuppressedEmails: async (emails, matchedUsers) => {
-        await options.onCheckSuppressed?.(emails, matchedUsers)
-        const out = new Set<string>()
-        for (const email of emails) {
-          const lower = email.toLowerCase()
-          const matched = matchedUsers.get(lower)
-          if (suppressedSet.has(lower) && !matched?.emailReenabledAt) out.add(lower)
-        }
-        return out
-      }
-    },
-    validateEmails: async (emails) => {
-      await options.onValidateEmails?.(emails)
-      const out = new Map<string, boolean>()
-      for (const email of emails) {
-        out.set(email, !invalidSet.has(email.toLowerCase()))
-      }
-      return out
-    },
-    enqueueInviteEmail: async (request, jobId) => {
-      if (options.failEnqueueEmailFor?.(request)) {
-        throw new Error('redis queue unavailable')
-      }
-      queuedEmails.push({ request, jobId })
-    },
-    mirror: {
-      upsertGrant: async (arg) => {
-        mirrorUpserts.push({ documentId: arg.documentId, userId: arg.userId, role: arg.role })
-      },
-      deleteGrant: async () => {},
-      writeDocumentAccess: async () => {},
-      syncGrants: async () => {}
-    },
-    publishAccessEvent: async () => ({ delivered: true }),
-    now: () => currentNow
-  }
-
-  app.route('/api/documents', documentSharing.init(initDeps).router)
+  app.route(
+    '/api/documents',
+    documentSharing.init({
+      store: ports.store,
+      directory: ports.directory,
+      logger: stubLogger,
+      requireUser: requireAuth,
+      optionalUser: optionalAuth,
+      inviteLinkSecret: options.inviteLinkSecret === undefined ? SECRET : options.inviteLinkSecret,
+      appUrl: APP_URL,
+      redis: options.redis,
+      consumeRateLimit:
+        options.consumeRateLimit ??
+        (options.redis === undefined ? ports.consumeRateLimit : undefined),
+      now: () => currentNow
+    }).router
+  )
 
   return {
     server: new TestServer(app),
-    doc,
-    grants,
-    links,
-    emailInvites,
-    queuedEmails,
-    mirrorUpserts,
-    lockCalls,
+    ...ports,
     setCaller: (next: { id: string | null; email?: string | null; isAnonymous?: boolean }) => {
       caller = {
         id: next.id,
@@ -490,9 +171,6 @@ function createInviteHarness(options: HarnessOptions = {}) {
     },
     setNow: (next: Date) => {
       currentNow = next
-    },
-    setPurged: (next: boolean) => {
-      purged = next
     }
   }
 }
@@ -914,7 +592,7 @@ describe('document-sharing invite links, email invites, rate limits & settings',
 
   test('reports cap-reached once 50 pending invites exist on a document', async () => {
     const now = new Date('2026-12-07T12:00:00.000Z')
-    const existing: StoredEmailInvite[] = Array.from(
+    const existing: InMemoryEmailInvite[] = Array.from(
       { length: MAX_PENDING_EMAIL_INVITES },
       (_, i) => ({
         id: randomUUID(),
@@ -1060,7 +738,7 @@ describe('document-sharing invite links, email invites, rate limits & settings',
   test('aborts createEmailInvites with 403 and writes zero grants or invites if collaborator is revoked mid-request', async () => {
     const now = new Date('2026-12-07T12:00:00.000Z')
 
-    // Instant-grant path: collaborator revoked during MX validation before grant tx.
+    // Instant-grant path: collaborator revoked during MX validation before grant store op.
     let revokeInValidation = () => {}
     const grantHarness = createInviteHarness({
       callerId: FULL_ID,
@@ -1085,7 +763,7 @@ describe('document-sharing invite links, email invites, rate limits & settings',
     expect(grantHarness.mirrorUpserts).toEqual([])
     expect(grantHarness.queuedEmails).toEqual([])
 
-    // Pending-invite path: collaborator revoked during MX validation before pending-invite tx.
+    // Pending-invite path: collaborator revoked during MX validation before pending-invite store op.
     let revokePending = () => {}
     const pendingHarness = createInviteHarness({
       callerId: FULL_ID,
@@ -1107,7 +785,7 @@ describe('document-sharing invite links, email invites, rate limits & settings',
     expect(pendingHarness.queuedEmails).toEqual([])
   })
 
-  test('resendEmailInvite rejects expired, accepted, and revoked invites and locks manager check inside transaction', async () => {
+  test('resendEmailInvite rejects expired, accepted, and revoked invites and re-verifies manager access on locked extend', async () => {
     const now = new Date('2026-12-07T12:00:00.000Z')
     const expiredId = randomUUID()
     const acceptedId = randomUUID()
@@ -1115,7 +793,10 @@ describe('document-sharing invite links, email invites, rate limits & settings',
     const liveId = randomUUID()
     const initialExpiry = new Date(now.getTime() + 86_400_000)
 
-    const makeInvite = (id: string, over: Partial<StoredEmailInvite> = {}): StoredEmailInvite => ({
+    const makeInvite = (
+      id: string,
+      over: Partial<InMemoryEmailInvite> = {}
+    ): InMemoryEmailInvite => ({
       id,
       documentId: DOC_ID,
       email: `${id.slice(0, 8)}@example.com`,
@@ -1149,7 +830,7 @@ describe('document-sharing invite links, email invites, rate limits & settings',
     }
     expect(badHarness.queuedEmails).toEqual([])
 
-    // Collaborator revoked during cooldown fails inside locked tx with 403 and queues zero mail.
+    // Collaborator revoked during cooldown fails on atomic extend with 403 and queues zero mail.
     let onCooldown: () => void = () => {}
     const raceHarness = createInviteHarness({
       callerId: FULL_ID,
@@ -1171,15 +852,15 @@ describe('document-sharing invite links, email invites, rate limits & settings',
       {}
     )
     expect(revokedCallerRes.status).toBe(403)
-    expect(
-      raceHarness.lockCalls.some((c) => c.inTx && c.values.includes(`doc-access:${DOC_ID}`))
-    ).toBe(true)
+    expect(raceHarness.extendCalls).toEqual([
+      { documentId: DOC_ID, inviteId: liveId, requesterId: FULL_ID }
+    ])
     expect(raceHarness.emailInvites.get(liveId)?.expiresAt).toEqual(initialExpiry)
     expect(raceHarness.queuedEmails).toEqual([])
 
-    // Invite accepted mid-resend fails inside locked tx with 404 and queues zero mail.
+    // Invite accepted mid-resend fails on atomic extend with 404 and queues zero mail.
     raceHarness.grants.get(FULL_ID)!.revokedAt = null
-    raceHarness.lockCalls.length = 0
+    raceHarness.extendCalls.length = 0
     onCooldown = () => {
       raceHarness.emailInvites.get(liveId)!.acceptedAt = now
     }
@@ -1189,9 +870,9 @@ describe('document-sharing invite links, email invites, rate limits & settings',
       {}
     )
     expect(acceptedMidRes.status).toBe(404)
-    expect(
-      raceHarness.lockCalls.some((c) => c.inTx && c.values.includes(`doc-access:${DOC_ID}`))
-    ).toBe(true)
+    expect(raceHarness.extendCalls).toEqual([
+      { documentId: DOC_ID, inviteId: liveId, requesterId: FULL_ID }
+    ])
     expect(raceHarness.emailInvites.get(liveId)?.expiresAt).toEqual(initialExpiry)
     expect(raceHarness.queuedEmails).toEqual([])
   })
@@ -1252,7 +933,7 @@ describe('document-sharing invite links, email invites, rate limits & settings',
   test('createEmailInvites skips matchedUser.id === requesterId, survives pending enqueue failure, and resend honors emailReenabledAt and returns 503 on queue failure', async () => {
     const now = new Date('2026-12-07T12:00:00.000Z')
     const inviteId = randomUUID()
-    let seenMatchedOnResend = 0
+    let seenMatchedOnResend = -1
 
     const h = createInviteHarness({
       callerId: FULL_ID,
@@ -1303,13 +984,14 @@ describe('document-sharing invite links, email invites, rate limits & settings',
     ])
     expect(h.queuedEmails.map((q) => q.request.recipientEmail)).toEqual(['second@example.com'])
 
-    // Resend looks up matched user so admin email_reenabled_at bypasses suppression.
+    // Resend skips lookupUsersByEmail (passes empty matchedUsers) while still honoring email_reenabled_at via getSuppressedEmails.
     const resendOk = await h.server.post(
       `/api/documents/${DOC_ID}/invites/email/${inviteId}/resend`,
       {}
     )
     expect(resendOk.status).toBe(200)
-    expect(seenMatchedOnResend).toBe(1)
+    expect(seenMatchedOnResend).toBe(0)
+    expect(h.queuedEmails.at(-1)?.request.recipientEmail).toBe('reenabled@example.com')
 
     // Resend returns 503 SERVICE_UNAVAILABLE when mail enqueue fails.
     const failResendH = createInviteHarness({

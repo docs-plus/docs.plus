@@ -59,6 +59,9 @@ export class DatabaseError extends AppError {
   }
 }
 
+export const isServiceUnavailableError = (err: unknown): err is AppError =>
+  err instanceof AppError && err.statusCode === 503
+
 // Prisma 7 driver adapters drop `meta.target`. A unique violation names its
 // columns, or else its index, in the adapter cause.
 export const uniqueViolationFields = (error: any): string[] => {

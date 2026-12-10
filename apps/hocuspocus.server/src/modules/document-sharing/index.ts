@@ -7,7 +7,9 @@ export {
   type DocumentInviteLinkView,
   type DocumentLastEdit,
   type DocumentPeopleResult,
+  type DocumentSharingOperations,
   type DocumentSharingPeopleResult,
+  type DocumentSharingPorts,
   type DocumentVisitorPerson,
   EMAIL_INVITE_TTL_DAYS,
   type EmailInviteItemResult,
@@ -28,6 +30,7 @@ export {
   MAX_EMAIL_INVITES_PER_REQUEST,
   MAX_PENDING_EMAIL_INVITES,
   type PendingEmailInviteView,
-  type SharingDirectory,
+  type SharingDirectoryPort,
+  type SharingStorePort,
   type WorkspaceMemberVisitRow
 } from './types'

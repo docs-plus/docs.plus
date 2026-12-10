@@ -10,6 +10,7 @@ import {
   type GeneralAccess,
   type InviteLinkRole,
   type KeepGrantEntry,
+  type ManagedDocumentMeta,
   MAX_DOCUMENT_GRANTS
 } from '../../lib/documentAccess'
 import type { AccessMirrorDeps, StampMembersLeft } from '../../lib/documentAccessMirror'
@@ -152,8 +153,17 @@ export interface EmailInviteSummary {
 export type InviteRateLimitBucket =
   'linkReset' | 'preview' | 'redeem' | 'emailInvite' | 'emailResend'
 
+export interface InviteRateLimitSpec {
+  points: number
+  duration: number
+  keyPrefix: string
+}
+
 export type InviteRateLimitOutcome =
   { kind: 'allowed' } | { kind: 'limited'; retryAfter: number } | { kind: 'unavailable' }
+
+export type RateLimitFailureOutcome =
+  { status: 'rate-limited'; retryAfter: number } | { status: 'rate-limit-unavailable' }
 
 export type ConsumeInviteRateLimit = (
   bucket: InviteRateLimitBucket,
@@ -168,49 +178,378 @@ export interface MatchedEmailUser {
 }
 
 export type GetWorkspaceMembers = (documentId: string) => Promise<WorkspaceMemberVisitRow[]>
-
 export type GetUserEmails = (userIds: string[]) => Promise<Map<string, string | null>>
-
 export type LookupUsersByEmail = (
   emails: readonly string[]
 ) => Promise<Map<string, MatchedEmailUser>>
-
 export type GetSuppressedEmails = (
   emails: readonly string[],
   matchedUsers: ReadonlyMap<string, MatchedEmailUser>,
   now: Date
 ) => Promise<Set<string>>
-
 export type ValidateEmailsFn = (emails: readonly string[]) => Promise<Map<string, boolean>>
-
 export type EnqueueInviteEmail = (
   request: DocumentInviteEmailRequest,
   jobId?: string
 ) => Promise<unknown>
 
-/** Cohesive user-directory adapter for Supabase profile, membership, email, and suppression reads. */
-export interface SharingDirectory {
+export interface SharingDirectoryPort {
   getProfiles: GetOwnerProfiles
   getWorkspaceMembers: GetWorkspaceMembers
   getUserEmails: GetUserEmails
   lookupUsersByEmail: LookupUsersByEmail
   getSuppressedEmails: GetSuppressedEmails
+  validateEmails: ValidateEmailsFn
+  enqueueInviteEmail: EnqueueInviteEmail
 }
 
 export type SharingMirrorDeps = AccessMirrorDeps
+export type VerifiedInviteToken = { kind: 'link'; id: string } | { kind: 'email'; id: string }
+
+export type OwnerGateError =
+  { status: 'not-found' } | { status: 'open-document' } | { status: 'forbidden' }
+
+export type ManagerGateError = OwnerGateError | { status: 'unavailable' }
+
+export interface PeopleSnapshotDocument {
+  documentId: string
+  ownerId: string | null
+  generalAccess: GeneralAccess
+  agentAccessPolicy: AgentAccessPolicy
+  isPrivate: boolean
+  readOnly: boolean
+  deletedAt: Date | null
+}
+
+export interface DocumentEditorRow {
+  userId: string
+  lastEditAt: Date
+}
+
+export interface ActiveDocumentGrantRow {
+  userId: string
+  role: DocumentRole
+  grantedBy: string
+  createdAt: Date
+  expiresAt: Date | null
+}
+
+export interface InviteLinkRecord {
+  id: string
+  role: DocumentRole
+  expiresAt: Date
+  useCount: number
+}
+
+export interface ActiveInviteLinkRecord {
+  id: string
+  role: InviteLinkRole
+  expiresAt: Date
+  useCount: number
+}
+
+export interface PendingEmailInviteRecord {
+  id: string
+  email: string
+  role: DocumentRole
+  note: string | null
+  expiresAt: Date
+  createdAt: Date
+}
+
+export type InvitePreviewRecord =
+  | {
+      kind: 'link'
+      id: string
+      documentId: string
+      role: DocumentRole
+      createdBy: string
+      expiresAt: Date
+      revokedAt: Date | null
+      metadata: ManagedDocumentMeta | null
+      purged: boolean
+    }
+  | {
+      kind: 'email'
+      id: string
+      documentId: string
+      email: string
+      role: DocumentRole
+      invitedBy: string
+      note: string | null
+      expiresAt: Date
+      acceptedAt: Date | null
+      revokedAt: Date | null
+      metadata: ManagedDocumentMeta | null
+      purged: boolean
+    }
+
+export interface InviteDocumentSummary {
+  documentId: string
+  slug: string
+  title: string | null
+}
+
+export interface PreparedPeopleRoster {
+  newestEdit: DocumentEditorRow | null
+  editorEntries: Array<{ userId: string; lastEditAt: Date | null; isOwner: boolean }>
+  visitorEntries: Array<{ userId: string; lastSeenAt: string }>
+  includeVisitors: boolean
+  includeEmails: boolean
+  includeManagerInvites: boolean
+  grantUserIds: string[]
+  profileIds: string[]
+}
+
+export interface LinkRedeemCandidate {
+  id: string
+  role: DocumentRole
+  createdBy: string
+  createdAt: Date
+  expiresAt: Date
+  revokedAt: Date | null
+}
+
+export interface EmailRedeemCandidate {
+  id: string
+  email: string
+  role: DocumentRole
+  invitedBy: string
+  expiresAt: Date
+  acceptedAt: Date | null
+  revokedAt: Date | null
+}
+
+export type RedeemAbortOutcome = Exclude<
+  RedeemInviteStoreOutcome,
+  { status: 'grant-limit-exceeded' }
+>
+
+export type LinkRedeemDecision =
+  | { action: 'abort'; outcome: RedeemAbortOutcome }
+  | {
+      action: 'grant'
+      doc: ManagedDocumentMeta
+      role: InviteLinkRole
+      grantedBy: string
+      inviteLinkId: string
+    }
+
+export type EmailRedeemDecision =
+  | { action: 'abort'; outcome: RedeemAbortOutcome }
+  | {
+      action: 'accept-already-granted'
+      inviteId: string
+      outcome: { status: 'ok'; data: InviteRedeemResult }
+    }
+  | {
+      action: 'grant'
+      doc: ManagedDocumentMeta
+      role: DocumentRole
+      grantedBy: string
+      emailInviteId: string
+    }
+
+type DocActor = { documentId: string; requesterId: string }
+type Timed<T> = T & { now: Date }
+
+export type RedeemInviteStoreOutcome =
+  | { status: 'ok'; data: InviteRedeemResult }
+  | { status: 'invalid' }
+  | { status: 'document-unavailable' }
+  | { status: 'email-mismatch-forbidden' }
+  | { status: 'grant-limit-exceeded' }
+
+export type InviteLinkStoreOutcome =
+  | { status: 'ok'; link: ActiveInviteLinkRecord }
+  | ManagerGateError
+  | { status: 'role-not-above-floor' }
+
+/** Implementations own ADR-0004 advisory locking, fail-closed mirror ordering, and post-commit effects. */
+export interface SharingStorePort {
+  readPeopleSnapshot: (args: Timed<DocActor & { isAnonymous: boolean }>) => Promise<
+    | {
+        status: 'ok'
+        doc: PeopleSnapshotDocument
+        generalAccess: GeneralAccess
+        effectiveRole: AllowedEffectiveRole
+        editors: DocumentEditorRow[]
+        grants: ActiveDocumentGrantRow[]
+        inviteLinks?: InviteLinkRecord[]
+        pendingEmailInvites?: PendingEmailInviteRecord[]
+      }
+    | { status: 'not-found' }
+    | { status: 'unavailable' }
+    | { status: 'private-denied'; access: 'sign-in-required' | 'denied' }
+  >
+  updateGeneralAccess: (
+    args: Timed<DocActor & { generalAccess: 'edit' | 'comment' | 'view' }>
+  ) => Promise<UpdateGeneralAccessOutcome>
+  transitionToInviteOnly: (
+    args: Timed<DocActor & { keep: readonly KeepGrantEntry[] }>
+  ) => Promise<InviteOnlyOutcome>
+  upsertGrant: (
+    args: Timed<DocActor & { targetUserId: string; role: DocumentRole }>
+  ) => Promise<UpsertGrantOutcome>
+  revokeGrant: (
+    args: Timed<DocActor & { targetUserId: string; selfLeave: boolean }>
+  ) => Promise<RevokeGrantOutcome>
+  updateDocumentSettings: (
+    args: DocActor & { agentAccessPolicy: AgentAccessPolicy }
+  ) => Promise<UpdateDocumentSettingsOutcome>
+  checkManagerAccess: (
+    args: Timed<DocActor>
+  ) => Promise<{ status: 'ok'; doc: ManagedDocumentMeta } | ManagerGateError>
+  createOrGetInviteLink: (
+    args: Timed<DocActor & { role: InviteLinkRole; expiryDays?: InviteLinkExpiryDays }>
+  ) => Promise<InviteLinkStoreOutcome>
+  updateInviteLinkExpiry: (
+    args: Timed<DocActor & { role: InviteLinkRole; expiryDays: InviteLinkExpiryDays }>
+  ) => Promise<InviteLinkStoreOutcome | { status: 'link-not-found' }>
+  resetInviteLink: (
+    args: Timed<DocActor & { role: InviteLinkRole; expiryDays?: InviteLinkExpiryDays }>
+  ) => Promise<InviteLinkStoreOutcome>
+  readInviteForPreview: (verified: VerifiedInviteToken) => Promise<InvitePreviewRecord | null>
+  redeemInvite: (
+    args: Timed<{
+      verified: VerifiedInviteToken
+      callerId: string
+      callerEmail?: string | null
+      confirmMismatch?: boolean
+    }>
+  ) => Promise<RedeemInviteStoreOutcome>
+  grantMatchedEmailRecipient: (
+    args: Timed<DocActor & { targetUserId: string; email: string; role: DocumentRole }>
+  ) => Promise<
+    | { status: 'granted'; doc: InviteDocumentSummary }
+    | { status: 'skipped-self' }
+    | { status: 'cap-reached' }
+    | ManagerGateError
+  >
+  createPendingEmailInvite: (
+    args: Timed<DocActor & { email: string; role: DocumentRole; note: string | null }>
+  ) => Promise<
+    | { status: 'invited'; inviteId: string; role: DocumentRole; doc: InviteDocumentSummary }
+    | { status: 'already-pending'; inviteId: string; role: DocumentRole }
+    | { status: 'cap-reached' }
+    | ManagerGateError
+  >
+  findPendingEmailInviteForManager: (
+    args: Timed<DocActor & { inviteId: string }>
+  ) => Promise<
+    | { status: 'ok'; invite: { id: string; email: string } }
+    | { status: 'invite-not-found' }
+    | ManagerGateError
+  >
+  extendPendingEmailInvite: (args: Timed<DocActor & { inviteId: string }>) => Promise<
+    | {
+        status: 'ok'
+        doc: InviteDocumentSummary
+        invite: {
+          id: string
+          email: string
+          role: DocumentRole
+          expiresAt: Date
+          note: string | null
+        }
+        extendedAt: Date
+      }
+    | { status: 'invite-not-found' }
+    | ManagerGateError
+  >
+  updateEmailInviteRole: (
+    args: Timed<DocActor & { inviteId: string; role: DocumentRole }>
+  ) => Promise<UpdateEmailInviteOutcome>
+  revokeEmailInvite: (
+    args: Timed<DocActor & { inviteId: string }>
+  ) => Promise<RevokeEmailInviteOutcome>
+}
+
+export interface DocumentSharingPorts {
+  store: SharingStorePort
+  directory: SharingDirectoryPort
+  consumeRateLimit: ConsumeInviteRateLimit
+  logger: Logger
+  inviteLinkSecret?: string
+  appUrl: string
+  supabaseUrl?: string | null
+  now?: () => Date
+}
+
+export interface DocumentSharingOperations {
+  readPeople: (args: DocActor & { isAnonymous: boolean }) => Promise<ReadDocumentPeopleOutcome>
+  updateGeneralAccess: (
+    args: DocActor & { generalAccess: 'edit' | 'comment' | 'view' }
+  ) => Promise<UpdateGeneralAccessOutcome>
+  transitionToInviteOnly: (
+    args: DocActor & { keep: readonly KeepGrantEntry[] }
+  ) => Promise<InviteOnlyOutcome>
+  upsertGrant: (
+    args: DocActor & { targetUserId: string; role: DocumentRole }
+  ) => Promise<UpsertGrantOutcome>
+  revokeGrant: (
+    args: DocActor & { targetUserId: string; selfLeave: boolean }
+  ) => Promise<RevokeGrantOutcome>
+  updateDocumentSettings: (
+    args: DocActor & { agentAccessPolicy: AgentAccessPolicy }
+  ) => Promise<UpdateDocumentSettingsOutcome>
+  createOrGetInviteLink: (
+    args: DocActor & { role: InviteLinkRole; expiryDays?: InviteLinkExpiryDays }
+  ) => Promise<CreateOrGetInviteLinkOutcome>
+  updateInviteLinkExpiry: (
+    args: DocActor & { role: InviteLinkRole; expiryDays: InviteLinkExpiryDays }
+  ) => Promise<UpdateInviteLinkOutcome>
+  resetInviteLink: (
+    args: DocActor & { role: InviteLinkRole; expiryDays?: InviteLinkExpiryDays }
+  ) => Promise<ResetInviteLinkOutcome>
+  previewInvite: (args: {
+    token: string
+    rateLimitKey: string
+    callerEmail?: string | null
+    isAnonymous?: boolean
+  }) => Promise<PreviewInviteOutcome>
+  redeemInvite: (args: {
+    token: string
+    callerId: string
+    callerEmail?: string | null
+    confirmMismatch?: boolean
+  }) => Promise<RedeemInviteOutcome>
+  createEmailInvites: (
+    args: DocActor & {
+      requesterEmail?: string | null
+      emails: readonly string[]
+      role: DocumentRole
+      note?: string
+      notify: boolean
+    }
+  ) => Promise<CreateEmailInvitesOutcome>
+  resendEmailInvite: (args: DocActor & { inviteId: string }) => Promise<ResendEmailInviteOutcome>
+  updateEmailInviteRole: (
+    args: DocActor & { inviteId: string; role: DocumentRole }
+  ) => Promise<UpdateEmailInviteOutcome>
+  revokeEmailInvite: (args: DocActor & { inviteId: string }) => Promise<RevokeEmailInviteOutcome>
+}
+
+export interface SharingRouterDeps {
+  operations: DocumentSharingOperations
+  logger: Logger
+  requireUser?: MiddlewareHandler
+  optionalUser?: MiddlewareHandler
+}
 
 export interface InitDeps {
-  prisma: PrismaClient
+  prisma?: PrismaClient
   logger: Logger
+  operations?: DocumentSharingOperations
+  store?: SharingStorePort
   requireUser?: MiddlewareHandler
   optionalUser?: MiddlewareHandler
   redis?: RedisClient | null
   consumeRateLimit?: ConsumeInviteRateLimit
   inviteLinkSecret?: string
   appUrl?: string
-  directory?: Partial<SharingDirectory>
-  validateEmails?: ValidateEmailsFn
-  enqueueInviteEmail?: EnqueueInviteEmail
+  supabaseUrl?: string | null
+  directory?: Partial<SharingDirectoryPort>
   mirror?: Partial<SharingMirrorDeps>
   stampMembersLeft?: StampMembersLeft
   publishAccessEvent?: (event: DocumentAccessEvent) => Promise<{ delivered: boolean }>
@@ -221,8 +560,6 @@ export interface InitDeps {
 export interface InitResult {
   router: Hono
 }
-
-export type VerifiedInviteToken = { kind: 'link'; id: string } | { kind: 'email'; id: string }
 
 export type ReadDocumentPeopleOutcome =
   | { status: 'ok'; data: DocumentSharingPeopleResult }
@@ -240,9 +577,7 @@ export type UpdateGeneralAccessOutcome =
         readOnly: boolean
       }
     }
-  | { status: 'not-found' }
-  | { status: 'open-document' }
-  | { status: 'forbidden' }
+  | OwnerGateError
 
 export type InviteOnlyOutcome =
   | {
@@ -255,9 +590,7 @@ export type InviteOnlyOutcome =
         keptUserIds: string[]
       }
     }
-  | { status: 'not-found' }
-  | { status: 'open-document' }
-  | { status: 'forbidden' }
+  | OwnerGateError
   | { status: 'grant-limit-exceeded' }
 
 export type UpsertGrantOutcome =
@@ -272,90 +605,54 @@ export type UpsertGrantOutcome =
         createdAt: string
       }
     }
-  | { status: 'not-found' }
-  | { status: 'open-document' }
-  | { status: 'unavailable' }
-  | { status: 'forbidden' }
+  | ManagerGateError
   | { status: 'owner-immutable' }
   | { status: 'grant-limit-exceeded' }
 
 export type RevokeGrantOutcome =
   | { status: 'ok'; data: { documentId: string; userId: string; revoked: true } }
-  | { status: 'not-found' }
+  | ManagerGateError
   | { status: 'grant-not-found' }
-  | { status: 'open-document' }
-  | { status: 'unavailable' }
-  | { status: 'forbidden' }
   | { status: 'owner-immutable' }
 
 export type UpdateDocumentSettingsOutcome =
-  | { status: 'ok'; data: { agentAccessPolicy: AgentAccessPolicy } }
-  | { status: 'not-found' }
-  | { status: 'open-document' }
-  | { status: 'forbidden' }
+  { status: 'ok'; data: { agentAccessPolicy: AgentAccessPolicy } } | OwnerGateError
 
 export type CreateOrGetInviteLinkOutcome =
   | { status: 'ok'; data: DocumentInviteLinkView }
   | { status: 'unconfigured' }
-  | { status: 'not-found' }
-  | { status: 'open-document' }
-  | { status: 'unavailable' }
-  | { status: 'forbidden' }
+  | ManagerGateError
   | { status: 'role-not-above-floor' }
 
 export type UpdateInviteLinkOutcome = CreateOrGetInviteLinkOutcome | { status: 'link-not-found' }
-
-export type ResetInviteLinkOutcome =
-  | CreateOrGetInviteLinkOutcome
-  | { status: 'rate-limited'; retryAfter: number }
-  | { status: 'rate-limit-unavailable' }
+export type ResetInviteLinkOutcome = CreateOrGetInviteLinkOutcome | RateLimitFailureOutcome
 
 export type PreviewInviteOutcome =
-  { status: 'ok'; data: InvitePreviewResult } | { status: 'unconfigured' } | { status: 'invalid' }
-
-export type RedeemInviteOutcome =
-  | { status: 'ok'; data: InviteRedeemResult }
+  | { status: 'ok'; data: InvitePreviewResult }
   | { status: 'unconfigured' }
   | { status: 'invalid' }
-  | { status: 'document-unavailable' }
-  | { status: 'email-mismatch-forbidden' }
-  | { status: 'grant-limit-exceeded' }
+  | RateLimitFailureOutcome
+
+export type RedeemInviteOutcome =
+  RedeemInviteStoreOutcome | { status: 'unconfigured' } | RateLimitFailureOutcome
 
 export type CreateEmailInvitesOutcome =
   | { status: 'ok'; data: { results: EmailInviteItemResult[] } }
   | { status: 'unconfigured' }
-  | { status: 'not-found' }
-  | { status: 'open-document' }
-  | { status: 'unavailable' }
-  | { status: 'forbidden' }
-  | { status: 'rate-limited'; retryAfter: number }
-  | { status: 'rate-limit-unavailable' }
+  | ManagerGateError
+  | RateLimitFailureOutcome
 
 export type ResendEmailInviteOutcome =
   | { status: 'ok'; data: EmailInviteSummary }
   | { status: 'unconfigured' }
-  | { status: 'not-found' }
   | { status: 'invite-not-found' }
-  | { status: 'open-document' }
-  | { status: 'unavailable' }
   | { status: 'mail-unavailable' }
-  | { status: 'forbidden' }
   | { status: 'suppressed' }
-  | { status: 'rate-limited'; retryAfter: number }
-  | { status: 'rate-limit-unavailable' }
+  | ManagerGateError
+  | RateLimitFailureOutcome
 
 export type UpdateEmailInviteOutcome =
-  | { status: 'ok'; data: EmailInviteSummary }
-  | { status: 'not-found' }
-  | { status: 'invite-not-found' }
-  | { status: 'open-document' }
-  | { status: 'unavailable' }
-  | { status: 'forbidden' }
+  { status: 'ok'; data: EmailInviteSummary } | { status: 'invite-not-found' } | ManagerGateError
 
 export type RevokeEmailInviteOutcome =
-  | { status: 'ok'; data: { revoked: true } }
-  | { status: 'not-found' }
-  | { status: 'invite-not-found' }
-  | { status: 'open-document' }
-  | { status: 'unavailable' }
-  | { status: 'forbidden' }
+  { status: 'ok'; data: { revoked: true } } | { status: 'invite-not-found' } | ManagerGateError

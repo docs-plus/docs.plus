@@ -1,3 +1,4 @@
+import { chunkIds, mapWithConcurrency } from './concurrency'
 import { documentsServiceLogger } from './logger'
 import { getServiceRoleClient } from './supabase'
 
@@ -19,27 +20,40 @@ export type GetOwnerProfiles = (userIds: string[]) => Promise<ProfileLite[]>
 
 /** The exact column list every attribution surface reads. Never add status or online_at (#434). */
 const OWNER_PROFILE_COLUMNS = 'id, username, avatar_url, avatar_updated_at, full_name, display_name'
+const PROFILE_CHUNK_SIZE = 100
+const PROFILE_CHUNK_CONCURRENCY = 4
 
 /**
  * Contractually fail-soft: `[]` rather than a throw. Attribution decorates a
  * payload, and an outage must drop the names, never the request.
+ * Chunks `.in('id', ...)` to stay well below PostgREST URI-length limits (414).
  */
 export const getOwnerProfiles: GetOwnerProfiles = async (userIds) => {
   if (userIds.length === 0) return []
   const supabase = getServiceRoleClient()
   if (!supabase) return []
-  const { data, error } = await supabase
-    .from('users')
-    .select(OWNER_PROFILE_COLUMNS)
-    .in('id', userIds)
-  if (error) {
-    documentsServiceLogger.warn(
-      { err: error, count: userIds.length },
-      'Owner profiles lookup failed'
-    )
-    return []
+
+  const chunks = chunkIds([...new Set(userIds)], PROFILE_CHUNK_SIZE)
+  const settled = await mapWithConcurrency(chunks, PROFILE_CHUNK_CONCURRENCY, async (chunk) => {
+    const { data, error } = await supabase
+      .from('users')
+      .select(OWNER_PROFILE_COLUMNS)
+      .in('id', chunk)
+    if (error) {
+      documentsServiceLogger.warn(
+        { err: error, count: chunk.length },
+        'Owner profiles lookup failed'
+      )
+      return []
+    }
+    return (data ?? []) as ProfileLite[]
+  })
+
+  const rows: ProfileLite[] = []
+  for (const entry of settled) {
+    if (entry.status === 'fulfilled') rows.push(...entry.value)
   }
-  return (data ?? []) as ProfileLite[]
+  return rows
 }
 
 // The pad render waits on this read, and the webapp aborts that render at 10 s
@@ -74,14 +88,4 @@ export const getOwnerProfile = async (
   }
 }
 
-/** Every id an attribution row can name: the trigger, plus every contributor. */
-export const distinctUserIds = (
-  rows: { triggeredBy: string | null; contributors: string[] }[]
-): string[] => {
-  const ids = new Set<string>()
-  for (const row of rows) {
-    if (row.triggeredBy) ids.add(row.triggeredBy)
-    for (const contributor of row.contributors) if (contributor) ids.add(contributor)
-  }
-  return [...ids]
-}
+export { distinctUserIds } from '../types/document.types'
