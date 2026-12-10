@@ -1,6 +1,6 @@
 import { announcePolite } from '@components/ui/AppLiveAnnouncer'
 import type { Node as PMNode } from '@tiptap/pm/model'
-import { Plugin, PluginKey, type Selection, TextSelection } from '@tiptap/pm/state'
+import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 
 import { headingLabel } from '../../placeholders/headingLabel'
@@ -10,10 +10,13 @@ import {
   consumeStagedSnapshot,
   mountContentIntoPleats
 } from './helpers/fold-content-snapshot'
+import { handleFoldBoundaryKeyDown } from './helpers/fold-keyboard'
 import {
   BOUNDED_HEIGHT_RATIO,
   COMPOSITOR_ONLY_TRAILING_BLOCKS,
   estimateBlockHeight,
+  estimateVisibleSectionHeight,
+  findDirectChild,
   isFoldReducedMotion,
   MAX_ESTIMATED_HEIGHT,
   pleatCountForHeight,
@@ -139,18 +142,52 @@ function buildFoldDecorations(doc: PMNode, state: CoreFoldState): DecorationSet 
     const hiddenNodes: Decoration[] = []
     let estimatedHeight = 0
 
+    let nestedSkipLevel = 0
+    let nestedChildBody = 0
+    let nestedChildEst = 0
+    const flushNestedEstimate = () => {
+      if (nestedSkipLevel === 0) return
+      if (nestedChildBody > 0 && estimatedHeight < MAX_ESTIMATED_HEIGHT) {
+        const childPleats = pleatCountForHeight(Math.min(nestedChildEst, MAX_ESTIMATED_HEIGHT))
+        estimatedHeight += restingHeightForPleats(childPleats) + 22
+      }
+      nestedSkipLevel = 0
+      nestedChildBody = 0
+      nestedChildEst = 0
+    }
+
     while (i < childCount) {
       const next = doc.content.child(i)
       if (next.type.name === 'heading' && (next.attrs.level as number) <= level) break
       hiddenNodes.push(
         Decoration.node(offset, offset + next.nodeSize, { class: 'heading-fold-hidden' })
       )
+
+      if (nestedSkipLevel > 0) {
+        if (next.type.name === 'heading' && (next.attrs.level as number) <= nestedSkipLevel) {
+          flushNestedEstimate()
+        } else {
+          if (nestedChildEst < MAX_ESTIMATED_HEIGHT) nestedChildEst += estimateBlockHeight(next)
+          nestedChildBody++
+          offset += next.nodeSize
+          i++
+          continue
+        }
+      }
+
       if (estimatedHeight < MAX_ESTIMATED_HEIGHT) {
         estimatedHeight += estimateBlockHeight(next)
+      }
+      if (next.type.name === 'heading') {
+        const childId = getTocId(next.attrs)
+        if (childId && childId !== tocId && foldedIds.has(childId)) {
+          nestedSkipLevel = next.attrs.level as number
+        }
       }
       offset += next.nodeSize
       i++
     }
+    flushNestedEstimate()
 
     // Skip emitting a phantom crinkle if the section body is empty (e.g. deleted remotely via Yjs).
     if (hiddenNodes.length === 0) continue
@@ -192,6 +229,26 @@ function buildFoldDecorations(doc: PMNode, state: CoreFoldState): DecorationSet 
   return decorations.length > 0 ? DecorationSet.create(doc, decorations) : DecorationSet.empty
 }
 
+function hasDirectMountedFacetContent(stackEl: HTMLElement): boolean {
+  for (let i = 0; i < stackEl.children.length; i++) {
+    const pleat = stackEl.children[i]
+    if (!(pleat instanceof HTMLElement) || !pleat.classList.contains('heading-fold-pleat')) {
+      continue
+    }
+    for (let j = 0; j < pleat.children.length; j++) {
+      const facet = pleat.children[j]
+      if (
+        facet instanceof HTMLElement &&
+        facet.classList.contains('heading-fold-facet') &&
+        findDirectChild(facet, 'heading-fold-facet__content')
+      ) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
 /**
  * Resolves the final `animMode` and `openHeight` for a mounted widget and mounts per-facet
  * sanitized content slices when running in `bounded` 3D mode.
@@ -205,6 +262,7 @@ function prepareBoundedPleatMount(params: {
   entry: FoldWidgetEntry
   stagedSnapshot: FoldContentSnapshot | null
   metrics: FoldMetrics | undefined
+  foldMetrics: Map<string, FoldMetrics>
   foldedIds: Set<string>
   initialAnimMode: FoldAnimationMode
   initialOpenHeight: number
@@ -220,6 +278,7 @@ function prepareBoundedPleatMount(params: {
     entry,
     stagedSnapshot,
     metrics,
+    foldMetrics,
     foldedIds,
     contentHeight,
     restHeight,
@@ -241,7 +300,7 @@ function prepareBoundedPleatMount(params: {
     return { animMode, openHeight }
   }
 
-  const alreadyMounted = Boolean(entry.stackEl.querySelector('.heading-fold-facet__content'))
+  const alreadyMounted = hasDirectMountedFacetContent(entry.stackEl)
   let snapshot: FoldContentSnapshot | null = phase === 'folding' ? stagedSnapshot : null
   if (!snapshot && !alreadyMounted) {
     snapshot = captureUnfoldContentSnapshot(
@@ -250,7 +309,8 @@ function prepareBoundedPleatMount(params: {
       entry.el,
       foldedIds,
       contentHeight,
-      metrics?.topGap
+      metrics?.topGap,
+      foldMetrics
     )
   }
 
@@ -273,91 +333,6 @@ function prepareBoundedPleatMount(params: {
   }
 
   return { animMode, openHeight }
-}
-
-function handleFoldBoundaryKeyDown(view: EditorView, event: KeyboardEvent): boolean {
-  if (event.altKey || event.ctrlKey || event.metaKey) return false
-  const { key } = event
-  const pluginState = headingFoldPluginKey.getState(view.state)
-  if (!pluginState || pluginState.foldedIds.size === 0) return false
-
-  const { doc, selection } = view.state
-  const { $head } = selection
-  if ($head.depth === 0) return false
-
-  // Guard editing boundaries around folded sections so Enter never traps the caret inside
-  // a newly hidden paragraph and Backspace/Delete never silently merge across hidden blocks.
-  if (!event.shiftKey && selection.empty) {
-    const parentBlock = $head.node(1)
-    const parentTocId =
-      parentBlock.type.name === 'heading' ? getTocId(parentBlock.attrs) : undefined
-    const isOnFoldedHeading = Boolean(parentTocId && pluginState.foldedIds.has(parentTocId))
-
-    if (key === 'Enter' && isOnFoldedHeading && parentTocId && view.endOfTextblock('forward')) {
-      const { tr } = view.state
-      tr.setMeta(headingFoldPluginKey, {
-        type: 'toggle',
-        id: parentTocId,
-        unfoldOnly: true,
-        instant: isFoldReducedMotion(),
-        announce: true
-      } satisfies HeadingFoldMeta)
-      view.dispatch(tr)
-      return true
-    }
-
-    if (key === 'Delete' && isOnFoldedHeading && view.endOfTextblock('forward')) {
-      return true
-    }
-
-    if (key === 'Backspace' && view.endOfTextblock('backward')) {
-      const prevIndex = $head.index(0) - 1
-      if (prevIndex >= 0) {
-        const prevPos = $head.before(1) - doc.content.child(prevIndex).nodeSize
-        if (foldedSectionsAt(doc, prevPos, pluginState.foldedIds).length > 0) return true
-      }
-    }
-  }
-
-  const direction =
-    key === 'ArrowDown'
-      ? 'down'
-      : key === 'ArrowUp'
-        ? 'up'
-        : key === 'ArrowRight'
-          ? 'forward'
-          : key === 'ArrowLeft'
-            ? 'backward'
-            : null
-  if (!direction || !view.endOfTextblock(direction)) return false
-
-  const isForward = direction === 'down' || direction === 'forward'
-  let targetPos: number
-  if (isForward) {
-    targetPos = $head.after(1)
-    if (targetPos >= doc.content.size) return false
-  } else {
-    const prevIndex = $head.index(0) - 1
-    if (prevIndex < 0) return false
-    targetPos = $head.before(1) - doc.content.child(prevIndex).nodeSize
-  }
-
-  // Check `targetPos` directly so 1-token leaf blocks (<hr>, media atoms) at section end skip cleanly.
-  const [outer] = foldedSectionsAt(doc, targetPos, pluginState.foldedIds)
-  if (!outer) return false
-
-  let nextSel: Selection
-  if (isForward) {
-    if (outer.to >= doc.content.size) return true
-    const near = TextSelection.near(doc.resolve(Math.min(outer.to + 1, doc.content.size)), 1)
-    nextSel = event.shiftKey ? TextSelection.between(selection.$anchor, near.$head) : near
-  } else {
-    const near = TextSelection.near(doc.resolve(outer.headingEnd), -1)
-    nextSel = event.shiftKey ? TextSelection.between(selection.$anchor, near.$head) : near
-  }
-
-  view.dispatch(view.state.tr.setSelection(nextSel).scrollIntoView())
-  return true
 }
 
 export function createHeadingFoldPlugin(
@@ -464,8 +439,9 @@ export function createHeadingFoldPlugin(
               if (!foldMetrics.has(id)) {
                 const scan = scanSectionInDoc(tr.doc, id)
                 if (scan) {
+                  const visibleEst = estimateVisibleSectionHeight(tr.doc, id, foldedIds)
                   foldMetrics.set(id, {
-                    height: scan.estimatedHeight,
+                    height: visibleEst || scan.estimatedHeight,
                     trailingBlocks: scan.trailingBlocks,
                     estimated: true
                   })
@@ -488,15 +464,23 @@ export function createHeadingFoldPlugin(
             // Folding from open state
             let height = meta.contentHeight
             let trailingBlocks = meta.trailingBlocks
+            const isEstimated = height === undefined
             if (height === undefined || trailingBlocks === undefined) {
               const scan = scanSectionInDoc(tr.doc, id)
               if (!scan || scan.bodyCount === 0) return clearAnnounce()
-              height = height ?? scan.estimatedHeight
+              height =
+                height ??
+                (estimateVisibleSectionHeight(tr.doc, id, foldedIds) || scan.estimatedHeight)
               trailingBlocks = trailingBlocks ?? scan.trailingBlocks
             }
 
             foldedIds.add(id)
-            foldMetrics.set(id, { height, trailingBlocks, topGap: meta.topGap })
+            foldMetrics.set(id, {
+              height,
+              trailingBlocks,
+              topGap: meta.topGap,
+              ...(isEstimated ? { estimated: true } : {})
+            })
             if (!instant) animating.set(id, 'folding')
 
             const base = { foldedIds, foldMetrics, animating, sessionOpen }
@@ -583,7 +567,10 @@ export function createHeadingFoldPlugin(
 
         if (!tr.docChanged) return clearAnnounce()
 
-        if (canMapDecorations(tr, tr.before) || !transactionAffectsNodeType(tr, 'heading')) {
+        if (
+          tr.doc.content.childCount === tr.before.content.childCount &&
+          (canMapDecorations(tr, tr.before) || !transactionAffectsNodeType(tr, 'heading'))
+        ) {
           if (prev.foldedIds.size === 0) return clearAnnounce()
           // A Yjs change (remote, undo, redo) replaces whole top-level blocks. That drops
           // their hidden node decoration, so the block would show. Rebuild on any drop.
@@ -606,8 +593,9 @@ export function createHeadingFoldPlugin(
       }
     },
 
-    // Safety net: if a raw toggle meta folds a section containing the active selection,
-    // lift the caret onto the still-visible heading line so typing never edits hidden nodes.
+    // Safety net: lift carets out of hidden folded bodies on fold toggles or collapsed
+    // selection moves (e.g. clicking below a folded last heading or undo), while leaving
+    // non-empty range selections such as Cmd+A untouched.
     appendTransaction(transactions, _oldState, newState) {
       const state = headingFoldPluginKey.getState(newState)
       if (!state || state.foldedIds.size === 0) return null
@@ -616,7 +604,12 @@ export function createHeadingFoldPlugin(
         const meta = tr.getMeta(headingFoldPluginKey) as HeadingFoldMeta | undefined
         return meta?.type === 'toggle' && state.foldedIds.has(meta.id)
       })
-      if (!foldedNow) return null
+      const collapsedSelectionMoved =
+        !foldedNow &&
+        newState.selection.empty &&
+        transactions.some((tr) => tr.selectionSet && !tr.getMeta(headingFoldPluginKey))
+
+      if (!foldedNow && !collapsedSelectionMoved) return null
 
       const { from, to } = newState.selection
       const [outerFrom] = foldedSectionsAt(newState.doc, from, state.foldedIds)
@@ -634,7 +627,7 @@ export function createHeadingFoldPlugin(
       decorations(state) {
         return headingFoldPluginKey.getState(state)?.decos ?? DecorationSet.empty
       },
-      handleKeyDown: handleFoldBoundaryKeyDown
+      handleKeyDown: (view, event) => handleFoldBoundaryKeyDown(headingFoldPluginKey, view, event)
     },
 
     // Tiptap's unmount and mount rebuild the view (and createView reconfigures plugins) while
@@ -661,17 +654,28 @@ export function createHeadingFoldPlugin(
 
       const syncFoldedHeadingLabels = (view: EditorView, doc: PMNode, foldedIds: Set<string>) => {
         if (foldedIds.size === 0) return
-        for (let i = 0; i < doc.content.childCount; i++) {
+        const childCount = doc.content.childCount
+        // Skip hidden nested folded headings so typing never triggers DOM fallback lookups on unmounted widgets.
+        for (let i = 0; i < childCount;) {
           const child = doc.content.child(i)
+          i++
           if (child.type.name !== 'heading') continue
           const id = getTocId(child.attrs)
           if (!id || !foldedIds.has(id)) continue
+
+          const level = child.attrs.level as number
           const entry = resolveFoldWidgetEntry(view, registry, id)
-          if (!entry) continue
-          const nextLabel = `Unfold "${headingLabel({ text: child.textContent, level: child.attrs.level as number })}"`
-          if (entry.el.getAttribute('aria-label') !== nextLabel) {
-            entry.el.setAttribute('aria-label', nextLabel)
-            if (entry.el.dataset.foldPhase === 'folded') entry.el.title = nextLabel
+          if (entry) {
+            const nextLabel = `Unfold "${headingLabel({ text: child.textContent, level })}"`
+            if (entry.el.getAttribute('aria-label') !== nextLabel) {
+              entry.el.setAttribute('aria-label', nextLabel)
+              if (entry.el.dataset.foldPhase === 'folded') entry.el.title = nextLabel
+            }
+          }
+          while (i < childCount) {
+            const next = doc.content.child(i)
+            if (next.type.name === 'heading' && (next.attrs.level as number) <= level) break
+            i++
           }
         }
       }
@@ -698,19 +702,25 @@ export function createHeadingFoldPlugin(
         phase: FoldAnimationPhase,
         entry: FoldWidgetEntry | undefined,
         metrics: FoldMetrics | undefined,
+        foldMetrics: Map<string, FoldMetrics>,
         foldedIds: Set<string>,
         fromState?: FoldLiveState,
         fromVisualHeight?: number,
-        fromShadeOpacity?: number
+        fromBackShade?: number,
+        fromFrontShade?: number
       ) => {
         cancelAnim(id)
         // Consume any staged snapshot unconditionally so compositor / unmounted paths never leak DOM.
         const stagedSnapshot = phase === 'folding' ? consumeStagedSnapshot(view, id) : null
         const contentHeight = metrics?.height ?? 140
         const trailingBlocks = metrics?.trailingBlocks ?? 0
-        const pleats = entry?.pleatCount || pleatCountForHeight(contentHeight)
+        const effectiveHeight = fromState?.openHeight ?? liveOpenHeights.get(id) ?? contentHeight
+        const pleats = entry?.pleatCount || pleatCountForHeight(effectiveHeight)
         const restHeight = restingHeightForPleats(pleats)
-        const initialAnimMode = selectAnimMode(contentHeight, trailingBlocks)
+        const initialAnimMode =
+          fromState && entry?.el.dataset.foldLive === 'true'
+            ? 'bounded'
+            : selectAnimMode(effectiveHeight, trailingBlocks)
 
         const finish = () => {
           if (destroyed) return
@@ -749,9 +759,10 @@ export function createHeadingFoldPlugin(
           entry,
           stagedSnapshot,
           metrics,
+          foldMetrics,
           foldedIds,
           initialAnimMode,
-          initialOpenHeight: fromState?.openHeight ?? liveOpenHeights.get(id) ?? contentHeight,
+          initialOpenHeight: effectiveHeight,
           contentHeight,
           restHeight,
           trailingBlocks,
@@ -769,7 +780,8 @@ export function createHeadingFoldPlugin(
           animMode,
           fromState,
           fromVisualHeight,
-          fromShadeOpacity,
+          fromBackShade,
+          fromFrontShade,
           onComplete: finish
         })
         activeAnims.set(id, { el: entry.el, phase, handle })
@@ -784,6 +796,7 @@ export function createHeadingFoldPlugin(
           phase,
           entry,
           initial?.foldMetrics.get(id),
+          initial?.foldMetrics ?? new Map(),
           prevFoldedIds
         )
       }
@@ -843,24 +856,40 @@ export function createHeadingFoldPlugin(
 
             const metrics = foldMetrics.get(id)
             const height = metrics?.height ?? 140
-            const animMode = selectAnimMode(height, metrics?.trailingBlocks ?? 0)
+            const trailingBlocks = metrics?.trailingBlocks ?? 0
             let fromState: FoldLiveState | undefined
             let fromVisualHeight: number | undefined
-            let fromShadeOpacity: number | undefined
+            let fromBackShade: number | undefined
+            let fromFrontShade: number | undefined
 
             if (entry) {
-              if (prevPhase && prevPhase !== phase) {
+              const isReversal = Boolean(prevPhase && prevPhase !== phase)
+              if (isReversal) {
                 entry.hover.reset()
                 fromState = active?.handle.getCurrentState()
               } else if (!prevPhase && phase === 'unfolding') {
                 const launch = readHoverLaunchSnapshot(entry)
                 fromVisualHeight = launch.height
-                fromShadeOpacity = launch.shade
+                fromBackShade = launch.backShade
+                fromFrontShade = launch.frontShade
               } else {
                 entry.hover.reset()
               }
+              const effectiveHeight = fromState?.openHeight ?? liveOpenHeights.get(id) ?? height
+              const animMode =
+                isReversal && entry.el.dataset.foldLive === 'true'
+                  ? 'bounded'
+                  : selectAnimMode(effectiveHeight, trailingBlocks)
               const existingLabel = entry.el.getAttribute('aria-label') ?? 'Unfold section'
-              updateFoldWidgetAttrs(entry, height, phase, animMode, existingLabel)
+              if (isReversal) {
+                // Keep existing mounted pleats intact on mid-flight reversal so fromState.pleatThetas matches.
+                entry.el.dataset.foldPhase = phase
+                entry.el.dataset.foldAnim = animMode
+                entry.el.setAttribute('aria-expanded', phase === 'unfolding' ? 'true' : 'false')
+                entry.el.removeAttribute('title')
+              } else {
+                updateFoldWidgetAttrs(entry, effectiveHeight, phase, animMode, existingLabel)
+              }
             }
 
             startFoldAnimation(
@@ -869,10 +898,12 @@ export function createHeadingFoldPlugin(
               phase,
               entry,
               metrics,
+              foldMetrics,
               foldedIds,
               fromState,
               fromVisualHeight,
-              fromShadeOpacity
+              fromBackShade,
+              fromFrontShade
             )
           }
 

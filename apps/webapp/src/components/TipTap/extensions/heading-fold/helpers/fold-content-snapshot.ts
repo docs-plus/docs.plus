@@ -2,8 +2,15 @@ import type { Node as PMNode } from '@tiptap/pm/model'
 import type { EditorView } from '@tiptap/pm/view'
 
 import { computeSection, getTocId } from '../../shared'
-import type { CapturedBlock, FoldContentSnapshot } from '../types'
-import { computeMaxFoldWindow, estimateBlockHeight } from './fold-metrics'
+import type { CapturedBlock, FoldContentSnapshot, FoldMetrics } from '../types'
+import {
+  computeMaxFoldWindow,
+  estimateBlockHeight,
+  estimateVisibleSectionHeight,
+  findDirectChild,
+  pleatCountForHeight,
+  restingHeightForPleats
+} from './fold-metrics'
 
 const MAX_CLONE_BLOCKS = 48
 const MAX_MOUNTED_CLONE_ELEMENTS = 2400
@@ -93,6 +100,30 @@ function safePosterUrl(value: string | null): string | null {
   }
 }
 
+function collectDirectFacets(stackEl: HTMLElement): HTMLElement[] {
+  const facets: HTMLElement[] = []
+  for (let i = 0; i < stackEl.children.length; i++) {
+    const pleat = stackEl.children[i]
+    if (!(pleat instanceof HTMLElement) || !pleat.classList.contains('heading-fold-pleat')) {
+      continue
+    }
+    for (let j = 0; j < pleat.children.length; j++) {
+      const facet = pleat.children[j]
+      if (facet instanceof HTMLElement && facet.classList.contains('heading-fold-facet')) {
+        facets.push(facet)
+      }
+    }
+  }
+  return facets
+}
+
+function collectScrollables(root: HTMLElement): HTMLElement[] {
+  const out: HTMLElement[] = []
+  if (root.matches('pre, .tableWrapper')) out.push(root)
+  for (const el of root.querySelectorAll<HTMLElement>('pre, .tableWrapper')) out.push(el)
+  return out
+}
+
 /**
  * Namespaces internal `<svg>` IDs (`clipPath`, `marker`, `linearGradient`, etc.) inside a clone
  * so Mermaid arrowheads and fills stay intact during folding without colliding with live DOM IDs.
@@ -100,6 +131,13 @@ function safePosterUrl(value: string | null): string | null {
 function namespaceClonedSvgIds(svg: SVGElement): void {
   const prefix = `fold-svg-${++svgNamespaceCounter}-`
   const idMap = new Map<string, string>()
+
+  const svgOwnId = svg.getAttribute('id')
+  if (svgOwnId) {
+    const nextId = `${prefix}${svgOwnId}`
+    idMap.set(svgOwnId, nextId)
+    svg.setAttribute('id', nextId)
+  }
 
   for (const el of svg.querySelectorAll('[id]')) {
     const oldId = el.getAttribute('id')
@@ -110,15 +148,24 @@ function namespaceClonedSvgIds(svg: SVGElement): void {
   }
   if (idMap.size === 0) return
 
+  const rewriteUrls = (val: string) =>
+    val.replace(/url\(#([^)]+)\)/g, (m, ref: string) => {
+      const mapped = idMap.get(ref)
+      return mapped ? `url(#${mapped})` : m
+    })
+
   for (const el of svg.querySelectorAll('*')) {
     for (const attr of SVG_URL_ATTRS) {
       const val = el.getAttribute(attr)
       if (!val || !val.includes('url(#')) continue
-      const updated = val.replace(/url\(#([^)]+)\)/g, (m, ref: string) => {
-        const mapped = idMap.get(ref)
-        return mapped ? `url(#${mapped})` : m
-      })
+      const updated = rewriteUrls(val)
       if (updated !== val) el.setAttribute(attr, updated)
+    }
+
+    const inlineStyle = el.getAttribute('style')
+    if (inlineStyle && inlineStyle.includes('url(#')) {
+      const updated = rewriteUrls(inlineStyle)
+      if (updated !== inlineStyle) el.setAttribute('style', updated)
     }
 
     for (const hrefAttr of ['href', 'xlink:href']) {
@@ -154,7 +201,7 @@ function sanitizeClonedBlock(source: HTMLElement): {
     liveChecked.push(srcCheckboxes[i].checked)
   }
 
-  const srcScrollables = source.querySelectorAll<HTMLElement>('pre, .tableWrapper')
+  const srcScrollables = collectScrollables(source)
   let scrollOffsets: Array<{ index: number; left: number }> | undefined
   for (let i = 0; i < srcScrollables.length; i++) {
     const left = srcScrollables[i].scrollLeft
@@ -261,13 +308,33 @@ export function buildRestingPleats(stackEl: HTMLElement, pleatCount: number): vo
   stackEl.replaceChildren(frag)
 }
 
-/** Builds an inert static resting-crinkle replica for a nested folded child heading inside a parent fold. */
+/**
+ * Builds an inert, isolated 2D paper-strip replica for a nested folded child heading inside a
+ * parent fold. Uses its own `.heading-fold-nested-stub__*` class namespace (never `.heading-fold-pleat`
+ * or `.heading-fold-facet`) so parent rAF kinematics and `[data-fold-live]` CSS can never hijack it.
+ */
 function buildNestedFoldStub(heightPx: number, pleatCount: number): HTMLElement {
+  const clampedPleats = Math.min(4, Math.max(2, pleatCount))
   const stub = document.createElement('div')
   stub.className = 'heading-fold-nested-stub'
+  stub.dataset.stubPleats = String(clampedPleats)
   stub.setAttribute('aria-hidden', 'true')
   stub.style.height = `${Math.max(32, Math.round(heightPx))}px`
-  buildRestingPleats(stub, pleatCount)
+
+  const paper = document.createElement('div')
+  paper.className = 'heading-fold-nested-stub__paper'
+  for (let i = 0; i < clampedPleats; i++) {
+    const pleat = document.createElement('div')
+    pleat.className = 'heading-fold-nested-stub__pleat'
+    const back = document.createElement('div')
+    back.className = 'heading-fold-nested-stub__back'
+    const front = document.createElement('div')
+    front.className = 'heading-fold-nested-stub__front'
+    pleat.appendChild(back)
+    pleat.appendChild(front)
+    paper.appendChild(pleat)
+  }
+  stub.appendChild(paper)
   return stub
 }
 
@@ -319,7 +386,10 @@ function collectVisibleBodyItems(
         if (childId && childId !== headingId && nestedFoldedIds.has(childId)) {
           const nested = computeSection(doc, nextPos, next.attrs.level as number, j)
           nestedSkipUntil = nested.to
-          nestedFolded = { headingId: childId }
+          // Match buildFoldDecorations: omit phantom stubs for empty folded headings.
+          if (nested.to > nextPos + next.nodeSize) {
+            nestedFolded = { headingId: childId }
+          }
         }
       }
 
@@ -398,7 +468,7 @@ export function captureFoldContentSnapshot(
             el: stub,
             yTop: cr.top - crinkleZeroTop,
             yBottom: cr.bottom - crinkleZeroTop,
-            elCount: 1 + nestedPleats * 5
+            elCount: 2 + nestedPleats * 3
           })
           lastBottom = Math.max(lastBottom, cr.bottom)
         }
@@ -426,7 +496,8 @@ export function captureUnfoldContentSnapshot(
   crinkleEl: HTMLElement,
   nestedFoldedIds: Set<string>,
   fallbackHeight: number,
-  knownTopGap?: number
+  knownTopGap?: number,
+  foldMetrics?: Map<string, FoldMetrics>
 ): FoldContentSnapshot | null {
   const info = collectVisibleBodyItems(view.state.doc, headingId, nestedFoldedIds, MAX_CLONE_BLOCKS)
   if (!info || info.items.length === 0) return null
@@ -453,8 +524,17 @@ export function captureUnfoldContentSnapshot(
       estTotal += estimateBlockHeight(item.node)
 
       if (item.nestedFolded) {
-        sanitizedPool.push({ el: buildNestedFoldStub(36, 2), elCount: 11 })
-        estTotal += 58
+        const childId = item.nestedFolded.headingId
+        const childH =
+          foldMetrics?.get(childId)?.height ??
+          estimateVisibleSectionHeight(view.state.doc, childId, nestedFoldedIds)
+        const childPleats = pleatCountForHeight(childH)
+        const childRestH = restingHeightForPleats(childPleats)
+        sanitizedPool.push({
+          el: buildNestedFoldStub(childRestH, childPleats),
+          elCount: 2 + childPleats * 3
+        })
+        estTotal += childRestH + 22
       }
     }
   }
@@ -519,7 +599,7 @@ export function captureUnfoldContentSnapshot(
   const probeTop = probe.getBoundingClientRect().top
   const blocks: CapturedBlock[] = []
   let clippedByWindow = info.truncated || itemCursor < info.items.length
-  let lastBottom = 0
+  let realLastBottom = 0
 
   for (let i = 0; i < sanitizedPool.length; i++) {
     const entry = sanitizedPool[i]
@@ -539,14 +619,20 @@ export function captureUnfoldContentSnapshot(
       elCount: entry.elCount,
       scrollOffsets: entry.scrollOffsets
     })
-    lastBottom = Math.max(lastBottom, yBottom)
+    if (r.height > 0) realLastBottom = Math.max(realLastBottom, r.bottom - probeTop)
   }
 
   probe.remove()
   for (const b of blocks) b.el.remove()
 
+  // Prefer border-box `realLastBottom` over `probe.scrollHeight` (BFC scrollHeight includes the last
+  // child's margin-bottom, e.g. +10px on a nested stub or +32px on <hr>, which live DOM collapses).
   const rawHeight =
-    measuredHeight > 0 ? Math.max(measuredHeight, Math.round(lastBottom)) : fallbackHeight
+    realLastBottom > 0
+      ? Math.round(realLastBottom)
+      : measuredHeight > 0
+        ? measuredHeight
+        : fallbackHeight
   const openHeight = Math.round(Math.min(rawHeight, maxWindow))
   const clipped = clippedByWindow || rawHeight > maxWindow
 
@@ -558,7 +644,7 @@ function applyScrollOffsets(
   scrollOffsets: Array<{ index: number; left: number }> | undefined
 ): void {
   if (!scrollOffsets || scrollOffsets.length === 0) return
-  const targets = el.querySelectorAll<HTMLElement>('pre, .tableWrapper')
+  const targets = collectScrollables(el)
   for (const { index, left } of scrollOffsets) {
     const t = targets[index]
     if (t) t.scrollLeft = left
@@ -578,7 +664,7 @@ export function mountContentIntoPleats(
 ): void {
   const facetCount = pleatCount * 2
   const sliceHeight = openHeight / facetCount
-  const facets = Array.from(stackEl.querySelectorAll<HTMLElement>('.heading-fold-facet'))
+  const facets = collectDirectFacets(stackEl)
   const { blocks } = snapshot
   if (facets.length === 0 || blocks.length === 0) return
 
@@ -627,7 +713,7 @@ export function mountContentIntoPleats(
 
   for (let k = 0; k < facets.length; k++) {
     const facet = facets[k]
-    facet.querySelector('.heading-fold-facet__content')?.remove()
+    findDirectChild(facet, 'heading-fold-facet__content')?.remove()
 
     const { start, end } = ranges[k]
     if (start === -1) continue
@@ -647,7 +733,13 @@ export function mountContentIntoPleats(
     const frag = document.createDocumentFragment()
     for (let b = start; b <= end; b++) {
       const blk = blocks[b]
-      const node = blockLastFacet[b] === k ? blk.el : (blk.el.cloneNode(true) as HTMLElement)
+      const isLastUse = blockLastFacet[b] === k
+      const node = isLastUse ? blk.el : (blk.el.cloneNode(true) as HTMLElement)
+      if (!isLastUse) {
+        for (const svg of node.querySelectorAll<SVGElement>('svg')) {
+          namespaceClonedSvgIds(svg)
+        }
+      }
       if (blk.scrollOffsets) {
         scrollQueue.push({ el: node, offsets: blk.scrollOffsets })
       }
@@ -658,7 +750,7 @@ export function mountContentIntoPleats(
     contentEl.appendChild(innerEl)
 
     // Insert BEFORE `.heading-fold-facet__shade` so paper lighting & multiply shadows fall ON TOP of ink.
-    const shade = facet.querySelector('.heading-fold-facet__shade')
+    const shade = findDirectChild(facet, 'heading-fold-facet__shade')
     facet.insertBefore(contentEl, shade)
   }
 

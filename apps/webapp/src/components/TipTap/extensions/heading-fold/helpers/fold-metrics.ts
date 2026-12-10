@@ -109,6 +109,15 @@ export function estimateBlockHeight(node: PMNode): number {
   }
 }
 
+/** Returns the first direct child element of `parent` carrying `className`. */
+export function findDirectChild(parent: HTMLElement, className: string): HTMLElement | null {
+  for (let i = 0; i < parent.children.length; i++) {
+    const child = parent.children[i]
+    if (child instanceof HTMLElement && child.classList.contains(className)) return child
+  }
+  return null
+}
+
 function isScrollableY(el: HTMLElement | null): el is HTMLElement {
   if (!el) return false
   const { overflowY } = getComputedStyle(el)
@@ -136,14 +145,59 @@ export function computeMaxFoldWindow(view: EditorView, headingEl: HTMLElement | 
   // Clamp against window.innerHeight so full-height/non-clipped scrollers never animate off-screen air.
   const viewportBottom = scrollerRect ? Math.min(scrollerRect.bottom, winBottom) : winBottom
 
-  // If the heading is scrolled above the viewport, clamp reference top to viewport top so we
-  // never over-clone 1,400px of invisible content above the screen.
-  const effectiveTop = Math.max(
-    viewportTop + headingRect.height + 24,
-    headingRect.bottom + headingMarginBottom
-  )
+  const effectiveTop = Math.max(viewportTop, headingRect.bottom + headingMarginBottom)
   const spaceBelow = viewportBottom - effectiveTop + VIEWPORT_BUFFER_PX
   return Math.round(Math.min(MAX_FOLD_WINDOW_PX, Math.max(MIN_FOLD_WINDOW_PX, spaceBelow)))
+}
+
+/**
+ * Estimates the visible vertical height of a section while accounting for already-folded
+ * nested children (counting each nested folded child as its resting crinkle height + margins
+ * instead of summing its hidden body).
+ */
+export function estimateVisibleSectionHeight(
+  doc: PMNode,
+  headingId: string,
+  nestedFoldedIds: Set<string>
+): number {
+  const count = doc.content.childCount
+  for (let i = 0; i < count; i++) {
+    const child = doc.content.child(i)
+    if (child.type.name !== 'heading' || getTocId(child.attrs) !== headingId) continue
+
+    const level = child.attrs.level as number
+    let estimated = 0
+    for (let j = i + 1; j < count;) {
+      const next = doc.content.child(j)
+      if (next.type.name === 'heading' && (next.attrs.level as number) <= level) break
+      if (estimated >= MAX_ESTIMATED_HEIGHT) break
+
+      estimated += estimateBlockHeight(next)
+      j++
+
+      if (next.type.name === 'heading') {
+        const childId = getTocId(next.attrs)
+        if (childId && childId !== headingId && nestedFoldedIds.has(childId)) {
+          const childLevel = next.attrs.level as number
+          let childBody = 0
+          let childEst = 0
+          while (j < count) {
+            const inner = doc.content.child(j)
+            if (inner.type.name === 'heading' && (inner.attrs.level as number) <= childLevel) break
+            if (childEst < MAX_ESTIMATED_HEIGHT) childEst += estimateBlockHeight(inner)
+            childBody++
+            j++
+          }
+          if (childBody > 0) {
+            const childPleats = pleatCountForHeight(Math.min(childEst, MAX_ESTIMATED_HEIGHT))
+            estimated += restingHeightForPleats(childPleats) + 22
+          }
+        }
+      }
+    }
+    return Math.min(estimated, MAX_ESTIMATED_HEIGHT)
+  }
+  return 0
 }
 
 /** Pure ProseMirror scan for one section (0 DOM reads). */
@@ -237,9 +291,13 @@ export function measureSectionForFold(
 
   if (section.lastBodyPos >= 0) {
     const lastDom = view.nodeDOM(section.lastBodyPos)
-    if (lastDom instanceof HTMLElement) {
+    if (
+      lastDom instanceof HTMLElement &&
+      !lastDom.classList.contains('heading-fold-hidden') &&
+      lastDom.getClientRects().length > 0
+    ) {
       const lastRect = lastDom.getBoundingClientRect()
-      if (lastRect.height > 0 || lastRect.bottom > crinkleZeroTop) {
+      if (lastRect.height > 0 || lastRect.width > 0) {
         contentHeight = Math.max(0, lastRect.bottom - crinkleZeroTop)
         sectionBottom = lastRect.bottom
       }

@@ -12,6 +12,7 @@ import type {
 import { buildRestingPleats } from './fold-content-snapshot'
 import {
   COMPOSITOR_ONLY_TRAILING_BLOCKS,
+  findDirectChild,
   isFoldReducedMotion,
   pleatCountForHeight,
   restingHeightForPleats
@@ -92,10 +93,12 @@ export function resolveFoldWidgetEntry(
 }
 
 export function destroyFoldWidgetDom(dom: Node, tocId: string): void {
+  if (dom instanceof HTMLElement) {
+    widgetElToEntry.get(dom)?.hover.reset()
+  }
   const owner = widgetOwnerRegistry.get(dom)
   const existing = owner?.get(tocId)
   if (existing?.el === dom) {
-    existing.hover.reset()
     owner?.delete(tocId)
   }
 }
@@ -133,15 +136,28 @@ export function updateFoldWidgetAttrs(
 export function readHoverLaunchSnapshot(entry: FoldWidgetEntry): PaperHoverSnapshot {
   const hoverSnap = entry.hover.stopAndRead()
   const height = hoverSnap.height ?? entry.stackEl.getBoundingClientRect().height
-  let shade = hoverSnap.shade
-  if (shade === undefined) {
-    const firstShade = entry.stackEl.querySelector<HTMLElement>('.heading-fold-facet__shade')
-    if (firstShade) {
-      const op = parseFloat(getComputedStyle(firstShade).opacity)
-      if (Number.isFinite(op)) shade = op
+  let backShade = hoverSnap.backShade
+  let frontShade = hoverSnap.frontShade
+  if (backShade === undefined || frontShade === undefined) {
+    const firstPleat = entry.stackEl.firstElementChild
+    if (firstPleat instanceof HTMLElement) {
+      for (let i = 0; i < firstPleat.children.length; i++) {
+        const facet = firstPleat.children[i]
+        if (!(facet instanceof HTMLElement)) continue
+        const shadeEl = findDirectChild(facet, 'heading-fold-facet__shade')
+        if (!shadeEl) continue
+        const op = parseFloat(getComputedStyle(shadeEl).opacity)
+        if (!Number.isFinite(op)) continue
+        if (backShade === undefined && facet.classList.contains('heading-fold-facet--back')) {
+          backShade = op
+        }
+        if (frontShade === undefined && facet.classList.contains('heading-fold-facet--front')) {
+          frontShade = op
+        }
+      }
     }
   }
-  return { height, shade }
+  return { height, backShade, frontShade }
 }
 
 export function createFoldWidget(
@@ -179,7 +195,10 @@ export function createFoldWidget(
     return {
       restHeight: restingHeightForPleats(pleatCount),
       pleatCount,
-      allowLayoutPeek: !isFoldReducedMotion() && trailing <= COMPOSITOR_ONLY_TRAILING_BLOCKS
+      allowLayoutPeek:
+        !isFoldReducedMotion() &&
+        trailing <= COMPOSITOR_ONLY_TRAILING_BLOCKS &&
+        wrapper.dataset.foldAnim !== 'compositor'
     }
   })
 
@@ -203,14 +222,28 @@ export function createFoldWidget(
 
   let pointerInside = false
   let focusVisibleInside = false
+  let hoverIntentTimer: ReturnType<typeof setTimeout> | null = null
+  const clearHoverIntent = () => {
+    if (hoverIntentTimer !== null) {
+      clearTimeout(hoverIntentTimer)
+      hoverIntentTimer = null
+    }
+  }
   const syncHoverTarget = () => {
+    clearHoverIntent()
     hover.setTarget(pointerInside || focusVisibleInside ? 'hover' : 'rest')
   }
 
   wrapper.addEventListener('pointerenter', (e) => {
     if (e.pointerType === 'touch') return
     pointerInside = true
-    hover.setTarget('hover')
+    clearHoverIntent()
+    // Brief 40ms intent gate keeps rapid vertical sweeps across stacked crinkles calm without
+    // making deliberate hover feel sluggish.
+    hoverIntentTimer = setTimeout(() => {
+      hoverIntentTimer = null
+      if (pointerInside && wrapper.isConnected) hover.setTarget('hover')
+    }, 40)
   })
   wrapper.addEventListener('pointerleave', (e) => {
     if (e.pointerType === 'touch') return
@@ -220,6 +253,7 @@ export function createFoldWidget(
   wrapper.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'touch' || e.button !== 0) return
     pointerInside = true
+    clearHoverIntent()
     hover.setTarget('press')
   })
   wrapper.addEventListener('pointerup', (e) => {
@@ -233,6 +267,7 @@ export function createFoldWidget(
   wrapper.addEventListener('focus', () => {
     if (wrapper.matches(':focus-visible')) {
       focusVisibleInside = true
+      clearHoverIntent()
       hover.setTarget('hover')
     }
   })

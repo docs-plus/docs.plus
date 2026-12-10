@@ -9,62 +9,58 @@ $crinkle-unfold-facet-duration: 190ms;
     [data-fold-phase='folding'],
     [data-fold-phase='unfolding']
   ) {
-  .heading-fold-crinkle__cue {
+  > .heading-fold-crinkle__cue {
     opacity: 0;
   }
 
-  .heading-fold-facet {
+  > .heading-fold-stack > .heading-fold-pleat > .heading-fold-facet {
     will-change: transform;
-  }
 
-  .heading-fold-facet__shade {
-    will-change: opacity;
+    > .heading-fold-facet__shade {
+      will-change: opacity;
+    }
   }
 }
 
 .heading-fold-crinkle[data-fold-anim='compositor'][data-fold-phase='folding'] {
-  .heading-fold-stack {
+  > .heading-fold-stack {
     will-change: transform;
     animation: heading-fold-stack-in $crinkle-fold-duration linear both;
 
-    &::after {
-      animation: heading-fold-shade-in $crinkle-fold-facet-duration linear both;
+    > .heading-fold-pleat {
+      > .heading-fold-facet > .heading-fold-facet__shade {
+        animation: heading-fold-shade-in $crinkle-fold-facet-duration linear both;
+      }
+
+      > .heading-fold-facet--back {
+        animation: heading-fold-back-in $crinkle-fold-facet-duration linear both;
+      }
+
+      > .heading-fold-facet--front {
+        animation: heading-fold-front-in $crinkle-fold-facet-duration linear both;
+      }
     }
-  }
-
-  .heading-fold-facet__shade {
-    animation: heading-fold-shade-in $crinkle-fold-facet-duration linear both;
-  }
-
-  .heading-fold-facet--back {
-    animation: heading-fold-back-in $crinkle-fold-facet-duration linear both;
-  }
-
-  .heading-fold-facet--front {
-    animation: heading-fold-front-in $crinkle-fold-facet-duration linear both;
   }
 }
 
 .heading-fold-crinkle[data-fold-anim='compositor'][data-fold-phase='unfolding'] {
-  .heading-fold-stack {
+  > .heading-fold-stack {
     will-change: transform, opacity;
     animation: heading-fold-stack-out $crinkle-unfold-duration linear both;
 
-    &::after {
-      animation: heading-fold-shade-out $crinkle-unfold-facet-duration linear both;
+    > .heading-fold-pleat {
+      > .heading-fold-facet > .heading-fold-facet__shade {
+        animation: heading-fold-shade-out $crinkle-unfold-facet-duration linear both;
+      }
+
+      > .heading-fold-facet--back {
+        animation: heading-fold-back-out $crinkle-unfold-facet-duration linear both;
+      }
+
+      > .heading-fold-facet--front {
+        animation: heading-fold-front-out $crinkle-unfold-facet-duration linear both;
+      }
     }
-  }
-
-  .heading-fold-facet__shade {
-    animation: heading-fold-shade-out $crinkle-unfold-facet-duration linear both;
-  }
-
-  .heading-fold-facet--back {
-    animation: heading-fold-back-out $crinkle-unfold-facet-duration linear both;
-  }
-
-  .heading-fold-facet--front {
-    animation: heading-fold-front-out $crinkle-unfold-facet-duration linear both;
   }
 }
 
@@ -156,11 +152,11 @@ $crinkle-unfold-facet-duration: 190ms;
     opacity: 1;
   }
   48% {
-    transform: scaleY(1.16);
+    transform: scaleY(max(var(--unfold-from-scale, 1), 1.16));
     opacity: 0.85;
   }
   100% {
-    transform: scaleY(1.24);
+    transform: scaleY(max(calc(var(--unfold-from-scale, 1) * 1.08), 1.24));
     opacity: 0;
   }
 }

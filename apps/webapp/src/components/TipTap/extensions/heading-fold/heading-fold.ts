@@ -16,6 +16,7 @@ import {
   selectAnimMode
 } from './helpers/fold-metrics'
 import { loadFoldedIds } from './helpers/fold-storage'
+import { foldedSectionsAt } from './helpers/folded-sections'
 import type { HeadingFoldMeta, HeadingFoldOptions } from './types'
 
 /**
@@ -81,15 +82,21 @@ export const HeadingFold = Extension.create<HeadingFoldOptions>({
           }
 
           const reducedMotion = isFoldReducedMotion()
+          const scan = scanSectionInDoc(view.state.doc, headingId)
+          const hiddenInAncestor = Boolean(
+            scan &&
+            state &&
+            foldedSectionsAt(view.state.doc, scan.headingPos, state.foldedIds).length > 0
+          )
 
           // Mid-animation reversal or unfolding an already-folded section
           if (isFolded || animPhase) {
-            let instant = reducedMotion
+            let instant = reducedMotion || hiddenInAncestor
             let restoreScroll: (() => void) | null = null
 
             // Skip invisible off-screen unfold animations and preserve reading scroll position
             // when unfolding a section completely above the viewport.
-            if (isFolded && !animPhase && !reducedMotion) {
+            if (isFolded && !animPhase && !instant) {
               const scroller = findPadScroller(view)
               const headingEl = scroller ? findHeadingElement(view, headingId) : null
               if (scroller && headingEl) {
@@ -121,6 +128,20 @@ export const HeadingFold = Extension.create<HeadingFoldOptions>({
             return true
           }
 
+          // Folding a nested section that is already hidden inside a folded ancestor:
+          // skip DOM measurement/snapshots and mark instant so metrics stay estimated until revealed.
+          if (hiddenInAncestor) {
+            if (!scan || scan.bodyCount === 0) return false
+            tr.setMeta(headingFoldPluginKey, {
+              type: 'toggle',
+              id: headingId,
+              instant: true,
+              announce: true
+            } satisfies HeadingFoldMeta)
+            dispatch(tr)
+            return true
+          }
+
           // Folding an open section: measure in O(1) via view.nodeDOM and refuse empty sections.
           const measured = measureSectionForFold(view, headingId)
           if (!measured || measured.section.bodyCount === 0) return false
@@ -142,6 +163,12 @@ export const HeadingFold = Extension.create<HeadingFoldOptions>({
           const restoreScroll = sectionAboveViewport
             ? captureVisibleScrollAnchor(view, scrollerEl)
             : null
+          // Compute scroll target BEFORE dispatch so browser scrollTop clamping on bottom-of-doc
+          // instant folds never overshoots to top: 0.
+          const headingScrollTarget =
+            !restoreScroll && headingAboveViewport && scrollerEl
+              ? Math.max(0, scrollerEl.scrollTop + headingTopDelta - 24)
+              : null
 
           // Capture sanitized visual slice ONLY for bounded 3D animations (zero leaks in compositor mode).
           let topGap: number | undefined
@@ -181,10 +208,10 @@ export const HeadingFold = Extension.create<HeadingFoldOptions>({
 
           if (restoreScroll) {
             restoreScroll()
-          } else if (headingAboveViewport && scrollerEl) {
+          } else if (headingScrollTarget !== null && scrollerEl) {
             // Bring off-screen heading back into view cleanly without Element.scrollIntoView.
             scrollerEl.scrollTo({
-              top: Math.max(0, scrollerEl.scrollTop + headingTopDelta - 24),
+              top: headingScrollTarget,
               behavior: reducedMotion || deepInsideTallSection ? 'auto' : 'smooth'
             })
           }

@@ -7,7 +7,8 @@ export type PaperHoverTarget = 'rest' | 'hover' | 'press'
 
 export interface PaperHoverSnapshot {
   height?: number
-  shade?: number
+  backShade?: number
+  frontShade?: number
 }
 
 export interface PaperHoverConfig {
@@ -149,8 +150,9 @@ export interface PlayPaperFoldOptions {
   fromState?: FoldLiveState
   /** Live resting hover/active visual stack height (px) sampled right before clicking unfold. */
   fromVisualHeight?: number
-  /** Live resting hover/active shade opacity sampled right before clicking unfold. */
-  fromShadeOpacity?: number
+  /** Live resting hover/active back/front shade opacities sampled right before clicking unfold. */
+  fromBackShade?: number
+  fromFrontShade?: number
   onComplete: () => void
 }
 

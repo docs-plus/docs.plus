@@ -21,119 +21,75 @@ $crinkle-peek-leave: 180ms cubic-bezier(0.32, 0, 0.2, 1);
   --crinkle-height: 40px;
 
   // Chromatic shadow anchor inheriting each of the 7 themes' exact hue temperature
-  // (warm umber on docsplus-paper, warm espresso on paper-dark, cool slate on docsplus/dark, obsidian on graphite-dark).
-  // Never uses base-content for shadows (which glows white in dark mode).
+  // (never uses base-content for shadows, which glows white in dark mode).
   --crinkle-shadow-tint: light-dark(
-    color-mix(in oklab, var(--color-base-300) 80%, black),
-    color-mix(in oklab, black 80%, var(--pad-well))
+    color-mix(in oklab, var(--color-base-300) 88%, black),
+    color-mix(in oklab, black 82%, var(--pad-well))
   );
 
-  // Receding --back face: sharp ridge terminator → paper radiosity bounce → deep valley AO
+  // Receding --back face: clean ridge turn -> airy radiosity bounce -> crisp valley AO
   --crinkle-back-lip: light-dark(
-    color-mix(in oklab, color-mix(in oklab, var(--color-base-300) 88%, black) 82%, transparent),
-    color-mix(in oklab, var(--crinkle-shadow-tint) 66%, transparent)
+    color-mix(in oklab, var(--color-base-300) 76%, transparent),
+    color-mix(in oklab, var(--crinkle-shadow-tint) 68%, transparent)
   );
   --crinkle-back-lip-top: light-dark(
-    color-mix(in oklab, color-mix(in oklab, var(--color-base-300) 74%, black) 92%, transparent),
+    color-mix(in oklab, color-mix(in oklab, var(--color-base-300) 90%, black) 84%, transparent),
     color-mix(in oklab, color-mix(in oklab, black 86%, var(--pad-well)) 84%, transparent)
   );
   --crinkle-back-top-penumbra: light-dark(
-    color-mix(in oklab, color-mix(in oklab, var(--color-base-300) 86%, black) 76%, transparent),
+    color-mix(in oklab, var(--color-base-300) 74%, transparent),
     color-mix(in oklab, var(--crinkle-shadow-tint) 60%, transparent)
   );
   --crinkle-back-bounce: light-dark(
-    color-mix(in oklab, var(--color-base-300) 50%, transparent),
+    color-mix(in oklab, var(--color-base-300) 42%, transparent),
     color-mix(in oklab, var(--crinkle-shadow-tint) 34%, transparent)
   );
   --crinkle-back-low: light-dark(
-    color-mix(in oklab, var(--color-base-300) 86%, transparent),
+    color-mix(in oklab, var(--color-base-300) 72%, transparent),
     color-mix(in oklab, var(--crinkle-shadow-tint) 62%, transparent)
   );
 
   // Matched chromatic valley AO core (shared across --back 100% and --front 0% for 0-step seam continuity)
   --crinkle-valley-core: light-dark(
-    color-mix(in oklab, var(--crinkle-shadow-tint) 90%, transparent),
-    color-mix(in oklab, color-mix(in oklab, black 84%, var(--pad-well)) 84%, transparent)
+    color-mix(in oklab, var(--crinkle-shadow-tint) 76%, transparent),
+    color-mix(in oklab, color-mix(in oklab, black 86%, var(--pad-well)) 84%, transparent)
   );
   --crinkle-front-valley: light-dark(
-    color-mix(in oklab, var(--crinkle-shadow-tint) 82%, transparent),
+    color-mix(in oklab, var(--crinkle-shadow-tint) 66%, transparent),
     color-mix(in oklab, color-mix(in oklab, black 82%, var(--pad-well)) 72%, transparent)
   );
   --crinkle-front-cast: light-dark(
-    color-mix(in oklab, var(--color-base-300) 56%, transparent),
+    color-mix(in oklab, var(--color-base-300) 40%, transparent),
     color-mix(in oklab, var(--crinkle-shadow-tint) 36%, transparent)
   );
 
-  // Rising --front face: whisper ambient headroom in light so pure-white ridge pops; theme-tinted matte sheen in dark
+  // Rising --front face: pure base-100 paper at light ridges (never opaque white); theme-tinted sheen in dark
   --crinkle-front-mid: light-dark(
-    color-mix(in oklab, var(--color-base-200) 42%, transparent),
-    color-mix(in oklab, var(--color-base-300) 14%, transparent)
+    color-mix(in oklab, var(--color-base-200) 24%, transparent),
+    color-mix(in oklab, var(--color-base-300) 16%, transparent)
   );
   --crinkle-front-lit: light-dark(
-    color-mix(in oklab, var(--color-base-200) 14%, transparent),
-    color-mix(in oklab, color-mix(in oklab, var(--color-base-300) 65%, white) 11%, transparent)
+    transparent,
+    color-mix(in oklab, color-mix(in oklab, var(--color-base-300) 65%, white) 12%, transparent)
   );
   --crinkle-ridge-glint: light-dark(
-    color-mix(in oklab, white 94%, transparent),
-    color-mix(in oklab, color-mix(in oklab, var(--color-base-300) 45%, white) 20%, transparent)
+    transparent,
+    color-mix(in oklab, color-mix(in oklab, var(--color-base-300) 45%, white) 22%, transparent)
   );
 
-  // Continuous-sheet top roll-off bevel & concave bottom return crease (never glowing white in dark)
-  --crinkle-top-bevel: light-dark(
-    color-mix(in oklab, var(--color-base-300) 42%, transparent),
-    color-mix(in oklab, color-mix(in oklab, var(--color-base-300) 55%, white) 12%, transparent)
-  );
+  // Crisp concave bottom return hairline inside the last rising facet (zero bleed onto flat sheet)
   --crinkle-return-crease: light-dark(
-    color-mix(in oklab, color-mix(in oklab, var(--color-base-300) 84%, black) 50%, transparent),
-    color-mix(in oklab, black 44%, transparent)
-  );
-  --crinkle-bottom-return-wash: light-dark(
-    color-mix(in oklab, var(--color-base-300) 36%, transparent),
-    color-mix(in oklab, black 30%, transparent)
+    color-mix(in oklab, var(--color-base-300) 92%, transparent),
+    color-mix(in oklab, black 52%, transparent)
   );
 
-  // 1px cut-paper edge stroke (painted under __shade so V-notch valleys darken it naturally) & desk cavity AO
+  // 1px cut-paper edge strokes (protected from __shade by --crinkle-shade-inset so corners stay unbroken)
   --crinkle-edge-stroke: var(--pad-sheet-border);
-  --crinkle-well-cavity-mid: light-dark(
-    color-mix(in oklab, black 4%, transparent),
-    color-mix(in oklab, black 26%, transparent)
+  --crinkle-edge-stroke-back: light-dark(
+    color-mix(in oklab, var(--crinkle-edge-stroke) 86%, var(--crinkle-shadow-tint)),
+    color-mix(in oklab, var(--crinkle-edge-stroke) 78%, var(--crinkle-shadow-tint))
   );
-  --crinkle-well-cavity: light-dark(
-    color-mix(in oklab, black 9%, transparent),
-    color-mix(in oklab, black 50%, transparent)
-  );
-
-  // 2D matte paper lateral edge bevel + subtle vignette (keeps central 86% prose 100% pure transparent)
-  --crinkle-back-edge-bevel: light-dark(
-    color-mix(in oklab, black 6%, transparent),
-    color-mix(in oklab, black 28%, transparent)
-  );
-  --crinkle-front-edge-bevel: light-dark(
-    color-mix(in oklab, black 3%, transparent),
-    color-mix(in oklab, color-mix(in oklab, var(--color-base-300) 60%, white) 10%, transparent)
-  );
-  --crinkle-lateral-vignette: light-dark(
-    color-mix(in oklab, var(--color-base-300) 24%, transparent),
-    color-mix(in oklab, black 16%, transparent)
-  );
-  --crinkle-back-lateral: linear-gradient(
-    to right,
-    var(--crinkle-back-edge-bevel) 0px,
-    var(--crinkle-lateral-vignette) 2px,
-    transparent 7%,
-    transparent 93%,
-    var(--crinkle-lateral-vignette) calc(100% - 2px),
-    var(--crinkle-back-edge-bevel) 100%
-  );
-  --crinkle-front-lateral: linear-gradient(
-    to right,
-    var(--crinkle-front-edge-bevel) 0px,
-    var(--crinkle-lateral-vignette) 2px,
-    transparent 6%,
-    transparent 94%,
-    var(--crinkle-lateral-vignette) calc(100% - 2px),
-    var(--crinkle-front-edge-bevel) 100%
-  );
+  --crinkle-shade-inset: 1px;
 
   // Mass-encoded resting thickness
   &[data-pleats='2'] {
@@ -243,55 +199,15 @@ $crinkle-peek-leave: 180ms cubic-bezier(0.32, 0, 0.2, 1);
   transform-origin: center center;
   transition: transform $crinkle-peek-leave;
 
-  // Masks the sheet's straight vertical 1px borders behind inward-pinched V-notches and adds soft
-  // under-paper desk cavity AO. Strictly transparent at 0px/100% so zero seam appears against --pad-well.
+  // Masks the sheet's straight vertical 1px borders behind inward-pinched V-notches with flat --pad-well.
+  // inset: 1px 0 prevents horizontal anti-alias bleed on fractional DPRs while preserving crisp corners.
   &::before {
     content: '';
     position: absolute;
     inset: 1px 0;
     z-index: 0;
     background-color: var(--pad-well);
-    background-image:
-      linear-gradient(
-        to right,
-        transparent 0px,
-        var(--crinkle-well-cavity-mid) 3px,
-        var(--crinkle-well-cavity) 9px,
-        transparent 18px
-      ),
-      linear-gradient(
-        to left,
-        transparent 0px,
-        var(--crinkle-well-cavity-mid) 3px,
-        var(--crinkle-well-cavity) 9px,
-        transparent 18px
-      );
     pointer-events: none;
-  }
-
-  // Continuous flat-sheet top roll-off bevel (2px) & bottom concave return wash (3px).
-  // Lives inside .heading-fold-stack so it rides 1:1 with GPU hover-peek without extra DOM nodes.
-  &::after {
-    content: '';
-    position: absolute;
-    inset: -2px 1px -3px 1px;
-    z-index: 3;
-    pointer-events: none;
-    opacity: 0.92;
-    background-image:
-      linear-gradient(to bottom, transparent 0px, var(--crinkle-top-bevel) 2px, transparent 2px),
-      linear-gradient(
-        to top,
-        transparent 0px,
-        var(--crinkle-bottom-return-wash) 2px,
-        transparent 3px
-      );
-    background-repeat: no-repeat;
-    background-position: top, bottom;
-    background-size:
-      100% 3px,
-      100% 4px;
-    transition: opacity $crinkle-peek-leave;
   }
 }
 
@@ -325,11 +241,11 @@ $crinkle-peek-leave: 180ms cubic-bezier(0.32, 0, 0.2, 1);
   transition: transform $crinkle-peek-leave;
 }
 
-// Static directional lighting + valley AO + pixel-clamped ridge micro-crest + 2D lateral falloff.
-// Sits above cloned prose so real crease shadows fall across the folding words. Only opacity animates.
+// Static directional lighting + valley AO + pixel-clamped micro-creases.
+// Inset horizontally off the 1px cut-paper edge stroke so corners stay crisp and unbroken.
 .heading-fold-facet__shade {
   position: absolute;
-  inset: 0;
+  inset: 0 var(--crinkle-shade-inset, 1px);
   z-index: 2;
   pointer-events: none;
   opacity: 0.92;
@@ -379,6 +295,27 @@ $crinkle-peek-leave: 180ms cubic-bezier(0.32, 0, 0.2, 1);
   > p:not([data-paragraph-style]) + p:not([data-paragraph-style]) {
     margin-top: 0.25em;
   }
+
+  // Mirror heading-actions right padding on cloned sub-headings (data-toc-id is stripped) so wrapped lines never reflow
+  > :is(h1, h2, h3, h4, h5, h6) {
+    padding-right: 2.75rem;
+  }
+}
+
+.m_mobile
+  .editorWrapper
+  .ProseMirror
+  :where(.heading-fold-facet__inner)
+  > :is(h1, h2, h3, h4, h5, h6) {
+  padding-right: 6rem;
+}
+
+.history_editor
+  .editorWrapper
+  .ProseMirror
+  :where(.heading-fold-facet__inner)
+  > :is(h1, h2, h3, h4, h5, h6) {
+  padding-right: 0;
 }
 
 // Temporary off-flow measurement probe used once on cold-loaded unfold before animation starts.
@@ -400,17 +337,159 @@ $crinkle-peek-leave: 180ms cubic-bezier(0.32, 0, 0.2, 1);
   border-radius: var(--radius-field);
 }
 
-// Inert static spacer/replica representing a nested folded child heading's resting crinkle during parent fold.
+// Isolated 2D baked-paper replica representing a nested folded child heading during parent fold/unfold.
+// Uses its own class namespace + 2D V-notch clip-path (zero nested 3D layers, zero collision with parent rAF/CSS).
 .heading-fold-nested-stub {
   position: relative;
-  display: flex;
-  flex-direction: column;
-  width: calc(100% + var(--crinkle-bleed-start) + var(--crinkle-bleed-end));
+  isolation: isolate;
+  width: auto;
   margin-inline-start: calc(-1 * var(--crinkle-pad-start));
+  margin-inline-end: calc(-1 * var(--crinkle-pad-end));
   margin-top: 0.75rem;
   margin-bottom: 0.625rem;
   pointer-events: none;
-  overflow: hidden;
+
+  // Flat --pad-well background behind the 2D V-notches (masks parent facet paper & edge border)
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 1px 0;
+    z-index: 0;
+    background-color: var(--pad-well);
+    pointer-events: none;
+  }
+}
+
+// Match live `.editorWrapper .ProseMirror > .heading-fold-crinkle` margins above `> * + *` (0,2,0)
+.editorWrapper .ProseMirror :where(.heading-fold-facet__inner) > .heading-fold-nested-stub {
+  margin-top: 0.75rem;
+  margin-bottom: 0.625rem;
+}
+
+.heading-fold-nested-stub__paper {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background-color: var(--color-base-100);
+}
+
+.heading-fold-nested-stub[data-stub-pleats='2'] > .heading-fold-nested-stub__paper {
+  clip-path: polygon(
+    0% 0%,
+    100% 0%,
+    98.94% 25%,
+    100% 50%,
+    98.94% 75%,
+    100% 100%,
+    0% 100%,
+    1.06% 75%,
+    0% 50%,
+    1.06% 25%
+  );
+}
+
+.heading-fold-nested-stub[data-stub-pleats='3'] > .heading-fold-nested-stub__paper {
+  clip-path: polygon(
+    0% 0%,
+    100% 0%,
+    99.12% 16.67%,
+    100% 33.33%,
+    99.12% 50%,
+    100% 66.67%,
+    99.12% 83.33%,
+    100% 100%,
+    0% 100%,
+    0.88% 83.33%,
+    0% 66.67%,
+    0.88% 50%,
+    0% 33.33%,
+    0.88% 16.67%
+  );
+}
+
+.heading-fold-nested-stub[data-stub-pleats='4'] > .heading-fold-nested-stub__paper {
+  clip-path: polygon(
+    0% 0%,
+    100% 0%,
+    99.2% 12.5%,
+    100% 25%,
+    99.2% 37.5%,
+    100% 50%,
+    99.2% 62.5%,
+    100% 75%,
+    99.2% 87.5%,
+    100% 100%,
+    0% 100%,
+    0.8% 87.5%,
+    0% 75%,
+    0.8% 62.5%,
+    0% 50%,
+    0.8% 37.5%,
+    0% 25%,
+    0.8% 12.5%
+  );
+}
+
+.heading-fold-nested-stub__pleat {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.heading-fold-nested-stub__back,
+.heading-fold-nested-stub__front {
+  flex: 1 1 0;
+  min-height: 0;
+  opacity: 0.92;
+}
+
+.heading-fold-nested-stub__back {
+  mix-blend-mode: multiply;
+  background-image: linear-gradient(
+    to bottom,
+    var(--crinkle-back-lip) 0%,
+    var(--crinkle-back-bounce) 34%,
+    var(--crinkle-back-low) 76%,
+    var(--crinkle-valley-core) 100%
+  );
+}
+
+.heading-fold-nested-stub__pleat:first-child > .heading-fold-nested-stub__back {
+  background-image: linear-gradient(
+    to bottom,
+    var(--crinkle-back-lip-top) 0%,
+    var(--crinkle-back-top-penumbra) 24%,
+    var(--crinkle-back-bounce) 46%,
+    var(--crinkle-back-low) 78%,
+    var(--crinkle-valley-core) 100%
+  );
+}
+
+.heading-fold-nested-stub__front {
+  background-image: linear-gradient(
+    to bottom,
+    var(--crinkle-front-valley) 0%,
+    var(--crinkle-front-cast) 16%,
+    var(--crinkle-front-mid) 36%,
+    var(--crinkle-front-lit) 86%,
+    var(--crinkle-ridge-glint) 100%
+  );
+}
+
+.heading-fold-nested-stub__pleat:last-child > .heading-fold-nested-stub__front {
+  background-image: linear-gradient(
+    to bottom,
+    var(--crinkle-front-valley) 0%,
+    var(--crinkle-front-cast) 16%,
+    var(--crinkle-front-mid) 36%,
+    transparent 78%,
+    transparent 88%,
+    var(--crinkle-return-crease) 100%
+  );
 }
 
 .heading-fold-facet--back {
@@ -418,20 +497,24 @@ $crinkle-peek-leave: 180ms cubic-bezier(0.32, 0, 0.2, 1);
   // +0.5px tucked under --front seals subpixel valley cracks at rest on 1.25x/1.5x DPR
   height: calc(50% + 0.5px);
   margin-bottom: -0.5px;
+  background-image:
+    linear-gradient(to right, var(--crinkle-edge-stroke-back) 1px, transparent 1px),
+    linear-gradient(to left, var(--crinkle-edge-stroke-back) 1px, transparent 1px);
   transform-origin: 50% 0%;
   transform: rotateX(-64deg) scaleY(2.281);
 
   > .heading-fold-facet__shade {
-    background-image:
-      var(--crinkle-back-lateral),
-      linear-gradient(
-        to bottom,
-        var(--crinkle-back-lip) 0%,
-        var(--crinkle-back-bounce) clamp(1.5px, 34%, 38%),
-        var(--crinkle-back-low) 76%,
-        var(--crinkle-back-low) calc(100% - clamp(1.5px, 18%, 5px)),
-        var(--crinkle-valley-core) 100%
-      );
+    // Consistent multiply across rest, hover, and live eliminates dark-mode u=1 settle pop
+    // while keeping light-mode ink crisp under crease shadows.
+    mix-blend-mode: multiply;
+    background-image: linear-gradient(
+      to bottom,
+      var(--crinkle-back-lip) 0%,
+      var(--crinkle-back-bounce) clamp(1.5px, 34%, 38%),
+      var(--crinkle-back-low) 76%,
+      var(--crinkle-back-low) calc(100% - clamp(1.5px, 18%, 5px)),
+      var(--crinkle-valley-core) 100%
+    );
   }
 }
 
@@ -442,115 +525,102 @@ $crinkle-peek-leave: 180ms cubic-bezier(0.32, 0, 0.2, 1);
   transform: rotateX(64deg) scaleY(2.281);
 
   > .heading-fold-facet__shade {
-    background-image:
-      var(--crinkle-front-lateral),
-      linear-gradient(
-        to bottom,
-        var(--crinkle-front-valley) 0%,
-        var(--crinkle-front-cast) clamp(1.5px, 16%, 4.5px),
-        var(--crinkle-front-mid) 36%,
-        var(--crinkle-front-lit) calc(100% - clamp(1.25px, 14%, 3px)),
-        var(--crinkle-ridge-glint) 100%
-      );
-  }
-}
-
-// Top junction: upper flat sheet casts a deeper 2-stage overhang shadow onto the first receding face
-.heading-fold-pleat:first-child .heading-fold-facet--back > .heading-fold-facet__shade {
-  background-image:
-    var(--crinkle-back-lateral),
-    linear-gradient(
-      to bottom,
-      var(--crinkle-back-lip-top) 0%,
-      var(--crinkle-back-top-penumbra) clamp(2px, 24%, 7px),
-      var(--crinkle-back-bounce) 46%,
-      var(--crinkle-back-low) 78%,
-      var(--crinkle-back-low) calc(100% - clamp(1.5px, 18%, 5px)),
-      var(--crinkle-valley-core) 100%
-    );
-}
-
-// Bottom junction: last rising face rejoins flat paper via a dark concave return crease (never a bright ridge)
-.heading-fold-pleat:last-child .heading-fold-facet--front > .heading-fold-facet__shade {
-  background-image:
-    var(--crinkle-front-lateral),
-    linear-gradient(
+    background-image: linear-gradient(
       to bottom,
       var(--crinkle-front-valley) 0%,
       var(--crinkle-front-cast) clamp(1.5px, 16%, 4.5px),
       var(--crinkle-front-mid) 36%,
-      transparent 80%,
-      transparent calc(100% - clamp(1.5px, 16%, 4px)),
-      var(--crinkle-return-crease) 100%
+      var(--crinkle-front-lit) calc(100% - clamp(1.25px, 14%, 3px)),
+      var(--crinkle-ridge-glint) 100%
     );
+  }
+}
+
+// Top junction: upper flat sheet casts a subtle 2-stage overhang shadow onto the first receding face
+.heading-fold-pleat:first-child > .heading-fold-facet--back > .heading-fold-facet__shade {
+  background-image: linear-gradient(
+    to bottom,
+    var(--crinkle-back-lip-top) 0%,
+    var(--crinkle-back-top-penumbra) clamp(2px, 24%, 7px),
+    var(--crinkle-back-bounce) 46%,
+    var(--crinkle-back-low) 78%,
+    var(--crinkle-back-low) calc(100% - clamp(1.5px, 18%, 5px)),
+    var(--crinkle-valley-core) 100%
+  );
+}
+
+// Bottom junction: last rising face rejoins flat paper via a crisp 1px concave return hairline
+.heading-fold-pleat:last-child > .heading-fold-facet--front > .heading-fold-facet__shade {
+  background-image: linear-gradient(
+    to bottom,
+    var(--crinkle-front-valley) 0%,
+    var(--crinkle-front-cast) clamp(1.5px, 16%, 4.5px),
+    var(--crinkle-front-mid) 36%,
+    transparent 78%,
+    transparent calc(100% - clamp(1px, 12%, 2.5px)),
+    var(--crinkle-return-crease) 100%
+  );
 }
 
 // One-frame transition lock applied on live -> folded handoff so clearing inline 3D transforms
 // commits resting rotateX(±64deg) scaleY(2.281) atomically without firing a phantom 180ms CSS transition.
 .heading-fold-crinkle[data-fold-settled-lock='true'] {
-  .heading-fold-stack,
-  .heading-fold-stack::after,
-  .heading-fold-facet,
-  .heading-fold-facet__shade {
+  > .heading-fold-stack,
+  > .heading-fold-stack > .heading-fold-pleat > .heading-fold-facet,
+  > .heading-fold-stack > .heading-fold-pleat > .heading-fold-facet > .heading-fold-facet__shade {
     transition: none !important;
   }
 }
 
 // Shared fixed-facet-length 3D geometry driven by zero-read rAF (hover peek & live fold/unfold):
-// container height is `auto` (exact sum of per-pleat heights -> 0px subpixel drift), facets anchor
-// cleanly to top/bottom edges with 0.000px valley/ridge seam lock, and hover continues seamlessly
-// into live click-to-unfold with zero recoil.
+// direct-child scoped so nested content inside facets can never be affected.
 .heading-fold-crinkle:is([data-fold-hover='true'], [data-fold-live='true']) {
   height: auto;
 
-  .heading-fold-stack {
+  > .heading-fold-stack {
     display: block;
     height: auto;
     transition: none;
-  }
 
-  .heading-fold-pleat {
-    display: block;
-    flex: 0 0 auto;
-  }
+    > .heading-fold-pleat {
+      display: block;
+      flex: 0 0 auto;
 
-  .heading-fold-facet {
-    position: absolute;
-    left: 0;
-    right: 0;
-    outline: 1px solid transparent;
-    transition: none;
-    will-change: transform;
-  }
+      > .heading-fold-facet {
+        position: absolute;
+        left: 0;
+        right: 0;
+        outline: 1px solid transparent;
+        transition: none;
+        will-change: transform;
 
-  .heading-fold-facet--back {
-    top: 0;
-    margin-bottom: 0;
-  }
+        > .heading-fold-facet__shade {
+          transition: none;
+          will-change: opacity;
+        }
+      }
 
-  .heading-fold-facet--front {
-    bottom: 0;
-    height: var(--facet-slice-h, 50%);
-  }
+      > .heading-fold-facet--back {
+        top: 0;
+        margin-bottom: 0;
+      }
 
-  // +0.5px inter-pleat ridge seal prevents 1px --pad-well cracks under fractional staggered heights
-  .heading-fold-pleat:not(:last-child) .heading-fold-facet--front {
-    bottom: -0.5px;
-    height: calc(var(--facet-slice-h, 50%) + 0.5px);
-  }
+      > .heading-fold-facet--front {
+        bottom: 0;
+        height: var(--facet-slice-h, 50%);
+      }
 
-  .heading-fold-facet__shade {
-    transition: none;
-    will-change: opacity;
+      // +0.5px inter-pleat ridge seal prevents 1px --pad-well cracks under fractional staggered heights
+      &:not(:last-child) > .heading-fold-facet--front {
+        bottom: -0.5px;
+        height: calc(var(--facet-slice-h, 50%) + 0.5px);
+      }
+    }
   }
 }
 
 .heading-fold-crinkle[data-fold-hover='true'] {
-  .heading-fold-stack::after {
-    opacity: 0.7;
-  }
-
-  .heading-fold-facet--back {
+  > .heading-fold-stack > .heading-fold-pleat > .heading-fold-facet--back {
     height: calc(var(--facet-slice-h, 50%) + 1px);
   }
 }
@@ -558,25 +628,18 @@ $crinkle-peek-leave: 180ms cubic-bezier(0.32, 0, 0.2, 1);
 .heading-fold-crinkle[data-fold-live='true'] {
   outline: none;
 
-  .heading-fold-stack::after {
-    opacity: 0;
-    transition: none;
-  }
+  > .heading-fold-stack > .heading-fold-pleat {
+    > .heading-fold-facet--back {
+      // +1.5px tucked behind opaque --front seals valleys even at steep 87.7° angles on tall folds
+      height: calc(var(--facet-slice-h, 50%) + 1.5px);
+    }
 
-  .heading-fold-facet--back {
-    // +1.5px tucked behind opaque --front seals valleys even at steep 87.7° angles on tall folds
-    height: calc(var(--facet-slice-h, 50%) + 1.5px);
-
-    > .heading-fold-facet__shade {
-      mix-blend-mode: multiply;
+    > .heading-fold-facet > .heading-fold-facet__content {
+      will-change: opacity;
     }
   }
 
-  .heading-fold-facet__content {
-    will-change: opacity;
-  }
-
-  .heading-fold-crinkle__cue {
+  > .heading-fold-crinkle__cue {
     opacity: 0 !important;
   }
 }
@@ -654,34 +717,31 @@ $crinkle-peek-leave: 180ms cubic-bezier(0.32, 0, 0.2, 1);
     }
 
     &:active {
-      .heading-fold-stack {
+      > .heading-fold-stack {
         transform: scaleY(0.95);
         transition: transform 80ms ease-out;
 
-        &::after {
-          opacity: 0.96;
-          transition: opacity 80ms ease-out;
+        > .heading-fold-pleat {
+          > .heading-fold-facet {
+            transition: transform 80ms ease-out;
+
+            > .heading-fold-facet__shade {
+              opacity: 0.98;
+              transition: opacity 80ms ease-out;
+            }
+          }
+
+          > .heading-fold-facet--back {
+            transform: rotateX(-67deg) scaleY(2.56);
+          }
+
+          > .heading-fold-facet--front {
+            transform: rotateX(67deg) scaleY(2.56);
+          }
         }
       }
 
-      .heading-fold-facet {
-        transition: transform 80ms ease-out;
-      }
-
-      .heading-fold-facet--back {
-        transform: rotateX(-67deg) scaleY(2.56);
-      }
-
-      .heading-fold-facet--front {
-        transform: rotateX(67deg) scaleY(2.56);
-      }
-
-      .heading-fold-facet__shade {
-        opacity: 0.98;
-        transition: opacity 80ms ease-out;
-      }
-
-      .heading-fold-crinkle__cue {
+      > .heading-fold-crinkle__cue {
         opacity: 1;
         transform: translate(-50%, -50%) scale(0.94);
         border-color: color-mix(in oklch, var(--color-primary) 40%, var(--color-base-300));
@@ -723,18 +783,20 @@ $crinkle-peek-leave: 180ms cubic-bezier(0.32, 0, 0.2, 1);
     }
   }
 
-  // Zero-layout quiet hover/focus shade brightening for massive (>400 trailing-block) compositor docs
+  // Zero-layout quiet hover/focus shade brightening for massive (>400 trailing-block) & tiny compositor sections
   &[data-fold-anim='compositor'] {
     &:focus-visible,
     &:hover {
-      .heading-fold-facet--back > .heading-fold-facet__shade {
-        opacity: 0.74;
-        transition: opacity $crinkle-peek-enter;
-      }
+      > .heading-fold-stack > .heading-fold-pleat {
+        > .heading-fold-facet--back > .heading-fold-facet__shade {
+          opacity: 0.74;
+          transition: opacity $crinkle-peek-enter;
+        }
 
-      .heading-fold-facet--front > .heading-fold-facet__shade {
-        opacity: 0.56;
-        transition: opacity $crinkle-peek-enter;
+        > .heading-fold-facet--front > .heading-fold-facet__shade {
+          opacity: 0.56;
+          transition: opacity $crinkle-peek-enter;
+        }
       }
     }
   }
@@ -764,12 +826,9 @@ $crinkle-peek-leave: 180ms cubic-bezier(0.32, 0, 0.2, 1);
     border-bottom: 1px solid ButtonBorder;
   }
 
-  .heading-fold-stack::after {
-    display: none;
-  }
-
   .heading-fold-facet {
     background-image: none;
+    outline: none;
   }
 
   .heading-fold-crinkle__cue {
@@ -793,16 +852,14 @@ $crinkle-peek-leave: 180ms cubic-bezier(0.32, 0, 0.2, 1);
   .heading-fold-crinkle[data-fold-phase='unfolding'] {
     animation: none !important;
 
-    .heading-fold-stack,
-    .heading-fold-stack::after,
-    .heading-fold-facet,
-    .heading-fold-facet__shade {
+    > .heading-fold-stack,
+    > .heading-fold-stack > .heading-fold-pleat > .heading-fold-facet,
+    > .heading-fold-stack > .heading-fold-pleat > .heading-fold-facet > .heading-fold-facet__shade {
       animation: none !important;
     }
   }
 
   .heading-fold-stack,
-  .heading-fold-stack::after,
   .heading-fold-facet,
   .heading-fold-facet__shade,
   .heading-fold-crinkle__cue {
@@ -814,27 +871,29 @@ $crinkle-peek-leave: 180ms cubic-bezier(0.32, 0, 0.2, 1);
     &:focus-visible,
     &:hover:active,
     &:active {
-      .heading-fold-stack {
+      > .heading-fold-stack {
         transform: none;
-      }
 
-      .heading-fold-facet--back {
-        transform: rotateX(-64deg) scaleY(2.281);
+        > .heading-fold-pleat {
+          > .heading-fold-facet--back {
+            transform: rotateX(-64deg) scaleY(2.281);
 
-        > .heading-fold-facet__shade {
-          opacity: 0.78;
+            > .heading-fold-facet__shade {
+              opacity: 0.78;
+            }
+          }
+
+          > .heading-fold-facet--front {
+            transform: rotateX(64deg) scaleY(2.281);
+
+            > .heading-fold-facet__shade {
+              opacity: 0.62;
+            }
+          }
         }
       }
 
-      .heading-fold-facet--front {
-        transform: rotateX(64deg) scaleY(2.281);
-
-        > .heading-fold-facet__shade {
-          opacity: 0.62;
-        }
-      }
-
-      .heading-fold-crinkle__cue {
+      > .heading-fold-crinkle__cue {
         transform: translate(-50%, -50%);
       }
     }

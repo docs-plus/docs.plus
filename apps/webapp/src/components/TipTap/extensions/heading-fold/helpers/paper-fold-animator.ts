@@ -6,6 +6,7 @@ import type {
   PaperHoverTarget,
   PlayPaperFoldOptions
 } from '../types'
+import { findDirectChild } from './fold-metrics'
 
 const REST_MARGIN_TOP_REM = 0.75
 const REST_MARGIN_BOTTOM_REM = 0.625
@@ -16,8 +17,8 @@ const MOBILE_REST_PERSPECTIVE = 420
 const DESKTOP_PERSPECTIVE_FLOOR = 340
 const MOBILE_PERSPECTIVE_FLOOR = 210
 const MAX_THETA_RAD = 1.565 // ~89.7° safety cap so restHeight matches to 0.000px even on 1400px folds
-const HOVER_PEEK_ANGLE_RAD = (51 * Math.PI) / 180 // relaxes 64° -> 51° (+14 / +17.4 / +21px)
-const HOVER_PRESS_ANGLE_RAD = (57.5 * Math.PI) / 180 // tactile finger compression before click release
+const HOVER_PEEK_ANGLE_RAD = (55 * Math.PI) / 180 // relaxes 64° -> 55° (+9.9 / +12.4 / +14.9px)
+const HOVER_PRESS_ANGLE_RAD = (59.5 * Math.PI) / 180 // tactile finger compression before click release
 const HOVER_ENTER_MS = 230
 const HOVER_LEAVE_MS = 210
 const HOVER_PRESS_MS = 90
@@ -100,20 +101,25 @@ export function computeFoldDurationMs(
   return Math.round(baseMs)
 }
 
+/** Collects ONLY direct pleat/facet/shade/content children of `stackEl` (immune to nested content). */
 function collectLivePleatRefs(stackEl: HTMLElement): LivePleatRefs[] {
   const refs: LivePleatRefs[] = []
-  for (const pleat of stackEl.querySelectorAll<HTMLElement>('.heading-fold-pleat')) {
-    const back = pleat.querySelector<HTMLElement>('.heading-fold-facet--back')
-    const front = pleat.querySelector<HTMLElement>('.heading-fold-facet--front')
+  for (let i = 0; i < stackEl.children.length; i++) {
+    const pleat = stackEl.children[i]
+    if (!(pleat instanceof HTMLElement) || !pleat.classList.contains('heading-fold-pleat')) {
+      continue
+    }
+    const back = findDirectChild(pleat, 'heading-fold-facet--back')
+    const front = findDirectChild(pleat, 'heading-fold-facet--front')
     if (!back || !front) continue
     refs.push({
       pleat,
       back,
       front,
-      backShade: back.querySelector<HTMLElement>('.heading-fold-facet__shade'),
-      frontShade: front.querySelector<HTMLElement>('.heading-fold-facet__shade'),
-      backContent: back.querySelector<HTMLElement>('.heading-fold-facet__content'),
-      frontContent: front.querySelector<HTMLElement>('.heading-fold-facet__content')
+      backShade: findDirectChild(back, 'heading-fold-facet__shade'),
+      frontShade: findDirectChild(front, 'heading-fold-facet__shade'),
+      backContent: findDirectChild(back, 'heading-fold-facet__content'),
+      frontContent: findDirectChild(front, 'heading-fold-facet__content')
     })
   }
   return refs
@@ -250,7 +256,8 @@ export function playPaperFoldAnimation(options: PlayPaperFoldOptions): PaperFold
     animMode,
     fromState,
     fromVisualHeight,
-    fromShadeOpacity,
+    fromBackShade,
+    fromFrontShade,
     onComplete
   } = options
 
@@ -260,14 +267,20 @@ export function playPaperFoldAnimation(options: PlayPaperFoldOptions): PaperFold
 
   // Zero-layout CSS compositor fallback (>400 trailing blocks or tiny 1-line sections) & jsdom test path.
   if (!isRealBrowser || animMode === 'compositor' || openHeight <= restHeight + 2) {
+    if (el.dataset.foldLive === 'true') {
+      clearFoldContentFromPleats(el, stackEl)
+    } else {
+      delete el.dataset.foldSettledLock
+    }
     if (isRealBrowser && animMode === 'compositor' && direction === 'unfolding') {
       const startScale =
         fromVisualHeight && fromVisualHeight > restHeight + 0.5
           ? clamp(fromVisualHeight / restHeight, 1, 1.2)
           : 1
       el.style.setProperty('--unfold-from-scale', startScale.toFixed(3))
-      if (fromShadeOpacity !== undefined && Number.isFinite(fromShadeOpacity)) {
-        el.style.setProperty('--unfold-from-shade', clamp(fromShadeOpacity, 0.4, 0.95).toFixed(3))
+      const shadeStart = fromBackShade ?? fromFrontShade
+      if (shadeStart !== undefined && Number.isFinite(shadeStart)) {
+        el.style.setProperty('--unfold-from-shade', clamp(shadeStart, 0.4, 0.95).toFixed(3))
       }
     }
 
@@ -357,9 +370,11 @@ export function playPaperFoldAnimation(options: PlayPaperFoldOptions): PaperFold
   for (let i = 0; i < N; i++) startTotalHeight += 2 * sliceHeight * Math.cos(startThetas[i])
   const targetTotalHeight = direction === 'folding' ? restHeight : openHeight
   const fullTravel = Math.max(1, openHeight - restHeight)
-  const travelRatio = fromState
-    ? clamp(Math.abs(targetTotalHeight - startTotalHeight) / fullTravel, 0, 1)
-    : 1
+  const travelRatio =
+    fromState ||
+    (direction === 'unfolding' && fromVisualHeight && fromVisualHeight > restHeight + 0.5)
+      ? clamp(Math.abs(targetTotalHeight - startTotalHeight) / fullTravel, 0, 1)
+      : 1
   const durationMs = computeFoldDurationMs(direction, openHeight, restHeight, travelRatio)
 
   // Bottom-up gather on fold; top-down letter unfurl on unfold.
@@ -375,7 +390,6 @@ export function playPaperFoldAnimation(options: PlayPaperFoldOptions): PaperFold
 
   const applyFrame = (u: number) => {
     let totalH = 0
-    let sumThetaRatio = 0
 
     for (let i = 0; i < pleatRefs.length; i++) {
       const r = pleatRefs[i]
@@ -395,7 +409,6 @@ export function playPaperFoldAnimation(options: PlayPaperFoldOptions): PaperFold
       const thetaDeg = (thetaRad * 180) / Math.PI
       const sinTheta = Math.sin(thetaRad)
       const thetaRatio = clamp(thetaRad / Math.max(0.15, endThetaRad), 0, 1)
-      sumThetaRatio += thetaRatio
 
       const pBlend = smoothstep(0.55, 1, thetaRatio)
       const pleatPerspective = Math.round(1 / (invMidP * (1 - pBlend) + invExactP * pBlend))
@@ -415,11 +428,14 @@ export function playPaperFoldAnimation(options: PlayPaperFoldOptions): PaperFold
         (1 - normSin * normSin * normSin)
       let frontShade = clamp(0.92 * Math.pow(normSin, 1.75) + specCrest, 0, 0.95)
 
-      if (direction === 'unfolding' && fromShadeOpacity !== undefined && u < 0.22) {
+      if (direction === 'unfolding' && u < 0.22) {
         const blend = smoothstep(0, 0.22, u)
-        const cappedStart = clamp(fromShadeOpacity, 0.4, 0.92)
-        backShade = Math.min(backShade, cappedStart) * (1 - blend) + backShade * blend
-        frontShade = Math.min(frontShade, cappedStart) * (1 - blend) + frontShade * blend
+        if (fromBackShade !== undefined) {
+          backShade = clamp(fromBackShade, 0.35, 0.92) * (1 - blend) + backShade * blend
+        }
+        if (fromFrontShade !== undefined) {
+          frontShade = clamp(fromFrontShade, 0.35, 0.92) * (1 - blend) + frontShade * blend
+        }
       }
 
       totalH += writePleatGeometry(
@@ -436,9 +452,15 @@ export function playPaperFoldAnimation(options: PlayPaperFoldOptions): PaperFold
 
     currentTotalHeight = totalH
 
-    const marginFactor = smoothstep(0.45, 1, sumThetaRatio / Math.max(1, pleatRefs.length))
-    el.style.marginTop = `${Math.max(0, restMargins.top * marginFactor).toFixed(2)}px`
-    el.style.marginBottom = `${Math.max(0, restMargins.bottom * marginFactor).toFixed(2)}px`
+    // Couple margins strictly to vertical collapse fraction so total span is strictly monotonic
+    // on every bounded section and hover-launched unfolds start with 0.00px Frame-0 margin jump.
+    const marginDenom =
+      direction === 'unfolding' && !fromState
+        ? Math.max(1, openHeight - startTotalHeight)
+        : Math.max(1, openHeight - restHeight)
+    const marginFactor = clamp((openHeight - totalH) / marginDenom, 0, 1)
+    el.style.marginTop = `${(restMargins.top * marginFactor).toFixed(2)}px`
+    el.style.marginBottom = `${(restMargins.bottom * marginFactor).toFixed(2)}px`
   }
 
   // Paint exact Frame 0 synchronously before first compositor commit (0ms flash/jump).
@@ -448,10 +470,6 @@ export function playPaperFoldAnimation(options: PlayPaperFoldOptions): PaperFold
   let finished = false
   const startTime = performance.now()
 
-  const clearLiveFrameStyles = (lockTransition: boolean) => {
-    resetPleatInlineStyles(el, pleatRefs, { clearMargins: true, lockTransition })
-  }
-
   const finishOnce = () => {
     if (finished) return
     finished = true
@@ -459,13 +477,19 @@ export function playPaperFoldAnimation(options: PlayPaperFoldOptions): PaperFold
     clearTimeout(safetyTimer)
     applyFrame(1)
 
-    // Folding locks transitions BEFORE clearing inline live styles so resting CSS commits atomically;
-    // unfolding lets `onComplete()` swap to live PM nodes first.
-    if (direction === 'folding') clearLiveFrameStyles(true)
+    // Folding locks transitions and clears live flags/styles BEFORE onComplete() so resting CSS
+    // commits atomically and `data-fold-live` is never left dangling even if onComplete() bails.
+    if (direction === 'folding') {
+      resetPleatInlineStyles(el, pleatRefs, {
+        clearMargins: true,
+        clearFlags: true,
+        lockTransition: true
+      })
+    }
     try {
       onComplete()
     } finally {
-      clearLiveFrameStyles(false)
+      resetPleatInlineStyles(el, pleatRefs, { clearMargins: true, clearFlags: true })
     }
   }
 
@@ -514,7 +538,8 @@ export function createPaperHoverController(
   let startThetas: number[] = []
   let currentThetas: number[] = []
   let currentHeight = 0
-  let currentShade = 0.92
+  let currentBackShade = 0.92
+  let currentFrontShade = 0.92
   let startTime = 0
   let durationMs = HOVER_ENTER_MS
   let targetTheta = REST_FACET_ANGLE_RAD
@@ -535,6 +560,7 @@ export function createPaperHoverController(
 
     let totalH = 0
     let avgBackShade = 0
+    let avgFrontShade = 0
 
     for (let i = 0; i < N; i++) {
       const ui = u <= 0 ? 0 : u >= 1 ? 1 : Math.pow(u, gammas[i])
@@ -547,15 +573,17 @@ export function createPaperHoverController(
         0,
         1
       )
-      const backShade = 0.92 - openFrac * 0.22
-      const frontShade = 0.92 - openFrac * 0.42
+      const backShade = 0.92 - openFrac * 0.2
+      const frontShade = 0.92 - openFrac * 0.38
       avgBackShade += backShade
+      avgFrontShade += frontShade
 
       totalH += writePleatGeometry(pleatRefs[i], sliceLength, thetaRad, backShade, frontShade)
     }
 
     currentHeight = totalH
-    currentShade = avgBackShade / N
+    currentBackShade = avgBackShade / N
+    currentFrontShade = avgFrontShade / N
   }
 
   const tick = (now: number) => {
@@ -600,7 +628,8 @@ export function createPaperHoverController(
       sliceLength = (restHeight / (2 * N)) * REST_FACET_SCALE_Y
       currentThetas = Array.from({ length: N }, () => REST_FACET_ANGLE_RAD)
       currentHeight = restHeight
-      currentShade = 0.92
+      currentBackShade = 0.92
+      currentFrontShade = 0.92
 
       delete el.dataset.foldSettledLock
       el.dataset.foldHover = 'true'
@@ -632,8 +661,14 @@ export function createPaperHoverController(
       rafId = 0
     }
     if (!active) return {}
-    const snap: PaperHoverSnapshot = { height: currentHeight, shade: currentShade }
+    const snap: PaperHoverSnapshot = {
+      height: currentHeight,
+      backShade: currentBackShade,
+      frontShade: currentFrontShade
+    }
     targetMode = 'rest'
+    // Hold settled lock across any unfold probe layout until playPaperFoldAnimation paints Frame 0.
+    el.dataset.foldSettledLock = 'true'
     clearHoverStyles(false)
     return snap
   }

@@ -308,4 +308,94 @@ describe('heading fold lifecycle, widget reuse, and invariants', () => {
     expect(view.dom.querySelector('.heading-fold-crinkle')).toBeNull()
     view.destroy()
   })
+
+  it('isolates nested folded stubs from parent pleats and leaves zero clones at rest', () => {
+    const nestedDoc = schema.nodeFromJSON({
+      type: 'doc',
+      content: [
+        {
+          type: 'heading',
+          attrs: { level: 2, 'toc-id': 'parent' },
+          content: [{ type: 'text', text: 'Parent' }]
+        },
+        { type: 'paragraph', content: [{ type: 'text', text: 'Parent intro line' }] },
+        {
+          type: 'heading',
+          attrs: { level: 3, 'toc-id': 'child' },
+          content: [{ type: 'text', text: 'Nested Child' }]
+        },
+        { type: 'paragraph', content: [{ type: 'text', text: 'Hidden child line 1' }] },
+        { type: 'paragraph', content: [{ type: 'text', text: 'Hidden child line 2' }] },
+        { type: 'paragraph', content: [{ type: 'text', text: 'Parent closing line' }] },
+        {
+          type: 'heading',
+          attrs: { level: 2, 'toc-id': 'tail' },
+          content: [{ type: 'text', text: 'Tail' }]
+        }
+      ]
+    })
+
+    const view = mountView(
+      EditorState.create({
+        doc: nestedDoc,
+        plugins: [
+          createHeadingFoldPlugin({
+            documentId: 'nested-stub',
+            initialFoldedIds: new Set(['child'])
+          })
+        ]
+      })
+    )
+
+    // Fold parent while child is already folded (unfold-path stub + fold-path isolation)
+    toggle(view, 'parent', { contentHeight: 260, trailingBlocks: 1 })
+    const parentWidget = view.dom.querySelector<HTMLElement>(
+      '.heading-fold-crinkle[data-fold-id="parent"]'
+    )!
+    expect(parentWidget).not.toBeNull()
+    const directPleats = parentWidget.querySelectorAll(
+      ':scope > .heading-fold-stack > .heading-fold-pleat'
+    ).length
+    // Nested fold stubs must never reuse .heading-fold-pleat / .heading-fold-facet classes
+    expect(parentWidget.querySelectorAll('.heading-fold-pleat').length).toBe(directPleats)
+    expect(parentWidget.querySelectorAll('.heading-fold-nested-stub').length).toBeGreaterThan(0)
+    expect(
+      parentWidget.querySelectorAll('.heading-fold-nested-stub .heading-fold-pleat').length
+    ).toBe(0)
+
+    jest.advanceTimersByTime(600)
+    expect(parentWidget.dataset.foldPhase).toBe('folded')
+    expect(parentWidget.querySelectorAll('.heading-fold-facet__content').length).toBe(0)
+    expect(parentWidget.querySelectorAll('.heading-fold-nested-stub').length).toBe(0)
+    view.destroy()
+  })
+
+  it('hides top-level blocks inserted inside a folded section (remote Yjs / local edits)', () => {
+    const view = mountView(freshState())
+    toggle(view, 'a', { instant: true })
+
+    // Insert a brand-new paragraph inside folded section A (changes doc.content.childCount)
+    const insertPos = view.state.doc.child(0).nodeSize + view.state.doc.child(1).nodeSize
+    const inserted = schema.nodes.paragraph.create(null, schema.text('Remote inserted block'))
+    view.dispatch(view.state.tr.insert(insertPos, inserted))
+
+    const hiddenParagraphs = view.dom.querySelectorAll('p.heading-fold-hidden')
+    expect(hiddenParagraphs.length).toBe(2)
+    expect(hiddenParagraphs[1]?.textContent).toBe('Remote inserted block')
+    view.destroy()
+  })
+
+  it('lifts a collapsed caret that lands inside a folded body onto the owning heading', () => {
+    const view = mountView(freshState())
+    toggle(view, 'a', { instant: true })
+
+    // Simulate a collapsed selection moving into the hidden body paragraph
+    const hiddenPos = view.state.doc.child(0).nodeSize + 2
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, hiddenPos)))
+
+    const headingEnd = view.state.doc.child(0).nodeSize - 1
+    expect(view.state.selection.from).toBe(headingEnd)
+    expect(view.state.selection.to).toBe(headingEnd)
+    view.destroy()
+  })
 })
