@@ -38,21 +38,22 @@ Full breaking-change list: [CHANGELOG.md](../CHANGELOG.md).
 
 ## Upgrading within 2.x
 
-No `2.x` release after `2.0.0` changes behaviour, options, commands or exports. Each upgrade needs only the Tiptap range below.
+Options, commands and exports stay unchanged across `2.x`. `2.4.0` fixes `Tab` and `Shift-Tab` inside nested mixed lists so indenting targets the innermost list item first ([#679](https://github.com/docs-plus/docs.plus/issues/679)). Each upgrade needs the Tiptap range below.
 
-Pick one Tiptap version inside that range. Install every `@tiptap/*` package at exactly that version, `@tiptap/starter-kit` included, in one command. Tiptap packages pin each other exactly. For example, `@tiptap/starter-kit` `3.32.2` depends on `@tiptap/core` `3.32.2`, not on a range.
+Pick one Tiptap version inside that range. Install every `@tiptap/*` package at exactly that version, `@tiptap/starter-kit` included, in one command. Tiptap packages pin each other exactly. For example, `@tiptap/starter-kit` `3.33.1` depends on `@tiptap/core` `3.33.1`, not on a range.
 
-| Release | `@tiptap/core` and `@tiptap/pm` | Change                           |
-| ------- | ------------------------------- | -------------------------------- |
-| `2.0.0` | `^3.22.3`                       | First `2.x` release              |
-| `2.1.0` | `^3.31.3`                       | Peer floor raised from `^3.22.3` |
-| `2.2.0` | `^3.31.3`                       | None                             |
-| `2.3.0` | `^3.32.2`                       | Peer floor raised from `^3.31.3` |
+| Release | `@tiptap/core` and `@tiptap/pm` | Change                                                             |
+| ------- | ------------------------------- | ------------------------------------------------------------------ |
+| `2.0.0` | `^3.22.3`                       | First `2.x` release                                                |
+| `2.1.0` | `^3.31.3`                       | Peer floor raised from `^3.22.3`                                   |
+| `2.2.0` | `^3.31.3`                       | None                                                               |
+| `2.3.0` | `^3.32.2`                       | Peer floor raised from `^3.31.3`                                   |
+| `2.4.0` | `^3.33.1`                       | Peer floor raised from `^3.32.2`; nested mixed-list Tab fix (#679) |
 
-So from `2.2.0` to `2.3.0`, move every `@tiptap/*` package to one version, `3.32.2` or later. Bump this package in the same install. Your code needs no change:
+So from `2.3.0` to `2.4.0`, move every `@tiptap/*` package to one version, `3.33.1` or later. Bump this package in the same install. Your code needs no change:
 
 ```sh
-npm install @tiptap/core@3.32.2 @tiptap/pm@3.32.2 @tiptap/starter-kit@3.32.2 @docs.plus/extension-indent@2.3.0
+npm install @tiptap/core@3.33.1 @tiptap/pm@3.33.1 @tiptap/starter-kit@3.33.1 @docs.plus/extension-indent@2.4.0
 ```
 
 Add each other `@tiptap/*` package your app uses to that command, at the same version. With pnpm, Yarn or Bun, pass the same list to `pnpm add`, `yarn add` or `bun add`. Details: [CHANGELOG.md](../CHANGELOG.md).

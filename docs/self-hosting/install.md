@@ -13,7 +13,7 @@ git clone https://github.com/docs-plus/docs.plus.git
 cd docs.plus
 ```
 
-The clone starts on `main`, which can hold changes that no release has yet. Install from the newest release tag instead. At the time of writing, that tag is `v2.3.8`.
+The clone starts on `main`, which can hold changes that no release has yet. Install from the newest release tag instead. At the time of writing, that tag is `v2.4.0`.
 
 At the root of the clone, list the tags, newest first, and check out the newest tag:
 
@@ -70,6 +70,7 @@ Then edit it. [Configuration](configuration.md) explains the groups. The values 
 - The object-storage endpoint, region, bucket, and key pair.
 - `PERSIST_TO_LOCAL_STORAGE=false`. See [Template values to fix before you deploy](configuration.md#template-values-to-fix-before-you-deploy).
 - [`MEDIA_COOKIE_SECRET`](../../apps/hocuspocus.server/ENV.md#private-media), 32 characters or more, so Private documents can show their media. The repository deploy workflows refuse to deploy without it.
+- `INVITE_LINK_SECRET`, 32 characters or more (`openssl rand -hex 32`), set identically on `rest-api` and `hocuspocus-worker`, so role-scoped `/invite#` links and email invites sign and redeem. Never reuse `MEDIA_COOKIE_SECRET` or `EMAIL_UNSUBSCRIBE_SECRET`.
 - `REDIS_PASSWORD`, 32 characters or more. Redis in `docker-compose.prod.yml` requires it, so the stack does not start without it. If you run the observability stack, put the same value in `.env.observability`.
 - `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY`, plus the same public key in `NEXT_PUBLIC_VAPID_PUBLIC_KEY`. Set `VAPID_SUBJECT` to a `mailto:` address that you read. Without the two server keys, the worker `/health` reports `unhealthy`. [Turn on push notifications](configuration.md#turn-on-push-notifications) has the steps.
 
@@ -89,15 +90,16 @@ The template points every URL at `localhost`. Replace each of these with your ow
 | `NEXT_PUBLIC_API_URL`      | Build   | [Configuration](configuration.md#webapp-and-admin-build-values)            |
 | `PUBLIC_RESTAPI_URL`       | Runtime | [ENV.md, Public origin](../../apps/hocuspocus.server/ENV.md#public-origin) |
 | `ALLOWED_ORIGINS`          | Runtime | [ENV.md, Security](../../apps/hocuspocus.server/ENV.md#security)           |
+| `ADMIN_ALLOWED_ORIGINS`    | Runtime | [ENV.md, Security](../../apps/hocuspocus.server/ENV.md#security)           |
 | `APP_URL`                  | Runtime | [ENV.md, Email](../../apps/hocuspocus.server/ENV.md#email)                 |
 
-`ALLOWED_ORIGINS` must list two origins, `https://<APP_HOST>` and `https://<ADMIN_HOST>`. The editor and the admin dashboard both call `<API_HOST>` from the browser. [ENV.md, Security](../../apps/hocuspocus.server/ENV.md#security) gives the format.
+`ALLOWED_ORIGINS` must list two origins, `https://<APP_HOST>` and `https://<ADMIN_HOST>`. `ADMIN_ALLOWED_ORIGINS` must include `https://<ADMIN_HOST>` (its default is `https://admin.docs.plus`; leaving it unset blocks browser calls from your own admin dashboard). The editor and the admin dashboard both call `<API_HOST>` from the browser. [ENV.md, Security](../../apps/hocuspocus.server/ENV.md#security) gives the format.
 
 `make build` bakes the four build values into the bundles, so changing one afterwards needs another build.
 
 Miss one and nothing complains. The site still starts, and the missed value points at `localhost` or at the docs.plus servers. Each link above defines its value.
 
-`EMAIL_UNSUBSCRIBE_SECRET` fails the same quiet way. Unset, every email footer still shows an Unsubscribe link, and that link is rejected when a reader clicks it. [ENV.md, Email](../../apps/hocuspocus.server/ENV.md#email) says how to make one.
+`EMAIL_UNSUBSCRIBE_SECRET` is required in production whenever app email is active. Unset, the backend marks email `invalid` and halts outgoing mail instead of sending broken unsubscribe links. [ENV.md, Email](../../apps/hocuspocus.server/ENV.md#email) says how to make one (and how to rotate it with `EMAIL_UNSUBSCRIBE_SECRET_PREVIOUS`).
 
 App email (invitations, digests, notifications) is optional. Sign-in mail is separate. Supabase sends it, and [Finish sign-in](#finish-sign-in) covers it. Leave `EMAIL_PROVIDER` and every provider key blank, and app email is `off`. If you set `EMAIL_PROVIDER`, also set `EMAIL_FROM`, `EMAIL_UNSUBSCRIBE_SECRET` and `PUBLIC_RESTAPI_URL`. [Email in 5 minutes](configuration.md#email-in-5-minutes) has the steps.
 
@@ -270,7 +272,7 @@ Each of these fails quietly. No error, and no log line that names the cause.
 - A `NEXT_PUBLIC_` value changed after `make build`. It has no effect until you rebuild.
 - `PUBLIC_RESTAPI_URL` unset. Word imports then report every image as dropped, and exports omit pictures.
 - `PERSIST_TO_LOCAL_STORAGE=true` in production. Uploads land on one replica and vanish on redeploy. See [Template values to fix before you deploy](configuration.md#template-values-to-fix-before-you-deploy).
-- Redis unavailable. Rate limiting turns itself off and every request passes.
+- Redis unavailable. General rate limiters fail open so normal reads keep working, while admin mutations, ghost confirmation resends, and invite routes fail closed with `503`.
 - A stopped worker. Documents look saved in the editor and never reach the database.
 
 ## Updating a value later

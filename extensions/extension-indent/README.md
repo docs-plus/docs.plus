@@ -42,7 +42,7 @@ Installs with no runtime dependencies.
 
 Coming from `0.1.x`? Read [Migrating from 0.1.x](https://github.com/docs-plus/docs.plus/blob/main/extensions/extension-indent/docs/migration.md#migrating-from-01x) first. `2.0.0` needs Tiptap 3. It replaces `allowedNodeTypes`, a list of type names, with `allowedIndentContexts`, a list of `{ textblock, parent }` rules. It also drops `indentCSS`, the UMD file and deep imports.
 
-On `2.x` already? [Upgrading within 2.x](https://github.com/docs-plus/docs.plus/blob/main/extensions/extension-indent/docs/migration.md#upgrading-within-2x) lists the Tiptap range each release needs. No `2.x` release after `2.0.0` changes behaviour, options, commands or exports.
+On `2.x` already? [Upgrading within 2.x](https://github.com/docs-plus/docs.plus/blob/main/extensions/extension-indent/docs/migration.md#upgrading-within-2x) lists the Tiptap range each release needs. Options, commands and exports stay unchanged across `2.x`; `2.4.0` fixes `Tab` and `Shift-Tab` inside nested mixed lists.
 
 ## Quickstart
 
