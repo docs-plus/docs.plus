@@ -30,8 +30,6 @@ The tab opens with a short note on what the docs.plus MCP server lets an AI app 
 
 ## Connect in claude.ai, Claude Desktop, or Claude mobile
 
-<!-- PENDING-HOST-TEST: claude.ai -->
-
 1. In claude.ai, open [Customize > Connectors](https://claude.ai/customize/connectors). Choose **+**, then **Add custom connector**.
 2. Name it `docs.plus`. For the URL, paste `https://prodback.docs.plus/api/mcp` exactly, with no `/` at the end.
 3. If Claude asks how to register, choose **Register automatically**. Leave any OAuth fields empty. Then choose **Add** or **Continue**.
@@ -43,8 +41,6 @@ The tab opens with a short note on what the docs.plus MCP server lets an AI app 
 On a Team or Enterprise plan, an Owner adds the connector in **Organization settings > Connectors**. Members then choose **Connect**.
 
 ## Connect in ChatGPT
-
-<!-- PENDING-HOST-TEST: ChatGPT -->
 
 1. In ChatGPT on the web, open **Settings > Security and login** and turn on **Developer mode**. OpenAI's [developer mode guide](https://developers.openai.com/api/docs/guides/developer-mode) says which plans have it.
 2. Open [ChatGPT Plugins](https://chatgpt.com/plugins) and choose **+**.

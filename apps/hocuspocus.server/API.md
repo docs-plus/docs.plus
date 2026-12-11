@@ -1270,7 +1270,7 @@ An empty `warnings` array does not prove that nothing was lost. The converter dr
 
 `/api/mcp` is a Model Context Protocol server (`src/modules/mcp/`). A person adds docs.plus to an AI app as a connector and signs in as themselves. The app's agent then reads and edits that person's documents through the tools below. It uses `@modelcontextprotocol/server` 2.4.0 with `createMcpHandler`. Every request gets a fresh server, so the endpoint holds no session between requests or replicas.
 
-**Supported hosts.** claude.ai, Claude Desktop and ChatGPT add it as a remote connector. Tested against production on 2026-10-20 through dynamic client registration (DCR): Claude Code (sign-in plus the ten tools shipped then), Codex and Cursor. Other hosts, such as Copilot CLI, Cline, VS Code, LM Studio and Replit, are not tested yet (#357).
+**Supported hosts.** claude.ai, Claude Desktop and ChatGPT add it as a remote connector (hosted smoke runs passed on 2026-10-21). Tested against production on 2026-10-20 through dynamic client registration (DCR): Claude Code (sign-in plus the ten tools shipped then), Codex and Cursor; local Ollama (`qwen3:8b`) also passed all 13 tools over local OAuth 2.1 DCR + PKCE on 2026-12-11. Other hosts, such as Copilot CLI, Cline, VS Code, LM Studio and Replit, are tracked in #936.
 
 ### Endpoints
 
