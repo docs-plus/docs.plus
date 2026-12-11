@@ -50,7 +50,8 @@
     "brace-expansion@>=4.0.0 <5.0.12": "^5.0.12",
     "@prisma/config>effect": "^3.22.5",
     "glob@>=9.0.0 <=14.0.5": "^14.0.6",
-    "minimatch@>=7.0.0 <=11.0.7": "^11.0.8"
+    "minimatch@>=7.0.0 <=11.0.9": "^11.0.10",
+    "css-what@>=2.0.0 <8.1.0": "^8.1.0"
   },
   "prettier": "./.prettierrc.json",
   "scripts": {
