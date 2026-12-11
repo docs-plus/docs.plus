@@ -1041,7 +1041,7 @@ Everything above then runs the other way round. You can type, move a section, an
 
 Signed in, you get more:
 
-- **Connect an AI app,** such as Claude or ChatGPT (press ⌘+⇧+K and pick **Connect AI app (MCP)**, or point any tool at `/llms.txt`). A connected app can read this page and its chat, or create a new **Invite only** document directly. It edits only documents you own, so it cannot change this one. It can move a picture inside a section or rewrite a whole section, and it never deletes media — needs an account.
+- **Connect an AI app,** such as Claude or ChatGPT (press ⌘+⇧+K and pick **Connect AI app (MCP)**, or point any tool at `/llms.txt`). A connected app can read this page and its chat, or create a new **Invite only** document directly. By default it edits only documents you own (owners can also allow editors' AI apps, set read-only, or block AI apps per document), so it cannot change this one. It can move a picture inside a section or rewrite a whole section, and it never deletes media — needs an account.
 - **Keep your documents close.** Your Documents list in Settings shows the documents you own and the ones you joined. Favorite a document you own to keep it at the top, and sort by Last opened — needs an account.
 
 The code is open: [https://github.com/docs-plus/docs.plus](https://github.com/docs-plus/docs.plus).
@@ -1051,6 +1051,121 @@ Filtered to this section? [Show the whole document](/demo).
 # 🆕 What's new
 
 The newest release comes first. Most parts end with a filter link to the place on this page that shows it.
+
+## docs.plus 2.4.0
+
+![docs.plus 2.4.0: Share your way. Chat your way. Fold &amp; track. A pad shows the TOC, a 3D paper-pleat folded section, four-tier Share with Connected AI controls, Right Dock chat with via AI, Section history diff, and a Change summary ribbon, with three live proof cards: Home page code down 38 % (965,119 to 597,211 bytes), /demo pictures down 63 % (10,248,865 to 3,724,692 bytes), and pre-scroll loads down 89 % (28 of 28 to 3 of 35 with 0 of 5 third-party embeds), above a bottom strip showing 124 public tasks closed, 28 product bugs fixed, 14 security improvements, 6 extensions at 2.4.0, and zero Safari print blanks (34 to 0)](/demo-assets/release-2.4.0-banner.png)
+
+Released on 11 December 2026.
+
+This release brings four-tier sharing with private invite links and per-document AI controls, four desktop chat layouts plus floating chat cards, 3D paper-pleat folding sections, section-by-section edit history, and a calmer Home bell and email summary system — across 124 closed public tasks and 7 audited measurements.
+
+### Faster and steadier
+
+==Opening our live Home page downloads 38 % fewer bytes of code (965,119 B down to 597,211 B), `/demo` pictures dropped 63 % on disk (10,248,865 B to 3,724,692 B), pictures loaded before you scroll fell 89 % (28 of 28 to 3 of 35), and printing an unscrolled Safari page leaves zero blank boxes (34 of 35 down to 0 of 35).==
+
+We measured the old and the new the same way. Each row says where we measured it.
+
+**On our live site**
+
+|                                                                               | Before                | Now                                         | Change                              | Measured on                                                                              |
+| ----------------------------------------------------------------------------- | --------------------- | ------------------------------------------- | ----------------------------------- | ---------------------------------------------------------------------------------------- |
+| Home page code your browser downloads over the wire                           | 965,119 B             | **597,211 B**                               | **38 % fewer bytes**                | our live site (`https://docs.plus/`), exact compressed total across 14 scripts           |
+| Total size of all 35 `/demo` pictures                                         | 10,248,865 B          | **3,724,692 B**                             | **63 % fewer bytes**                | exact picture files served on our live site (29 visuals + 6 banners)                     |
+| `/demo` pictures downloaded before you scroll                                 | 28 of 28              | **3 of 35** (Chrome) / **2 of 35** (Safari) | **89 % fewer images** (92 % Safari) | our live site (`https://docs.plus/demo`), cold load at 1440×900, no browser cache        |
+| Video and audio embeds loaded on `/demo` before you scroll                    | 5 of 5                | **0 of 5**                                  | **none**                            | our live site (`https://docs.plus/demo`), cold load at 1440×900 (all 5 external players) |
+| Blank `"Loading image…"` boxes printing an unscrolled `/demo` in macOS Safari | 34 of 35              | **0 of 35** (6,799,079 B PDF, 51 pages)     | **none**                            | our live site (`https://docs.plus/demo`), real macOS Safari 27.2 print via ⌘+P           |
+| Offline app install warnings and missing source-map errors                    | 2 warnings (0 active) | **0 warnings, 0 missing maps** (offline OK) | **none**                            | our live site (`https://docs.plus/`) and production build (390×844 cold + offline load)  |
+
+**Server Markdown handling (local laptop check)**
+
+|                                                       | Before | Now                         | Change             | Measured on                                                 |
+| ----------------------------------------------------- | ------ | --------------------------- | ------------------ | ----------------------------------------------------------- |
+| Server time to parse a 256 KiB Markdown heading flood | 16.5 s | **74 ms** (28 ms at 64 KiB) | **99 % less time** | local laptop check (patched Tiptap 3.33.1; live cap 64 KiB) |
+
+**More measured notes**
+
+- **Automatic bundle size checks:** Home `/` dropped 41 % (952 kB to 553 kB in build output; 562,725 B under its 584,156 B limit), pad routes dropped 42 % (925 kB to 529 kB), shared app code dropped 26 % (681 kB to 502 kB), and loading Version History views on demand trimmed another 5 % (-78,832 B, 1,351,188 B to 1,272,356 B).
+
+On this page: [/demo/unscrolled](/demo/unscrolled).
+
+### Share every pad with four clear roles and AI controls
+
+Choose who can open, comment, edit, or connect an AI tool to any document from one **Share** menu on desktop and mobile.
+
+![The unified Share popover showing four-tier roles, role-scoped invite links, direct email invites, and per-document Connected AI apps controls](/demo-assets/d30-four-tier-sharing.png)
+
+1. Click **Share** in the pad header to pick **Full access**, **Can edit**, **Can comment**, **Can view**, or **Invite only**.
+2. Invite people directly by email, or copy a role-scoped `/invite#` link you can reset at any time.
+3. Open **People** to switch roles, remove someone, or check who visited, and set **Connected AI apps** (**Only my AI apps can edit**, **Collaborators' AI apps can edit**, **Read only for all AI apps**, or **Block all AI apps**) with server-stamped `via AI` chat badges.
+
+On this page: [/demo/four-tier](/demo/four-tier).
+
+### Chat your way on desktop with docks, Full Chat, and floating cards
+
+Move heading chats beside your document, expand into a 3-pane Full Chat workspace, or pop out up to two floating cards — your unsent draft, attachment, or audio clip stays mounted the whole time.
+
+![Desktop workspace showing Right Dock, Full Chat Mode with the TOC channel sidebar, and floating chat cards from the Chats Hub](/demo-assets/d31-desktop-chat-layouts.png)
+
+| Layout or shortcut                                 | What it does                                                                                      |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| **Flip Dock** (`⌘+⇧+.` / `Ctrl+Shift+.`)           | Switch smoothly between Bottom Dock and resizable Right Dock (360–720 px)                         |
+| **Full Chat** (`⌘+⇧+Enter` / `Ctrl+Shift+Enter`)   | Turn the TOC into a channel sidebar with centered chat and a collapsible 3-tab details pane       |
+| **Floating cards** (`Shift+Click` chat or `+` Hub) | Open up to two floating cards side by side or collapse them into compact shaded bars              |
+| **Jump channels** (`Alt+↑/↓` or `⌘+⇧+K`)           | Step between heading channels, search **Channels**, or link a heading inside the composer (`⌘+K`) |
+
+On this page: [/demo/floating cards](/demo/floating%20cards).
+
+### Fold sections like real paper and inspect Section history
+
+Long documents now collapse with realistic 3D paper-pleat physics and let anyone inspect the edit timeline of a single heading.
+
+![A document section folding with 3D paper-pleat shading beside the Section history timeline showing This section edits and Copy section](/demo-assets/d32-paper-pleat-folds.png)
+
+![Section history focused on one heading with surrounding sections folded, This section timeline active, and a direct #history?section link](/demo-assets/d33-section-history.png)
+
+```mermaid
+flowchart LR
+  H[Heading TOC menu] --> SH[Section history]
+  SH --> F[Unrelated sections fold away]
+  SH --> T[This section timeline]
+  T --> C[Auto-compare & Copy section]
+```
+
+- **3D paper-pleat folds.** Collapsing a heading folds live content with theme-matched shading across all seven themes, a gentle hover and keyboard-focus peek, and an automatic fast mode on huge pads.
+- **Section history for everyone.** Click **Section history** in the TOC menu (open to signed-out visitors too) or click `"Section edited · View changes"` on the margin ticks. Unrelated sections fold away, **This section** lists only versions that touched it, `#history?section=<id>` links open straight there, and **Copy section** grabs clean text while **Restore entire document** warns clearly before restoring.
+
+On this page: [/demo/paper-pleat](/demo/paper-pleat) and [/demo/Copy section](/demo/Copy%20section).
+
+### Calm Home bell, redesigned summary emails, and Follow updates
+
+Stay on top of edits and mentions across all your pads without noisy banners.
+
+![The Home bell showing calm split badges, the unified This doc or All docs panel, and a redesigned summary email with circular user photos and Review changes](/demo-assets/d34-bell-and-emails.png)
+
+- **Home bell and unified panel.** See unread alerts right from Home with calm split badges (counts for direct mentions and replies, quiet dots for edits), **This doc | All docs** tabs, unread filtering, and **Mark as unread**.
+- **Redesigned summary emails with real photos.** Emails use the clean pad-frame header in light and dark themes, show circular user photos, render added or removed sections in left-accent previews with inline `Old → New` heading renames, link straight into `#history?compare=since` via **Review changes**, and include a 15-minute **Undo** on unsubscribe.
+- **Participation-based Follow updates.** Documents you actually edit or chat in follow automatically while passive visits stay quiet, and bounced email addresses can re-enable mail right in Settings.
+
+On this page: [/demo/calm split badges](/demo/calm%20split%20badges).
+
+### Enhancements and fixes
+
+- [x] **Three new AI-app tools.** AI apps can now ask what changed since you last read a pad (`get_changes`), move a picture or paragraph inside a section (`move_block`), or rewrite a section while keeping every picture, video, and file safe (`rewrite_section`).
+- [x] **Bold and links on inline code, plus larger owner Word uploads.** Bold, italic, strike, highlight, and links sit cleanly on inline code without breaking Markdown export. Document owners can upload Word files up to 40 MB (10 MB for others; Markdown stays 64 KiB).
+- [x] **Smarter nested lists, copy/paste, and live link edits.** `Tab` and `Shift+Tab` inside nested mixed lists indent the innermost item. Copying chat messages strips decorative link icons while keeping `<a href>` on single-link copies, and editing or removing a link tracks the live spot even while co-editors type above it.
+- [x] **Polished desktop path bar, hover toolbar, and TOC.** Smart heading trails show full paths before trimming or folding into `···`, message hover actions adapt to owner, recency, and width, TOC rows reclaim full width with a feathered right-edge overlay and centered drag grip, and pinned jumps plus **View in doc** into folded sections work cleanly.
+- [x] **Read-only lock, offline drag guard, and media fixes.** Read-only pads disable editing controls while keeping comments open, offline TOC drags stay blocked, videos and audio with hidden controls or disabled embeds keep their settings on save and reload, and all six `@docs.plus/extension-*` Tiptap packages ship together at `2.4.0` on Tiptap `3.33.1`.
+
+> **Printing a long document in Safari was leaving 34 of 35 pictures blank.** Making `/demo` pictures load lazily cut initial picture downloads by **89 %** (**28 of 28** down to **3 of 35** in Chrome and **2 of 35** in Safari) — until you pressed `⌘+P` before scrolling down. Pressing `⌘+P` or clicking **Print** now loads and decodes every picture first and hides loading placeholders in print styles, turning a `633,375 B` blank-filled printout into a complete **51-page**, `6,799,079 B` PDF with **0 of 35** blanks.
+
+### Safer by default
+
+- **Encrypted fragment invite links and strict access checks.** `/invite#` links use server-signed tokens kept inside the URL fragment (scrubbed from browser history and error logs) behind strict invite rate limits. Deleted pads immediately lock out chat and alert reads, and member privacy stays scoped to each person's own row.
+- **Trusted avatar hosts and safe AI-written media links.** Avatars across the app, service worker, server, and emails pass one shared allowlist, and outside image, video, or audio URLs written by an AI app downgrade to plain links so readers' browsers never fetch outside hosts silently.
+- **Server-only `via AI` badges, import caps, and zero runtime advisories.** Clients cannot forge `via AI` chat badges, background counter helpers cannot be called from browsers, imports past 50,000 nodes, 100 nesting levels, or 12 MiB are blocked up front, adversarial 256 KiB Markdown floods parse in 74 ms instead of 16.5 s, spam complaints auto-suppress delivery with rotatable unsubscribe secrets, and dependency updates and overrides clear all runtime security advisories.
+
+Read every change in the [GitHub Release](https://github.com/docs-plus/docs.plus/releases/tag/v2.4.0) and the [CHANGELOG](https://github.com/docs-plus/docs.plus/blob/main/CHANGELOG.md).
 
 ## docs.plus 2.3.8
 
