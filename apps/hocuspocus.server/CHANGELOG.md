@@ -10,6 +10,42 @@ This file is the operator and API changelog. The pad product lives in the [root 
 
 ## [Unreleased]
 
+## [2.4.0] — 2026-12-11
+
+### Highlights
+
+- **Four-tier sharing, invites, and AI policy enforcement.** Adds 15 sharing/invite/AI routes, domain-separated `INVITE_LINK_SECRET` HMAC tokens, server-only `via_agent` provenance, MCP `get_changes` / `move_block` / `rewrite_section`, and outside-media plain-link downgrade ([#620](https://github.com/docs-plus/docs.plus/issues/620), [#695](https://github.com/docs-plus/docs.plus/issues/695), [#719](https://github.com/docs-plus/docs.plus/issues/719), [#720](https://github.com/docs-plus/docs.plus/issues/720), [#824](https://github.com/docs-plus/docs.plus/issues/824)–[#833](https://github.com/docs-plus/docs.plus/issues/833)).
+- **99 % less time on adversarial Markdown parsing & safe import caps.** Patching `@tiptap/core` `3.33.1` cut 256 KiB heading-flood parsing from `16.5 s` to `74 ms` (local lab test on one laptop), alongside 40 MiB owner / 10 MiB non-owner Word caps and 50,000-node / 100-depth / 12 MiB import limits ([#722](https://github.com/docs-plus/docs.plus/issues/722), [#723](https://github.com/docs-plus/docs.plus/issues/723)).
+- **Direct `pgmq` push, modular email digests, and zero-decode `section-timeline`.** Retires the Push BullMQ hop, adds adaptive `'auto'` digest grouping with real user avatars and 6-pass section pairing, and adds zero-`Y.Doc`-decode `history.section` timelines over `Documents.sectionPrints` ([#856](https://github.com/docs-plus/docs.plus/issues/856)–[#866](https://github.com/docs-plus/docs.plus/issues/866), [#901](https://github.com/docs-plus/docs.plus/issues/901)–[#903](https://github.com/docs-plus/docs.plus/issues/903), [#929](https://github.com/docs-plus/docs.plus/issues/929), [#933](https://github.com/docs-plus/docs.plus/issues/933)).
+
+### Migration
+
+Complete these steps in order when upgrading a self-hosted stack from `v2.3.8` (or `v2.3.7`) to `v2.4.0`.
+
+> **Upgrading from `v2.3.8`?** `v2.3.8` shipped with zero announced database migrations, while `10` Supabase migrations (`20261201*`–`20261204*`) and `4` Prisma migrations (`20261201*`–`20261202*`) already sat on `main`. Diff Supabase migrations from **`v2.3.7`** (`git diff --name-only --diff-filter=A v2.3.7 v2.4.0 -- packages/supabase/migrations`) so all `18` SQL files are applied.
+
+1. **Environment variables (set before deploy):**
+   - `INVITE_LINK_SECRET` (`openssl rand -hex 32`) — set the exact same value on both `rest-api` and `hocuspocus-worker` in `.env.production` (never reuse `MEDIA_COOKIE_SECRET` or `EMAIL_UNSUBSCRIBE_SECRET`). Required for fail-closed `/invite#` and email-invite HMAC tokens ([#829](https://github.com/docs-plus/docs.plus/issues/829)).
+   - `ADMIN_ALLOWED_ORIGINS` (`https://<ADMIN_HOST>`, defaults to `https://admin.docs.plus`) — required when running the admin dashboard.
+   - `EMAIL_UNSUBSCRIBE_SECRET` — required in production whenever email is active (unset marks email `invalid` and halts delivery). Optional: `EMAIL_UNSUBSCRIBE_SECRET_PREVIOUS` (zero-downtime key rotation), `EMAIL_REPLY_TO`, and `DOC_SECTION_CHANGE_LINE` (default `true`) ([#857](https://github.com/docs-plus/docs.plus/issues/857), [#865](https://github.com/docs-plus/docs.plus/issues/865)).
+   - Removed env keys (safe to drop from `.env.production`): `PUSH_WORKER_CONCURRENCY`, `PUSH_RATE_LIMIT_MAX`, `PUSH_RATE_LIMIT_DURATION` ([#859](https://github.com/docs-plus/docs.plus/issues/859)).
+2. **Pre-cutover drain & webapp legal/event parity:**
+   - Drain any queued jobs in Redis `push-notifications` before deploying the `hocuspocus-worker` and `rest-api` builds that remove Push BullMQ ([#859](https://github.com/docs-plus/docs.plus/issues/859)).
+   - Deploy `@docs.plus/webapp` with the `BULK_READ` listener (`#858`) and updated `privacy.tsx`, `terms.tsx`, and sign-in notice (`#863`) together with or ahead of `20261202140000` and `20261202190000`.
+3. **Supabase migrations, Auth templates & grants check (`bunx supabase db push --linked`):**
+   - Apply all `18` Supabase migrations in timestamp order (`20261201120000_admin_dashboard_integrity_and_scale.sql`, `20261202120000`–`20261202190000`, `20261204120000`, `20261207120000`–`20261207220000`, `20261208120000_digest_baseline_at.sql`, `20261208130000_email_user_avatars.sql`) if not already applied.
+   - Sync `packages/supabase/templates/{confirm-signup,magic-link,change-email-address}.html` in hosted Supabase Auth settings.
+   - Run `packages/supabase/scripts/check-grants.sql` read-only and verify `0` unexpected rows.
+4. **Prisma migrations (`bunx prisma migrate deploy`):**
+   - Apply all `7` Prisma migrations (`20261201120000_admin_document_size_and_indexes`, `20261202150000`, `20261202180000` [single-statement `CREATE INDEX CONCURRENTLY`], `20261202180100`, `20261207083000_add_document_editors`, `20261207140000_add_four_tier_roles_and_grants`, `20261207160000_add_invites_and_agent_policy`) if not already applied.
+5. **Idempotent backfills (dry run first, then `--apply`):**
+   - `bun apps/hocuspocus.server/scripts/backfill-document-access.ts --apply` (`#856`, `#824`)
+   - `bun apps/hocuspocus.server/scripts/backfill-follow-state.ts --apply` (`#863` — promotes existing owners/editors to `'following'`, leaves passive visitors `'none'`)
+   - `bun apps/hocuspocus.server/src/scripts/backfill-document-editors.ts --apply` (`#620` — populates `DocumentEditor` rows from historical saves)
+6. **Service roll order & alerts:**
+   - Roll backend before frontend: `hocuspocus-worker` -> `hocuspocus-server` -> `rest-api` -> `webapp` -> `admin-dashboard` (so `apps/webapp/public/email/bell.png`, email templates, and new API routes land in step).
+   - Reload Grafana alerting rules (`rules-workers.yml` and `rules-app-slo.yml`).
+
 ### Added
 
 - Denormalized document size and version counters (`versionCount`, `headBytes`,
@@ -39,7 +75,7 @@ This file is the operator and API changelog. The pad product lives in the [root 
 - Deepens persistence, diff, delivery, and seeder seams: consolidates post-commit `cardData`, `DocumentGridPreview`, and `Section print` writes in zero-infra `lib/snapshotProjection.ts` (single head-guarded `DocumentMetadata` update, gating both `enqueueChangeSummary` and `fanOutContentChange` on changed prints), replaces raw `acquireLargeDecode` with `largeDecodeGate` (`runSync`/`runAsync`, pre-tx high-priority `documentWorker` admission, zero-copy views, narrow decode lock inside `computeDocumentChanges`), moves `history.section` onto 1-RTT MVCC reads (`lib/historySection.ts`), closes three `rest-api` worker-import leaks (`email/worker.ts`, `push/health.ts`, `processIsolation.test.ts`), moves Change digest fitting to send time, adds 50-message `pgmq` batch prefetch and worker-only 30 s positive push DNS caching (`createPublicAddressResolver`), removes dead `config.push.gateway` env keys, and splits `scripts/seed-review/` into pure zero-Docker `fixture-builder.ts` plus batched `applier.ts` reusing production seams (`8` Yjs decodes, `~440 ms` fresh seed) ([#877](https://github.com/docs-plus/docs.plus/issues/877)).
 - Adds three Prisma migrations (`20261207083000_add_document_editors`, `20261207140000_add_four_tier_roles_and_grants`, `20261207160000_add_invites_and_agent_policy`) and 15 sharing, people, invite-link, email-invite, and AI settings routes (`GET /people`, `PUT /general-access`, `POST /invite-only`, `PATCH /grants/:userId`, `DELETE /grants/me`, `DELETE /grants/:userId`, `PUT /settings`, invite-link CRUD, `/invites/preview`, `/invites/redeem`, and email-invite CRUD) plus `src/scripts/backfill-document-editors.ts` ([#620](https://github.com/docs-plus/docs.plus/issues/620), [#824](https://github.com/docs-plus/docs.plus/issues/824), [#826](https://github.com/docs-plus/docs.plus/issues/826), [#828](https://github.com/docs-plus/docs.plus/issues/828), [#829](https://github.com/docs-plus/docs.plus/issues/829), [#831](https://github.com/docs-plus/docs.plus/issues/831), [#833](https://github.com/docs-plus/docs.plus/issues/833)).
 - Adds MCP `get_changes`, per-document `agentAccessPolicy` enforcement (`owner_only`, `collaborators_edit`, `read_only`, `disabled`), shared active-grant discovery in `find_documents`, server-stamped `metadata.via_agent = true` on `post_chat_message`, and shared `modules/mcp/domain/formatText.ts` plus `lib/changeWindow.ts` ([#343](https://github.com/docs-plus/docs.plus/issues/343), [#345](https://github.com/docs-plus/docs.plus/issues/345), [#380](https://github.com/docs-plus/docs.plus/issues/380), [#826](https://github.com/docs-plus/docs.plus/issues/826), [#831](https://github.com/docs-plus/docs.plus/issues/831)).
-- Adds `POST /api/web-vitals` (`modules/web-vitals/`), `lib/inFlightRoutes.ts` graceful-drain diagnostics, cross-replica Redis write leases with hop `requestId` tracing (`wsVersionsClient.ts`), redacted MCP transport error logs (`serverFactory.ts`), and 192 px icon metadata in `server.json`. MCP connector faults now count as `Failed` (`error`) in Admin MCP usage starting on deploy day, and MCP Markdown writes downgrade outside image, video, and audio URLs to plain links while keeping docs.plus uploads and known embeds ([#381](https://github.com/docs-plus/docs.plus/issues/381), [#455](https://github.com/docs-plus/docs.plus/issues/455), [#459](https://github.com/docs-plus/docs.plus/issues/459), [#695](https://github.com/docs-plus/docs.plus/issues/695), [#731](https://github.com/docs-plus/docs.plus/issues/731), [#838](https://github.com/docs-plus/docs.plus/issues/838)).
+- Adds `POST /api/web-vitals` (`modules/web-vitals/`), `lib/inFlightRoutes.ts` graceful-drain diagnostics, cross-replica Redis write leases with hop `requestId` tracing (`wsVersionsClient.ts`), and redacted MCP transport error logs (`serverFactory.ts`). MCP connector faults now count as `Failed` (`error`) in Admin MCP usage starting on deploy day, and MCP Markdown writes downgrade outside image, video, and audio URLs to plain links while keeping docs.plus uploads and known embeds ([#381](https://github.com/docs-plus/docs.plus/issues/381), [#455](https://github.com/docs-plus/docs.plus/issues/455), [#695](https://github.com/docs-plus/docs.plus/issues/695), [#731](https://github.com/docs-plus/docs.plus/issues/731), [#838](https://github.com/docs-plus/docs.plus/issues/838)).
 - Adds `history.section` `mode: 'section-timeline'` (`historySectionWalk.ts`, `historySection.ts`, `modules/ws-protocol/historyStateless.ts`) over `Documents."sectionPrints"` with zero migrations and zero `Y.Doc` decodes. Scans 101 rows (`SECTION_TIMELINE_PAGE_SIZE = 100`) with guarded single-detoast `LEFT JOIN LATERAL jsonb_to_record` and `WITH head AS MATERIALIZED` on page 2+. Defers boundary-101 `NULL` rows to page 2 (`upperPrinted.version + 1`) instead of truncating pagination. Decouples `section-timeline` from `DOC_SECTION_CHANGE_LINE`, opens it to signed-out visitors, and enforces `isRoomSealed` and `isConnectionEvicted` before DB reads and sends. Isolates per-connection cooldowns (`500 ms` signed-in, `1,500 ms` anonymous) and concurrency (`1 / conn`, `2 / process`). Adds a 250-entry 60 s `SectionTimelineCache` guarded by `TimelineReadToken`, bounded `latestHeadByDoc`, and `sectionCaches.evictDocument` across Redis `doc:*:saved`, direct-DB fallback saves, and `persistMigratedSnapshot` ([#929](https://github.com/docs-plus/docs.plus/issues/929), [#933](https://github.com/docs-plus/docs.plus/issues/933)).
 
 ### Changed
@@ -69,6 +105,7 @@ This file is the operator and API changelog. The pad product lives in the [root 
 - Derives direct email invite HMAC tokens at send time in `lib/email/worker.ts` (zero raw tokens in BullMQ), verifies live direct-grant state with `{ includeCardData: false }` before sending, and credits `triggeredBy` in `lib/persistSnapshot.ts` `DocumentEditor` rows.
 - Splits `modules/document-sharing/infra/inviteStore.ts` into `inviteLinkStore.ts`, `inviteRedeemStore.ts`, and `emailInviteStore.ts`, centralizes sharing outcome types in `modules/document-sharing/types.ts`, replaces `(c.req as any).valid('json')` and repeated route `try/catch` shells with typed Zod handoffs and `runOutcome`, drops the read-only `resendEmailInvite` transaction while parallelizing email profile lookups, and extracts `prepareOwnerAccessTransition` and `assertMutableDocumentMetadata`.
 - Carries over matching `toc-id`s on `PATCH /content` `mode: 'replace'` via `@docs.plus/doc-diff/headingIds` (`carryReplaceHeadingIds`), surfaces `previousText` (`Old -> New`) in `document-changes` and MCP `get_changes` output, classifies pure media layout tweaks (`isMediaLayoutOnlyChange`) as `modified` with `magnitude: null` and no `runs`, and resolves real user avatar URLs via `@docs.plus/pad-url` `resolveUserAvatarUrl` across digests, immediate notifications, document invites, and new-document emails ([#901](https://github.com/docs-plus/docs.plus/issues/901), [#902](https://github.com/docs-plus/docs.plus/issues/902), [#903](https://github.com/docs-plus/docs.plus/issues/903)).
+- Refreshed minor and patch backend dependencies (`hono`, `bullmq`, `ioredis`, `nodemailer`, `@sentry/bun`, `@takumi-rs/*`, `@turbodocx/html-to-docx`, `mammoth`, `rate-limiter-flexible`).
 
 ### Fixed
 
@@ -118,6 +155,7 @@ This file is the operator and API changelog. The pad product lives in the [root 
 - Requires `EMAIL_UNSUBSCRIBE_SECRET` in production when email is active and adds constant-time `EMAIL_UNSUBSCRIBE_SECRET_PREVIOUS` rotation. Treats spam complaints identically to hard bounces for auto-suppression ([#857](https://github.com/docs-plus/docs.plus/issues/857)).
 - Adds domain-separated `INVITE_LINK_SECRET` HMAC signing (`dpi:` / `dpe:`), fail-closed invite rate limiters (`preview`, `redeem`, `reset`, `email`, `resend`), below-floor invite-link revocation on widen plus preview/redeem floor checks, confirmed-account checks on direct email invites, and `Full access` mismatch refusal (`403 EMAIL_MISMATCH_FORBIDDEN`) ([#829](https://github.com/docs-plus/docs.plus/issues/829)).
 - Overrides `css-what` to `^8.1.0` in root `package.json`, resolving three moderate `css-what` ReDoS advisories under `linkedom > css-select` with zero runtime `bun audit` findings remaining.
+- **Known operational gap deferred to `v2.4.1` (`#570` Row 3):** Production DigitalOcean Spaces credentials (bucket-scoped key, old key revoked), Spaces CORS removal, and Supabase `pg_default_acl` grants (`#570` Rows 1, 2, 4, 5) are complete; the encrypted dump and drop of the legacy `stage_docsplus` database plus `REVOKE CONNECT ON DATABASE prod_docsplus FROM PUBLIC` stay paired with off-host `age` backups (`#748`) in `v2.4.1`.
 
 ### Removed
 
@@ -138,27 +176,6 @@ This file is the operator and API changelog. The pad product lives in the [root 
   permessage-deflate off and on. On Bun 1.4.4 arm64, wire bytes matched sent bytes in all 30 runs.
   Bun 1.4.3, the control, repeated frames at 4 MiB in 5 of 5 runs. The amd64 run is still owed
   ([#602](https://github.com/docs-plus/docs.plus/issues/602)).
-
-### Migration
-
-- Push Supabase migration `20261201120000_admin_dashboard_integrity_and_scale.sql` and run Prisma
-  migration `20261201120000_admin_document_size_and_indexes` before deploying `@docs.plus/hocuspocus`
-  and `@docs.plus/admin-dashboard`. Self-hosters must set `ADMIN_ALLOWED_ORIGINS=https://<ADMIN_HOST>`
-  in `.env.production` (defaults to `https://admin.docs.plus`).
-- **`v2.3.9` notifications & email rollout (`#856`–`#866`) — follow this exact deploy order:**
-  1. **Webapp legal pages & `BULK_READ` first (or together with SQL):** Deploy `@docs.plus/webapp` with the `BULK_READ` listener (`#858`) and updated `privacy.tsx`, `terms.tsx`, and sign-in notice (`#863`) before applying `20261202140000` and `20261202190000`.
-  2. **Drain Push BullMQ before cutover:** Drain any queued jobs in Redis `push-notifications` before deploying the `hocuspocus-worker` and `rest-api` builds that remove Push BullMQ (`#859`).
-  3. **Supabase SQL, Auth templates & grants check:** Push `20261202120000` through `20261202190000` in timestamp order (`bunx supabase db push --linked`), run `packages/supabase/scripts/check-grants.sql` read-only against production, and sync `packages/supabase/templates/{confirm-signup,magic-link,change-email-address}.html` in hosted Supabase Auth settings.
-  4. **Backfills:** Run `bun scripts/backfill-document-access.ts` (dry run, then `--apply`) after `20261202120000` (`#856`). Run `bun scripts/backfill-follow-state.ts` (dry run, then `--apply`) after `20261202190000` (`#863`) so existing owners and editors become `'following'` while passive visitors stay `'none'`.
-  5. **Prisma migrations:** Run `bunx prisma migrate deploy` for `20261202150000`, `20261202180000` (single-statement `CREATE INDEX CONCURRENTLY`, runs outside a transaction), and `20261202180100` (`sectionPrints`).
-  6. **Services & alerts:** Deploy `hocuspocus-worker` -> `hocuspocus-server` -> `rest-api` -> `webapp` -> `admin-dashboard` and reload Grafana alerting rules (`rules-workers.yml`) together with `(build): back front observability` so `apps/webapp/public/email/bell.png`, email templates, and worker alerts land in step.
-  7. **Environment:** Confirm `EMAIL_UNSUBSCRIBE_SECRET` is set in production whenever email is active. Optional: `EMAIL_UNSUBSCRIBE_SECRET_PREVIOUS`, `EMAIL_REPLY_TO`, and `DOC_SECTION_CHANGE_LINE` (default `true`).
-- **`v2.4.0` four-tier sharing, invites, and AI policy rollout — follow this exact deploy order:**
-  1. **Provision `INVITE_LINK_SECRET`:** Generate a 32+ character secret (`openssl rand -hex 32`) and set the exact same value on both `rest-api` and `hocuspocus-worker` in `.env.production` before enabling invite routes (never reuse `MEDIA_COOKIE_SECRET` or `EMAIL_UNSUBSCRIBE_SECRET`).
-  2. **Supabase SQL & grants check:** Push all eight Supabase migrations in timestamp order (`20261207120000`, `20261207140000`, `20261207160000`, `20261207180000`, `20261207200000`, `20261207220000`, `20261208120000_digest_baseline_at.sql`, `20261208130000_email_user_avatars.sql`) via `bunx supabase db push --linked`, then run `packages/supabase/scripts/check-grants.sql` read-only and verify zero unexpected rows.
-  3. **Prisma migrations:** Run `bunx prisma migrate deploy` for `20261207083000_add_document_editors`, `20261207140000_add_four_tier_roles_and_grants`, and `20261207160000_add_invites_and_agent_policy`.
-  4. **Backfills:** Run `bun apps/hocuspocus.server/scripts/backfill-document-access.ts` (dry run, then `--apply`) to mirror `general_access` (`document_access`) into Supabase, and run `bun apps/hocuspocus.server/src/scripts/backfill-document-editors.ts` (dry run, then `--apply`) to populate `DocumentEditor` rows from historical saves.
-  5. **Services & alerts:** Deploy backend (`hocuspocus-worker` -> `hocuspocus-server` -> `rest-api`) before `@docs.plus/webapp` and `@docs.plus/admin-dashboard`, and reload Grafana rules (`rules-app-slo.yml`) for Web Vitals alerts.
 
 ## [2.3.8] — 2026-12-05
 

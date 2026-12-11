@@ -10,6 +10,8 @@ This package is private and ships inside docs.plus, so each heading names the do
 
 ## [Unreleased]
 
+## [2.4.0] — 2026-12-11
+
 ### Added
 
 - Adds runtime `appUrl` support to every template builder and renderer (`buildDigestEmail`, `buildNotificationEmail`, `buildNewDocumentEmail`, `renderUnsubscribePage`, and footer helpers). Self-hosted installs no longer emit hardcoded production URLs ([#857](https://github.com/docs-plus/docs.plus/issues/857)).

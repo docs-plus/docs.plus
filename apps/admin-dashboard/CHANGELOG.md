@@ -10,6 +10,8 @@ This app is private and ships inside docs.plus, so each heading names the docs.p
 
 ## [Unreleased]
 
+## [2.4.0] — 2026-12-11
+
 ### Added
 
 - Consolidated the dashboard into five flat domains: Overview (`/`), Users (`/users`: Directory,
@@ -38,6 +40,7 @@ This app is private and ships inside docs.plus, so each heading names the docs.p
   `PUT /api/admin/users/:id/admin`.
 - Adds adaptive `'auto'` digest grouping (`1–2` docs per-document, `3+` combined) and narrows digest HTML size bounds to `10–102 KB` in `DeliveryConfigTab`. Shows tri-state VAPID status (`Ready` / `Off` / `Invalid`) ([#857](https://github.com/docs-plus/docs.plus/issues/857), [#859](https://github.com/docs-plus/docs.plus/issues/859), [#860](https://github.com/docs-plus/docs.plus/issues/860)).
 - Switches avatar URL validation and storage URL construction to shared `@docs.plus/pad-url` (`trustedAvatarUrl`, `buildAvatarBucketUrl`), removing local `utils/trustedAvatarUrl.ts` ([#640](https://github.com/docs-plus/docs.plus/issues/640)).
+- Refreshed minor and patch dependencies including `next@16.5.1` and `recharts@3.11.3`.
 
 ### Fixed
 

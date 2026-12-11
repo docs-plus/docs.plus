@@ -10,6 +10,8 @@ The extension's major version tracks the docs.plus product line. `1.x` correspon
 
 ## [Unreleased]
 
+## [2.4.0] — 2026-12-11
+
 ### Added
 
 - `HyperlinkBase`, the same mark without the prebuilt preview, edit and create forms. Use it when you pass all three popover slots. A StarterKit app with three slots then bundles 6,873 B minified, or 2,053 B gzip, less than with `Hyperlink`. With `HyperlinkBase`, an empty slot opens nothing. `openPreviewHyperlink` and `openCreateHyperlink` then return `false`, and so does `editor.can().openCreateHyperlinkPopover()` with no create slot. `Hyperlink` behaves as before, and its openers still fall back to the prebuilt forms. That fallback now lives in the mark's storage. With the `can()` check, this costs a StarterKit app with `Hyperlink` 250 B minified, or 90 B gzip. A `Hyperlink.extend` whose `addStorage` does not call `this.parent()` loses the fallback ([#775](https://github.com/docs-plus/docs.plus/issues/775)).

@@ -10,6 +10,8 @@ This package is private and ships inside docs.plus, so each heading names the do
 
 ## [Unreleased]
 
+## [2.4.0] — 2026-12-11
+
 ### Added
 
 - First version of `@docs.plus/doc-diff`, a private zero-build TypeScript package. It holds pure ProseMirror canonicalization (`canonicalSection`, `canonicalizeNode`, `computeSectionPrints`), token encoding (`buildDiffTokenEncoder`), block-sharded diffing (`buildBlockRanges`, `diffDocRanges`, `matchBlocks`), SHA-256 helpers, and Yjs block authorship (`collectBlockClientIds`) ([#864](https://github.com/docs-plus/docs.plus/issues/864), [#865](https://github.com/docs-plus/docs.plus/issues/865)).

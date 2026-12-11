@@ -4,6 +4,8 @@ All notable changes to `@docs.plus/extension-inline-code` are documented here. T
 
 ## [Unreleased]
 
+## [2.4.0] — 2026-12-11
+
 ### Highlights
 
 - Other marks may now sit on inline code text, as in Notion. Bold, italic, strike, highlight and links stay when you apply inline code ([#721](https://github.com/docs-plus/docs.plus/issues/721)).

@@ -10,6 +10,8 @@ This app is private and ships inside docs.plus, so each heading names the docs.p
 
 ## [Unreleased]
 
+## [2.4.0] — 2026-12-11
+
 ### Added
 
 - Add Discord channel permission verification (`src/discord/permissions.ts`) at startup and on a timer. Expose channel status on internal `GET /health` and gate `CI/CD GitHub Relay` deploys on definitive permission denials.

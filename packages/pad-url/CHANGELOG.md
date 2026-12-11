@@ -10,6 +10,8 @@ This package is private and ships inside docs.plus, so each heading names the do
 
 ## [Unreleased]
 
+## [2.4.0] — 2026-12-11
+
 ### Added
 
 - Reserves `'invite'` in `RESERVED_SLUGS` so new pads cannot claim `/invite` ([#829](https://github.com/docs-plus/docs.plus/issues/829)).

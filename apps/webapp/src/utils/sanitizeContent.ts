@@ -69,7 +69,7 @@ export const sanitizeDiagramSvg = (svg: string): Node =>
     FORBID_TAGS: ['style', 'a', 'image', 'use'],
     FORBID_ATTR: ['href', 'xlink:href'],
     RETURN_DOM_FRAGMENT: true
-  })
+  }) ?? document.createDocumentFragment()
 
 const SAFE_DATA_IMAGE_RE = /^data:image\/(?!svg\+xml)/i
 // eslint-disable-next-line no-control-regex

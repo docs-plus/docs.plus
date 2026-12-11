@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@docs.plus/pad-url": "workspace:*",
-    "eta": "^4.6.0"
+    "eta": "^4.6.1"
   },
   "devDependencies": {
     "bun-types": "catalog:"

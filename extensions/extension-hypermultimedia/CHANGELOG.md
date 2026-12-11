@@ -8,6 +8,8 @@ historical Conventional Commits format. The project adheres to
 
 ## [Unreleased]
 
+## [2.4.0] — 2026-12-11
+
 ### Added
 
 - Added an **Alt text** action (`alt-text`) in the image node's `…` More actions overflow menu

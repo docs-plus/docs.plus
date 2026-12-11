@@ -10,6 +10,8 @@ This package is private and ships inside docs.plus, so each heading names the do
 
 ## [Unreleased]
 
+## [2.4.0] — 2026-12-11
+
 ### Added
 
 - `20261201120000_admin_dashboard_integrity_and_scale.sql` adds SQL RPCs and rollups for the admin
