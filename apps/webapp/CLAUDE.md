@@ -45,6 +45,7 @@ Webapp code is split by **responsibility**, not by “whatever folder the first 
   - Use `scrollbar-custom scrollbar-thin` on `.editorWrapper` and TOC `ScrollArea`.
   - Avoid ad-hoc scrollbar styling on the pad column.
 - Document sheet border/radius/shadow: §Pad Workspace Surfaces (desktop) — not ad-hoc `box-shadow` in `_blocks.scss`.
+- **Safari Print media loading (`utils/printDocument.ts`, `styles/_print.scss`, #734):** `Mod+P` and the Print menu call `printDocument()`, which flips lazy pad images to `loading="eager"` and awaits decode (4 s cap) before `window.print()`. Keep `_print.scss` hiding `.hm-loading-shell` and forcing `.hm-media-slot` to `opacity: 1; transition: none` so Safari never prints `"Loading image…"` placeholders on unscrolled pads.
 
 ### Pad Workspace Surfaces (desktop)
 
@@ -231,6 +232,7 @@ Follow industry overlay UX (Material, Apple HIG, Radix/shadcn) and dim-not-lift 
   4. Read the worker log line `Push notification batch completed`, which gives `sent` and `total`.
 - **Push cannot work on local `next dev`.** next-pwa is disabled outside production, so `registerPushSubscription` registers whatever service worker a past production build left in `apps/webapp/public/` (next-pwa writes `sw.js` there at build time). That worker precaches chunks that `next dev` no longer serves, so it goes `redundant`, and subscribe throws `SERVICE_WORKER_FAILED`. Test push against a production build.
 - **Inbound share is `/receive`.** The manifest `share_target` posts there. `public/service-worker.js` handles only `POST /receive`: it stashes the file and redirects. `/receive` is a utility route and a reserved slug, so it never becomes a pad. Do not add `file_handlers` or change manifest `id` or `launch_handler`.
+- **Never precache `.map` files in `next.config.js` (#571, #733):** Sentry `withSentryConfig` uploads and deletes `.js.map` files after `next-pwa` scans build assets. Keep `/\.map$/` in `next-pwa` `buildExcludes` so `sw.js` does not abort cold activation with `bad-precaching-response` (`404` on `.js.map`).
 
 ### Next Product APIs
 
