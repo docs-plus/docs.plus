@@ -34,7 +34,7 @@ npm install @docs.plus/extension-hyperlink
 
 Or use `pnpm add @docs.plus/extension-hyperlink`, `yarn add @docs.plus/extension-hyperlink`, or `bun add @docs.plus/extension-hyperlink`.
 
-Requires **`@tiptap/core` ^3.32.2** and **`@tiptap/pm` ^3.32.2**. A Tiptap 3 release before 3.32.2 is not supported.
+Requires **`@tiptap/core` ^3.33.1** and **`@tiptap/pm` ^3.33.1**. A Tiptap 3 release before 3.33.1 is not supported.
 
 This package imports no React, Vue, or Next.js code. Use it from a plain page, Vite, React, Vue, Svelte, Next.js, Nuxt, or SvelteKit. Create the editor in the browser.
 

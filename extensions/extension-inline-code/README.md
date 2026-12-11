@@ -34,7 +34,7 @@ npm install @docs.plus/extension-inline-code
 
 Or use `pnpm add @docs.plus/extension-inline-code`, `yarn add @docs.plus/extension-inline-code`, or `bun add @docs.plus/extension-inline-code`.
 
-Requires **`@tiptap/core` ^3.32.2** and **`@tiptap/pm` ^3.32.2** (Tiptap 3.x). They are peer dependencies. If your app does not have them yet, run `npm install @tiptap/core@^3.32.2 @tiptap/pm@^3.32.2`. Keep every `@tiptap/*` package in your app on the same version.
+Requires **`@tiptap/core` ^3.33.1** and **`@tiptap/pm` ^3.33.1** (Tiptap 3.x). They are peer dependencies. If your app does not have them yet, run `npm install @tiptap/core@^3.33.1 @tiptap/pm@^3.33.1`. Keep every `@tiptap/*` package in your app on the same version.
 
 This package imports no React, Vue, or Next.js code. Use it from a plain page, Vite, React, Vue, Svelte, Next.js, Nuxt, or SvelteKit. Create the editor in the browser.
 
@@ -54,7 +54,7 @@ Upgrading from `@tiptap/extension-code`? See [Migrating from `@tiptap/extension-
 
 Run this Quickstart in your browser first, with nothing to install. The app lives in [`examples/vanilla`](https://github.com/docs-plus/docs.plus/tree/main/extensions/extension-inline-code/examples/vanilla).
 
-The host page needs one mount point: `<div id="editor"></div>`. The snippet also imports `@tiptap/starter-kit`. Add it with `npm install @tiptap/starter-kit@^3.32.2` when your app has none yet.
+The host page needs one mount point: `<div id="editor"></div>`. The snippet also imports `@tiptap/starter-kit`. Add it with `npm install @tiptap/starter-kit@^3.33.1` when your app has none yet.
 
 ```ts
 import { Editor } from '@tiptap/core'
@@ -137,7 +137,7 @@ InlineCode.configure({ HTMLAttributes: { class: 'inline-code' } })
 
 ### Export and import Markdown
 
-A code span survives Markdown export and import, once your app loads `@tiptap/markdown`. This package does not load it. Install it with `npm install @tiptap/markdown@^3.32.2`. Then add `Markdown` next to `InlineCode`, and read and write Markdown:
+A code span survives Markdown export and import, once your app loads `@tiptap/markdown`. This package does not load it. Install it with `npm install @tiptap/markdown@^3.33.1`. Then add `Markdown` next to `InlineCode`, and read and write Markdown:
 
 ```ts
 import { Markdown } from '@tiptap/markdown'

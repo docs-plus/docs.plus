@@ -35,7 +35,7 @@ npm install @docs.plus/extension-placeholder
 
 Or use `pnpm add @docs.plus/extension-placeholder`, `yarn add @docs.plus/extension-placeholder`, or `bun add @docs.plus/extension-placeholder`.
 
-Requires **`@tiptap/core` ^3.32.2** and **`@tiptap/pm` ^3.32.2**. That means Tiptap 3.32.2 or a later 3.x release. An earlier 3.x release does not meet the range.
+Requires **`@tiptap/core` ^3.33.1** and **`@tiptap/pm` ^3.33.1**. That means Tiptap 3.33.1 or a later 3.x release. An earlier 3.x release does not meet the range.
 
 This package imports no React, Vue, or Next.js code. Use it from a plain page, Vite, React, Vue, Svelte, Next.js, Nuxt, or SvelteKit. Create the editor in the browser.
 
@@ -53,7 +53,7 @@ To move from Tiptap's built-in Placeholder, see [Migrating from the built-in Pla
 
 Run this Quickstart in your browser first, with nothing to install. The app lives in [`examples/vanilla`](https://github.com/docs-plus/docs.plus/tree/main/extensions/extension-placeholder/examples/vanilla).
 
-Register `Placeholder` in the extensions array and set the hint text. The host page needs one mount point: `<div id="editor"></div>`. The snippet also imports `@tiptap/starter-kit`. When your app has none yet, add it at the exact version of your `@tiptap/core`, for example `npm install @tiptap/starter-kit@3.32.2`.
+Register `Placeholder` in the extensions array and set the hint text. The host page needs one mount point: `<div id="editor"></div>`. The snippet also imports `@tiptap/starter-kit`. When your app has none yet, add it at the exact version of your `@tiptap/core`, for example `npm install @tiptap/starter-kit@3.33.1`.
 
 ```ts
 import { Editor } from '@tiptap/core'

@@ -38,7 +38,7 @@ npm install @docs.plus/extension-mermaid
 
 Or use `pnpm add @docs.plus/extension-mermaid`, `yarn add @docs.plus/extension-mermaid`, or `bun add @docs.plus/extension-mermaid`.
 
-Requires **`@tiptap/core` ^3.32.2** and **`@tiptap/pm` ^3.32.2** (Tiptap 3.x). They are peer dependencies. Some package managers do not install peers for you, so this line is always safe to run: `npm install @tiptap/core@^3.32.2 @tiptap/pm@^3.32.2`. Keep every `@tiptap/*` package in your app on the same version.
+Requires **`@tiptap/core` ^3.33.1** and **`@tiptap/pm` ^3.33.1** (Tiptap 3.x). They are peer dependencies. Some package managers do not install peers for you, so this line is always safe to run: `npm install @tiptap/core@^3.33.1 @tiptap/pm@^3.33.1`. Keep every `@tiptap/*` package in your app on the same version.
 
 Upgrading from `2.2.0` to `2.3.0`? The Tiptap peer floor rose from `^3.31.3` to `^3.32.2`. Move `@tiptap/core`, `@tiptap/pm` and your other `@tiptap/*` packages first, then update this package. Most apps need no other change. Two things behave differently for an app with its own `codeBlock` node view:
 
@@ -61,7 +61,7 @@ Import the stylesheet `@docs.plus/extension-mermaid/styles.css`. The fold contro
 
 Run this Quickstart in your browser first, with nothing to install. The app lives in [`examples/vanilla`](https://github.com/docs-plus/docs.plus/tree/main/extensions/extension-mermaid/examples/vanilla).
 
-The snippet also imports `@tiptap/starter-kit`. Its `codeBlock` node holds each diagram. Add it with `npm install @tiptap/starter-kit@^3.32.2` when your app has none yet.
+The snippet also imports `@tiptap/starter-kit`. Its `codeBlock` node holds each diagram. Add it with `npm install @tiptap/starter-kit@^3.33.1` when your app has none yet.
 
 Your page needs `color-scheme: light dark` in its CSS, such as `:root { color-scheme: light dark; }`. Without it, diagrams keep the light colours in dark mode.
 
@@ -104,7 +104,7 @@ editor.chain().focus().insertMermaid().run()
 
 The command inserts a four-line flowchart and puts the caret at the end of the source. Gate the button with `editor.can().insertMermaid()`. It does not check that a diagram can draw. Read the active state with `editor.isActive('codeBlock', { language: 'mermaid' })`. See [Commands](https://github.com/docs-plus/docs.plus/blob/main/extensions/extension-mermaid/docs/api.md#commands).
 
-Writers can also type ` ```mermaid ` and then a space or Enter. The code block input rule makes a diagram block, and it matches lowercase only. A Markdown `mermaid` fence loads as a diagram when your editor parses Markdown. This package does not load a Markdown parser. Install one with `npm install @tiptap/markdown@^3.32.2`, then add `Markdown` next to `Mermaid`:
+Writers can also type ` ```mermaid ` and then a space or Enter. The code block input rule makes a diagram block, and it matches lowercase only. A Markdown `mermaid` fence loads as a diagram when your editor parses Markdown. This package does not load a Markdown parser. Install one with `npm install @tiptap/markdown@^3.33.1`, then add `Markdown` next to `Mermaid`:
 
 ````ts
 import { Markdown } from '@tiptap/markdown'

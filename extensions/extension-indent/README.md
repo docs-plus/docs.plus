@@ -32,7 +32,7 @@ npm install @docs.plus/extension-indent
 
 Or use `pnpm add @docs.plus/extension-indent`, `yarn add @docs.plus/extension-indent`, or `bun add @docs.plus/extension-indent`.
 
-Requires **`@tiptap/core` ^3.32.2** and **`@tiptap/pm` ^3.32.2** (Tiptap 3.x). Keep every other `@tiptap/*` package, `@tiptap/starter-kit` included, on the same version as `@tiptap/core`.
+Requires **`@tiptap/core` ^3.33.1** and **`@tiptap/pm` ^3.33.1** (Tiptap 3.x). Keep every other `@tiptap/*` package, `@tiptap/starter-kit` included, on the same version as `@tiptap/core`.
 
 This package imports no React, Vue, or Next.js code. Use it from a plain page, Vite, React, Vue, Svelte, Next.js, Nuxt, or SvelteKit. Create the editor in the browser.
 
