@@ -83,20 +83,39 @@ export function createSelectionChatPlugin(editor: Editor): Plugin {
     view(editorView) {
       let button: HTMLButtonElement | null = null
       let isPointerSelecting = false
+      let isHiding = false
+      let destroyed = false
       const ownerDoc = editorView.dom.ownerDocument
 
       const hideButton = (): void => {
-        if (button?.parentNode) {
-          button.remove()
+        if (isHiding || !button) return
+        isHiding = true
+        try {
+          const active = ownerDoc.activeElement
+          if (active instanceof HTMLElement && button.contains(active)) {
+            active.blur()
+          }
+          if (button.isConnected) {
+            button.remove()
+          }
+        } finally {
+          isHiding = false
         }
       }
 
       const onButtonClick = (): void => commentOnEditorSelection(editor)
 
       const onButtonBlur = (event: FocusEvent): void => {
-        if (event.relatedTarget !== editorView.dom && !editorView.hasFocus()) {
+        if (isHiding || destroyed || !button?.isConnected) return
+        if (event.relatedTarget === editorView.dom || editorView.hasFocus()) return
+        // Defer removal out of synchronous `blur`: Chromium dispatches `blur` inside
+        // `Element.remove()` on a focused node, so detaching synchronously here throws
+        // `NotFoundError` when an external caller removes the dock directly.
+        queueMicrotask(() => {
+          if (destroyed || !button?.isConnected) return
+          if (ownerDoc.activeElement === button || editorView.hasFocus()) return
           hideButton()
-        }
+        })
       }
 
       const showButton = (view: EditorView): void => {
@@ -163,6 +182,7 @@ export function createSelectionChatPlugin(editor: Editor): Plugin {
           reconcile(view)
         },
         destroy() {
+          destroyed = true
           unsubscribeCanComment()
           editorView.dom.removeEventListener('mousedown', onMouseDown)
           editorView.dom.removeEventListener('mouseup', onEditorMouseUp)
@@ -172,7 +192,7 @@ export function createSelectionChatPlugin(editor: Editor): Plugin {
           if (button) {
             button.removeEventListener('click', onButtonClick)
             button.removeEventListener('blur', onButtonBlur)
-            button.remove()
+            if (button.isConnected) button.remove()
             button = null
           }
         }

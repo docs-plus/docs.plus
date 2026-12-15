@@ -17,8 +17,15 @@ export interface SashPointerMeta {
  * document sheet vertically. `selectionChatPlugin` reuses and repositions it on next selection.
  */
 export function hideSelectionCommentDock(): void {
+  if (typeof document === 'undefined') return
   document.querySelectorAll<HTMLElement>('.ha-selection-comment-dock').forEach((el) => {
-    el.remove()
+    // Blur before detaching: Chromium fires `blur` synchronously inside `Element.remove()`
+    // on a focused element, which throws `NotFoundError` if a blur listener removes it first.
+    const active = document.activeElement
+    if (active instanceof HTMLElement && el.contains(active)) {
+      active.blur()
+    }
+    if (el.isConnected) el.remove()
   })
 }
 

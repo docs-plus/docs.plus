@@ -1,5 +1,5 @@
 import { composerEditorRegistry } from '@components/chatroom/services/composerEditorRegistry'
-import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
+import { hideSelectionCommentDock, useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import {
   dismissTransient,
   hasLayer,
@@ -101,8 +101,6 @@ export const padOverlays = {
    */
   dismissTransient(): void {
     dismissTransient()
-    if (typeof document !== 'undefined') {
-      document.querySelectorAll('.ha-selection-comment-dock').forEach((el) => el.remove())
-    }
+    hideSelectionCommentDock()
   }
 }

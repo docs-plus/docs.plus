@@ -257,6 +257,36 @@ describe('padOverlays', () => {
     useChatStore.getState().setReplyMessageMemory('ch-1', null)
   })
 
+  it('detaches a focused selection comment dock without triggering re-entrant NotFoundError on blur', () => {
+    const dock = document.createElement('button')
+    dock.className = 'ha-comment-btn ha-selection-comment-dock'
+    document.body.appendChild(dock)
+    dock.focus()
+    expect(document.activeElement).toBe(dock)
+
+    // Simulate Chromium: calling `Element.remove()` on a focused node synchronously dispatches
+    // `blur`, and throws `NotFoundError` if a blur listener detaches the node mid-remove.
+    const nativeRemove = Element.prototype.remove
+    dock.addEventListener('blur', () => {
+      nativeRemove.call(dock)
+    })
+    dock.remove = function simulatedChromiumRemove() {
+      if (document.activeElement === this) {
+        this.blur()
+        if (!this.parentNode) {
+          throw new DOMException(
+            'The node to be removed is no longer a child of this node.',
+            'NotFoundError'
+          )
+        }
+      }
+      nativeRemove.call(this)
+    }
+
+    expect(() => padOverlays.dismissTransient()).not.toThrow()
+    expect(dock.isConnected).toBe(false)
+  })
+
   it('keeps unregister idempotent so duplicate unregister never breaks sibling handle counts', () => {
     const unregA = registerForTest({ layer: 'popover' })
     const unregB = registerForTest({ layer: 'popover' })

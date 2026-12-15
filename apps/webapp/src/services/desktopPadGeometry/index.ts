@@ -1,3 +1,4 @@
+export { hideSelectionCommentDock } from './sashEngine'
 export {
   type ActiveDesktopDrag,
   desktopPadGeometryActions,
