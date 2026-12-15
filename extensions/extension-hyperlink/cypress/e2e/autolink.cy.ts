@@ -57,6 +57,20 @@ describe('Autolink + paste — canonical href consistency', () => {
       cy.get('#editor a').should('not.exist')
     })
 
+    it('does NOT autolink bare filenames like SKILL.md or SKILL.md:12 (#632)', () => {
+      typeThroughAutolink('Read SKILL.md and SKILL.md:12 and main.py:88')
+      cy.get('#editor a').should('not.exist')
+    })
+
+    it('still autolinks explicit schemes, www., and .ai/.io domains (#632)', () => {
+      typeThroughAutolink('https://skill.md')
+      cy.editorFirstLinkHref().should('eq', 'https://skill.md')
+
+      cy.setEditorContent('<p></p>')
+      typeThroughAutolink('claude.ai')
+      cy.editorFirstLinkHref().should('eq', 'https://claude.ai')
+    })
+
     it('strips trailing punctuation without eating linkifyjs scheme', () => {
       // `Visit google.com.` autolinks `google.com`, not `google.com.`.
       // Pins both the trailing-punct strip and the invariant that the stored

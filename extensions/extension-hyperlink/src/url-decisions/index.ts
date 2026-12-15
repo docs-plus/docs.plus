@@ -1,4 +1,4 @@
-import { findLinks } from '../utils/findLinks'
+import { findLinks, type FoundLink } from '../utils/findLinks'
 import {
   DEFAULT_PROTOCOL,
   type LinkifyMatchLike,
@@ -8,6 +8,24 @@ import {
 import { isSafeHref } from '../utils/validateURL'
 
 export { isSafeHref }
+
+// File extensions that collide with IANA TLDs. Bare names such as `SKILL.md` or
+// `archive.zip` are skipped during automatic linking (autolink, paste, paste-title)
+// to prevent false links and `.zip`/`.mov` TLD-confusion phishing. `.ai` and `.io`
+// are intentionally excluded so domains like `claude.ai` and `github.io` keep working.
+const BARE_FILENAME_EXTENSIONS = new Set(['md', 'sh', 'py', 'rs', 'zip', 'mov', 'pl', 'ps', 'so'])
+const SCHEME_OR_WWW_RE = /^(https?:\/\/|www\.)/i
+const BARE_FILENAME_RE = /^[^/?#@:]+\.([a-z0-9]+)(?::\d+)?$/i
+
+function isBareFilenameLike(value: string): boolean {
+  if (SCHEME_OR_WWW_RE.test(value)) return false
+  const match = value.match(BARE_FILENAME_RE)
+  return match !== null && BARE_FILENAME_EXTENSIONS.has(match[1].toLowerCase())
+}
+
+function isAutoLinkCandidate(link: FoundLink): boolean {
+  return link.isLink && !(link.type === 'url' && isBareFilenameLike(link.value))
+}
 
 /** Discriminated input to {@link URLDecisions.forWrite}. */
 export type WriteInput =
@@ -122,13 +140,14 @@ export function createURLDecisions(options: URLDecisionsOptions = {}): URLDecisi
       }
 
       if (input.kind === 'match') {
+        if (input.match.type === 'url' && isBareFilenameLike(input.match.value)) return []
         const href = normalizeLinkifyHref(input.match, defaultProtocol)
         if (!passesAutoGates(href, opts)) return []
         return [{ href, start: 0, end: input.match.value.length }]
       }
 
       return findLinks(input.text)
-        .filter((link) => link.isLink)
+        .filter(isAutoLinkCandidate)
         .map((link) => ({
           href: normalizeLinkifyHref(link, defaultProtocol),
           start: link.start,
@@ -145,7 +164,7 @@ export function createURLDecisions(options: URLDecisionsOptions = {}): URLDecisi
     },
 
     detect(text) {
-      return findLinks(text).some((l) => l.isLink)
+      return findLinks(text).some(isAutoLinkCandidate)
     }
   }
 }

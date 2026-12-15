@@ -101,6 +101,15 @@ describe('createURLDecisions', () => {
         'https://allowed.com'
       ])
     })
+
+    it('keeps explicit kind: href writes for bare filenames untouched (#632)', () => {
+      expect(onlyHrefs(ds().forWrite({ kind: 'href', href: 'SKILL.md' }))).toEqual([
+        'https://SKILL.md'
+      ])
+      expect(onlyHrefs(ds().forWrite({ kind: 'href', href: 'https://skill.md' }))).toEqual([
+        'https://skill.md'
+      ])
+    })
   })
 
   describe('forWrite — kind: text (full extraction)', () => {
@@ -146,6 +155,46 @@ describe('createURLDecisions', () => {
       })
       expect(onlyHrefs(out)).toEqual(['https://ok.com'])
     })
+
+    it('skips bare filenames whose extension collides with a TLD (#632)', () => {
+      for (const filename of [
+        'SKILL.md',
+        'SKILL.md:12',
+        'README.MD',
+        'main.py:88',
+        'v1.2.md',
+        'archive.zip',
+        'my.archive.zip',
+        'install.sh',
+        'clip.mov',
+        'lib.rs',
+        'script.pl',
+        'notes.ps',
+        'libfoo.so',
+        'docs/SKILL.md',
+        'src/utils/main.py:88'
+      ]) {
+        expect(ds().forWrite({ kind: 'text', text: filename })).toEqual([])
+      }
+    })
+
+    it('keeps explicit schemes, www., paths, emails, and .ai/.io domains (#632)', () => {
+      const cases: Array<[string, string]> = [
+        ['https://skill.md', 'https://skill.md'],
+        ['https://skill.md:443', 'https://skill.md:443'],
+        ['www.skill.md', 'https://www.skill.md'],
+        ['news.md/article', 'https://news.md/article'],
+        ['news.md?q=1', 'https://news.md?q=1'],
+        ['news.md#top', 'https://news.md#top'],
+        ['claude.ai', 'https://claude.ai'],
+        ['github.io', 'https://github.io'],
+        ['user@example.md', 'mailto:user@example.md'],
+        ['mailto:user@example.md', 'mailto:user@example.md']
+      ]
+      for (const [text, expectedHref] of cases) {
+        expect(onlyHrefs(ds().forWrite({ kind: 'text', text }))).toEqual([expectedHref])
+      }
+    })
   })
 
   describe('forWrite — kind: match (pre-detected linkify match)', () => {
@@ -164,6 +213,38 @@ describe('createURLDecisions', () => {
       })
       expect(out).toEqual([])
     })
+
+    it('skips bare filenames on pre-detected linkify matches (#632)', () => {
+      for (const value of ['SKILL.md', 'SKILL.md:12', 'main.py:88', 'v1.2.md', 'archive.zip']) {
+        expect(
+          ds().forWrite({
+            kind: 'match',
+            match: { type: 'url', value, href: `http://${value}` }
+          })
+        ).toEqual([])
+      }
+    })
+
+    it('keeps explicit schemes, www., paths, and .ai/.io on match input (#632)', () => {
+      const cases: Array<[string, string]> = [
+        ['https://skill.md', 'https://skill.md'],
+        ['https://skill.md:443', 'https://skill.md:443'],
+        ['www.skill.md', 'https://www.skill.md'],
+        ['news.md/article', 'https://news.md/article'],
+        ['claude.ai', 'https://claude.ai'],
+        ['github.io', 'https://github.io']
+      ]
+      for (const [value, expectedHref] of cases) {
+        expect(
+          onlyHrefs(
+            ds().forWrite({
+              kind: 'match',
+              match: { type: 'url', value, href: expectedHref }
+            })
+          )
+        ).toEqual([expectedHref])
+      }
+    })
   })
 
   describe('detect (pure shape check)', () => {
@@ -181,6 +262,11 @@ describe('createURLDecisions', () => {
 
     it('returns false for plain prose', () => {
       expect(ds().detect('plain prose with no link')).toBe(false)
+    })
+
+    it('rejects bare filenames while keeping explicit-scheme URLs (#632)', () => {
+      expect(ds().detect('SKILL.md')).toBe(false)
+      expect(ds().detect('https://SKILL.md')).toBe(true)
     })
 
     it('IGNORES gate / validate / shouldAutoLink — detection only', () => {
