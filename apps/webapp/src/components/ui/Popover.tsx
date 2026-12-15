@@ -230,12 +230,12 @@ export const PopoverTrigger = React.forwardRef<
 })
 
 /**
- * Shared surface for anchored popover panels. Keep in lockstep with
- * `contextMenuPanelClassName` and Dialog.tsx's `modalPanelFrameClassName` —
- * one floating-surface language (1px base-300 border, rounded-box, shadow-xl).
+ * Shared Tier 1 surface for full anchored popover panels (#623, ruling 2026-12-15).
+ * Keep in lockstep with `contextMenuPanelClassName` and Dialog.tsx's `modalPanelFrameClassName` —
+ * one Tier 1 floating-panel language (`rounded-floating`, `--floating-border`, `--shadow-floating`).
  */
 export const popoverPanelClassName =
-  'rounded-box border-base-300 bg-base-100 z-50 w-[28rem] overflow-hidden border p-0 shadow-xl'
+  'rounded-floating bg-base-100 z-50 w-[28rem] overflow-hidden p-0 [border:var(--floating-border)] shadow-[var(--shadow-floating)]'
 
 export const PopoverContent = React.forwardRef<HTMLDivElement, React.HTMLProps<HTMLDivElement>>(
   function PopoverContent({ style, ...props }, propRef) {

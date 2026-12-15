@@ -10,11 +10,11 @@ import {
 import { ScrollArea } from '@components/ui/ScrollArea'
 import TextInput from '@components/ui/TextInput'
 import { Tooltip } from '@components/ui/Tooltip'
+import UnreadBadge from '@components/ui/UnreadBadge'
 import { getComposerDraftPreview, subscribeComposerDrafts } from '@db/messageComposerDB'
 import { Icons } from '@icons'
 import { headingChat } from '@services/headingChat'
 import { type ChatWindow, selectDocumentId, useChatStore, useStore } from '@stores'
-import { formatCappedCount } from '@utils/formatCappedCount'
 import { twMerge } from '@utils/twMerge'
 import { resolveHeadingUnreadCount } from '@utils/unreadDisplay'
 import {
@@ -80,11 +80,7 @@ const ParkedRoomRow = ({
             <span className="text-base-content truncate text-sm leading-5 font-medium">
               {title}
             </span>
-            {unread > 0 && (
-              <span className="bg-base-content/[0.11] text-base-content ml-auto inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-xs leading-none font-semibold tabular-nums">
-                {formatCappedCount(unread)}
-              </span>
-            )}
+            <UnreadBadge count={unread} size="sm" variant="tint" className="ml-auto shrink-0" />
           </span>
           {draft && (
             <span className="text-meta block truncate text-[var(--primary-ink)]">
@@ -153,11 +149,7 @@ const SectionOptionRow = ({
         )}
       </span>
       <span className="mt-0.5 flex shrink-0 items-center gap-1.5">
-        {unread > 0 && (
-          <span className="bg-base-content/[0.11] text-base-content inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-xs leading-none font-semibold tabular-nums">
-            {formatCappedCount(unread)}
-          </span>
-        )}
+        <UnreadBadge count={unread} size="sm" variant="tint" className="shrink-0" />
         {option.windowState === 'open' && (
           <span className="bg-primary/10 rounded-field px-1.5 py-0.5 text-xs leading-4 font-semibold text-[var(--primary-ink)]">
             Open

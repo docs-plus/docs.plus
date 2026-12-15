@@ -1,6 +1,6 @@
 import { FooterStrip } from '@components/PageCard'
 import Button from '@components/ui/Button'
-import { modalPanelFrameClassName } from '@components/ui/Dialog'
+import { inPageCardFrameClassName } from '@components/ui/Dialog'
 import { Icons } from '@icons'
 import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
 import { getNeedsAuthCopy } from '@utils/providerCollabStatus'
@@ -55,10 +55,7 @@ const SyncErrorCard = ({
       <section
         role="status"
         aria-labelledby={titleId}
-        className={twMerge(
-          modalPanelFrameClassName,
-          'w-[min(100%,400px)] overflow-hidden shadow-none'
-        )}>
+        className={twMerge(inPageCardFrameClassName, 'w-[min(100%,400px)] overflow-hidden')}>
         <div className="flex flex-col gap-4 p-6">
           <div className="flex items-start gap-2">
             <Icons.cloudOff size={16} className="text-error mt-0.5 shrink-0" aria-hidden />

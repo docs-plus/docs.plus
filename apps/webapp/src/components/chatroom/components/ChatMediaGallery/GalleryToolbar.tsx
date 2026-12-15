@@ -63,7 +63,7 @@ export function GalleryToolbar({
     !controlsVisible && 'pointer-events-none opacity-0'
   )
   const panelShell =
-    'rounded-box border border-[var(--gallery-panel-border)] bg-[var(--gallery-panel-bg)] text-[var(--gallery-text-primary)] shadow-xl backdrop-blur-md'
+    'rounded-floating border border-[var(--gallery-panel-border)] bg-[var(--gallery-panel-bg)] text-[var(--gallery-text-primary)] shadow-[var(--shadow-floating)] backdrop-blur-md'
 
   const actions = buildGalleryToolbarActions({
     isMobile,

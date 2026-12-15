@@ -3,12 +3,14 @@
 // utils/motion.ts (lockstep — update both together).
 :root {
   --motion-overlay-in: 120ms;
+  --motion-popover-in: 160ms;
   --motion-overlay-out: 80ms;
-  --motion-panel: 200ms;
+  --motion-panel: 220ms;
   --motion-region: 220ms;
   --motion-flash-hold: 2200ms;
   --motion-ease-enter: ease-out;
   --motion-ease-exit: ease-in;
+  --motion-ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 ::view-transition-group(root) {

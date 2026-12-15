@@ -123,7 +123,7 @@ export const GifPickerButton = ({ className, size: _size = 18, ...props }: Props
       </Button>
 
       {open ? (
-        <div className="bg-base-100 border-base-300 rounded-box absolute bottom-full left-0 z-50 mb-2 w-[min(20rem,calc(100vw-2rem))] border p-2 shadow-xl">
+        <div className="bg-base-100 rounded-floating absolute bottom-full left-0 z-50 mb-2 w-[min(20rem,calc(100vw-2rem))] p-2 shadow-[var(--shadow-floating)] [border:var(--floating-border)]">
           <div className="mb-2 flex items-center gap-1">
             <Icons.search size={14} className="text-base-content/50 shrink-0" aria-hidden />
             <input

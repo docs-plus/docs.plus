@@ -32,9 +32,9 @@ import {
 
 import { useOverlayTransition } from './useOverlayTransition'
 
-/** Shared shell for TOC + chatroom right-click menus — Tailwind flex column, not daisyUI `menu`. */
+/** Shared Tier 1 shell for TOC + chatroom right-click & dropdown menus — Tailwind flex column, not daisyUI `menu`. */
 export const contextMenuPanelClassName =
-  'flex flex-col list-none bg-base-100 border-base-300 m-0 min-w-[11rem] rounded-box border p-1.5 shadow-xl outline-none'
+  'flex flex-col list-none bg-base-100 m-0 min-w-[11rem] rounded-floating p-1.5 [border:var(--floating-border)] shadow-[var(--shadow-floating)] outline-none'
 
 /**
  * Row host focus look: `group` feeds the `ContextMenuRow` fill. An outline paints above that fill;

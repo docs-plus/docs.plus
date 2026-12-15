@@ -7,7 +7,7 @@ export const Loading = (content: React.ReactNode) => {
       <div
         className={twMerge(
           'pointer-events-auto flex max-w-md items-center gap-3',
-          'rounded-box px-4 py-3',
+          'rounded-floating px-4 py-3',
           // Theme-aware inverse surface (light-dark via color-scheme, no dark: variant)
           'surface-inverse-raised',
           'shadow-xl',

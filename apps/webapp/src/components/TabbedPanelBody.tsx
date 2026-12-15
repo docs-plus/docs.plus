@@ -7,8 +7,8 @@ import { sheetBodyPadClassName } from '@utils/sheetBodyPadding'
 import type { ReactNode, Ref } from 'react'
 import { Fragment, useCallback, useId } from 'react'
 
-/** Lockstep with MOTION_PANEL_MS (200) — tab bar pill slide uses the same duration. */
-const TAB_CONTENT_FADE_CLASS = 'motion-safe:animate-[doc-content-in_200ms_ease-out_both]' as const
+/** Lockstep with MOTION_PANEL_MS (220) — tab bar pill slide uses the same duration. */
+const TAB_CONTENT_FADE_CLASS = 'motion-safe:animate-[doc-content-in_220ms_ease-out_both]' as const
 
 type TabbedPanelBodyProps<TTab extends string, TItem> = {
   variant: PanelSurfaceVariant

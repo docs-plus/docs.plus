@@ -62,7 +62,7 @@ function MobileTocRowTrail({
         onClick={onChatClick}
         aria-label={buildChatAriaLabel(headingTitle, unreadCount)}>
         {unreadCount > 0 ? (
-          <UnreadBadge count={unreadCount} size="sm" variant="error" />
+          <UnreadBadge count={unreadCount} size="sm" variant="tint" />
         ) : (
           <Icons.chatroom
             aria-hidden
@@ -91,13 +91,7 @@ function renderFullChatSignal({
   tooltipPlacement: 'top' | 'left'
 }) {
   if (unreadCount > 0) {
-    return (
-      <span
-        aria-hidden="true"
-        className="bg-base-content/[0.11] text-base-content [[data-theme='docsplus-dark-hc']_&]:border-base-content/30 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1.5 text-[11px] leading-none font-semibold tabular-nums [[data-theme='docsplus-dark-hc']_&]:border">
-        {formatCappedCount(unreadCount)}
-      </span>
-    )
+    return <UnreadBadge count={unreadCount} size="sm" variant="tint" aria-hidden />
   }
   if (hasDraft) {
     return (
@@ -247,7 +241,7 @@ function StandardDesktopTocRowTrail({
         onClick={onChatClick}
         aria-label={buildChatAriaLabel(headingTitle, unreadCount)}>
         {unreadCount > 0 ? (
-          <UnreadBadge count={unreadCount} size="sm" variant="error" />
+          <UnreadBadge count={unreadCount} size="sm" variant="tint" />
         ) : (
           <Icons.chatroom
             aria-hidden

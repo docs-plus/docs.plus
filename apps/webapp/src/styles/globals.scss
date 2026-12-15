@@ -354,6 +354,9 @@
      `@utils/twMerge`; stock tailwind-merge reads `text-meta` as a colour. */
   --text-meta: 0.8125rem;
   --text-meta--line-height: 1.25rem;
+  /* Tier 1 full floating panel radius (#623, ruling 2026-12-15). `--radius-box` stays 10px for
+     cards, sheets, compact toolbars and floating chat tray. */
+  --radius-floating: 0.875rem;
   /* Sign in with Google button: Google's own fill, stroke and ink (third-party identity). */
   --color-google-fill: light-dark(#ffffff, #131314);
   --color-google-stroke: light-dark(#747775, #8e918f);
@@ -364,7 +367,7 @@
    theme scope (theme swatch, Present view) must re-declare these to get its own values. */
 :root,
 [data-theme] {
-  --font-sans: Helvetica, Arial, sans-serif;
+  --font-sans: var(--font-inter, 'Inter'), Helvetica, Arial, sans-serif;
   --color-docsy: var(--color-primary);
   --caret-color: var(--color-primary);
   --caret-color-inverse: var(--color-primary-content);
@@ -381,6 +384,11 @@
   --success-ink: color-mix(in oklab, var(--color-success), var(--color-base-content) 40%);
   --warning-ink: color-mix(in oklab, var(--color-warning), var(--color-base-content) 40%);
   --error-ink: color-mix(in oklab, var(--color-error), var(--color-base-content) 25%);
+  /* Ambient unread pill tokens (#624 Part A, ruling 2026-12-15): opaque tint on base-100 so
+     ambient badges keep figure-ground contrast even on Wide TOC `menu-active` (primary 14%) rows
+     across all 7 themes. Direct interrupts stay on `bg-error text-error-content` (#862). */
+  --unread-bg: color-mix(in oklab, var(--color-primary) 10%, var(--color-base-100));
+  --unread-ring: inset 0 0 0 1px color-mix(in oklab, var(--color-primary) 45%, transparent);
   /* Code inks: highlight.js tokens on the base-200 `pre`, inline code on its base-content 10% chip.
      Comment and inline are /70: /60 lands on 4.50:1 on base-200 and fails on the chip. */
   --code-ink-inline: color-mix(in oklab, var(--color-base-content) 70%, transparent);
@@ -398,6 +406,9 @@
   --pad-sheet-border: var(--color-base-300);
   /* Chains to the daisyUI shape tokens — retune radii from the theme blocks alone. */
   --pad-sheet-radius: var(--radius-box);
+  /* Fixed-rem reading column (#624 Part B, ruling 2026-12-15): ~66ch of 17px Inter + 4rem sheet
+     padding + 2px border. Fixed rem (never ch) keeps 14px banners aligned pixel-exact with the sheet. */
+  --pad-sheet-max-width: 47rem;
   /* Light/dark values chosen by daisyUI's per-theme `color-scheme` via `light-dark()` —
      no dark theme-name list, no companion attribute. Only per-theme deltas need an override. */
   --pad-sheet-shadow: 0 1px 2px
@@ -408,8 +419,8 @@
   /* The soft focus-ring formula (design-system.md §State language) — one declaration,
      consumed everywhere SCSS needs an outline-based focus ring. */
   --focus-ring-soft: 2px solid color-mix(in oklch, var(--color-primary) 45%, transparent);
-  /* One shadow for every anchored floating surface (SCSS panels; Tailwind sites use
-     shadow-xl). Black-based like the scrims — never base-content, which glows in dark. */
+  /* One shadow for Tier 2 anchored floating toolbars/trays and legacy SCSS overlays.
+     Black-based like the scrims — never base-content, which glows in dark. */
   --shadow-overlay:
     0 20px 25px -5px
       light-dark(
@@ -419,6 +430,24 @@
     0 8px 10px -6px
       light-dark(
         color-mix(in oklch, black 8%, transparent),
+        color-mix(in oklch, black 40%, transparent)
+      );
+  /* Tier 1 full floating panels (#623, ruling 2026-12-15): borderless hairline in light,
+     12% base-content inset edge ring + deep outer shadow in standard dark themes, and an
+     explicit 2px --floating-border on docsplus-dark-hc below. */
+  --floating-border: 0px solid transparent;
+  --shadow-floating:
+    0 0 0 1px light-dark(color-mix(in oklch, black 6%, transparent), transparent),
+    inset 0 0 0 1px
+      light-dark(transparent, color-mix(in oklab, var(--color-base-content) 12%, transparent)),
+    0 14px 34px -4px
+      light-dark(
+        color-mix(in oklch, black 10%, transparent),
+        color-mix(in oklch, black 55%, transparent)
+      ),
+    0 5px 12px -2px
+      light-dark(
+        color-mix(in oklch, black 5%, transparent),
         color-mix(in oklch, black 40%, transparent)
       );
   /* Tooltip tier: a hairline, lighter than L1. Black-based like --shadow-overlay. */
@@ -528,6 +557,11 @@ html[data-theme] {
 
 [data-theme='docsplus-dark-hc'] {
   --pad-well: #0b1322;
+  --unread-ring: inset 0 0 0 2px color-mix(in oklab, var(--color-primary) 45%, transparent);
+  --floating-border: 2px solid var(--color-base-300);
+  --shadow-floating:
+    0 16px 36px -4px color-mix(in oklch, black 55%, transparent),
+    0 6px 14px -2px color-mix(in oklch, black 40%, transparent);
 }
 
 /* Inverse/high-contrast surfaces (prompt + toast cards): a dark `neutral` slab in light themes,
@@ -864,10 +898,11 @@ $msg-flash-rest-2: 78%;
    dark-theme sheet in `EmojiPanel/EmojiMartPicker.tsx` still paints those. */
 /* stylelint-disable-next-line selector-type-no-unknown -- em-emoji-picker is a custom element */
 em-emoji-picker {
-  border: 1px solid var(--color-base-300);
+  border: var(--floating-border);
+  border-radius: var(--radius-floating);
   background-color: var(--color-base-100) !important;
-  --border-radius: var(--radius-box);
-  --shadow: var(--shadow-overlay);
+  --border-radius: var(--radius-floating);
+  --shadow: var(--shadow-floating);
   --font-family: var(--font-sans);
   --color-border: color-mix(in oklab, var(--color-base-content) 8%, transparent);
   --color-border-over: color-mix(in oklab, var(--color-base-content) 16%, transparent);

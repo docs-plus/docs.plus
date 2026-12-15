@@ -168,7 +168,7 @@ const SHEETS: { [K in keyof SheetDataMap]: SheetEntry<K> } = {
   },
   documentSettings: {
     id: 'document_settings_sheet',
-    ariaLabel: 'Document settings',
+    ariaLabel: 'Details',
     detent: 'default',
     render: () => <DocumentSettingsPanel variant="sheet" />
   },

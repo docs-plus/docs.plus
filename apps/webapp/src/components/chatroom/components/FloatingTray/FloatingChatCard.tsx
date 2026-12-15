@@ -12,6 +12,7 @@ import {
   useContextMenuContext
 } from '@components/ui/ContextMenu'
 import { DropdownMenu } from '@components/ui/DropdownMenu'
+import UnreadBadge from '@components/ui/UnreadBadge'
 import useCopyToClipboard from '@hooks/useCopyToClipboard'
 import { usePresentUsers } from '@hooks/usePresentUsers'
 import { useRovingToolbar } from '@hooks/useRovingToolbar'
@@ -22,7 +23,6 @@ import { headingChat } from '@services/headingChat'
 import { padOverlays } from '@services/padOverlays'
 import { padUrl } from '@services/padUrl'
 import { type ChatWindow, selectDocumentId, useChatWindowsStore, useStore } from '@stores'
-import { formatCappedCount } from '@utils/formatCappedCount'
 import { arriveAtHeading } from '@utils/padHeadingNavigation'
 import { PAD_MAIN_ID } from '@utils/resolveDesktopPadGeometry'
 import { FLOAT_CARD_DEFAULT_WIDTH } from '@utils/solveFloatingTraySlots'
@@ -219,13 +219,13 @@ export const FloatingChatCard = ({ win, isFocused }: Props) => {
             <span className="text-base-content truncate text-sm leading-tight font-semibold">
               {leafTitle}
             </span>
-            {unreadCount > 0 && (
-              <span
-                aria-hidden="true"
-                className="bg-base-content/[0.11] text-base-content inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-xs leading-none font-semibold tabular-nums">
-                {formatCappedCount(unreadCount)}
-              </span>
-            )}
+            <UnreadBadge
+              count={unreadCount}
+              size="sm"
+              variant="tint"
+              aria-hidden
+              className="shrink-0"
+            />
           </span>
           {subtitleText && (
             <span className="text-base-content/60 truncate text-xs leading-tight">

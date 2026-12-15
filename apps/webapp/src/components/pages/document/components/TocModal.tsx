@@ -158,9 +158,9 @@ const TocModal = () => {
               )}
             </div>
             <TocModalIconButton
-              aria-label="Document settings"
+              aria-label="Details"
               onClick={() => closeTocThen(() => openSheet('documentSettings'))}
-              startIcon={Icons.settings}
+              startIcon={Icons.info}
             />
             {isSignedIn && (
               <div className="relative">

@@ -3,6 +3,13 @@
     background-color: var(--pad-well);
     overflow: auto;
 
+    // Inline-size query container on the outer pad column (NEVER .editorWrapper, which keeps
+    // overflow-x: visible for straddling heading actions) so narrow Right Dock drops prose to 16px.
+    .padPane {
+      container-name: pad-pane;
+      container-type: inline-size;
+    }
+
     .editorWrapper {
       padding-bottom: calc(300px + var(--chat-panel-height, 0px));
       // Heading chat/comment buttons straddle the sheet edge — need visible + extra end gutter
@@ -42,7 +49,7 @@
       }
 
       width: 100%;
-      max-width: 56rem;
+      max-width: var(--pad-sheet-max-width);
       margin-inline: auto;
       margin-bottom: 2rem;
 
@@ -91,6 +98,20 @@
   text-align: left;
   min-height: 800px;
   scroll-padding-top: 100px;
+  // Reading column prose (#624 Part B, ruling 2026-12-15): 17px / 28px at wide width,
+  // falling back to 16px / 26px on narrow viewports (< 640px) or squeezed desktop Right Dock.
+  font-size: 1.0625rem;
+  line-height: 1.75rem;
+
+  @media (max-width: 639px) {
+    font-size: 1rem;
+    line-height: 1.625rem;
+  }
+
+  @container pad-pane (max-width: 600px) {
+    font-size: 1rem;
+    line-height: 1.625rem;
+  }
 
   // Caret inheritance — children inherit from .ProseMirror (set in globals.scss)
   div[data-type],

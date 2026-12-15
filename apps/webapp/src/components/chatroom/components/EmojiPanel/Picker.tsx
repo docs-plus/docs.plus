@@ -34,7 +34,7 @@ function PickerFallback(props: DynamicOptionsLoadingProps) {
   // The desktop host has no frame of its own, so the fallback draws the emoji-mart card:
   // 9 × 36px emoji plus 28px of padding and a 1px border, at the host height (see Picker).
   return (
-    <div className="rounded-box border-base-300 bg-base-100 flex h-[435px] w-[354px] flex-col border shadow-[var(--shadow-overlay)]">
+    <div className="rounded-floating bg-base-100 flex h-[435px] w-[354px] flex-col shadow-[var(--shadow-floating)] [border:var(--floating-border)]">
       {body}
     </div>
   )

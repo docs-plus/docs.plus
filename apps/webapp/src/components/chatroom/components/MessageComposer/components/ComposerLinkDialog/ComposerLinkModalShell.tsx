@@ -1,15 +1,18 @@
 import CloseButton from '@components/ui/CloseButton'
 import { modalBackdropClassName, modalPanelFrameClassName } from '@components/ui/Dialog'
 import { usePadOverlay } from '@services/padOverlays'
-import { MOTION_DIALOG_IN_MS, MOTION_DIALOG_OUT_MS } from '@utils/motion'
+import { MOTION_DIALOG_IN_MS, MOTION_DIALOG_OUT_MS, MOTION_EASE_SPRING_TUPLE } from '@utils/motion'
 import { syncVisualViewportToCssVars } from '@utils/visualViewportCss'
 import { motion, useIsPresent } from 'motion/react'
 import { type ReactNode, useId, useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 
-// Same timing as the house Dialog in ui/Dialog.tsx: ease-out on enter, ease-in on exit.
+// Same timing as the house Dialog in ui/Dialog.tsx: spring on enter, ease-in on exit.
 const BACKDROP_TRANSITION = { duration: MOTION_DIALOG_OUT_MS / 1000, ease: 'easeOut' } as const
-const CARD_TRANSITION = { duration: MOTION_DIALOG_IN_MS / 1000, ease: 'easeOut' } as const
+const CARD_TRANSITION = {
+  duration: MOTION_DIALOG_IN_MS / 1000,
+  ease: MOTION_EASE_SPRING_TUPLE
+} as const
 const EXIT_TRANSITION = { duration: MOTION_DIALOG_OUT_MS / 1000, ease: 'easeIn' } as const
 
 // Literal classes for Tailwind. The width ladder: an action list is `sm`, a form is `md`.
@@ -113,9 +116,9 @@ export function ComposerLinkModalShell({ children, title, onClose, size = 'sm' }
           aria-modal="true"
           aria-labelledby={titleId}
           className={`${modalPanelFrameClassName} text-base-content pointer-events-auto relative flex w-full ${WIDTH_CLASS[size]} shrink-0 flex-col gap-4 p-6`}
-          initial={{ opacity: 0, scale: 0.96 }}
-          animate={{ opacity: 1, scale: 1 }}
-          exit={{ opacity: 0, scale: 0.96, transition: EXIT_TRANSITION }}
+          initial={{ opacity: 0, scale: 0.98, y: 4 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          exit={{ opacity: 0, scale: 0.98, transition: EXIT_TRANSITION }}
           transition={CARD_TRANSITION}>
           <div className="flex items-start justify-between gap-2">
             <h2 id={titleId} className="text-base-content text-xl font-semibold">

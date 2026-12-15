@@ -334,7 +334,11 @@ function HistoryCompareBannerInner() {
       aria-label={isSection ? 'Section history status' : undefined}
       tabIndex={isSection ? -1 : undefined}
       className="history-compare-banner border-base-300 bg-base-100 shrink-0 border-b px-3 py-2 focus:outline-none print:hidden">
-      <Banner tone="info" title={title} actions={actions}>
+      <Banner
+        tone="info"
+        title={title}
+        actions={actions}
+        className="mx-auto w-full max-w-[var(--pad-sheet-max-width)]">
         {model.detail ? <p className="text-base-content/70 text-xs">{model.detail}</p> : null}
       </Banner>
     </div>

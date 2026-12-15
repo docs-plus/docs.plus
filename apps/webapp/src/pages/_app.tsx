@@ -21,6 +21,7 @@ import { getRoutePolicy, isDocumentAsPath } from '@utils/routePolicy'
 import { lockWebVitalsRouteGroup, reportWebVital } from '@utils/webVitalsBeacon'
 import { MotionConfig } from 'motion/react'
 import dynamic from 'next/dynamic'
+import localFont from 'next/font/local'
 import Head from 'next/head'
 import { useRouter } from 'next/router'
 import { useReportWebVitals } from 'next/web-vitals'
@@ -43,9 +44,20 @@ function loadDocumentStyles() {
   )
 }
 
+// Self-hosted Inter variable font (latin normal + italic, SIL OFL 1.1) — offline-safe for Docker builds.
+const inter = localFont({
+  src: [
+    { path: '../fonts/InterVariable-latin.woff2', weight: '100 900', style: 'normal' },
+    { path: '../fonts/InterVariable-Italic-latin.woff2', weight: '100 900', style: 'italic' }
+  ],
+  variable: '--font-inter',
+  display: 'swap'
+})
+
 const Header = () => {
   return (
     <Head>
+      <style id="font-inter">{`:root { --font-inter: ${inter.style.fontFamily}; }`}</style>
       <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 
       <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
@@ -193,7 +205,7 @@ export default function MyApp({
   }, [router.events])
 
   return (
-    <div id="root">
+    <div id="root" className={inter.variable}>
       <MotionConfig reducedMotion="user">
         <Header />
         {documentHeadMetadata && <DocumentHead docMetadata={documentHeadMetadata} />}

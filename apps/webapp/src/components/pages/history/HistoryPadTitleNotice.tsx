@@ -5,7 +5,7 @@ import type { PadTitleChangeNotice } from './types'
 type HistoryEditorVariant = 'desktop' | 'mobile'
 
 const WRAP: Record<HistoryEditorVariant, string> = {
-  desktop: 'mt-4 mb-2 w-full max-w-4xl px-6 sm:px-8',
+  desktop: 'mt-4 mb-2 w-full max-w-[var(--pad-sheet-max-width)]',
   mobile: 'mt-3 mb-2 w-full px-3'
 }
 

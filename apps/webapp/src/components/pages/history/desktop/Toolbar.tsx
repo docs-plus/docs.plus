@@ -98,7 +98,8 @@ const Toolbar = () => {
         <div className="flex shrink-0 items-center gap-0.5">
           <ToolbarButton
             onClick={() => void printPadDocument()}
-            tooltip="Print (⌘+P)"
+            tooltip="Print"
+            shortcut="Mod+P"
             aria-label="Print">
             <Icons.print size={ICON_SIZE} aria-hidden />
           </ToolbarButton>

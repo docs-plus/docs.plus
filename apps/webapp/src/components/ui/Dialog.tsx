@@ -12,7 +12,12 @@ import {
   useTransitionStyles
 } from '@floating-ui/react'
 import { usePadOverlay } from '@services/overlayRegistry'
-import { MOTION_DIALOG_IN_MS, MOTION_DIALOG_OUT_MS, prefersReducedMotion } from '@utils/motion'
+import {
+  MOTION_DIALOG_IN_MS,
+  MOTION_DIALOG_OUT_MS,
+  MOTION_EASE_SPRING,
+  prefersReducedMotion
+} from '@utils/motion'
 import { twMerge } from '@utils/twMerge'
 import * as React from 'react'
 import { useId } from 'react'
@@ -221,8 +226,13 @@ export const modalBackdropClassName = 'bg-[var(--modal-scrim)] motion-safe:backd
 export const modalBackdropHeavyClassName =
   'bg-[var(--modal-scrim-heavy)] motion-safe:backdrop-blur-sm'
 
+/** Tier 3 in-page card frame (L0): 10px `--radius-box`, crisp `base-300` border, flat (no shadow). */
+export const inPageCardFrameClassName =
+  'rounded-box border border-base-300 bg-base-100 outline-none'
+
+/** Tier 1 floating dialog frame (L2): 14px `--radius-floating`, `--floating-border`, `--shadow-floating`. */
 export const modalPanelFrameClassName =
-  'rounded-box border border-base-300 bg-base-100 shadow-xl outline-none'
+  'rounded-floating bg-base-100 [border:var(--floating-border)] shadow-[var(--shadow-floating)] outline-none'
 
 /* overflow-clip, not -hidden: browsers scroll-into-view can silently scroll a hidden
    clip box when focusing off-screen children; clip forbids programmatic scrolling. */
@@ -266,8 +276,8 @@ export const ModalContent = function ModalContent({
   })
   const { styles: cardStyles } = useTransitionStyles(context, {
     duration: reduced ? 0 : { open: MOTION_DIALOG_IN_MS, close: MOTION_DIALOG_OUT_MS },
-    initial: { opacity: 0, transform: 'scale(0.96)' },
-    common: { transitionTimingFunction: 'ease-out' },
+    initial: reduced ? { opacity: 0 } : { opacity: 0, transform: 'translateY(4px) scale(0.98)' },
+    common: { transitionTimingFunction: reduced ? 'ease-out' : MOTION_EASE_SPRING },
     close: { opacity: 0, transitionTimingFunction: 'ease-in' }
   })
 

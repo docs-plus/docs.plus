@@ -25,7 +25,7 @@ import {
 import { type NotificationKindSpec, resolveNotificationKind } from './kinds'
 import { useMarkAllNotificationsRead, useSingleNotificationReadMutation } from './mutations'
 import { actionUrlSlug, buildNotificationCopyUrl, openNotificationTarget } from './navigation'
-import { fetchSummaryOrThrow, fetchUnreadPage } from './queries'
+import { fetchSummaryOrThrow, fetchUnreadCountsOrThrow, fetchUnreadPage } from './queries'
 import { batchLoadDocumentTitle, type DocumentTitleFetcher, documentTitleKeys } from './titleCache'
 
 export interface ResolvedNotificationContext {
@@ -78,6 +78,14 @@ export function useNotificationInbox({
   const summaryQuery = useQuery({
     queryKey: summaryKey,
     queryFn: () => fetchSummaryOrThrow(effectiveWs),
+    enabled: isQueryEnabled,
+    staleTime: 10_000,
+    retry: 1
+  })
+
+  const countsQuery = useQuery({
+    queryKey: notificationKeys.counts(userId ?? 'anon', effectiveWs),
+    queryFn: () => fetchUnreadCountsOrThrow(effectiveWs),
     enabled: isQueryEnabled,
     staleTime: 10_000,
     retry: 1
@@ -343,6 +351,7 @@ export function useNotificationInbox({
     items,
     tabCounts: {
       unread: summaryQuery.data?.unread_count ?? 0,
+      direct: countsQuery.data?.direct ?? summaryQuery.data?.unread_mention_count ?? 0,
       mentions: summaryQuery.data?.unread_mention_count ?? 0
     },
     isLoading,

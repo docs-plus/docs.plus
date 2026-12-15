@@ -275,7 +275,7 @@ export function GalleryOverflowMenu({ media, isMobile, overflowPrefix, overflowA
   return (
     <DropdownMenu
       portalRoot={panelRef}
-      className="border-[var(--gallery-panel-border)] bg-[var(--gallery-panel-bg)] text-[var(--gallery-text-primary)]"
+      className="bg-[var(--gallery-panel-bg)] text-[var(--gallery-text-primary)] [border:1px_solid_var(--gallery-panel-border)]"
       trigger={({ ref, getProps }) => (
         <GalleryPillAction
           ref={(node) => {

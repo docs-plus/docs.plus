@@ -3,9 +3,13 @@ import { twMerge } from '@utils/twMerge'
 import { type KeyboardEvent, useCallback, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { IconType } from 'react-icons'
 
+import type { UnreadBadgeVariant } from './UnreadBadge'
+
 export type PanelTabOption<T extends string = string> = {
   label: T
   count?: number
+  /** Tier 2 calm `'tint'` (default) or Tier 1 `'error'` for direct interrupts only. */
+  countVariant?: UnreadBadgeVariant
   /** A leading glyph; `null` color follows the tab's text. */
   icon?: { component: IconType; color: string | null }
 }
@@ -34,12 +38,23 @@ function tabAriaLabel(label: string, count?: number): string {
   return `${label}, ${formatCappedCount(count)}`
 }
 
-function TabCountBadge({ count, isActive }: { count: number; isActive: boolean }) {
+function TabCountBadge({
+  count,
+  isActive,
+  variant = 'tint'
+}: {
+  count: number
+  isActive: boolean
+  variant?: UnreadBadgeVariant
+}) {
   return (
     <span
       aria-hidden
       className={twMerge(
-        'badge badge-xs badge-error text-error-content animate-badge-entry absolute -top-2.5 left-full ml-0.5 min-h-4 min-w-4 -translate-y-px rounded-full border-0 px-1 text-[10px] leading-none font-semibold tabular-nums ring-2',
+        'badge badge-xs animate-badge-entry absolute -top-2.5 left-full ml-0.5 min-h-4 min-w-4 -translate-y-px rounded-full border-0 px-1 text-[10px] leading-none font-semibold tabular-nums ring-2',
+        variant === 'error'
+          ? 'badge-error text-error-content'
+          : 'bg-[var(--unread-bg)] text-[var(--primary-ink)] shadow-[var(--unread-ring)]',
         isActive ? 'ring-base-100' : 'ring-base-300'
       )}>
       {formatCappedCount(count)}
@@ -203,7 +218,7 @@ export function PanelTabBar<T extends string>({
                       {formatCappedCount(count)}
                     </span>
                   ) : (
-                    <TabCountBadge count={count} isActive={isActive} />
+                    <TabCountBadge count={count} isActive={isActive} variant={tab.countVariant} />
                   ))}
               </span>
             </button>

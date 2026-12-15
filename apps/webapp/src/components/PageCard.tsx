@@ -1,5 +1,5 @@
 import { quietActionClassName } from '@components/ui/Button'
-import { modalPanelFrameClassName } from '@components/ui/Dialog'
+import { inPageCardFrameClassName } from '@components/ui/Dialog'
 import { DocsPlusIcon } from '@icons'
 import { twMerge } from '@utils/twMerge'
 import Link from 'next/link'
@@ -68,7 +68,7 @@ export function PageCard({ title, description, children, meta, actions }: PageCa
           <DocsPlusIcon size={24} />
           <span className="text-lg font-bold tracking-tight">docs.plus</span>
         </Link>
-        <article className={twMerge(modalPanelFrameClassName, 'w-full overflow-hidden')}>
+        <article className={twMerge(inPageCardFrameClassName, 'w-full overflow-hidden')}>
           <div className="flex flex-col gap-4 p-6">
             <div className="flex flex-col gap-1">
               <h1 className="text-base-content text-xl font-semibold text-balance">{title}</h1>

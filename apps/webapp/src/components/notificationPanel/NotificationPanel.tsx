@@ -83,11 +83,19 @@ export const NotificationPanel = ({
 
   const tabs = useMemo<readonly PanelTabOption<TTab>[]>(
     () => [
-      { label: 'Unread', count: inbox.tabCounts.unread },
-      { label: 'Mentions', count: inbox.tabCounts.mentions },
+      {
+        label: 'Unread',
+        count: inbox.tabCounts.unread,
+        countVariant: inbox.tabCounts.direct > 0 ? 'error' : 'tint'
+      },
+      {
+        label: 'Mentions',
+        count: inbox.tabCounts.mentions,
+        countVariant: 'error'
+      },
       { label: 'Read' }
     ],
-    [inbox.tabCounts.unread, inbox.tabCounts.mentions]
+    [inbox.tabCounts.unread, inbox.tabCounts.direct, inbox.tabCounts.mentions]
   )
 
   const handleOpenSettings = useCallback(async () => {

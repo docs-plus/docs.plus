@@ -5,22 +5,36 @@ import {
   FloatingNode,
   FloatingPortal,
   type FloatingPortalProps,
+  FloatingTree,
   offset,
   type OffsetOptions,
   type Placement,
+  safePolygon,
   shift,
   useClick,
   useDismiss,
   useFloating,
   useFloatingNodeId,
   useFloatingParentNodeId,
-  type useInteractions
+  useFloatingTree,
+  useHover,
+  type useInteractions,
+  useListItem,
+  useMergeRefs
 } from '@floating-ui/react'
+import { Icons } from '@icons'
 import { usePadOverlay } from '@services/overlayRegistry'
 import { twMerge } from '@utils/twMerge'
 import { type ReactNode, useCallback, useEffect, useState } from 'react'
 
-import { contextMenuPanelClassName, MenuListProvider, useMenuList } from './ContextMenu'
+import {
+  contextMenuPanelClassName,
+  ContextMenuRow,
+  contextMenuRowHostClassName,
+  MenuListProvider,
+  useContextMenuContext,
+  useMenuList
+} from './ContextMenu'
 import { useOverlayTransition } from './useOverlayTransition'
 
 // Non-modal, so excluding the editors costs no a11y. It keeps markOthers from stamping
@@ -52,10 +66,22 @@ export interface DropdownMenuProps {
 }
 
 /**
- * The click-opened action menu. Rows close it through `useContextMenuContext().setIsOpen(false)`;
- * focus returns to the trigger unless the row moved it (an editor command).
+ * Closes the active `DropdownMenu` and any nested `DropdownSubmenu` stack in one call.
  */
-export function DropdownMenu({
+export function useDropdownMenuClose() {
+  const { setIsOpen } = useContextMenuContext()
+  const tree = useFloatingTree()
+
+  return useCallback(() => {
+    if (tree) {
+      tree.events.emit('click')
+    } else {
+      setIsOpen(false)
+    }
+  }, [tree, setIsOpen])
+}
+
+function DropdownMenuInner({
   trigger,
   children,
   placement = 'bottom-end',
@@ -88,7 +114,17 @@ export function DropdownMenu({
 
   const nodeId = useFloatingNodeId()
   const parentId = useFloatingParentNodeId()
+  const tree = useFloatingTree()
   const isNested = parentId != null
+
+  useEffect(() => {
+    if (!tree) return
+    const handleTreeClick = () => setOpen(false)
+    tree.events.on('click', handleTreeClick)
+    return () => {
+      tree.events.off('click', handleTreeClick)
+    }
+  }, [tree, setOpen])
 
   const { refs, floatingStyles, context } = useFloating({
     nodeId,
@@ -129,6 +165,181 @@ export function DropdownMenu({
                 contextMenuPanelClassName,
                 'max-w-full',
                 isNested ? 'z-[60]' : 'z-50',
+                className
+              )}>
+              <MenuListProvider {...listProps}>{children}</MenuListProvider>
+            </ul>
+          </FloatingFocusManager>
+        </FloatingPortal>
+      )}
+    </FloatingNode>
+  )
+}
+
+/**
+ * The click-opened action menu. Rows close it through `useContextMenuContext().setIsOpen(false)`
+ * or `useDropdownMenuClose()`; focus returns to the trigger unless the row moved it.
+ */
+export function DropdownMenu(props: DropdownMenuProps) {
+  const parentId = useFloatingParentNodeId()
+  if (parentId === null) {
+    return (
+      <FloatingTree>
+        <DropdownMenuInner {...props} />
+      </FloatingTree>
+    )
+  }
+  return <DropdownMenuInner {...props} />
+}
+
+export interface DropdownSubmenuProps {
+  label: ReactNode
+  icon?: ReactNode
+  disabled?: boolean
+  children: ReactNode
+  className?: string
+  portalRoot?: FloatingPortalProps['root']
+}
+
+/**
+ * Nested submenu item inside a `DropdownMenu`. Opens on hover (with pointer corridor),
+ * click, or `ArrowRight`/`Enter`/`Space`; closes on `ArrowLeft` or `Escape` without
+ * dismissing the parent menu.
+ */
+export function DropdownSubmenu({
+  label,
+  icon,
+  disabled = false,
+  children,
+  className,
+  portalRoot
+}: DropdownSubmenuProps) {
+  const [open, setOpen] = useState(false)
+  const [openedByKey, setOpenedByKey] = useState(false)
+  const parentMenu = useContextMenuContext()
+  const { ref: listItemRef, index } = useListItem()
+
+  const nodeId = useFloatingNodeId()
+  const parentId = useFloatingParentNodeId()
+  const tree = useFloatingTree()
+
+  useEffect(() => {
+    if (disabled && open) setOpen(false)
+  }, [disabled, open])
+
+  useEffect(() => {
+    if (!tree) return
+    const handleTreeClick = () => setOpen(false)
+    tree.events.on('click', handleTreeClick)
+    return () => {
+      tree.events.off('click', handleTreeClick)
+    }
+  }, [tree])
+
+  const { refs, floatingStyles, context } = useFloating({
+    nodeId,
+    placement: 'right-start',
+    open,
+    onOpenChange: (next) => {
+      if (!next) setOpenedByKey(false)
+      setOpen(next)
+    },
+    strategy: 'fixed',
+    whileElementsMounted: autoUpdate,
+    transform: false,
+    middleware: [
+      offset({ mainAxis: 4, alignmentAxis: -6 }),
+      flip({ fallbackPlacements: ['left-start'], padding: 8 }),
+      shift({ padding: 8 })
+    ]
+  })
+
+  const { isMounted, styles: transitionStyles } = useOverlayTransition(context)
+
+  const hover = useHover(context, {
+    enabled: !disabled,
+    delay: { open: 75 },
+    handleClose: safePolygon({ blockPointerEvents: true })
+  })
+  const click = useClick(context, { enabled: !disabled, toggle: false })
+  const dismiss = useDismiss(context, { bubbles: { escapeKey: false, outsidePress: true } })
+
+  const { getReferenceProps, getFloatingProps, setActiveIndex, listProps } = useMenuList(
+    context,
+    setOpen,
+    [hover, click, dismiss]
+  )
+
+  const mergedRef = useMergeRefs([listItemRef, refs.setReference])
+
+  const referenceProps = getReferenceProps(
+    parentMenu.getItemProps({
+      ref: mergedRef,
+      tabIndex: parentMenu.activeIndex === index ? 0 : -1,
+      onClick(e: React.MouseEvent<HTMLElement>) {
+        e.stopPropagation()
+        if (disabled) return
+        setOpenedByKey(false)
+        setOpen(true)
+      },
+      onKeyDown(e: React.KeyboardEvent<HTMLElement>) {
+        if (disabled) return
+        if (e.key === 'ArrowRight' || e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          e.stopPropagation()
+          setOpenedByKey(true)
+          setActiveIndex(0)
+          setOpen(true)
+        }
+      }
+    })
+  )
+
+  return (
+    <FloatingNode id={nodeId}>
+      <li
+        role="menuitem"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-disabled={disabled || undefined}
+        className={twMerge(
+          contextMenuRowHostClassName,
+          'cursor-pointer',
+          disabled && 'cursor-not-allowed'
+        )}
+        {...referenceProps}>
+        <ContextMenuRow
+          icon={icon}
+          disabled={disabled}
+          active={open}
+          trailing={<Icons.chevronRight size={14} className="opacity-60" aria-hidden />}>
+          {label}
+        </ContextMenuRow>
+      </li>
+      {isMounted && (
+        <FloatingPortal root={portalRoot}>
+          <FloatingFocusManager
+            context={context}
+            modal={false}
+            initialFocus={openedByKey ? 0 : -1}
+            returnFocus={openedByKey}
+            getInsideElements={editorRoots}>
+            <ul
+              ref={refs.setFloating}
+              style={{ ...floatingStyles, ...transitionStyles }}
+              {...getFloatingProps({
+                onKeyDown(e: React.KeyboardEvent<HTMLElement>) {
+                  if (e.key === 'ArrowLeft') {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    setOpen(false)
+                  }
+                }
+              })}
+              className={twMerge(
+                contextMenuPanelClassName,
+                'max-w-full',
+                parentId != null ? 'z-[60]' : 'z-50',
                 className
               )}>
               <MenuListProvider {...listProps}>{children}</MenuListProvider>
