@@ -1,16 +1,9 @@
 import { useStore } from '@stores'
 import { fetchDocument } from '@utils/fetchDocument'
+import { plainTitle } from '@utils/plainTitle'
 import { supabaseClient } from '@utils/supabase'
 
-export const plainTitle = (value: string): string => {
-  let out = value
-  let prev: string
-  do {
-    prev = out
-    out = out.replace(/<[^>]*>/g, '')
-  } while (out !== prev)
-  return out
-}
+export { plainTitle }
 
 export const REFETCH_GAP_MS = 2000
 

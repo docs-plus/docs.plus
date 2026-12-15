@@ -134,7 +134,7 @@ function RowMenuItems({ doc, scope, isOwner, onRename, onDelete, rows, close }: 
   }
 
   const openInNewTab = () => {
-    window.open(padUrl.link({ kind: 'document', slug }, 'path'), '_blank')
+    window.open(padUrl.link({ kind: 'document', slug }, 'path'), '_blank', 'noopener')
     closeNow()
   }
 

@@ -1,12 +1,9 @@
 import { getDocumentFollowState, setDocumentFollow } from '@api'
+import { documentFollowKey } from '@components/settings/documentsQueryKey'
 import * as toast from '@components/toast'
 import { useAuthStore } from '@stores'
 import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback } from 'react'
-
-/** Private query key — never imported outside this module. */
-const documentFollowKey = (documentId: string, userId: string) =>
-  ['document-follow', userId, documentId] as const
 
 /**
  * Seeds the cached follow state for one document (e.g. after `?follow=1` succeeds in `usePadSession`)
@@ -18,7 +15,7 @@ export function setDocumentFollowCached(
 ): void {
   const { documentId, userId, follow } = args
   if (!documentId || !userId) return
-  queryClient.setQueryData(documentFollowKey(documentId, userId), follow)
+  queryClient.setQueryData(documentFollowKey(userId, documentId), follow)
 }
 
 /**
@@ -32,7 +29,7 @@ export async function updateDocumentFollow(
   const { documentId, userId, follow } = args
   if (!documentId || !userId) throw new Error('Missing document or user')
 
-  const key = documentFollowKey(documentId, userId)
+  const key = documentFollowKey(userId, documentId)
   await queryClient.cancelQueries({ queryKey: key })
   const previous = queryClient.getQueryData<boolean | null>(key)
   queryClient.setQueryData(key, follow)
@@ -69,7 +66,7 @@ export function useDocumentFollow(args: {
   const queryClient = useQueryClient()
 
   const { data, isLoading } = useQuery({
-    queryKey: documentFollowKey(documentId, userId ?? 'anon'),
+    queryKey: documentFollowKey(userId ?? 'anon', documentId),
     // Both follow RPCs are revoked from `anon`, so an unguarded read 403s.
     enabled: enabled && Boolean(documentId) && Boolean(userId),
     staleTime: 30_000,
