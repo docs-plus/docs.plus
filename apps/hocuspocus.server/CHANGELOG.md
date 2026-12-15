@@ -13,6 +13,11 @@ This file is the operator and API changelog. The pad product lives in the [root 
 ### Removed
 
 - Removed unused `POST /api/email/send-generic` route, `sendGenericEmailSchema`, and `sendGenericEmail` queue wrapper ([#472](https://github.com/docs-plus/docs.plus/issues/472)).
+- Removed the retired `ws-frame-repeat` WebSocket probe script ([#602](https://github.com/docs-plus/docs.plus/issues/602)).
+
+### Internal
+
+- Updated `document-changes` consumers to import from the module root instead of internal paths ([#238](https://github.com/docs-plus/docs.plus/issues/238)).
 
 ## [2.4.0] — 2026-12-11
 

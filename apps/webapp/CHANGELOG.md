@@ -16,6 +16,39 @@ plus the house order in [`RELEASE_POLICY.md`](../../RELEASE_POLICY.md).
 
 ## [Unreleased]
 
+### Added
+
+- Adds personal desktop **Viewing mode** (`services/desktopReadingMode/`), remembered per document on this device. Adds the right-hand `[Editing ▾]` / `[Viewing ▾]` toolbar switcher, `⌥⇧⌘C` / `⌥⇧⌘Z` shortcuts, and a typing-blocked hint while keeping heading chat and comments open ([#613](https://github.com/docs-plus/docs.plus/issues/613)).
+- Adds session-only **Read full screen** (`FullReadBar`, `_full-read.scss`, top-precedence `'full-read'` `HeadingFold` override) with scaled live prose, section stepping (`←` / `→`), read themes, Present QR layering, and `#pad-main` focus restoration ([#614](https://github.com/docs-plus/docs.plus/issues/614)).
+- Adds the **Pad title** action menu (`DocumentTitleMenu`, `documentActions.ts`) sharing one action catalog with **Command jump** (`This document`), plus `ReplaceDocumentModal` and confirm-gated **Move to trash** ([#621](https://github.com/docs-plus/docs.plus/issues/621)).
+- Adds the quiet save-status cloud-check trigger (`ProviderSyncStatus`) with a hover/focus detail card showing relative save time (`lastSavedAt`) and click-to-open Version history ([#615](https://github.com/docs-plus/docs.plus/issues/615)).
+- Adds the dismissible `FirstVisitBanner` on fresh pad visits and respects `#history`, deep links, and **Read full screen** ([#625](https://github.com/docs-plus/docs.plus/issues/625)).
+- Adds `Mod+Shift+L` light/dark theme flipping (`flipThemeFamily`) and the `Mod+/` grouped `ShortcutsHelpDialog` (`AppShortcutsHost`) ([#175](https://github.com/docs-plus/docs.plus/issues/175)).
+
+### Changed
+
+- Bundles self-hosted Inter variable fonts offline (`next/font/local`) and caps the desktop reading column at `--pad-sheet-max-width: 47rem` with a `< 600 px` container fallback ([#623](https://github.com/docs-plus/docs.plus/issues/623), [#624](https://github.com/docs-plus/docs.plus/issues/624)).
+- Adopts three-tier elevation (`--radius-floating: 14px` with dark `12%` inset border and `2px` high-contrast border, `inPageCardFrameClassName`, `10px` compact bars) and scoped `160 ms` placement-aware popover transitions (`--motion-popover-in`, `--motion-ease-spring`) ([#623](https://github.com/docs-plus/docs.plus/issues/623)).
+- Unifies keyboard shortcuts, platform display hints, WAI-ARIA `aria-keyshortcuts`, Windows `AltGr` protection, and QWERTZ `Mod+-` zoom-out guards into `utils/shortcuts.ts` (`SHORTCUTS`) and SSR-safe `useShortcutHint.ts` ([#612](https://github.com/docs-plus/docs.plus/issues/612)).
+- Renames the Slash menu **Picture** row to **Media** ([#334](https://github.com/docs-plus/docs.plus/issues/334)), batches Slash deletion and insertion into one Yjs undo step (`stopCapturing()`), and hides redundant list options inside matching lists ([#332](https://github.com/docs-plus/docs.plus/issues/332), [#333](https://github.com/docs-plus/docs.plus/issues/333), [#346](https://github.com/docs-plus/docs.plus/issues/346)).
+
+### Fixed
+
+- Pins `@tiptap/y-tiptap` to `3.3.0` with a patch (`isSameLiveBlock`) so concurrent remote edits in sibling blocks do not snap the local caret away while preserving TOC moves ([#532](https://github.com/docs-plus/docs.plus/issues/532)).
+- Resolves comment text anchors to the matching ProseMirror block position (`findTextAnchorBlockPos.ts`) instead of stopping at the enclosing heading ([#341](https://github.com/docs-plus/docs.plus/issues/341)).
+- Adds a `.ProseMirror-selectednode` focus outline to horizontal rule dividers ([#340](https://github.com/docs-plus/docs.plus/issues/340)).
+- Sends `3 s` typing and activity keepalives with `8 s` expiry in `workspacePresenceSync.ts`, cancels active activity timers on pad switch, and clears leave timers on disconnect ([#342](https://github.com/docs-plus/docs.plus/issues/342)).
+- Hides duplicate chat mention status text from screen readers ([#339](https://github.com/docs-plus/docs.plus/issues/339)).
+- Disables `MediaInsertPanel` inputs and autofocus during **Viewing mode** and blocks mobile `insertMedia` when Axis 1 **Editing lock** is active ([#613](https://github.com/docs-plus/docs.plus/issues/613)).
+
+### Security
+
+- Enforces `encodeURIComponent(documentId)` on document restore and permanent-delete routes and passes `'noopener'` on every new-tab document open (`services/documentOperations/`).
+
+### Internal
+
+- Deepens five client seams behind clean interfaces: `services/documentOperations/` (`DocumentOperationsPort`, zero-Supabase `cache.ts` and `exportFormats.ts`), `services/desktopReadingMode/` (Axis 2 modes + 2-owner `browserFullscreen` controller), `utils/shortcuts.ts` + zero-store `overlayRegistry.hasActiveModal()`, `services/padSurfaceOpener.ts` + `PadPopoverSurfaceHost.tsx`, and `TipTap/slash/slashMenuCore.ts` (8 files consolidated to 4). Deletes 14 obsolete shallow modules and keeps `_app`, `/`, and `/[...slugs]` under `check:bundle` budgets.
+
 ## [2.4.0] — 2026-12-11
 
 ### Highlights

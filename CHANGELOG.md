@@ -10,6 +10,25 @@ This file is the product changelog. Every app, package and extension keeps its o
 
 ## [Unreleased]
 
+### Added
+
+- Adds personal desktop **Viewing mode** (`⌥⇧⌘C` / `Ctrl+Alt+Shift+C`) and session-only **Read full screen** with section stepping and live collaboration. Detail: `apps/webapp/CHANGELOG.md` ([#613](https://github.com/docs-plus/docs.plus/issues/613), [#614](https://github.com/docs-plus/docs.plus/issues/614)).
+- Adds the **Pad title** action menu (`Title ▾`), quiet save-status hover card, dismissible first-visit banner, `Mod+Shift+L` theme flip, and `Mod+/` keyboard shortcuts dialog. Detail: `apps/webapp/CHANGELOG.md` ([#175](https://github.com/docs-plus/docs.plus/issues/175), [#610](https://github.com/docs-plus/docs.plus/issues/610), [#612](https://github.com/docs-plus/docs.plus/issues/612), [#615](https://github.com/docs-plus/docs.plus/issues/615), [#621](https://github.com/docs-plus/docs.plus/issues/621), [#625](https://github.com/docs-plus/docs.plus/issues/625)).
+
+### Changed
+
+- Bundles self-hosted Inter variable fonts, updates floating elevation and `160 ms` transitions, and caps the desktop reading column at `47rem`. Detail: `apps/webapp/CHANGELOG.md` ([#623](https://github.com/docs-plus/docs.plus/issues/623), [#624](https://github.com/docs-plus/docs.plus/issues/624)).
+- Renames the Slash menu **Picture** row to **Media**, batches Slash insert and deletion into one undo step, and hides redundant list items inside matching lists. Detail: `apps/webapp/CHANGELOG.md` ([#332](https://github.com/docs-plus/docs.plus/issues/332), [#333](https://github.com/docs-plus/docs.plus/issues/333), [#334](https://github.com/docs-plus/docs.plus/issues/334), [#346](https://github.com/docs-plus/docs.plus/issues/346)).
+
+### Fixed
+
+- Keeps local Yjs cursors anchored during concurrent block edits, scrolls comment anchors to the exact text block, outlines selected dividers, refreshes presence keepalives, skips bare filenames in autolink detection, and hides duplicate mention status text from screen readers. Detail: `apps/webapp/CHANGELOG.md`, `extensions/extension-hyperlink/CHANGELOG.md` ([#339](https://github.com/docs-plus/docs.plus/issues/339), [#340](https://github.com/docs-plus/docs.plus/issues/340), [#341](https://github.com/docs-plus/docs.plus/issues/341), [#342](https://github.com/docs-plus/docs.plus/issues/342), [#532](https://github.com/docs-plus/docs.plus/issues/532), [#632](https://github.com/docs-plus/docs.plus/issues/632)).
+- Blocks `make clean` when a production Docker stack is running ([#476](https://github.com/docs-plus/docs.plus/issues/476)).
+
+### Removed
+
+- Removes the unused `POST /api/email/send-generic` route and the retired `ws-frame-repeat` probe script. Detail: `apps/hocuspocus.server/CHANGELOG.md` ([#472](https://github.com/docs-plus/docs.plus/issues/472), [#602](https://github.com/docs-plus/docs.plus/issues/602)).
+
 ## [2.4.0] — 2026-12-11
 
 ### Highlights

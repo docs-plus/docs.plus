@@ -10,6 +10,10 @@ The extension's major version tracks the docs.plus product line. `1.x` correspon
 
 ## [Unreleased]
 
+### Fixed
+
+- Skips bare filename-like tokens (such as `SKILL.md` or `archive.zip`) in both write-time autolink decisions and `detect()`, so editing a scheme away removes the link mark ([#632](https://github.com/docs-plus/docs.plus/issues/632)).
+
 ## [2.4.0] — 2026-12-11
 
 ### Added
