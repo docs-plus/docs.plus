@@ -56,7 +56,7 @@ help:
 	@echo "  make logs-webapp       - View webapp logs (auto-detects dev/prod)"
 	@echo "  make logs-backend      - View backend logs (rest-api, hocuspocus-server, worker) (auto-detects dev/prod)"
 	@echo "  make restart           - Restart all services (auto-detects dev/prod)"
-	@echo "  make clean             - Clean everything (auto-detects dev/prod/local)"
+	@echo "  make clean             - Clean dev or local containers and volumes (DATA LOSS)"
 	@echo ""
 	@echo "Utilities:"
 	@echo "  make ps                - Show running containers (auto-detects dev/prod/local)"
@@ -342,25 +342,25 @@ restart:
 # =============================================================================
 
 clean:
-	@if docker compose -f docker-compose.dev.yml --env-file .env.development ps -q 2>/dev/null | grep -q .; then \
+	@if docker compose -f docker-compose.prod.yml --env-file .env.production ps -q 2>/dev/null | grep -q . || \
+	    docker ps -q --filter "label=com.docker.compose.project=docsplus" --filter "label=com.docker.compose.service=traefik" 2>/dev/null | grep -q .; then \
+		echo "❌ Refusing to clean a running production stack."; \
+		echo "   Use 'make down' or manage production via CI (.github/workflows/prod.docs.plus.yml)."; \
+		exit 1; \
+	elif docker compose -f docker-compose.dev.yml --env-file .env.development ps -q 2>/dev/null | grep -q .; then \
 		echo "🧹 Cleaning up (development)..."; \
 		docker compose -f docker-compose.dev.yml --env-file .env.development down -v; \
 		docker rmi docsplus-webapp:dev 2>/dev/null || true; \
 		echo "✅ Development cleanup complete"; \
-	elif docker compose -f docker-compose.prod.yml --env-file .env.production ps -q 2>/dev/null | grep -q .; then \
-		echo "🧹 Cleaning up (production)..."; \
-		docker compose -f docker-compose.prod.yml --env-file .env.production down -v; \
-		docker rmi docsplus-webapp:latest docsplus-hocuspocus:latest 2>/dev/null || true; \
-		echo "✅ Production cleanup complete"; \
 	elif docker compose -f docker-compose.local.yml --env-file .env.local ps -q 2>/dev/null | grep -q .; then \
 		echo "🧹 Cleaning up (local)..."; \
 		docker compose -f docker-compose.local.yml --env-file .env.local down -v; \
 		echo "✅ Local cleanup complete"; \
 	else \
-		echo "🧹 No running containers found. Cleaning up project images..."; \
-		docker rmi docsplus-webapp:dev docsplus-webapp:latest docsplus-hocuspocus:latest 2>/dev/null || true; \
-		docker volume rm docsy-postgres-dev docsy-redis-dev docsy-postgres-prod docsy-redis-prod docsy-postgres-local docsy-redis-local 2>/dev/null || true; \
-		docker network rm docsy-network-dev docsy-network docsy-network-local 2>/dev/null || true; \
+		echo "🧹 No running containers found. Cleaning up dev/local resources..."; \
+		docker rmi docsplus-webapp:dev 2>/dev/null || true; \
+		docker volume rm docsy-postgres-dev docsy-redis-dev docsy-postgres-local docsy-redis-local 2>/dev/null || true; \
+		docker network rm docsy-network-dev docsy-network-local 2>/dev/null || true; \
 		echo "✅ Cleanup complete"; \
 	fi
 

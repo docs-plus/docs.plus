@@ -176,7 +176,7 @@ bun run doctor                                       # Environment health check
 make down              # Stop services (auto-detects env)
 make logs              # All logs (auto-detects env)
 make ps                # Container status
-make clean             # Cleanup + delete volumes (DATA LOSS)
+make clean             # Clean dev or local containers and volumes (DATA LOSS)
 ```
 
 Run `make dev-local` first on a new clone. On the first run it writes `.env.development` from `.env.example`. It then writes `.env.local` from that file, with localhost hostnames and `DATABASE_URL`, because native apps cannot resolve Docker service names. Both files are gitignored. Edit `.env.local` for local changes, such as Google keys. The comments in [.env.example](.env.example) explain each value.
