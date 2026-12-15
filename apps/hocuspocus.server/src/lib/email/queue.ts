@@ -16,8 +16,6 @@ import type {
   EmailDLQData,
   EmailGatewayHealth,
   EmailJobData,
-  EmailResult,
-  GenericEmailRequest,
   QueuedEmail
 } from '../../types/email.types'
 import { toBullMQConnection } from '../../types/redis.types'
@@ -138,16 +136,6 @@ export async function queueEmail(data: EmailJobData, jobId?: string): Promise<Qu
   emailLogger.debug({ jobId: id, type: data.type }, 'Email queued')
 
   return { jobId: id }
-}
-
-/** Enqueues (or sends inline when Redis is absent) a generic email. */
-export async function sendGenericEmail(request: GenericEmailRequest): Promise<EmailResult> {
-  const queued = await queueEmail({
-    type: 'generic',
-    payload: request,
-    created_at: new Date().toISOString()
-  })
-  return 'jobId' in queued ? { success: true, message_id: queued.jobId } : queued.inline
 }
 
 /** Enqueues a transactional document invitation email (zero raw tokens in job data). */

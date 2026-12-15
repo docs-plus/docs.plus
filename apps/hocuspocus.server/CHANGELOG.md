@@ -10,6 +10,10 @@ This file is the operator and API changelog. The pad product lives in the [root 
 
 ## [Unreleased]
 
+### Removed
+
+- Removed unused `POST /api/email/send-generic` route, `sendGenericEmailSchema`, and `sendGenericEmail` queue wrapper ([#472](https://github.com/docs-plus/docs.plus/issues/472)).
+
 ## [2.4.0] — 2026-12-11
 
 ### Highlights
