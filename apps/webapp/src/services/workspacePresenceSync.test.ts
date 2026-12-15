@@ -148,6 +148,44 @@ describe('Presence awareness room: faces', () => {
     conn.close()
     expect(faces.get('b')).toMatchObject({ id: 'b', activity: undefined })
   })
+
+  it('expires peer typing at 8 s, skips no-op status writes, never revives OFFLINE, and close strips it', async () => {
+    const { wire, conn } = await joinedRoom()
+    wire.emit({ kind: 'join', faces: [{ id: 'b' }] })
+
+    wire.typing('b', 'startTyping')
+    expect(faces.get('b')?.status).toBe('TYPING')
+    const afterStart = faces
+
+    // 3 s keepalive keeps the same Map reference and resets the 8 s timer.
+    jest.advanceTimersByTime(3000)
+    wire.typing('b', 'startTyping')
+    expect(faces).toBe(afterStart)
+
+    jest.advanceTimersByTime(7999)
+    expect(faces.get('b')?.status).toBe('TYPING')
+    jest.advanceTimersByTime(1)
+    expect(faces.get('b')?.status).toBe('ONLINE')
+
+    // A departed (OFFLINE) face is never revived by late startTyping, stopTyping, or expiry.
+    wire.typing('b', 'startTyping')
+    expect(faces.get('b')?.status).toBe('TYPING')
+    wire.emit({ kind: 'leave', faces: [{ id: 'b' }] })
+    expect(faces.get('b')?.status).toBe('OFFLINE')
+    wire.typing('b', 'startTyping')
+    expect(faces.get('b')?.status).toBe('OFFLINE')
+    wire.typing('b', 'stopTyping')
+    expect(faces.get('b')?.status).toBe('OFFLINE')
+    jest.advanceTimersByTime(8000)
+    expect(faces.get('b')?.status).toBe('OFFLINE')
+
+    // Rejoin, type, and verify close() strips TYPING back to ONLINE.
+    wire.emit({ kind: 'join', faces: [{ id: 'b' }] })
+    wire.typing('b', 'startTyping')
+    expect(faces.get('b')?.status).toBe('TYPING')
+    conn.close()
+    expect(faces.get('b')).toMatchObject({ id: 'b', status: 'ONLINE' })
+  })
 })
 
 describe('Presence awareness room: own frames', () => {
@@ -287,5 +325,63 @@ describe('Presence awareness room: composer sender', () => {
     stopEmoji()
     jest.advanceTimersByTime(10_000)
     expect(typingSent(wire.sent).slice(2)).toEqual(['stopActivity:choosingEmoji'])
+  })
+
+  it('cancels an active activity keepalive on connect so no startActivity leaks to the new pad', async () => {
+    const { room, wire: first } = await joinedRoom()
+    const stopOld = activity(room, 'recordingVoice')
+    jest.advanceTimersByTime(300)
+    expect(typingSent(first.sent)).toEqual(['startActivity:recordingVoice'])
+
+    const second = memoryRoom()
+    await room.connect(second.port, ME).joined()
+    second.sent.length = 0
+
+    jest.advanceTimersByTime(10_000)
+    stopOld()
+    expect(typingSent(second.sent)).toEqual([])
+  })
+
+  it('resends startTyping every 3 s while typing, and only stamps once joined', async () => {
+    const room = newRoom()
+    const wire = memoryRoom()
+    const conn = room.connect(wire.port, ME)
+
+    // Pre-join typing sends nothing and must not suppress the first send after joined().
+    room.typing('start')
+    expect(typingSent(wire.sent)).toEqual([])
+
+    await conn.joined()
+    wire.sent.length = 0
+
+    room.typing('start')
+    expect(typingSent(wire.sent)).toEqual(['startTyping'])
+
+    jest.advanceTimersByTime(750)
+    room.typing('start')
+    jest.advanceTimersByTime(750)
+    room.typing('start')
+    jest.advanceTimersByTime(750)
+    room.typing('start')
+    jest.advanceTimersByTime(749)
+    room.typing('start')
+    expect(typingSent(wire.sent)).toEqual(['startTyping'])
+
+    // At 3000 ms elapsed since the first startTyping, the next keystroke resends.
+    jest.advanceTimersByTime(1)
+    room.typing('start')
+    expect(typingSent(wire.sent)).toEqual(['startTyping', 'startTyping'])
+
+    // Stopping resets both hasStartedTyping and the keepalive clock.
+    jest.advanceTimersByTime(1000)
+    expect(typingSent(wire.sent)).toEqual(['startTyping', 'startTyping', 'stopTyping'])
+
+    room.typing('start')
+    expect(typingSent(wire.sent)).toEqual([
+      'startTyping',
+      'startTyping',
+      'stopTyping',
+      'startTyping'
+    ])
   })
 })

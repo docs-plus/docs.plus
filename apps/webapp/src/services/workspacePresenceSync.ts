@@ -9,6 +9,9 @@ const ACTIVITY_EXPIRY_MS = 8000
 const ACTIVITY_START_DELAY_MS = 300
 // A presence frame also drops the chip on peers, so the resend brings it back.
 const ACTIVITY_KEEPALIVE_MS = 3000
+// Must stay above two sender keepalives (2 × 3 s), so one lost resend keeps typing alive.
+const TYPING_EXPIRY_MS = 8000
+const TYPING_KEEPALIVE_MS = 3000
 const TYPING_STOP_MS = 1000
 
 // A Record makes a new PresenceActivity fail to compile until it is listed here.
@@ -44,7 +47,7 @@ export interface RealtimeRoomPort {
 export type RoomConnection = {
   /** Call on SUBSCRIBED. Authed: track, then share, then requestPresenceSync. Never rejects. */
   joined(): Promise<void>
-  /** Stops inbound timers and strips Activity chips. Faces stay until the next connect. Idempotent. */
+  /** Stops inbound timers and strips Activity chips and TYPING status. Faces stay until the next connect. Idempotent. */
   close(): void
 }
 
@@ -77,6 +80,7 @@ type Connection = {
   lastShareAt: number
   shareTimer?: Timer
   activityExpiries: Map<string, Timer>
+  typingExpiries: Map<string, Timer>
 }
 
 const toSnapshot = (value: unknown): PresenceSnapshot | null => {
@@ -90,6 +94,7 @@ export function createPresenceRoom(publish: (faces: Map<string, Profile>) => voi
   let ownHeading: string | null = null
 
   let hasStartedTyping = false
+  let lastTypingStartAt = 0
   let currentActivity: PresenceActivity | null = null
   let activityStartSent = false
   let activityStartTimer: Timer | undefined
@@ -134,6 +139,12 @@ export function createPresenceRoom(publish: (faces: Map<string, Profile>) => voi
     for (const entry of entries) {
       const snapshot = toSnapshot(entry)
       if (!snapshot) continue
+      if (status === 'OFFLINE') {
+        clearTimeout(c.typingExpiries.get(snapshot.id))
+        c.typingExpiries.delete(snapshot.id)
+        clearTimeout(c.activityExpiries.get(snapshot.id))
+        c.activityExpiries.delete(snapshot.id)
+      }
       next ??= new Map(c.faces)
       next.set(snapshot.id, mergeFace(c, next, snapshot, status))
     }
@@ -169,23 +180,49 @@ export function createPresenceRoom(publish: (faces: Map<string, Profile>) => voi
   const patchFace = (c: Connection, userId: string, patch: Partial<Profile>) => {
     const face = c.faces.get(userId)
     if (!face) return
-    // Keepalives resend the same activity every 3 s; skip those writes.
-    if ('activity' in patch && face.activity === patch.activity) return
+    // Keepalives resend the same typing status or activity every 3 s; skip no-op writes.
+    let changed = false
+    for (const key of Object.keys(patch) as (keyof Profile)[]) {
+      if (face[key] !== patch[key]) {
+        changed = true
+        break
+      }
+    }
+    if (!changed) return
     write(c, new Map(c.faces).set(userId, { ...face, ...patch }))
   }
 
   const clearActivity = (c: Connection, userId: string) => {
     clearTimeout(c.activityExpiries.get(userId))
     c.activityExpiries.delete(userId)
+    if (!live(c)) return
     patchFace(c, userId, { activity: undefined })
+  }
+
+  const clearTyping = (c: Connection, userId: string) => {
+    clearTimeout(c.typingExpiries.get(userId))
+    c.typingExpiries.delete(userId)
+    if (!live(c)) return
+    if (c.faces.get(userId)?.status === 'TYPING') {
+      patchFace(c, userId, { status: 'ONLINE' })
+    }
   }
 
   const applyTypingFrame = (c: Connection, payload: TypingIndicatorPayload) => {
     const userId = payload?.user?.id
     if (typeof userId !== 'string') return
-    if (payload.type === 'startTyping') patchFace(c, userId, { status: 'TYPING' })
-    else if (payload.type === 'stopTyping') patchFace(c, userId, { status: 'ONLINE' })
-    else if (
+    if (payload.type === 'startTyping') {
+      const face = c.faces.get(userId)
+      if (!face || face.status === 'OFFLINE') return
+      patchFace(c, userId, { status: 'TYPING' })
+      clearTimeout(c.typingExpiries.get(userId))
+      c.typingExpiries.set(
+        userId,
+        setTimeout(() => clearTyping(c, userId), TYPING_EXPIRY_MS)
+      )
+    } else if (payload.type === 'stopTyping') {
+      clearTyping(c, userId)
+    } else if (
       payload.type === 'startActivity' &&
       payload.activity !== undefined &&
       Object.hasOwn(KNOWN_ACTIVITIES, payload.activity)
@@ -250,21 +287,30 @@ export function createPresenceRoom(publish: (faces: Map<string, Profile>) => voi
     clearTimeout(c.shareTimer)
     c.shareTimer = undefined
     for (const timer of c.activityExpiries.values()) clearTimeout(timer)
+    for (const timer of c.typingExpiries.values()) clearTimeout(timer)
   }
 
   const close = (c: Connection) => {
     if (!c.open) return
     stopTimers(c)
-    const stripped = [...c.activityExpiries.keys()]
+    const strippedActivities = [...c.activityExpiries.keys()]
+    const strippedTypings = [...c.typingExpiries.keys()]
     c.activityExpiries.clear()
+    c.typingExpiries.clear()
     c.open = false
     c.ready = false
     let next: Map<string, Profile> | null = null
-    for (const userId of stripped) {
-      const face = c.faces.get(userId)
+    for (const userId of strippedActivities) {
+      const face = (next ?? c.faces).get(userId)
       if (!face || face.activity === undefined) continue
       next ??= new Map(c.faces)
       next.set(userId, { ...face, activity: undefined })
+    }
+    for (const userId of strippedTypings) {
+      const face = (next ?? c.faces).get(userId)
+      if (!face || face.status !== 'TYPING') continue
+      next ??= new Map(c.faces)
+      next.set(userId, { ...face, status: 'ONLINE' })
     }
     if (next) write(c, next)
   }
@@ -288,17 +334,25 @@ export function createPresenceRoom(publish: (faces: Map<string, Profile>) => voi
   const joinedConn = (): Connection | null =>
     conn && live(conn) && conn.ready && conn.self?.id ? conn : null
 
-  const sendTyping = (type: TypingIndicatorPayload['type'], activity?: PresenceActivity) => {
+  const sendTyping = (
+    type: TypingIndicatorPayload['type'],
+    activity?: PresenceActivity
+  ): boolean => {
     const c = joinedConn()
-    if (!c?.self) return
+    if (!c?.self) return false
     const payload: TypingIndicatorPayload = { type, activity, user: { id: c.self.id } }
     c.port.send('typingIndicator', payload)
+    return true
   }
 
-  const debouncedStopTyping = debounce(() => {
-    sendTyping('stopTyping')
+  const resetTypingSender = (sendStop: boolean) => {
+    debouncedStopTyping.cancel()
+    if (sendStop) sendTyping('stopTyping')
     hasStartedTyping = false
-  }, TYPING_STOP_MS)
+    lastTypingStartAt = 0
+  }
+
+  const debouncedStopTyping = debounce(() => resetTypingSender(true), TYPING_STOP_MS)
 
   const stopActivity = (activity: PresenceActivity) => {
     if (currentActivity !== activity) return
@@ -315,6 +369,11 @@ export function createPresenceRoom(publish: (faces: Map<string, Profile>) => voi
         stopTimers(conn)
         conn.open = false
       }
+      resetTypingSender(false)
+      clearTimeout(activityStartTimer)
+      clearInterval(activityKeepalive)
+      currentActivity = null
+      activityStartSent = false
       const c: Connection = {
         port,
         self,
@@ -323,7 +382,8 @@ export function createPresenceRoom(publish: (faces: Map<string, Profile>) => voi
         faces: new Map(),
         pendingChannelIds: new Map(),
         lastShareAt: 0,
-        activityExpiries: new Map()
+        activityExpiries: new Map(),
+        typingExpiries: new Map()
       }
       conn = c
       publish(c.faces)
@@ -342,17 +402,18 @@ export function createPresenceRoom(publish: (faces: Map<string, Profile>) => voi
       if (signal === 'start') {
         // An emoji insert fires onUpdate; it must not flash "typing" under the chip.
         if (currentActivity) return
-        if (!hasStartedTyping) {
-          sendTyping('startTyping')
-          hasStartedTyping = true
+        const now = Date.now()
+        if (!hasStartedTyping || now - lastTypingStartAt >= TYPING_KEEPALIVE_MS) {
+          if (sendTyping('startTyping')) {
+            hasStartedTyping = true
+            lastTypingStartAt = now
+          }
         }
-        debouncedStopTyping()
+        if (hasStartedTyping) debouncedStopTyping()
       } else if (signal === 'stop') {
         debouncedStopTyping()
       } else {
-        debouncedStopTyping.cancel()
-        sendTyping('stopTyping')
-        hasStartedTyping = false
+        resetTypingSender(true)
       }
     },
 
@@ -360,9 +421,7 @@ export function createPresenceRoom(publish: (faces: Map<string, Profile>) => voi
       if (currentActivity) stopActivity(currentActivity)
       currentActivity = activity
       activityStartTimer = setTimeout(() => {
-        debouncedStopTyping.cancel()
-        if (hasStartedTyping) sendTyping('stopTyping')
-        hasStartedTyping = false
+        resetTypingSender(hasStartedTyping)
         sendTyping('startActivity', activity)
         activityStartSent = true
         activityKeepalive = setInterval(() => {
