@@ -11,7 +11,7 @@ import type {
   ComputeDocumentChanges,
   DocumentChangesResult,
   SectionStatus
-} from '../document-changes/types'
+} from '../document-changes'
 import type { ContentClient } from '../document-content'
 import type { WriteAccessMirror } from '../document-content/infra/contentStore'
 import type { ApplyActor, TiptapDocJson } from '../document-content/types'

@@ -9,7 +9,7 @@ import {
   computeDocumentSectionPrintsOutcome,
   extractSnapshotProjection
 } from '../../src/lib/snapshotProjection'
-import { noSectionChanges } from '../../src/modules/document-changes/domain/compareDocs'
+import { noSectionChanges } from '../../src/modules/document-changes'
 import type { TiptapDocJson } from '../../src/modules/document-content/types'
 import { titleOf } from '../../src/modules/social-card/domain/extract'
 import { computeVersionChangeSummaryFromJson } from '../../src/modules/social-card/domain/versionChangeSummary'

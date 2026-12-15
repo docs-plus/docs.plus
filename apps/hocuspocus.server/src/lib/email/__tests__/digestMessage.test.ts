@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import type { Logger } from 'pino'
 
 import { createMemoryRedis } from '../../../../tests/helpers/memory-redis'
-import type { ComputeOutcome, SectionNode } from '../../../modules/document-changes/types'
+import type { ComputeOutcome, SectionNode } from '../../../modules/document-changes'
 import type { DigestDocument, DigestEmailRequest, EmailJobData } from '../../../types/email.types'
 import { type PadLinkRow } from '../../padLink'
 import {

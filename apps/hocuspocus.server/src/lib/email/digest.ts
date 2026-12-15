@@ -7,7 +7,7 @@ import { countDocumentItems } from '@docs.plus/email-templates'
 import { resolveUserAvatarUrl } from '@docs.plus/pad-url'
 import type { Logger } from 'pino'
 
-import type { ComputeDocumentChanges } from '../../modules/document-changes/types'
+import type { ComputeDocumentChanges } from '../../modules/document-changes'
 import type {
   DigestContentChanges,
   DigestDocument,

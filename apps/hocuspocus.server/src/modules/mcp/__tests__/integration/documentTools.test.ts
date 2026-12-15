@@ -5,7 +5,7 @@ import type { Logger } from 'pino'
 import { createMockPrisma } from '../../../../../tests/helpers/test-server'
 import { AppError } from '../../../../lib/errors'
 import { LARGE_DECODE_BYTES, largeDecodeGate } from '../../../../lib/largeDecodeGate'
-import type { ComputeDocumentChanges, ComputeOutcome } from '../../../document-changes/types'
+import type { ComputeDocumentChanges, ComputeOutcome } from '../../../document-changes'
 import type { WriteAccessMirror } from '../../../document-content/infra/contentStore'
 import type {
   ApplyRequest,

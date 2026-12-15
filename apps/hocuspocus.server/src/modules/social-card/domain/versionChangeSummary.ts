@@ -4,7 +4,7 @@
  */
 
 import { toBufferView } from '../../../lib/ydoc'
-import { compareDocs, noSectionChanges } from '../../document-changes/domain/compareDocs'
+import { compareDocs, noSectionChanges } from '../../document-changes'
 import { readContent } from '../../document-content/domain/readContent'
 import type { TiptapDocJson } from '../../document-content/types'
 import { titleOf } from './extract'

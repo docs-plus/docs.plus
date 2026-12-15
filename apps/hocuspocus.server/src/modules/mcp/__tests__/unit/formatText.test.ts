@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import { clampChangeWindowStart } from '../../../../lib/changeWindow'
 import type { ProfileLite } from '../../../../lib/profiles'
-import type { DocumentChangesResult, SectionNode } from '../../../document-changes/types'
+import type { DocumentChangesResult, SectionNode } from '../../../document-changes'
 import {
   capLines,
   capTailLines,

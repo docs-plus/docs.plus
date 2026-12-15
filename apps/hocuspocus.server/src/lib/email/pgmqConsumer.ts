@@ -8,8 +8,11 @@ import type { Logger } from 'pino'
 
 import { config } from '../../config/env'
 import type { PrismaClient } from '../../generated/prisma/client'
-import { createComputeDocumentChanges } from '../../modules/document-changes/domain/computeDocumentChanges'
-import type { ComputeDocumentChanges, ComputeOutcome } from '../../modules/document-changes/types'
+import {
+  type ComputeDocumentChanges,
+  type ComputeOutcome,
+  createComputeDocumentChanges
+} from '../../modules/document-changes'
 import type { NotificationEmailRequest } from '../../types/email.types'
 import { parseLastVisitStamp } from '../changeWindow'
 import { chatLink, type ChatSource } from '../chatLink'

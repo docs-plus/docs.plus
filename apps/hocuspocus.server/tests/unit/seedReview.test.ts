@@ -15,7 +15,7 @@ import { withQuietOfflineReviewer } from '../../scripts/seed-review/quiet-review
 import { assertLocalOnlyEnvironment, parseCliArgs } from '../../scripts/seed-review/safety-guards'
 import type * as T from '../../scripts/seed-review/types'
 import { getMigrationSchema } from '../../src/lib/migration-extensions'
-import { noSectionChanges } from '../../src/modules/document-changes/domain/compareDocs'
+import { noSectionChanges } from '../../src/modules/document-changes'
 
 const SEED_DIR = path.resolve(import.meta.dir, '../../scripts/seed-review')
 const PURE_MODULES =

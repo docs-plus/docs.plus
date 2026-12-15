@@ -47,7 +47,6 @@ import { getServiceRoleClient } from './lib/supabase'
 import { TIMED_OUT, withinTimeout } from './lib/withinTimeout'
 import { setupMiddleware, userRateLimiter } from './middleware'
 import * as documentChanges from './modules/document-changes'
-import { createComputeDocumentChanges } from './modules/document-changes/domain/computeDocumentChanges'
 import * as documentContent from './modules/document-content'
 import * as documentConversion from './modules/document-conversion'
 import * as documentSharing from './modules/document-sharing'
@@ -98,7 +97,7 @@ const sharedRoomRegistry = redisClient
   : undefined
 
 const mcpLogger = logger.child({ module: 'mcp' })
-const mcpComputeChanges = createComputeDocumentChanges({
+const mcpComputeChanges = documentChanges.createComputeDocumentChanges({
   prisma,
   logger: mcpLogger,
   getOwnerProfiles,

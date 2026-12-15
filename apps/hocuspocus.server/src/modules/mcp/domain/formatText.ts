@@ -2,7 +2,7 @@ import { clampChangeWindowStart } from '../../../lib/changeWindow'
 import { padLink } from '../../../lib/padLink'
 import type { ProfileLite } from '../../../lib/profiles'
 import { sanitizePlainText } from '../../../lib/sanitizePlainText'
-import type { SectionNode } from '../../document-changes/types'
+import type { SectionNode } from '../../document-changes'
 import {
   type CappedLines,
   type CappedTailLines,

@@ -6,7 +6,7 @@
 import { countDocumentItems } from '@docs.plus/email-templates'
 import { resolveUserAvatarUrl } from '@docs.plus/pad-url'
 
-import type { ComputeFailureReason, SectionNode } from '../../modules/document-changes/types'
+import type { ComputeFailureReason, SectionNode } from '../../modules/document-changes'
 import { parseCardData } from '../../modules/social-card/domain/storedData'
 import type {
   DigestChangedSection,
