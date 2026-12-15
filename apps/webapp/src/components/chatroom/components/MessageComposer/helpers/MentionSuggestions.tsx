@@ -109,7 +109,9 @@ export function MentionSuggestions({
 
         <Section label="Members">
           {fetchError ? (
-            <div className="text-error px-2 py-3 text-sm">Couldn&apos;t load members</div>
+            <div aria-hidden="true" className="text-error px-2 py-3 text-sm">
+              Couldn&apos;t load members
+            </div>
           ) : loading && memberEntries.length === 0 ? (
             <LoadingSkeleton />
           ) : memberEntries.length > 0 ? (
@@ -126,7 +128,9 @@ export function MentionSuggestions({
               />
             ))
           ) : (
-            <div className="text-base-content/60 px-2 py-3 text-sm">No members found</div>
+            <div aria-hidden="true" className="text-base-content/60 px-2 py-3 text-sm">
+              No members found
+            </div>
           )}
         </Section>
       </div>
