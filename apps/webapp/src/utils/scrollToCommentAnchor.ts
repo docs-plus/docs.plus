@@ -4,6 +4,7 @@ import type { Editor } from '@tiptap/core'
 import { NodeSelection } from '@tiptap/pm/state'
 import type { CommentAnchorV1, MediaCommentAnchor, TextCommentAnchor } from '@types'
 
+import { findTextAnchorBlockPos } from './findTextAnchorBlockPos'
 import { arriveAtHeading, revealHeadingSection } from './padHeadingNavigation'
 import { scrollElementInMobilePadEditor } from './scrollMobilePadEditor'
 
@@ -70,24 +71,10 @@ const focusMediaAnchor = (editor: Editor, anchor: MediaCommentAnchor): boolean =
 
 /** Scroll to the block holding the commented text run. */
 const focusTextAnchor = (editor: Editor, anchor: TextCommentAnchor): boolean => {
-  const needle = anchor.content.trim()
-  if (!needle) return false
+  const blockPos = findTextAnchorBlockPos(editor.state.doc, anchor.content)
+  if (blockPos == null) return false
 
-  let from: number | null = null
-  editor.state.doc.descendants((node, pos) => {
-    if (from != null) return false
-    if (node.isText && node.text) {
-      const idx = node.text.indexOf(needle)
-      if (idx >= 0) {
-        from = pos + idx
-        return false
-      }
-    }
-    return true
-  })
-  if (from == null) return false
-
-  const el = elementFromDom(editor.view.domAtPos(from).node)
+  const el = elementFromDom(editor.view.nodeDOM(blockPos))
   if (!el) return false
   scrollElementIntoEditorView(el)
   return true
