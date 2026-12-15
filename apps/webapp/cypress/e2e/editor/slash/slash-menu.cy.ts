@@ -171,13 +171,13 @@ describe('Slash menu (desktop)', () => {
     cy.get('.toc__list').should('contain', 'Fresh Section')
   })
 
-  it('Picture opens the toolbar Insert media panel', () => {
+  it('Media opens the toolbar Insert media panel', () => {
     startIn('<h1>Doc</h1><p></p>')
-    cy.get(EDITOR).realType('/picture')
-    cy.get(OPTION).should('have.length', 1).first().should('have.text', 'Picture')
+    cy.get(EDITOR).realType('/video')
+    cy.get(OPTION).should('have.length', 1).first().should('have.text', 'Media')
     cy.realPress('Enter')
     cy.get(MENU).should('not.exist')
-    cy.get(EDITOR).should('not.contain', '/picture')
+    cy.get(EDITOR).should('not.contain', '/video')
     cy.get('[role="dialog"] [role="tabpanel"]').should('be.visible')
     caretBlock((block) => expect(block.textContent).to.eq(''))
   })

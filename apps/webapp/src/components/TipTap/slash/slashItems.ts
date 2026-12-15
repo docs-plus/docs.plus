@@ -8,7 +8,7 @@ import type { IconType } from 'react-icons'
 import { insertMediaOpenRequest } from '../popoverOpenRequest'
 import type { SlashItem } from './slashMenuSession'
 
-// One phone check for the sheet host and the Picture item, which switches away from that sheet.
+// One phone check for the sheet host and the Media item, which switches away from that sheet.
 export const isPhone = (): boolean => !!useStore.getState().settings.editor.isMobile
 
 // Dry-run chains cannot see their own earlier steps, so `can()` on a chained command
@@ -102,16 +102,30 @@ const SLASH_ITEMS: SlashItem[] = [
   },
   {
     id: 'picture',
-    label: 'Picture',
+    label: 'Media',
     icon: Icons.image,
-    aliases: ['image', 'img', 'media', 'photo'],
+    aliases: [
+      'image',
+      'img',
+      'media',
+      'photo',
+      'picture',
+      'video',
+      'audio',
+      'embed',
+      'youtube',
+      'vimeo',
+      'soundcloud',
+      'spotify',
+      'loom'
+    ],
     can: () => isPhone() || insertMediaOpenRequest.canRequest(),
     run: (editor) => {
       if (!isPhone()) {
         insertMediaOpenRequest.request()
         return
       }
-      // Same order as the phone toolbar image button. The slash sheet is still up, so switch.
+      // Same order as the phone toolbar media button. The slash sheet is still up, so switch.
       dismissSoftKeyboard(editor)
       useSheetStore.getState().switchSheet('mediaInsert', { editor })
     }

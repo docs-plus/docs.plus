@@ -104,7 +104,7 @@ const ToolbarMobile = () => {
         <ToolbarButton
           editor={editor}
           type="image"
-          aria-label="Insert image"
+          aria-label="Insert media"
           className={MAIN_ROW_BTN}
           onPress={(e) => {
             e.stopPropagation()
