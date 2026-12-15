@@ -1,0 +1,124 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index 309e68f..6672bc9 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -575,9 +575,34 @@ const findAbsolutePositionAfterStructuralChange = (oldDoc, newDoc, absPos) => {
+ };
+ //#endregion
+ //#region src/lib/utils/positions/isMisresolvedAfterStructuralChange.ts
++// docs.plus patch (#532): trust Yjs CRDT selection resolution when old and resolved positions stay inside the same live mapped Y.XmlElement.
++const isSameLiveBlock = (binding, relPos, oldDoc, newDoc, oldAbs, resolvedAbs) => {
++	if (binding == null || relPos == null || resolvedAbs === null || oldAbs == null || oldAbs < 0 || oldAbs > oldDoc.content.size || resolvedAbs < 0 || resolvedAbs > newDoc.content.size) return false;
++	const $old = oldDoc.resolve(oldAbs);
++	const $new = newDoc.resolve(resolvedAbs);
++	if (!$old.parent.isTextblock || !$new.parent.isTextblock) return false;
++	if ($old.parent.type !== $new.parent.type || !attrsEqual($old.parent.attrs, $new.parent.attrs)) return false;
++	const decoded = yjs.createAbsolutePositionFromRelativePosition(relPos, binding.doc);
++	if (decoded === null) return false;
++	let blockType = null;
++	if (decoded.type instanceof yjs.XmlText) {
++		if (decoded.type._item === null || decoded.type._item.deleted) return false;
++		blockType = getYParent(decoded.type._item);
++	} else if (decoded.type instanceof yjs.XmlElement) blockType = decoded.type;
++	if (!(blockType instanceof yjs.XmlElement)) return false;
++	let current = blockType;
++	while (current !== null && current !== binding.type) {
++		if (current._item === null || current._item.deleted) return false;
++		current = getYParent(current._item);
++	}
++	if (current !== binding.type) return false;
++	const mapped = binding.mapping.get(blockType);
++	return mapped === $new.parent || mapped instanceof prosemirror_model.Node && mapped.eq($new.parent);
++};
+ /** Detects a position that moved into a different block. */
+-const isMisresolvedAfterStructuralChange = (oldDoc, newDoc, oldAbs, resolvedAbs) => {
++const isMisresolvedAfterStructuralChange = (oldDoc, newDoc, oldAbs, resolvedAbs, binding, relPos) => {
+ 	if (resolvedAbs === null) return false;
++	if (isSameLiveBlock(binding, relPos, oldDoc, newDoc, oldAbs, resolvedAbs)) return false;
+ 	const $old = oldDoc.resolve(oldAbs);
+ 	const $new = newDoc.resolve(resolvedAbs);
+ 	if (!$old.parent.isTextblock) return false;
+@@ -594,8 +619,9 @@ const isMisresolvedAfterStructuralChange = (oldDoc, newDoc, oldAbs, resolvedAbs)
+ };
+ //#endregion
+ //#region src/lib/utils/positions/restoreRelativeSelection.ts
+-const recoverSelectionEndpoint = (newDoc, oldDoc, oldAbs, resolved) => {
++const recoverSelectionEndpoint = (newDoc, oldDoc, oldAbs, resolved, binding, relPos) => {
+ 	if (oldAbs == null || oldAbs < 0 || oldAbs > oldDoc.content.size) return resolved;
++	if (isSameLiveBlock(binding, relPos, oldDoc, newDoc, oldAbs, resolved)) return resolved;
+ 	if (!(resolved === null || oldAbs > 1 && resolved <= 1 || isMisresolvedAfterStructuralChange(oldDoc, newDoc, oldAbs, resolved))) return resolved;
+ 	const recovered = findAbsolutePositionAfterStructuralChange(oldDoc, newDoc, oldAbs);
+ 	return recovered !== null ? recovered : resolved;
+@@ -615,8 +641,8 @@ const restoreRelativeSelection = (tr, relSel, binding, oldDoc) => {
+ 			let anchor = relativePositionToAbsolutePosition(binding.doc, binding.type, relSel.anchor, binding.mapping);
+ 			let head = relativePositionToAbsolutePosition(binding.doc, binding.type, relSel.head, binding.mapping);
+ 			if (oldDoc != null) {
+-				anchor = recoverSelectionEndpoint(tr.doc, oldDoc, relSel.absAnchor, anchor);
+-				head = recoverSelectionEndpoint(tr.doc, oldDoc, relSel.absHead, head);
++				anchor = recoverSelectionEndpoint(tr.doc, oldDoc, relSel.absAnchor, anchor, binding, relSel.anchor);
++				head = recoverSelectionEndpoint(tr.doc, oldDoc, relSel.absHead, head, binding, relSel.head);
+ 			}
+ 			if (anchor === null) anchor = head;
+ 			if (head === null) head = anchor;
+diff --git a/dist/index.js b/dist/index.js
+index 64482fa..1382a79 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -542,9 +542,34 @@ const findAbsolutePositionAfterStructuralChange = (oldDoc, newDoc, absPos) => {
+ };
+ //#endregion
+ //#region src/lib/utils/positions/isMisresolvedAfterStructuralChange.ts
++// docs.plus patch (#532): trust Yjs CRDT selection resolution when old and resolved positions stay inside the same live mapped Y.XmlElement.
++const isSameLiveBlock = (binding, relPos, oldDoc, newDoc, oldAbs, resolvedAbs) => {
++	if (binding == null || relPos == null || resolvedAbs === null || oldAbs == null || oldAbs < 0 || oldAbs > oldDoc.content.size || resolvedAbs < 0 || resolvedAbs > newDoc.content.size) return false;
++	const $old = oldDoc.resolve(oldAbs);
++	const $new = newDoc.resolve(resolvedAbs);
++	if (!$old.parent.isTextblock || !$new.parent.isTextblock) return false;
++	if ($old.parent.type !== $new.parent.type || !attrsEqual($old.parent.attrs, $new.parent.attrs)) return false;
++	const decoded = Y.createAbsolutePositionFromRelativePosition(relPos, binding.doc);
++	if (decoded === null) return false;
++	let blockType = null;
++	if (decoded.type instanceof Y.XmlText) {
++		if (decoded.type._item === null || decoded.type._item.deleted) return false;
++		blockType = getYParent(decoded.type._item);
++	} else if (decoded.type instanceof Y.XmlElement) blockType = decoded.type;
++	if (!(blockType instanceof Y.XmlElement)) return false;
++	let current = blockType;
++	while (current !== null && current !== binding.type) {
++		if (current._item === null || current._item.deleted) return false;
++		current = getYParent(current._item);
++	}
++	if (current !== binding.type) return false;
++	const mapped = binding.mapping.get(blockType);
++	return mapped === $new.parent || mapped instanceof Node && mapped.eq($new.parent);
++};
+ /** Detects a position that moved into a different block. */
+-const isMisresolvedAfterStructuralChange = (oldDoc, newDoc, oldAbs, resolvedAbs) => {
++const isMisresolvedAfterStructuralChange = (oldDoc, newDoc, oldAbs, resolvedAbs, binding, relPos) => {
+ 	if (resolvedAbs === null) return false;
++	if (isSameLiveBlock(binding, relPos, oldDoc, newDoc, oldAbs, resolvedAbs)) return false;
+ 	const $old = oldDoc.resolve(oldAbs);
+ 	const $new = newDoc.resolve(resolvedAbs);
+ 	if (!$old.parent.isTextblock) return false;
+@@ -561,8 +586,9 @@ const isMisresolvedAfterStructuralChange = (oldDoc, newDoc, oldAbs, resolvedAbs)
+ };
+ //#endregion
+ //#region src/lib/utils/positions/restoreRelativeSelection.ts
+-const recoverSelectionEndpoint = (newDoc, oldDoc, oldAbs, resolved) => {
++const recoverSelectionEndpoint = (newDoc, oldDoc, oldAbs, resolved, binding, relPos) => {
+ 	if (oldAbs == null || oldAbs < 0 || oldAbs > oldDoc.content.size) return resolved;
++	if (isSameLiveBlock(binding, relPos, oldDoc, newDoc, oldAbs, resolved)) return resolved;
+ 	if (!(resolved === null || oldAbs > 1 && resolved <= 1 || isMisresolvedAfterStructuralChange(oldDoc, newDoc, oldAbs, resolved))) return resolved;
+ 	const recovered = findAbsolutePositionAfterStructuralChange(oldDoc, newDoc, oldAbs);
+ 	return recovered !== null ? recovered : resolved;
+@@ -582,8 +608,8 @@ const restoreRelativeSelection = (tr, relSel, binding, oldDoc) => {
+ 			let anchor = relativePositionToAbsolutePosition(binding.doc, binding.type, relSel.anchor, binding.mapping);
+ 			let head = relativePositionToAbsolutePosition(binding.doc, binding.type, relSel.head, binding.mapping);
+ 			if (oldDoc != null) {
+-				anchor = recoverSelectionEndpoint(tr.doc, oldDoc, relSel.absAnchor, anchor);
+-				head = recoverSelectionEndpoint(tr.doc, oldDoc, relSel.absHead, head);
++				anchor = recoverSelectionEndpoint(tr.doc, oldDoc, relSel.absAnchor, anchor, binding, relSel.anchor);
++				head = recoverSelectionEndpoint(tr.doc, oldDoc, relSel.absHead, head, binding, relSel.head);
+ 			}
+ 			if (anchor === null) anchor = head;
+ 			if (head === null) head = anchor;

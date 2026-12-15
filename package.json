@@ -186,7 +186,7 @@
     "@tiptap/react": "^3.33.1",
     "@tiptap/starter-kit": "^3.33.1",
     "@tiptap/suggestion": "^3.33.1",
-    "@tiptap/y-tiptap": "^3.3.0",
+    "@tiptap/y-tiptap": "3.3.0",
     "@types/jsdom": "^21.1.7",
     "@types/node": "^25.9.12",
     "@typescript-eslint/eslint-plugin": "^8.75.0",
@@ -209,6 +209,7 @@
   "patchedDependencies": {
     "@hocuspocus/extension-redis@3.4.4": "patches/@hocuspocus%2Fextension-redis@3.4.4.patch",
     "y-indexeddb@9.0.12": "patches/y-indexeddb@9.0.12.patch",
-    "@tiptap/core@3.33.1": "patches/@tiptap%2Fcore@3.33.1.patch"
+    "@tiptap/core@3.33.1": "patches/@tiptap%2Fcore@3.33.1.patch",
+    "@tiptap/y-tiptap@3.3.0": "patches/@tiptap%2Fy-tiptap@3.3.0.patch"
   }
 }
