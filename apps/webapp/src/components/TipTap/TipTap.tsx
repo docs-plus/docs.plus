@@ -13,7 +13,6 @@ import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { Subscript } from '@tiptap/extension-subscript'
 import { Superscript } from '@tiptap/extension-superscript'
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table'
-import { TextAlign } from '@tiptap/extension-text-align'
 import { Typography } from '@tiptap/extension-typography'
 import { UndoRedo } from '@tiptap/extensions'
 import { Markdown } from '@tiptap/markdown'
@@ -195,14 +194,18 @@ const Editor = ({
     }),
     // Fold is read once, when the node view is built. A phone pad flips to read mode
     // 500 ms after mount (useEditableDocControl), so its diagrams can start folded.
-    Mermaid.configure({ sanitize: sanitizeDiagramSvg, onStateChange: reportDiagramState }),
+    // On desktop, start open and remember user choice so entering Viewing mode never collapses diagrams.
+    Mermaid.configure({
+      sanitize: sanitizeDiagramSvg,
+      onStateChange: reportDiagramState,
+      ...(!isMobile ? { fold: { initial: 'open', remember: true } } : {})
+    }),
     // InlineCode (priority 101) wins backtick input + Mod-e over StarterKit's
     // `code` mark; `code` stays enabled so existing collab docs keep their marks.
     // Excluding `code` keeps toggle and Mod-e converting an old `code` span (#721).
     InlineCode.extend({ excludes: 'inlineCode code' }),
     Superscript,
     Subscript,
-    TextAlign,
     HeadingActionsExtension.configure({
       // Read-only (e.g. version history): no heading chat/comment affordances
       hoverChat: editable,

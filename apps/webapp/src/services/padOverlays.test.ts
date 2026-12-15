@@ -53,6 +53,38 @@ afterEach(() => {
 })
 
 describe('padOverlays', () => {
+  it('detects registered modal layers, native open dialogs, and aria-modal via overlayRegistry.hasActiveModal', () => {
+    expect(overlayRegistry.hasActiveModal()).toBe(false)
+
+    // Registered modal layer blocks.
+    const unregModal = registerForTest({ layer: 'modal' })
+    expect(overlayRegistry.hasActiveModal()).toBe(true)
+    unregModal()
+    expect(overlayRegistry.hasActiveModal()).toBe(false)
+
+    // Non-modal layers do not trigger hasActiveModal.
+    const unregPopover = registerForTest({ layer: 'popover' })
+    expect(overlayRegistry.hasActiveModal()).toBe(false)
+    unregPopover()
+
+    // Closed native <dialog> is ignored; <dialog open> triggers fallback.
+    const dialog = document.createElement('dialog')
+    document.body.appendChild(dialog)
+    expect(overlayRegistry.hasActiveModal()).toBe(false)
+    dialog.setAttribute('open', '')
+    expect(overlayRegistry.hasActiveModal()).toBe(true)
+    dialog.remove()
+    expect(overlayRegistry.hasActiveModal()).toBe(false)
+
+    // Unregistered [aria-modal="true"] triggers fallback.
+    const ariaModal = document.createElement('div')
+    ariaModal.setAttribute('aria-modal', 'true')
+    document.body.appendChild(ariaModal)
+    expect(overlayRegistry.hasActiveModal()).toBe(true)
+    ariaModal.remove()
+    expect(overlayRegistry.hasActiveModal()).toBe(false)
+  })
+
   it('enforces the layer blocking matrix across modal, menu, popover, passive, and native dialog fallback', () => {
     // Baseline: every scope allowed on desktop live pad.
     expect(padOverlays.canRun('chat-toggle')).toBe(true)
@@ -129,6 +161,61 @@ describe('padOverlays', () => {
 
     useChatWindowsStore.getState().setMobilePaneMode('expanded')
     expect(padOverlays.canRun('pad-find')).toBe(false)
+  })
+
+  it('gates pad-mode on modals, menus, popovers, mobile, and desktop Full Chat Mode', () => {
+    useStore.getState().setWorkspaceEditorSetting('isMobile', false)
+    desktopPadGeometryActions.syncChatOpen(false)
+    expect(padOverlays.canRun('pad-mode')).toBe(true)
+
+    const unregPassive = registerForTest({ layer: 'passive' })
+    expect(padOverlays.canRun('pad-mode')).toBe(true)
+    unregPassive()
+
+    for (const layer of ['modal', 'menu', 'popover'] as const) {
+      const unreg = registerForTest({ layer })
+      expect(padOverlays.canRun('pad-mode')).toBe(false)
+      unreg()
+    }
+
+    desktopPadGeometryActions.syncChatOpen(true, 'right')
+    expect(padOverlays.canRun('pad-mode')).toBe(true)
+
+    desktopPadGeometryActions.syncChatOpen(true, 'full')
+    expect(padOverlays.canRun('pad-mode')).toBe(false)
+
+    desktopPadGeometryActions.syncChatOpen(false)
+    useStore.getState().setWorkspaceEditorSetting('isMobile', true)
+    expect(padOverlays.canRun('pad-mode')).toBe(false)
+  })
+
+  it('suppresses desktop chat and pad-mode shortcuts during fullRead and gates full-read nav/exit by layer', () => {
+    useStore.getState().setWorkspaceEditorSetting('isMobile', false)
+    useStore.getState().setWorkspaceSetting('fullRead', true)
+
+    expect(padOverlays.canRun('chat-toggle')).toBe(false)
+    expect(padOverlays.canRun('chat-layout')).toBe(false)
+    expect(padOverlays.canRun('channel-step')).toBe(false)
+    expect(padOverlays.canRun('pad-mode')).toBe(false)
+    expect(padOverlays.canRun('command-jump')).toBe(true)
+    expect(padOverlays.canRun('full-read-nav')).toBe(true)
+    expect(padOverlays.canRun('full-read-exit')).toBe(true)
+
+    // Passive overlay (e.g. TocSectionPreview) yields Escape before full-read exit without blocking arrow nav.
+    const unregPassive = registerForTest({ layer: 'passive' })
+    expect(padOverlays.canRun('full-read-nav')).toBe(true)
+    expect(padOverlays.canRun('full-read-exit')).toBe(false)
+    unregPassive()
+
+    // Modal (e.g. PresentQrCodeDialog) blocks both full-read nav and full-read exit.
+    const unregModal = registerForTest({ layer: 'modal' })
+    expect(padOverlays.canRun('full-read-nav')).toBe(false)
+    expect(padOverlays.canRun('full-read-exit')).toBe(false)
+    unregModal()
+
+    useStore.getState().setWorkspaceSetting('fullRead', false)
+    expect(padOverlays.canRun('chat-toggle')).toBe(true)
+    expect(padOverlays.canRun('pad-mode')).toBe(true)
   })
 
   it('dismissTransient calls only dismissOnLayoutSwitch handles, isolates throws, and preserves modals and composer memory', () => {

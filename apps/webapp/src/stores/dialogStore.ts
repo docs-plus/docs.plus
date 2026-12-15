@@ -3,6 +3,7 @@ import { ReactNode } from 'react'
 import { immer } from 'zustand/middleware/immer'
 
 export interface DialogConfig {
+  id?: string
   size?: ModalSize
   align?: ModalAlign
   className?: string

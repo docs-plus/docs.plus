@@ -1,4 +1,4 @@
-import { shareOpenRequest } from '@components/TipTap/popoverOpenRequest'
+import { openPadSurface } from '@services/padSurfaceOpener'
 import { useAuthStore, useStore } from '@stores'
 import {
   formatGeneralAccessLabel,
@@ -28,7 +28,7 @@ export function DocumentAccessIndicator({ onClick, className }: Props) {
 
   const label = formatGeneralAccessLabel(generalAccess)
   const Icon = getGeneralAccessIcon(generalAccess)
-  const handleClick = onClick ?? (isOwner ? () => shareOpenRequest.request() : undefined)
+  const handleClick = onClick ?? (isOwner ? () => openPadSurface('share') : undefined)
 
   const content = (
     <>

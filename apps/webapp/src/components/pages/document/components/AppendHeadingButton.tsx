@@ -1,13 +1,13 @@
 import Button from '@components/ui/Button'
 import { useModal } from '@components/ui/ModalDrawer'
 import { Icons } from '@icons'
+import {
+  canDesktopEditorBeEditable,
+  selectDesktopEditorEditable
+} from '@services/desktopReadingMode'
 import { useAuthStore, useStore } from '@stores'
 import { TIPTAP_NODES } from '@types'
-import {
-  isDocumentEditingLocked,
-  selectCallerUserId,
-  selectDocumentEditingLocked
-} from '@utils/documentAccessPolicy'
+import { selectCallerUserId } from '@utils/documentAccessPolicy'
 import { scrollToHeading } from '@utils/padHeadingNavigation'
 import React, { useCallback } from 'react'
 
@@ -52,17 +52,15 @@ const findNewHeadingId = (doc: any, insertPosition: number): string | null => {
 const AppendHeadingButton = ({ className }: { className: string }) => {
   const isMobile = useStore((state) => state.settings.editor.isMobile)
   const callerUserId = useAuthStore(selectCallerUserId)
-  const editingLocked = useStore((state) =>
-    selectDocumentEditingLocked(state.settings, callerUserId)
-  )
+  const canEdit = useStore((state) => selectDesktopEditorEditable(state.settings, callerUserId))
   const closeModal = useModal()?.close
 
   const appendHeadingToEnd = useCallback(() => {
     const editor = useStore.getState().settings.editor.instance
     if (!editor) return
     // insertContentAt mutates even a non-editable editor, so bail before it
-    // when read-only enforcement or the content-fork freeze has locked the doc.
-    if (isDocumentEditingLocked()) return
+    // when read-only enforcement, content-fork freeze, or desktop Viewing mode blocks edits.
+    if (!canDesktopEditorBeEditable()) return
 
     const emptyParagraphs = Array(5).fill({
       type: TIPTAP_NODES.PARAGRAPH_TYPE
@@ -89,7 +87,7 @@ const AppendHeadingButton = ({ className }: { className: string }) => {
     handlePostInsertionActions(editor, selectionPos)
   }, [isMobile, closeModal])
 
-  if (editingLocked) return null
+  if (!canEdit) return null
 
   return (
     <div className={`p-3 ${className}`}>

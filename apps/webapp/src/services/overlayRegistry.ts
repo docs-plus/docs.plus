@@ -48,6 +48,19 @@ export function hasLayer(...targetLayers: OverlayLayer[]): boolean {
   return targetLayers.some((layer) => layers[layer].size > 0)
 }
 
+/**
+ * True when any registered `'modal'` layer is open, or when an unregistered native
+ * `<dialog open>` / third-party `[aria-modal="true"]` is mounted in the DOM.
+ * Evaluated lazily after shortcut key match (zero cost on typing).
+ */
+export function hasActiveModal(
+  doc?: { querySelector?: (selector: string) => Element | null } | null
+): boolean {
+  if (hasLayer('modal')) return true
+  const targetDoc = doc !== undefined ? doc : typeof document !== 'undefined' ? document : null
+  return Boolean(targetDoc?.querySelector?.('dialog[open], [aria-modal="true"]'))
+}
+
 /** Dismisses registered `dismissOnLayoutSwitch` overlays across `menu`, `popover`, and `passive`. */
 export function dismissTransient(): void {
   for (const layer of ['menu', 'popover', 'passive'] as const) {
@@ -65,6 +78,7 @@ export function dismissTransient(): void {
 export const overlayRegistry = {
   register,
   hasLayer,
+  hasActiveModal,
   dismissTransient
 }
 

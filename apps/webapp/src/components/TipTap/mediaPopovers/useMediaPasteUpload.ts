@@ -1,7 +1,7 @@
 import { isVisitor } from '@components/auth/isVisitor'
+import { canDesktopEditorBeEditable } from '@services/desktopReadingMode'
 import { useStore } from '@stores'
 import type { Editor } from '@tiptap/core'
-import { isDocumentEditingLocked } from '@utils/documentAccessPolicy'
 import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
 import { useEffect } from 'react'
 
@@ -25,7 +25,12 @@ export function useMediaPasteUpload(editor: Editor | null | undefined): void {
     const handleEditorFileUpload = (event: Event) => {
       if (!(event instanceof CustomEvent)) return
       const { files, editor: eventEditor } = event.detail as EditorFileUploadEventDetail
-      if (eventEditor !== editor || !files?.length || !docMetadata || isDocumentEditingLocked()) {
+      if (
+        eventEditor !== editor ||
+        !files?.length ||
+        !docMetadata ||
+        !canDesktopEditorBeEditable()
+      ) {
         return
       }
       if (isVisitor()) {

@@ -8,9 +8,10 @@ import { useHeadingScrollSpy } from '@components/toc/hooks/useHeadingScrollSpy'
 import { TocTickRail } from '@components/toc/TocTickRail'
 import ResizeHandle from '@components/ui/ResizeHandle'
 import { useDesktopPadGeometry, useDesktopPadShell } from '@services/desktopPadGeometry'
+import { selectIsDesktopViewingMode, useViewingModeEditGuard } from '@services/desktopReadingMode'
 import { headingChat } from '@services/headingChat'
-import { useStore } from '@stores'
-import { resolveGeneralAccess } from '@utils/documentAccessPolicy'
+import { useAuthStore, useStore } from '@stores'
+import { resolveGeneralAccess, selectCallerUserId } from '@utils/documentAccessPolicy'
 import { isSessionExpired, shouldShowSyncErrorWhileLoading } from '@utils/providerCollabStatus'
 import { TOC_RAIL_WIDTH } from '@utils/resolveDesktopPadGeometry'
 import { twMerge } from '@utils/twMerge'
@@ -18,6 +19,7 @@ import { memo, type RefObject, useEffect, useMemo, useRef, useState } from 'reac
 
 import { useDesktopChatShortcuts } from '../hooks/useDesktopChatShortcuts'
 import EditorContent from './EditorContent'
+import { FirstVisitBanner } from './FirstVisitBanner'
 import { PadQrCode } from './PadQrCode'
 import SessionExpiredBanner from './SessionExpiredBanner'
 import { PAD_MAIN_ID } from './SkipToPadMain'
@@ -34,6 +36,7 @@ const DesktopPadEditor = memo(function DesktopPadEditor({
       id={PAD_MAIN_ID}
       tabIndex={-1}
       className="editorWrapper scrollbar-custom flex h-full min-w-0 grow scrollbar-thin flex-col items-center overflow-y-auto scroll-smooth border-t-0 bg-[var(--pad-well)] px-3 py-4 outline-none sm:px-6 sm:py-6">
+      <FirstVisitBanner />
       <EditorContent className="mb-12 border-t-0 px-6 pt-8 sm:mb-0 sm:p-8" />
     </main>
   )
@@ -85,7 +88,10 @@ const DesktopEditor = () => {
   const editorWrapperRef = useRef<HTMLDivElement>(null)
   const padPaneRef = useRef<HTMLDivElement>(null)
   const toolbarsRef = useRef<HTMLDivElement>(null)
+  const callerUserId = useAuthStore(selectCallerUserId)
   const documentId = useStore((state) => state.settings.metadata?.documentId)
+  const fullRead = useStore((state) => state.settings.fullRead)
+  const isViewing = useStore((state) => selectIsDesktopViewingMode(state.settings, callerUserId))
   const isPrivate = useStore((state) => resolveGeneralAccess(state.settings.metadata) === 'invite')
   const showLoadingSyncError = useStore(
     (state) =>
@@ -125,13 +131,15 @@ const DesktopEditor = () => {
     }
   }, [isFullChat, showLoadingSyncError])
 
+  const showTickRail = effectiveIsRail || fullRead
+  const isToolbarHidden = isFullChat || fullRead
+
   const tocHeightClass =
-    effectiveIsRail || isTocSettlingToRail
-      ? 'h-[calc(100%-var(--chat-panel-height,0px))]'
-      : 'h-full'
+    showTickRail || isTocSettlingToRail ? 'h-[calc(100%-var(--chat-panel-height,0px))]' : 'h-full'
 
   useHeadingScrollSpy(editorWrapperRef, { paused: isFullChat })
   useDesktopChatShortcuts()
+  useViewingModeEditGuard(editorWrapperRef, { enabled: isViewing && !isFullChat && !fullRead })
 
   const tocWidthVar = `var(--toc-width, ${effectiveTocWidth}px)`
 
@@ -168,11 +176,11 @@ const DesktopEditor = () => {
       <div
         ref={toolbarsRef}
         className={
-          isFullChat
+          isToolbarHidden
             ? 'hidden'
             : 'toolbars bg-base-100 border-base-300 fixed bottom-0 z-[9] h-auto w-full border-t sm:relative sm:block sm:border-t-0'
         }>
-        <EditorToolbar qr={qr} isHidden={isFullChat} />
+        <EditorToolbar qr={qr} isHidden={isToolbarHidden} />
       </div>
 
       <div
@@ -189,22 +197,22 @@ const DesktopEditor = () => {
             <DesktopPadFind />
             <div className="relative flex min-h-0 min-w-0 flex-1 flex-row-reverse">
               <DesktopPadEditor wrapperRef={editorWrapperRef} />
-              {effectiveIsRail && (
+              {showTickRail && (
                 <div
                   className="tableOfContents relative z-[42] h-[calc(100%-var(--chat-panel-height,0px))] max-h-full min-h-0 min-w-0 shrink-0 bg-[var(--pad-well)]"
                   style={{ width: TOC_RAIL_WIDTH }}>
                   <TocTickRail onOpenWide={openWideToc} />
                 </div>
               )}
-              {isQrShown && <PadQrCode />}
+              {isQrShown && !fullRead && <PadQrCode />}
             </div>
           </div>
 
-          <DesktopPadChat />
-          <DesktopFloatingChatTray />
+          {!fullRead && <DesktopPadChat />}
+          {!fullRead && <DesktopFloatingChatTray />}
         </div>
 
-        {!effectiveIsRail && (
+        {!showTickRail && (
           <>
             {tocColumn}
             <div

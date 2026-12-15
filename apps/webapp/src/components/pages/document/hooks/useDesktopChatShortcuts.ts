@@ -16,28 +16,20 @@ import {
   useChatWindowsStore,
   useStore
 } from '@stores'
-import { isModCodeShortcut } from '@utils/platform'
+import { isEditableShortcutTarget, matchesShortcut, SHORTCUTS } from '@utils/shortcuts'
 import { useEffect } from 'react'
 
 /**
- * Alt/Option+Arrow channel switcher guard: bail out on any native form control or
- * contenteditable surface (including `PadTitle`'s `DocTitle` and the pad editor),
- * allow-listing ONLY an empty chat composer `.ProseMirror`.
+ * Allowlist predicate for `isEditableShortcutTarget`: permits Alt/Option+Arrow channel stepping
+ * ONLY inside an empty chat composer `.ProseMirror`, blocking native form controls, `DocTitle`,
+ * the pad editor, and non-empty composer drafts.
  */
-function isEditableBlockingChannelStep(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) return false
-  if (target.closest('input, textarea, select')) return true
-  const editable = target.closest('[contenteditable="true"]')
-  if (!editable) return false
-
-  if (editable.closest('[data-chatroom-editor]')) {
-    const windowEl = editable.closest<HTMLElement>('[data-chat-window-id]')
-    const windowId = windowEl?.dataset.chatWindowId ?? DOCKED_WINDOW_ID
-    const composer = composerEditorRegistry.get(windowId)
-    return !composer || composer.isDestroyed || !composer.isEmpty
-  }
-
-  return true
+function isEmptyComposerHost(editableHost: Element): boolean {
+  if (!editableHost.closest('[data-chatroom-editor]')) return false
+  const windowEl = editableHost.closest<HTMLElement>('[data-chat-window-id]')
+  const windowId = windowEl?.dataset.chatWindowId ?? DOCKED_WINDOW_ID
+  const composer = composerEditorRegistry.get(windowId)
+  return Boolean(composer && !composer.isDestroyed && composer.isEmpty)
 }
 
 /**
@@ -60,7 +52,7 @@ export function useDesktopChatShortcuts(): void {
       if (event.isComposing || event.repeat) return
 
       // 1. Mod + Shift + . (Period): toggle chat open/closed (suppressed when a modal is open).
-      if (isModCodeShortcut(event, 'Period', { shift: true })) {
+      if (matchesShortcut(event, SHORTCUTS.chatToggle)) {
         if (!padOverlays.canRun('chat-toggle')) return
         event.preventDefault()
 
@@ -74,10 +66,7 @@ export function useDesktopChatShortcuts(): void {
       }
 
       // 2. Mod + Shift + Enter (or NumpadEnter): capture ahead of TipTap HardBreak; toggle Full Chat Mode.
-      if (
-        isModCodeShortcut(event, 'Enter', { shift: true }) ||
-        isModCodeShortcut(event, 'NumpadEnter', { shift: true })
-      ) {
+      if (matchesShortcut(event, SHORTCUTS.chatFull)) {
         if (!padOverlays.canRun('chat-layout')) return
 
         event.preventDefault()
@@ -99,7 +88,7 @@ export function useDesktopChatShortcuts(): void {
       }
 
       // 2b. Mod + Shift + , (Comma): toggle Channel details in Full Chat Mode.
-      if (isModCodeShortcut(event, 'Comma', { shift: true })) {
+      if (matchesShortcut(event, SHORTCUTS.chatDetails)) {
         if (useDesktopPadGeometry.getState().effectiveLayout !== 'full') return
         if (!padOverlays.canRun('chat-layout')) return
 
@@ -110,16 +99,14 @@ export function useDesktopChatShortcuts(): void {
       }
 
       // 3. Alt/Option (+ Shift) + ArrowUp/ArrowDown: step visible or unread channels.
-      if (
-        event.altKey &&
-        !event.metaKey &&
-        !event.ctrlKey &&
-        (event.key === 'ArrowUp' || event.key === 'ArrowDown')
-      ) {
+      const isUnreadStep = matchesShortcut(event, SHORTCUTS.channelStepUnread)
+      if (isUnreadStep || matchesShortcut(event, SHORTCUTS.channelStep)) {
         const currentHeadingId = selectDockedHeadingId(useChatWindowsStore.getState())
         if (!currentHeadingId) return
         if (!padOverlays.canRun('channel-step')) return
-        if (isEditableBlockingChannelStep(event.target)) return
+        if (isEditableShortcutTarget(event.target, { allowContentEditable: isEmptyComposerHost })) {
+          return
+        }
 
         const editor = useStore.getState().settings.editor.instance
         if (!editor || editor.isDestroyed) return
@@ -128,7 +115,7 @@ export function useDesktopChatShortcuts(): void {
         const workspaceId = selectDocumentId(useStore.getState())
         const direction: 1 | -1 = event.key === 'ArrowDown' ? 1 : -1
 
-        const nextId = event.shiftKey
+        const nextId = isUnreadStep
           ? findNextUnreadChannelId(
               editor.state.doc,
               workspaceId,
@@ -149,7 +136,7 @@ export function useDesktopChatShortcuts(): void {
           kind: 'heading',
           headingId: nextId,
           focusComposer: fromComposer,
-          unfoldAncestors: event.shiftKey,
+          unfoldAncestors: isUnreadStep,
           syncUrl: 'replace'
         })
 

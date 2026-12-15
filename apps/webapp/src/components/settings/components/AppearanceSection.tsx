@@ -1,13 +1,17 @@
+import Button from '@components/ui/Button'
+import { openShortcutsHelpDialog } from '@components/ui/dialogs/ShortcutsHelpDialog'
 import { ListGroupLabel } from '@components/ui/ListGroupLabel'
 import { ToggleRow } from '@components/ui/ToggleRow'
+import { useShortcutPlatform } from '@hooks/useShortcutHint'
 import {
   PREFERENCE_TO_THEME,
   type ThemePreference,
   useLinkPreviewStore,
   useThemeStore
 } from '@stores'
+import { formatShortcut, SHORTCUTS } from '@utils/shortcuts'
 import { useRef } from 'react'
-import { LuCheck, LuLink, LuPalette } from 'react-icons/lu'
+import { LuCheck, LuKeyboard, LuLink, LuPalette } from 'react-icons/lu'
 
 import {
   DARK_THEMES,
@@ -100,6 +104,7 @@ const AppearanceSection = () => {
   const setPasteTitles = useLinkPreviewStore((s) => s.setPasteTitles)
   const padPasteTitles = useLinkPreviewStore((s) => s.padPasteTitles)
   const setPadPasteTitles = useLinkPreviewStore((s) => s.setPadPasteTitles)
+  const platform = useShortcutPlatform()
   const groupRef = useRef<HTMLDivElement>(null)
 
   // Roving tabindex: arrows move selection + focus through the flat order.
@@ -115,6 +120,8 @@ const AppearanceSection = () => {
   }
 
   const systemSelected = preference === 'system'
+  const flipThemeShortcut = formatShortcut(SHORTCUTS.flipTheme, platform)
+  const helpShortcut = formatShortcut(SHORTCUTS.help, platform)
 
   return (
     <div className="space-y-4 motion-safe:animate-[doc-content-in_180ms_ease-out_both]">
@@ -122,8 +129,14 @@ const AppearanceSection = () => {
         <SettingsCardHeader
           icon={LuPalette}
           title="Theme"
-          description="Choose a look, or match your device."
-        />
+          description="Choose a look, or match your device.">
+          <span className="text-meta text-base-content/60 ms-auto hidden items-center gap-1.5 sm:inline-flex">
+            <span>Flip theme</span>
+            <kbd className="rounded-field border-base-300 bg-base-200 text-base-content border px-1.5 py-0.5 font-mono text-xs leading-tight font-medium">
+              {flipThemeShortcut}
+            </kbd>
+          </span>
+        </SettingsCardHeader>
 
         <div ref={groupRef} role="radiogroup" aria-label="Theme">
           {/* System — a policy, not a palette, so it reads as a full-width row. */}
@@ -199,7 +212,7 @@ const AppearanceSection = () => {
           <ToggleRow
             id="link-previews-paste"
             label={PASTE_TITLES_LABEL}
-            description={pasteTitlesHelp()}
+            description={pasteTitlesHelp(platform)}
             checked={pasteTitles}
             onChange={setPasteTitles}
           />
@@ -210,6 +223,32 @@ const AppearanceSection = () => {
             checked={padPasteTitles}
             onChange={setPadPasteTitles}
           />
+        </div>
+      </SettingsCard>
+
+      <SettingsCard>
+        <div className="flex flex-wrap items-center gap-3">
+          <SettingsCardHeader
+            icon={LuKeyboard}
+            title="Shortcuts"
+            description={
+              <>
+                View shortcuts for editing, reading, and chat.
+                <span className="hidden sm:inline">
+                  {' '}
+                  Press{' '}
+                  <kbd className="rounded-field border-base-300 bg-base-200 text-base-content border px-1.5 py-0.5 font-mono text-xs leading-tight font-medium">
+                    {helpShortcut}
+                  </kbd>{' '}
+                  anytime.
+                </span>
+              </>
+            }
+            className="mb-0 min-w-[12rem] flex-1"
+          />
+          <Button variant="quiet" className="shrink-0" onClick={openShortcutsHelpDialog}>
+            Keyboard shortcuts
+          </Button>
         </div>
       </SettingsCard>
     </div>

@@ -3,7 +3,12 @@ import { Tooltip } from '@components/ui/Tooltip'
 import { Icons } from '@icons'
 import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { useSectionChanges } from '@services/sectionChanges'
-import { selectDockedHeadingId, useChatWindowsStore, useFocusedHeadingStore } from '@stores'
+import {
+  selectDockedHeadingId,
+  useChatWindowsStore,
+  useFocusedHeadingStore,
+  useStore
+} from '@stores'
 import type { TocItem } from '@types'
 import { MOTION_OVERLAY_IN_MS, prefersReducedMotion } from '@utils/motion'
 import { twMerge } from '@utils/twMerge'
@@ -403,6 +408,7 @@ function tickKind(args: {
 
 export function TocTickRail({ onOpenWide }: { onOpenWide: () => void }) {
   const { items } = useToc()
+  const fullRead = useStore((state) => state.settings.fullRead)
   const changedTocIds = useSectionChanges((s) => s.changedTocIds)
   const navRef = useRef<HTMLElement>(null)
   const onNavResizeRef = useRef<(() => void) | null>(null)
@@ -495,18 +501,20 @@ export function TocTickRail({ onOpenWide }: { onOpenWide: () => void }) {
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col">
-      <div className="flex shrink-0 justify-center pt-1.5 pb-0.5 motion-safe:animate-[doc-content-in_120ms_ease-out_both]">
-        <Tooltip title="Show table of contents" placement="right">
-          <button
-            type="button"
-            aria-label="Show table of contents"
-            data-toc-rail-reopen
-            className="btn btn-ghost btn-square text-base-content/60 hover:text-base-content size-7 min-h-7 min-w-7 p-0"
-            onClick={onOpenWide}>
-            <Icons.tableOfContents size={16} className="stroke-[1.75]" aria-hidden />
-          </button>
-        </Tooltip>
-      </div>
+      {!fullRead && (
+        <div className="flex shrink-0 justify-center pt-1.5 pb-0.5 motion-safe:animate-[doc-content-in_120ms_ease-out_both]">
+          <Tooltip title="Show table of contents" placement="right">
+            <button
+              type="button"
+              aria-label="Show table of contents"
+              data-toc-rail-reopen
+              className="btn btn-ghost btn-square text-base-content/60 hover:text-base-content size-7 min-h-7 min-w-7 p-0"
+              onClick={onOpenWide}>
+              <Icons.tableOfContents size={16} className="stroke-[1.75]" aria-hidden />
+            </button>
+          </Tooltip>
+        </div>
+      )}
       <nav
         ref={navRef}
         aria-label="Table of contents"
@@ -526,7 +534,7 @@ export function TocTickRail({ onOpenWide }: { onOpenWide: () => void }) {
             {visible.slice(start, end).map((item, offset) => {
               const index = start + offset
               const kind = tickKind({
-                isChatOpen: chatTickId === item.id,
+                isChatOpen: !fullRead && chatTickId === item.id,
                 isOpen: hover.id === item.id || previewId === item.id,
                 isFocused: spyTickId === item.id,
                 neighbor: hoverIndex >= 0 ? neighborKind(Math.abs(index - hoverIndex)) : null
@@ -544,7 +552,7 @@ export function TocTickRail({ onOpenWide }: { onOpenWide: () => void }) {
                     id={item.id}
                     label={tickLabel(item)}
                     kind={kind}
-                    isChanged={changedTickIds.has(item.id)}
+                    isChanged={!fullRead && changedTickIds.has(item.id)}
                     grow={grow}
                     durationMs={isProximity ? proximityDurationMs : 0}
                     preview={preview}
@@ -558,7 +566,8 @@ export function TocTickRail({ onOpenWide }: { onOpenWide: () => void }) {
       <TocSectionPreview
         headingId={previewId}
         label={previewLabel}
-        sectionEdited={previewId != null && changedTickIds.has(previewId)}
+        sectionEdited={!fullRead && previewId != null && changedTickIds.has(previewId)}
+        fullRead={fullRead}
         referenceEl={previewAnchor}
         api={preview}
         cardRef={cardRef}

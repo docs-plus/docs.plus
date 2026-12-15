@@ -19,10 +19,14 @@ type EditorSettings = {
   isEditable: boolean
 }
 
+export type PadMode = 'editing' | 'viewing'
+
 export type Workspace = {
   /** Outside an open pad this is `NO_DOCUMENT`; check `documentId` before trusting it. */
   metadata: DocumentMetadata
   providerStatus: ProviderStatus
+  /** Epoch ms stamped on server `document:saved`; reset to `null` on destroy or document switch. */
+  lastSavedAt: number | null
   // Set by onContentError: distinguishes a permanent schema/version freeze from
   // a transient network 'error' so the status chip can prompt a reload.
   contentForkError?: boolean
@@ -31,6 +35,10 @@ export type Workspace = {
   mirrorWriteFailed?: boolean
   /** True after terminal access removal (4409 / accessRemoved); drives the blocking dialog. */
   accessRemoved?: boolean
+  /** Axis 2 personal desktop mode; never written or cleared by Axis 1 access/connection locks. */
+  padMode: PadMode
+  /** Session-only Read full screen state (#614); never persisted in localStorage. */
+  fullRead: boolean
   editor: EditorSettings
   hocuspocusProvider?: any
   /** Mirrored from the provider on `authenticated` so edit-lock selectors react. */
@@ -61,6 +69,9 @@ const workspaceStore = immer<IWorkspaceStore>((set, get) => ({
   settings: {
     metadata: NO_DOCUMENT,
     providerStatus: 'saved',
+    lastSavedAt: null,
+    padMode: 'editing',
+    fullRead: false,
     editor: {
       instance: undefined,
       providerSyncing: true,

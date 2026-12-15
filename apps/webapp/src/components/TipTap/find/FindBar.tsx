@@ -7,7 +7,7 @@ import { padOverlays } from '@services/padOverlays'
 import { selectPadOwnsKeyboard, useChatWindowsStore } from '@stores'
 import type { Editor, EditorEvents } from '@tiptap/core'
 import { MOTION_OVERLAY_OUT_MS } from '@utils/motion'
-import { isModShortcut } from '@utils/platform'
+import { isModShortcut, matchesShortcut, SHORTCUTS } from '@utils/shortcuts'
 import { twMerge } from '@utils/twMerge'
 import debounce from 'lodash/debounce'
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -60,7 +60,9 @@ function nextStatus(prev: FindStatus, next: FindStatus): FindStatus {
 }
 
 const isStepKey = (event: KeyboardEvent): boolean =>
-  isModShortcut(event, 'g') || isModShortcut(event, 'g', { shift: true }) || event.key === 'F3'
+  isModShortcut(event, 'g', { repeat: true }) ||
+  isModShortcut(event, 'g', { shift: true, repeat: true }) ||
+  event.key === 'F3'
 
 // Keeps focus (and the phone keyboard) in the find input when a bar button is pressed.
 const keepInputFocus = (event: React.MouseEvent) => event.preventDefault()
@@ -166,7 +168,7 @@ const FindBar = ({ editor, variant }: { editor: Editor; variant: 'desktop' | 'mo
   useEffect(() => {
     const onKeyDownCapture = (event: KeyboardEvent) => {
       if (editor.isDestroyed) return
-      if (isModShortcut(event, 'f')) {
+      if (matchesShortcut(event, SHORTCUTS.find, { repeat: true })) {
         if (!padOverlays.canRun('pad-find')) return
         event.preventDefault()
         if (event.repeat) return
@@ -277,7 +279,8 @@ const FindBar = ({ editor, variant }: { editor: Editor; variant: 'desktop' | 'mo
       <ToolbarDivider />
       <ToolbarButton
         aria-label="Previous match"
-        tooltip={isDesktop ? 'Previous match (⇧+Enter)' : undefined}
+        tooltip={isDesktop ? 'Previous match' : undefined}
+        shortcut={isDesktop ? SHORTCUTS.findPrev : undefined}
         disabled={noHits}
         onMouseDown={keepInputFocus}
         onPress={() => step(-1)}>
@@ -285,7 +288,8 @@ const FindBar = ({ editor, variant }: { editor: Editor; variant: 'desktop' | 'mo
       </ToolbarButton>
       <ToolbarButton
         aria-label="Next match"
-        tooltip={isDesktop ? 'Next match (Enter)' : undefined}
+        tooltip={isDesktop ? 'Next match' : undefined}
+        shortcut={isDesktop ? SHORTCUTS.findNext : undefined}
         disabled={noHits}
         onMouseDown={keepInputFocus}
         onPress={() => step(1)}>
@@ -293,7 +297,8 @@ const FindBar = ({ editor, variant }: { editor: Editor; variant: 'desktop' | 'mo
       </ToolbarButton>
       <ToolbarButton
         aria-label="Close find"
-        tooltip={isDesktop ? 'Close (Esc)' : undefined}
+        tooltip={isDesktop ? 'Close' : undefined}
+        shortcut={isDesktop ? SHORTCUTS.escape : undefined}
         onPress={close}>
         <Icons.close size={ICON_SIZE} />
       </ToolbarButton>

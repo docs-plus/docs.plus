@@ -7,6 +7,7 @@ import {
 } from '@components/ui/ContextMenu'
 import { Icons } from '@icons'
 import { channelUnread, useChannelUnread } from '@services/channelUnread'
+import { selectDesktopEditorEditable } from '@services/desktopReadingMode'
 import { headingChat } from '@services/headingChat'
 import { useSectionChanges } from '@services/sectionChanges'
 import {
@@ -16,7 +17,7 @@ import {
   useChatWindowsStore,
   useStore
 } from '@stores'
-import { selectCallerUserId, selectDocumentEditingLocked } from '@utils/documentAccessPolicy'
+import { selectCallerUserId } from '@utils/documentAccessPolicy'
 import { arriveAtHeading } from '@utils/padHeadingNavigation'
 import { Fragment, type ReactNode } from 'react'
 import type { IconType } from 'react-icons'
@@ -68,7 +69,7 @@ function TocContextMenuBody({
   const { isFullChat, onToggle } = useTocSurface()
   const editor = useStore((s) => s.settings.editor.instance)
   const profileId = useAuthStore(selectCallerUserId)
-  const locked = useStore((s) => selectDocumentEditingLocked(s.settings, profileId))
+  const canEdit = useStore((s) => selectDesktopEditorEditable(s.settings, profileId))
   const isChatOpen = useChatWindowsStore(
     (s) => s.docked?.headingId === headingId && s.mobilePaneMode !== 'closed'
   )
@@ -87,7 +88,7 @@ function TocContextMenuBody({
   const canFold = Boolean(
     editor && !editor.isDestroyed && (!isOpen || editor.can().toggleFold(headingId))
   )
-  const canDelete = !isFullChat && !locked && canDeleteSection(editor, headingId)
+  const canDelete = !isFullChat && canEdit && canDeleteSection(editor, headingId)
 
   const foldItem: MenuEntry = {
     key: 'fold',

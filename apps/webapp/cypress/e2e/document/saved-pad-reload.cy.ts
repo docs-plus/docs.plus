@@ -80,7 +80,9 @@ describe('edits on a saved pad reach the Postgres head (full stack)', () => {
         expect(collab, 'collab sockets').to.have.length.greaterThan(0)
         collab.forEach((ws) => ws.close())
       })
-      cy.get('[role="status"][aria-label="Offline"]', { timeout: 10000 }).should('exist')
+      cy.get('button[aria-label="Offline. Open version history"]', { timeout: 10000 }).should(
+        'exist'
+      )
       pad().click().realType(token)
       pad().should('contain.text', token)
 

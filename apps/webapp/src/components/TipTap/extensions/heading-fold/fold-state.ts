@@ -25,8 +25,8 @@ export const headingFoldPluginKey = new PluginKey<HeadingFoldState>('headingFold
 
 export const FOLD_CARET_LIFT_META = 'headingFoldCaretLift'
 
-/** Highest-priority override wins: `'history-section' > 'filter'`. */
-const OVERRIDE_PRIORITY: readonly FoldOverrideOwner[] = ['history-section', 'filter']
+/** Highest-priority override wins: `'full-read' > 'history-section' > 'filter'`. */
+const OVERRIDE_PRIORITY: readonly FoldOverrideOwner[] = ['full-read', 'history-section', 'filter']
 
 export const EMPTY_SET: ReadonlySet<string> = new Set<string>()
 export const EMPTY_METRICS: ReadonlyMap<string, FoldMetrics> = new Map()

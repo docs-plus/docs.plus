@@ -36,7 +36,7 @@ export interface PaperFoldAnimationHandle {
   getCurrentState: () => FoldLiveState
 }
 
-export type FoldOverrideOwner = 'filter' | 'history-section'
+export type FoldOverrideOwner = 'filter' | 'history-section' | 'full-read'
 export type TransientRevealOwner = 'caret-find'
 
 export interface ToggleFoldOptions {
@@ -112,7 +112,7 @@ export interface HeadingFoldState {
   baseFolded: ReadonlySet<string>
   /** Session-only reveals (heading links / step jumps) subtracted from `baseFolded` when no override is active. */
   sessionRevealed: ReadonlySet<string>
-  /** Session-only overrides replacing `baseFolded \ sessionRevealed`. Precedence: `'history-section' > 'filter'`. */
+  /** Session-only overrides replacing `baseFolded \ sessionRevealed`. Precedence: `'full-read' > 'history-section' > 'filter'`. */
   overrides: ReadonlyMap<FoldOverrideOwner, ReadonlySet<string>>
   /** Transient reveals subtracted last on top of whichever baseline is active (e.g. `'caret-find'`). */
   transientReveal: ReadonlyMap<TransientRevealOwner, ReadonlySet<string>>

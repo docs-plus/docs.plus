@@ -14,6 +14,7 @@ import { Placeholder } from '@tiptap/extensions'
 import { Editor, useEditor } from '@tiptap/react'
 import { StarterKit } from '@tiptap/starter-kit'
 import { TIPTAP_NODES } from '@types'
+import { isModShortcut } from '@utils/shortcuts'
 import bash from 'highlight.js/lib/languages/bash'
 import css from 'highlight.js/lib/languages/css'
 import js from 'highlight.js/lib/languages/javascript'
@@ -149,7 +150,8 @@ export const useTiptapEditor = ({
       shouldRerenderOnTransaction: false,
       editorProps: {
         handleKeyDown: (view, event) => {
-          if (event.key === 'Enter' && event.metaKey) return false
+          // Mod+Enter (Cmd+Enter on Apple, Ctrl+Enter on Win/Linux) falls through symmetrically to TipTap.
+          if (isModShortcut(event, 'Enter', { repeat: true })) return false
           if (event.key !== 'Enter') return false
 
           // C4: Alt+Enter inside a link falls through to the extension's keymap, which opens it.

@@ -1,8 +1,9 @@
 import { PanelSurfaceShell } from '@components/PanelSurfaceShell'
 import { PanelTabBar } from '@components/ui/PanelTabBar'
 import { usePopoverState } from '@components/ui/Popover'
+import { selectDesktopEditorEditable } from '@services/desktopReadingMode'
 import { useAuthStore, useStore } from '@stores'
-import { selectCallerUserId, selectDocumentEditingLocked } from '@utils/documentAccessPolicy'
+import { selectCallerUserId } from '@utils/documentAccessPolicy'
 import { useEffect, useRef } from 'react'
 
 import { MEDIA_INSERT_TABS } from './mediaInsert'
@@ -13,19 +14,18 @@ import { useMediaInsert } from './useMediaInsert'
 const MediaInsertPanel = () => {
   const editor = useStore((state) => state.settings.editor.instance)
   const callerUserId = useAuthStore(selectCallerUserId)
-  const editingLocked = useStore((state) =>
-    selectDocumentEditingLocked(state.settings, callerUserId)
-  )
+  const canEdit = useStore((state) => selectDesktopEditorEditable(state.settings, callerUserId))
+  const disabled = !canEdit
   const { close } = usePopoverState()
   const { tab, setTab, url, setUrl, detectedType, inserting, submitUrl, submitFile } =
     useMediaInsert(editor ?? null, { onInserted: close })
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    if (editingLocked) return
+    if (disabled) return
     const timer = setTimeout(() => inputRef.current?.focus(), 200)
     return () => clearTimeout(timer)
-  }, [tab, editingLocked])
+  }, [tab, disabled])
 
   return (
     <PanelSurfaceShell variant="popover" title="Insert media">
@@ -39,10 +39,10 @@ const MediaInsertPanel = () => {
             onSubmit={submitUrl}
             detectedType={detectedType}
             loading={inserting}
-            disabled={editingLocked}
+            disabled={disabled}
           />
         ) : (
-          <MediaUploadDropzone onFile={submitFile} disabled={editingLocked} />
+          <MediaUploadDropzone onFile={submitFile} disabled={disabled} />
         )}
       </div>
     </PanelSurfaceShell>

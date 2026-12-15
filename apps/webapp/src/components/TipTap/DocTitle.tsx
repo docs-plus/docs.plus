@@ -132,6 +132,7 @@ const DocTitle = ({ className }: { className?: string }) => {
         title={canEdit ? 'Rename' : 'Only the owner can rename this document'}
         placement="bottom">
         <div
+          data-pad-title-input
           contentEditable={canEdit}
           suppressContentEditableWarning
           role={canEdit ? 'textbox' : undefined}

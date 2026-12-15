@@ -4,6 +4,7 @@
  * never remounts auth/push/sync listeners and hooks can call `useQueryClient()` directly.
  */
 
+import { AppShortcutsHost } from '@components/AppShortcutsHost'
 import { flushPendingWrites, performMaintenanceCleanup } from '@db/messageComposerDB'
 import { useCatchUserPresences } from '@hooks/useCatchUserPresences'
 import { useHandleUserStatus } from '@hooks/useHandleUserStatus'
@@ -82,5 +83,10 @@ export default function AppProviders({
     }
   }, [])
 
-  return documentShell && isSignedIn ? <NotificationPromptCard /> : null
+  return (
+    <>
+      {documentShell && isSignedIn ? <NotificationPromptCard /> : null}
+      <AppShortcutsHost />
+    </>
+  )
 }

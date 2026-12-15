@@ -3,7 +3,9 @@ import { ChunkLoadFallback } from '@components/ChunkLoadFallback'
 import { useSettingsOpener } from '@components/settings/hooks/useSettingsOpener'
 import { SettingsTakeover } from '@components/settings/SettingsTakeover'
 import ToolbarSkeleton from '@components/skeleton/ToolbarSkeleton'
-import { filterOpenRequest, insertMediaOpenRequest } from '@components/TipTap/popoverOpenRequest'
+import { PadPopoverSurfaceHost } from '@components/TipTap/PadPopoverSurfaceHost'
+import { ContextMenuRow, MenuItem, useContextMenuContext } from '@components/ui/ContextMenu'
+import { DropdownMenu } from '@components/ui/DropdownMenu'
 import {
   Popover,
   PopoverContent,
@@ -11,10 +13,16 @@ import {
   PopoverTrigger
 } from '@components/ui/Popover'
 import useReRenderOnEditorTransaction from '@hooks/useReRenderOnEditorTransaction'
+import { useShortcutPlatform } from '@hooks/useShortcutHint'
 import { Icons } from '@icons'
-import useCopyDocumentToClipboard from '@pages/document/hooks/useCopyDocumentToClipboard'
+import {
+  canDesktopEditorBeEditable,
+  selectIsDesktopViewingMode,
+  setDesktopPadMode
+} from '@services/desktopReadingMode'
 import { padOverlays } from '@services/padOverlays'
 import {
+  type PadMode,
   selectInProgressBookmarkCount,
   selectIsSignedIn,
   useAuthStore,
@@ -26,11 +34,12 @@ import type { Editor } from '@tiptap/core'
 import { commentOnEditorSelection } from '@utils/commentOnEditorSelection'
 import {
   canCommentInDocument,
-  isDocumentEditingLocked,
   selectCallerUserId,
   selectCanComment,
   selectDocumentEditingLocked
 } from '@utils/documentAccessPolicy'
+import { ariaKeyShortcuts, formatShortcut, matchesShortcut, SHORTCUTS } from '@utils/shortcuts'
+import { twMerge } from '@utils/twMerge'
 import dynamic from 'next/dynamic'
 import React, { useEffect, useMemo } from 'react'
 
@@ -63,8 +72,147 @@ const FilterPanel = dynamic(() => import('./FilterPanel'), {
 const ICON_SIZE = 16
 
 const runEditCommand = (command: () => void) => {
-  if (isDocumentEditingLocked()) return
+  if (!canDesktopEditorBeEditable()) return
   command()
+}
+
+const MARK_BUTTONS = [
+  {
+    type: 'bold',
+    testId: 'toolbar-bold',
+    tooltip: 'Bold',
+    shortcut: SHORTCUTS.bold,
+    icon: Icons.bold,
+    run: (editor: Editor) => editor.chain().focus().toggleBold().run()
+  },
+  {
+    type: 'italic',
+    testId: 'toolbar-italic',
+    tooltip: 'Italic',
+    shortcut: SHORTCUTS.italic,
+    icon: Icons.italic,
+    run: (editor: Editor) => editor.chain().focus().toggleItalic().run()
+  },
+  {
+    type: 'underline',
+    testId: 'toolbar-underline',
+    tooltip: 'Underline',
+    shortcut: SHORTCUTS.underline,
+    icon: Icons.underline,
+    run: (editor: Editor) => editor.chain().focus().toggleUnderline().run()
+  },
+  {
+    type: 'strike',
+    testId: 'toolbar-strike',
+    tooltip: 'Strikethrough',
+    shortcut: SHORTCUTS.strike,
+    icon: Icons.strikethrough,
+    run: (editor: Editor) => editor.chain().focus().toggleStrike().run()
+  },
+  {
+    type: 'highlight',
+    testId: 'toolbar-highlight',
+    tooltip: 'Highlight',
+    shortcut: SHORTCUTS.highlight,
+    icon: Icons.highlight,
+    run: (editor: Editor) => editor.chain().focus().toggleHighlight().run()
+  }
+] as const
+
+const CommentToolbarButton = ({ editor, canComment }: { editor: Editor; canComment: boolean }) => (
+  <ToolbarButton
+    data-testid="toolbar-comment"
+    disabled={!canComment}
+    onClick={() => commentOnEditorSelection(editor, { scroll: true })}
+    tooltip="Comment"
+    shortcut={SHORTCUTS.comment}>
+    <Icons.comment size={ICON_SIZE} />
+  </ToolbarButton>
+)
+
+const PAD_MODE_OPTIONS = [
+  {
+    mode: 'editing' as const,
+    label: 'Editing',
+    shortcut: SHORTCUTS.editingMode,
+    icon: Icons.pencil,
+    testId: 'pad-mode-editing'
+  },
+  {
+    mode: 'viewing' as const,
+    label: 'Viewing',
+    shortcut: SHORTCUTS.viewingMode,
+    icon: Icons.bookOpen,
+    testId: 'pad-mode-viewing'
+  }
+] as const
+
+const PadModeMenuItems = ({ padMode }: { padMode: PadMode }) => {
+  const { setIsOpen } = useContextMenuContext()
+  const platform = useShortcutPlatform()
+
+  return PAD_MODE_OPTIONS.map((option) => {
+    const active = padMode === option.mode
+    const Icon = option.icon
+    return (
+      <MenuItem
+        key={option.mode}
+        role="menuitemradio"
+        aria-checked={active}
+        aria-keyshortcuts={ariaKeyShortcuts(option.shortcut, platform)}
+        data-testid={option.testId}
+        onClick={() => {
+          setDesktopPadMode(option.mode)
+          setIsOpen(false)
+        }}>
+        <ContextMenuRow
+          icon={<Icon size={ICON_SIZE} className="stroke-currentColor fill-none" />}
+          trailing={
+            <span className="flex items-center gap-2">
+              <kbd aria-hidden="true" className="text-base-content/70 font-mono text-xs">
+                {formatShortcut(option.shortcut, platform)}
+              </kbd>
+              {active && <Icons.check size={ICON_SIZE} className="text-primary" aria-hidden />}
+            </span>
+          }>
+          {option.label}
+        </ContextMenuRow>
+      </MenuItem>
+    )
+  })
+}
+
+const PadModeMenu = ({ padMode }: { padMode: PadMode }) => {
+  const isViewing = padMode === 'viewing'
+
+  return (
+    <DropdownMenu
+      placement="bottom-end"
+      trigger={({ ref, getProps }) => (
+        <ToolbarButton
+          ref={ref}
+          {...getProps()}
+          data-testid="toolbar-pad-mode"
+          isActive={isViewing}
+          shape={null}
+          aria-label={isViewing ? 'Viewing mode' : 'Editing mode'}
+          tooltip={isViewing ? 'Viewing mode' : 'Editing mode'}
+          className={twMerge(
+            'text-meta gap-1.5 px-2 font-medium',
+            isViewing && 'text-[var(--primary-ink)]'
+          )}>
+          {isViewing && <Icons.bookOpen size={ICON_SIZE} aria-hidden />}
+          <span>{isViewing ? 'Viewing' : 'Editing'}</span>
+          <Icons.chevronDown
+            size={12}
+            className="stroke-currentColor fill-none opacity-60"
+            aria-hidden
+          />
+        </ToolbarButton>
+      )}>
+      <PadModeMenuItems padMode={padMode} />
+    </DropdownMenu>
+  )
 }
 
 /** Isolated transaction-hot formatting leaf so typing never re-renders cold utility controls. */
@@ -86,6 +234,7 @@ const FormattingControls = React.memo(function FormattingControls({
       {
         value: 'bulletList',
         label: 'Bullet list',
+        shortcut: SHORTCUTS.bulletList,
         icon: Icons.bulletList,
         action: () => runEditCommand(() => editor.chain().focus().toggleBulletList().run()),
         testId: 'toolbar-bullet-list'
@@ -93,6 +242,7 @@ const FormattingControls = React.memo(function FormattingControls({
       {
         value: 'orderedList',
         label: 'Ordered list',
+        shortcut: SHORTCUTS.orderedList,
         icon: Icons.orderedList,
         action: () => runEditCommand(() => editor.chain().focus().toggleOrderedList().run()),
         testId: 'toolbar-ordered-list'
@@ -100,6 +250,7 @@ const FormattingControls = React.memo(function FormattingControls({
       {
         value: 'taskList',
         label: 'Task list',
+        shortcut: SHORTCUTS.taskList,
         icon: Icons.taskList,
         action: () => runEditCommand(() => editor.chain().focus().toggleTaskList().run()),
         testId: 'toolbar-task-list'
@@ -114,6 +265,7 @@ const FormattingControls = React.memo(function FormattingControls({
         value: 'codeBlock',
         attrs: { language: /^(?!mermaid$)/ },
         label: 'Code block',
+        shortcut: SHORTCUTS.codeBlock,
         icon: Icons.codeBlock,
         // toggleCodeBlock on a diagram would make a paragraph.
         action: () =>
@@ -127,6 +279,7 @@ const FormattingControls = React.memo(function FormattingControls({
       {
         value: 'inlineCode',
         label: 'Inline code',
+        shortcut: SHORTCUTS.inlineCode,
         icon: Icons.code,
         action: () => runEditCommand(() => editor.chain().focus().toggleInlineCode().run()),
         testId: 'toolbar-inline-code'
@@ -150,55 +303,19 @@ const FormattingControls = React.memo(function FormattingControls({
 
       <ToolbarDivider />
 
-      <ToolbarButton
-        editor={editor}
-        type="bold"
-        data-testid="toolbar-bold"
-        disabled={editingLocked}
-        onClick={() => runEditCommand(() => editor.chain().focus().toggleBold().run())}
-        tooltip="Bold (⌘+B)">
-        <Icons.bold size={ICON_SIZE} />
-      </ToolbarButton>
-
-      <ToolbarButton
-        editor={editor}
-        type="italic"
-        data-testid="toolbar-italic"
-        disabled={editingLocked}
-        onClick={() => runEditCommand(() => editor.chain().focus().toggleItalic().run())}
-        tooltip="Italic (⌘+I)">
-        <Icons.italic size={ICON_SIZE} />
-      </ToolbarButton>
-
-      <ToolbarButton
-        editor={editor}
-        type="underline"
-        data-testid="toolbar-underline"
-        disabled={editingLocked}
-        onClick={() => runEditCommand(() => editor.chain().focus().toggleUnderline().run())}
-        tooltip="Underline (⌘+U)">
-        <Icons.underline size={ICON_SIZE} />
-      </ToolbarButton>
-
-      <ToolbarButton
-        editor={editor}
-        type="strike"
-        data-testid="toolbar-strike"
-        disabled={editingLocked}
-        onClick={() => runEditCommand(() => editor.chain().focus().toggleStrike().run())}
-        tooltip="Strikethrough (⌘+⇧+S)">
-        <Icons.strikethrough size={ICON_SIZE} />
-      </ToolbarButton>
-
-      <ToolbarButton
-        editor={editor}
-        type="highlight"
-        data-testid="toolbar-highlight"
-        disabled={editingLocked}
-        onClick={() => runEditCommand(() => editor.chain().focus().toggleHighlight().run())}
-        tooltip="Highlight (⌘+⇧+H)">
-        <Icons.highlight size={ICON_SIZE} />
-      </ToolbarButton>
+      {MARK_BUTTONS.map(({ type, testId, tooltip, shortcut, icon: Icon, run }) => (
+        <ToolbarButton
+          key={type}
+          editor={editor}
+          type={type}
+          data-testid={testId}
+          disabled={editingLocked}
+          onClick={() => runEditCommand(() => run(editor))}
+          tooltip={tooltip}
+          shortcut={shortcut}>
+          <Icon size={ICON_SIZE} />
+        </ToolbarButton>
+      ))}
 
       <ToolbarDivider />
 
@@ -211,16 +328,10 @@ const FormattingControls = React.memo(function FormattingControls({
         <PopoverContent className={popoverPanelClassName}>
           <MediaInsertPanel />
         </PopoverContent>
-        {!editingLocked && <insertMediaOpenRequest.Listener />}
+        {!editingLocked && <PadPopoverSurfaceHost surface="insertMedia" />}
       </Popover>
 
-      <ToolbarButton
-        data-testid="toolbar-comment"
-        disabled={!canComment}
-        onClick={() => commentOnEditorSelection(editor, { scroll: true })}
-        tooltip="Comment (⌘+⌥+M)">
-        <Icons.comment size={ICON_SIZE} />
-      </ToolbarButton>
+      <CommentToolbarButton editor={editor} canComment={canComment} />
 
       {/* No focus(): click blurs the pad, so focus() would steal caret back from URL field. */}
       <ToolbarButton
@@ -231,7 +342,8 @@ const FormattingControls = React.memo(function FormattingControls({
         onClick={() =>
           runEditCommand(() => editor.chain().scrollIntoView().openCreateHyperlinkPopover().run())
         }
-        tooltip="Hyperlink (⌘+K)">
+        tooltip="Hyperlink"
+        shortcut={SHORTCUTS.link}>
         <Icons.link size={ICON_SIZE} />
       </ToolbarButton>
 
@@ -252,7 +364,8 @@ const FormattingControls = React.memo(function FormattingControls({
         data-testid="toolbar-blockquote"
         disabled={editingLocked}
         onClick={() => runEditCommand(() => editor.chain().focus().toggleBlockquote().run())}
-        tooltip="Blockquote">
+        tooltip="Blockquote"
+        shortcut={SHORTCUTS.blockquote}>
         <Icons.blockquote size={ICON_SIZE} />
       </ToolbarButton>
 
@@ -272,7 +385,8 @@ const FormattingControls = React.memo(function FormattingControls({
         disabled={editingLocked || !editor.can().clearFormatting()}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => runEditCommand(() => editor.chain().focus().clearFormatting().run())}
-        tooltip={'Clear formatting (⌘+\\)'}>
+        tooltip="Clear formatting"
+        shortcut={SHORTCUTS.clearFormatting}>
         <Icons.clearFormatting size={ICON_SIZE} />
       </ToolbarButton>
     </>
@@ -282,7 +396,7 @@ const FormattingControls = React.memo(function FormattingControls({
 interface EditorToolbarProps {
   /** The pad fills it; the `/editor` playground has no pad well, so it gets no QR toggle. */
   qr?: { shown: boolean; disabled: boolean; onToggle: () => void }
-  /** True while desktop Full Chat Mode hides `.toolbars` — pauses transaction re-renders and `⌘⌥M`. */
+  /** True while desktop Full Chat Mode hides `.toolbars` — pauses transaction re-renders and `⌥⌘M`. */
   isHidden?: boolean
 }
 
@@ -297,36 +411,50 @@ const EditorToolbar = ({ qr, isHidden = false }: EditorToolbarProps) => {
   // The bones and the loaded bar share one rule, so the swap moves no control.
   const isSignedIn = useAuthStore(selectIsSignedIn)
   const callerUserId = useAuthStore(selectCallerUserId)
+  const isMobile = useStore((state) => Boolean(state.settings.editor.isMobile))
+  const padMode = useStore((state) => state.settings.padMode)
   const editingLocked = useStore((state) =>
     selectDocumentEditingLocked(state.settings, callerUserId)
   )
+  const isViewing = useStore((state) => selectIsDesktopViewingMode(state.settings, callerUserId))
   const canComment = useStore((state) => selectCanComment(state.settings, callerUserId))
   const inProgressBookmarks = useChatStore(selectInProgressBookmarkCount)
   const settings = useSettingsOpener()
-
-  const { copyDocumentToClipboard, copied } = useCopyDocumentToClipboard(editor ?? null)
-  const copyDocumentTooltip = copied ? 'Copied!' : 'Copy document'
+  const showModeSwitch = !editingLocked && !isMobile
 
   useEffect(() => {
     if (!editor || isHidden) return
 
     const onKeyDown = (event: KeyboardEvent) => {
-      const isMod = event.metaKey || event.ctrlKey
-      if (!isMod || !event.altKey) return
-      if (event.key.toLowerCase() !== 'm') return
-      if (!padOverlays.canRun('chat-toggle')) return
-      if (!canCommentInDocument()) return
+      if (matchesShortcut(event, SHORTCUTS.comment)) {
+        if (!padOverlays.canRun('chat-toggle') || !canCommentInDocument()) return
+        event.preventDefault()
+        commentOnEditorSelection(editor, { scroll: true })
+        return
+      }
+
+      if (!showModeSwitch) return
+      const toViewing = matchesShortcut(event, SHORTCUTS.viewingMode)
+      const toEditing = !toViewing && matchesShortcut(event, SHORTCUTS.editingMode)
+      if (!toViewing && !toEditing) return
+      if (!padOverlays.canRun('pad-mode')) return
 
       event.preventDefault()
-      commentOnEditorSelection(editor, { scroll: true })
+      setDesktopPadMode(toViewing ? 'viewing' : 'editing')
     }
 
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [editor, isHidden])
+  }, [editor, isHidden, showModeSwitch])
 
   if (loading || providerSyncing || !editor)
-    return <ToolbarSkeleton isSignedIn={isSignedIn} hasQr={Boolean(qr)} />
+    return (
+      <ToolbarSkeleton
+        isSignedIn={isSignedIn}
+        hasQr={Boolean(qr)}
+        showModeSwitch={showModeSwitch}
+      />
+    )
 
   const showAuthTools = isAuthServiceAvailable && isSignedIn
 
@@ -335,32 +463,45 @@ const EditorToolbar = ({ qr, isHidden = false }: EditorToolbarProps) => {
       {/* Pad shell borders: PadTitle `border-b`; this row `border-b` only (never `border-t`). */}
       <div
         role="toolbar"
-        aria-label="Formatting"
+        aria-label={isViewing ? 'Viewing' : 'Formatting'}
         className="tiptap__toolbar border-base-300 bg-base-100 flex min-w-0 flex-row items-center justify-between gap-0.5 border-b px-3 py-1.5 sm:justify-start">
-        <FormattingControls
-          editor={editor}
-          editingLocked={editingLocked}
-          canComment={canComment}
-          isHidden={isHidden}
-        />
+        {isViewing ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              data-testid="toolbar-viewing-indicator"
+              className="text-meta text-base-content/60 truncate">
+              Viewing — typing is off
+            </span>
+            <ToolbarDivider />
+            <CommentToolbarButton editor={editor} canComment={canComment} />
+          </div>
+        ) : (
+          <FormattingControls
+            editor={editor}
+            editingLocked={editingLocked}
+            canComment={canComment}
+            isHidden={isHidden}
+          />
+        )}
 
         {/* Right-side actions */}
 
         <div className="!ml-auto flex items-center gap-0.5">
+          {showModeSwitch && (
+            <>
+              <PadModeMenu padMode={padMode} />
+              <ToolbarDivider />
+            </>
+          )}
           <ToolbarButton
-            onClick={() => window.open('https://discord.gg/25JPG38J59', '_blank')}
+            onClick={() =>
+              window.open('https://discord.gg/25JPG38J59', '_blank', 'noopener,noreferrer')
+            }
             tooltip="Join Discord community">
             <Icons.discord size={ICON_SIZE} className="text-[#5865F2]" />
           </ToolbarButton>
 
           <ToolbarDivider />
-
-          <ToolbarButton onClick={copyDocumentToClipboard} tooltip={copyDocumentTooltip}>
-            <span className={`swap ${copied ? 'swap-active' : ''}`} aria-hidden>
-              <Icons.check size={ICON_SIZE} className="swap-on text-success stroke-[1.75]" />
-              <Icons.copy size={ICON_SIZE} className="swap-off stroke-[1.75]" />
-            </span>
-          </ToolbarButton>
 
           {showAuthTools && (
             <ToolbarButton onClick={() => settings.open('documents')} tooltip="Documents">
@@ -396,8 +537,8 @@ const EditorToolbar = ({ qr, isHidden = false }: EditorToolbarProps) => {
           <Popover placement="bottom-end">
             <PopoverTrigger asChild>
               <ToolbarButton
-                tooltip={hasActiveFilters ? 'Filter document (active)' : 'Filter document'}
-                aria-label="Filter document"
+                tooltip={hasActiveFilters ? 'Filter (active)' : 'Filter'}
+                aria-label="Filter"
                 className="relative">
                 <Icons.filter size={ICON_SIZE} />
                 {hasActiveFilters && (
@@ -412,7 +553,7 @@ const EditorToolbar = ({ qr, isHidden = false }: EditorToolbarProps) => {
             <PopoverContent className={popoverPanelClassName}>
               <FilterPanel />
             </PopoverContent>
-            <filterOpenRequest.Listener />
+            <PadPopoverSurfaceHost surface="filter" />
           </Popover>
 
           {qr && (
@@ -431,13 +572,14 @@ const EditorToolbar = ({ qr, isHidden = false }: EditorToolbarProps) => {
 
           <Popover placement="bottom-end">
             <PopoverTrigger asChild>
-              <ToolbarButton tooltip="Document settings" tooltipPlacement="left">
-                <Icons.settings size={ICON_SIZE} />
+              <ToolbarButton tooltip="Details" tooltipPlacement="left">
+                <Icons.info size={ICON_SIZE} />
               </ToolbarButton>
             </PopoverTrigger>
             <PopoverContent className={popoverPanelClassName}>
               <DocumentSettingsPanel />
             </PopoverContent>
+            <PadPopoverSurfaceHost surface="documentSettings" />
           </Popover>
         </div>
       </div>

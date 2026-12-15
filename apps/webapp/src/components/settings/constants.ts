@@ -1,7 +1,7 @@
 import config from '@config'
 import type { ThemePreference } from '@stores'
-import { isApplePlatform } from '@utils/platform'
 import { isDocumentReportPath } from '@utils/reportContent'
+import { formatShortcut, type ShortcutPlatform, SHORTCUTS } from '@utils/shortcuts'
 import type { IconType } from 'react-icons'
 import {
   LuBell,
@@ -24,9 +24,9 @@ export const MIN_PHONE_DIGITS = 7
 export const PASTE_TITLES_LABEL = 'Use page titles for pasted links'
 export const PAD_PASTE_TITLES_LABEL = 'Use pad titles for pasted pad links'
 
-/** The Link previews row and its skeleton share it. Settings renders in the browser only. */
-export const pasteTitlesHelp = (): string =>
-  `A pasted web link shows the page title. ${isApplePlatform() ? '⌘+⇧+V' : 'Ctrl+Shift+V'} pastes the address as is.`
+/** The Link previews row and its skeleton share it. Pass `useShortcutPlatform()` when rendering in React. */
+export const pasteTitlesHelp = (platform?: ShortcutPlatform): string =>
+  `A pasted web link shows the page title. ${formatShortcut(SHORTCUTS.pastePlainText, platform)} pastes the address as is.`
 
 export const PAD_PASTE_TITLES_HELP =
   'A pasted link to another pad shows its title. A link to an Invite only pad keeps its address.'

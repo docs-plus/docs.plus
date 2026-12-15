@@ -1,10 +1,11 @@
 import Button from '@components/ui/Button'
+import { useShortcutPlatform } from '@hooks/useShortcutHint'
 import { Icons } from '@icons'
 import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
 import { useChatWindowsStore } from '@stores'
-import { isApplePlatform } from '@utils/platform'
 import { resolveReturnDock } from '@utils/resolveDesktopPadGeometry'
+import { ariaKeyShortcuts, formatShortcut, SHORTCUTS } from '@utils/shortcuts'
 import { twMerge } from '@utils/twMerge'
 
 type Props = {
@@ -24,7 +25,9 @@ export const LayoutSwitcher = ({ className }: Props) => {
 
   const isFull = effectiveLayout === 'full'
   const returnDock = resolveReturnDock(preferredDock, canDockRight)
-  const fullShortcutHint = isApplePlatform() ? '⌘⇧↵' : 'Ctrl+Shift+Enter'
+  const platform = useShortcutPlatform()
+  const fullShortcutHint = formatShortcut(SHORTCUTS.chatFull, platform)
+  const fullShortcutAria = ariaKeyShortcuts(SHORTCUTS.chatFull, platform)
 
   const returnTip =
     parkedCount > 0
@@ -75,6 +78,7 @@ export const LayoutSwitcher = ({ className }: Props) => {
             iconSize={16}
             tooltip={`Open Full Chat (${fullShortcutHint})`}
             aria-label="Open Full Chat"
+            aria-keyshortcuts={fullShortcutAria}
             onClick={handleToggleFull}
             className="text-base-content/70 hover:text-base-content hover:bg-base-300 focus-visible:ring-primary rounded-field size-8 min-h-8 min-w-8 p-0 focus-visible:ring-2 focus-visible:outline-none motion-safe:transition-colors pointer-coarse:size-9 pointer-coarse:min-h-9 pointer-coarse:min-w-9 [&_svg]:stroke-[1.75]"
           />

@@ -1,0 +1,489 @@
+import { copyDocumentAsRichText } from '@components/pages/document/hooks/useCopyDocumentToClipboard'
+import * as toast from '@components/toast'
+import { openConfirmDialog } from '@components/ui/dialogs/ConfirmDialog'
+import { Icons } from '@icons'
+import {
+  canDesktopEditorBeEditable,
+  enterFullReadMode,
+  exitFullReadMode,
+  selectDesktopEditorEditable,
+  selectIsDesktopViewingMode,
+  setDesktopPadMode
+} from '@services/desktopReadingMode'
+import { EXPORT_FORMATS } from '@services/documentOperations/exportFormats'
+import { headingChat } from '@services/headingChat'
+import { canOpenPadSurface, openPadSurface } from '@services/padSurfaceOpener'
+import { padUrl } from '@services/padUrl'
+import { useStore, type Workspace } from '@stores'
+import type { QueryClient } from '@tanstack/react-query'
+import { copyToClipboard } from '@utils/clipboard'
+import {
+  canEditDocumentMetadata,
+  canManageDocumentAccess,
+  isDocumentOwner,
+  resolveEffectiveRole,
+  resolveGeneralAccess,
+  selectCanDuplicate,
+  selectDocumentEditingLocked
+} from '@utils/documentAccessPolicy'
+import { plainTitle } from '@utils/plainTitle'
+import { printPadDocument } from '@utils/printDocument'
+import { type ShortcutChord, SHORTCUTS } from '@utils/shortcuts'
+import { createElement } from 'react'
+import type { IconType } from 'react-icons'
+
+export type DocumentActionGroup = 1 | 2 | 3 | 4 | 5
+export type DocumentActionSurface = 'titleMenu' | 'commandJump'
+
+export interface DocumentActionItem {
+  id: string
+  group: DocumentActionGroup
+  label: string
+  /** Optional CommandJump-specific label (e.g. "Download as Word (.docx)"). */
+  commandLabel?: string
+  /** Optional subtle trailing extension hint in submenus (e.g. ".docx"). */
+  hint?: string
+  icon: IconType
+  variant?: 'default' | 'danger'
+  /** Surfaces where this action appears. Defaults to both `titleMenu` and `commandJump`. */
+  surfaces?: readonly DocumentActionSurface[]
+  /** When true, included in CommandJump's compact empty-query `This document` preview. */
+  featuredInCommandJump?: boolean
+  /** When defined, renders as `menuitemcheckbox` in `Title ▾`. */
+  checked?: boolean
+  disabled?: boolean
+  shortcut?: ShortcutChord
+  keywords?: readonly string[]
+  /** Nested submenu children (`DropdownSubmenu` in `Title ▾`; flattened in `CommandJump`). */
+  children?: readonly DocumentActionItem[]
+  run?: () => void
+}
+
+export interface BuildDocumentActionsContext {
+  surface: DocumentActionSurface
+  settings: Workspace
+  callerUserId?: string
+  isMobile: boolean
+  queryClient?: QueryClient
+  isFavorite?: boolean
+  favoriteDisabled?: boolean
+  onToggleFavorite?: () => void
+  isFollowing?: boolean
+  canToggleFollow?: boolean
+  onToggleFollow?: () => void
+}
+
+/**
+ * Opens the house `ConfirmDialog` (`size="sm"`, Cancel left, Move to trash right) and runs
+ * immediate server `DELETE /documents/:id` (Approved Decision #5 — no fragile on-pad Undo).
+ */
+export function openMoveToTrashConfirm(args: { documentId: string; title?: string }): void {
+  const cleanTitle = plainTitle(args.title || '').trim()
+  openConfirmDialog({
+    title: cleanTitle
+      ? createElement('span', null, 'Move ', createElement('bdi', null, cleanTitle), ' to trash?')
+      : 'Move document to trash?',
+    body: 'Collaborators will lose access right away. You can restore it from Trash in Settings for 30 days.',
+    confirmLabel: 'Move to trash',
+    tone: 'danger',
+    waitForConfirm: true,
+    onConfirm: async () => {
+      try {
+        const { documentOperations } = await import('@services/documentOperations')
+        await documentOperations.softDelete(args.documentId)
+        // Server publishes `{ type: 'deleted', state: true }` which runs `exitSealed('/')`
+        // immediately on connected sockets; fallback redirect covers offline/lagging sockets.
+        window.setTimeout(() => {
+          window.location.assign('/')
+        }, 400)
+      } catch (error) {
+        toast.Error('Couldn’t move document to trash')
+        throw error
+      }
+    }
+  })
+}
+
+const isForSurface = (item: DocumentActionItem, surface: DocumentActionSurface): boolean =>
+  !item.surfaces || item.surfaces.includes(surface)
+
+/** Focuses the desktop `DocTitle` inline editor and selects its text for immediate renaming. */
+function focusDocTitle(): void {
+  if (typeof document === 'undefined') return
+  const el = document.querySelector<HTMLElement>('[data-pad-title-input]')
+  if (!el || el.getAttribute('contenteditable') !== 'true') return
+  el.focus()
+  const selection = window.getSelection()
+  if (!selection) return
+  const range = document.createRange()
+  range.selectNodeContents(el)
+  selection.removeAllRanges()
+  selection.addRange(range)
+}
+
+/**
+ * Single source of truth for document actions shared by `DocumentTitleMenu` (`Title ▾`)
+ * and `CommandJump` (`This document`). Strictly enforces the Action Ownership Matrix:
+ * - Zero Share duplicates in `Title ▾` (`Copy link`, `Copy invite link`, `Show QR code`
+ *   belong to `ShareSplitButton ▾`, and remain searchable in `CommandJump`).
+ * - Lazy-imports Supabase-backed mutations inside `run()` so `CommandJump` on `/` never
+ *   pulls pad mutation or conversion modules into the Home bundle.
+ * - Action callbacks read fresh editor state at call time so `CommandJump` never pins a
+ *   closed pad's editor instance (#781).
+ */
+export function buildDocumentActions(ctx: BuildDocumentActionsContext): DocumentActionItem[] {
+  const { surface, settings, callerUserId, isMobile, queryClient } = ctx
+  const metadata = settings.metadata
+  const documentId = metadata?.documentId ?? ''
+  const rawTitle = metadata?.title || ''
+  const cleanTitle = plainTitle(rawTitle) || metadata?.slug || 'Untitled'
+  const editor = settings.editor.instance
+  const hasEditor = Boolean(editor && !editor.isDestroyed)
+  const isAuthServiceAvailable = Boolean(settings.isAuthServiceAvailable)
+  const isOwner = isDocumentOwner(metadata, callerUserId)
+  const canRename = canEditDocumentMetadata(metadata, callerUserId)
+  const canFavorite = Boolean(
+    isAuthServiceAvailable &&
+    callerUserId &&
+    documentId &&
+    (isOwner || metadata?.storedGrantRole != null)
+  )
+  const canFollow = Boolean(isAuthServiceAvailable && callerUserId && documentId)
+  const canDuplicate = Boolean(documentId) && selectCanDuplicate(settings, callerUserId)
+  const editingLocked = selectDocumentEditingLocked(settings, callerUserId)
+  const canEditBody = selectDesktopEditorEditable(settings, callerUserId)
+  const generalAccess = resolveGeneralAccess(metadata)
+  const effectiveRole = resolveEffectiveRole(metadata, callerUserId, settings.authorizedScope)
+  const canManageAccess =
+    Boolean(documentId && metadata?.ownerId) && canManageDocumentAccess(effectiveRole)
+  const canExport = hasEditor && Boolean(rawTitle || !editor?.isEmpty)
+  const isViewing = !isMobile && selectIsDesktopViewingMode(settings, callerUserId)
+  const isFullRead = !isMobile && Boolean(settings.fullRead)
+  const isFavorite = Boolean(ctx.isFavorite)
+  const isFollowing = Boolean(ctx.isFollowing)
+
+  const all: DocumentActionItem[] = []
+
+  // Group 1 — Identity, subscriptions & document details
+  if (canRename && !isMobile && !isFullRead) {
+    all.push({
+      id: 'rename',
+      group: 1,
+      label: 'Rename',
+      icon: Icons.pencilLine,
+      keywords: ['rename', 'title', 'name', 'document'],
+      run: () => {
+        window.setTimeout(focusDocTitle, 0)
+      }
+    })
+  }
+
+  if (canFavorite && callerUserId) {
+    all.push({
+      id: 'favorite',
+      group: 1,
+      label: 'Favorite',
+      commandLabel: isFavorite ? 'Remove from favorites' : 'Favorite',
+      icon: Icons.star,
+      checked: isFavorite,
+      disabled: ctx.favoriteDisabled,
+      keywords: ['favorite', 'unfavorite', 'star', 'pin'],
+      run: () => {
+        if (ctx.onToggleFavorite) {
+          ctx.onToggleFavorite()
+          return
+        }
+        void import('@services/documentOperations').then(({ documentOperations }) =>
+          documentOperations.toggleFavorite({
+            queryClient,
+            userId: callerUserId,
+            documentId,
+            favorite: !isFavorite
+          })
+        )
+      }
+    })
+  }
+
+  if (canFollow && callerUserId) {
+    const canToggleFollow = ctx.canToggleFollow ?? settings.workspaceJoin === 'joined'
+    all.push({
+      id: 'follow',
+      group: 1,
+      label: 'Follow changes',
+      commandLabel: isFollowing ? 'Unfollow changes' : 'Follow changes',
+      icon: isFollowing ? Icons.notificationsActive : Icons.notifications,
+      checked: isFollowing,
+      disabled: !canToggleFollow,
+      keywords: ['follow', 'unfollow', 'notify', 'notifications', 'changes', 'digest', 'subscribe'],
+      run: () => {
+        if (ctx.onToggleFollow) {
+          ctx.onToggleFollow()
+          return
+        }
+        if (!queryClient || !canToggleFollow) return
+        void import('@services/documentFollow').then(({ updateDocumentFollow }) =>
+          updateDocumentFollow(queryClient, {
+            documentId,
+            userId: callerUserId,
+            follow: !isFollowing
+          }).catch(() => {
+            toast.Error('Could not change the follow setting')
+          })
+        )
+      }
+    })
+  }
+
+  if (canOpenPadSurface('documentSettings')) {
+    all.push({
+      id: 'details',
+      group: 1,
+      label: 'Details',
+      icon: Icons.info,
+      featuredInCommandJump: true,
+      keywords: ['details', 'info', 'about', 'people', 'metadata', 'settings', 'document settings'],
+      run: () => {
+        openPadSurface('documentSettings')
+      }
+    })
+  }
+
+  // Group 2 — Version history
+  if (documentId) {
+    all.push({
+      id: 'version-history',
+      group: 2,
+      label: 'Version history',
+      icon: Icons.history,
+      featuredInCommandJump: true,
+      keywords: ['history', 'version', 'versions', 'revisions', 'restore'],
+      run: () => {
+        window.location.hash = 'history'
+      }
+    })
+  }
+
+  // Group 3 — File & clipboard operations
+  if (canDuplicate) {
+    all.push({
+      id: 'make-a-copy',
+      group: 3,
+      label: 'Make a copy',
+      icon: Icons.copy,
+      featuredInCommandJump: true,
+      keywords: ['duplicate', 'copy', 'clone', 'make a copy'],
+      run: () => {
+        void import('@services/documentOperations').then(({ documentOperations }) =>
+          documentOperations.duplicate({
+            documentId,
+            name: cleanTitle,
+            userId: callerUserId,
+            queryClient,
+            openInNewTab: true
+          })
+        )
+      }
+    })
+  }
+
+  if (hasEditor) {
+    all.push({
+      id: 'download',
+      group: 3,
+      label: 'Download',
+      icon: Icons.download,
+      disabled: !canExport,
+      keywords: ['download', 'export', 'word', 'markdown', 'opendocument'],
+      children: EXPORT_FORMATS.map((entry) => ({
+        id: `download-${entry.format}`,
+        group: 3,
+        label: entry.label,
+        commandLabel: `Download as ${entry.label} (${entry.hint})`,
+        hint: entry.hint,
+        icon: entry.icon,
+        disabled: !canExport,
+        keywords: entry.keywords,
+        run: () => {
+          void import('@services/documentOperations').then(({ documentOperations }) =>
+            documentOperations.exportDocument({
+              documentId,
+              documentTitle: rawTitle,
+              format: entry.format
+            })
+          )
+        }
+      }))
+    })
+  }
+
+  if (hasEditor && canEditBody && !isMobile) {
+    all.push({
+      id: 'replace-with-file',
+      group: 3,
+      label: 'Replace with a file…',
+      icon: Icons.upload,
+      keywords: ['replace', 'import', 'upload', 'file', 'docx', 'markdown', 'word'],
+      run: () => {
+        if (!canDesktopEditorBeEditable()) return
+        headingChat.setLayout('reveal-document', {
+          afterReveal: () => {
+            void import('@components/TipTap/toolbar/desktop/ReplaceDocumentModal').then(
+              ({ openReplaceDocumentModal }) => openReplaceDocumentModal()
+            )
+          }
+        })
+      }
+    })
+  }
+
+  if (hasEditor) {
+    all.push({
+      id: 'copy-rich-text',
+      group: 3,
+      label: 'Copy as rich text',
+      icon: Icons.clipboard,
+      keywords: ['copy', 'clipboard', 'rich text', 'html', 'copy document'],
+      run: () => {
+        const liveEditor = useStore.getState().settings.editor.instance
+        void copyDocumentAsRichText(liveEditor, { notifySuccess: true })
+      }
+    })
+
+    all.push({
+      id: 'print',
+      group: 3,
+      label: 'Print',
+      icon: Icons.print,
+      shortcut: SHORTCUTS.print,
+      keywords: ['print', 'pdf', 'save as pdf'],
+      run: () => {
+        window.setTimeout(() => void printPadDocument(), 100)
+      }
+    })
+  }
+
+  // Group 4 — Personal reading modes (desktop only)
+  if (!isMobile && hasEditor && !editingLocked && !isFullRead) {
+    all.push({
+      id: isViewing ? 'pad-mode-editing' : 'pad-mode-viewing',
+      group: 4,
+      label: isViewing ? 'Switch to Editing mode' : 'Switch to Viewing mode',
+      icon: isViewing ? Icons.pencil : Icons.bookOpen,
+      featuredInCommandJump: true,
+      shortcut: isViewing ? SHORTCUTS.editingMode : SHORTCUTS.viewingMode,
+      keywords: isViewing
+        ? ['edit', 'editing', 'write', 'typing', 'mode', 'viewing', 'read']
+        : ['view', 'viewing', 'read', 'reading', 'lock', 'mode', 'typing'],
+      run: () => {
+        headingChat.setLayout('reveal-document', {
+          afterReveal: () => setDesktopPadMode(isViewing ? 'editing' : 'viewing')
+        })
+      }
+    })
+  }
+
+  if (!isMobile && hasEditor) {
+    all.push({
+      id: isFullRead ? 'exit-full-read' : 'read-full-screen',
+      group: 4,
+      label: isFullRead ? 'Exit full screen' : 'Read full screen',
+      icon: isFullRead ? Icons.minimize2 : Icons.fullscreen,
+      keywords: isFullRead
+        ? ['exit', 'leave', 'full screen', 'fullscreen', 'read', 'reading']
+        : ['full screen', 'fullscreen', 'read', 'reading', 'present', 'large text', 'sections'],
+      run: () => {
+        if (isFullRead) exitFullReadMode()
+        else enterFullReadMode()
+      }
+    })
+  }
+
+  // Share actions — CommandJump-only (owned by ShareSplitButton ▾ on the header; zero duplicates in Title ▾)
+  if (documentId) {
+    all.push({
+      id: 'copy-link',
+      group: 3,
+      label: 'Copy link',
+      icon: Icons.copy,
+      surfaces: ['commandJump'],
+      keywords: ['share', 'link', 'url', 'copy'],
+      run: () => {
+        const url = padUrl.link({ kind: 'document' })
+        void copyToClipboard(url).then(
+          () => toast.Success('Link copied!'),
+          () => toast.Error('Couldn’t copy link')
+        )
+      }
+    })
+
+    if (generalAccess === 'invite' && canManageAccess && queryClient) {
+      all.push({
+        id: 'copy-invite-link',
+        group: 3,
+        label: 'Copy invite link',
+        icon: Icons.link,
+        surfaces: ['commandJump'],
+        keywords: ['share', 'invite', 'link', 'url', 'copy'],
+        run: () => {
+          void import('./hooks/useDocumentInvites').then(({ copyOrCreateDocumentInviteLink }) =>
+            copyOrCreateDocumentInviteLink(queryClient, {
+              documentId,
+              generalAccess
+            })
+          )
+        }
+      })
+    }
+
+    if (canOpenPadSurface('presentQr')) {
+      all.push({
+        id: 'show-qr-code',
+        group: 3,
+        label: 'Show QR code',
+        icon: Icons.qrCode,
+        surfaces: ['commandJump'],
+        keywords: ['qr', 'qr code', 'present', 'scan', 'phone', 'share'],
+        run: () => {
+          openPadSurface('presentQr')
+        }
+      })
+    }
+  }
+
+  // Group 5 — Destructive (owner-only on persisted owned documents)
+  if (isOwner && documentId) {
+    all.push({
+      id: 'move-to-trash',
+      group: 5,
+      label: 'Move to trash',
+      icon: Icons.trash,
+      variant: 'danger',
+      keywords: ['trash', 'delete', 'remove', 'move to trash'],
+      run: () => {
+        openMoveToTrashConfirm({ documentId, title: rawTitle })
+      }
+    })
+  }
+
+  return all.filter((item) => isForSurface(item, surface))
+}
+
+/**
+ * Flattens submenu groups (such as `Download ›`) into flat rows for `CommandJump`.
+ */
+export function flattenDocumentActions(
+  actions: readonly DocumentActionItem[]
+): DocumentActionItem[] {
+  const flat: DocumentActionItem[] = []
+  for (const action of actions) {
+    if (action.children?.length) {
+      for (const child of action.children) {
+        if (!child.disabled) flat.push(child)
+      }
+    } else if (!action.disabled) {
+      flat.push(action)
+    }
+  }
+  return flat
+}

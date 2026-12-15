@@ -1,0 +1,262 @@
+import { padSurfaceOpener, registerPadSurfaceHost } from '@services/padSurfaceOpener'
+import { useStore, type Workspace } from '@stores'
+import type { Editor } from '@tiptap/core'
+
+import { buildDocumentActions, flattenDocumentActions } from './documentActions'
+
+const OWNER_ID = '11111111-1111-4111-8111-111111111111'
+const GRANTEE_ID = '22222222-2222-4222-8222-222222222222'
+
+const fakeEditor = { isDestroyed: false, isEmpty: false } as unknown as Editor
+
+function makeSettings(overrides: Partial<Workspace> = {}): Workspace {
+  const base: Workspace = {
+    metadata: {
+      documentId: 'doc-1',
+      slug: 'roadmap',
+      title: 'Roadmap',
+      keywords: [],
+      isPrivate: false,
+      readOnly: false,
+      generalAccess: 'edit',
+      effectiveRole: 'owner',
+      storedGrantRole: null,
+      ownerId: OWNER_ID,
+      docClientId: 'public.doc-1'
+    },
+    providerStatus: 'saved',
+    lastSavedAt: null,
+    padMode: 'editing',
+    fullRead: false,
+    editor: {
+      instance: fakeEditor as never,
+      providerSyncing: false,
+      loading: false,
+      selectionPos: 0,
+      filterResult: { sortedSlugs: [] },
+      isMobile: false,
+      isEditable: true
+    },
+    authorizedScope: null,
+    accessRemoved: false,
+    isAuthServiceAvailable: true,
+    workspaceJoin: 'joined'
+  }
+  return {
+    ...base,
+    ...overrides,
+    metadata: { ...base.metadata, ...(overrides.metadata ?? {}) },
+    editor: { ...base.editor, ...(overrides.editor ?? {}) }
+  }
+}
+
+describe('buildDocumentActions', () => {
+  const initialWorkspace = useStore.getState().settings
+
+  afterEach(() => {
+    padSurfaceOpener.resetHosts()
+    useStore.setState({ settings: initialWorkspace })
+  })
+
+  it('excludes Share actions from Title menu while exposing them in CommandJump', () => {
+    const settings = makeSettings()
+
+    const menuIds = buildDocumentActions({
+      surface: 'titleMenu',
+      settings,
+      callerUserId: OWNER_ID,
+      isMobile: false
+    }).map((item) => item.id)
+
+    expect(menuIds).toContain('rename')
+    expect(menuIds).toContain('favorite')
+    expect(menuIds).toContain('follow')
+    expect(menuIds).toContain('version-history')
+    expect(menuIds).toContain('make-a-copy')
+    expect(menuIds).toContain('download')
+    expect(menuIds).toContain('replace-with-file')
+    expect(menuIds).toContain('copy-rich-text')
+    expect(menuIds).toContain('print')
+    expect(menuIds).toContain('pad-mode-viewing')
+    expect(menuIds).toContain('read-full-screen')
+    expect(menuIds).toContain('move-to-trash')
+    expect(menuIds).not.toContain('copy-link')
+    expect(menuIds).not.toContain('copy-invite-link')
+    expect(menuIds).not.toContain('show-qr-code')
+
+    const jumpActions = flattenDocumentActions(
+      buildDocumentActions({
+        surface: 'commandJump',
+        settings,
+        callerUserId: OWNER_ID,
+        isMobile: false
+      })
+    )
+    const jumpIds = jumpActions.map((item) => item.id)
+    expect(jumpIds).toContain('copy-link')
+    expect(jumpIds).toContain('download-docx')
+    expect(jumpIds).toContain('download-md')
+    expect(jumpIds).toContain('download-odt')
+    expect(jumpIds).not.toContain('download')
+    expect(jumpActions.filter((a) => a.featuredInCommandJump).length).toBeLessThanOrEqual(4)
+  })
+
+  it('blocks Replace with a file in Viewing mode while keeping mode switch active', () => {
+    const settings = makeSettings({ padMode: 'viewing' })
+    const ids = buildDocumentActions({
+      surface: 'titleMenu',
+      settings,
+      callerUserId: OWNER_ID,
+      isMobile: false
+    }).map((item) => item.id)
+
+    expect(ids).not.toContain('replace-with-file')
+    expect(ids).toContain('pad-mode-editing')
+  })
+
+  it('allows Favorite for active grantees, hides Rename and Move to trash, and hides Favorite for pure Joined visitors', () => {
+    const granteeSettings = makeSettings({
+      metadata: {
+        ...makeSettings().metadata,
+        effectiveRole: 'edit',
+        storedGrantRole: 'edit'
+      }
+    })
+    const granteeIds = buildDocumentActions({
+      surface: 'titleMenu',
+      settings: granteeSettings,
+      callerUserId: GRANTEE_ID,
+      isMobile: false
+    }).map((item) => item.id)
+
+    expect(granteeIds).toContain('favorite')
+    expect(granteeIds).toContain('follow')
+    expect(granteeIds).not.toContain('rename')
+    expect(granteeIds).not.toContain('move-to-trash')
+
+    const joinedVisitorSettings = makeSettings({
+      metadata: {
+        ...makeSettings().metadata,
+        effectiveRole: 'edit',
+        storedGrantRole: null
+      }
+    })
+    const joinedIds = buildDocumentActions({
+      surface: 'titleMenu',
+      settings: joinedVisitorSettings,
+      callerUserId: GRANTEE_ID,
+      isMobile: false
+    }).map((item) => item.id)
+
+    expect(joinedIds).not.toContain('favorite')
+    expect(joinedIds).toContain('follow')
+    expect(joinedIds).not.toContain('rename')
+    expect(joinedIds).not.toContain('move-to-trash')
+  })
+
+  it('allows Rename on ownerless Open documents and blocks Replace/Viewing mode on view-only pads', () => {
+    const openDocSettings = makeSettings({
+      metadata: {
+        ...makeSettings().metadata,
+        ownerId: null,
+        effectiveRole: 'edit',
+        storedGrantRole: null
+      }
+    })
+    const openIds = buildDocumentActions({
+      surface: 'titleMenu',
+      settings: openDocSettings,
+      callerUserId: undefined,
+      isMobile: false
+    }).map((item) => item.id)
+
+    expect(openIds).toContain('rename')
+    expect(openIds).not.toContain('favorite')
+    expect(openIds).not.toContain('follow')
+    expect(openIds).not.toContain('move-to-trash')
+
+    const viewOnlySettings = makeSettings({
+      metadata: {
+        ...makeSettings().metadata,
+        generalAccess: 'view',
+        effectiveRole: 'view',
+        storedGrantRole: null
+      }
+    })
+    const viewIds = buildDocumentActions({
+      surface: 'titleMenu',
+      settings: viewOnlySettings,
+      callerUserId: GRANTEE_ID,
+      isMobile: false
+    }).map((item) => item.id)
+
+    expect(viewIds).not.toContain('replace-with-file')
+    expect(viewIds).not.toContain('pad-mode-viewing')
+    expect(viewIds).not.toContain('pad-mode-editing')
+    // Read full screen is available to all desktop readers, including Can view.
+    expect(viewIds).toContain('read-full-screen')
+
+    // Mobile omits Read full screen; active fullRead swaps to Exit full screen.
+    const mobileIds = buildDocumentActions({
+      surface: 'commandJump',
+      settings: viewOnlySettings,
+      callerUserId: GRANTEE_ID,
+      isMobile: true
+    }).map((item) => item.id)
+    expect(mobileIds).not.toContain('read-full-screen')
+
+    const activeFullReadIds = buildDocumentActions({
+      surface: 'commandJump',
+      settings: makeSettings({ fullRead: true }),
+      callerUserId: OWNER_ID,
+      isMobile: false
+    }).map((item) => item.id)
+    expect(activeFullReadIds).toContain('exit-full-read')
+    expect(activeFullReadIds).not.toContain('read-full-screen')
+    expect(activeFullReadIds).not.toContain('rename')
+    expect(activeFullReadIds).not.toContain('replace-with-file')
+    expect(activeFullReadIds).not.toContain('pad-mode-viewing')
+  })
+
+  it('gates Details and Show QR code through padSurfaceOpener (blocking QR on Invite only pads)', () => {
+    const onDetails = jest.fn()
+    const onQr = jest.fn()
+    registerPadSurfaceHost('documentSettings', onDetails)
+    registerPadSurfaceHost('presentQr', onQr)
+
+    const publicSettings = makeSettings({
+      metadata: { ...makeSettings().metadata, generalAccess: 'edit' }
+    })
+    useStore.setState({ settings: publicSettings })
+
+    const publicJump = flattenDocumentActions(
+      buildDocumentActions({
+        surface: 'commandJump',
+        settings: publicSettings,
+        callerUserId: OWNER_ID,
+        isMobile: false
+      })
+    )
+    expect(publicJump.map((a) => a.id)).toContain('details')
+    expect(publicJump.map((a) => a.id)).toContain('show-qr-code')
+
+    publicJump.find((a) => a.id === 'show-qr-code')?.run?.()
+    expect(onQr).toHaveBeenCalledTimes(1)
+
+    const inviteSettings = makeSettings({
+      metadata: { ...makeSettings().metadata, generalAccess: 'invite', isPrivate: true }
+    })
+    useStore.setState({ settings: inviteSettings })
+
+    const inviteJump = flattenDocumentActions(
+      buildDocumentActions({
+        surface: 'commandJump',
+        settings: inviteSettings,
+        callerUserId: OWNER_ID,
+        isMobile: false
+      })
+    )
+    expect(inviteJump.map((a) => a.id)).toContain('details')
+    expect(inviteJump.map((a) => a.id)).not.toContain('show-qr-code')
+  })
+})

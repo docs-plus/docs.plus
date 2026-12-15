@@ -156,7 +156,7 @@ describeOnPad('Heading link arrival', () => {
 
   it('opens a target that a Filter hides', () => {
     seedPad(slug)
-    cy.get('[aria-label="Filter document"]').first().click({ force: true })
+    cy.get('[aria-label="Filter"]').first().click({ force: true })
     cy.get('#filterSearchBox').type('intro{enter}')
     cy.location('pathname').should('include', 'intro')
     targetHeading().should('not.be.visible')

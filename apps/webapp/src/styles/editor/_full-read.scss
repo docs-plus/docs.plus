@@ -1,0 +1,59 @@
+// Desktop Read full screen (#614): large readable typography without transforms on/above .ProseMirror.
+.pad.pad--full-read {
+  .padPane {
+    // Override inline --chat-panel-height set on .editor so Tick rail and scroll clearance use full height.
+    --chat-panel-height: 0px;
+  }
+
+  .editor {
+    .editorWrapper {
+      padding-inline: 1.5rem;
+      scroll-padding-top: 2rem;
+
+      // Generous bottom reading spacer so stepping to the final short section still lands at the top.
+      &:where(main)::after {
+        height: 65vh;
+      }
+    }
+
+    .tiptap__editor {
+      max-width: min(calc(var(--pad-sheet-max-width, 47rem) * var(--full-read-scale, 1.4)), 92vw);
+      padding-inline: clamp(1.75rem, 4vw, 3.5rem);
+      padding-block: clamp(1.75rem, 3.5vh, 3rem);
+    }
+  }
+
+  // Suppress heading chat/comment widgets and detached selection docks during full-screen reading.
+  :is(.ha-wrap, .ha-selection-comment-dock) {
+    display: none !important;
+  }
+
+  .editorWrapper .ProseMirror {
+    font-size: calc(1.0625rem * var(--full-read-scale, 1.4));
+    line-height: 1.65;
+
+    pre code {
+      font-size: calc(0.8rem * var(--full-read-scale, 1.4));
+    }
+  }
+
+  .tiptap.ProseMirror {
+    :is(h1, h2, h3, h4, h5, h6)[data-toc-id] {
+      padding-right: 0;
+    }
+
+    > h1:first-child {
+      font-size: calc(28pt * var(--full-read-scale, 1.4));
+    }
+
+    @each $tag, $size in (h1: 24pt, h2: 22pt, h3: 20pt, h4: 18pt, h5: 16pt, h6: 14pt) {
+      #{$tag} {
+        font-size: calc(var(--hd-size, #{$size}) * var(--full-read-scale, 1.4));
+      }
+    }
+
+    p[data-paragraph-style='subtitle'] {
+      font-size: calc(15pt * var(--full-read-scale, 1.4));
+    }
+  }
+}

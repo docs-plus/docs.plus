@@ -234,7 +234,7 @@ export default function PrivacyPage() {
             account.
           </li>
           <li>
-            Download a document you can open from Document settings › Import &amp; export, as Word,
+            Download a document you can open from the document menu (or Details on mobile), as Word,
             Markdown or OpenDocument.
           </li>
           <li>

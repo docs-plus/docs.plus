@@ -82,7 +82,7 @@ describe('ImportExportSection Duplicate action', () => {
     expect(screen.queryByRole('button', { name: /Duplicate/ })).not.toBeInTheDocument()
   })
 
-  it('prompts visitor sign-in synchronously without sending fetch', () => {
+  it('prompts visitor sign-in without sending fetch', async () => {
     useAuthStore.setState({ loading: false, profile: null, session: null })
     const fetchSpy = jest.fn()
     global.fetch = fetchSpy as unknown as typeof fetch
@@ -90,7 +90,7 @@ describe('ImportExportSection Duplicate action', () => {
     renderSection({ userId: undefined })
     fireEvent.click(screen.getByRole('button', { name: /Duplicate/ }))
 
-    expect(openInlineSignInDialog).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(openInlineSignInDialog).toHaveBeenCalledTimes(1))
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 

@@ -1,5 +1,6 @@
 import { Extension } from '@tiptap/core'
 import type { MarkType } from '@tiptap/pm/model'
+import { isApplePlatform } from '@utils/platform'
 
 declare module '@tiptap/core' {
   interface Commands<ReturnType> {
@@ -15,7 +16,7 @@ const isKept = (type: MarkType) => KEPT_MARKS.has(type.name)
 
 /**
  * Clears text marks only, like Google Docs and Word (#392). Links are content and stay.
- * Block style is outline, so it never touches nodes: a demoted heading loses its section.
+ * Block style is TOC structure, so it never touches nodes: a demoted heading loses its section.
  * Returns false when nothing can be cleared, so `can()` drives the disabled state.
  */
 export const ClearFormatting = Extension.create({
@@ -59,8 +60,14 @@ export const ClearFormatting = Extension.create({
   },
 
   addKeyboardShortcuts() {
-    return {
+    const shortcuts: Record<string, () => boolean> = {
       'Mod-\\': () => this.editor.commands.clearFormatting()
     }
+    // On German and other European Windows keyboards `\` requires AltGr, so add
+    // Word's Ctrl+Space fallback on non-Apple platforms (Cmd+Space is Spotlight on macOS).
+    if (!isApplePlatform()) {
+      shortcuts['Mod-Space'] = () => this.editor.commands.clearFormatting()
+    }
+    return shortcuts
   }
 })

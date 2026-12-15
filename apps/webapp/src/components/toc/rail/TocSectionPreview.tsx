@@ -58,7 +58,7 @@ function PreviewChatAction({
       className="btn btn-ghost btn-sm btn-square -mt-1.5 -mr-1.5 shrink-0"
       onClick={onClick}>
       {unreadCount > 0 ? (
-        <UnreadBadge count={unreadCount} size="sm" variant="error" />
+        <UnreadBadge count={unreadCount} size="sm" variant="tint" />
       ) : (
         <Icons.chatroom
           size={20}
@@ -74,6 +74,7 @@ export function TocSectionPreview({
   headingId,
   label,
   sectionEdited = false,
+  fullRead = false,
   referenceEl,
   api,
   cardRef
@@ -81,6 +82,7 @@ export function TocSectionPreview({
   headingId: string | null
   label: string
   sectionEdited?: boolean
+  fullRead?: boolean
   referenceEl: HTMLElement | null
   api: RailPreviewApi
   cardRef: RefObject<HTMLElement | null>
@@ -158,9 +160,11 @@ export function TocSectionPreview({
               fallback={label}
               className="flex-1"
             />
-            <PreviewChatAction headingId={headingId} label={label} onClick={api.openChat} />
+            {!fullRead && (
+              <PreviewChatAction headingId={headingId} label={label} onClick={api.openChat} />
+            )}
           </div>
-          {sectionEdited && (
+          {!fullRead && sectionEdited && (
             <button
               type="button"
               data-toc-preview-edited=""

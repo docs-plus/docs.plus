@@ -1,4 +1,3 @@
-import { shareOpenRequest } from '@components/TipTap/popoverOpenRequest'
 import { ContextMenuRow, MenuItem } from '@components/ui/ContextMenu'
 import { DropdownMenu } from '@components/ui/DropdownMenu'
 import {
@@ -9,6 +8,7 @@ import {
 } from '@components/ui/Popover'
 import useCopyToClipboard from '@hooks/useCopyToClipboard'
 import { Icons } from '@icons'
+import { canOpenPadSurface, openPadSurface, usePadSurfaceHost } from '@services/padSurfaceOpener'
 import { padUrl } from '@services/padUrl'
 import { selectDocumentId, useAuthStore, useStore } from '@stores'
 import { useQueryClient } from '@tanstack/react-query'
@@ -18,17 +18,16 @@ import {
   resolveGeneralAccess,
   selectCallerUserId
 } from '@utils/documentAccessPolicy'
-import { plainTitle } from '@utils/titleWrite'
 import { twMerge } from '@utils/twMerge'
-import React, { useRef, useState } from 'react'
+import React, { useCallback, useRef, useState } from 'react'
 
 import { copyOrCreateDocumentInviteLink } from '../hooks/useDocumentInvites'
-import { PresentQrCodeDialog } from '../PresentQrCode'
 import SharePopover from '../SharePopover'
 
 /**
- * Self-contained desktop Share split button (`Share` popover + `▾` quick actions + QR dialog).
+ * Self-contained desktop Share split button (`Share` popover + `▾` quick actions).
  * Avoids daisyUI `.join` because `DropdownMenu`'s portal mounts sibling nodes when open.
+ * `PresentQrCodeDialog` lives at pad level in `DesktopPresentQrHost` via `padSurfaceOpener`.
  */
 export function ShareSplitButton() {
   const queryClient = useQueryClient()
@@ -39,19 +38,25 @@ export function ShareSplitButton() {
   const effectiveRole = useStore((state) =>
     resolveEffectiveRole(state.settings.metadata, profileId)
   )
-  const rawTitle = useStore((state) => state.settings.metadata?.title || '')
 
   const [isShareOpen, setShareOpen] = useState(false)
   const [isQuickMenuOpen, setQuickMenuOpen] = useState(false)
-  const [isQrPresentOpen, setQrPresentOpen] = useState(false)
   const shareButtonRef = useRef<HTMLButtonElement>(null)
   const { copy } = useCopyToClipboard({ successMessage: 'Link copied!' })
 
+  const handleOpenShare = useCallback(() => setShareOpen(true), [])
+  usePadSurfaceHost('share', handleOpenShare)
+
   const canManageAccess = Boolean(documentId && hasOwner) && canManageDocumentAccess(effectiveRole)
-  const isPublic = generalAccess !== 'invite'
+  const canPresentQr = canOpenPadSurface('presentQr')
   const showQuickInviteCopy = generalAccess === 'invite' && canManageAccess
   const shareUrl = padUrl.link({ kind: 'document' })
-  const documentTitle = plainTitle(rawTitle) || 'Untitled'
+
+  const handlePresentQr = () => {
+    setShareOpen(false)
+    setQuickMenuOpen(false)
+    openPadSurface('presentQr', { returnEl: shareButtonRef.current })
+  }
 
   const handleQuickMenuOpenChange = (open: boolean) => {
     setQuickMenuOpen(open)
@@ -69,7 +74,6 @@ export function ShareSplitButton() {
     <>
       <div className="bg-primary text-primary-content rounded-field inline-flex h-8 shrink-0 items-stretch">
         <Popover placement="bottom-end" open={isShareOpen} onOpenChange={setShareOpen}>
-          <shareOpenRequest.Listener />
           <PopoverTrigger asChild>
             <button
               ref={shareButtonRef}
@@ -87,10 +91,7 @@ export function ShareSplitButton() {
             </button>
           </PopoverTrigger>
           <PopoverContent className={twMerge(popoverPanelClassName, 'w-[28rem]')}>
-            <SharePopover
-              onClose={() => setShareOpen(false)}
-              onPresentQr={() => setQrPresentOpen(true)}
-            />
+            <SharePopover onClose={() => setShareOpen(false)} onPresentQr={handlePresentQr} />
           </PopoverContent>
         </Popover>
 
@@ -129,24 +130,13 @@ export function ShareSplitButton() {
               <ContextMenuRow icon={<Icons.link size={16} />}>Copy invite link</ContextMenuRow>
             </MenuItem>
           ) : null}
-          {isPublic ? (
-            <MenuItem onClick={() => setQrPresentOpen(true)}>
+          {canPresentQr ? (
+            <MenuItem onClick={handlePresentQr}>
               <ContextMenuRow icon={<Icons.qrCode size={16} />}>Show QR code</ContextMenuRow>
             </MenuItem>
           ) : null}
         </DropdownMenu>
       </div>
-
-      {/* Hosted here so closing SharePopover or the quick menu never unmounts the dialog. */}
-      {isPublic ? (
-        <PresentQrCodeDialog
-          open={isQrPresentOpen}
-          onOpenChange={setQrPresentOpen}
-          value={shareUrl}
-          title={documentTitle}
-          returnFocusRef={shareButtonRef}
-        />
-      ) : null}
     </>
   )
 }

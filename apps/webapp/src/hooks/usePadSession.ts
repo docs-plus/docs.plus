@@ -2,6 +2,7 @@ import { getChannels, getChannelsWithMessageCounts, joinWorkspace, setDocumentFo
 import { FOLLOW_INTENT_PARAM } from '@components/TipTap/toolbar/desktop/documentSettingsRows'
 import * as toast from '@components/toast'
 import { channelUnread } from '@services/channelUnread'
+import { readPersistedPadMode } from '@services/desktopReadingMode'
 import { setDocumentFollowCached } from '@services/documentFollow'
 import { headingChat } from '@services/headingChat'
 import { useAuthStore, useStore } from '@stores'
@@ -83,6 +84,15 @@ export default function usePadSession(doc: DocumentMetadata): void {
   useEffect(() => {
     channelsLoadedKeyRef.current = ''
     channelUnread.resetPad()
+  }, [documentId])
+
+  // Hydrate personal desktop mode per document; Axis 1 access/lock updates keep the same
+  // documentId so they never overwrite `padMode`. Reset on unmount so non-pad routes start clean.
+  useEffect(() => {
+    useStore.getState().setWorkspaceSetting('padMode', readPersistedPadMode(documentId))
+    return () => {
+      useStore.getState().setWorkspaceSetting('padMode', 'editing')
+    }
   }, [documentId])
 
   useEffect(() => {

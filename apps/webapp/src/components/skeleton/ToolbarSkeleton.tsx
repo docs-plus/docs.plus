@@ -4,7 +4,15 @@ const ButtonBone = () => <div className="skeleton rounded-field size-8 shrink-0"
 const SelectBone = () => <div className="skeleton rounded-field h-8 w-[42px] shrink-0" />
 
 // Mirrors EditorToolbar control for control, so the swap moves no pixel.
-const ToolbarSkeleton = ({ isSignedIn, hasQr }: { isSignedIn: boolean; hasQr: boolean }) => {
+const ToolbarSkeleton = ({
+  isSignedIn,
+  hasQr,
+  showModeSwitch = true
+}: {
+  isSignedIn: boolean
+  hasQr: boolean
+  showModeSwitch?: boolean
+}) => {
   return (
     <div className="tiptap__toolbar border-base-300 bg-base-100 flex min-w-0 flex-row items-center justify-between gap-0.5 border-b px-3 py-1.5 sm:justify-start">
       <div className="skeleton rounded-field h-8 w-40 shrink-0" />
@@ -30,10 +38,16 @@ const ToolbarSkeleton = ({ isSignedIn, hasQr }: { isSignedIn: boolean; hasQr: bo
       <ButtonBone />
 
       <div className="!ml-auto flex items-center gap-0.5">
-        {/* Discord, then Copy */}
+        {showModeSwitch && (
+          <>
+            {/* Mode switcher (Editing / Viewing) */}
+            <div className="skeleton rounded-field h-8 w-[84px] shrink-0" />
+            <ToolbarDivider />
+          </>
+        )}
+        {/* Discord */}
         <ButtonBone />
         <ToolbarDivider />
-        <ButtonBone />
         {isSignedIn && (
           <>
             {/* Documents, then Bookmarks */}
@@ -42,7 +56,7 @@ const ToolbarSkeleton = ({ isSignedIn, hasQr }: { isSignedIn: boolean; hasQr: bo
             <ButtonBone />
           </>
         )}
-        {/* Filter, QR, then Settings */}
+        {/* Filter, QR, then Details */}
         <ButtonBone />
         {hasQr && <ButtonBone />}
         <ToolbarDivider />

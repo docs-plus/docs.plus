@@ -2,6 +2,7 @@ import Controllers from '@components/pages/editor/Controllers'
 import { createDocumentFromStructure } from '@components/pages/editor/helpers/createDocumentFromStructure'
 import FindBar from '@components/TipTap/find/FindBar'
 import { HyperlinkPopoverPortal } from '@components/TipTap/hyperlinkPopovers/HyperlinkPopoverPortal'
+import { DocumentTitleMenu } from '@components/TipTap/pad-title-section/components/DocumentTitleMenu'
 import editorConfig from '@components/TipTap/TipTap'
 import EditorToolbar from '@components/TipTap/toolbar/desktop/EditorToolbar'
 import { TocDesktop } from '@components/toc/TocDesktop'
@@ -117,8 +118,13 @@ const EditorPlayground = ({ localPersistence, docName }: EditorPlaygroundProps) 
 
   return (
     <div className="flex h-screen flex-col overflow-hidden">
-      <div className="toolbars bg-base-100 w-full shrink-0">
-        <EditorToolbar />
+      <div className="toolbars bg-base-100 border-base-300 flex w-full shrink-0 items-center border-b">
+        <div className="flex shrink-0 items-center pl-2">
+          <DocumentTitleMenu />
+        </div>
+        <div className="min-w-0 flex-1 [&_div[role='toolbar']]:border-b-0">
+          <EditorToolbar />
+        </div>
         <Controllers editor={editor} />
       </div>
 

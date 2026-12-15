@@ -1,20 +1,19 @@
 import type { TabType } from '@components/settings/types'
 import { NEW_PAD_LINK } from '@components/TipTap/hyperlinkPopovers/internalDocumentLink'
 import { headingLabel } from '@components/TipTap/placeholders'
-import { filterOpenRequest } from '@components/TipTap/popoverOpenRequest'
 import { tocActions } from '@components/toc/hooks/tocActions'
 import { outlineOf } from '@components/toc/utils/outline'
 import { openOverlayHash } from '@hooks/useHashOverlay'
 import { Icons } from '@icons'
 import { desktopPadGeometryActions, useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
+import { canOpenPadSurface, openPadSurface } from '@services/padSurfaceOpener'
 import {
   selectDockedHeadingId,
   selectDocumentId,
   selectPadOwnsKeyboard,
   useChatStore,
   useChatWindowsStore,
-  useSheetStore,
   useStore
 } from '@stores'
 import type { Editor } from '@tiptap/core'
@@ -69,16 +68,18 @@ const settingsRow = (id: string, label: string, icon: IconType, tab?: TabType): 
 export function buildHeadingRows(ctx: PlaceContext): HeadingJumpGroup {
   const livePad = ctx.surface === 'pad' && !ctx.isHistory
   const editor = livePad && ctx.editor && !ctx.editor.isDestroyed ? ctx.editor : null
+  const state = useStore.getState()
+  const isFullRead = !ctx.isMobile && Boolean(state.settings.fullRead)
   const chat = useChatStore.getState()
-  const isChatOpen = Boolean(selectDockedHeadingId(useChatWindowsStore.getState()))
+  const isChatOpen = !isFullRead && Boolean(selectDockedHeadingId(useChatWindowsStore.getState()))
   const label: 'Channels' | 'Headings' = isChatOpen ? 'Channels' : 'Headings'
 
   if (!editor) return { label, rows: [] }
 
-  const state = useStore.getState()
   const workspaceId = selectDocumentId(state)
   const docTitle = state.settings.metadata?.title?.trim() || 'Document chat'
-  const isFullChat = !ctx.isMobile && useDesktopPadGeometry.getState().effectiveLayout === 'full'
+  const isFullChat =
+    !ctx.isMobile && !isFullRead && useDesktopPadGeometry.getState().effectiveLayout === 'full'
 
   const rows: HeadingJumpRow[] = []
 
@@ -147,7 +148,9 @@ export function buildPlaceRows(ctx: PlaceContext): PlaceRow[] {
   const editor = livePad && ctx.editor && !ctx.editor.isDestroyed ? ctx.editor : null
   const hasSettings = ctx.signedIn && (ctx.surface === 'home' || livePad)
 
-  if (livePad && !ctx.isMobile) {
+  const isFullRead = !ctx.isMobile && Boolean(useStore.getState().settings.fullRead)
+
+  if (livePad && !ctx.isMobile && !isFullRead) {
     const { effectiveLayout, canDockRight, inspectorOpen, editorWidth } =
       useDesktopPadGeometry.getState()
     const isFullChat = effectiveLayout === 'full'
@@ -234,15 +237,6 @@ export function buildPlaceRows(ctx: PlaceContext): PlaceRow[] {
     }
   }
 
-  if (livePad) {
-    rows.push({
-      id: 'history',
-      label: 'History',
-      icon: Icons.history,
-      run: () => (window.location.hash = 'history')
-    })
-  }
-
   if (hasSettings) {
     rows.push(
       settingsRow('documents', 'Documents', Icons.documents, 'documents'),
@@ -253,17 +247,13 @@ export function buildPlaceRows(ctx: PlaceContext): PlaceRow[] {
     )
   }
 
-  if (editor && (ctx.isMobile || filterOpenRequest.canRequest())) {
+  if (editor && canOpenPadSurface('filter')) {
     rows.push({
       id: 'filter',
       label: 'Filter',
       icon: Icons.filter,
       run: () => {
-        if (ctx.isMobile) useSheetStore.getState().openSheet('filters')
-        else
-          headingChat.setLayout('reveal-document', {
-            afterReveal: () => filterOpenRequest.request()
-          })
+        openPadSurface('filter')
       }
     })
   }

@@ -13,6 +13,7 @@ import { useSheetStore, useStore } from '@stores'
 import type { Editor } from '@tiptap/core'
 import { lucideSvgString } from '@utils/lucideSvgString'
 import { COPY_FADE_HOLD_MS, prefersReducedMotion } from '@utils/motion'
+import { dismissSoftKeyboard } from '@utils/releasePadEditMode'
 
 import { removeHyperlinkAtPos } from './commands/removeHyperlinkAtPos'
 import { navigateHref } from './hrefEventHandler'
@@ -26,27 +27,7 @@ import {
   renderMetadataInto
 } from './previewShared'
 
-const KEYBOARD_DISMISS_DELAY_MS = 50
-
-/**
- * Exists for edit-mode link taps. iOS releases the keyboard only when the
- * focused element blurs AND no selection range is left in the contenteditable. A
- * synchronous blur is flaky against ProseMirror's same-tick selection work.
- * `activeElement` is blurred too — the tapped `<a>` can hold focus.
- */
-export const dismissSoftKeyboard = (editor: Editor): void => {
-  const { to } = editor.state.selection
-  editor.chain().setTextSelection(to).run()
-
-  setTimeout(() => {
-    if (editor.isDestroyed) return
-    const active = document.activeElement as HTMLElement | null
-    if (active && editor.view.dom.contains(active) && active !== editor.view.dom) {
-      active.blur()
-    }
-    editor.view.dom.blur()
-  }, KEYBOARD_DISMISS_DELAY_MS)
-}
+export { dismissSoftKeyboard }
 
 /**
  * Mobile opens the React `linkPreview` sheet and returns `null`. The extension's

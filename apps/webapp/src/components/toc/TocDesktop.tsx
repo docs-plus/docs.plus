@@ -4,6 +4,7 @@ import { ContextMenu } from '@components/ui/ContextMenu'
 import { DndContext, DragOverlay } from '@dnd-kit/core'
 import { Icons } from '@icons'
 import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
+import { selectDesktopEditorEditable } from '@services/desktopReadingMode'
 import { headingChat } from '@services/headingChat'
 import {
   selectDockedHeadingId,
@@ -14,7 +15,7 @@ import {
   useStore
 } from '@stores'
 import type { TocItem as TocItemType } from '@types'
-import { selectCallerUserId, selectDocumentEditingLocked } from '@utils/documentAccessPolicy'
+import { selectCallerUserId } from '@utils/documentAccessPolicy'
 import { twMerge } from '@utils/twMerge'
 import { resolveHeadingUnreadCount } from '@utils/unreadDisplay'
 import React, { useCallback, useMemo, useRef, useState } from 'react'
@@ -117,9 +118,9 @@ function TocDesktopComponent({ className = '' }: TocDesktopProps) {
 
   const profileId = useAuthStore(selectCallerUserId)
   const workspaceId = useStore(selectDocumentId)
-  const locked = useStore((s) => selectDocumentEditingLocked(s.settings, profileId))
+  const canEdit = useStore((s) => selectDesktopEditorEditable(s.settings, profileId))
   const isOffline = useStore((s) => isTocMoveOffline(s.settings.providerStatus))
-  const dragLocked = locked || isOffline
+  const dragLocked = !canEdit || isOffline
   const isFullChat = useDesktopPadGeometry((g) => g.effectiveLayout === 'full')
   const { state, activeItem, sensors, handlers } = useTocDrag(items, listRef)
   const { activeId, collapsedIds, line, sourceRect } = state
@@ -276,7 +277,7 @@ function TocDesktopComponent({ className = '' }: TocDesktopProps) {
         )}
       </DndContext>
       {!hasItems && !isFullChat && <TocEmptyState />}
-      {hasItems && !locked && !isFullChat && <AppendHeadingButton className="mt-4" />}
+      {hasItems && canEdit && !isFullChat && <AppendHeadingButton className="mt-4" />}
       <TocDelegatedTooltip containerRef={contextMenuRef} disabled={tooltipDisabled} />
     </div>
   )

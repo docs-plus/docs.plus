@@ -3,20 +3,25 @@ import Button from '@components/ui/Button'
 import CloseButton from '@components/ui/CloseButton'
 import { QrVeil } from '@components/ui/QrVeil'
 import { Icons } from '@icons'
+import { browserFullscreen, PRESENT_THEMES } from '@services/desktopReadingMode'
 import { usePadOverlay } from '@services/overlayRegistry'
-import { isLightTheme, useThemeStore } from '@stores'
+import { type PadSurfacePayload, usePadSurfaceHost } from '@services/padSurfaceOpener'
+import { padUrl } from '@services/padUrl'
+import { isLightTheme, useStore, useThemeStore } from '@stores'
+import { resolveGeneralAccess } from '@utils/documentAccessPolicy'
+import { PAD_MAIN_ID } from '@utils/resolveDesktopPadGeometry'
+import { plainTitle } from '@utils/titleWrite'
 import dynamic from 'next/dynamic'
 import {
   type KeyboardEvent,
   type MouseEvent,
   type RefObject,
+  useCallback,
   useEffect,
   useRef,
   useState
 } from 'react'
 
-// A projector in a dark room needs a dark screen. The high-contrast theme is tuned for projection.
-const PRESENT_THEMES = { light: 'docsplus', dark: 'docsplus-dark-hc' } as const
 const ICON_SIZE = 20
 
 const QrCode = dynamic(() => import('@components/ui/QrCode'), {
@@ -88,7 +93,7 @@ export function PresentQrCodeDialog({
     if (open) {
       if (!dialog.open) {
         dialog.showModal?.()
-        stageRef.current?.requestFullscreen?.().catch(() => {})
+        void browserFullscreen.acquire('present-qr', stageRef.current)
       }
     } else if (dialog.open) {
       dialog.close?.()
@@ -98,13 +103,18 @@ export function PresentQrCodeDialog({
   useEffect(() => {
     const dialog = dialogRef.current
     // In browser full screen the first Esc never reaches the page; close Present with it.
+    // Works both when Present entered fullscreen itself AND when opened atop Read full screen
+    // (Read full screen stays open because Present is a registered modal overlay).
     const onFullscreenChange = () => {
-      if (!document.fullscreenElement && dialog?.open) dialog.close()
+      if (!browserFullscreen.isActive() && dialog?.open) {
+        void browserFullscreen.release('present-qr', { skipBrowserExit: true })
+        dialog.close()
+      }
     }
     document.addEventListener('fullscreenchange', onFullscreenChange)
     return () => {
       document.removeEventListener('fullscreenchange', onFullscreenChange)
-      if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
+      void browserFullscreen.release('present-qr')
     }
   }, [])
 
@@ -120,8 +130,12 @@ export function PresentQrCodeDialog({
   const handleClosed = () => {
     onOpenChange(false)
     const restoreFocus = () => returnFocusRef?.current?.focus()
-    if (document.fullscreenElement) document.exitFullscreen().then(restoreFocus, restoreFocus)
-    else restoreFocus()
+    if (browserFullscreen.owns('present-qr') && browserFullscreen.isActive()) {
+      void browserFullscreen.release('present-qr').then(restoreFocus, restoreFocus)
+    } else {
+      void browserFullscreen.release('present-qr')
+      restoreFocus()
+    }
   }
 
   // Esc closes Present only; any parent overlay must not see it.
@@ -187,5 +201,50 @@ export function PresentQrCodeDialog({
         </div>
       </div>
     </dialog>
+  )
+}
+
+/**
+ * Pad-level desktop host for `PresentQrCodeDialog`, mounted directly in `DesktopLayout`
+ * outside `<header>` so `ShareSplitButton`, `CommandJump`, and `FullReadBar` share one dialog
+ * even while `PadTitle` is hidden during Read full screen (#614).
+ */
+export function DesktopPresentQrHost() {
+  const isPublic = useStore((state) => resolveGeneralAccess(state.settings.metadata) !== 'invite')
+  const rawTitle = useStore((state) => state.settings.metadata?.title || '')
+  const [open, setOpen] = useState(false)
+  const returnFocusRef = useRef<HTMLElement | null>(null)
+
+  const handleRequest = useCallback((payload?: PadSurfacePayload<'presentQr'>) => {
+    const requestedEl = payload?.returnEl ?? null
+    const fallbackEl =
+      useStore.getState().settings.fullRead && typeof document !== 'undefined'
+        ? document.getElementById(PAD_MAIN_ID)
+        : typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null
+    returnFocusRef.current = requestedEl ?? fallbackEl
+    setOpen(true)
+  }, [])
+
+  usePadSurfaceHost('presentQr', handleRequest)
+
+  useEffect(() => {
+    if (!isPublic && open) setOpen(false)
+  }, [isPublic, open])
+
+  if (!isPublic) return null
+
+  const shareUrl = padUrl.link({ kind: 'document' })
+  const documentTitle = plainTitle(rawTitle) || 'Untitled'
+
+  return (
+    <PresentQrCodeDialog
+      open={open}
+      onOpenChange={setOpen}
+      value={shareUrl}
+      title={documentTitle}
+      returnFocusRef={returnFocusRef}
+    />
   )
 }

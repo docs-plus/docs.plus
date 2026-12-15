@@ -1,8 +1,8 @@
 import { isVisitor } from '@components/auth/isVisitor'
 import { detectMediaType, type MediaNodeType } from '@docs.plus/extension-hypermultimedia'
+import { canDesktopEditorBeEditable } from '@services/desktopReadingMode'
 import { useStore } from '@stores'
 import type { Editor } from '@tiptap/core'
-import { isDocumentEditingLocked } from '@utils/documentAccessPolicy'
 import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
 import { useState } from 'react'
 
@@ -37,7 +37,8 @@ export function useMediaInsert(
   const detectedType: MediaNodeType | null = url ? (detectMediaType(url) ?? 'image') : null
 
   const submitUrl = async (): Promise<void> => {
-    if (!detectedType || inserting || !editor || !url.trim() || isDocumentEditingLocked()) return
+    if (!detectedType || inserting || !editor || !url.trim() || !canDesktopEditorBeEditable())
+      return
     setInserting(true)
     try {
       const { insert } = MEDIA_INSERT_REGISTRY[detectedType]
@@ -45,7 +46,7 @@ export function useMediaInsert(
         detectedType === 'image'
           ? { src: url, ...(await preloadImageDimensions(url)) }
           : { src: url }
-      if (isDocumentEditingLocked()) return
+      if (!canDesktopEditorBeEditable()) return
       const ok = insert(editor, payload)
       if (ok) onInserted()
     } finally {
@@ -54,7 +55,7 @@ export function useMediaInsert(
   }
 
   const submitFile = (file: File): void => {
-    if (!docMetadata || isDocumentEditingLocked()) return
+    if (!docMetadata || !canDesktopEditorBeEditable()) return
     // Close the panel first so the sign-in prompt takes focus.
     if (isVisitor()) {
       onInserted()

@@ -3,6 +3,43 @@ import { Editor } from '@tiptap/react'
 import { copyRichContentToClipboard, copyToClipboard } from '@utils/clipboard'
 import { useCallback, useRef, useState } from 'react'
 
+/**
+ * Copies the full editor document to the clipboard as rich HTML + plain text, with
+ * plain-text fallback. Safe to invoke imperatively from menus and Command jump.
+ */
+export async function copyDocumentAsRichText(
+  editor: Editor | null | undefined,
+  options?: { notifySuccess?: boolean }
+): Promise<boolean> {
+  if (!editor || editor.isDestroyed) return false
+
+  try {
+    const htmlContent = editor.getHTML()
+    const textContent = editor.getText()
+
+    const success = await copyRichContentToClipboard(htmlContent, textContent)
+
+    if (!success) {
+      editor.commands.selectAll()
+      document.execCommand('copy')
+    }
+
+    if (options?.notifySuccess) toast.Success('Copied as rich text')
+    return true
+  } catch (error) {
+    console.error('Failed to copy document to clipboard:', error)
+    try {
+      const textContent = editor.getText()
+      await copyToClipboard(textContent)
+      if (options?.notifySuccess) toast.Success('Copied document text')
+      return true
+    } catch {
+      toast.Error('Failed to copy document')
+      return false
+    }
+  }
+}
+
 const useCopyDocumentToClipboard = (editor: Editor | null) => {
   const [copied, setCopied] = useState(false)
   const timeoutRef = useRef<NodeJS.Timeout | null>(null)
@@ -14,35 +51,12 @@ const useCopyDocumentToClipboard = (editor: Editor | null) => {
       clearTimeout(timeoutRef.current)
     }
 
-    try {
-      const htmlContent = editor.getHTML()
-      const textContent = editor.getText()
-
-      const success = await copyRichContentToClipboard(htmlContent, textContent)
-
-      if (success) {
-        setCopied(true)
-      } else {
-        editor.commands.selectAll()
-        document.execCommand('copy')
-        setCopied(true)
-      }
-
+    const ok = await copyDocumentAsRichText(editor)
+    if (ok) {
+      setCopied(true)
       timeoutRef.current = setTimeout(() => {
         setCopied(false)
       }, 2000)
-    } catch (error) {
-      console.error('Failed to copy document to clipboard:', error)
-      try {
-        const textContent = editor.getText()
-        await copyToClipboard(textContent)
-        setCopied(true)
-        timeoutRef.current = setTimeout(() => {
-          setCopied(false)
-        }, 2000)
-      } catch {
-        toast.Error('Failed to copy document')
-      }
     }
   }, [editor])
 

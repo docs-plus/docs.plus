@@ -1,7 +1,7 @@
 import * as toast from '@components/toast'
 import { fitDimensionsToBounds, getEditorContentWidth } from '@docs.plus/extension-hypermultimedia'
+import { canDesktopEditorBeEditable } from '@services/desktopReadingMode'
 import type { Editor } from '@tiptap/core'
-import { isDocumentEditingLocked } from '@utils/documentAccessPolicy'
 import { supabaseClient } from '@utils/supabase'
 
 import {
@@ -139,7 +139,7 @@ export const uploadMediaFile = async (
   file: File,
   docMetadata: DocumentMetadata
 ): Promise<void> => {
-  if (!editor || isDocumentEditingLocked()) return
+  if (!editor || !canDesktopEditorBeEditable()) return
 
   if (file.size > MEDIA_MAX_UPLOAD_BYTES) {
     toast.Error(mediaUploadLimitExceededMessage())
@@ -200,7 +200,7 @@ export const uploadMediaFile = async (
     }
 
     if (editor.isDestroyed) return
-    if (isDocumentEditingLocked()) {
+    if (!canDesktopEditorBeEditable()) {
       removeUploadPlaceholder(editor, uploadId)
       return
     }

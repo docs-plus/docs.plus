@@ -1,6 +1,7 @@
 import type { Placement } from '@floating-ui/react'
 import { Icons } from '@icons'
 import type { ChainedCommands } from '@tiptap/core'
+import { type ShortcutBinding, SHORTCUTS } from '@utils/shortcuts'
 import type { ComponentType } from 'react'
 import type { IconType } from 'react-icons'
 
@@ -19,13 +20,13 @@ type FormatToggle = {
   name: string
   Icon: IconType
   label: string
-  tooltip: string
+  shortcut?: ShortcutBinding
   /** The mark or node name passed to `editor.isActive`. */
   type: string
   run: (chain: ChainedCommands) => ChainedCommands
 }
 
-function makeFormatToggle({ name, Icon, label, tooltip, type, run }: FormatToggle) {
+function makeFormatToggle({ name, Icon, label, shortcut, type, run }: FormatToggle) {
   const FormatToggleButton = ({ size, ...props }: FormatButtonProps) => {
     const { editor } = useMessageComposer()
     const active = Boolean(editor?.isActive(type))
@@ -36,7 +37,8 @@ function makeFormatToggle({ name, Icon, label, tooltip, type, run }: FormatToggl
         isActive={active}
         aria-label={label}
         aria-pressed={active}
-        tooltip={tooltip}
+        tooltip={label}
+        shortcut={shortcut}
         {...props}>
         <Icon size={size} className="pointer-events-none shrink-0 stroke-[1.75]" />
       </Button>
@@ -54,7 +56,8 @@ const ClearFormattingButton = ({ size, ...props }: FormatButtonProps) => {
       onPress={() => editor?.chain().focus().clearFormatting().run()}
       disabled={!editor?.can().clearFormatting()}
       aria-label="Clear formatting"
-      tooltip={'Clear formatting (⌘+\\)'}
+      tooltip="Clear formatting"
+      shortcut={SHORTCUTS.clearFormatting}
       {...props}>
       <Icons.clearFormatting size={size} className="pointer-events-none shrink-0 stroke-[1.75]" />
     </Button>
@@ -68,7 +71,7 @@ export const FORMAT_TOOLBAR_GROUPS: ComponentType<FormatButtonProps>[][] = [
       name: 'BoldButton',
       Icon: Icons.bold,
       label: 'Bold',
-      tooltip: 'Bold (⌘+B)',
+      shortcut: SHORTCUTS.bold,
       type: 'bold',
       run: (chain) => chain.toggleBold()
     }),
@@ -76,7 +79,7 @@ export const FORMAT_TOOLBAR_GROUPS: ComponentType<FormatButtonProps>[][] = [
       name: 'ItalicButton',
       Icon: Icons.italic,
       label: 'Italic',
-      tooltip: 'Italic (⌘+I)',
+      shortcut: SHORTCUTS.italic,
       type: 'italic',
       run: (chain) => chain.toggleItalic()
     }),
@@ -84,7 +87,7 @@ export const FORMAT_TOOLBAR_GROUPS: ComponentType<FormatButtonProps>[][] = [
       name: 'StrikethroughButton',
       Icon: Icons.strikethrough,
       label: 'Strikethrough',
-      tooltip: 'Strikethrough (⌘+⇧+S)',
+      shortcut: SHORTCUTS.strike,
       type: 'strike',
       run: (chain) => chain.toggleStrike()
     }),
@@ -92,7 +95,7 @@ export const FORMAT_TOOLBAR_GROUPS: ComponentType<FormatButtonProps>[][] = [
       name: 'CodeButton',
       Icon: Icons.code,
       label: 'Inline code',
-      tooltip: 'Inline code',
+      shortcut: SHORTCUTS.inlineCode,
       type: 'inlineCode',
       run: (chain) => chain.toggleInlineCode()
     })
@@ -103,7 +106,7 @@ export const FORMAT_TOOLBAR_GROUPS: ComponentType<FormatButtonProps>[][] = [
       name: 'BulletListButton',
       Icon: Icons.bulletList,
       label: 'Bullet list',
-      tooltip: 'Bullet list (⌘+⇧+7)',
+      shortcut: SHORTCUTS.bulletList,
       type: 'bulletList',
       run: (chain) => chain.toggleBulletList()
     }),
@@ -111,7 +114,7 @@ export const FORMAT_TOOLBAR_GROUPS: ComponentType<FormatButtonProps>[][] = [
       name: 'OrderedListButton',
       Icon: Icons.orderedList,
       label: 'Numbered list',
-      tooltip: 'Numbered list (⌘+⇧+8)',
+      shortcut: SHORTCUTS.orderedList,
       type: 'orderedList',
       run: (chain) => chain.toggleOrderedList()
     })
@@ -121,7 +124,7 @@ export const FORMAT_TOOLBAR_GROUPS: ComponentType<FormatButtonProps>[][] = [
       name: 'BlockquoteButton',
       Icon: Icons.blockquote,
       label: 'Blockquote',
-      tooltip: 'Blockquote (⌘+⇧+9)',
+      shortcut: SHORTCUTS.blockquote,
       type: 'blockquote',
       run: (chain) => chain.toggleBlockquote()
     }),
@@ -129,7 +132,7 @@ export const FORMAT_TOOLBAR_GROUPS: ComponentType<FormatButtonProps>[][] = [
       name: 'CodeBlockButton',
       Icon: Icons.codeBlock,
       label: 'Code block',
-      tooltip: 'Code block',
+      shortcut: SHORTCUTS.codeBlock,
       type: 'codeBlock',
       run: (chain) => chain.toggleCodeBlock()
     })

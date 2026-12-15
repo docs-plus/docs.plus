@@ -4,6 +4,7 @@ import { PanelTabBarSkeleton } from '@components/ui/PanelTabBarSkeleton'
 import { ScrollArea } from '@components/ui/ScrollArea'
 import { TextLine } from '@components/ui/TextLine'
 import { ToggleRowSkeleton } from '@components/ui/ToggleRowSkeleton'
+import { useShortcutPlatform } from '@hooks/useShortcutHint'
 import { Icons } from '@icons'
 import { useAuthStore, useThemeStore } from '@stores'
 import { sheetSafeAreaPadMobileClassName } from '@utils/sheetBodyPadding'
@@ -21,6 +22,7 @@ import {
   LuFilePlus,
   LuFileText,
   LuGlobe,
+  LuKeyboard,
   LuKeyRound,
   LuLink,
   LuMail,
@@ -57,13 +59,15 @@ const navLabelWidth = (label: string) => Math.max(48, label.length * 8 + 8)
 const CardHeaderSkeleton = ({
   icon: Icon,
   titleWidth,
-  description = false
+  description = false,
+  className
 }: {
   icon: IconType
   titleWidth: string
   description?: boolean
+  className?: string
 }) => (
-  <div className="mb-3 flex flex-col gap-1">
+  <div className={twMerge('mb-3 flex flex-col gap-1', className)}>
     <div className="flex h-6 items-center gap-2">
       <Icon size={20} aria-hidden className="text-primary shrink-0" />
       <div className={`skeleton h-4 ${titleWidth}`} />
@@ -292,6 +296,7 @@ const ThemeCardSkeleton = ({ selected }: { selected: boolean }) => (
 
 export const AppearanceSkeleton = () => {
   const preference = useThemeStore((s) => s.preference)
+  const platform = useShortcutPlatform()
   const systemSelected = preference === 'system'
 
   return (
@@ -336,8 +341,16 @@ export const AppearanceSkeleton = () => {
             label="Show link previews on hover"
             description="A card with the page title and picture opens when the pointer rests on a link."
           />
-          <ToggleRowSkeleton label={PASTE_TITLES_LABEL} description={pasteTitlesHelp()} />
+          <ToggleRowSkeleton label={PASTE_TITLES_LABEL} description={pasteTitlesHelp(platform)} />
           <ToggleRowSkeleton label={PAD_PASTE_TITLES_LABEL} description={PAD_PASTE_TITLES_HELP} />
+        </div>
+      </SettingsCard>
+      <SettingsCard>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="min-w-[12rem] flex-1">
+            <CardHeaderSkeleton icon={LuKeyboard} titleWidth="w-20" description className="mb-0" />
+          </div>
+          <div className="skeleton h-3.5 w-32 shrink-0" />
         </div>
       </SettingsCard>
     </div>

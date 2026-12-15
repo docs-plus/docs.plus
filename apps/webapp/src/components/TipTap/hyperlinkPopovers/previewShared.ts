@@ -1,7 +1,7 @@
 import { createHTMLElement } from '@docs.plus/extension-hyperlink'
-import { isMacOS } from '@tiptap/core'
 import { getSiteIconUrl } from '@utils/link-helpers'
 import { lucideSvgString } from '@utils/lucideSvgString'
+import { formatModKey } from '@utils/shortcuts'
 import type { IconType } from 'react-icons'
 
 import { fetchMetadata } from './fetchMetadata'
@@ -39,8 +39,7 @@ export const createSiteIcon = (href: string, className: string): HTMLImageElemen
 }
 
 /** C5: the title link of a web page opens a new tab, and Mod-click on the link itself skips the preview. */
-const newTabHint = (): string =>
-  `Open in a new tab. Tip: ${isMacOS() ? '⌘' : 'Ctrl'}-click the link.`
+const newTabHint = (): string => `Open in a new tab. Tip: ${formatModKey()}-click the link.`
 
 /**
  * Built before the fetch with the href as its text, so Mod-K can focus the title at once.

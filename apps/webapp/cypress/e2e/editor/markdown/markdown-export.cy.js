@@ -158,23 +158,29 @@ describe('Markdown Export', () => {
     })
   })
 
-  describe('settings panel import & export', () => {
-    // `tooltip` is a Floating UI prop, not a DOM attribute, so the old
-    // `[tooltip="Document Settings"]` selector never matched anything.
-    beforeEach(() => {
-      cy.get('button[aria-label="Document settings"]').click()
-      cy.get('input[aria-label="Import & export"]').click({ force: true })
-    })
-
+  describe('document menu import & export', () => {
     it('offers every format the conversion API implements', () => {
-      cy.contains('button', 'Word').should('not.be.disabled')
-      cy.contains('button', 'Markdown').should('not.be.disabled')
-      cy.contains('button', 'OpenDocument').should('not.be.disabled')
-      cy.contains('button', 'Print / Save as PDF').should('not.be.disabled')
+      cy.get('button[aria-label="Document actions"]').click()
+      cy.contains('[role="menuitem"]', 'Print').should('not.have.attr', 'aria-disabled', 'true')
+      cy.contains('[role="menuitem"]', 'Download').click()
+      cy.contains('[role="menuitem"]', 'Word').should('not.have.attr', 'aria-disabled', 'true')
+      cy.contains('[role="menuitem"]', 'Markdown').should('not.have.attr', 'aria-disabled', 'true')
+      cy.contains('[role="menuitem"]', 'OpenDocument').should(
+        'not.have.attr',
+        'aria-disabled',
+        'true'
+      )
     })
 
     it('import button is enabled when editor is ready', () => {
+      cy.get('button[aria-label="Document actions"]').click()
+      cy.contains('[role="menuitem"]', 'Replace with a file').click()
       cy.contains('button', 'Choose file').should('not.be.disabled')
+    })
+
+    it('opens Details from the toolbar info button', () => {
+      cy.get('button[aria-label="Details"]').click()
+      cy.contains('Details').should('be.visible')
     })
   })
 })

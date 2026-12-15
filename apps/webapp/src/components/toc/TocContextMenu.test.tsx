@@ -111,6 +111,8 @@ beforeEach(() => {
   useHistoryStore.setState(createInitialHistoryState())
   useSectionChanges.setState({ changedTocIds: new Set() })
   useChatWindowsStore.getState().resetAll()
+  useStore.getState().setWorkspaceSetting('padMode', 'editing')
+  useStore.getState().setWorkspaceEditorSetting('isMobile', false)
   setMockEditor()
   window.history.replaceState(null, '', '/doc-menu-1')
 })
@@ -120,6 +122,7 @@ afterEach(() => {
   useAuthStore.setState({ profile: null })
   useHistoryStore.setState(createInitialHistoryState())
   useSectionChanges.setState({ changedTocIds: new Set() })
+  useStore.getState().setWorkspaceSetting('padMode', 'editing')
   useStore.getState().setWorkspaceEditorSetting('instance', undefined)
   window.history.replaceState(null, '', '/doc-menu-1')
 })
@@ -283,6 +286,7 @@ describe('TocContextMenu grouping, accessibility, and section history', () => {
 
   it('omits Fold/Unfold when editor is missing or destroyed', () => {
     act(() => {
+      useStore.getState().setWorkspaceSetting('padMode', 'editing')
       useStore.getState().setWorkspaceEditorSetting('instance', undefined)
     })
     const { rerender } = render(<MenuHarness isFullChat={false} isOpen={true} />)
@@ -297,5 +301,22 @@ describe('TocContextMenu grouping, accessibility, and section history', () => {
     })
     rerender(<MenuHarness isFullChat={false} isOpen={false} />)
     expect(screen.queryByRole('menuitem', { name: 'Unfold' })).not.toBeInTheDocument()
+  })
+
+  it('hides Delete section in desktop Viewing mode while keeping non-mutating actions active', () => {
+    mockCanDelete.mockReturnValue(true)
+    setMockEditor({ canFold: true, readOnly: false })
+    useStore.getState().setWorkspaceSetting('padMode', 'viewing')
+
+    render(<MenuHarness isFullChat={false} />)
+    expect(screen.queryByRole('menuitem', { name: 'Delete section' })).not.toBeInTheDocument()
+    expect(getMenuStructure()).toEqual([
+      'Open chat',
+      'Fold',
+      'Focus section',
+      '---',
+      'Copy link',
+      'Section history'
+    ])
   })
 })

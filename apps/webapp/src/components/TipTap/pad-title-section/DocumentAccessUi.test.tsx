@@ -31,9 +31,9 @@ jest.mock('@utils/supabase', () => ({
 }))
 
 import PrivateDocumentGate from '@components/pages/document/components/PrivateDocumentGate'
+import { PadPopoverSurfaceHost } from '@components/TipTap/PadPopoverSurfaceHost'
 import { DocumentAccessWell } from '@components/TipTap/toolbar/desktop/DocumentAccessWell'
 import { documentSettingsRows } from '@components/TipTap/toolbar/desktop/documentSettingsRows'
-import { shareOpenRequest } from '@components/TipTap/popoverOpenRequest'
 import { Popover } from '@components/ui/Popover'
 import { useStore } from '@stores'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
@@ -96,7 +96,7 @@ describe('DocumentAccessWell, header access chips, and Invite only gate copy', (
     render(
       <>
         <Popover open={false} onOpenChange={(next) => next && onOpenShare()}>
-          <shareOpenRequest.Listener />
+          <PadPopoverSurfaceHost surface="share" />
         </Popover>
         <DocumentAccessWell
           rows={inviteRows}

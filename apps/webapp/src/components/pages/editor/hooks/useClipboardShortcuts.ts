@@ -3,6 +3,7 @@
  * `window` so test frameworks can fire them without synthesising key events.
  */
 
+import { isModShortcut } from '@utils/shortcuts'
 import { useEffect } from 'react'
 
 export const useClipboardShortcuts = () => {
@@ -16,11 +17,11 @@ export const useClipboardShortcuts = () => {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'c') {
+      if (isModShortcut(e, 'c')) {
         setTimeout(() => triggerCopyButton(), 0)
       }
 
-      if ((e.metaKey || e.ctrlKey) && e.key === 'v') {
+      if (isModShortcut(e, 'v')) {
         setTimeout(() => triggerPasteButton(), 0)
       }
     }

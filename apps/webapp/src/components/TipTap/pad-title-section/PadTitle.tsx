@@ -25,6 +25,7 @@ import Link from 'next/link'
 import React, { useCallback, useState } from 'react'
 
 import DocTitle from '../DocTitle'
+import { DocumentTitleMenu } from './components/DocumentTitleMenu'
 import { ShareSplitButton } from './components/ShareSplitButton'
 import { DocumentAccessIndicator } from './DocumentAccessIndicator'
 import FilterBar from './FilterBar'
@@ -81,6 +82,7 @@ const PadTitle = () => {
   const themePreference = useThemeStore((state) => state.preference)
   const setThemePreference = useThemeStore((state) => state.setPreference)
   const isAuthServiceAvailable = useStore((state) => state.settings.isAuthServiceAvailable)
+  const fullRead = useStore((state) => state.settings.fullRead)
   const [isNotificationsOpen, setNotificationsOpen] = useState(false)
 
   const openNotifications = useCallback(() => setNotificationsOpen(true), [])
@@ -91,8 +93,10 @@ const PadTitle = () => {
       {/* Header bar; `border-b` is the sole line under the title row (toolbar uses `border-b` only). */}
       <header
         className={twMerge(
-          'border-base-300 bg-base-100 relative z-30 flex h-14 w-full shrink-0 items-center gap-3 border-b px-3',
-          fadeIn && 'motion-safe:animate-[doc-region-in_220ms_ease-out_both]'
+          fullRead
+            ? 'hidden'
+            : 'border-base-300 bg-base-100 relative z-30 flex h-14 w-full shrink-0 items-center gap-3 border-b px-3',
+          !fullRead && fadeIn && 'motion-safe:animate-[doc-region-in_220ms_ease-out_both]'
         )}>
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <Link
@@ -103,7 +107,10 @@ const PadTitle = () => {
           </Link>
 
           <div className="flex min-w-0 items-center gap-2">
-            <DocTitle />
+            <div className="flex min-w-0 items-center gap-0.5">
+              <DocTitle />
+              <DocumentTitleMenu />
+            </div>
             <ProviderSyncStatus />
             <FilterBar displayResetButton={true} />
           </div>
@@ -121,9 +128,9 @@ const PadTitle = () => {
             variant="ghost"
             shape="circle"
             onClick={() => (window.location.hash = 'history')}
-            tooltip="History"
+            tooltip="Version history"
             tooltipPlacement="bottom"
-            aria-label="History">
+            aria-label="Version history">
             <Icons.history size={20} className="text-base-content/70" />
           </Button>
 

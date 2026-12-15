@@ -501,4 +501,27 @@ describe('heading-fold 4-layer composition', () => {
     state = state.apply(patchFoldOverride(state.tr, 'filter', { add: ['a'] }))
     expect(headingFoldPluginKey.getState(state)!.animating.get('a')).toBe('unfolding')
   })
+
+  it('applies full-read empty override above filter and baseFolded without mutating baseFolded and restores prior folds on clear', () => {
+    let state = createHeadlessState({ initialFoldedIds: ['a', 'b'] })
+
+    // Active filter folds 'a' and 'c'.
+    state = state.apply(applyFilterTr(state.tr, ['beta'], 'or'))
+    expect(sortedIds(getFoldedIds(state))).toEqual(['a', 'c'])
+
+    // Entering full-read installs an empty override that unfolds every section without touching baseFolded.
+    state = state.apply(setFoldOverride(state.tr, 'full-read', []))
+    expect(hasFoldOverride(state, 'full-read')).toBe(true)
+    expect(sortedIds(getFoldedIds(state))).toEqual([])
+    expect(sortedIds(headingFoldPluginKey.getState(state)!.baseFolded)).toEqual(['a', 'b'])
+
+    // Clearing full-read restores the active filter override cleanly.
+    state = state.apply(clearFoldOverride(state.tr, 'full-read'))
+    expect(hasFoldOverride(state, 'full-read')).toBe(false)
+    expect(sortedIds(getFoldedIds(state))).toEqual(['a', 'c'])
+
+    // Clearing filter restores persisted baseFolded intact.
+    state = state.apply(clearFilterTr(state.tr))
+    expect(sortedIds(getFoldedIds(state))).toEqual(['a', 'b'])
+  })
 })

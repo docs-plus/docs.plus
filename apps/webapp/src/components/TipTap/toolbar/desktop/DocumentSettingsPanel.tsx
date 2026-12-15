@@ -53,7 +53,8 @@ const DocumentSettingsPanel = ({ variant = 'popover' }: DocumentSettingsPanelPro
     documentId: docMetadata.documentId,
     // Membership, not sign-in. join_workspace writes the row the RPC matches,
     // so a read before it lands answers null and paints a false "off".
-    enabled: rows.showFollow && joinedWorkspace
+    // Desktop hosts Follow in `Title ▾`; mobile keeps it in this sheet.
+    enabled: isSheet && rows.showFollow && joinedWorkspace
   })
 
   // Print snapshots the DOM the moment it is called, so let the surface finish closing first —
@@ -71,6 +72,7 @@ const DocumentSettingsPanel = ({ variant = 'popover' }: DocumentSettingsPanelPro
   const softWell = (
     <DocumentAccessWell
       rows={rows}
+      showFollow={isSheet}
       // A pending read paints "on", so the switch is a bone while the read is in flight.
       follow={
         readPending
@@ -108,27 +110,31 @@ const DocumentSettingsPanel = ({ variant = 'popover' }: DocumentSettingsPanelPro
           onSignIn={handleSignIn}
         />
 
-        <div className="collapse-arrow rounded-box border-base-300 bg-base-100 collapse border">
-          <input type="checkbox" className="peer" aria-label="Import & export" />
-          <div className="collapse-title text-base-content flex items-center gap-2 font-medium">
-            <Icons.download size={16} className="text-base-content/50" />
-            Import & export
+        {/* Desktop moves Duplicate, Download, Replace, and Print into `Title ▾`;
+            keep Import & export intact on mobile `variant="sheet"` until a mobile menu ships. */}
+        {isSheet ? (
+          <div className="collapse-arrow rounded-box border-base-300 bg-base-100 collapse border">
+            <input type="checkbox" className="peer" aria-label="Import & export" />
+            <div className="collapse-title text-base-content flex items-center gap-2 font-medium">
+              <Icons.download size={16} className="text-base-content/50" />
+              Import & export
+            </div>
+            <div className="collapse-content border-base-300 px-4 peer-checked:border-t peer-checked:pt-4">
+              <ImportExportSection
+                editor={editor}
+                documentId={docMetadata.documentId}
+                documentSlug={docMetadata.slug}
+                documentTitle={docMetadata.title || ''}
+                editingLocked={editingLocked}
+                isOwner={isOwner}
+                canDuplicate={canDuplicate}
+                userId={callerUserId}
+                isSheet={isSheet}
+                onPrint={handlePrint}
+              />
+            </div>
           </div>
-          <div className="collapse-content border-base-300 px-4 peer-checked:border-t peer-checked:pt-4">
-            <ImportExportSection
-              editor={editor}
-              documentId={docMetadata.documentId}
-              documentSlug={docMetadata.slug}
-              documentTitle={docMetadata.title || ''}
-              editingLocked={editingLocked}
-              isOwner={isOwner}
-              canDuplicate={canDuplicate}
-              userId={callerUserId}
-              isSheet={isSheet}
-              onPrint={handlePrint}
-            />
-          </div>
-        </div>
+        ) : null}
       </div>
     </div>
   )
@@ -136,7 +142,7 @@ const DocumentSettingsPanel = ({ variant = 'popover' }: DocumentSettingsPanelPro
   return (
     <PanelSurfaceShell
       variant={variant}
-      title="Document settings"
+      title="Details"
       fillHeight
       bodyClassName="min-h-0 overflow-hidden"
       className="max-h-[inherit]">

@@ -3,8 +3,10 @@ import { composerEditorRegistry } from '@components/chatroom/services/composerEd
 import { addMessageReaction } from '@components/chatroom/utils/messageReactionWrite'
 import { useHistoryHash } from '@components/pages/history/historyShareUrl'
 import PadTitle from '@components/TipTap/pad-title-section/PadTitle'
+import { DesktopPresentQrHost } from '@components/TipTap/pad-title-section/PresentQrCode'
 import { PopoverInsideElementsProvider } from '@components/ui/Popover'
 import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
+import { useFullReadMode } from '@services/desktopReadingMode'
 import { headingChat } from '@services/headingChat'
 import { padOverlays } from '@services/padOverlays'
 import {
@@ -15,10 +17,12 @@ import {
   useHistoryStore,
   useStore
 } from '@stores'
+import { twMerge } from '@utils/twMerge'
 import dynamic from 'next/dynamic'
-import React, { useCallback, useEffect } from 'react'
+import React, { type CSSProperties, useCallback, useEffect } from 'react'
 
 import DesktopEditor from '../components/DesktopEditor'
+import FullReadBar from '../components/FullReadBar'
 import { HistoryChunkFallback } from '../components/HistoryChunkFallback'
 import SkipToPadMain from '../components/SkipToPadMain'
 
@@ -41,6 +45,7 @@ const DesktopLayout = () => {
 
   const deviceClass = isMobile ? 'm_mobile' : 'm_desktop'
   const { isHistory } = useHistoryHash()
+  const fullReadCtrl = useFullReadMode({ isHistory })
 
   // Clear chat windows cleanly on pad switch.
   useEffect(() => {
@@ -98,12 +103,38 @@ const DesktopLayout = () => {
 
   if (isHistory) return <DesktopHistory />
 
+  const fullReadStyle: CSSProperties | undefined = fullReadCtrl.fullRead
+    ? ({ '--full-read-scale': String(fullReadCtrl.scale) } as CSSProperties)
+    : undefined
+
   return (
     <PopoverInsideElementsProvider value={insideEditor}>
-      <div className={`pad tiptap relative flex h-full flex-col border-solid ${deviceClass}`}>
+      <div
+        data-theme={fullReadCtrl.fullRead ? fullReadCtrl.resolvedDataTheme : undefined}
+        style={fullReadStyle}
+        className={twMerge(
+          'pad tiptap relative flex h-full flex-col border-solid',
+          deviceClass,
+          fullReadCtrl.fullRead && 'pad--full-read'
+        )}>
         <SkipToPadMain />
         <PadTitle />
+        {fullReadCtrl.fullRead && (
+          <FullReadBar
+            sectionState={fullReadCtrl.sectionState}
+            onPrev={fullReadCtrl.stepPrev}
+            onNext={fullReadCtrl.stepNext}
+            canDecreaseScale={fullReadCtrl.canDecreaseScale}
+            canIncreaseScale={fullReadCtrl.canIncreaseScale}
+            onDecreaseScale={fullReadCtrl.decreaseScale}
+            onIncreaseScale={fullReadCtrl.increaseScale}
+            themeChoice={fullReadCtrl.themeChoice}
+            onCycleTheme={fullReadCtrl.cycleTheme}
+            onExit={fullReadCtrl.exit}
+          />
+        )}
         <DesktopEditor />
+        <DesktopPresentQrHost />
         <EmojiPanel variant="desktop" onSelect={handleSelect}>
           <EmojiPanel.Selector />
         </EmojiPanel>

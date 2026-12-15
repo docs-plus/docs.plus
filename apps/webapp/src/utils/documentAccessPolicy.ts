@@ -185,12 +185,6 @@ export const isDocumentEditingLocked = (): boolean =>
   selectDocumentEditingLocked(useStore.getState().settings, getCallerUserId())
 
 /**
- * Whether the desktop pad editor is allowed to return to editable mode (e.g. after a
- * sash drag). Single gate for Axis 1 (durable editing lock) and future Axis 2 (Viewing mode).
- */
-export const canDesktopEditorBeEditable = (): boolean => !isDocumentEditingLocked()
-
-/**
  * Whether the current user can post comments or chat messages on the open document.
  * False for `Can view`, during an unrecoverable provider error, or after access removal.
  */

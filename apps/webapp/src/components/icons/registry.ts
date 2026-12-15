@@ -1,4 +1,5 @@
-import type { IconType } from 'react-icons'
+import { createElement } from 'react'
+import type { IconBaseProps, IconType } from 'react-icons'
 import { FaDiscord, FaGithub } from 'react-icons/fa'
 import {
   LuArchive,
@@ -13,6 +14,7 @@ import {
   LuBookmarkCheck,
   LuBookmarkMinus,
   LuBookmarkPlus,
+  LuBookOpen,
   LuBriefcase,
   LuCalendar,
   LuCheck,
@@ -24,6 +26,7 @@ import {
   LuChevronsUpDown,
   LuChevronUp,
   LuCircleCheck,
+  LuClipboard,
   LuClock,
   LuCloud,
   LuCloudOff,
@@ -128,6 +131,34 @@ import {
 } from 'react-icons/lu'
 
 /**
+ * Lucide's `cloud-check` path (`react-icons@5.7.0` bundles an earlier Lucide release).
+ * Mirrors `react-icons/lu` SVG attributes so `size`, `color`, `className`, and `aria-hidden`
+ * behave identically to `Lu*` icons without a runtime `react-icons` root import.
+ */
+const LuCloudCheck: IconType = ({ size = '1em', color, title, ...props }: IconBaseProps) =>
+  createElement(
+    'svg',
+    {
+      stroke: 'currentColor',
+      fill: 'none',
+      strokeWidth: 2,
+      strokeLinecap: 'round',
+      strokeLinejoin: 'round',
+      viewBox: '0 0 24 24',
+      height: size,
+      width: size,
+      color,
+      xmlns: 'http://www.w3.org/2000/svg',
+      ...props
+    },
+    title ? createElement('title', null, title) : null,
+    createElement('path', { d: 'm17 15-5.5 5.5L9 18' }),
+    createElement('path', {
+      d: 'M5.516 16.07A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 3.501 7.327'
+    })
+  )
+
+/**
  * Keys are camelCase and name the action or concept, never the icon visual (`bold`, not
  * `bIcon`). Lucide (`react-icons/lu`) throughout; Font Awesome only for brands Lucide lacks.
  */
@@ -160,6 +191,7 @@ export const Icons = {
   undo: LuUndo2,
   redo: LuRedo2,
   print: LuPrinter,
+  clipboard: LuClipboard,
   copy: LuCopy,
   download: LuDownload,
   forward: LuForward,
@@ -168,6 +200,7 @@ export const Icons = {
   plug: LuPlug,
   settings: LuSettings,
   bookmark: LuBookmark,
+  bookOpen: LuBookOpen,
   bookmarkPlus: LuBookmarkPlus,
   bookmarkMinus: LuBookmarkMinus,
   bookmarkCheck: LuBookmarkCheck,
@@ -238,6 +271,7 @@ export const Icons = {
   star: LuStar,
 
   cloud: LuCloud,
+  cloudCheck: LuCloudCheck,
   cloudOff: LuCloudOff,
   cloudUpload: LuCloudUpload,
   sync: LuRefreshCw,

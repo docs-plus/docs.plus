@@ -1,7 +1,9 @@
 import { ContextMenuRow, MenuItem, useContextMenuContext } from '@components/ui/ContextMenu'
 import { DropdownMenu } from '@components/ui/DropdownMenu'
+import { useShortcutPlatform } from '@hooks/useShortcutHint'
 import { Icons } from '@icons'
 import type { Editor } from '@tiptap/core'
+import { ariaKeyShortcuts, formatShortcut, type ShortcutChord } from '@utils/shortcuts'
 import type { IconType } from 'react-icons'
 
 import ToolbarButton from './ToolbarButton'
@@ -11,6 +13,8 @@ export interface ToolbarSelectItem {
   /** Narrows `isActive` when two rows share one node name. */
   attrs?: Record<string, unknown>
   label: string
+  /** Optional shortcut chord shown as a trailing `<kbd>` hint and exposed via `aria-keyshortcuts`. */
+  shortcut?: ShortcutChord
   icon: IconType
   action: () => void
   /** Kebab-case, like every other toolbar id. `value` is a Tiptap node name. */
@@ -38,14 +42,17 @@ const ToolbarSelectItems = ({
   disabled?: boolean
 }) => {
   const { setIsOpen } = useContextMenuContext()
+  const platform = useShortcutPlatform()
 
   return items.map((item) => {
     const active = editor.isActive(item.value, item.attrs)
+    const hint = item.shortcut ? formatShortcut(item.shortcut, platform) : undefined
     return (
       <MenuItem
         key={item.testId}
         role="menuitemradio"
         aria-checked={active}
+        aria-keyshortcuts={item.shortcut ? ariaKeyShortcuts(item.shortcut, platform) : undefined}
         data-testid={item.testId}
         onClick={() => {
           if (disabled) return
@@ -54,7 +61,18 @@ const ToolbarSelectItems = ({
         }}>
         <ContextMenuRow
           icon={<item.icon size={16} className="stroke-currentColor fill-none" />}
-          trailing={active && <Icons.check size={16} className="text-primary" aria-hidden />}>
+          trailing={
+            (hint || active) && (
+              <span className="flex items-center gap-2">
+                {hint && (
+                  <kbd aria-hidden="true" className="text-base-content/70 font-mono text-xs">
+                    {hint}
+                  </kbd>
+                )}
+                {active && <Icons.check size={16} className="text-primary" aria-hidden />}
+              </span>
+            )
+          }>
           {item.label}
         </ContextMenuRow>
       </MenuItem>

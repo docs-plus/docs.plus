@@ -367,7 +367,7 @@ describe('DocumentSettingsPanel About autosave and People', () => {
     await waitFor(() => expect(screen.getByText('People · 0')).toBeInTheDocument())
   })
 
-  it('keeps Duplicate enabled for granted collaborators on Invite only documents', async () => {
+  it('keeps Follow and Import & export in mobile sheet while hiding them in desktop Details popover', async () => {
     useAuthStore.setState({
       loading: false,
       profileError: false,
@@ -389,7 +389,15 @@ describe('DocumentSettingsPanel About autosave and People', () => {
       })
     })) as unknown as typeof fetch
 
-    renderPanel()
+    const desktop = renderPanel('popover')
+    expect(screen.getByText('Details')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Duplicate/ })).not.toBeInTheDocument()
+    expect(screen.queryByText('Notify me when this document changes.')).not.toBeInTheDocument()
+    desktop.unmount()
+
+    renderPanel('sheet')
+    expect(screen.getByText('Details')).toBeInTheDocument()
+    expect(screen.getByText('Notify me when this document changes.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Duplicate/ })).toBeEnabled()
   })
 

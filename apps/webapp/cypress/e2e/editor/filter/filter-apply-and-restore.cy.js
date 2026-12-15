@@ -27,7 +27,7 @@ describeOnPad('Document filter (desktop)', () => {
   })
 
   it('does not crash when the query contains regex metacharacters', () => {
-    cy.get('[aria-label="Filter document"]').first().click({ force: true })
+    cy.get('[aria-label="Filter"]').first().click({ force: true })
     // A lone "(" / "[" used to construct `new RegExp(userInput)` and throw;
     // with no ErrorBoundary that throw would surface as an uncaught exception
     // and fail this test. Panel still mounted => substring match, no crash.
@@ -42,7 +42,7 @@ describeOnPad('Document filter (desktop)', () => {
       w.__noReload = true
     })
 
-    cy.get('[aria-label="Filter document"]').first().click({ force: true })
+    cy.get('[aria-label="Filter"]').first().click({ force: true })
     cy.get('#filterSearchBox').type('apple{enter}')
 
     cy.location('pathname').should('include', 'apple') // path-segment URL model

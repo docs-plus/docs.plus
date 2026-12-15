@@ -34,7 +34,7 @@ describeOnPad('Document filter OR/AND mode', () => {
 
     // Apply two terms as two path segments. The desktop panel stays open after Enter,
     // so a second trigger click would close it.
-    cy.get('[aria-label="Filter document"]').first().click({ force: true })
+    cy.get('[aria-label="Filter"]').first().click({ force: true })
     cy.get('#filterSearchBox').type('apple{enter}')
     cy.location('pathname').should('match', /\/apple$/)
     cy.get('#filterSearchBox').type('carrot{enter}')

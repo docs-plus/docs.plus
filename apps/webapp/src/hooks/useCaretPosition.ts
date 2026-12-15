@@ -1,7 +1,7 @@
+import { canDesktopEditorBeEditable } from '@services/desktopReadingMode'
 import { useStore } from '@stores'
 import type { Editor } from '@tiptap/react'
 import { clampToContainerFraction } from '@utils/clampToContainerFraction'
-import { isDocumentEditingLocked } from '@utils/documentAccessPolicy'
 import { nudgeVirtualKeyboardOpenFromVisualViewport } from '@utils/virtualKeyboardMetrics'
 import { syncVisualViewportToCssVars } from '@utils/visualViewportCss'
 import { useCallback, useEffect } from 'react'
@@ -108,9 +108,9 @@ export const useEnableEditor = () => {
   const enableEditor = useCallback(() => {
     const editor = useStore.getState().settings.editor.instance
     if (!editor) return false
-    // Read-only enforcement / content-fork freeze disabled this editor on purpose;
-    // both the EditFAB tap and the double-tap route here, so gate them together.
-    if (isDocumentEditingLocked()) return false
+    // Read-only enforcement, content-fork freeze, or desktop Viewing mode disabled this
+    // editor on purpose; both EditFAB and double-tap route here, so gate them together.
+    if (!canDesktopEditorBeEditable()) return false
 
     const proseMirrorEl = document.querySelector('.tiptap.ProseMirror') as HTMLElement
     if (isKeyboardOpen) {

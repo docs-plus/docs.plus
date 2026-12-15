@@ -78,6 +78,7 @@ const useYdocAndProvider = ({
 
     let disposed = false
     setWorkspaceSetting('accessRemoved', false)
+    setWorkspaceSetting('lastSavedAt', null)
     const collabReported = new Set<string>()
     const ydoc = new Y.Doc()
 
@@ -249,6 +250,7 @@ const useYdocAndProvider = ({
 
         if (data.msg === 'document:saved' && data.documentId === documentId) {
           console.info('📝 Document saved to DB:', data)
+          if (!disposed) setWorkspaceSetting('lastSavedAt', Date.now())
           session.onDocumentSaved()
           return
         }
@@ -272,6 +274,7 @@ const useYdocAndProvider = ({
       onDestroy: () => {
         session.dispose()
         setWorkspaceSetting('providerStatus', 'saved')
+        setWorkspaceSetting('lastSavedAt', null)
         setWorkspaceEditorSetting('loading', true)
         setWorkspaceEditorSetting('providerSyncing', true)
         setWorkspaceSetting('hocuspocusProvider', null)
@@ -354,6 +357,7 @@ const useYdocAndProvider = ({
       persistence?.destroy()
       setWorkspaceSetting('mirrorWriteFailed', false)
       setWorkspaceSetting('accessRemoved', false)
+      setWorkspaceSetting('lastSavedAt', null)
       provider?.off('message', handleProviderMessage)
       provider?.destroy()
       provider = null

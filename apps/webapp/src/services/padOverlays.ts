@@ -5,6 +5,7 @@ import {
   hasLayer,
   type OverlayHandle,
   type OverlayLayer,
+  overlayRegistry,
   register,
   usePadOverlay
 } from '@services/overlayRegistry'
@@ -20,14 +21,18 @@ import {
 export { type OverlayHandle, type OverlayLayer, usePadOverlay }
 
 export type PadActionScope =
-  'chat-toggle' | 'chat-layout' | 'channel-step' | 'command-jump' | 'full-chat-exit' | 'pad-find'
+  | 'chat-toggle'
+  | 'chat-layout'
+  | 'channel-step'
+  | 'command-jump'
+  | 'full-chat-exit'
+  | 'full-read-nav'
+  | 'full-read-exit'
+  | 'pad-find'
+  | 'pad-mode'
 
 function hasModal(): boolean {
-  if (hasLayer('modal')) return true
-  if (typeof document === 'undefined') return false
-  // Narrow safety net evaluated only on matched shortcut/Escape keys when `modal` bucket is empty,
-  // guarding any unregistered native `<dialog open>` or third-party `[aria-modal="true"]`.
-  return document.querySelector('dialog[open], [aria-modal="true"]') !== null
+  return overlayRegistry.hasActiveModal()
 }
 
 function hasActiveComposerMemory(): boolean {
@@ -55,21 +60,32 @@ export const padOverlays = {
 
   /** O(1) arbiter read (evaluated ONLY after shortcut key match — 0 work on typing). */
   canRun(scope: PadActionScope): boolean {
+    const isFullRead = () => useStore.getState().settings.fullRead
     switch (scope) {
       case 'chat-toggle':
-        return !hasModal()
+        return !hasModal() && !isFullRead()
       case 'chat-layout':
       case 'channel-step':
-        return !hasModal() && !hasLayer('menu', 'popover')
+        return !hasModal() && !hasLayer('menu', 'popover') && !isFullRead()
       case 'command-jump':
         return !hasModal() && !useSheetStore.getState().activeSheet
       case 'full-chat-exit':
         return !hasModal() && !hasLayer('menu', 'popover', 'passive') && !hasActiveComposerMemory()
+      case 'full-read-nav':
+        return !hasModal() && !hasLayer('menu', 'popover')
+      case 'full-read-exit':
+        return !hasModal() && !hasLayer('menu', 'popover', 'passive')
       case 'pad-find': {
         if (hasModal()) return false
         if (useStore.getState().settings.editor.isMobile) {
           return selectPadOwnsKeyboard(useChatWindowsStore.getState())
         }
+        return useDesktopPadGeometry.getState().effectiveLayout !== 'full'
+      }
+      case 'pad-mode': {
+        if (hasModal() || hasLayer('menu', 'popover')) return false
+        if (useStore.getState().settings.editor.isMobile) return false
+        if (isFullRead()) return false
         return useDesktopPadGeometry.getState().effectiveLayout !== 'full'
       }
       default: {

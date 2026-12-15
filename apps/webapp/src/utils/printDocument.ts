@@ -1,3 +1,5 @@
+import { matchesShortcut, SHORTCUTS } from './shortcuts'
+
 const PRINT_MEDIA_TIMEOUT_MS = 2500
 
 let printInFlight = false
@@ -69,15 +71,7 @@ export function registerPadPrintListeners(): () => void {
     void eagerLoadPadMedia()
   }
   const onKeyDown = (event: KeyboardEvent) => {
-    if (
-      event.defaultPrevented ||
-      !(event.metaKey || event.ctrlKey) ||
-      event.altKey ||
-      event.shiftKey ||
-      event.key.toLowerCase() !== 'p'
-    ) {
-      return
-    }
+    if (event.defaultPrevented || !matchesShortcut(event, SHORTCUTS.print)) return
     event.preventDefault()
     void printPadDocument()
   }

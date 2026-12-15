@@ -45,6 +45,46 @@ export const PREFERENCE_TO_THEME: Record<Exclude<ThemePreference, 'system'>, Res
   'paper-dark': 'docsplus-paper-dark'
 }
 
+/** Resolved theme → explicit preference (inverse of `PREFERENCE_TO_THEME`). */
+export const THEME_TO_PREFERENCE: Record<ResolvedTheme, Exclude<ThemePreference, 'system'>> = {
+  docsplus: 'light',
+  'docsplus-dark': 'dark',
+  'docsplus-dark-hc': 'dark-hc',
+  'docsplus-graphite': 'graphite-light',
+  'docsplus-graphite-dark': 'graphite-dark',
+  'docsplus-paper': 'paper-light',
+  'docsplus-paper-dark': 'paper-dark'
+}
+
+/** Human-readable labels for screen-reader announcements and UI summaries. */
+export const THEME_LABELS: Record<ResolvedTheme, string> = {
+  docsplus: 'Light',
+  'docsplus-dark': 'Dark',
+  'docsplus-dark-hc': 'High contrast dark',
+  'docsplus-graphite': 'Graphite light',
+  'docsplus-graphite-dark': 'Graphite dark',
+  'docsplus-paper': 'Paper light',
+  'docsplus-paper-dark': 'Paper dark'
+}
+
+const FLIPPED_THEME: Record<ResolvedTheme, ResolvedTheme> = {
+  docsplus: 'docsplus-dark',
+  'docsplus-dark': 'docsplus',
+  'docsplus-dark-hc': 'docsplus',
+  'docsplus-graphite': 'docsplus-graphite-dark',
+  'docsplus-graphite-dark': 'docsplus-graphite',
+  'docsplus-paper': 'docsplus-paper-dark',
+  'docsplus-paper-dark': 'docsplus-paper'
+}
+
+/**
+ * Flips between light and dark while preserving the active theme family.
+ * High-contrast dark has no light pair, so it flips to the base `docsplus` light theme.
+ */
+export function flipThemeFamily(currentTheme: ResolvedTheme): ResolvedTheme {
+  return FLIPPED_THEME[currentTheme]
+}
+
 export function resolveTheme(preference: ThemePreference): ResolvedTheme {
   if (preference !== 'system') return PREFERENCE_TO_THEME[preference]
 

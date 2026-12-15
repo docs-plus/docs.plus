@@ -185,6 +185,7 @@ jest.mock('@stores', () => {
         docClientId: 'client-1'
       },
       providerStatus: 'saved',
+      lastSavedAt: null,
       authorizedScope: null,
       hocuspocusProvider: undefined,
       mirrorWriteFailed: false,
@@ -309,6 +310,7 @@ beforeEach(() => {
     settings: {
       metadata: makeMetadata(),
       providerStatus: 'saved',
+      lastSavedAt: null,
       authorizedScope: null,
       hocuspocusProvider: undefined,
       mirrorWriteFailed: false,
@@ -559,6 +561,7 @@ describe('useYdocAndProvider lifecycle and wiring', () => {
     })
 
     expect(onDocTitleStateless).toHaveBeenCalledTimes(1)
+    expect(typeof useStore.getState().settings.lastSavedAt).toBe('number')
     expect(useStore.getState().settings.metadata.readOnly).toBe(true)
     expect(useStore.getState().settings.authorizedScope).toBe('readonly')
     expect(captureMessageOnce).toHaveBeenCalledWith(
@@ -577,6 +580,7 @@ describe('useYdocAndProvider lifecycle and wiring', () => {
     act(() => jest.advanceTimersByTime(2000))
     expect(storeState).toHaveBeenCalledWith(persistence)
     unmount()
+    expect(useStore.getState().settings.lastSavedAt).toBeNull()
   })
 
   it('waits for local IDB hydration before creating HocuspocusProvider, honors cap/errors, and skips on unmount', async () => {

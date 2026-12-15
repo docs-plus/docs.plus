@@ -1,5 +1,9 @@
 import { useHistoryHash } from '@components/pages/history/historyShareUrl'
 import { DocumentRowAccessIcon } from '@components/settings/components/DocumentRowLabel'
+import {
+  readCachedDocumentFavorite,
+  readCachedDocumentFollow
+} from '@components/settings/documentsQueryKey'
 import { useOwnerDocuments } from '@components/settings/hooks/useOwnerDocuments'
 import type {
   DocumentRowAccessBadge,
@@ -7,7 +11,12 @@ import type {
   OwnedDocument
 } from '@components/settings/types'
 import { projectDocumentRow } from '@components/settings/utils/documentRowState'
-import { ContextMenuRow } from '@components/ui/ContextMenu'
+import {
+  buildDocumentActions,
+  type DocumentActionItem,
+  flattenDocumentActions
+} from '@components/TipTap/pad-title-section/documentActions'
+import { ContextMenuRow, type ContextMenuRowVariant } from '@components/ui/ContextMenu'
 import { Modal, ModalContent, ModalHeading } from '@components/ui/Dialog'
 import { ListGroupLabel } from '@components/ui/ListGroupLabel'
 import TextInput from '@components/ui/TextInput'
@@ -16,10 +25,12 @@ import { Icons } from '@icons'
 import { padOverlays } from '@services/padOverlays'
 import { padUrl } from '@services/padUrl'
 import { useAuthStore, useStore } from '@stores'
-import { isModShortcut } from '@utils/platform'
+import { QueryClientContext } from '@tanstack/react-query'
+import { selectCallerUserId } from '@utils/documentAccessPolicy'
+import { matchesShortcut, SHORTCUTS } from '@utils/shortcuts'
 import debounce from 'lodash/debounce'
 import { useRouter } from 'next/router'
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { IconType } from 'react-icons'
 
 import {
@@ -35,11 +46,13 @@ const PAD_SORT: DocumentSortKey = 'lastOpenedAt_desc'
 // Shared rows omit `lastOpenedAt`, so they query their own scope sorted by Last modified.
 const SHARED_PAD_SORT: DocumentSortKey = 'updatedAt_desc'
 const SEARCH_DEBOUNCE_MS = 350
+const EMPTY_QUERY_DOC_ACTION_LIMIT = 4
 
 type JumpItem = {
   key: string
   label: string
   icon: IconType
+  variant?: ContextMenuRowVariant
   favorite?: boolean
   roleLabel?: string | null
   accessBadge?: DocumentRowAccessBadge
@@ -53,12 +66,21 @@ interface PanelProps {
   surface: CommandJumpSurface
   places: PlaceRow[]
   headingGroup: HeadingJumpGroup
+  docActions: DocumentActionItem[]
   userId: string
   onPick: (run: () => void) => void
   navigate: (path: string) => void
 }
 
-function CommandJumpPanel({ surface, places, headingGroup, userId, onPick, navigate }: PanelProps) {
+function CommandJumpPanel({
+  surface,
+  places,
+  headingGroup,
+  docActions,
+  userId,
+  onPick,
+  navigate
+}: PanelProps) {
   const baseId = useId()
   const listId = `${baseId}-list`
   const [query, setQuery] = useState('')
@@ -118,6 +140,29 @@ function CommandJumpPanel({ surface, places, headingGroup, userId, onPick, navig
       run: row.run
     }))
 
+  // Keep empty-query view compact (top 3–4 frequent document actions) and reveal the full
+  // unified action list as soon as the user starts typing.
+  const docActionItems: JumpItem[] = (
+    term === ''
+      ? docActions
+          .filter((action) => action.featuredInCommandJump)
+          .slice(0, EMPTY_QUERY_DOC_ACTION_LIMIT)
+      : docActions.filter((action) => {
+          const displayLabel = action.commandLabel ?? action.label
+          return (
+            matches(displayLabel, term) ||
+            matches(action.label, term) ||
+            Boolean(action.keywords?.some((kw) => matches(kw, term)))
+          )
+        })
+  ).map((action) => ({
+    key: `doc-action:${action.id}`,
+    label: action.commandLabel ?? action.label,
+    icon: action.icon,
+    variant: action.variant,
+    run: () => action.run?.()
+  }))
+
   const pads: OwnedDocument[] = searched.data?.pages[0]?.docs ?? live.data?.pages[0]?.docs ?? []
   const padItems: JumpItem[] = pads
     .filter((doc) => matches(doc.title || doc.slug, term))
@@ -150,7 +195,7 @@ function CommandJumpPanel({ surface, places, headingGroup, userId, onPick, navig
       }
     })
 
-  const items = [...placeItems, ...headingItems, ...padItems, ...sharedItems]
+  const items = [...placeItems, ...headingItems, ...docActionItems, ...padItems, ...sharedItems]
   // The debounce window counts as loading, or a pad beyond the live page reads as missing.
   const docsQuery = searchTerm ? searched : live
   const sharedDocsQuery = searchTerm ? sharedSearched : sharedLive
@@ -215,7 +260,10 @@ function CommandJumpPanel({ surface, places, headingGroup, userId, onPick, navig
               onMouseMove={() => !isActive && setActive(index)}
               onClick={() => onPick(item.run)}
               className="mx-1.5">
-              <ContextMenuRow active={isActive} icon={<Icon size={16} aria-hidden />}>
+              <ContextMenuRow
+                active={isActive}
+                variant={item.variant}
+                icon={<Icon size={16} aria-hidden />}>
                 <span className="flex min-w-0 flex-1 items-center gap-2">
                   <span className="truncate">{item.label}</span>
                   {item.favorite && (
@@ -235,7 +283,7 @@ function CommandJumpPanel({ surface, places, headingGroup, userId, onPick, navig
                     <UnreadBadge
                       count={item.unreadCount}
                       size="sm"
-                      variant="error"
+                      variant="tint"
                       className="ml-auto shrink-0"
                     />
                   )}
@@ -282,11 +330,16 @@ function CommandJumpPanel({ surface, places, headingGroup, userId, onPick, navig
         <div id={listId} role="listbox" aria-label="Results">
           {renderGroup('Places', placeItems, 0)}
           {renderGroup(headingGroup.label, headingItems, placeItems.length)}
-          {renderGroup('Documents', padItems, placeItems.length + headingItems.length)}
+          {renderGroup('This document', docActionItems, placeItems.length + headingItems.length)}
+          {renderGroup(
+            'Documents',
+            padItems,
+            placeItems.length + headingItems.length + docActionItems.length
+          )}
           {renderGroup(
             'Shared with me',
             sharedItems,
-            placeItems.length + headingItems.length + padItems.length
+            placeItems.length + headingItems.length + docActionItems.length + padItems.length
           )}
         </div>
         {/* The bones hold the Documents slot, under any Places rows, while a search shows no documents. */}
@@ -360,12 +413,14 @@ function RunPickOnUnmount({ pickRef }: { pickRef: React.RefObject<(() => void) |
  */
 export function CommandJump({ surface }: { surface: CommandJumpSurface }) {
   const router = useRouter()
+  const queryClient = useContext(QueryClientContext)
   const [open, setOpen] = useState(false)
   const [places, setPlaces] = useState<PlaceRow[]>([])
   const [headingGroup, setHeadingGroup] = useState<HeadingJumpGroup>({
     label: 'Headings',
     rows: []
   })
+  const [docActions, setDocActions] = useState<DocumentActionItem[]>([])
   const pickRef = useRef<(() => void) | null>(null)
 
   const user = useAuthStore((state) => state.profile)
@@ -378,6 +433,8 @@ export function CommandJump({ surface }: { surface: CommandJumpSurface }) {
   const navigate = useCallback((path: string) => void router.push(path), [router])
 
   const openJump = useCallback(() => {
+    const settings = useStore.getState().settings
+    const callerUserId = selectCallerUserId(useAuthStore.getState())
     const ctx = {
       surface,
       signedIn,
@@ -385,17 +442,38 @@ export function CommandJump({ surface }: { surface: CommandJumpSurface }) {
       isMobile,
       // Read at open, not at render: a render-scope `editor` would stay alive in the
       // closure context that the stable `navigate` shares, and keep an old pad (#781).
-      editor: useStore.getState().settings.editor.instance ?? null,
+      editor: settings.editor.instance ?? null,
       navigate
     }
     setPlaces(buildPlaceRows(ctx))
     setHeadingGroup(buildHeadingRows(ctx))
+    if (surface === 'pad' && !isHistory) {
+      const documentId = settings.metadata?.documentId
+      setDocActions(
+        flattenDocumentActions(
+          buildDocumentActions({
+            surface: 'commandJump',
+            settings,
+            callerUserId,
+            isMobile,
+            queryClient,
+            isFavorite: readCachedDocumentFavorite(queryClient, callerUserId, documentId),
+            isFollowing: readCachedDocumentFollow(queryClient, {
+              documentId,
+              userId: callerUserId
+            })
+          })
+        )
+      )
+    } else {
+      setDocActions([])
+    }
     setOpen(true)
-  }, [surface, signedIn, isHistory, isMobile, navigate])
+  }, [surface, signedIn, isHistory, isMobile, navigate, queryClient])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!isModShortcut(event, 'k', { shift: true })) return
+      if (!matchesShortcut(event, SHORTCUTS.commandJump)) return
       if (open) {
         event.preventDefault()
         setOpen(false)
@@ -426,6 +504,7 @@ export function CommandJump({ surface }: { surface: CommandJumpSurface }) {
           surface={surface}
           places={places}
           headingGroup={headingGroup}
+          docActions={docActions}
           userId={signedIn && user ? user.id : ''}
           onPick={onPick}
           navigate={navigate}

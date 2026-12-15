@@ -2,6 +2,7 @@ import { PanelSurfaceSkeleton } from '@components/PanelSurfaceSkeleton'
 import { TextLine } from '@components/ui/TextLine'
 import { Icons } from '@icons'
 import { useAuthStore, useStore } from '@stores'
+import type { PanelSurfaceVariant } from '@types'
 import { selectCallerUserId } from '@utils/documentAccessPolicy'
 import type { IconType } from 'react-icons'
 
@@ -16,7 +17,12 @@ const AccordionTitleSkeleton = ({ icon: Icon, width }: { icon: IconType; width: 
   </div>
 )
 
-export const DocumentSettingsSkeleton = () => {
+export const DocumentSettingsSkeleton = ({
+  variant = 'popover'
+}: {
+  variant?: PanelSurfaceVariant
+}) => {
+  const isSheet = variant === 'sheet'
   const callerUserId = useAuthStore(selectCallerUserId)
   const isAuthServiceAvailable = useStore((state) => state.settings.isAuthServiceAvailable)
   const metadata = useStore((state) => state.settings.metadata)
@@ -24,8 +30,8 @@ export const DocumentSettingsSkeleton = () => {
   const rows = documentSettingsRows({ userId: callerUserId, isAuthServiceAvailable, metadata })
 
   return (
-    <PanelSurfaceSkeleton titleWidthClassName="w-36">
-      <DocumentAccessWell rows={rows} />
+    <PanelSurfaceSkeleton titleWidthClassName="w-20">
+      <DocumentAccessWell rows={rows} showFollow={isSheet} />
 
       <div className="flex flex-col gap-4 p-4">
         <div className="rounded-box border-base-300 bg-base-100 flex flex-col gap-3 border p-4">
@@ -57,9 +63,11 @@ export const DocumentSettingsSkeleton = () => {
           </div>
         </div>
 
-        <div className="collapse-arrow rounded-box border-base-300 bg-base-100 collapse border">
-          <AccordionTitleSkeleton icon={Icons.download} width="w-28" />
-        </div>
+        {isSheet ? (
+          <div className="collapse-arrow rounded-box border-base-300 bg-base-100 collapse border">
+            <AccordionTitleSkeleton icon={Icons.download} width="w-28" />
+          </div>
+        ) : null}
       </div>
     </PanelSurfaceSkeleton>
   )
