@@ -39,6 +39,7 @@ type PlaygroundWindow = {
 const EDITOR = '.docy_editor > .tiptap.ProseMirror'
 const MENU = '[data-testid="slash-menu"]'
 const OPTION = '[data-testid="slash-menu-option"]'
+const OPTION_LABEL = '[data-testid="slash-menu-option-label"]'
 
 const withWindow = (fn: (win: PlaygroundWindow) => void) =>
   cy.window().then((win) => fn(win as unknown as PlaygroundWindow))
@@ -87,13 +88,11 @@ describe('Slash menu (desktop)', () => {
     startIn('<h1>Doc</h1><p></p>')
     cy.get(EDITOR).realType('/')
     cy.get('[data-testid="slash-menu-popup"]').should('be.visible')
-    cy.get(OPTION)
-      .first()
-      .should('have.text', 'Heading 1')
-      .and('have.attr', 'aria-selected', 'true')
+    cy.get(OPTION).first().should('have.attr', 'aria-selected', 'true')
+    cy.get(OPTION).first().find(OPTION_LABEL).should('have.text', 'Heading 1')
     cy.get(EDITOR)
       .should('have.focus')
-      .and('have.attr', 'aria-activedescendant', 'slash-menu-option-0')
+      .and('have.attr', 'aria-activedescendant', 'slash-menu-option-heading1')
       .and('have.attr', 'aria-controls', 'slash-menu-listbox')
   })
 
@@ -120,7 +119,7 @@ describe('Slash menu (desktop)', () => {
   it('filters with /h3, and Enter makes a Heading 3 with the caret inside', () => {
     startIn('<h1>Doc</h1><p></p>')
     cy.get(EDITOR).realType('/h3')
-    cy.get(OPTION).should('have.length', 1).first().should('have.text', 'Heading 3')
+    cy.get(OPTION).should('have.length', 1).find(OPTION_LABEL).should('have.text', 'Heading 3')
     cy.realPress('Enter')
     cy.get(MENU).should('not.exist')
     cy.get(EDITOR).realType('Deep')
@@ -149,8 +148,8 @@ describe('Slash menu (desktop)', () => {
     cy.get(EDITOR).realType('/')
     cy.realPress('ArrowDown')
     cy.realPress('ArrowDown')
-    cy.get(`${OPTION}[aria-selected="true"]`).should('have.text', 'Heading 3')
-    cy.get(EDITOR).should('have.attr', 'aria-activedescendant', 'slash-menu-option-2')
+    cy.get(`${OPTION}[aria-selected="true"]`).find(OPTION_LABEL).should('have.text', 'Heading 3')
+    cy.get(EDITOR).should('have.attr', 'aria-activedescendant', 'slash-menu-option-heading3')
     cy.realPress('Enter')
     caretBlock((block) => {
       expect(block.attrs.level).to.eq(3)
