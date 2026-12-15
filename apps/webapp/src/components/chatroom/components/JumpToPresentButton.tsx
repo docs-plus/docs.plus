@@ -65,7 +65,7 @@ export const JumpToPresentButton = ({
         </span>
       )}
       {isAuthed && !subdued && (
-        <UnreadBadge count={count} size="sm" variant="tint" className="absolute -top-1 -right-1" />
+        <UnreadBadge count={count} size="sm" variant="error" className="absolute -top-1 -right-1" />
       )}
     </Button>
   )

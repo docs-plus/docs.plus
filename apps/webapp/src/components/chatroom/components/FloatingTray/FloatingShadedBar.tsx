@@ -1,11 +1,11 @@
 import Button from '@components/ui/Button'
-import UnreadBadge from '@components/ui/UnreadBadge'
 import { getComposerDraftPreview, subscribeComposerDrafts } from '@db/messageComposerDB'
 import { usePresentUsers } from '@hooks/usePresentUsers'
 import { Icons } from '@icons'
 import { useChannelUnread } from '@services/channelUnread'
 import { headingChat } from '@services/headingChat'
 import { type ChatWindow, selectDocumentId, useStore } from '@stores'
+import { formatCappedCount } from '@utils/formatCappedCount'
 import { useMemo, useSyncExternalStore } from 'react'
 
 import { resolveFloatingHeadingTitle } from './utils/floatingHubModel'
@@ -68,13 +68,11 @@ export const FloatingShadedBar = ({ win }: Props) => {
         )}
         <span className="text-base-content truncate text-sm font-medium">{title}</span>
         {unreadCount > 0 ? (
-          <UnreadBadge
-            count={unreadCount}
-            size="sm"
-            variant="tint"
-            aria-hidden
-            className="ml-auto shrink-0"
-          />
+          <span
+            aria-hidden="true"
+            className="bg-base-content/[0.11] text-base-content ml-auto inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-xs leading-none font-semibold tabular-nums">
+            {formatCappedCount(unreadCount)}
+          </span>
         ) : draftPreview ? (
           <span
             aria-hidden="true"

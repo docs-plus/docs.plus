@@ -58,7 +58,7 @@ function PreviewChatAction({
       className="btn btn-ghost btn-sm btn-square -mt-1.5 -mr-1.5 shrink-0"
       onClick={onClick}>
       {unreadCount > 0 ? (
-        <UnreadBadge count={unreadCount} size="sm" variant="tint" />
+        <UnreadBadge count={unreadCount} size="sm" variant="error" />
       ) : (
         <Icons.chatroom
           size={20}

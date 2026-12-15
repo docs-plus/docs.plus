@@ -25,10 +25,9 @@
     height: $size;
     padding: 0 6px;
 
-    // Calm ambient unread tint (#624 Part A) — !important to override btn/daisyUI styles
-    background-color: var(--unread-bg) !important;
-    color: var(--primary-ink) !important;
-    box-shadow: var(--unread-ring) !important;
+    // Theme-aware error color — !important to override btn/daisyUI styles
+    background-color: var(--color-error) !important;
+    color: var(--color-error-content) !important;
     border-radius: calc($size / 2);
 
     font-size: $font-size;

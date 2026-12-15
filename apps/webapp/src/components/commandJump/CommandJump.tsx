@@ -283,7 +283,7 @@ function CommandJumpPanel({
                     <UnreadBadge
                       count={item.unreadCount}
                       size="sm"
-                      variant="tint"
+                      variant="error"
                       className="ml-auto shrink-0"
                     />
                   )}

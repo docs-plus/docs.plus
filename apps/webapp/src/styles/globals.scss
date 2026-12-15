@@ -384,11 +384,6 @@
   --success-ink: color-mix(in oklab, var(--color-success), var(--color-base-content) 40%);
   --warning-ink: color-mix(in oklab, var(--color-warning), var(--color-base-content) 40%);
   --error-ink: color-mix(in oklab, var(--color-error), var(--color-base-content) 25%);
-  /* Ambient unread pill tokens (#624 Part A, ruling 2026-12-15): opaque tint on base-100 so
-     ambient badges keep figure-ground contrast even on Wide TOC `menu-active` (primary 14%) rows
-     across all 7 themes. Direct interrupts stay on `bg-error text-error-content` (#862). */
-  --unread-bg: color-mix(in oklab, var(--color-primary) 10%, var(--color-base-100));
-  --unread-ring: inset 0 0 0 1px color-mix(in oklab, var(--color-primary) 45%, transparent);
   /* Code inks: highlight.js tokens on the base-200 `pre`, inline code on its base-content 10% chip.
      Comment and inline are /70: /60 lands on 4.50:1 on base-200 and fails on the chip. */
   --code-ink-inline: color-mix(in oklab, var(--color-base-content) 70%, transparent);
@@ -557,7 +552,6 @@ html[data-theme] {
 
 [data-theme='docsplus-dark-hc'] {
   --pad-well: #0b1322;
-  --unread-ring: inset 0 0 0 2px color-mix(in oklab, var(--color-primary) 45%, transparent);
   --floating-border: 2px solid var(--color-base-300);
   --shadow-floating:
     0 16px 36px -4px color-mix(in oklch, black 55%, transparent),
