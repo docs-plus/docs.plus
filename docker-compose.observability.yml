@@ -5,7 +5,7 @@ services:
   # every GET under /containers, including inspect (Env) and file archives. So it
   # stays off docsplus-network.
   docker-socket-proxy:
-    image: tecnativa/docker-socket-proxy:v0.5.0@sha256:1f5038b54f06c3e18422902cf00ba21803d1c97805aae032e5e6673d532d3459
+    image: tecnativa/docker-socket-proxy:3.4@sha256:027f9fa5ee70be5836eeaa10ce889d7a83f34a8db16a7f412818b92997e0beab
     container_name: docsplus-docker-socket-proxy
     restart: unless-stopped
     environment:
