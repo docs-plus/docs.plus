@@ -24,7 +24,7 @@ services:
     deploy: { resources: { limits: { memory: 64M } } }
 
   loki:
-    image: grafana/loki:3.7.3@sha256:70b9f699fc9bb868b62f1cfd4f787dfa50242f1fd92e6089787d5d7daea75fe8
+    image: grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e
     container_name: docsplus-loki
     restart: unless-stopped
     command: -config.file=/etc/loki/config.yml
@@ -41,7 +41,7 @@ services:
     deploy: { resources: { limits: { cpus: '1.0', memory: 768M } } }
 
   alloy:
-    image: grafana/alloy:v1.17.0@sha256:41c41849989b7e054ccbadc17938ee1e5592fe26bfbc56ef3ffc109c0b0b2739
+    image: grafana/alloy:v1.22.0@sha256:9acc2529bc1edb7f5b2bd801dd8334ebc80c158e3a9e5526ecd7c9a273d43189
     container_name: docsplus-alloy
     restart: unless-stopped
     # Our command replaces the image default, so name the volume path. Without it the
@@ -59,7 +59,7 @@ services:
     deploy: { resources: { limits: { memory: 512M } } }
 
   prometheus:
-    image: prom/prometheus:v3.12.0@sha256:69f5241418838263316593f7274a304b095c40bcf22e57272865da91bd60a8ac
+    image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
     container_name: docsplus-prometheus
     restart: unless-stopped
     # Retention lives in prometheus.yml (storage.tsdb), not in flags (#749).
@@ -101,7 +101,7 @@ services:
     deploy: { resources: { limits: { memory: 256M } } }
 
   node-exporter:
-    image: prom/node-exporter:v1.11.1@sha256:e9cff4fc67b1818f8c97adb115b9f12c9a54b533de86765d4a0effc01b357205
+    image: prom/node-exporter:v1.13.1@sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe
     container_name: docsplus-node-exporter
     restart: unless-stopped
     command:
@@ -116,7 +116,7 @@ services:
     deploy: { resources: { limits: { memory: 64M } } }
 
   grafana:
-    image: grafana/grafana:13.1.0@sha256:121a7a9ece6dc10b969f1f96eed64b4f07dfac0d0b8abc070f7cb83bbde86f63
+    image: grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
     container_name: docsplus-grafana
     restart: unless-stopped
     environment:
@@ -268,7 +268,7 @@ services:
     deploy: { resources: { limits: { cpus: '1.0', memory: 384M } } }
 
   redis-exporter:
-    image: oliver006/redis_exporter:v1.73.0@sha256:1a8f5e48b2af0fb02d182be3ddd623e7e39881b6464bdb5bf843b1f6d45ed050
+    image: oliver006/redis_exporter:v1.99.0@sha256:2c0cdc2452096b5af460d870e72fa6ee2ebb971780f443a616885685d2c0ebad
     container_name: docsplus-redis-exporter
     restart: unless-stopped
     environment:
@@ -279,7 +279,7 @@ services:
     deploy: { resources: { limits: { memory: 32M } } }
 
   postgres-exporter:
-    image: quay.io/prometheuscommunity/postgres-exporter:v0.17.0@sha256:f8381eb4326afd254efcdc2ef127cd16a0a8cd68c32c4a6bf1629a4f3dd71c0a
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1@sha256:a88794758ad461c75f3825b51cde4bde730bdff04b3b24d00efe14217e41f615
     container_name: docsplus-postgres-exporter
     restart: unless-stopped
     # The wal collector calls pg_ls_waldir, which needs pg_monitor. The read-only login has
@@ -295,7 +295,7 @@ services:
 
   # Probes the public HTTPS endpoints so DNS, Traefik routing, and TLS are all exercised.
   blackbox-exporter:
-    image: prom/blackbox-exporter:v0.28.0@sha256:e753ff9f3fc458d02cca5eddab5a77e1c175eee484a8925ac7d524f04366c2fc
+    image: prom/blackbox-exporter:v0.29.1@sha256:ea1c7aa3ef3f307cd03e85f34abb604478ccb90b567fc690da0cd9776da76b13
     container_name: docsplus-blackbox-exporter
     restart: unless-stopped
     volumes:
