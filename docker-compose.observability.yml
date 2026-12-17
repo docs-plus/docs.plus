@@ -154,7 +154,7 @@ services:
     deploy: { resources: { limits: { cpus: '1.0', memory: 1.5G } } }
 
   glitchtip-postgres:
-    image: postgres:17.10-alpine3.23@sha256:8189a1f6e40904781fc9e2612687877791d21679866db58b1de996b31fc312e4
+    image: postgres:17.12-alpine3.23@sha256:57a828ad76b719bbed499fc30f71754bbe37d78c8c4c990a1a2096380b8d7ca5
     container_name: docsplus-glitchtip-postgres
     restart: unless-stopped
     environment:
