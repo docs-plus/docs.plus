@@ -237,6 +237,14 @@ services:
       - 'traefik.http.routers.rest-api-admin.tls.certresolver=letsencrypt'
       - 'traefik.http.routers.rest-api-admin.service=rest-api'
       - 'traefik.http.routers.rest-api-admin.middlewares=security-headers@file,rate-limit-api@file'
+      # Same-origin admin API routes (admin.docs.plus/api/admin/*): eliminates CORS preflights (#889).
+      # Dedicated router WITHOUT retry@file so non-idempotent mutations never replay.
+      # Longer rule wins over admin's Host(`admin.docs.plus`) by Traefik's default priority.
+      - 'traefik.http.routers.rest-api-admin-sameorigin.rule=Host(`admin.docs.plus`) && PathPrefix(`/api/admin`)'
+      - 'traefik.http.routers.rest-api-admin-sameorigin.entrypoints=websecure'
+      - 'traefik.http.routers.rest-api-admin-sameorigin.tls.certresolver=letsencrypt'
+      - 'traefik.http.routers.rest-api-admin-sameorigin.service=rest-api'
+      - 'traefik.http.routers.rest-api-admin-sameorigin.middlewares=${ADMIN_TRAEFIK_MIDDLEWARES:-security-headers@file,compress@file},rate-limit-api@file'
       # Health routes (prodback.docs.plus/health/*) - for admin dashboard monitoring
       - 'traefik.http.routers.rest-api-health.rule=Host(`prodback.docs.plus`) && PathPrefix(`/health`)'
       - 'traefik.http.routers.rest-api-health.entrypoints=websecure'
