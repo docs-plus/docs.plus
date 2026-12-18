@@ -31,6 +31,7 @@ plus the house order in [`RELEASE_POLICY.md`](../../RELEASE_POLICY.md).
 - Adopts three-tier elevation (`--radius-floating: 14px` with dark `12%` inset border and `2px` high-contrast border, `inPageCardFrameClassName`, `10px` compact bars) and scoped `160 ms` placement-aware popover transitions (`--motion-popover-in`, `--motion-ease-spring`) ([#623](https://github.com/docs-plus/docs.plus/issues/623)).
 - Unifies keyboard shortcuts, platform display hints, WAI-ARIA `aria-keyshortcuts`, Windows `AltGr` protection, and QWERTZ `Mod+-` zoom-out guards into `utils/shortcuts.ts` (`SHORTCUTS`) and SSR-safe `useShortcutHint.ts` ([#612](https://github.com/docs-plus/docs.plus/issues/612)).
 - Renames the Slash menu **Picture** row to **Media** ([#334](https://github.com/docs-plus/docs.plus/issues/334)), batches Slash deletion and insertion into one Yjs undo step (`stopCapturing()`), and hides redundant list options inside matching lists ([#332](https://github.com/docs-plus/docs.plus/issues/332), [#333](https://github.com/docs-plus/docs.plus/issues/333), [#346](https://github.com/docs-plus/docs.plus/issues/346)).
+- Updates Owner Trash bulk purge (`services/documentOperations/`, `TrashSection.tsx`) for async `202 { queued: true }` responses with in-progress toasts (`"Deleting selected documents…"` / `"Emptying trash…"`) and no immediate refetch so still-draining rows do not flash back into the emptied list ([#216](https://github.com/docs-plus/docs.plus/issues/216)).
 
 ### Fixed
 
@@ -40,6 +41,8 @@ plus the house order in [`RELEASE_POLICY.md`](../../RELEASE_POLICY.md).
 - Sends `3 s` typing and activity keepalives with `8 s` expiry in `workspacePresenceSync.ts`, cancels active activity timers on pad switch, and clears leave timers on disconnect ([#342](https://github.com/docs-plus/docs.plus/issues/342)).
 - Hides duplicate chat mention status text from screen readers ([#339](https://github.com/docs-plus/docs.plus/issues/339)).
 - Disables `MediaInsertPanel` inputs and autofocus during **Viewing mode** and blocks mobile `insertMedia` when Axis 1 **Editing lock** is active ([#613](https://github.com/docs-plus/docs.plus/issues/613)).
+- Wraps `<DocumentPage>` in `pages/[...slugs].tsx` with `<Sentry.ErrorBoundary>` rendering a local `PadErrorCard` reload surface, hides `<SlugPageLoader>` while crashed so the skeleton cannot mount behind the card, and resets the boundary when switching documents ([#478](https://github.com/docs-plus/docs.plus/issues/478)).
+- Fixes `pages/_error.tsx` status fallback (`res?.statusCode || (err ? err.statusCode : 404)`) so client render errors without an HTTP `statusCode` show `"Something went wrong"` instead of `"Server error"` / `404` ([#488](https://github.com/docs-plus/docs.plus/issues/488)).
 
 ### Security
 
@@ -48,6 +51,9 @@ plus the house order in [`RELEASE_POLICY.md`](../../RELEASE_POLICY.md).
 ### Internal
 
 - Deepens five client seams behind clean interfaces: `services/documentOperations/` (`DocumentOperationsPort`, zero-Supabase `cache.ts` and `exportFormats.ts`), `services/desktopReadingMode/` (Axis 2 modes + 2-owner `browserFullscreen` controller), `utils/shortcuts.ts` + zero-store `overlayRegistry.hasActiveModal()`, `services/padSurfaceOpener.ts` + `PadPopoverSurfaceHost.tsx`, and `TipTap/slash/slashMenuCore.ts` (8 files consolidated to 4). Deletes 14 obsolete shallow modules and keeps `_app`, `/`, and `/[...slugs]` under `check:bundle` budgets.
+- Pulls unmount-safe Owner Trash lifecycles (`softDelete`, `restore`, `permanentDelete`, `bulkRestoreTrash`, `purgeTrash`) into `services/documentOperations/` with optimistic patching, rollback, resync, and toasts; deletes `components/settings/hooks/useDeleteDocument.ts` and fixes unmount-dropped callbacks when Trash count drops to `0`.
+- Registers the desktop selection comment dock (`selectionChatPlugin.ts`) directly on `overlayRegistry` (`layer: 'passive', dismissOnLayoutSwitch: true`) with 2-step Full Read Escape handling, replacing `hideSelectionCommentDock` and raw `.ha-selection-comment-dock` DOM removals across `padOverlays.ts` and `desktopPadGeometry` with `overlayRegistry.dismissLayer('passive')`.
+- Adds the zero-React JSON `token`-header transport `services/restApi.ts` (`restApiRequest`, `createRestApiClient`, `documentRestPath`, `getRestApiToken`, `RestApiError`) and migrates `documentOperations/transport.ts`, `useDocumentPeople.ts`, `useUpdateDocMetadata.ts`, `useTouchDocumentOpened.ts`, `useOwnerDocuments.ts`, `useTrashedDocuments.ts`, and `getDocumentTitles.ts` onto it while keeping ADR-0005 Bearer `inviteApi.ts`, binary exports, and multipart `FormData` uploaders separate.
 
 ## [2.4.0] — 2026-12-11
 

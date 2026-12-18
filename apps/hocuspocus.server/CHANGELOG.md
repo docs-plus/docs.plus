@@ -10,6 +10,18 @@ This file is the operator and API changelog. The pad product lives in the [root 
 
 ## [Unreleased]
 
+### Changed
+
+- Moves `POST /api/documents/trash/purge` onto the background `trash-purge` BullMQ queue (`lib/trashPurgeQueue.ts` + `lib/trashPurgeWorker.ts`, concurrency `1`), answering `202 { queued: true }` (or `503 SERVICE_UNAVAILABLE` if queueing fails) with colon-free owner-scoped empty-all job deduplication and unbounded 50-row batch draining, and adds a `batchPurged === 0` early-exit guard to `reapSoftDeletedDocuments` (`lib/retention.ts`) ([#216](https://github.com/docs-plus/docs.plus/issues/216)).
+- Adds graceful WebSocket replica drain in `hocuspocus.server.ts` and `hocuspocus.config.ts` (`/health` and `/health/ready` return immediate `503 {"status":"draining"}` without hitting Postgres, rooms unregister from `roomRegistry`, clean `exitCode === 0` shutdowns wait `6 s` before `20 s` `server.destroy()` + `2 s` internal HTTP drain inside the `30 s` `stop_grace_period`), adds per-container `/` and `/demo` smoke checks in `.github/workflows/prod.docs.plus.yml`, and adds the `edge-webapp-5xx-accesslog` Grafana Loki alert rule ([#709](https://github.com/docs-plus/docs.plus/issues/709)).
+
+### Fixed
+
+- Excludes reparented body blocks (`reparentedBlocks` in `modules/document-changes/domain/pairSections.ts`, wired through `compareDocs.ts` and `diffSections.ts`) from false deletion/addition excerpts and runs when headings are inserted or deleted, while keeping full section status and magnitude ([#450](https://github.com/docs-plus/docs.plus/issues/450)).
+- Re-arms `content_change` digest fan-out in `notify_document_content_change` once an unread carrier's `email_queue` row leaves `pending`, and adds a 2-hour per-document cadence floor in `queue_email_notification` (Supabase migration `20261218075000_content_change_carrier_rearm.sql`) ([#451](https://github.com/docs-plus/docs.plus/issues/451)).
+- Anchors null-visit Change digests on the carrier's save timestamp (`carrierSince - 60_000` in `lib/email/digestModel.ts` and `lib/email/digest.ts`) so owners who never joined and early-morning edits do not collapse to `same-anchor`, and filters the recipient out of digest `contributorCount` ([#452](https://github.com/docs-plus/docs.plus/issues/452)).
+- Widens UTF-16 diff spans across surrogate boundaries (`widenSurrogateBoundaries` in `@docs.plus/doc-diff` `prosemirrorDiff.ts`) and strips edge lone surrogates in `sanitizePlainText` (`sections.ts`) so astral emoji stay whole in Change digests and excerpts ([#453](https://github.com/docs-plus/docs.plus/issues/453)).
+
 ### Removed
 
 - Removed unused `POST /api/email/send-generic` route, `sendGenericEmailSchema`, and `sendGenericEmail` queue wrapper ([#472](https://github.com/docs-plus/docs.plus/issues/472)).
@@ -18,6 +30,10 @@ This file is the operator and API changelog. The pad product lives in the [root 
 ### Internal
 
 - Updated `document-changes` consumers to import from the module root instead of internal paths ([#238](https://github.com/docs-plus/docs.plus/issues/238)).
+- Introduces the BullMQ producer/worker lifecycle seam (`lib/bullmqProducer.ts` `createLazyQueue` / `getMonitoredQueues` and worker-only `lib/bullmqWorker.ts` `createManagedWorker` / `isTerminalJobFailure`): makes `lib/queue.ts` lazy (`getStoreDocumentQueue`, `getDeadLetterQueue`, `getStateRedis`) with clean no-Redis dev degradation, splits `changeSummaryWorker.ts` and `trashPurgeWorker.ts` out of their producer modules, unifies retry-vs-terminal failure accounting and queue depth monitoring (including `trash-purge` in `metrics.ts` and `workerMetricsSampler.ts`), enforces worker isolation in `processIsolation.test.ts`, and adds `HocuspocusConfig` queue DI so `hocuspocusConfig.test.ts` drops `mock.module('../../src/lib/queue')`.
+- Replaces `documentPurge.service.ts`'s 2-arm scope with explicit 3-arm `PurgeScope` (`{ retention: Date } | { trashedByOwner: string } | { livePermanent: true }`) enforcing atomic `deleteMany` predicates to close concurrent restore-vs-purge races, and extracts shared zero-infra `lib/drainTombstonedDocuments.ts` used by both `lib/retention.ts` and `lib/trashPurgeWorker.ts`.
+- Consolidates signal handling, synchronous `isDraining()` flips, re-entrant `Math.max` exit-code escalation, ordered shutdown teardown, observability flushing, and optional sliding-window fatal `uncaughtPolicy` into `lib/processLifecycle.ts` (`createProcessLifecycle`) across `index.ts`, `hocuspocus.server.ts`, and `hocuspocus.worker.ts`.
+- Splits hypermultimedia handlers (`getMedia`, `createMediaSession`, `clearMediaSession`, `uploadMedia`) out of `api/controllers/documents.controller.ts` into `api/controllers/hypermultimedia.controller.ts` behind shared `api/controllers/httpResponses.ts` (`privateGateResponse`, `authUnavailableResponse`, `handleControllerError` logging 4xx `AppError` at `warn` and `>= 500` at `error`), and converts legacy bare `{ error }` 400s to the house `VALIDATION_ERROR` envelope.
 
 ## [2.4.0] — 2026-12-11
 
