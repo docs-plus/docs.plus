@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import pino from 'pino'
 
-import { metricsText, rateLimitFailOpenTotal, seedRestAlertSeries } from '../../../../lib/metrics'
+import { metricsText, rateLimitFailOpenTotal } from '../../../../lib/metrics/registry'
+import { seedRestAlertSeries } from '../../../../lib/metrics/rest'
 import type { RedisClient } from '../../../../types/redis.types'
 import { createRequestBudget, createToolBudget } from '../../infra/toolBudget'
 

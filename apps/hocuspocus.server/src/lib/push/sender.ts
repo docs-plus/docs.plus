@@ -13,7 +13,7 @@ import type {
 } from '../../types/push.types'
 import { mapWithConcurrency } from '../concurrency'
 import { pushLogger } from '../logger'
-import { pushSubscriptionsDeactivatedTotal } from '../metrics'
+import { pushSubscriptionsDeactivatedTotal } from '../metrics/worker'
 import { readCappedBody } from '../readCappedBody'
 import { createPublicAddressResolver, isSafeUrl, type PublicAddressResolver } from '../ssrf'
 import { getServiceRoleClient } from '../supabase'

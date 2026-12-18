@@ -4,7 +4,7 @@ import {
   WEB_VITALS_DEVICES,
   WEB_VITALS_NAMES,
   WEB_VITALS_ROUTE_GROUPS
-} from '../../../../lib/metrics'
+} from '../../../../lib/metrics/rest'
 import type { OpenApiPaths } from '../../types'
 import { rateLimitedRef } from '../components'
 

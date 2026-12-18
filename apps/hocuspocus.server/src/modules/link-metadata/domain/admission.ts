@@ -1,4 +1,4 @@
-import { linkMetadataShedTotal } from '../../../lib/metrics'
+import { linkMetadataShedTotal } from '../../../lib/metrics/rest'
 
 /** A held slot. Calling it more than once frees the slot only once. */
 export type Release = () => void

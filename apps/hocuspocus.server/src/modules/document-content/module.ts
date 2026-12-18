@@ -41,7 +41,8 @@ export const initWsApply = (deps: InitWsApplyDeps): InitWsApplyResult => {
     hocuspocus: deps.hocuspocus,
     prisma: deps.prisma,
     redis: deps.redis,
-    logger: deps.logger
+    logger: deps.logger,
+    onApplyMetric: deps.onApplyMetric
   })
 
   return {

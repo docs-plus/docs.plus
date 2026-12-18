@@ -8,7 +8,7 @@ import {
   webVitalsCls,
   webVitalsDroppedTotal,
   webVitalsSeconds
-} from '../../../../lib/metrics'
+} from '../../../../lib/metrics/rest'
 import { setupMiddleware } from '../../../../middleware'
 import type { RedisClient } from '../../../../types/redis.types'
 import { init, WEB_VITALS_MOUNT_PATH, WEB_VITALS_RATE_LIMIT_POINTS } from '../../index'

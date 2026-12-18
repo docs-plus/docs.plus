@@ -1,4 +1,4 @@
-import { linkMetadataImageBusyTotal } from '../../../lib/metrics'
+import { linkMetadataImageBusyTotal } from '../../../lib/metrics/rest'
 import { readCappedBody } from '../../../lib/readCappedBody'
 import { coldWork } from './admission'
 import { safeFetch } from './ssrf'

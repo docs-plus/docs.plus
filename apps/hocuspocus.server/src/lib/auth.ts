@@ -5,7 +5,7 @@ import { Gauge } from 'prom-client'
 
 import { config } from '../config/env'
 import { jwtLogger } from './logger'
-import { authTokenCacheLookupsTotal, register } from './metrics'
+import { authTokenCacheLookupsTotal, register } from './metrics/registry'
 import { getAnonClient } from './supabase'
 import { TIMED_OUT, withinTimeout } from './withinTimeout'
 
@@ -73,7 +73,7 @@ const tokenCache = new Map<string, { user: SupabaseUser | null; expiresAt: numbe
 const inFlight = new Map<string, Promise<TokenVerifyOutcome>>()
 
 // Defined beside the Map so a process without this cache publishes no sample at
-// all. Registered in metrics.ts it reported 0 from the worker, which never imports
+// all. Registered in metrics/registry.ts it reported 0 from the worker, which never imports
 // this file, and a constant 0 reads as an empty cache.
 export const authTokenCacheSize = new Gauge({
   name: 'auth_token_cache_size',
@@ -113,9 +113,10 @@ export const verifySupabaseTokenOutcome = async (
       authTokenCacheLookupsTotal.inc({ result: 'hit' })
       return cached.user ? { kind: 'user', user: cached.user } : { kind: 'invalid' }
     }
+    // Counted before the call, so an expired entry reads as a miss like an absent one.
+    // Bypass callers skip the cache deliberately and must not pollute cache miss metrics.
+    authTokenCacheLookupsTotal.inc({ result: 'miss' })
   }
-  // Counted before the call, so an expired entry reads as a miss like an absent one.
-  authTokenCacheLookupsTotal.inc({ result: 'miss' })
 
   const getUser: AuthGetUser =
     opts?.getUser ??

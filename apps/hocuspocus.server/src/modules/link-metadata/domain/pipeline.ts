@@ -1,4 +1,4 @@
-import { linkMetadataJoinsTotal } from '../../../lib/metrics'
+import { linkMetadataJoinsTotal } from '../../../lib/metrics/rest'
 import { type Admission, coldWork } from './admission'
 import { canonicalize } from './canonicalize'
 import { isSafeUrl } from './ssrf'

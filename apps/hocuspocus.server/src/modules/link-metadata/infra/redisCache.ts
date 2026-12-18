@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-import { linkMetadataCacheTimeoutsTotal } from '../../../lib/metrics'
+import { linkMetadataCacheTimeoutsTotal } from '../../../lib/metrics/rest'
 import { TIMED_OUT, withinTimeout } from '../../../lib/withinTimeout'
 import type { RedisClient } from '../../../types/redis.types'
 import type { ArchiveCache, ArchiveSnapshot, Cache, CacheEntry } from '../domain/types'

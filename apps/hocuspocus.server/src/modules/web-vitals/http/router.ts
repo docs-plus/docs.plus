@@ -8,7 +8,7 @@ import {
   webVitalsDroppedTotal,
   type WebVitalsDropReason,
   webVitalsSeconds
-} from '../../../lib/metrics'
+} from '../../../lib/metrics/rest'
 import { createRateLimitPolicy } from '../../../lib/rateLimitPolicy'
 import { MAX_BEACON_BODY_BYTES, parseBeacon } from '../domain/parseBeacon'
 import type { InitDeps } from '../types'

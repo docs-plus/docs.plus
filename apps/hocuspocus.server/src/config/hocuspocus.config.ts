@@ -21,13 +21,12 @@ import { getRedisClient } from '../lib/redis'
 import { lockDocumentStore } from '../lib/lockDocumentStore'
 import { type PersistSnapshotResult, persistSnapshot } from '../lib/persistSnapshot'
 import { loadedStateBytes } from '../lib/loadedStateBytes'
+import { documentHeadBytes, documentStoreOutcomeTotal } from '../lib/metrics/registry'
 import {
-  documentHeadBytes,
   documentPersistFallbackTotal,
   documentSnapshotBytes,
-  documentStoreOutcomeTotal,
   documentStoreRejectionsTotal
-} from '../lib/metrics'
+} from '../lib/metrics/ws'
 import { buildHealthReport, healthRoutes, redisSyncHealth } from '../lib/health'
 import { RedisSubscriberExtension } from '../extensions/redis-subscriber.extension'
 import { DocumentOccupancyExtension } from '../extensions/document-occupancy.extension'

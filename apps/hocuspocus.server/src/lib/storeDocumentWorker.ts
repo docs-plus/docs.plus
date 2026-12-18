@@ -22,10 +22,9 @@ import {
   documentHeadBytes,
   documentStoreOutcomeTotal,
   sizeClass,
-  type StoreJobPhase,
-  storeJobPhaseSeconds,
-  storeJobWaitSeconds
-} from './metrics'
+  type StoreJobPhase
+} from './metrics/registry'
+import { storeJobPhaseSeconds, storeJobWaitSeconds } from './metrics/worker'
 import { type PersistOutcome, persistSnapshot, type PersistSnapshotResult } from './persistSnapshot'
 import { prisma } from './prisma'
 import {

@@ -10,7 +10,8 @@
 import * as Y from 'yjs'
 
 import { lockDocumentStore } from '../src/lib/lockDocumentStore'
-import { documentStoreOutcomeTotal, jobsTotal } from '../src/lib/metrics'
+import { documentStoreOutcomeTotal } from '../src/lib/metrics/registry'
+import { jobsTotal } from '../src/lib/metrics/worker'
 import { persistSnapshot } from '../src/lib/persistSnapshot'
 import { prisma } from '../src/lib/prisma'
 import {

@@ -1,6 +1,6 @@
 import type { beforeSyncPayload, Extension, onDisconnectPayload } from '@hocuspocus/server'
 
-import { wsSyncMessageBytes, wsSyncWindowBytes } from '../lib/metrics'
+import { wsSyncMessageBytes, wsSyncWindowBytes } from '../lib/metrics/ws'
 
 const WINDOW_SECONDS = 60
 

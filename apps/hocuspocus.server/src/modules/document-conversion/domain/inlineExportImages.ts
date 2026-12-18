@@ -1,6 +1,6 @@
 import { conversionLogger } from '../../../lib/logger'
 import { MEDIA_SESSION_PATH } from '../../../lib/mediaSession'
-import { documentExportImagesDroppedTotal } from '../../../lib/metrics'
+import { documentExportImagesDroppedTotal } from '../../../lib/metrics/rest'
 import { readCappedBody } from '../../../lib/readCappedBody'
 import {
   EXPORT_IMAGE_TIMEOUT_MS,

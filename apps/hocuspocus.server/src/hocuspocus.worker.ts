@@ -20,12 +20,8 @@ import {
 import { captureUnknown, flushObservability } from './lib/instrument'
 import { isRecord } from './lib/isRecord'
 import { workerLogger } from './lib/logger'
-import {
-  metricsContentType,
-  metricsText,
-  retentionLeaseTotal,
-  seedWorkerAlertSeries
-} from './lib/metrics'
+import { metricsContentType, metricsText } from './lib/metrics/registry'
+import { retentionLeaseTotal, seedWorkerAlertSeries } from './lib/metrics/worker'
 import { checkDatabaseHealth, prisma, shutdownDatabase } from './lib/prisma'
 import { createProcessLifecycle } from './lib/processLifecycle'
 import { getPushGatewayHealth, publishPushVapidStatus } from './lib/push/health'
@@ -179,7 +175,7 @@ const RETENTION_LOCK_TTL_S = Math.max(1, Math.floor(CLEANUP_INTERVAL_MS / 2000))
 let activeRetention: Promise<LeaseOutcome> | null = null
 
 // Count every arm; all three are otherwise silent. `retention_lease_total` in
-// lib/metrics.ts records why `skipped` cannot be read on its own.
+// lib/metrics/worker.ts records why `skipped` cannot be read on its own.
 const runRetentionOnce = (): Promise<LeaseOutcome> => {
   if (activeRetention) return activeRetention
   const run = (async () => {
@@ -199,6 +195,10 @@ const runRetentionOnce = (): Promise<LeaseOutcome> => {
   return run
 }
 
+// Seed worker alert series before startup retention runs so `retention_lease_total{outcome="ran"}`
+// starts at 0 and the first boot sweep counts in Prometheus `increase(...[2h])`.
+seedWorkerAlertSeries()
+
 cleanupInterval = setInterval(() => void runRetentionOnce(), CLEANUP_INTERVAL_MS)
 // Run once on startup to clean any stale rows
 void runRetentionOnce()
@@ -211,7 +211,6 @@ workerLogger.info(
   '🧹 Idempotency log + autosave version + soft-delete reaper cleanup scheduled'
 )
 
-seedWorkerAlertSeries()
 const stopWorkerMetricsSampling = startWorkerMetricsSampling()
 
 const healthApp = new Hono()
@@ -306,16 +305,6 @@ healthApp.get('/health', async (c) => {
 // Prometheus scrape target; internal-only, served on the worker health port.
 healthApp.get('/metrics', async (c) => {
   return c.body(await metricsText(), 200, { 'Content-Type': metricsContentType })
-})
-
-healthApp.get('/health/ready', async (c) => {
-  const isReady = documentWorker.isRunning() && !documentWorker.isPaused()
-
-  if (!isReady) {
-    return c.json({ status: 'not ready' }, 503)
-  }
-
-  return c.json({ status: 'ready' })
 })
 
 const healthServer = Bun.serve({

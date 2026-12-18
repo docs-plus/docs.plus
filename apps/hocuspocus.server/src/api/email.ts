@@ -13,11 +13,13 @@ import { config } from '../config/env'
 import { houseEnvelopeHook } from '../http/envelope'
 import { verifyServiceRole } from '../lib/auth'
 import { recordEmailBounce } from '../lib/email/delivery'
+import { recordOptOutInRedis } from '../lib/email/optOutStore'
 import { getEmailGatewayHealth } from '../lib/email/queue'
 import { validateEmailAddress } from '../lib/email/validateEmail'
 import { isRecord } from '../lib/isRecord'
 import { emailLogger } from '../lib/logger'
-import { emailUnsubscribeActionsTotal } from '../lib/metrics'
+import { emailUnsubscribeActionsTotal } from '../lib/metrics/rest'
+import { getRedisClient } from '../lib/redis'
 import { getServiceRoleClient } from '../lib/supabase'
 import {
   signUnsubscribeToken,
@@ -244,6 +246,7 @@ async function processUnsubscribe(
   const result = data as UnsubscribeResult
   if (result.success) {
     emailUnsubscribeActionsTotal.inc({ action: payload.act })
+    void recordOptOutInRedis(getRedisClient(), payload.act)
     emailLogger.info(
       { user_id: result.user_id, action: result.action },
       `User unsubscribed via ${via}`

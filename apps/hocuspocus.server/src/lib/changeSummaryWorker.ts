@@ -13,11 +13,8 @@ import { createManagedWorker } from './bullmqWorker'
 import { CHANGE_SUMMARY_ATTEMPTS, type ChangeSummaryJob } from './changeSummaryQueue'
 import { largeDecodeGate, WORKER_LARGE_DECODE_WAIT_MS } from './largeDecodeGate'
 import { queueLogger } from './logger'
-import {
-  CHANGE_SUMMARY_QUEUE_NAME,
-  type ChangeSummaryOutcome,
-  changeSummaryWritesTotal
-} from './metrics'
+import { CHANGE_SUMMARY_QUEUE_NAME } from './metrics/registry'
+import { type ChangeSummaryOutcome, changeSummaryWritesTotal } from './metrics/worker'
 import { prisma } from './prisma'
 
 const count = (outcome: ChangeSummaryOutcome) => changeSummaryWritesTotal.inc({ outcome })

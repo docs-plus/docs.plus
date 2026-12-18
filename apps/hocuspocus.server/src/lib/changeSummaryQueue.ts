@@ -9,7 +9,7 @@
 import { config } from '../config/env'
 import { createLazyQueue } from './bullmqProducer'
 import { queueLogger } from './logger'
-import { CHANGE_SUMMARY_QUEUE_NAME } from './metrics'
+import { CHANGE_SUMMARY_QUEUE_NAME } from './metrics/registry'
 
 export interface ChangeSummaryJob {
   documentId: string

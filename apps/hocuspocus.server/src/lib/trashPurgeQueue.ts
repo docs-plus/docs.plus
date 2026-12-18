@@ -8,7 +8,7 @@
 
 import { createLazyQueue } from './bullmqProducer'
 import { queueLogger } from './logger'
-import { TRASH_PURGE_QUEUE_NAME } from './metrics'
+import { TRASH_PURGE_QUEUE_NAME } from './metrics/registry'
 
 export { TRASH_PURGE_QUEUE_NAME }
 

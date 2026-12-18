@@ -6,7 +6,7 @@ import {
   type SocialCardOutcome,
   socialCardRenderSeconds,
   socialCardRequestsTotal
-} from '../../../lib/metrics'
+} from '../../../lib/metrics/rest'
 import { documentIdField } from '../../../schemas/document.schema'
 import { type CardKind, parseCardQuery } from '../domain/cardRequest'
 import { CARD_ROW_SELECT, type CardSourceRow } from '../domain/resolveCard'

@@ -7,7 +7,7 @@
 import { config } from '../config/env'
 import { readOccupantUserIds } from './documentOccupancy'
 import { logger } from './logger'
-import { contentChangeFanoutTotal } from './metrics'
+import { contentChangeFanoutTotal } from './metrics/registry'
 import {
   buildContentChangeRpcParams,
   readPadLinkRows,

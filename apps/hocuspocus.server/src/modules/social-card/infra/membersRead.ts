@@ -4,7 +4,7 @@ import {
   type MemberReadOutcome,
   socialCardMemberReadSeconds,
   socialCardMemberReadsTotal
-} from '../../../lib/metrics'
+} from '../../../lib/metrics/rest'
 import { getServiceRoleClient } from '../../../lib/supabase'
 import type { CardReads } from '../domain/resolveCard'
 import { createGuardedRead } from './renderGuards'

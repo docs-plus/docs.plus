@@ -11,7 +11,7 @@ import type { Logger } from 'pino'
 
 import { toBullMQConnection } from '../types/redis.types'
 import { captureUnknown } from './instrument'
-import { recordJobOutcome, seedWorkerQueueSeries } from './metrics'
+import { recordJobOutcome, seedWorkerQueueSeries } from './metrics/worker'
 import { bullmqWorkerConnectionOptions, createRedisConnection } from './redis'
 
 const STALLED_ERROR_RE = /stalled/i

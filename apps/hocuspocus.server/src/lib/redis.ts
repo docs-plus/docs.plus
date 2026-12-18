@@ -3,7 +3,6 @@ import Redis, { type RedisOptions } from 'ioredis'
 import { config } from '../config/env'
 import type { RedisClient } from '../types'
 import { redisLogger } from './logger'
-import { wsRedisSubscriberReconnectsTotal } from './metrics'
 
 // Shared BullMQ connection options (identical across the queue/email/push producers).
 export const bullmqConnectionOptions = {
@@ -209,7 +208,7 @@ export const waitForRedisReady = async (
 // Dedicated subscriber client (required for pub/sub pattern)
 let redisSubscriber: RedisClient | null = globalForRedis.redisSubscriber ?? null
 
-export const getRedisSubscriber = (): RedisClient | null => {
+export const getRedisSubscriber = (onReconnect?: () => void): RedisClient | null => {
   const config = getRedisConfig()
 
   if (!config) {
@@ -223,7 +222,7 @@ export const getRedisSubscriber = (): RedisClient | null => {
     // 'Redis reconnecting...' warn from retryStrategy, beside 'Redis subscriber error'.
     let readyBefore = false
     redisSubscriber.on('ready', () => {
-      if (readyBefore) wsRedisSubscriberReconnectsTotal.inc()
+      if (readyBefore) onReconnect?.()
       readyBefore = true
       redisLogger.info('Redis subscriber ready')
     })

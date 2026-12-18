@@ -13,7 +13,7 @@ import {
   pgmqOldestMessageAge,
   pgmqQueueLength,
   queueJobs
-} from './metrics'
+} from './metrics/worker'
 import { publishPushVapidStatus } from './push/health'
 import { getVapidStatus } from './push/sender'
 import { getServiceRoleClient } from './supabase'

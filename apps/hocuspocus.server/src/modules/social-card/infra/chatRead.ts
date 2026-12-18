@@ -5,7 +5,7 @@ import {
   type ChatReadOutcome,
   socialCardChatReadSeconds,
   socialCardChatReadsTotal
-} from '../../../lib/metrics'
+} from '../../../lib/metrics/rest'
 import { getAnonClient } from '../../../lib/supabase'
 import { MESSAGE_ID, SUB_ID } from '../domain/cardRequest'
 import type { ChatFacts } from '../domain/kinds/types'

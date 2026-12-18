@@ -1,7 +1,7 @@
 import type { Context } from 'hono'
 import type { Logger } from 'pino'
 
-import { linkMetadataStageSeconds } from '../../../lib/metrics'
+import { linkMetadataStageSeconds } from '../../../lib/metrics/rest'
 import { type PipelineStages, runPipeline, type StageEvent } from '../domain/pipeline'
 import type { Cache, ErrorResponse, MetadataResponse, PadSlugOf } from '../domain/types'
 

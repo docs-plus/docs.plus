@@ -246,4 +246,6 @@ export interface InitWsApplyDeps {
   verifyServiceRole: VerifyServiceRole
   /** Optional shared Redis client for cross-replica write leases (#381). */
   redis?: RedisClient | null
+  /** Optional metrics hook wired by the WS process (`documentContentApplyTotal`). */
+  onApplyMetric?: (labels: { mode: ApplyMode; outcome: string }) => void
 }

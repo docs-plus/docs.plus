@@ -32,7 +32,7 @@ mock.module('../../src/lib/supabase', () => ({
 const { DocumentViewsExtension } = await import('../../src/extensions/document-views.extension')
 const { DocumentOccupancyExtension, READ_DWELL_MS } =
   await import('../../src/extensions/document-occupancy.extension')
-const { documentLastLeftStampsTotal } = await import('../../src/lib/metrics')
+const { documentLastLeftStampsTotal } = await import('../../src/lib/metrics/ws')
 
 // The provider is a webapp dependency, so it is resolved there, as the e2e scripts do.
 const { HocuspocusProvider } = (await import(

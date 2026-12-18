@@ -8,6 +8,7 @@ import {
 import { type SectionCacheEvictor, sectionCaches } from '../lib/historySectionCache'
 import { isRecord } from '../lib/isRecord'
 import { redisLogger } from '../lib/logger'
+import { wsRedisSubscriberReconnectsTotal } from '../lib/metrics/ws'
 import { getRedisSubscriber } from '../lib/redis'
 import type { RedisClient, SaveConfirmation } from '../types'
 
@@ -66,7 +67,7 @@ export class RedisSubscriberExtension implements Extension {
     null
 
   async onConfigure({ instance }: onConfigurePayload) {
-    this.subscriber = getRedisSubscriber()
+    this.subscriber = getRedisSubscriber(() => wsRedisSubscriberReconnectsTotal.inc())
 
     if (!this.subscriber) {
       redisLogger.warn('Redis not available, save confirmations disabled')

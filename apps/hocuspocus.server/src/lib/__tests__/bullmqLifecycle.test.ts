@@ -8,12 +8,8 @@ import type { BullMQConnection } from '../../types/redis.types'
 import { createLazyQueue, getMonitoredQueues } from '../bullmqProducer'
 import { isStalledJobError, isTerminalJobFailure } from '../bullmqWorker'
 import * as instrument from '../instrument'
-import {
-  jobsTotal,
-  seedWorkerAlertSeries,
-  seedWorkerQueueSeries,
-  TRASH_PURGE_QUEUE_NAME
-} from '../metrics'
+import { TRASH_PURGE_QUEUE_NAME } from '../metrics/registry'
+import { jobsTotal, seedWorkerAlertSeries, seedWorkerQueueSeries } from '../metrics/worker'
 import { closeQueues, getStoreQueueOldestWaitingAgeMs, refreshPendingStateKeyTtls } from '../queue'
 
 const createStubLogger = () => {

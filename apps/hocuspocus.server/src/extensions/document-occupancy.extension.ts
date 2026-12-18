@@ -20,7 +20,7 @@ import {
   touchOccupant
 } from '../lib/documentOccupancy'
 import { logger } from '../lib/logger'
-import { documentLastLeftStampsTotal } from '../lib/metrics'
+import { documentLastLeftStampsTotal } from '../lib/metrics/ws'
 import { getServiceRoleClient } from '../lib/supabase'
 import { READING_MSG } from '../modules/ws-protocol/types'
 

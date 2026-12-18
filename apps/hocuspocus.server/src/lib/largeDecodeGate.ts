@@ -1,4 +1,4 @@
-import { largeDecodeTotal } from './metrics'
+import { largeDecodeTotal } from './metrics/registry'
 
 export const LARGE_DECODE_BYTES = 4 * 1024 * 1024
 export const LARGE_DECODE_WAIT_MS = 10_000

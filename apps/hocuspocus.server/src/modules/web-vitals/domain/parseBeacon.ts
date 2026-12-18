@@ -6,7 +6,7 @@ import {
   type WebVitalsDevice,
   type WebVitalsName,
   type WebVitalsRouteGroup
-} from '../../../lib/metrics'
+} from '../../../lib/metrics/rest'
 import type { BeaconParseResult } from '../types'
 
 export const MAX_BEACON_BODY_BYTES = 2048

@@ -33,7 +33,7 @@ import type {
 import { chunkIds } from '../concurrency'
 import { emailLogger } from '../logger'
 import { maskEmail, maskEmailsIn } from '../maskEmail'
-import { emailBouncesTotal } from '../metrics'
+import { emailBouncesTotal } from '../metrics/registry'
 import { padLink } from '../padLink'
 import { sanitizePlainText } from '../sanitizePlainText'
 import { getServiceRoleClient } from '../supabase'

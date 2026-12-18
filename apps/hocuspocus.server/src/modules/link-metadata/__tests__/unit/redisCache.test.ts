@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { linkMetadataCacheTimeoutsTotal } from '../../../../lib/metrics'
+import { linkMetadataCacheTimeoutsTotal } from '../../../../lib/metrics/rest'
 import type { RedisClient } from '../../../../types/redis.types'
 import type { StageResult } from '../../domain/types'
 import { CACHE_TIMEOUT_MS, createRedisCache } from '../../infra/redisCache'

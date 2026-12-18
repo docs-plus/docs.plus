@@ -1,6 +1,5 @@
 import * as Y from 'yjs'
 
-import { documentContentApplyTotal } from '../../../lib/metrics'
 import { applyContentToDoc } from '../domain/applyContentToDoc'
 import { carryReplaceHeadingIds } from '../domain/carryReplaceHeadingIds'
 import {
@@ -38,7 +37,7 @@ export type ApplyContent = (request: ApplyContentRequest) => Promise<ApplyOutcom
 export const createApplyContent = (
   deps: Omit<InitWsApplyDeps, 'verifyServiceRole'>
 ): ApplyContent => {
-  const { logger } = deps
+  const { logger, onApplyMetric } = deps
   const liveWrite = createLiveWrite(deps)
 
   const apply = async (request: ApplyContentRequest): Promise<ApplyOutcome> => {
@@ -127,7 +126,7 @@ export const createApplyContent = (
 
     const outcome = await apply(request)
 
-    documentContentApplyTotal.inc({ mode, outcome: METRIC_OUTCOME[outcome.status] })
+    onApplyMetric?.({ mode, outcome: METRIC_OUTCOME[outcome.status] })
     const line = {
       documentId,
       mode,

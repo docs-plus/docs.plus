@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { register } from '../metrics'
+import { register } from '../metrics/registry'
 import {
   isTransientAuthFailure,
   MAX_TOKEN_CACHE,

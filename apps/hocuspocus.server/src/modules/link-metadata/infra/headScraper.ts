@@ -1,6 +1,6 @@
 import { decodeHTML } from 'entities'
 
-import { linkMetadataParseSeconds } from '../../../lib/metrics'
+import { linkMetadataParseSeconds } from '../../../lib/metrics/rest'
 import type { Scraper } from '../domain/types'
 import { findJobPosting, jobPostingFacts, postingFacts } from './jobPosting'
 

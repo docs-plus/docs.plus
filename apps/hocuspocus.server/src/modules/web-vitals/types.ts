@@ -6,7 +6,7 @@ import type {
   WebVitalsDropReason,
   WebVitalsRouteGroup,
   WebVitalsTimeName
-} from '../../lib/metrics'
+} from '../../lib/metrics/rest'
 import type { RedisClient } from '../../types/redis.types'
 
 export type ParsedBeacon =

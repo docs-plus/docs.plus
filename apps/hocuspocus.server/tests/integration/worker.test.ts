@@ -121,20 +121,6 @@ describe('Worker Server - Integration Tests', () => {
       expect(data.services).toHaveProperty('database')
     }, 10000)
 
-    test('GET /health/ready should return 200 when worker is ready', async () => {
-      expect(workerProcess).not.toBeNull()
-
-      const response = await fetch(`http://localhost:${WORKER_HEALTH_PORT}/health/ready`)
-
-      expect([200, 503]).toContain(response.status)
-
-      if (response.status === 200) {
-        const data = await response.json()
-        expect(data).toHaveProperty('status')
-        expect(data.status).toBe('ready')
-      }
-    }, 10000)
-
     test('should handle non-existent endpoints with 404', async () => {
       expect(workerProcess).not.toBeNull()
 

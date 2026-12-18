@@ -15,7 +15,7 @@ import type { PrismaClient } from '../generated/prisma/client'
 import { cardDataFromPmJson } from '../modules/social-card/domain/extract'
 import { EMPTY_DOCUMENT_GRID_PREVIEW, previewFromPmJson } from './documentGridPreview'
 import { isRecord } from './isRecord'
-import { type CardDataWriteOutcome, socialCardDataWritesTotal } from './metrics'
+import { type CardDataWriteOutcome, socialCardDataWritesTotal } from './metrics/worker'
 import { ydocToPmJson } from './nested-flat-migration'
 
 /** Caps worker print CPU on pathological multi-MB heads; covers the 5.4 MiB prod max cleanly. */

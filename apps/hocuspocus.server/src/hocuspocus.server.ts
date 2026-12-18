@@ -25,16 +25,19 @@ import { captureUnknown } from './lib/instrument'
 import { loadedStateBytes } from './lib/loadedStateBytes'
 import { wsLogger } from './lib/logger'
 import {
-  documentLoadDuration,
-  documentPersistDuration,
   httpMetricsMiddleware,
   metricsContentType,
   metricsText,
+  sizeClass
+} from './lib/metrics/registry'
+import {
+  documentContentApplyTotal,
+  documentLoadDuration,
+  documentPersistDuration,
   seedWsAlertSeries,
   setActiveConnectionsProvider,
   setActiveDocumentsProvider,
   setLoadedStateProvider,
-  sizeClass,
   statelessRelayDroppedTotal,
   wsAuthRejectionsTotal,
   wsAwarenessFramesDroppedTotal,
@@ -44,7 +47,7 @@ import {
   wsDisconnectsTotal,
   wsMessagesTotal,
   ydocUpdateBytes
-} from './lib/metrics'
+} from './lib/metrics/ws'
 import { prisma, shutdownDatabase } from './lib/prisma'
 import { createProcessLifecycle } from './lib/processLifecycle'
 import { closeQueues, refreshPendingStateKeyTtls } from './lib/queue'
@@ -280,7 +283,8 @@ const contentApply = documentContent.initWsApply({
   prisma,
   redis: roomRegistryRedis,
   verifyServiceRole,
-  logger: wsLogger.child({ module: 'document-content' })
+  logger: wsLogger.child({ module: 'document-content' }),
+  onApplyMetric: (labels) => documentContentApplyTotal.inc(labels)
 })
 
 const documentVersionOps = documentVersions.initWsOps({

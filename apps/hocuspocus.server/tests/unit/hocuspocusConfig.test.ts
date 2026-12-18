@@ -7,7 +7,7 @@ import * as Y from 'yjs'
 
 import { type DocumentAccessEvent, handleDocumentAccessEvent } from '../../src/lib/accessRealtime'
 import { recordContributor } from '../../src/lib/contributors'
-import { documentStoreRejectionsTotal } from '../../src/lib/metrics'
+import { documentStoreRejectionsTotal } from '../../src/lib/metrics/ws'
 
 // `src/lib/queue.ts` opens Redis lazily, so the store hook's queue collaborators
 // are injected via HocuspocusConfig options instead of a process-global mock.module.
