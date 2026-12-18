@@ -170,6 +170,38 @@ describe('diffSections', () => {
     expect(section.excerpt?.length).toBe(EXCERPT_MAX_CHARS)
   })
 
+  test('keeps an emoji whole when swapping one for another sharing its high surrogate (#453)', () => {
+    const [section] = modifiedOf(
+      doc(heading(1, 'Title', 't1'), para(text('📍 House London'))),
+      doc(heading(1, 'Title', 't1'), para(text('📌 House London')))
+    )
+    expect(section.runs).toEqual([
+      { kind: 'removed', text: '📍' },
+      { kind: 'added', text: '📌' }
+    ])
+    expect(section.removedExcerpt).toBe('📍')
+    expect(section.excerpt).toBe('📌')
+    for (const run of section.runs ?? []) {
+      expect(run.text.isWellFormed()).toBe(true)
+    }
+  })
+
+  test('keeps an astral emoji whole when the excerpt cap lands on its 140th code unit (#453)', () => {
+    const [section] = modifiedOf(
+      doc(heading(1, 'Title', 't1'), para(text('body'))),
+      doc(
+        heading(1, 'Title', 't1'),
+        para(text('body')),
+        para(text(`${'a'.repeat(EXCERPT_MAX_CHARS - 1)}🚀 tail`))
+      )
+    )
+    expect(section.excerpt).toBe(`${'a'.repeat(EXCERPT_MAX_CHARS - 1)}🚀`)
+    expect(section.excerpt?.isWellFormed()).toBe(true)
+    for (const run of section.runs ?? []) {
+      expect(run.text.isWellFormed()).toBe(true)
+    }
+  })
+
   // The live digest painted two edits an image apart as one green sentence.
   test('marks the gap between two edits that an image separates', () => {
     const image = {
@@ -1600,5 +1632,175 @@ describe('compareDocs — re-keyed pairing, truncation, context, and previousTex
     const modifiedNotes = changes.filter((s) => s.text === 'Notes' && s.status === 'modified')
     expect(modifiedNotes).toHaveLength(1)
     expect(modifiedNotes[0]?.tocId).toBe('n1-new')
+  })
+})
+
+describe('diffSections — reparented blocks across deleted or inserted headings (#450)', () => {
+  test('merge: deleting a heading and keeping its body omits the kept body from both sections while preserving status and magnitude', () => {
+    const changes = changesOf(
+      doc(
+        heading(1, 'Alpha', 'a1'),
+        para(text('Alpha intro.')),
+        heading(2, 'Beta', 'b1'),
+        para(text('Kept body paragraph.'))
+      ),
+      doc(heading(1, 'Alpha', 'a1'), para(text('Alpha intro.')), para(text('Kept body paragraph.')))
+    )
+    const alpha = changes.find((s) => s.text === 'Alpha')
+    const beta = changes.find((s) => s.text === 'Beta')
+
+    expect(alpha?.status).toBe('modified')
+    expect(alpha?.magnitude).toEqual({
+      wordsAdded: 3,
+      wordsRemoved: 0,
+      blocksBefore: 2,
+      blocksAfter: 3
+    })
+    expect(alpha?.runs).toBeUndefined()
+    expect(alpha?.excerpt).toBeUndefined()
+
+    expect(beta?.status).toBe('removed')
+    expect(beta?.magnitude).toEqual({
+      wordsAdded: 0,
+      wordsRemoved: 4,
+      blocksBefore: 2,
+      blocksAfter: 0
+    })
+    expect(beta?.runs).toBeUndefined()
+    expect(beta?.removedExcerpt).toBeUndefined()
+  })
+
+  test('two deleted headings in a row keep both bodies out of removed and added runs', () => {
+    const changes = changesOf(
+      doc(
+        heading(1, 'Alpha', 'a1'),
+        para(text('Alpha intro.')),
+        heading(2, 'Beta', 'b1'),
+        para(text('First kept paragraph.')),
+        heading(2, 'Gamma', 'g1'),
+        para(text('Second kept paragraph.'))
+      ),
+      doc(
+        heading(1, 'Alpha', 'a1'),
+        para(text('Alpha intro.')),
+        para(text('First kept paragraph.')),
+        para(text('Second kept paragraph.'))
+      )
+    )
+    const alpha = changes.find((s) => s.text === 'Alpha')
+    const beta = changes.find((s) => s.text === 'Beta')
+    const gamma = changes.find((s) => s.text === 'Gamma')
+
+    expect(alpha?.status).toBe('modified')
+    expect(alpha?.magnitude).toEqual({
+      wordsAdded: 6,
+      wordsRemoved: 0,
+      blocksBefore: 2,
+      blocksAfter: 4
+    })
+    expect(alpha?.runs).toBeUndefined()
+
+    expect(beta?.status).toBe('removed')
+    expect(beta?.magnitude?.wordsRemoved).toBe(4)
+    expect(beta?.runs).toBeUndefined()
+    expect(beta?.removedExcerpt).toBeUndefined()
+
+    expect(gamma?.status).toBe('removed')
+    expect(gamma?.magnitude?.wordsRemoved).toBe(4)
+    expect(gamma?.runs).toBeUndefined()
+    expect(gamma?.removedExcerpt).toBeUndefined()
+  })
+
+  test('turning a heading into a paragraph keeps its body out of runs while showing the new paragraph', () => {
+    const changes = changesOf(
+      doc(
+        heading(1, 'Alpha', 'a1'),
+        para(text('Alpha intro.')),
+        heading(2, 'Old Subhead', 'b1'),
+        para(text('Stayed untouched.'))
+      ),
+      doc(
+        heading(1, 'Alpha', 'a1'),
+        para(text('Alpha intro.')),
+        para(text('Old Subhead')),
+        para(text('Stayed untouched.'))
+      )
+    )
+    const alpha = changes.find((s) => s.text === 'Alpha')
+    const oldSub = changes.find((s) => s.text === 'Old Subhead')
+
+    expect(alpha?.status).toBe('modified')
+    expect(alpha?.magnitude).toEqual({
+      wordsAdded: 4,
+      wordsRemoved: 0,
+      blocksBefore: 2,
+      blocksAfter: 4
+    })
+    expect(alpha?.runs).toEqual([{ kind: 'added', text: 'Old Subhead' }])
+    expect(alpha?.excerpt).toBe('Old Subhead')
+
+    expect(oldSub?.status).toBe('removed')
+    expect(oldSub?.magnitude?.wordsRemoved).toBe(4)
+    expect(oldSub?.runs).toBeUndefined()
+    expect(oldSub?.removedExcerpt).toBeUndefined()
+  })
+
+  test('split: inserting a heading omits moved tail from both sections, while an edited moved block still diffs', () => {
+    const split = changesOf(
+      doc(
+        heading(1, 'Alpha', 'a1'),
+        para(text('Stays under Alpha.')),
+        para(text('Moves under Beta.'))
+      ),
+      doc(
+        heading(1, 'Alpha', 'a1'),
+        para(text('Stays under Alpha.')),
+        heading(2, 'Beta', 'b1'),
+        para(text('Moves under Beta.'))
+      )
+    )
+    const alpha = split.find((s) => s.text === 'Alpha')
+    const beta = split.find((s) => s.text === 'Beta')
+
+    expect(alpha?.status).toBe('modified')
+    expect(alpha?.magnitude).toEqual({
+      wordsAdded: 0,
+      wordsRemoved: 3,
+      blocksBefore: 3,
+      blocksAfter: 2
+    })
+    expect(alpha?.runs).toBeUndefined()
+    expect(alpha?.removedExcerpt).toBeUndefined()
+
+    expect(beta?.status).toBe('added')
+    expect(beta?.magnitude).toEqual({
+      wordsAdded: 4,
+      wordsRemoved: 0,
+      blocksBefore: 0,
+      blocksAfter: 2
+    })
+    expect(beta?.runs).toBeUndefined()
+    expect(beta?.excerpt).toBeUndefined()
+
+    // An edited block that also changed section is not identical, so it still diffs on both sides.
+    const editedSplit = changesOf(
+      doc(
+        heading(1, 'Alpha', 'a1'),
+        para(text('Stays under Alpha.')),
+        para(text('Original moved line.'))
+      ),
+      doc(
+        heading(1, 'Alpha', 'a1'),
+        para(text('Stays under Alpha.')),
+        heading(2, 'Beta', 'b1'),
+        para(text('Edited moved line.'))
+      )
+    )
+    expect(editedSplit.find((s) => s.text === 'Alpha')?.runs).toEqual([
+      { kind: 'removed', text: 'Original moved line.' }
+    ])
+    expect(editedSplit.find((s) => s.text === 'Beta')?.runs).toEqual([
+      { kind: 'added', text: 'Edited moved line.' }
+    ])
   })
 })

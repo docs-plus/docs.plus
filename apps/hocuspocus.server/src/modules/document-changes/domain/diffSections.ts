@@ -24,30 +24,41 @@ const NOTHING: QuantifiedSection = { magnitude: null, excerpt: '', removedExcerp
 /** Synthetic label for pre-heading Preamble content (`level === 0`). */
 export const PREAMBLE_SECTION_LABEL = 'Introduction'
 
+const extractBodyText = (
+  bodyNodes: readonly Record<string, unknown>[]
+): { display: string; countText: string } => {
+  if (bodyNodes.length === 0) return { display: '', countText: '' }
+  try {
+    const body = nodesToDiffDoc(bodyNodes)
+    return extractDisplayAndCountText(body, 0, body.content.size)
+  } catch {
+    const text = blockText(bodyNodes, ' ')
+    return { display: text, countText: text }
+  }
+}
+
 /** A whole section arrived or went, so every word counts and no diff is needed. */
-const wholeSection = (section: Section, status: 'added' | 'removed'): QuantifiedSection => {
+const wholeSection = (
+  section: Section,
+  status: 'added' | 'removed',
+  reparented: ReadonlySet<Record<string, unknown>>
+): QuantifiedSection => {
   const nodes = sectionNodes(section)
   const headingWords = section.heading ? countWords(section.headingText) : 0
-  let display = ''
-  let countText = ''
-  if (section.nodes.length > 0) {
-    try {
-      const body = nodesToDiffDoc(section.nodes)
-      ;({ display, countText } = extractDisplayAndCountText(body, 0, body.content.size))
-    } catch {
-      display = blockText(section.nodes, ' ')
-      countText = display
-    }
-  }
-  const words = headingWords + countWords(countText)
+  const full = extractBodyText(section.nodes)
+  const words = headingWords + countWords(full.countText)
+  const hasReparented = reparented.size > 0 && section.nodes.some((node) => reparented.has(node))
+  const shownDisplay = hasReparented
+    ? extractBodyText(section.nodes.filter((node) => !reparented.has(node))).display
+    : full.display
   return {
     magnitude:
       status === 'added'
         ? { wordsAdded: words, wordsRemoved: 0, blocksBefore: 0, blocksAfter: nodes.length }
         : { wordsAdded: 0, wordsRemoved: words, blocksBefore: nodes.length, blocksAfter: 0 },
-    excerpt: status === 'added' ? display : '',
-    removedExcerpt: status === 'removed' ? display : '',
-    runs: capRuns([{ kind: status, text: display.trim() }], WHOLE_SECTION_RUN_MAX_CHARS)
+    excerpt: status === 'added' ? shownDisplay : '',
+    removedExcerpt: status === 'removed' ? shownDisplay : '',
+    runs: capRuns([{ kind: status, text: shownDisplay.trim() }], WHOLE_SECTION_RUN_MAX_CHARS)
   }
 }
 
@@ -60,7 +71,11 @@ const wholeSection = (section: Section, status: 'added' | 'removed'): Quantified
  * while media, embed, diagram, divider, checklist, and custom extension edits
  * always surface readable runs.
  */
-const quantify = (baseline: Section, head: Section): QuantifiedSection => {
+const quantify = (
+  baseline: Section,
+  head: Section,
+  reparented: ReadonlySet<Record<string, unknown>>
+): QuantifiedSection => {
   let wordsAdded = 0
   let wordsRemoved = 0
   let hasVisibleChange = false
@@ -88,26 +103,45 @@ const quantify = (baseline: Section, head: Section): QuantifiedSection => {
   const bodyDiff = diffDocRanges(bodyDocA, bodyDocB)
   const bodyClassified = classifyChanges(bodyDocA, bodyDocB, bodyDiff.changes)
 
-  let widest = ''
-  let widestRemoved = ''
-
   for (const entry of bodyClassified) {
     hasVisibleChange = true
-    if (entry.kind === 'synthetic') {
-      if (entry.label.length > widest.length) widest = entry.label
-    } else {
+    if (entry.kind !== 'synthetic') {
       wordsAdded += countWords(entry.addedCountText)
       wordsRemoved += countWords(entry.removedCountText)
-      if (entry.addedDisplay.length > widest.length) widest = entry.addedDisplay
-      if (entry.removedDisplay.length > widestRemoved.length) widestRemoved = entry.removedDisplay
     }
   }
 
   if (!hasVisibleChange) return NOTHING
 
+  const hasReparented =
+    reparented.size > 0 &&
+    (baseline.nodes.some((node) => reparented.has(node)) ||
+      head.nodes.some((node) => reparented.has(node)))
+
+  let displayDocB = bodyDocB
+  let displayClassified = bodyClassified
+  if (hasReparented) {
+    const filteredDocA = nodesToDiffDoc(baseline.nodes.filter((node) => !reparented.has(node)))
+    const filteredDocB = nodesToDiffDoc(head.nodes.filter((node) => !reparented.has(node)))
+    const filteredDiff = diffDocRanges(filteredDocA, filteredDocB)
+    displayDocB = filteredDocB
+    displayClassified = classifyChanges(filteredDocA, filteredDocB, filteredDiff.changes)
+  }
+
+  let widest = ''
+  let widestRemoved = ''
+  for (const entry of displayClassified) {
+    if (entry.kind === 'synthetic') {
+      if (entry.label.length > widest.length) widest = entry.label
+    } else {
+      if (entry.addedDisplay.length > widest.length) widest = entry.addedDisplay
+      if (entry.removedDisplay.length > widestRemoved.length) widestRemoved = entry.removedDisplay
+    }
+  }
+
   const runs =
-    bodyClassified.length > 0
-      ? runsAround(bodyDocB, bodyClassified)
+    displayClassified.length > 0
+      ? runsAround(displayDocB, displayClassified)
       : headingSyntheticLabels.length > 0
         ? capRuns([{ kind: 'added', text: headingSyntheticLabels.join(', ') }])
         : []
@@ -139,7 +173,8 @@ export const diffSections = (
   pairs: SectionPair[],
   onError?: (error: unknown, tocId: string | null) => void,
   moved: ReadonlySet<string> = new Set(),
-  getCanonical: (section: Section) => string = canonicalSection
+  getCanonical: (section: Section) => string = canonicalSection,
+  reparented: ReadonlySet<Record<string, unknown>> = new Set()
 ): SectionChange[] =>
   pairs.map((pair) => {
     // Branch on the pair, never on a status computed elsewhere: the narrowing is
@@ -159,9 +194,9 @@ export const diffSections = (
 
     let quantified = NOTHING
     try {
-      if (pair.baseline === null) quantified = wholeSection(pair.head, 'added')
-      else if (pair.head === null) quantified = wholeSection(pair.baseline, 'removed')
-      else if (status === 'modified') quantified = quantify(pair.baseline, pair.head)
+      if (pair.baseline === null) quantified = wholeSection(pair.head, 'added', reparented)
+      else if (pair.head === null) quantified = wholeSection(pair.baseline, 'removed', reparented)
+      else if (status === 'modified') quantified = quantify(pair.baseline, pair.head, reparented)
     } catch (error) {
       onError?.(error, section.tocId)
     }

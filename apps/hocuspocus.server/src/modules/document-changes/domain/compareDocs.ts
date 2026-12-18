@@ -4,7 +4,7 @@ import { normalizeStoredDoc } from '../../../lib/migration-extensions'
 import type { TiptapDocJson } from '../../document-content/types'
 import type { Section, SectionChange, SectionChangeCounts } from '../types'
 import { diffSections } from './diffSections'
-import { movedTocIds, pairSections } from './pairSections'
+import { movedTocIds, pairSections, reparentedBlocks } from './pairSections'
 
 /** A factory, so no caller can mutate a shared zero. */
 export const noSectionChanges = (): SectionChangeCounts => ({
@@ -46,7 +46,8 @@ export const compareDocs = (
     pairs,
     onSectionError,
     movedTocIds(baselineSections, pairs, getCanonical),
-    getCanonical
+    getCanonical,
+    reparentedBlocks(pairs)
   )
   const counts = noSectionChanges()
   for (const section of sections) {

@@ -1,4 +1,4 @@
-import { type BlockKey, canonicalSection, matchBlocks } from '@docs.plus/doc-diff'
+import { type BlockKey, canonicalHash, canonicalSection, matchBlocks } from '@docs.plus/doc-diff'
 
 import type { Section, SectionBodyMetrics, SectionPair, WordBag } from '../types'
 import {
@@ -445,4 +445,71 @@ function idsOutsideLcs(beforeIds: string[], afterIds: string[]): Set<string> {
   const moved = new Set<string>()
   for (const id of beforeIds) if (!kept.has(id)) moved.add(id)
   return moved
+}
+
+const blockKey = (node: Record<string, unknown>): BlockKey => ({
+  hash: canonicalHash(node),
+  nodeType: typeof node.type === 'string' ? node.type : ''
+})
+
+/**
+ * Body nodes that only changed owning section because a heading was deleted or
+ * inserted. Matches strictly inside one run (a paired section plus trailing
+ * added/removed pairs; a leading run may start unpaired) and returns the matched
+ * body node objects by identity so `diffSections` can strip them before
+ * `nodeFromJSON` drops JSON identity.
+ */
+export function reparentedBlocks(
+  pairs: readonly SectionPair[]
+): ReadonlySet<Record<string, unknown>> {
+  const reparented = new Set<Record<string, unknown>>()
+  let runStart = 0
+
+  const processRun = (start: number, end: number): void => {
+    let hasUnpaired = false
+    for (let i = start; i < end; i += 1) {
+      if (pairs[i].baseline === null || pairs[i].head === null) {
+        hasUnpaired = true
+        break
+      }
+    }
+    if (!hasUnpaired) return
+
+    const baseNodes: Array<{ pairIndex: number; node: Record<string, unknown> }> = []
+    const headNodes: Array<{ pairIndex: number; node: Record<string, unknown> }> = []
+    for (let i = start; i < end; i += 1) {
+      const pair = pairs[i]
+      if (pair.baseline) {
+        for (const node of pair.baseline.nodes) baseNodes.push({ pairIndex: i, node })
+      }
+      if (pair.head) {
+        for (const node of pair.head.nodes) headNodes.push({ pairIndex: i, node })
+      }
+    }
+    if (baseNodes.length === 0 || headNodes.length === 0) return
+
+    const { matches } = matchBlocks(
+      baseNodes.map((item) => blockKey(item.node)),
+      headNodes.map((item) => blockKey(item.node))
+    )
+    for (const match of matches) {
+      if (match.kind !== 'unchanged') continue
+      const before = baseNodes[match.a]
+      const after = headNodes[match.b]
+      if (before.pairIndex !== after.pairIndex) {
+        reparented.add(before.node)
+        reparented.add(after.node)
+      }
+    }
+  }
+
+  for (let i = 0; i < pairs.length; i += 1) {
+    if (i > runStart && pairs[i].baseline !== null && pairs[i].head !== null) {
+      processRun(runStart, i)
+      runStart = i
+    }
+  }
+  if (runStart < pairs.length) processRun(runStart, pairs.length)
+
+  return reparented
 }
