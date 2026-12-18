@@ -114,8 +114,5 @@ USER appuser
 # offline (prisma is a devDep, pruned by --production, else downloaded per boot).
 RUN cd /app/apps/hocuspocus.server && bunx prisma@7.10.1 --version
 EXPOSE 4000 4001 4002
-# Probe the app's /health endpoint (replaces the old no-op `bun --version`).
-HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
-  CMD bun -e "fetch('http://127.0.0.1:'+(process.env.APP_PORT||'4000')+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
 CMD ["bun", "src/index.ts"]
