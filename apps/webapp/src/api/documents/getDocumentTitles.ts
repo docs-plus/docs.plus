@@ -1,4 +1,4 @@
-import { supabaseClient } from '@utils/supabase'
+import { getRestApiBaseUrl, getRestApiToken, restApiRequest } from '@services/restApi'
 
 export interface DocumentTitleEntry {
   title: string | null
@@ -18,31 +18,24 @@ export async function getDocumentTitles(
   const uniqueIds = Array.from(new Set(documentIds.map((id) => id.trim()).filter(Boolean)))
   if (uniqueIds.length === 0) return {}
 
-  const restApiUrl = process.env.NEXT_PUBLIC_RESTAPI_URL
-  if (!restApiUrl) return {}
+  if (!getRestApiBaseUrl()) return {}
 
-  const {
-    data: { session }
-  } = await supabaseClient.auth.getSession()
-  const headers: Record<string, string> = {}
-  if (session?.access_token) headers.token = session.access_token
-
+  const token = await getRestApiToken()
   const result: Record<string, DocumentTitleEntry> = {}
 
   for (let i = 0; i < uniqueIds.length; i += MAX_TITLES_BATCH) {
     const batch = uniqueIds.slice(i, i + MAX_TITLES_BATCH)
     const params = new URLSearchParams({ ids: batch.join(',') })
-    const response = await fetch(`${restApiUrl}/documents/titles?${params}`, {
-      headers,
-      signal
-    })
-    if (!response.ok) {
-      throw new Error(`Failed to fetch document titles: ${response.status}`)
-    }
-    const json = (await response.json()) as { data?: Record<string, DocumentTitleEntry> }
-    if (json.data) {
-      Object.assign(result, json.data)
-    }
+    const batchData = await restApiRequest<Record<string, DocumentTitleEntry>>(
+      `/documents/titles?${params}`,
+      {
+        token,
+        signal,
+        envelope: 'data',
+        fallbackError: (status) => `Failed to fetch document titles: ${status}`
+      }
+    )
+    Object.assign(result, batchData)
   }
 
   return result

@@ -1,8 +1,8 @@
 import * as toast from '@components/toast'
+import { documentRestPath, restApiRequest } from '@services/restApi'
 import { useStore } from '@stores'
 import { onlineManager, useMutation } from '@tanstack/react-query'
 import { adoptOwner } from '@utils/documentAccessLifecycle'
-import { supabaseClient } from '@utils/supabase'
 import { plainTitle, sendDocTitleStateless } from '@utils/titleWrite'
 
 export interface UpdateDocMetadataParams {
@@ -31,35 +31,18 @@ export async function putDocumentMetadata({
   documentId,
   slug
 }: UpdateDocMetadataParams): Promise<UpdateDocMetadataResponse> {
-  const url = `${process.env.NEXT_PUBLIC_RESTAPI_URL}/documents/${documentId}`
-
   const body: Partial<UpdateDocMetadataParams> = {}
   if (title !== undefined) body.title = title
   if (description !== undefined) body.description = description
   if (keywords !== undefined) body.keywords = keywords
   if (slug !== undefined) body.slug = slug
 
-  // Send the Supabase token so the backend can owner-gate metadata edits
-  // (same `token` header convention as fetchDocument/uploadMediaFile).
-  const {
-    data: { session }
-  } = await supabaseClient.auth.getSession()
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  if (session?.access_token) headers.token = session.access_token
-
-  const response = await fetch(url, {
+  return restApiRequest<UpdateDocMetadataResponse>(documentRestPath(documentId), {
     method: 'PUT',
-    headers,
-    body: JSON.stringify(body)
+    body,
+    fallbackError: 'Failed to update document metadata',
+    invalidResponseError: 'Invalid update response'
   })
-
-  if (!response.ok) {
-    throw new Error('Failed to update document metadata')
-  }
-
-  const json = await response.json()
-  if (!json.success || !json.data) throw new Error('Invalid update response')
-  return json.data as UpdateDocMetadataResponse
 }
 
 export interface UseUpdateDocMetadataOptions {

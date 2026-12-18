@@ -1,6 +1,7 @@
 import { ownerDocumentsPrefix } from '@components/settings/documentsQueryKey'
 import { type Pages, removeDocumentFromPages } from '@components/settings/utils/documentsPageCache'
 import * as toast from '@components/toast'
+import { documentRestPath, OFFLINE_ERROR_MESSAGE, restApiRequest } from '@services/restApi'
 import { onlineManager, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { FaceSource } from '@utils/avatarFace'
 import { leaveOpenDocument } from '@utils/documentAccessLifecycle'
@@ -11,9 +12,6 @@ import {
   getCallerUserId
 } from '@utils/documentAccessPolicy'
 import type { DocumentAgentAccessPolicy } from '@utils/fetchDocument'
-import { supabaseClient } from '@utils/supabase'
-
-const OFFLINE_ERROR_MESSAGE = 'You are offline. This change was not saved.'
 
 /** Security and sharing writes fail fast offline so stale access flips never queue silently. */
 export function refuseOfflineShareMutation(): boolean {
@@ -35,50 +33,23 @@ export interface DocumentAccessApiRequestOptions {
 
 /**
  * Shared authenticated `rest-api` transport for document-access, people, sharing, invites, and leave.
- * Enforces optional offline fail-fast, auth `token` header, and uniform house error/envelope parsing.
+ * Thin adapter over `restApiRequest` with auth required and server error message surfacing.
  */
 export async function requestDocumentAccessApi<T>(
   path: string,
   options: DocumentAccessApiRequestOptions
 ): Promise<T> {
-  if (options.requireOnline && !onlineManager.isOnline()) {
-    throw new Error(OFFLINE_ERROR_MESSAGE)
-  }
-
-  const {
-    data: { session }
-  } = await supabaseClient.auth.getSession()
-  if (!session?.access_token) {
-    throw new Error('Authentication required')
-  }
-
-  const headers: Record<string, string> = { token: session.access_token }
-  if (options.body !== undefined) {
-    headers['Content-Type'] = 'application/json'
-  }
-
-  const response = await fetch(`${process.env.NEXT_PUBLIC_RESTAPI_URL}${path}`, {
-    method: options.method ?? 'GET',
-    headers,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-    signal: options.signal
+  return restApiRequest<T>(path, {
+    method: options.method,
+    body: options.body,
+    signal: options.signal,
+    requireAuth: true,
+    requireOnline: options.requireOnline,
+    envelope: options.requireEnvelopeData === false ? 'optional' : 'strict',
+    fallbackError: options.fallbackError,
+    invalidResponseError: options.invalidResponseError,
+    useServerErrorMessage: true
   })
-
-  if (!response.ok) {
-    const errBody = await response.json().catch(() => null)
-    const msg = errBody?.error?.message
-    throw new Error(typeof msg === 'string' && msg.trim().length > 0 ? msg : options.fallbackError)
-  }
-
-  const json = await response.json().catch(() => null)
-  if (options.requireEnvelopeData !== false) {
-    if (!json?.success || json.data === undefined || json.data === null) {
-      throw new Error(options.invalidResponseError ?? options.fallbackError)
-    }
-    return json.data as T
-  }
-
-  return (json?.data ?? json ?? { success: true }) as T
 }
 
 export type DocumentPersonProfile = Pick<
@@ -155,15 +126,12 @@ export async function fetchDocumentPeople(
   documentId: string,
   signal?: AbortSignal
 ): Promise<DocumentPeopleData> {
-  return requestDocumentAccessApi<DocumentPeopleData>(
-    `/documents/${encodeURIComponent(documentId)}/people`,
-    {
-      method: 'GET',
-      signal,
-      fallbackError: 'Failed to load people',
-      invalidResponseError: 'Invalid document people response'
-    }
-  )
+  return requestDocumentAccessApi<DocumentPeopleData>(documentRestPath(documentId, '/people'), {
+    method: 'GET',
+    signal,
+    fallbackError: 'Failed to load people',
+    invalidResponseError: 'Invalid document people response'
+  })
 }
 
 /** Fetches editors, visitors, grants, and manager invites for a signed-in reader. */
@@ -207,7 +175,7 @@ export function useLeaveDocumentGrant(userId?: string) {
         documentId,
         isInviteOnly,
         revokeGrant: async () => {
-          await requestDocumentAccessApi(`/documents/${encodeURIComponent(documentId)}/grants/me`, {
+          await requestDocumentAccessApi(documentRestPath(documentId, '/grants/me'), {
             method: 'DELETE',
             requireOnline: true,
             requireEnvelopeData: false,

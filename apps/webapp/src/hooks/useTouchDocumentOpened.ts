@@ -1,6 +1,6 @@
+import { documentRestPath, getRestApiToken, restApiRequest } from '@services/restApi'
 import { useAuthStore, useStore } from '@stores'
 import { isDocumentOwner, selectCallerUserId } from '@utils/documentAccessPolicy'
-import { supabaseClient } from '@utils/supabase'
 import { useEffect } from 'react'
 
 /** Failures stay silent — Last opened is best-effort. */
@@ -19,13 +19,13 @@ const useTouchDocumentOpened = (documentId?: string, ssrOwnerId?: string | null)
 
     let cancelled = false
     const run = async () => {
-      const {
-        data: { session }
-      } = await supabaseClient.auth.getSession()
-      if (!session?.access_token || cancelled) return
-      await fetch(`${process.env.NEXT_PUBLIC_RESTAPI_URL}/documents/${documentId}/opened`, {
+      const token = await getRestApiToken()
+      if (!token || cancelled) return
+      await restApiRequest<void>(documentRestPath(documentId, '/opened'), {
         method: 'POST',
-        headers: { token: session.access_token }
+        token,
+        envelope: 'void',
+        fallbackError: 'Failed to record document open'
       }).catch(() => undefined)
     }
     void run()

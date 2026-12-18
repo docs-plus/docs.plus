@@ -1,5 +1,5 @@
+import { restApiRequest } from '@services/restApi'
 import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query'
-import { supabaseClient } from '@utils/supabase'
 
 import { type DocumentsListScope, makeDocumentsKey } from '../documentsQueryKey'
 import type { DocumentsPage } from '../types'
@@ -22,17 +22,10 @@ async function fetchDocumentsPage(
   if (searchQuery) params.set('title', searchQuery)
 
   // The server reads the joined set from the token, and gates ownerId === token.sub.
-  const {
-    data: { session }
-  } = await supabaseClient.auth.getSession()
-  const headers: Record<string, string> = {}
-  if (session?.access_token) headers.token = session.access_token
-
-  const url = `${process.env.NEXT_PUBLIC_RESTAPI_URL}/documents?${params}`
-  const response = await fetch(url, { headers })
-  if (!response.ok) throw new Error(`Failed to fetch documents: ${response.status}`)
-  const json = await response.json()
-  return json.data as DocumentsPage
+  return restApiRequest<DocumentsPage>(`/documents?${params}`, {
+    envelope: 'data',
+    fallbackError: (status) => `Failed to fetch documents: ${status}`
+  })
 }
 
 /**

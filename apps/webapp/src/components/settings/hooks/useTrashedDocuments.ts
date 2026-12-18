@@ -1,5 +1,5 @@
+import { restApiRequest } from '@services/restApi'
 import { useInfiniteQuery } from '@tanstack/react-query'
-import { supabaseClient } from '@utils/supabase'
 
 import { makeTrashKey } from '../documentsQueryKey'
 import type { DocumentsPage } from '../types'
@@ -16,17 +16,10 @@ async function fetchTrashPage(offset: number): Promise<DocumentsPage> {
     deleted: 'true'
   })
 
-  const {
-    data: { session }
-  } = await supabaseClient.auth.getSession()
-  const headers: Record<string, string> = {}
-  if (session?.access_token) headers.token = session.access_token
-
-  const url = `${process.env.NEXT_PUBLIC_RESTAPI_URL}/documents?${params}`
-  const response = await fetch(url, { headers })
-  if (!response.ok) throw new Error(`Failed to fetch trash: ${response.status}`)
-  const json = await response.json()
-  return json.data as DocumentsPage
+  return restApiRequest<DocumentsPage>(`/documents?${params}`, {
+    envelope: 'data',
+    fallbackError: (status) => `Failed to fetch trash: ${status}`
+  })
 }
 
 /**
