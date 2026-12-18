@@ -334,3 +334,44 @@ groups:
               conditions:
                 - evaluator: { type: gt, params: [0] }
               refId: C
+
+      - uid: slo-rate-limit-fail-open
+        title: REST rate limiter failed open (last 10m)
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Rate limiter failed open for bucket={{ $labels.bucket }} (reason={{ $labels.reason }}) in the last 10m. Requests were admitted without enforcement because Redis timed out or errored.'
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              datasource: { type: prometheus, uid: prometheus }
+              # `for: 0s`, because a short Redis fault keeps the 10m increase above 0 for
+              # less than 10m. By bucket and reason so the page names which limiter degraded.
+              expr: 'sum by (bucket, reason) (increase(rate_limit_fail_open_total[10m]))'
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              datasource: { type: __expr__, uid: __expr__ }
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              datasource: { type: __expr__, uid: __expr__ }
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+              refId: C

@@ -344,3 +344,91 @@ groups:
               conditions:
                 - evaluator: { type: gt, params: [0.001] }
               refId: C
+
+      - uid: worker-replica-dequeue-stalled
+        title: Worker replica stopped dequeuing store-documents (5m)
+        condition: C
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: 'hocuspocus-worker instance {{ $labels.instance }} completed no store-documents jobs for 5m while jobs waited in the queue. Its sibling may still be draining, so /health stays green.'
+          description: 'Inspect logs for the parked hocuspocus-worker container and restart that replica if its BullMQ blocking Redis connection is wedged.'
+          runbook_url: 'https://github.com/docs-plus/docs.plus/blob/main/docs/RUNBOOK-backend.md#edits-arriving-but-no-document-saved'
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              datasource: { type: prometheus, uid: prometheus }
+              # Enumerate live replicas via `up == 1` and gate on the fleet-wide max
+              # waiting depth so a replica with a dead Redis sampler cannot hide at 0,
+              # and a freshly restarted replica without a `completed` series yet still
+              # fires if it stays parked for 5m.
+              expr: '(up{job="hocuspocus-worker"} == 1) and on () (max(queue_jobs{queue="store-documents",state="waiting"}) > 0) unless on (instance) (sum by (instance) (increase(jobs_total{job="hocuspocus-worker",queue="store-documents",status="completed"}[5m])) > 0)'
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              datasource: { type: __expr__, uid: __expr__ }
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              datasource: { type: __expr__, uid: __expr__ }
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+              refId: C
+
+      - uid: worker-retention-lease-stalled
+        title: Retention sweep has not run (no lease acquired in 2h)
+        condition: C
+        for: 15m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: 'No hocuspocus-worker replica reported retention_lease_total{outcome="ran"} in the last 2h. Check Redis for a stuck retention-sweep-lease key or inspect worker logs.'
+          runbook_url: 'https://github.com/docs-plus/docs.plus/blob/main/docs/RUNBOOK-backend.md#before-you-start'
+        data:
+          - refId: A
+            relativeTimeRange: { from: 7200, to: 0 }
+            datasourceUid: prometheus
+            model:
+              datasource: { type: prometheus, uid: prometheus }
+              # Watch absence of `ran`, never a rise in `skipped`: at two replicas
+              # every healthy hourly tick produces one `ran` and one `skipped`. Fall
+              # back to 0 when workers are up so a lease stuck from boot still pages.
+              expr: 'sum(increase(retention_lease_total{outcome="ran"}[2h])) or (max(up{job="hocuspocus-worker"} == 1) * 0)'
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              datasource: { type: __expr__, uid: __expr__ }
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              datasource: { type: __expr__, uid: __expr__ }
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: lt, params: [0.5] }
+              refId: C

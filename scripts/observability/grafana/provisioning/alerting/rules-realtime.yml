@@ -382,3 +382,44 @@ groups:
               conditions:
                 - evaluator: { type: gt, params: [50000000] }
               refId: C
+
+      - uid: realtime-revert-cooldown-degraded
+        title: history.revert cooldown fell back to per-process memory (last 10m)
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: 'history.revert cooldown degraded to per-process memory ({{ $labels.outcome }}) in the last 10m because Redis stopped answering. Each replica now enforces its own cooldown independently.'
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              datasource: { type: prometheus, uid: prometheus }
+              # `for: 0s`, because a brief Redis fault keeps the 10m increase above 0 for
+              # less than 10m. By outcome so the page distinguishes timeout vs store-error.
+              expr: 'sum by (outcome) (increase(revert_cooldown_total{outcome=~"degraded-.*"}[10m]))'
+              instant: true
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              datasource: { type: __expr__, uid: __expr__ }
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              datasource: { type: __expr__, uid: __expr__ }
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+              refId: C
