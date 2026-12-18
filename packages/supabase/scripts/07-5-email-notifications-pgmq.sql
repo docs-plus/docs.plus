@@ -416,6 +416,21 @@ begin
         return new;
     end if;
 
+    -- Enforce at least a 2-hour gap between sent or processing content_change digests
+    -- for the same reader and document (#451, maintainer ruling 2026-10-07).
+    -- Protects delayed sends and any future cadence change; greatest() ignores null.
+    if new.type::text = 'content_change' then
+        schedule_time := greatest(schedule_time, (
+            select max(coalesce(eq.sent_at, now())) + interval '2 hours'
+              from public.email_queue eq
+              join public.notifications n on n.id = eq.notification_id
+             where eq.user_id = new.receiver_user_id
+               and eq.status in ('processing', 'sent')
+               and n.type = 'content_change'
+               and n.channel_id = new.channel_id
+        ));
+    end if;
+
     -- Quiet Hours for immediate emails: evaluate against scheduled local time and roll
     -- hits into a digest scheduled at the next local quiet_end instead of dropping (#857).
     if queue_type = 'immediate' then

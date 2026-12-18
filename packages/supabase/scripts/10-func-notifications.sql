@@ -658,8 +658,9 @@ begin
         baseline_at,
         created_at
     )
-    -- The window keys on an unread carrier, so reading one re-arms it and the
-    -- same person can be told again inside the same day.
+    -- The window keys on an unread carrier whose email_queue row has not left
+    -- 'pending' (or has no queue row when email is off), so reading it or
+    -- settling/starting its digest re-arms fan-out inside the same day (#451).
     select
         r.receiver_user_id,
         v_sender_user_id,
@@ -683,6 +684,12 @@ begin
             and n.channel_id = p_document_id
             and n.readed_at is null
             and n.created_at > now() - interval '24 hours'
+            and not exists (
+              select 1
+                from public.email_queue eq
+               where eq.notification_id = n.id
+                 and eq.status <> 'pending'
+            )
      );
 
     get diagnostics v_count = row_count;
@@ -691,7 +698,7 @@ end;
 $$;
 
 comment on function public.notify_document_content_change(varchar, uuid[], uuid, uuid, text, uuid[]) is
-'Service-role only fan-out of document content changes. Promotes confirmed p_editor_ids from follow_state ''none'' to ''following'' (never p_occupant_ids, never sticky ''muted''), inserts one content_change notification per eligible follower (preserving Last left as baseline_at) and returns the row count. Suppresses self-alerts for both p_editor_ids and p_occupant_ids, and skips anyone already holding an unread carrier from the last 24 hours. Returns 0 when the document has no workspaces row or no channels row.';
+'Service-role only fan-out of document content changes. Promotes confirmed p_editor_ids from follow_state ''none'' to ''following'' (never p_occupant_ids, never sticky ''muted''), inserts one content_change notification per eligible follower (preserving Last left as baseline_at) and returns the row count. Suppresses self-alerts for both p_editor_ids and p_occupant_ids, and skips anyone already holding an unread carrier from the last 24 hours whose email_queue row is still pending (or absent when email is off). Returns 0 when the document has no workspaces row or no channels row.';
 
 -- Server-side only: the hocuspocus worker fans out with the service_role key.
 -- The webapp must never call it, so the browser roles stay revoked here too.
