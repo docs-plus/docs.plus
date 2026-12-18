@@ -502,6 +502,53 @@ const diffChildList = (
   }
 }
 
+const isHighSurrogate = (code: number): boolean => code >= 0xd800 && code <= 0xdbff
+const isLowSurrogate = (code: number): boolean => code >= 0xdc00 && code <= 0xdfff
+
+/**
+ * Widens UTF-16 change spans off split surrogate pairs so astral characters (emoji)
+ * stay whole on both sides, merging spans that touch or overlap after widening.
+ */
+const widenSurrogateBoundaries = (
+  docA: PMNode,
+  docB: PMNode,
+  spans: readonly TextChangeSpan[]
+): TextChangeSpan[] => {
+  const sizeA = docA.content.size
+  const sizeB = docB.content.size
+  const widened: TextChangeSpan[] = []
+
+  for (const span of spans) {
+    let { fromA, toA, fromB, toB } = span
+    if (fromA > 0 && fromB > 0) {
+      const prev = docB.textBetween(fromB - 1, fromB)
+      if (prev.length === 1 && isHighSurrogate(prev.charCodeAt(0))) {
+        fromA -= 1
+        fromB -= 1
+      }
+    }
+    if (toA < sizeA && toB < sizeB) {
+      const next = docB.textBetween(toB, toB + 1)
+      if (next.length === 1 && isLowSurrogate(next.charCodeAt(0))) {
+        toA += 1
+        toB += 1
+      }
+    }
+
+    const last = widened[widened.length - 1]
+    if (last && (last.toA >= fromA || last.toB >= fromB)) {
+      last.fromA = Math.min(last.fromA, fromA)
+      last.fromB = Math.min(last.fromB, fromB)
+      last.toA = Math.max(last.toA, toA)
+      last.toB = Math.max(last.toB, toB)
+    } else {
+      widened.push({ fromA, toA, fromB, toB })
+    }
+  }
+
+  return widened
+}
+
 const toChange = (span: TextChangeSpan): Change =>
   Change.fromJSON({
     fromA: span.fromA,
@@ -555,18 +602,22 @@ export const diffDocRanges = (
     pushTrimmedDiffSpan(tokA, sliceA.from, tokB, sliceB.from, ctx)
   }
 
-  if (ctx.spans.length === 0 || options?.simplify === false) {
+  if (ctx.spans.length === 0) {
     return { changes: ctx.spans, coarse: ctx.coarse }
   }
 
-  const simplified = simplifyChanges(ctx.spans.map(toChange), docB)
+  const raw =
+    options?.simplify === false
+      ? ctx.spans
+      : simplifyChanges(ctx.spans.map(toChange), docB).map((change) => ({
+          fromA: change.fromA,
+          toA: change.toA,
+          fromB: change.fromB,
+          toB: change.toB
+        }))
+
   return {
-    changes: simplified.map((change) => ({
-      fromA: change.fromA,
-      toA: change.toA,
-      fromB: change.fromB,
-      toB: change.toB
-    })),
+    changes: widenSurrogateBoundaries(docA, docB, raw),
     coarse: ctx.coarse
   }
 }

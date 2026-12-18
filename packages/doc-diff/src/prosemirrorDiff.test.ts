@@ -8,7 +8,8 @@ import {
   buildDiffTokenEncoder,
   diffDocRanges,
   matchBlocks,
-  matchDocBlocks
+  matchDocBlocks,
+  sanitizePlainText
 } from './index'
 
 const schema = new Schema({
@@ -157,6 +158,55 @@ describe('buildDiffTokenEncoder and diffDocRanges parity', () => {
     ])
 
     expect(diffDocRanges(docA, docB)).toEqual({ changes: [], coarse: false })
+  })
+
+  test('widens split surrogate pairs across shared-half and adjacent emoji swaps (#453)', () => {
+    const highShared = diffDocRanges(
+      makeDoc([p('📍 House London')]),
+      makeDoc([p('📌 House London')])
+    )
+    expect(highShared.changes).toHaveLength(1)
+    expect(
+      makeDoc([p('📍 House London')]).textBetween(
+        highShared.changes[0].fromA,
+        highShared.changes[0].toA
+      )
+    ).toBe('📍')
+    expect(
+      makeDoc([p('📌 House London')]).textBetween(
+        highShared.changes[0].fromB,
+        highShared.changes[0].toB
+      )
+    ).toBe('📌')
+
+    const lowSharedA = makeDoc([p('\uD83D\uDC00 alpha')])
+    const lowSharedB = makeDoc([p('\uD83E\uDC00 alpha')])
+    const lowShared = diffDocRanges(lowSharedA, lowSharedB)
+    expect(lowShared.changes).toHaveLength(1)
+    expect(lowSharedA.textBetween(lowShared.changes[0].fromA, lowShared.changes[0].toA)).toBe(
+      '\uD83D\uDC00'
+    )
+    expect(lowSharedB.textBetween(lowShared.changes[0].fromB, lowShared.changes[0].toB)).toBe(
+      '\uD83E\uDC00'
+    )
+
+    const adjacentA = makeDoc([p('📍📍 end')])
+    const adjacentB = makeDoc([p('📌📎 end')])
+    const adjacent = diffDocRanges(adjacentA, adjacentB)
+    expect(adjacent.changes).toHaveLength(1)
+    expect(adjacentA.textBetween(adjacent.changes[0].fromA, adjacent.changes[0].toA)).toBe('📍📍')
+    expect(adjacentB.textBetween(adjacent.changes[0].fromB, adjacent.changes[0].toB)).toBe('📌📎')
+
+    expect(sanitizePlainText('\uDCCDhello\uD83D', 20)).toBe('hello')
+  })
+
+  test('widens split surrogate pairs when simplify is false', () => {
+    const docA = makeDoc([p('📍 House London')])
+    const docB = makeDoc([p('📌 House London')])
+    const result = diffDocRanges(docA, docB, { simplify: false })
+    expect(result.changes).toHaveLength(1)
+    expect(docA.textBetween(result.changes[0].fromA, result.changes[0].toA)).toBe('📍')
+    expect(docB.textBetween(result.changes[0].fromB, result.changes[0].toB)).toBe('📌')
   })
 })
 

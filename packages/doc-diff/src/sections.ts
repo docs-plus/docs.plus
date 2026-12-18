@@ -80,6 +80,10 @@ export const sliceCodePoints = (
   return { text: value.slice(0, i), count, nextIndex: i }
 }
 
+const LONE_EDGE_SURROGATES = /^[\uDC00-\uDFFF]+|[\uD800-\uDBFF]+$/g
+
+const stripEdgeLoneSurrogates = (value: string): string => value.replace(LONE_EDGE_SURROGATES, '')
+
 /**
  * Collapses whitespace, strips C0/C1 and Bidi override/isolate controls, and caps by
  * Unicode code points. Slices the head first so a pasted page stays O(maxChars).
@@ -89,9 +93,9 @@ export function sanitizePlainText(value: string, maxChars: number): string {
   const headLength = maxChars * 4 + 256
   if (value.length > headLength) {
     const head = sliceCodePoints(clean(value.slice(0, headLength)), maxChars)
-    if (head.count >= maxChars) return head.text
+    if (head.count >= maxChars) return stripEdgeLoneSurrogates(head.text)
   }
-  return sliceCodePoints(clean(value), maxChars).text
+  return stripEdgeLoneSurrogates(sliceCodePoints(clean(value), maxChars).text)
 }
 
 /**
