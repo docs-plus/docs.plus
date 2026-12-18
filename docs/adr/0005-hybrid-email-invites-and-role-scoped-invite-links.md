@@ -40,7 +40,7 @@ Tokens ride strictly in `/invite#<token>` URL fragments so browsers never send t
 
 ### 4. Fail-closed rate limits and per-document MCP AI policy
 
-- Abuse-sensitive invite routes use fail-closed `consumeWithin` over Redis and return `503` when Redis is unavailable. Limits are `preview` 30/min/IP, `redeem` 10/min/user, `reset` 10/hr/doc, `email` 30 recipients/hr/caller, and `resend` 1/5 min/invite.
+- Abuse-sensitive invite routes use fail-closed `createRateLimitPolicy` (`apps/hocuspocus.server/src/lib/rateLimitPolicy.ts`) over Redis and return `503` when Redis is unavailable. Limits are `preview` 30/min/IP, `redeem` 10/min/user, `reset` 10/hr/doc, `email` 30 recipients/hr/caller, and `resend` 1/5 min/invite.
 - Only the owner updates `DocumentMetadata.agentAccessPolicy` (`owner_only`, `collaborators_edit`, `read_only`, `disabled`) through `PUT /api/documents/:documentId/settings`. `/api/mcp` enforces it with JSON-RPC `isError: true` refusals, never HTTP `403`. MCP chat posts stamp server-only `metadata: { via_agent: true }`.
 
 ## Alternatives

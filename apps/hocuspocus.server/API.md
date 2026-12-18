@@ -489,7 +489,7 @@ Resolve a slug once with `GET /api/documents/:docName` and keep the `documentId`
 - **Documents are title-first.** The first node must be a level-1 `heading`. A heading-less `replace` or create payload is rejected with `422`. The editor would otherwise synthesize a title on first open and persist a heading you never wrote.
 - **Image nodes are inline.** Wrap them in a `paragraph` or `heading`. A top-level `image` is `422`.
 - **The root `content` array is flat.** A heading holds inline text only and never nests the blocks that follow it.
-- **A section is a caller-side rule.** A heading's section is the run of following root siblings, up to the next heading whose `level` is the same or smaller. Nested subsections fall inside it. Compute it from a `GET`; the server has no section concept.
+- **A Heading subtree is a caller-side rule.** A heading's subtree is the run of following root siblings, up to the next heading whose `level` is the same or smaller. Nested headings fall inside it. Compute it from a `GET`; the content routes do not group blocks into a Heading subtree. (Distinct from the flat **Section** used by `/changes` and MCP, which stops at the next heading of any level.)
 - **Headings and tables carry a `toc-id`.** The server assigns one where it is missing or duplicated within the payload. That id is the identity a heading's chat thread, fold state, and `?id=` deep link hang off. Round-trip the toc-ids from `GET` through a `replace` to keep them stable. A `toc-id` equal to the `documentId` is replaced too, because the pad-wide chat room uses that id. A paragraph carries no `toc-id`, so it is not addressable.
 - **On `append`, a duplicate `toc-id` is permanent.** The de-duplication covers one payload: the server never reads the live document's ids. So an id you send that a heading already owns is kept as sent. Both headings then share one chat thread, one fold and one `?id=` anchor. The first occurrence in document order owns the address, and the second is unaddressable. Omit `toc-id` and let the server mint one, or `GET` first and avoid ids already in use. `replace` cannot collide this way, because it clears the fragment before it writes.
 - **Unregistered attributes are dropped at encode.** ProseMirror keeps only attributes the server's extension set declares; anything else is discarded silently. `GET` returns what was stored, not what was sent.
@@ -1301,7 +1301,7 @@ The server exposes 13 tools. Every tool except `find_documents` and `create_docu
 | -------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `find_documents`     | read-only               | `scope: "mine"` lists the caller's documents. `scope: "public"` searches public documents by title and needs `query`. `limit` is at most 50. Each result says whether it is the caller's                 |
 | `create_document`    | open world              | Makes a new document the caller owns. The title becomes its `#` heading, optional `markdown` follows, and `private` sets Invite only access. Returns `slug`, `title`, `url`, `version` and `private`     |
-| `get_outline`        | read-only               | The TOC (heading tree). A heading holds every later heading until one of the same or a smaller level. Each line shows title, `section_id`, level, `rev` and `url`, indented under its parent             |
+| `get_outline`        | read-only               | The TOC (Heading subtrees). Each heading holds every later heading until one of the same or a smaller level. Each line shows title, `section_id`, level, `rev` and `url`, indented under its parent      |
 | `read_document`      | read-only               | The document as Markdown with its `url`. With `section_id`, one heading and its body, plus `rev` and `url`. Each body block is numbered `[1]`, `[2]` and so on                                           |
 | `get_changes`        | read-only               | Changed sections since your Last left time, or since an ISO 8601 `since` time, up to the last save. Never moves Last left                                                                                |
 | `append_to_document` | open world              | Adds Markdown at the end                                                                                                                                                                                 |
@@ -1313,7 +1313,7 @@ The server exposes 13 tools. Every tool except `find_documents` and `create_docu
 | `read_chat_thread`   | read-only               | Messages in one heading's room, newest last, with Comment quotes. `limit` is 30 by default and at most 50. `before_seq` pages to older messages                                                          |
 | `post_chat_message`  | open world              | Posts plain text, at most 2000 characters, in one existing heading room, as the caller                                                                                                                   |
 
-**Section rules.** A section body is the nodes after its heading, up to the next heading of **any** level. So an edit in a subsection never conflicts with its parent. No tool changes a heading node or its `toc-id`, so the heading's chat room and digest links stay attached. `get_outline` shows the containing TOC for navigation; `rev` always hashes the heading plus its body.
+**Section rules.** A section body is the nodes after its heading, up to the next heading of **any** level. So an edit in a child section never conflicts with its parent. No tool changes a heading node or its `toc-id`, so the heading's chat room and digest links stay attached. `get_outline` shows the containing TOC (**Heading subtree**) for navigation; `rev` always hashes the heading plus its flat section body.
 
 **Reads.** A read uses the live document when a collaboration replica holds the room. Otherwise REST decodes the stored head. A write that is still saving may not show yet. Read outputs include pad URLs: document or heading links on `read_document`, heading links on `get_outline`, and chat links on `list_chat_rooms`. Output stops at 100 000 characters, or at `max_chars` when smaller, on all read tools. When cut, a note outside the data frame says where it stopped. Sections over 320 000 characters (about 80 000 tokens) show a very-long marker in `get_outline` and a warning when `read_document` cuts them. Images show as `[image]` or `[image: <alt>]`, pending uploads as `[upload in progress]`, and embeds as `[<type>]`. A file attachment keeps its name followed by `[file]` and loses its link. That `[file]` marker appears only in read output, not in stored text for `replace_text`. No media URL reaches the agent. The text is framed as document data, with a note that says whether the caller owns the document.
 
@@ -1592,16 +1592,12 @@ Base path `/api/admin` (`src/api/routers/admin.router.ts`). Every route requires
 
 `/audit/media-storage` reports the Supabase **chat** media bucket (`internal.workspace_media_usage`), not editor media.
 
-**Composite domain summaries & platform stats**
+**Composite domain summaries & push status**
 
 | Method | Path                    | Purpose                                                               |
 | ------ | ----------------------- | --------------------------------------------------------------------- |
 | GET    | `/overview?days=1..90`  | Overview KPIs, active users (7d/30d), trends, lifecycle, and top docs |
 | GET    | `/delivery/summary`     | Push/email health, gateway status, queue stats, and digest config     |
-| GET    | `/stats`                | Dashboard overview stats                                              |
-| GET    | `/stats/platform`       | Platform aggregate counters                                           |
-| GET    | `/stats/notifications`  | Notification delivery and read-rate summary                           |
-| GET    | `/stats/push/pipeline`  | Push pgmq queue depth and subscription platform breakdown             |
 | GET    | `/push/gateway`         | Push gateway status                                                   |
 | GET    | `/push/recent-activity` | Recent push notification activity                                     |
 
@@ -1610,7 +1606,6 @@ Base path `/api/admin` (`src/api/routers/admin.router.ts`). Every route requires
 | Method | Path               | Purpose                                             |
 | ------ | ------------------ | --------------------------------------------------- |
 | GET    | `/users`           | Paginated user directory (`list_admin_users` RPC)   |
-| GET    | `/users/admins`    | All admin user IDs                                  |
 | GET    | `/users/:id`       | User detail drawer (profile, owned docs, push subs) |
 | PUT    | `/users/:id/admin` | Set admin role (`{ grant: boolean }`, idempotent)   |
 | DELETE | `/users/:id`       | Soft-delete one account                             |
@@ -1634,32 +1629,26 @@ Base path `/api/admin` (`src/api/routers/admin.router.ts`). Every route requires
 
 All three stale-document routes answer `500` when the view-stats read fails or Supabase is not set. The bulk delete re-verifies live view stats in chunks and purges nothing on failure ([#578](https://github.com/docs-plus/docs.plus/issues/578)).
 
-**View & user analytics**
+**Media storage audit**
 
-| Method | Path                    | Purpose                                     |
-| ------ | ----------------------- | ------------------------------------------- |
-| GET    | `/stats/views`          | Overall view summary (UTC-aligned)          |
-| GET    | `/stats/views/top`      | Top viewed documents                        |
-| GET    | `/stats/views/trend`    | Daily view trend series (UTC-aligned)       |
-| GET    | `/stats/user-lifecycle` | Lifecycle segments                          |
-| GET    | `/stats/active-users`   | Direct 7d and 30d active-user counts        |
-| GET    | `/stats/signups-trend`  | Daily signup trend series                   |
-| GET    | `/audit/media-storage`  | Paginated chat media quota list and summary |
+| Method | Path                   | Purpose                                     |
+| ------ | ---------------------- | ------------------------------------------- |
+| GET    | `/audit/media-storage` | Paginated chat media quota list and summary |
 
 **Notification delivery & failure audit**
 
-| Method | Path                                        | Purpose                            |
-| ------ | ------------------------------------------- | ---------------------------------- |
-| GET    | `/audit/notifications/health`               | Combined health score              |
-| GET    | `/audit/notifications/push-failures`        | Push failure breakdown             |
-| GET    | `/audit/notifications/email-failures`       | Email failure/bounce breakdown     |
-| GET    | `/audit/notifications/failed-subscriptions` | Failed push subscriptions          |
-| GET    | `/audit/notifications/email-bounces`        | Bounce list                        |
-| POST   | `/audit/notifications/disable-failed`       | Disable dead subscriptions         |
-| POST   | `/audit/notifications/delete-inactive`      | Delete stale inactive push devices |
-| GET    | `/audit/notifications/dlq`                  | BullMQ dead-letter contents        |
+| Method | Path                                              | Purpose                                      |
+| ------ | ------------------------------------------------- | -------------------------------------------- |
+| GET    | `/audit/notifications/failed-subscriptions`       | Failed push subscriptions                    |
+| GET    | `/audit/notifications/email-bounces`              | Bounce list                                  |
+| POST   | `/audit/notifications/disable-failed`             | Disable dead subscriptions                   |
+| POST   | `/audit/notifications/delete-inactive`            | Delete stale inactive push devices           |
+| GET    | `/audit/notifications/dlq`                        | BullMQ email dead-letter queue summary       |
+| POST   | `/audit/notifications/dlq/email/:jobId/replay`    | Replay one parked email DLQ entry            |
+| POST   | `/audit/notifications/dlq/email/:jobId/discard`   | Discard one parked email DLQ entry           |
+| POST   | `/audit/notifications/users/:id/unsuppress-email` | Clear bounce suppression and re-enable email |
 
-The `dlq` route returns `push` and `email`, each with `jobs` and `count`. Each job is a summary: `id`, `name`, `timestamp`, `type`, `failureKind`, `failureCode`, a masked `to` list, and `failedReason`. It never returns the job data, which holds the raw address and the mail body.
+The `dlq` route returns `email` with `jobs` and `count`. Each job is a summary: `id`, `name`, `timestamp`, `type`, `failureKind`, `failureCode`, a masked `to` list, and `failedReason`. It never returns the job data, which holds the raw address and the mail body.
 
 **Email digest**
 
@@ -1668,7 +1657,7 @@ The `dlq` route returns `push` and `email`, each with `jobs` and `count`. Each j
 | GET    | `/email/digest-grouping` | Digest grouping and size cap    |
 | PUT    | `/email/digest-grouping` | Set digest grouping or size cap |
 
-Both answer `{ grouping, maxKb }`. `grouping` is `document` (one mail per document, the default) or `aggregate`. `maxKb` is an integer from 10 to 102. The `PUT` body takes either field or both. The values live in Redis, so the `PUT` answers `503` without Redis.
+Both answer `{ grouping, maxKb }`. `grouping` is `auto` (the default), `document`, or `aggregate`. `maxKb` is an integer from 10 to 102. The `PUT` body takes either field or both. The values live in Redis, so the `PUT` answers `503` without Redis.
 
 **MCP connector usage**
 

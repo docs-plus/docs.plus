@@ -8,7 +8,7 @@ Admin dashboard for docs.plus. Manage users, documents, delivery health, and MCP
 - **UI:** React 19, Tailwind CSS 4, DaisyUI, Floating UI
 - **Charts:** Recharts (lazy-loaded behind an error boundary)
 - **Auth:** Supabase Auth (Google sign-in + `is_admin()` gate)
-- **State:** React Query, Zustand
+- **State:** React Query
 
 ## Development
 
@@ -49,10 +49,9 @@ src/
 ├── components/    # Shared UI primitives (auth, charts, layout, tables, ui) + domain tabs (users, documents, delivery)
 ├── contexts/      # AdminAuthContext (shared session and admin identity)
 ├── hooks/         # React Query data hooks and table param state
-├── services/      # api.ts (typed client for service_role hocuspocus admin API)
-├── stores/        # Zustand UI state (theme, sidebar)
+├── services/      # adminSession.ts, adminCache.ts, and api.ts (service_role hocuspocus admin API)
 ├── constants/     # Config, navigation, and optional ops links
-├── lib/           # Supabase browser client (Auth sign-in and is_admin gate only)
+├── lib/           # Supabase browser client, adminTheme.ts, and adminDocumentAccess.ts
 ├── types/         # Shared TypeScript types
 ├── utils/         # Pure helpers (format, logger, twMerge)
 └── styles/        # Global styles and docsplus light/dark theme tokens
