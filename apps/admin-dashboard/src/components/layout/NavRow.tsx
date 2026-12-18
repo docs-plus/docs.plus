@@ -6,7 +6,7 @@ import { LuExternalLink, LuLayoutDashboard, LuLogOut } from 'react-icons/lu'
 
 import { EXTERNAL_OPS_LINKS } from '@/constants/config'
 import { type NavItem, navItems } from '@/constants/navigation'
-import { supabase } from '@/lib/supabase'
+import { adminSession } from '@/services/adminSession'
 
 import { ThemeToggle } from './ThemeToggle'
 
@@ -89,7 +89,7 @@ export function NavFooter({ hideThemeToggle = false }: { hideThemeToggle?: boole
   const router = useRouter()
 
   const handleSignOut = async () => {
-    await supabase.auth.signOut()
+    await adminSession.signOut()
     void router.push('/login')
   }
 

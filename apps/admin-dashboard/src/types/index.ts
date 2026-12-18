@@ -444,6 +444,8 @@ export interface DeliveryOptOutCounts {
   globalCategory: number
   weekly: number
   undo: number
+  windowDays?: number
+  source?: 'redis' | 'process'
 }
 
 export interface DeliverySummaryResponse {

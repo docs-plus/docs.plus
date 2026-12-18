@@ -11,6 +11,7 @@ import { Drawer } from '@/components/ui/Drawer'
 import { ErrorBanner } from '@/components/ui/ErrorBanner'
 import { Loading } from '@/components/ui/Loading'
 import { useAdminAuth } from '@/contexts/AdminAuthContext'
+import { afterAdminRoleChanged, afterUserErased } from '@/services/adminCache'
 import { deleteUserAccount, fetchUserDetail, setAdminRole } from '@/services/api'
 import { formatBytes, formatDateTime, formatRelative, userLabel } from '@/utils/format'
 
@@ -26,19 +27,25 @@ export function UserDrawer({ userId, onClose }: UserDrawerProps) {
   const [eraseDialogOpen, setEraseDialogOpen] = useState(false)
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['admin', 'user', userId],
+    queryKey: ['admin', 'users', 'detail', userId],
     queryFn: () => fetchUserDetail(userId as string),
     enabled: Boolean(userId)
   })
 
   const roleMutation = useMutation({
-    mutationFn: ({ grant, reason }: { grant: boolean; reason?: string }) =>
-      setAdminRole(userId as string, grant, reason),
-    onSuccess: (res) => {
+    mutationFn: ({
+      targetUserId,
+      grant,
+      reason
+    }: {
+      targetUserId: string
+      grant: boolean
+      reason?: string
+    }) => setAdminRole(targetUserId, grant, reason),
+    onSuccess: (res, vars) => {
       toast.success(res.is_admin ? 'Admin access granted.' : 'Admin access revoked.')
       setRoleDialogOpen(false)
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'user', userId] })
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'users'] })
+      afterAdminRoleChanged(queryClient, vars.targetUserId)
     },
     onError: (err: Error) => {
       toast.error(err.message)
@@ -46,12 +53,11 @@ export function UserDrawer({ userId, onClose }: UserDrawerProps) {
   })
 
   const eraseMutation = useMutation({
-    mutationFn: () => deleteUserAccount(userId as string),
-    onSuccess: () => {
+    mutationFn: (targetUserId: string) => deleteUserAccount(targetUserId),
+    onSuccess: (_res, targetUserId) => {
       toast.success('Account erased and banned.')
       setEraseDialogOpen(false)
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'user', userId] })
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'users'] })
+      afterUserErased(queryClient, targetUserId)
     },
     onError: (err: Error) => {
       toast.error(err.message)
@@ -195,7 +201,6 @@ export function UserDrawer({ userId, onClose }: UserDrawerProps) {
                 {data.documents.liveCount > 0 && (
                   <Link
                     href={`/documents?owner=${encodeURIComponent(data.id)}`}
-                    onClick={onClose}
                     className="link link-primary text-xs">
                     Open in Documents
                   </Link>
@@ -211,7 +216,6 @@ export function UserDrawer({ userId, onClose }: UserDrawerProps) {
                       <div className="min-w-0">
                         <Link
                           href={`/documents?inspect=${encodeURIComponent(doc.slug)}`}
-                          onClick={onClose}
                           className="hover:text-primary block truncate font-medium">
                           {doc.title || doc.slug}
                         </Link>
@@ -316,7 +320,9 @@ export function UserDrawer({ userId, onClose }: UserDrawerProps) {
       <ConfirmDialog
         isOpen={roleDialogOpen}
         onClose={() => setRoleDialogOpen(false)}
-        onConfirm={(reason) => roleMutation.mutate({ grant: !data?.isAdmin, reason })}
+        onConfirm={(reason) => {
+          if (userId) roleMutation.mutate({ targetUserId: userId, grant: !data?.isAdmin, reason })
+        }}
         title={data?.isAdmin ? 'Revoke admin access' : 'Grant admin access'}
         description={
           data?.isAdmin
@@ -332,7 +338,9 @@ export function UserDrawer({ userId, onClose }: UserDrawerProps) {
       <ConfirmDialog
         isOpen={eraseDialogOpen}
         onClose={() => setEraseDialogOpen(false)}
-        onConfirm={() => eraseMutation.mutate()}
+        onConfirm={() => {
+          if (userId) eraseMutation.mutate(userId)
+        }}
         title="Erase user account"
         description={`This soft-deletes ${displayName}, removes their avatar and push devices, and permanently bans sign-in.`}
         confirmLabel="Erase account"

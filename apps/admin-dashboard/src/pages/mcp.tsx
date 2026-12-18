@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react'
 import { MetricTile } from '@/components/cards/MetricTile'
 import { SectionCard } from '@/components/cards/SectionCard'
 import { LazyTrendAreaChart } from '@/components/charts/LazyTrendAreaChart'
+import type { TrendAreaSeries } from '@/components/charts/TrendAreaChart'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { type Column, DataTable } from '@/components/tables/DataTable'
 import { ErrorBanner } from '@/components/ui/ErrorBanner'
@@ -49,6 +50,20 @@ function toToolRows(tools: McpUsage['tools']): ToolRow[] {
 type DayRow = McpUsage['days'][number]
 type AppRow = McpUsage['apps'][number]
 type ClientRow = NonNullable<McpUsage['registeredApps']>[number]
+
+const EMPTY_DAYS: DayRow[] = []
+const EMPTY_APPS: AppRow[] = []
+const EMPTY_TOOLS: McpUsage['tools'] = []
+const EMPTY_CLIENTS: ClientRow[] = []
+
+const MCP_CALLS_SERIES: TrendAreaSeries<DayRow>[] = [
+  {
+    yKey: 'calls',
+    label: 'Calls',
+    color: 'var(--color-primary)',
+    gradientId: 'colorMcpCalls'
+  }
+]
 
 const toolColumns: Column<ToolRow>[] = [
   {
@@ -120,11 +135,15 @@ export default function McpUsagePage() {
   const { data, isLoading, isFetching, error, refetch, dataUpdatedAt } = useQuery({
     queryKey: ['admin', 'mcp', 'usage', days],
     queryFn: () => fetchMcpUsage(days),
-    placeholderData: keepPreviousData
+    placeholderData: keepPreviousData,
+    staleTime: 2 * 60_000
   })
 
+  const reversedDays = useMemo(() => [...(data?.days ?? EMPTY_DAYS)].reverse(), [data?.days])
+  const toolRows = useMemo(() => toToolRows(data?.tools ?? EMPTY_TOOLS), [data?.tools])
+
   const filteredClients = useMemo(() => {
-    const clients = data?.registeredApps ?? []
+    const clients = data?.registeredApps ?? EMPTY_CLIENTS
     const q = clientSearch.trim().toLowerCase()
     if (!q) return clients
     return clients.filter(
@@ -207,24 +226,18 @@ export default function McpUsagePage() {
         <SectionCard className="p-5">
           <h2 className="mb-4 text-base font-semibold">Calls per day</h2>
           <LazyTrendAreaChart
-            data={data?.days ?? []}
+            data={data?.days ?? EMPTY_DAYS}
             xKey="day"
-            series={[
-              {
-                yKey: 'calls',
-                label: 'Calls',
-                color: 'var(--color-primary)',
-                gradientId: 'colorMcpCalls'
-              }
-            ]}
+            series={MCP_CALLS_SERIES}
             emptyMessage="No tool calls recorded in this window."
             loading={isLoading}
+            fetching={isFetching}
             height={230}
           />
           <div className="mt-4">
             <DataTable
               columns={dayColumns}
-              data={[...(data?.days ?? [])].reverse()}
+              data={reversedDays}
               loading={isLoading}
               fetching={isFetching}
               rowKey={(row) => row.day}
@@ -237,7 +250,7 @@ export default function McpUsagePage() {
             <h2 className="mb-3 text-base font-semibold">By tool</h2>
             <DataTable
               columns={toolColumns}
-              data={toToolRows(data?.tools ?? [])}
+              data={toolRows}
               loading={isLoading}
               fetching={isFetching}
               rowKey={(row) => row.tool}
@@ -248,7 +261,7 @@ export default function McpUsagePage() {
             <h2 className="mb-3 text-base font-semibold">By connected app</h2>
             <DataTable
               columns={appColumns}
-              data={data?.apps ?? []}
+              data={data?.apps ?? EMPTY_APPS}
               loading={isLoading}
               fetching={isFetching}
               rowKey={(row) => row.name}

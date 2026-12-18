@@ -1,5 +1,4 @@
-import { API_URL } from '@/constants/config'
-import { getValidAccessToken } from '@/contexts/AdminAuthContext'
+import { adminSession, ApiError } from '@/services/adminSession'
 import type {
   AuditFailedSubscription,
   DeleteInactiveResult,
@@ -33,51 +32,14 @@ import type {
   UserDetail
 } from '@/types'
 
-function extractErrorMessage(body: unknown): string | null {
-  if (typeof body !== 'object' || body === null || !('error' in body)) return null
-  const err = body.error
-  if (typeof err === 'string') return err
-  if (
-    typeof err === 'object' &&
-    err !== null &&
-    'message' in err &&
-    typeof err.message === 'string'
-  ) {
-    return err.message
-  }
-  return null
-}
+export { ApiError }
 
 /**
  * Authenticated fetch wrapper for all admin routes. System-wide aggregates and
  * directory views always run through Hocuspocus's service_role admin API.
  */
-export async function fetchApi<T>(endpoint: string, options?: RequestInit): Promise<T> {
-  const accessToken = await getValidAccessToken()
-
-  const response = await fetch(`${API_URL}${endpoint}`, {
-    ...options,
-    headers: {
-      ...(options?.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-      Authorization: `Bearer ${accessToken}`,
-      ...options?.headers
-    }
-  })
-
-  if (!response.ok) {
-    const body: unknown = await response.json().catch(() => null)
-    const serverMessage = extractErrorMessage(body)
-
-    if (response.status === 401) {
-      throw new Error(serverMessage || 'Session expired. Sign in again.')
-    }
-    if (response.status === 403) {
-      throw new Error(serverMessage || 'Admin access required.')
-    }
-
-    throw new Error(serverMessage || `API error: ${response.status}`)
-  }
-  return response.json()
+export function fetchApi<T>(endpoint: string, options?: RequestInit): Promise<T> {
+  return adminSession.request<T>(endpoint, options)
 }
 
 // Overview domain

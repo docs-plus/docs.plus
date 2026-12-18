@@ -9,6 +9,7 @@ import { type Column, DataTable } from '@/components/tables/DataTable'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { ErrorBanner } from '@/components/ui/ErrorBanner'
 import { useBulkSelection } from '@/hooks/useBulkSelection'
+import { afterPushSubscriptionsMutated } from '@/services/adminCache'
 import {
   deleteInactiveSubscriptions,
   disableFailedSubscriptions,
@@ -64,7 +65,7 @@ export function PushFailuresSection({ disabledCount }: PushFailuresSectionProps)
       toast.success(`Disabled ${res.disabled_count} subscription(s).`)
       setDisableDialogOpen(false)
       subBulk.clearSelection()
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'delivery'] })
+      afterPushSubscriptionsMutated(queryClient)
     },
     onError: (err: Error) => toast.error(err.message)
   })
@@ -74,7 +75,7 @@ export function PushFailuresSection({ disabledCount }: PushFailuresSectionProps)
     onSuccess: (res) => {
       toast.success(`Deleted ${res.deleted_count} inactive subscription row(s).`)
       setDeleteInactiveOpen(false)
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'delivery'] })
+      afterPushSubscriptionsMutated(queryClient)
     },
     onError: (err: Error) => toast.error(err.message)
   })

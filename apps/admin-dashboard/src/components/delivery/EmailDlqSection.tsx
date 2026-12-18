@@ -7,6 +7,7 @@ import { SectionCard } from '@/components/cards/SectionCard'
 import { type Column, DataTable } from '@/components/tables/DataTable'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { ErrorBanner } from '@/components/ui/ErrorBanner'
+import { afterEmailDlqMutated } from '@/services/adminCache'
 import { runEmailDlqAction } from '@/services/api'
 import type { EmailDlqJob } from '@/types'
 import { errorMessage, formatRelative } from '@/utils/format'
@@ -60,7 +61,7 @@ export function EmailDlqSection({
         vars.kind === 'replay' ? 'Email job re-queued for delivery.' : 'Email DLQ entry discarded.'
       )
       setDlqActionTarget(null)
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'delivery'] })
+      afterEmailDlqMutated(queryClient)
     },
     onError: (err: Error) => toast.error(err.message)
   })

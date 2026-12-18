@@ -11,6 +11,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { ErrorBanner } from '@/components/ui/ErrorBanner'
 import { useBulkSelection } from '@/hooks/useBulkSelection'
 import { useTableParams } from '@/hooks/useTableParams'
+import { afterStaleDocumentsPurged } from '@/services/adminCache'
 import {
   bulkDeleteStaleDocuments,
   fetchStaleDocuments,
@@ -40,7 +41,8 @@ export function StaleDocumentsTab() {
   const summaryQuery = useQuery({
     queryKey: ['admin', 'documents', 'stale-summary'],
     queryFn: fetchStaleDocumentsSummary,
-    placeholderData: keepPreviousData
+    placeholderData: keepPreviousData,
+    staleTime: 2 * 60_000
   })
 
   const listQuery = useQuery({
@@ -86,7 +88,10 @@ export function StaleDocumentsTab() {
       setBulkOpen(false)
       setDryRunSummary(null)
       bulk.clearSelection()
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'documents'] })
+      afterStaleDocumentsPurged(
+        queryClient,
+        res.deletedDocuments?.map((d) => d.slug)
+      )
     },
     onError: (err: Error) => toast.error(err.message)
   })

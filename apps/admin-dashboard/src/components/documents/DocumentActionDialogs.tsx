@@ -2,19 +2,17 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
+import {
+  type AdminPadAccessField,
+  type AdminPadAccessTarget,
+  projectAdminFlagDialog
+} from '@/lib/adminDocumentAccess'
+import { afterDocumentFlagChanged, afterDocumentPurged } from '@/services/adminCache'
 import { deleteDocument, getDocumentDeletionImpact, updateDocumentFlags } from '@/services/api'
 import { formatBytes, formatDate } from '@/utils/format'
 
-export interface DocumentActionTarget {
-  id: number
-  slug: string
-  title: string | null
-  isPrivate: boolean
-  readOnly: boolean
-}
-
 interface DocumentFlagDialogProps {
-  target: { doc: DocumentActionTarget; field: 'isPrivate' | 'readOnly' } | null
+  target: { doc: AdminPadAccessTarget; field: AdminPadAccessField } | null
   onClose: () => void
   onSuccess?: () => void
 }
@@ -28,34 +26,20 @@ export function DocumentFlagDialog({ target, onClose, onSuccess }: DocumentFlagD
       field,
       reason
     }: {
-      doc: DocumentActionTarget
-      field: 'isPrivate' | 'readOnly'
+      doc: AdminPadAccessTarget
+      field: AdminPadAccessField
       reason?: string
     }) => updateDocumentFlags(doc.id, { [field]: !doc[field], reason }),
     onSuccess: (_res, vars) => {
       toast.success('Pad access updated.')
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'documents'] })
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'document', vars.doc.slug] })
+      afterDocumentFlagChanged(queryClient, vars.doc.slug)
       onSuccess?.()
       onClose()
     },
     onError: (err: Error) => toast.error(err.message)
   })
 
-  const label = target?.doc.title || target?.doc.slug
-  const isPrivateToggle = target?.field === 'isPrivate'
-  const title = isPrivateToggle
-    ? target?.doc.isPrivate
-      ? 'Make pad public'
-      : 'Set pad to invite only'
-    : target?.doc.readOnly
-      ? 'Allow editing on pad'
-      : 'Set pad to read-only'
-
-  const description =
-    isPrivateToggle && !target?.doc.isPrivate
-      ? `Only invited members and the owner can open "${label}". Read-only will also be cleared.`
-      : `Updates access on "${label}" without changing updatedAt.`
+  const dialog = target ? projectAdminFlagDialog(target.doc, target.field) : null
 
   return (
     <ConfirmDialog
@@ -64,9 +48,9 @@ export function DocumentFlagDialog({ target, onClose, onSuccess }: DocumentFlagD
       onConfirm={(reason) => {
         if (target) mutation.mutate({ doc: target.doc, field: target.field, reason })
       }}
-      title={title}
-      description={description}
-      confirmLabel={title}
+      title={dialog?.title ?? ''}
+      description={dialog?.description}
+      confirmLabel={dialog?.title ?? ''}
       confirmTone="warning"
       showReasonInput
       isPending={mutation.isPending}
@@ -75,7 +59,7 @@ export function DocumentFlagDialog({ target, onClose, onSuccess }: DocumentFlagD
 }
 
 interface DocumentPurgeDialogProps {
-  target: Pick<DocumentActionTarget, 'id' | 'slug' | 'title'> | null
+  target: Pick<AdminPadAccessTarget, 'id' | 'slug' | 'title'> | null
   onClose: () => void
   onPurged?: () => void
 }
@@ -84,7 +68,7 @@ export function DocumentPurgeDialog({ target, onClose, onPurged }: DocumentPurge
   const queryClient = useQueryClient()
 
   const impactQuery = useQuery({
-    queryKey: ['admin', 'document', 'impact', target?.id],
+    queryKey: ['admin', 'documents', 'impact', target?.id],
     queryFn: () => getDocumentDeletionImpact(target!.id),
     enabled: Boolean(target?.id)
   })
@@ -94,14 +78,14 @@ export function DocumentPurgeDialog({ target, onClose, onPurged }: DocumentPurge
       doc,
       reason
     }: {
-      doc: Pick<DocumentActionTarget, 'id' | 'slug' | 'title'>
+      doc: Pick<AdminPadAccessTarget, 'id' | 'slug' | 'title'>
       reason?: string
     }) => deleteDocument(doc.id, doc.slug, reason),
-    onSuccess: (res) => {
+    onSuccess: (res, vars) => {
       toast.success(`Purged ${res.deleted.slug}.`)
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'documents'] })
       onPurged?.()
       onClose()
+      afterDocumentPurged(queryClient, vars.doc.slug)
     },
     onError: (err: Error) => toast.error(err.message)
   })

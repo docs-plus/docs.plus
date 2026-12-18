@@ -10,6 +10,7 @@ import { type Column, DataTable } from '@/components/tables/DataTable'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { ErrorBanner } from '@/components/ui/ErrorBanner'
 import { useBulkSelection } from '@/hooks/useBulkSelection'
+import { afterUserErased } from '@/services/adminCache'
 import {
   bulkDeleteGhostAccounts,
   deleteGhostAccount,
@@ -45,7 +46,8 @@ export function GhostAccountsTab() {
   const summaryQuery = useQuery({
     queryKey: ['admin', 'users', 'ghost-summary', minAge],
     queryFn: () => fetchGhostSummary(minAge),
-    placeholderData: keepPreviousData
+    placeholderData: keepPreviousData,
+    staleTime: 2 * 60_000
   })
 
   const listQuery = useQuery({
@@ -72,14 +74,14 @@ export function GhostAccountsTab() {
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deleteGhostAccount(id),
-    onSuccess: (res) => {
+    onSuccess: (res, id) => {
       toast.success(
         res.strategy === 'soft_delete'
           ? 'Account soft-deleted and banned to preserve history.'
           : 'Ghost account deleted.'
       )
       setSingleTarget(null)
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'users'] })
+      afterUserErased(queryClient, id)
     },
     onError: (err: Error) => toast.error(err.message)
   })
@@ -92,7 +94,7 @@ export function GhostAccountsTab() {
       toast.success(`Removed ${done} account(s)${res.failed > 0 ? ` (${res.failed} failed)` : ''}.`)
       setBulkOpen(false)
       bulk.clearSelection()
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'users'] })
+      afterUserErased(queryClient)
     },
     onError: (err: Error) => toast.error(err.message)
   })

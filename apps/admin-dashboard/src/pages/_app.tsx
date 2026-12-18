@@ -2,16 +2,18 @@ import '@/styles/globals.scss'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { AppProps } from 'next/app'
-import dynamic from 'next/dynamic'
 import { type DefaultToastOptions, Toaster } from 'react-hot-toast'
 
-import { Loading } from '@/components/ui/Loading'
+import AuthGuard from '@/components/auth/AuthGuard'
+import { isRetryableAdminError } from '@/services/adminSession'
 
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      staleTime: 1000 * 60, // 1 minute
-      refetchOnWindowFocus: false
+      staleTime: 60_000,
+      gcTime: 15 * 60_000,
+      refetchOnWindowFocus: false,
+      retry: (failureCount, error) => failureCount < 1 && isRetryableAdminError(error)
     }
   }
 })
@@ -35,12 +37,6 @@ const toastOptions: DefaultToastOptions = {
     iconTheme: { primary: 'var(--color-base-content)', secondary: 'var(--color-base-300)' }
   }
 }
-
-// Auth and shell need the client-side router, so the guard never renders on the server.
-const AuthGuard = dynamic(() => import('@/components/auth/AuthGuard'), {
-  ssr: false,
-  loading: () => <Loading className="bg-base-200 min-h-screen" />
-})
 
 export default function App({ Component, pageProps }: AppProps) {
   return (

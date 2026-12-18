@@ -29,6 +29,7 @@ import {
 } from 'react-icons/lu'
 
 import { APP_URL } from '@/constants/config'
+import { projectAdminPadAccess } from '@/lib/adminDocumentAccess'
 import type { Document } from '@/types'
 
 interface ActionsDropdownProps {
@@ -50,10 +51,7 @@ export function ActionsDropdown({
   const [activeIndex, setActiveIndex] = useState<number | null>(null)
   const listRef = useRef<Array<HTMLElement | null>>([])
 
-  const isTrashed = doc.deletedAt !== null
-  const isOwnerless = doc.ownerId === null
-  const canLock = !isTrashed && !isOwnerless
-  const labelTitle = doc.title || doc.docId
+  const access = projectAdminPadAccess(doc)
 
   const { refs, floatingStyles, context } = useFloating({
     open: isOpen,
@@ -95,7 +93,7 @@ export function ActionsDropdown({
         ref={refs.setReference}
         type="button"
         className="btn btn-ghost btn-sm btn-square"
-        aria-label={`Actions for ${labelTitle}`}
+        aria-label={`Actions for ${access.labelTitle}`}
         {...getReferenceProps()}>
         <LuEllipsisVertical className="h-4 w-4" aria-hidden />
       </button>
@@ -116,7 +114,7 @@ export function ActionsDropdown({
                   onClick={act(onInspect)}>
                   Inspect pad
                 </MenuRow>
-                {!isTrashed && (
+                {!access.isTrashed && (
                   <MenuRow
                     icon={LuExternalLink}
                     activeIndex={activeIndex}
@@ -130,23 +128,21 @@ export function ActionsDropdown({
                   icon={doc.isPrivate ? LuLockOpen : LuLock}
                   activeIndex={activeIndex}
                   getItemProps={getItemProps}
-                  disabled={isTrashed || (!doc.isPrivate && isOwnerless)}
+                  disabled={access.privateAction.disabled}
                   onClick={act(onTogglePrivate)}>
-                  {doc.isPrivate ? 'Make public' : 'Set invite only'}
+                  {access.privateAction.label}
                 </MenuRow>
                 <MenuRow
                   icon={doc.readOnly ? LuEyeOff : LuEye}
                   activeIndex={activeIndex}
                   getItemProps={getItemProps}
-                  disabled={isTrashed || doc.isPrivate || (!doc.readOnly && isOwnerless)}
+                  disabled={access.readOnlyAction.disabled}
                   onClick={act(onToggleReadOnly)}>
-                  {doc.readOnly ? 'Allow editing' : 'Set read-only'}
+                  {access.readOnlyAction.label}
                 </MenuRow>
-                {!canLock && (
+                {access.lockRefusalHint && (
                   <li className="text-base-content/55 px-2.5 py-1 text-xs">
-                    {isTrashed
-                      ? 'Trashed pads cannot change access.'
-                      : 'Assign an owner before locking.'}
+                    {access.lockRefusalHint}
                   </li>
                 )}
                 <MenuDivider />

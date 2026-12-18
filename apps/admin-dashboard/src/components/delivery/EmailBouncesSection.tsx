@@ -7,6 +7,7 @@ import { SectionCard } from '@/components/cards/SectionCard'
 import { type Column, DataTable } from '@/components/tables/DataTable'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { ErrorBanner } from '@/components/ui/ErrorBanner'
+import { afterEmailUnsuppressed } from '@/services/adminCache'
 import { fetchEmailBounces, unsuppressBouncedUser } from '@/services/api'
 import type { EmailBounce } from '@/types'
 import { errorMessage, formatRelative } from '@/utils/format'
@@ -27,11 +28,10 @@ export function EmailBouncesSection() {
   const unsuppressMutation = useMutation({
     mutationFn: ({ userId, reason }: { userId: string; reason?: string }) =>
       unsuppressBouncedUser(userId, reason),
-    onSuccess: () => {
+    onSuccess: (_res, vars) => {
       toast.success('Email suppression cleared and email notifications re-enabled.')
       setUnsuppressTarget(null)
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'delivery'] })
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'users'] })
+      afterEmailUnsuppressed(queryClient, vars.userId)
     },
     onError: (err: Error) => toast.error(err.message)
   })

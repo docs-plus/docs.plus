@@ -29,6 +29,8 @@ function bounceTone(health: DeliveryHealth7d | null | undefined): 'default' | 'w
 
 export function DeliveryHealthCard({ health, optOuts, loading }: DeliveryHealthCardProps) {
   const windowDays = health?.windowDays ?? 7
+  const isRedisOptOuts = optOuts?.source === 'redis'
+  const optOutWindowDays = optOuts?.windowDays ?? 7
 
   return (
     <SectionCard className="space-y-4 p-5">
@@ -36,8 +38,9 @@ export function DeliveryHealthCard({ health, optOuts, loading }: DeliveryHealthC
         <div>
           <h2 className="text-base font-semibold">Deliverability &amp; engagement health</h2>
           <p className="text-base-content/60 text-meta">
-            Rolling {windowDays}-day email deliverability and bell read rate, plus process-lifetime
-            opt-out split.
+            {isRedisOptOuts
+              ? `Rolling ${windowDays}-day email deliverability, bell read rate, and opt-out split.`
+              : `Rolling ${windowDays}-day email deliverability and bell read rate, plus process-lifetime opt-out split.`}
           </p>
         </div>
         {health && (
@@ -76,7 +79,7 @@ export function DeliveryHealthCard({ health, optOuts, loading }: DeliveryHealthC
         />
 
         <MetricTile
-          label="Opt-outs (since restart)"
+          label={isRedisOptOuts ? `Opt-outs (${optOutWindowDays}d)` : 'Opt-outs (since restart)'}
           value={
             optOuts
               ? `${optOuts.unfollowDoc.toLocaleString()} / ${optOuts.globalCategory.toLocaleString()}`
@@ -101,7 +104,10 @@ export function DeliveryHealthCard({ health, optOuts, loading }: DeliveryHealthC
       {optOuts && (
         <div className="border-base-300 text-base-content/70 text-meta flex flex-wrap items-center justify-between gap-2 border-t pt-3">
           <span className="tabular-nums">
-            Resets on REST restart (since {formatRelative(optOuts.since)}) ·{' '}
+            {isRedisOptOuts
+              ? `Rolling ${optOutWindowDays}d fleet counter (UTC)`
+              : `Resets on REST restart (since ${formatRelative(optOuts.since)})`}{' '}
+            ·{' '}
             <span className="text-base-content font-medium">{optOuts.weekly.toLocaleString()}</span>{' '}
             weekly ·{' '}
             <span className="text-base-content font-medium">{optOuts.undo.toLocaleString()}</span>{' '}

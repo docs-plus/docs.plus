@@ -1,4 +1,5 @@
 import type { Session, User } from '@supabase/supabase-js'
+import { useQueryClient } from '@tanstack/react-query'
 import Router, { useRouter } from 'next/router'
 import {
   createContext,
@@ -11,7 +12,10 @@ import {
 } from 'react'
 
 import { supabase } from '@/lib/supabase'
+import { adminSession, isTransientAuthError, PUBLIC_PAGES } from '@/services/adminSession'
 import { logError } from '@/utils/logger'
+
+export { PUBLIC_PAGES }
 
 export interface AdminAuthContextValue {
   user: User | null
@@ -20,42 +24,6 @@ export interface AdminAuthContextValue {
   isAdmin: boolean
   authError: string | null
   retryAuth: () => void
-}
-
-const PUBLIC_PAGES = new Set(['/login', '/unauthorized', '/_error'])
-
-let cachedAccessToken: string | null = null
-let cachedTokenExpiresAt = 0
-
-/** Fast token accessor for fetchApi; avoids calling supabase.auth.getSession() on every request. */
-export async function getValidAccessToken(): Promise<string> {
-  const nowSec = Math.floor(Date.now() / 1000)
-  if (cachedAccessToken && cachedTokenExpiresAt - nowSec > 30) {
-    return cachedAccessToken
-  }
-  const {
-    data: { session }
-  } = await supabase.auth.getSession()
-
-  if (!session?.access_token) {
-    cachedAccessToken = null
-    cachedTokenExpiresAt = 0
-    throw new Error('Not authenticated')
-  }
-
-  cachedAccessToken = session.access_token
-  cachedTokenExpiresAt = session.expires_at ?? nowSec + 300
-  return session.access_token
-}
-
-function syncTokenCache(session: Session | null) {
-  if (session?.access_token) {
-    cachedAccessToken = session.access_token
-    cachedTokenExpiresAt = session.expires_at ?? Math.floor(Date.now() / 1000) + 300
-  } else {
-    cachedAccessToken = null
-    cachedTokenExpiresAt = 0
-  }
 }
 
 const AdminAuthContext = createContext<AdminAuthContextValue>({
@@ -69,6 +37,7 @@ const AdminAuthContext = createContext<AdminAuthContextValue>({
 
 export function AdminAuthProvider({ children }: { children: ReactNode }) {
   const router = useRouter()
+  const queryClient = useQueryClient()
   const [user, setUser] = useState<User | null>(null)
   const [accessToken, setAccessToken] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -76,94 +45,69 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
   const [authError, setAuthError] = useState<string | null>(null)
   const [checkNonce, setCheckNonce] = useState(0)
 
-  // Track which user id has already passed is_admin in this session so tab-refocus SIGNED_IN
-  // events do not trigger duplicate RPCs or kick the admin on transient network blips.
-  const verifiedAdminUserIdRef = useRef<string | null>(null)
-  const inFlightRef = useRef(false)
+  const isVerifiedRef = useRef(false)
+  const verifyRunIdRef = useRef(0)
+  const pendingRedirectRef = useRef<string | null>(null)
 
-  const verifyAdminUser = useCallback(async (session: Session | null, isInitialBoot: boolean) => {
-    syncTokenCache(session)
-    const authUser = session?.user ?? null
-
-    if (!authUser) {
-      verifiedAdminUserIdRef.current = null
-      setUser(null)
-      setAccessToken(null)
-      setIsAdmin(false)
-      setAuthError(null)
-      setLoading(false)
-      if (!PUBLIC_PAGES.has(Router.pathname)) {
-        Router.replace('/login')
-      }
-      return
-    }
-
-    // Already verified this exact user id in this tab; just refresh the token.
-    if (verifiedAdminUserIdRef.current === authUser.id) {
-      setUser(authUser)
-      setAccessToken(session?.access_token ?? null)
-      setIsAdmin(true)
-      setAuthError(null)
-      setLoading(false)
-      if (Router.pathname === '/login') Router.replace('/')
-      return
-    }
-
-    if (inFlightRef.current) return
-    inFlightRef.current = true
+  const clearAuthState = useCallback(() => {
+    isVerifiedRef.current = false
+    setUser(null)
+    setAccessToken(null)
+    setIsAdmin(false)
     setAuthError(null)
-
-    try {
-      // Background server check on initial boot confirms session was not revoked.
-      if (isInitialBoot) {
-        const {
-          data: { user: freshUser },
-          error: userErr
-        } = await supabase.auth.getUser()
-        if (userErr || !freshUser) {
-          syncTokenCache(null)
-          verifiedAdminUserIdRef.current = null
-          setUser(null)
-          setAccessToken(null)
-          setIsAdmin(false)
-          if (!PUBLIC_PAGES.has(Router.pathname)) Router.replace('/login')
-          return
-        }
-      }
-
-      const { data: isAdminResult, error } = await supabase.rpc('is_admin', {
-        check_user_id: authUser.id
-      })
-
-      if (error) {
-        logError('Failed to verify admin status:', error)
-        setAuthError('Could not verify admin access right now. Check your connection and retry.')
-        return
-      }
-
-      if (!isAdminResult) {
-        verifiedAdminUserIdRef.current = null
-        setUser(null)
-        setAccessToken(null)
-        setIsAdmin(false)
-        Router.replace('/unauthorized')
-        return
-      }
-
-      verifiedAdminUserIdRef.current = authUser.id
-      setUser(authUser)
-      setAccessToken(session?.access_token ?? null)
-      setIsAdmin(true)
-      setAuthError(null)
-      if (Router.pathname === '/login') Router.replace('/')
-    } catch (error) {
-      logError('Auth verification failed:', error)
-      setAuthError('Authentication check failed. Check your connection and retry.')
-    } finally {
-      inFlightRef.current = false
-      setLoading(false)
-    }
+    setLoading(false)
   }, [])
+
+  const verifyAdminUser = useCallback(
+    async (session: Session | null, checkRevocation: boolean) => {
+      const runId = ++verifyRunIdRef.current
+      setAuthError(null)
+
+      const outcome = await adminSession.verifyAdmin(session, { checkRevocation })
+      if (verifyRunIdRef.current !== runId) return
+
+      switch (outcome.kind) {
+        case 'ok':
+          isVerifiedRef.current = true
+          setUser(outcome.user)
+          setAccessToken(outcome.accessToken)
+          setIsAdmin(true)
+          setAuthError(null)
+          setLoading(false)
+          if (Router.pathname === '/login') void Router.replace('/')
+          return
+        case 'unauthenticated':
+          clearAuthState()
+          if (!PUBLIC_PAGES.has(Router.pathname)) void Router.replace('/login')
+          return
+        case 'unauthorized':
+          clearAuthState()
+          if (Router.pathname !== '/unauthorized') void Router.replace('/unauthorized')
+          return
+        case 'transient':
+          setAuthError(outcome.message)
+          setLoading(false)
+          return
+      }
+    },
+    [clearAuthState]
+  )
+
+  // Register global 401/403 auth-gate recovery handler.
+  useEffect(() => {
+    return adminSession.onAuthFailure((status) => {
+      verifyRunIdRef.current += 1
+      clearAuthState()
+      queryClient.clear()
+      const target = status === 401 ? '/login' : '/unauthorized'
+      if (!PUBLIC_PAGES.has(Router.pathname) && pendingRedirectRef.current !== target) {
+        pendingRedirectRef.current = target
+        void Router.replace(target).finally(() => {
+          pendingRedirectRef.current = null
+        })
+      }
+    })
+  }, [clearAuthState, queryClient])
 
   // Initial check + retry trigger (skips public routes).
   useEffect(() => {
@@ -173,7 +117,7 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
       setAuthError(null)
       return
     }
-    if (verifiedAdminUserIdRef.current) {
+    if (isVerifiedRef.current) {
       setLoading(false)
       return
     }
@@ -183,8 +127,15 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
 
     supabase.auth
       .getSession()
-      .then(({ data: { session } }) => {
-        if (!cancelled) void verifyAdminUser(session, true)
+      .then(({ data: { session }, error }) => {
+        if (cancelled) return
+        if (error && isTransientAuthError(error)) {
+          logError('Transient session load failure:', error)
+          setAuthError('Could not verify your session right now. Check your connection and retry.')
+          setLoading(false)
+          return
+        }
+        void verifyAdminUser(session, true)
       })
       .catch((err) => {
         if (!cancelled) {
@@ -204,16 +155,15 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
     const {
       data: { subscription }
     } = supabase.auth.onAuthStateChange((event, session) => {
-      syncTokenCache(session)
+      adminSession.syncSession(session)
 
       if (event === 'SIGNED_OUT') {
-        verifiedAdminUserIdRef.current = null
-        setUser(null)
-        setAccessToken(null)
-        setIsAdmin(false)
-        setAuthError(null)
-        setLoading(false)
-        Router.replace('/login')
+        verifyRunIdRef.current += 1
+        clearAuthState()
+        queryClient.clear()
+        if (Router.pathname !== '/login') {
+          void Router.replace('/login')
+        }
         return
       }
 
@@ -229,10 +179,12 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
     })
 
     return () => subscription.unsubscribe()
-  }, [verifyAdminUser])
+  }, [clearAuthState, queryClient, verifyAdminUser])
 
   const retryAuth = useCallback(() => {
-    verifiedAdminUserIdRef.current = null
+    verifyRunIdRef.current += 1
+    isVerifiedRef.current = false
+    adminSession.resetVerification()
     setCheckNonce((n) => n + 1)
   }, [])
 

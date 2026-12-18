@@ -8,9 +8,10 @@ import { SectionCard } from '@/components/cards/SectionCard'
 import { type Column, DataTable } from '@/components/tables/DataTable'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { ErrorBanner } from '@/components/ui/ErrorBanner'
+import { afterAnonymousSessionsCleaned } from '@/services/adminCache'
 import { cleanupAnonymousSessions, fetchGhostAccounts, fetchGhostSummary } from '@/services/api'
 import type { GhostAccount } from '@/types'
-import { formatDate, formatRelative } from '@/utils/format'
+import { errorMessage, formatDate, formatRelative } from '@/utils/format'
 
 import { GHOST_TYPE_LABELS } from './GhostAccountsTab'
 
@@ -21,9 +22,10 @@ export function AnonymousSessionsTab() {
   const [cleanupOpen, setCleanupOpen] = useState(false)
 
   const summaryQuery = useQuery({
-    queryKey: ['admin', 'users', 'ghost-summary', minAge],
-    queryFn: () => fetchGhostSummary(minAge),
-    placeholderData: keepPreviousData
+    queryKey: ['admin', 'users', 'ghost-summary', 7],
+    queryFn: () => fetchGhostSummary(7),
+    placeholderData: keepPreviousData,
+    staleTime: 2 * 60_000
   })
 
   const listQuery = useQuery({
@@ -31,7 +33,7 @@ export function AnonymousSessionsTab() {
     queryFn: () =>
       fetchGhostAccounts({
         minAgeDays: minAge,
-        ghostType: minAge >= 90 ? 'stale_anonymous' : 'anonymous_session',
+        ghostType: 'all_anonymous',
         includeAnonymous: true,
         page,
         perPage: 20
@@ -47,7 +49,7 @@ export function AnonymousSessionsTab() {
         `Deleted ${res.deleted} anonymous session(s)${res.remaining > 0 ? `. ${res.remaining} remaining.` : '.'}`
       )
       setCleanupOpen(false)
-      void queryClient.invalidateQueries({ queryKey: ['admin', 'users'] })
+      afterAnonymousSessionsCleaned(queryClient)
     },
     onError: (err: Error) => toast.error(err.message)
   })
@@ -86,6 +88,13 @@ export function AnonymousSessionsTab() {
   return (
     <>
       <div className="space-y-5">
+        {summaryQuery.error && (
+          <ErrorBanner
+            message={errorMessage(summaryQuery.error, 'Failed to load ghost summary.')}
+            onRetry={() => void summaryQuery.refetch()}
+          />
+        )}
+
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <MetricTile
             label="Anonymous auth sessions"
@@ -107,11 +116,7 @@ export function AnonymousSessionsTab() {
         <SectionCard className="space-y-4 p-5">
           {listQuery.error && (
             <ErrorBanner
-              message={
-                listQuery.error instanceof Error
-                  ? listQuery.error.message
-                  : 'Failed to load anonymous sessions.'
-              }
+              message={errorMessage(listQuery.error, 'Failed to load anonymous sessions.')}
               onRetry={() => void listQuery.refetch()}
             />
           )}

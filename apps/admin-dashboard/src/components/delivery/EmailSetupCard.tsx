@@ -112,7 +112,8 @@ export function EmailSetupCard() {
 
   const emailSetupQuery = useQuery({
     queryKey: ['admin', 'delivery', 'email-setup'],
-    queryFn: ({ signal }) => fetchEmailSetup({ signal })
+    queryFn: ({ signal }) => fetchEmailSetup({ signal }),
+    staleTime: 5 * 60_000
   })
 
   const liveProbeMutation = useMutation({

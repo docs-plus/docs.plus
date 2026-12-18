@@ -1,13 +1,9 @@
 import { useRouter } from 'next/router'
-import { useEffect } from 'react'
 import { LuCircleAlert, LuRefreshCw } from 'react-icons/lu'
 
 import { AdminLayout } from '@/components/layout/AdminLayout'
 import { Loading } from '@/components/ui/Loading'
-import { AdminAuthProvider, useAdminAuth } from '@/contexts/AdminAuthContext'
-import { useUIStore } from '@/stores/uiStore'
-
-const PUBLIC_PAGES = new Set(['/login', '/unauthorized', '/_error'])
+import { AdminAuthProvider, PUBLIC_PAGES, useAdminAuth } from '@/contexts/AdminAuthContext'
 
 interface AuthGuardProps {
   children: React.ReactNode
@@ -15,13 +11,7 @@ interface AuthGuardProps {
 
 function AuthGate({ children }: AuthGuardProps) {
   const router = useRouter()
-  const theme = useUIStore((state) => state.theme)
   const { loading, isAdmin, authError, retryAuth } = useAdminAuth()
-
-  // Keep document theme synchronized even on /login and /unauthorized.
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme)
-  }, [theme])
 
   if (PUBLIC_PAGES.has(router.pathname)) {
     return <>{children}</>

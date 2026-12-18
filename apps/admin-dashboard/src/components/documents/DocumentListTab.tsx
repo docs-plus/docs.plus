@@ -5,7 +5,6 @@ import { LuX } from 'react-icons/lu'
 import { SectionCard } from '@/components/cards/SectionCard'
 import { ActionsDropdown } from '@/components/documents/ActionsDropdown'
 import {
-  type DocumentActionTarget,
   DocumentFlagDialog,
   DocumentPurgeDialog
 } from '@/components/documents/DocumentActionDialogs'
@@ -14,19 +13,16 @@ import { Avatar } from '@/components/ui/Avatar'
 import { ErrorBanner } from '@/components/ui/ErrorBanner'
 import { SearchInput } from '@/components/ui/SearchInput'
 import { useTableParams } from '@/hooks/useTableParams'
+import {
+  type AdminPadAccessField,
+  type AdminPadAccessTarget,
+  projectAdminPadAccess
+} from '@/lib/adminDocumentAccess'
 import { fetchDocuments } from '@/services/api'
 import type { Document } from '@/types'
 import { formatBytes, formatRelative } from '@/utils/format'
 
 const LARGE_HEAD_BYTES = 4 * 1024 * 1024
-
-const toTarget = (doc: Document): DocumentActionTarget => ({
-  id: doc.id,
-  slug: doc.docId,
-  title: doc.title,
-  isPrivate: doc.isPrivate,
-  readOnly: doc.readOnly
-})
 
 interface DocumentListTabProps {
   status: 'live' | 'trash'
@@ -47,10 +43,10 @@ export function DocumentListTab({ status }: DocumentListTabProps) {
 
   const ownerId = getParam('owner') ?? undefined
   const [flagDialog, setFlagDialog] = useState<{
-    doc: DocumentActionTarget
-    field: 'isPrivate' | 'readOnly'
+    doc: AdminPadAccessTarget
+    field: AdminPadAccessField
   } | null>(null)
-  const [purgeTarget, setPurgeTarget] = useState<DocumentActionTarget | null>(null)
+  const [purgeTarget, setPurgeTarget] = useState<AdminPadAccessTarget | null>(null)
 
   const query = useQuery({
     queryKey: [
@@ -169,15 +165,18 @@ export function DocumentListTab({ status }: DocumentListTabProps) {
         key: 'actions',
         header: '',
         align: 'right',
-        render: (doc) => (
-          <ActionsDropdown
-            doc={doc}
-            onInspect={() => patchQuery({ inspect: doc.docId }, 'push')}
-            onTogglePrivate={() => setFlagDialog({ doc: toTarget(doc), field: 'isPrivate' })}
-            onToggleReadOnly={() => setFlagDialog({ doc: toTarget(doc), field: 'readOnly' })}
-            onDelete={() => setPurgeTarget(toTarget(doc))}
-          />
-        )
+        render: (doc) => {
+          const { target } = projectAdminPadAccess(doc)
+          return (
+            <ActionsDropdown
+              doc={doc}
+              onInspect={() => patchQuery({ inspect: doc.docId }, 'push')}
+              onTogglePrivate={() => setFlagDialog({ doc: target, field: 'isPrivate' })}
+              onToggleReadOnly={() => setFlagDialog({ doc: target, field: 'readOnly' })}
+              onDelete={() => setPurgeTarget(target)}
+            />
+          )
+        }
       }
     ],
     [status, patchQuery]

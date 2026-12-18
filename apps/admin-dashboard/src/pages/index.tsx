@@ -8,12 +8,13 @@ import { LuExternalLink } from 'react-icons/lu'
 import { MetricTile } from '@/components/cards/MetricTile'
 import { SectionCard } from '@/components/cards/SectionCard'
 import { LazyTrendAreaChart } from '@/components/charts/LazyTrendAreaChart'
+import type { TrendAreaSeries } from '@/components/charts/TrendAreaChart'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { type Column, DataTable } from '@/components/tables/DataTable'
 import { ErrorBanner } from '@/components/ui/ErrorBanner'
 import { APP_URL } from '@/constants/config'
 import { fetchOverview } from '@/services/api'
-import type { TopViewedDocument } from '@/types'
+import type { TopViewedDocument, ViewsTrendPoint } from '@/types'
 import { formatBytes } from '@/utils/format'
 
 const WINDOWS: Array<{ days: 7 | 30 | 90; label: string }> = [
@@ -37,6 +38,106 @@ function formatDuration(ms: number | undefined): string {
   return rem > 0 ? `${min}m ${rem}s` : `${min}m`
 }
 
+interface GrowthPoint {
+  day: string
+  signups: number
+  documents: number
+}
+
+const EMPTY_VIEWS_TREND: ViewsTrendPoint[] = []
+const EMPTY_TOP_DOCUMENTS: TopViewedDocument[] = []
+
+const VIEWS_CHART_SERIES: TrendAreaSeries<ViewsTrendPoint>[] = [
+  {
+    yKey: 'views',
+    label: 'Views',
+    color: 'var(--color-primary)',
+    gradientId: 'overviewViews'
+  },
+  {
+    yKey: 'unique_visitors',
+    label: 'Readers',
+    color: 'var(--color-secondary)',
+    gradientId: 'overviewVisitors'
+  }
+]
+
+const GROWTH_CHART_SERIES: TrendAreaSeries<GrowthPoint>[] = [
+  {
+    yKey: 'signups',
+    label: 'Signups',
+    color: 'var(--color-primary)',
+    gradientId: 'overviewSignups'
+  },
+  {
+    yKey: 'documents',
+    label: 'New pads',
+    color: 'var(--color-secondary)',
+    gradientId: 'overviewDocs'
+  }
+]
+
+const topDocColumns: Column<TopViewedDocument>[] = [
+  {
+    key: 'title',
+    header: 'Pad title',
+    render: (doc) => (
+      <div className="flex min-w-0 items-center gap-2">
+        <div className="min-w-0 flex-1">
+          {doc.slug ? (
+            <Link
+              href={`/documents?inspect=${encodeURIComponent(doc.slug)}`}
+              className="hover:text-primary block max-w-xs truncate font-medium">
+              {doc.title || doc.slug}
+            </Link>
+          ) : (
+            <span className="text-base-content/70 block max-w-xs truncate font-medium">
+              {doc.title || doc.document_slug}
+            </span>
+          )}
+          <div className="text-base-content/55 truncate font-mono text-xs">
+            {doc.slug ?? doc.document_slug}
+          </div>
+        </div>
+        {doc.slug && (
+          <a
+            href={`${APP_URL}/${encodeURIComponent(doc.slug)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`Open ${doc.title || doc.slug} in new tab`}
+            className="btn btn-ghost btn-xs btn-square shrink-0">
+            <LuExternalLink className="h-3.5 w-3.5 opacity-60" aria-hidden />
+          </a>
+        )}
+      </div>
+    )
+  },
+  {
+    key: 'views',
+    header: 'Views',
+    align: 'right',
+    render: (doc) => doc.views.toLocaleString()
+  },
+  {
+    key: 'unique_visitors',
+    header: 'Readers',
+    align: 'right',
+    render: (doc) => doc.unique_visitors.toLocaleString()
+  },
+  {
+    key: 'avg_duration_ms',
+    header: 'Avg time',
+    align: 'right',
+    render: (doc) => formatDuration(doc.avg_duration_ms)
+  },
+  {
+    key: 'bounce_rate',
+    header: 'Bounce',
+    align: 'right',
+    render: (doc) => `${Math.round(doc.bounce_rate ?? 0)}%`
+  }
+]
+
 export default function OverviewPage() {
   const router = useRouter()
   const days = parseWindow(router.query.days)
@@ -51,7 +152,8 @@ export default function OverviewPage() {
   const { data, isLoading, isFetching, error, refetch, dataUpdatedAt } = useQuery({
     queryKey: ['admin', 'overview', days],
     queryFn: () => fetchOverview(days),
-    placeholderData: keepPreviousData
+    placeholderData: keepPreviousData,
+    staleTime: 2 * 60_000
   })
 
   const windowViews =
@@ -69,7 +171,7 @@ export default function OverviewPage() {
         : (data?.viewsSummary?.unique_visitors_30d ?? 0)
 
   const growthSeries = useMemo(() => {
-    const byDay = new Map<string, { day: string; signups: number; documents: number }>()
+    const byDay = new Map<string, GrowthPoint>()
     for (const s of data?.signupsTrend ?? []) {
       byDay.set(s.day, { day: s.day, signups: s.signups, documents: 0 })
     }
@@ -80,67 +182,6 @@ export default function OverviewPage() {
     }
     return [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day))
   }, [data?.signupsTrend, data?.documentCreationTrend])
-
-  const topDocColumns: Column<TopViewedDocument>[] = [
-    {
-      key: 'title',
-      header: 'Pad title',
-      render: (doc) => (
-        <div className="flex min-w-0 items-center gap-2">
-          <div className="min-w-0 flex-1">
-            {doc.slug ? (
-              <Link
-                href={`/documents?inspect=${encodeURIComponent(doc.slug)}`}
-                className="hover:text-primary block max-w-xs truncate font-medium">
-                {doc.title || doc.slug}
-              </Link>
-            ) : (
-              <span className="text-base-content/70 block max-w-xs truncate font-medium">
-                {doc.title || doc.document_slug}
-              </span>
-            )}
-            <div className="text-base-content/55 truncate font-mono text-xs">
-              {doc.slug ?? doc.document_slug}
-            </div>
-          </div>
-          {doc.slug && (
-            <a
-              href={`${APP_URL}/${encodeURIComponent(doc.slug)}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={`Open ${doc.title || doc.slug} in new tab`}
-              className="btn btn-ghost btn-xs btn-square shrink-0">
-              <LuExternalLink className="h-3.5 w-3.5 opacity-60" aria-hidden />
-            </a>
-          )}
-        </div>
-      )
-    },
-    {
-      key: 'views',
-      header: 'Views',
-      align: 'right',
-      render: (doc) => doc.views.toLocaleString()
-    },
-    {
-      key: 'unique_visitors',
-      header: 'Readers',
-      align: 'right',
-      render: (doc) => doc.unique_visitors.toLocaleString()
-    },
-    {
-      key: 'avg_duration_ms',
-      header: 'Avg time',
-      align: 'right',
-      render: (doc) => formatDuration(doc.avg_duration_ms)
-    },
-    {
-      key: 'bounce_rate',
-      header: 'Bounce',
-      align: 'right',
-      render: (doc) => `${Math.round(doc.bounce_rate ?? 0)}%`
-    }
-  ]
 
   const docs = data?.documents
   const platform = data?.platform
@@ -263,24 +304,12 @@ export default function OverviewPage() {
             )}
           </div>
           <LazyTrendAreaChart
-            data={data?.viewsTrend ?? []}
+            data={data?.viewsTrend ?? EMPTY_VIEWS_TREND}
             xKey="view_date"
-            series={[
-              {
-                yKey: 'views',
-                label: 'Views',
-                color: 'var(--color-primary)',
-                gradientId: 'overviewViews'
-              },
-              {
-                yKey: 'unique_visitors',
-                label: 'Readers',
-                color: 'var(--color-secondary)',
-                gradientId: 'overviewVisitors'
-              }
-            ]}
+            series={VIEWS_CHART_SERIES}
             emptyMessage="No pad views recorded in this window."
             loading={isLoading}
+            fetching={isFetching}
             height={250}
           />
         </SectionCard>
@@ -296,22 +325,10 @@ export default function OverviewPage() {
             <LazyTrendAreaChart
               data={growthSeries}
               xKey="day"
-              series={[
-                {
-                  yKey: 'signups',
-                  label: 'Signups',
-                  color: 'var(--color-primary)',
-                  gradientId: 'overviewSignups'
-                },
-                {
-                  yKey: 'documents',
-                  label: 'New pads',
-                  color: 'var(--color-secondary)',
-                  gradientId: 'overviewDocs'
-                }
-              ]}
+              series={GROWTH_CHART_SERIES}
               emptyMessage="No signups or new pads in this window."
               loading={isLoading}
+              fetching={isFetching}
               height={230}
             />
           </SectionCard>
@@ -436,7 +453,7 @@ export default function OverviewPage() {
             </div>
             <DataTable
               columns={topDocColumns}
-              data={data?.topDocuments ?? []}
+              data={data?.topDocuments ?? EMPTY_TOP_DOCUMENTS}
               loading={isLoading}
               fetching={isFetching}
               rowKey={(doc) => doc.document_slug}

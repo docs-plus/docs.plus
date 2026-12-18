@@ -71,6 +71,27 @@ export function DataTable<T extends object>({
   }
 
   if (!loading && data.length === 0) {
+    if (pagination && pagination.page > 1 && pagination.total > 0) {
+      const targetPage = Math.max(1, Math.min(pagination.page - 1, pagination.totalPages || 1))
+      return (
+        <div
+          className={twMerge(
+            'flex flex-col items-center gap-3 py-10 text-center',
+            fetching && 'opacity-70 transition-opacity'
+          )}>
+          <p className="text-base-content/60 text-sm">
+            No records on page {pagination.page} ({pagination.total.toLocaleString()} total).
+          </p>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost border-base-300 gap-1.5 border"
+            onClick={() => pagination.onPageChange(targetPage)}>
+            <LuChevronLeft className="h-4 w-4" aria-hidden />
+            {targetPage === pagination.page - 1 ? 'Previous page' : `Go to page ${targetPage}`}
+          </button>
+        </div>
+      )
+    }
     return <div className="text-base-content/60 py-10 text-center text-sm">{emptyMessage}</div>
   }
 

@@ -4,7 +4,6 @@ import { useState } from 'react'
 import { LuExternalLink, LuEye, LuEyeOff, LuLock, LuLockOpen, LuTrash2 } from 'react-icons/lu'
 
 import {
-  type DocumentActionTarget,
   DocumentFlagDialog,
   DocumentPurgeDialog
 } from '@/components/documents/DocumentActionDialogs'
@@ -14,6 +13,7 @@ import { Drawer } from '@/components/ui/Drawer'
 import { ErrorBanner } from '@/components/ui/ErrorBanner'
 import { Loading } from '@/components/ui/Loading'
 import { APP_URL } from '@/constants/config'
+import { type AdminPadAccessField, projectAdminPadAccess } from '@/lib/adminDocumentAccess'
 import { fetchDocumentDetail } from '@/services/api'
 import { formatBytes, formatDateTime, formatRelative } from '@/utils/format'
 
@@ -23,35 +23,30 @@ interface DocumentDrawerProps {
 }
 
 export function DocumentDrawer({ slug, onClose }: DocumentDrawerProps) {
-  const [flagField, setFlagField] = useState<'isPrivate' | 'readOnly' | null>(null)
+  const [flagField, setFlagField] = useState<AdminPadAccessField | null>(null)
   const [purgeOpen, setPurgeOpen] = useState(false)
+  const [purgedSlug, setPurgedSlug] = useState<string | null>(null)
+
+  if (purgedSlug !== null && slug !== purgedSlug) {
+    setPurgedSlug(null)
+  }
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['admin', 'document', slug],
+    queryKey: ['admin', 'documents', 'detail', slug],
     queryFn: () => fetchDocumentDetail(slug as string),
-    enabled: Boolean(slug)
+    enabled: Boolean(slug) && slug !== purgedSlug
   })
 
-  const isTrashed = Boolean(data?.deletedAt)
-  const isOwnerless = !data?.owner?.id
-  const canLock = Boolean(data && !isTrashed && !isOwnerless)
-
-  const actionTarget: DocumentActionTarget | null = data
-    ? {
-        id: data.id,
-        slug: data.slug,
-        title: data.title,
-        isPrivate: data.isPrivate,
-        readOnly: data.readOnly
-      }
-    : null
+  const access = data ? projectAdminPadAccess(data) : null
+  const isTrashed = access?.isTrashed ?? false
+  const actionTarget = access?.target ?? null
 
   return (
     <>
       <Drawer
         isOpen={Boolean(slug)}
         onClose={onClose}
-        title={data?.title || slug || 'Pad'}
+        title={access?.labelTitle || slug || 'Pad'}
         subtitle={data ? data.slug : undefined}
         headerActions={
           data && !isTrashed ? (
@@ -74,7 +69,7 @@ export function DocumentDrawer({ slug, onClose }: DocumentDrawerProps) {
           />
         )}
 
-        {data && (
+        {data && access && (
           <div className="space-y-6">
             <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-1.5">
@@ -131,7 +126,6 @@ export function DocumentDrawer({ slug, onClose }: DocumentDrawerProps) {
                   {data.owner.id && (
                     <Link
                       href={`/users?inspect=${encodeURIComponent(data.owner.id)}`}
-                      onClick={onClose}
                       className="btn btn-ghost btn-xs shrink-0">
                       Inspect user
                     </Link>
@@ -235,45 +229,31 @@ export function DocumentDrawer({ slug, onClose }: DocumentDrawerProps) {
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  disabled={isTrashed || (!data.isPrivate && isOwnerless)}
+                  disabled={access.privateAction.disabled}
                   onClick={() => setFlagField('isPrivate')}
                   className="btn btn-outline btn-sm gap-1.5">
                   {data.isPrivate ? (
-                    <>
-                      <LuLockOpen className="h-3.5 w-3.5" aria-hidden />
-                      Make public
-                    </>
+                    <LuLockOpen className="h-3.5 w-3.5" aria-hidden />
                   ) : (
-                    <>
-                      <LuLock className="h-3.5 w-3.5" aria-hidden />
-                      Set invite only
-                    </>
+                    <LuLock className="h-3.5 w-3.5" aria-hidden />
                   )}
+                  {access.privateAction.label}
                 </button>
                 <button
                   type="button"
-                  disabled={isTrashed || data.isPrivate || (!data.readOnly && isOwnerless)}
+                  disabled={access.readOnlyAction.disabled}
                   onClick={() => setFlagField('readOnly')}
                   className="btn btn-outline btn-sm gap-1.5">
                   {data.readOnly ? (
-                    <>
-                      <LuEyeOff className="h-3.5 w-3.5" aria-hidden />
-                      Allow editing
-                    </>
+                    <LuEyeOff className="h-3.5 w-3.5" aria-hidden />
                   ) : (
-                    <>
-                      <LuEye className="h-3.5 w-3.5" aria-hidden />
-                      Set read-only
-                    </>
+                    <LuEye className="h-3.5 w-3.5" aria-hidden />
                   )}
+                  {access.readOnlyAction.label}
                 </button>
               </div>
-              {!canLock && (
-                <p className="text-base-content/60 text-xs">
-                  {isTrashed
-                    ? 'Trashed pads cannot change access flags.'
-                    : 'Assign an owner before turning on Invite only or Read-only.'}
-                </p>
+              {access.lockRefusalHint && (
+                <p className="text-base-content/60 text-xs">{access.lockRefusalHint}</p>
               )}
             </div>
 
@@ -303,7 +283,10 @@ export function DocumentDrawer({ slug, onClose }: DocumentDrawerProps) {
       <DocumentPurgeDialog
         target={purgeOpen && actionTarget ? actionTarget : null}
         onClose={() => setPurgeOpen(false)}
-        onPurged={onClose}
+        onPurged={() => {
+          setPurgedSlug(slug)
+          onClose()
+        }}
       />
     </>
   )

@@ -2,11 +2,11 @@ import Head from 'next/head'
 import Link from 'next/link'
 import { LuShieldX } from 'react-icons/lu'
 
-import { supabase } from '@/lib/supabase'
+import { adminSession } from '@/services/adminSession'
 
 export default function UnauthorizedPage() {
   const handleSignOut = async () => {
-    await supabase.auth.signOut()
+    await adminSession.signOut()
   }
 
   return (

@@ -20,7 +20,8 @@ export default function DeliveryPage() {
   const summaryQuery = useQuery({
     queryKey: ['admin', 'delivery', 'summary'],
     queryFn: fetchDeliverySummary,
-    placeholderData: keepPreviousData
+    placeholderData: keepPreviousData,
+    staleTime: 2 * 60_000
   })
 
   const failureBadgeCount = useMemo(() => {

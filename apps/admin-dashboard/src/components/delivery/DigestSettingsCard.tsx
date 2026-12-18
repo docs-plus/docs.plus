@@ -27,7 +27,8 @@ export function DigestSettingsCard() {
 
   const digestQuery = useQuery({
     queryKey: ['admin', 'delivery', 'digest-grouping'],
-    queryFn: fetchDigestGrouping
+    queryFn: fetchDigestGrouping,
+    staleTime: 5 * 60_000
   })
 
   const grouping = draft?.grouping ?? digestQuery.data?.grouping ?? 'auto'
@@ -35,8 +36,14 @@ export function DigestSettingsCard() {
   const isDirty = draft !== null
 
   const saveDigestMutation = useMutation({
-    mutationFn: () => {
-      const parsedKb = Number.parseInt(maxKb, 10)
+    mutationFn: ({
+      grouping: nextGrouping,
+      rawMaxKb
+    }: {
+      grouping: DigestGrouping
+      rawMaxKb: string
+    }) => {
+      const parsedKb = Number.parseInt(rawMaxKb, 10)
       if (
         !Number.isFinite(parsedKb) ||
         parsedKb < DIGEST_MAX_KB_MIN ||
@@ -46,15 +53,19 @@ export function DigestSettingsCard() {
           `Max size must be a whole number between ${DIGEST_MAX_KB_MIN} and ${DIGEST_MAX_KB_MAX} KB.`
         )
       }
-      return saveDigestGrouping({ grouping, maxKb: parsedKb })
+      return saveDigestGrouping({ grouping: nextGrouping, maxKb: parsedKb })
     },
-    onSuccess: (saved) => {
+    onSuccess: (saved, vars) => {
       queryClient.setQueryData(['admin', 'delivery', 'digest-grouping'], saved)
-      setDraft(null)
+      setDraft((cur) =>
+        cur && cur.grouping === vars.grouping && cur.maxKb === vars.rawMaxKb ? null : cur
+      )
       toast.success('Change digest settings saved.')
     },
     onError: (err: Error) => toast.error(err.message)
   })
+
+  const controlsDisabled = digestQuery.isLoading || saveDigestMutation.isPending
 
   return (
     <SectionCard className="space-y-4 p-5">
@@ -75,13 +86,15 @@ export function DigestSettingsCard() {
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          saveDigestMutation.mutate()
+          if (controlsDisabled) return
+          saveDigestMutation.mutate({ grouping, rawMaxKb: maxKb })
         }}
         className="flex flex-wrap items-end gap-4">
         <label className="space-y-1">
           <span className="text-base-content/70 text-meta block font-medium">Grouping</span>
           <select
             value={grouping}
+            disabled={controlsDisabled}
             onChange={(e) => {
               const next = parseDigestGrouping(e.target.value)
               if (next) setDraft({ grouping: next, maxKb })
@@ -102,6 +115,7 @@ export function DigestSettingsCard() {
             min={DIGEST_MAX_KB_MIN}
             max={DIGEST_MAX_KB_MAX}
             value={maxKb}
+            disabled={controlsDisabled}
             onChange={(e) => setDraft({ grouping, maxKb: e.target.value })}
             className="input input-sm w-32 tabular-nums"
           />
@@ -109,7 +123,7 @@ export function DigestSettingsCard() {
 
         <button
           type="submit"
-          disabled={!isDirty || saveDigestMutation.isPending}
+          disabled={!isDirty || controlsDisabled}
           className="btn btn-primary btn-sm gap-1.5">
           {saveDigestMutation.isPending ? (
             <span className="loading loading-spinner loading-xs" />

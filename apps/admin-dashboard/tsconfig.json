@@ -14,7 +14,7 @@
     "isolatedModules": true,
     "jsx": "react-jsx",
     "incremental": true,
-    "types": ["node", "react", "react-dom"],
+    "types": ["node", "react", "react-dom", "bun-types"],
     "paths": {
       "@/*": ["./src/*"],
       "@components/*": ["./src/components/*"],
