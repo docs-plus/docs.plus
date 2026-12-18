@@ -257,34 +257,34 @@ describe('padOverlays', () => {
     useChatStore.getState().setReplyMessageMemory('ch-1', null)
   })
 
-  it('detaches a focused selection comment dock without triggering re-entrant NotFoundError on blur', () => {
-    const dock = document.createElement('button')
-    dock.className = 'ha-comment-btn ha-selection-comment-dock'
-    document.body.appendChild(dock)
-    dock.focus()
-    expect(document.activeElement).toBe(dock)
-
-    // Simulate Chromium: calling `Element.remove()` on a focused node synchronously dispatches
-    // `blur`, and throws `NotFoundError` if a blur listener detaches the node mid-remove.
-    const nativeRemove = Element.prototype.remove
-    dock.addEventListener('blur', () => {
-      nativeRemove.call(dock)
+  it('dismissLayer dismisses only the targeted layer, isolates throws, and spares popover, menu, and modal overlays', () => {
+    const dismissModal = jest.fn()
+    const dismissMenu = jest.fn()
+    const dismissPopover = jest.fn()
+    const throwingPassive = jest.fn(() => {
+      throw new Error('boom')
     })
-    dock.remove = function simulatedChromiumRemove() {
-      if (document.activeElement === this) {
-        this.blur()
-        if (!this.parentNode) {
-          throw new DOMException(
-            'The node to be removed is no longer a child of this node.',
-            'NotFoundError'
-          )
-        }
-      }
-      nativeRemove.call(this)
-    }
+    const dismissPassive = jest.fn()
+    const dismissNonTransientPassive = jest.fn()
 
-    expect(() => padOverlays.dismissTransient()).not.toThrow()
-    expect(dock.isConnected).toBe(false)
+    registerForTest({ layer: 'modal', dismissOnLayoutSwitch: true, dismiss: dismissModal })
+    registerForTest({ layer: 'menu', dismissOnLayoutSwitch: true, dismiss: dismissMenu })
+    registerForTest({ layer: 'popover', dismissOnLayoutSwitch: true, dismiss: dismissPopover })
+    registerForTest({ layer: 'passive', dismissOnLayoutSwitch: true, dismiss: throwingPassive })
+    registerForTest({ layer: 'passive', dismissOnLayoutSwitch: true, dismiss: dismissPassive })
+    registerForTest({
+      layer: 'passive',
+      dismissOnLayoutSwitch: false,
+      dismiss: dismissNonTransientPassive
+    })
+
+    expect(() => overlayRegistry.dismissLayer('passive')).not.toThrow()
+    expect(dismissModal).not.toHaveBeenCalled()
+    expect(dismissMenu).not.toHaveBeenCalled()
+    expect(dismissPopover).not.toHaveBeenCalled()
+    expect(throwingPassive).toHaveBeenCalledTimes(1)
+    expect(dismissPassive).toHaveBeenCalledTimes(1)
+    expect(dismissNonTransientPassive).toHaveBeenCalledTimes(1)
   })
 
   it('keeps unregister idempotent so duplicate unregister never breaks sibling handle counts', () => {

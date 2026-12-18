@@ -1,3 +1,4 @@
+import { overlayRegistry } from '@services/overlayRegistry'
 import { selectDocumentId, useStore } from '@stores'
 import { prefersReducedMotion } from '@utils/motion'
 import {
@@ -16,7 +17,6 @@ import { useShallow } from 'zustand/react/shallow'
 
 import {
   dispatchSashRelease,
-  hideSelectionCommentDock,
   type SashInputKind,
   type SashPointerMeta,
   useSashMotion,
@@ -293,7 +293,7 @@ export function useDesktopPadShell(refs: DesktopPadShellRefs): {
         maxSize: dragMax,
         collapsedSize: TOC_RAIL_WIDTH,
         disableSnapToHide,
-        detachCommentDock: true,
+        dismissPassiveOverlays: true,
         kind,
         pointerMeta,
         onPaint: (painted, intended) => {
@@ -348,7 +348,7 @@ export function useDesktopPadShell(refs: DesktopPadShellRefs): {
       const maxWidth = Math.max(TOC_MIN_WIDTH, useDesktopPadGeometry.getState().tocMaxWidth)
       const clamped = Math.round(Math.min(maxWidth, Math.max(TOC_MIN_WIDTH, nextWidth)))
       transitionGate.pulse()
-      hideSelectionCommentDock()
+      overlayRegistry.dismissLayer('passive')
       commitTocWidth(clamped)
     },
     [cancelSettle, commitTocWidth]

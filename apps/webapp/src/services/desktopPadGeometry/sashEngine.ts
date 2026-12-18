@@ -1,4 +1,5 @@
 import { canDesktopEditorBeEditable } from '@services/desktopReadingMode'
+import { overlayRegistry } from '@services/overlayRegistry'
 import { useStore } from '@stores'
 import { MOTION_OVERLAY_IN_MS, prefersReducedMotion } from '@utils/motion'
 import { type SashReleaseStep, stepSashRelease } from '@utils/resolveDesktopPadGeometry'
@@ -10,23 +11,6 @@ export type SashInputKind = 'pointer' | 'mouse'
 export interface SashPointerMeta {
   pointerId: number
   captureEl: HTMLElement
-}
-
-/**
- * Detach drifting body-selection comment chips while TOC or Right Dock reflows the
- * document sheet vertically. `selectionChatPlugin` reuses and repositions it on next selection.
- */
-export function hideSelectionCommentDock(): void {
-  if (typeof document === 'undefined') return
-  document.querySelectorAll<HTMLElement>('.ha-selection-comment-dock').forEach((el) => {
-    // Blur before detaching: Chromium fires `blur` synchronously inside `Element.remove()`
-    // on a focused element, which throws `NotFoundError` if a blur listener removes it first.
-    const active = document.activeElement
-    if (active instanceof HTMLElement && el.contains(active)) {
-      active.blur()
-    }
-    if (el.isConnected) el.remove()
-  })
 }
 
 const easeOutQuad = (t: number): number => 1 - (1 - t) * (1 - t)
@@ -87,7 +71,7 @@ export interface SashDragConfig {
   maxSize: number
   collapsedSize: number
   disableSnapToHide: boolean
-  detachCommentDock: boolean
+  dismissPassiveOverlays: boolean
   kind: SashInputKind
   pointerMeta?: SashPointerMeta
   onPaint: (painted: number, intended: number) => void
@@ -99,7 +83,7 @@ export function createSashDrag(config: SashDragConfig): () => void {
   const releaseDragToken = transitionGate.beginDrag()
   document.body.style.userSelect = 'none'
   document.body.style.cursor = config.cursor
-  if (config.detachCommentDock) hideSelectionCommentDock()
+  if (config.dismissPassiveOverlays) overlayRegistry.dismissLayer('passive')
 
   const editor = useStore.getState().settings.editor.instance
   const wasEditable = Boolean(editor?.isEditable)

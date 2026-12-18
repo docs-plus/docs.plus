@@ -1,4 +1,5 @@
 import { AddCommentSVG } from '@icons'
+import { overlayRegistry } from '@services/overlayRegistry'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { type Editor, type EditorView, type Selection, TIPTAP_NODES } from '@types'
 import { commentOnEditorSelection } from '@utils/commentOnEditorSelection'
@@ -85,12 +86,42 @@ export function createSelectionChatPlugin(editor: Editor): Plugin {
       let isPointerSelecting = false
       let isHiding = false
       let destroyed = false
+      let unregisterOverlay: (() => void) | null = null
       const ownerDoc = editorView.dom.ownerDocument
 
+      const onEscapeKeyDown = (event: KeyboardEvent): void => {
+        if (
+          event.key !== 'Escape' ||
+          event.defaultPrevented ||
+          event.isComposing ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey ||
+          event.shiftKey
+        ) {
+          return
+        }
+        // Yield Escape to higher-priority overlays (modal, menu, popover) while read-only
+        // selection keeps the passive dock mounted underneath.
+        if (
+          overlayRegistry.hasActiveModal(ownerDoc) ||
+          overlayRegistry.hasLayer('menu', 'popover')
+        ) {
+          return
+        }
+        event.preventDefault()
+        hideButton()
+      }
+
       const hideButton = (): void => {
-        if (isHiding || !button) return
+        if (isHiding) return
         isHiding = true
         try {
+          ownerDoc.removeEventListener('keydown', onEscapeKeyDown)
+          unregisterOverlay?.()
+          unregisterOverlay = null
+
+          if (!button) return
           const active = ownerDoc.activeElement
           if (active instanceof HTMLElement && button.contains(active)) {
             active.blur()
@@ -119,6 +150,7 @@ export function createSelectionChatPlugin(editor: Editor): Plugin {
       }
 
       const showButton = (view: EditorView): void => {
+        if (destroyed) return
         const editorElement = view.dom.closest('.tiptap__editor') as HTMLElement | null
         if (!editorElement) return
 
@@ -127,6 +159,14 @@ export function createSelectionChatPlugin(editor: Editor): Plugin {
         }
         if (button.parentNode !== editorElement) {
           editorElement.appendChild(button)
+        }
+        if (!unregisterOverlay) {
+          unregisterOverlay = overlayRegistry.register({
+            layer: 'passive',
+            dismissOnLayoutSwitch: true,
+            dismiss: hideButton
+          })
+          ownerDoc.addEventListener('keydown', onEscapeKeyDown)
         }
         updateButtonPosition(button, editorElement, view, view.state.selection)
       }
@@ -189,10 +229,10 @@ export function createSelectionChatPlugin(editor: Editor): Plugin {
           editorView.dom.removeEventListener('blur', onEditorBlur)
           ownerDoc.removeEventListener('mouseup', onDocumentMouseUp)
           ownerDoc.removeEventListener('selectionchange', onSelectionChange)
+          hideButton()
           if (button) {
             button.removeEventListener('click', onButtonClick)
             button.removeEventListener('blur', onButtonBlur)
-            if (button.isConnected) button.remove()
             button = null
           }
         }

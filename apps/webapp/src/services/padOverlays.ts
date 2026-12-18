@@ -1,5 +1,5 @@
 import { composerEditorRegistry } from '@components/chatroom/services/composerEditorRegistry'
-import { hideSelectionCommentDock, useDesktopPadGeometry } from '@services/desktopPadGeometry'
+import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import {
   dismissTransient,
   hasLayer,
@@ -96,11 +96,10 @@ export const padOverlays = {
   },
 
   /**
-   * Dismisses all registered `dismissOnLayoutSwitch` overlays and detached selection comment docks.
+   * Dismisses all registered `dismissOnLayoutSwitch` overlays (including passive selection comment docks).
    * Never closes modals and never discards voice notes, drafts, uploads, or reply/edit/comment memory.
    */
   dismissTransient(): void {
     dismissTransient()
-    hideSelectionCommentDock()
   }
 }

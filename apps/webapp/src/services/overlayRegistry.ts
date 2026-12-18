@@ -4,7 +4,7 @@ import { useEffect, useRef } from 'react'
  * - `modal`: Dialog/Modal, alertdialog, native `<dialog>` (PresentQrCode), ChatMediaGallery.
  * - `menu`: ContextMenu, DropdownMenu, MessageHoverMenu.
  * - `popover`: Popover, EmojiPanel, Mention picker, Hyperlink popovers.
- * - `passive`: Hover previews (`TocSectionPreview`). Dismisses on Escape/layout switch; never blocks shortcuts.
+ * - `passive`: Hover previews (`TocSectionPreview`), selection comment dock. Dismisses on Escape/layout switch; never blocks shortcuts.
  */
 export type OverlayLayer = 'modal' | 'menu' | 'popover' | 'passive'
 
@@ -61,17 +61,26 @@ export function hasActiveModal(
   return Boolean(targetDoc?.querySelector?.('dialog[open], [aria-modal="true"]'))
 }
 
+function dismissEntries(layer: OverlayLayer, onlyLayoutSwitch: boolean): void {
+  for (const entry of Array.from(layers[layer])) {
+    if (!entry.dismiss || (onlyLayoutSwitch && !entry.dismissOnLayoutSwitch)) continue
+    try {
+      entry.dismiss()
+    } catch {
+      // Isolate throwing overlay callbacks so sibling dismissals always complete.
+    }
+  }
+}
+
+/** Dismisses all registered overlays in `layer`, isolating throwing callbacks. */
+export function dismissLayer(layer: OverlayLayer): void {
+  dismissEntries(layer, false)
+}
+
 /** Dismisses registered `dismissOnLayoutSwitch` overlays across `menu`, `popover`, and `passive`. */
 export function dismissTransient(): void {
   for (const layer of ['menu', 'popover', 'passive'] as const) {
-    for (const entry of Array.from(layers[layer])) {
-      if (!entry.dismissOnLayoutSwitch || !entry.dismiss) continue
-      try {
-        entry.dismiss()
-      } catch {
-        // Isolate throwing overlay callbacks so sibling dismissals always complete.
-      }
-    }
+    dismissEntries(layer, true)
   }
 }
 
@@ -79,6 +88,7 @@ export const overlayRegistry = {
   register,
   hasLayer,
   hasActiveModal,
+  dismissLayer,
   dismissTransient
 }
 

@@ -1,3 +1,4 @@
+import { overlayRegistry } from '@services/overlayRegistry'
 import {
   CHAT_MIN_HEIGHT,
   CHAT_MIN_WIDTH,
@@ -19,7 +20,6 @@ import { useShallow } from 'zustand/react/shallow'
 
 import {
   dispatchSashRelease,
-  hideSelectionCommentDock,
   type SashInputKind,
   type SashPointerMeta,
   useSashMotion,
@@ -181,7 +181,7 @@ export function useDesktopChatSash(options: { onSnapClose: () => void }): {
         maxSize,
         collapsedSize: 0,
         disableSnapToHide: false,
-        detachCommentDock: isRight,
+        dismissPassiveOverlays: isRight,
         kind,
         pointerMeta,
         onPaint: (painted, intended) => {
@@ -243,7 +243,7 @@ export function useDesktopChatSash(options: { onSnapClose: () => void }): {
     const clamped = Math.round(Math.min(max, Math.max(min, nextSize)))
 
     transitionGate.pulse()
-    if (isRight) hideSelectionCommentDock()
+    if (isRight) overlayRegistry.dismissLayer('passive')
     commitChatSize(isRight, clamped)
   }, [])
 
