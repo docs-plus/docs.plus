@@ -1,8 +1,6 @@
 import { createSingleFlight } from '../../lib/singleFlight'
 import type { BounceType } from '../../types/email.types'
-import type { getSupabaseClient } from '../utils/supabase'
-
-type AdminClient = NonNullable<ReturnType<typeof getSupabaseClient>>
+import type { AdminSupabaseClient } from '../utils/supabase'
 
 const WINDOW_DAYS = 7
 const CACHE_TTL_MS = 60_000
@@ -39,7 +37,7 @@ async function headCount(
   return count ?? 0
 }
 
-async function queryDeliveryHealth7d(supabase: AdminClient): Promise<DeliveryHealth7d> {
+async function queryDeliveryHealth7d(supabase: AdminSupabaseClient): Promise<DeliveryHealth7d> {
   const since = new Date(Date.now() - WINDOW_DAYS * 24 * 60 * 60 * 1000).toISOString()
 
   // Head-only counts over existing indexes: email_queue (status, created_at),
@@ -103,7 +101,7 @@ let cached: { at: number; value: DeliveryHealth7d } | null = null
  * Rolling 7-day deliverability and bell read rate. Cached for a minute and shared
  * between concurrent callers, so a refreshing dashboard cannot stack counts.
  */
-export function getDeliveryHealth7d(supabase: AdminClient): Promise<DeliveryHealth7d> {
+export function getDeliveryHealth7d(supabase: AdminSupabaseClient): Promise<DeliveryHealth7d> {
   if (cached && Date.now() - cached.at < CACHE_TTL_MS) return Promise.resolve(cached.value)
   return healthFlight('health7d', async () => {
     const value = await queryDeliveryHealth7d(supabase)

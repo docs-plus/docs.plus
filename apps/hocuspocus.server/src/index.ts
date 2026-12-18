@@ -10,7 +10,7 @@ import pkg from '../package.json'
 import emailRouter from './api/email'
 import { adminAuthMiddleware } from './api/middleware/adminAuth'
 import { optionalPadReader, requireUser } from './api/middleware/auth'
-import adminRouter from './api/routers/admin.router'
+import { createAdminRouter } from './api/routers/admin.router'
 import documentsRouter from './api/routers/documents.router'
 import healthRouter from './api/routers/health.router'
 import hypermultimediaRouter, {
@@ -29,15 +29,13 @@ import { createInFlightRoutes } from './lib/inFlightRoutes'
 import { captureHttpError } from './lib/instrument'
 import { conversionLogger, logger, restApiLogger } from './lib/logger'
 import { mediaCookieHeader } from './lib/mediaSession'
+import { httpMetricsMiddleware, metricsContentType, metricsText } from './lib/metrics/registry'
 import {
-  httpMetricsMiddleware,
-  metricsContentType,
-  metricsText,
   PUSH_PROMPT_OUTCOMES,
   PUSH_PROMPT_PLATFORMS,
   pushPromptOutcomesTotal,
   seedRestAlertSeries
-} from './lib/metrics'
+} from './lib/metrics/rest'
 import { setPadCardForgetter } from './lib/padLinkCards'
 import { prisma, shutdownDatabase } from './lib/prisma'
 import { createProcessLifecycle } from './lib/processLifecycle'
@@ -284,7 +282,7 @@ const emailSetupModule = emailSetup.init({
   logger: logger.child({ module: 'email-setup' })
 })
 app.route('/api/admin/email/setup', emailSetupModule.router)
-app.route('/api/admin', adminRouter)
+app.route('/api/admin', createAdminRouter())
 const linkMetadataModule = linkMetadata.init({
   redis: getRedisClient(),
   logger: logger.child({ module: 'link-metadata' }),

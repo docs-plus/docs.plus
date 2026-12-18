@@ -31,7 +31,7 @@ import {
   requireUser
 } from '../../src/api/middleware/auth'
 import { createDocumentsRouter } from '../../src/api/routers/documents.router'
-import { updateDocumentFlags } from '../../src/api/services/adminStats.service'
+import { updateDocumentFlags } from '../../src/api/services/adminDocuments.service'
 import * as documentPurgeService from '../../src/api/services/documentPurge.service'
 import { getDocumentTitles } from '../../src/api/services/documents.service'
 import { searchDocuments } from '../../src/api/services/documentSearch.service'

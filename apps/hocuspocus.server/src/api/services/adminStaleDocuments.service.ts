@@ -5,6 +5,7 @@
  */
 
 import { Prisma, type PrismaClient } from '../../generated/prisma/client'
+import { chunkIds, mapWithConcurrency } from '../../lib/concurrency'
 import { adminLogger } from '../../lib/logger'
 import { getSupabaseClient, supabaseRest } from '../utils/supabase'
 import { fetchByIds } from '../utils/supabaseFetchByIds'
@@ -12,6 +13,8 @@ import { purgeDocumentFootprint } from './documentPurge.service'
 
 const MAX_STALE_CANDIDATES = 5000
 export const VIEW_STATS_CHUNK_SIZE = 1000
+export const VIEW_STATS_CHUNK_CONCURRENCY = 4
+export const DRY_RUN_IMPACT_CONCURRENCY = 5
 export const MIN_STALE_AGE_DAYS = 7
 
 /**
@@ -40,14 +43,48 @@ interface ViewStat {
   last_viewed_at?: string | null
 }
 
+/**
+ * Runs bounded-concurrency work fail-closed (#578, #890): the first error flips the shared
+ * abort flag so no remaining items start, and every settled entry is checked so rejected
+ * reasons always rethrow instead of silently dropping work.
+ */
+async function mapFailClosed<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  fn: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  let aborted = false
+  const results = await mapWithConcurrency(
+    items,
+    concurrency,
+    async (item, index) => {
+      try {
+        return await fn(item, index)
+      } catch (err) {
+        aborted = true
+        throw err
+      }
+    },
+    () => aborted
+  )
+  const values: R[] = []
+  for (const result of results) {
+    if (result.status === 'rejected') {
+      throw result.reason
+    }
+    values.push(result.value)
+  }
+  return values
+}
+
 async function fetchViewStatsMap(slugs: string[]): Promise<Map<string, ViewStat>> {
   const map = new Map<string, ViewStat>()
   if (slugs.length === 0) return map
 
-  // POST RPC taking text[] in bounded chunks instead of sequential GET IN-lists.
-  // No catch: a failed read must reject the list and purge (#578).
-  for (let i = 0; i < slugs.length; i += VIEW_STATS_CHUNK_SIZE) {
-    const chunk = slugs.slice(i, i + VIEW_STATS_CHUNK_SIZE)
+  // POST RPC taking text[] in bounded concurrent chunks (#578, #890).
+  // Fail-closed: a failed chunk aborts remaining chunks and rejects the list or purge.
+  const chunks = chunkIds(slugs, VIEW_STATS_CHUNK_SIZE)
+  const chunkRows = await mapFailClosed(chunks, VIEW_STATS_CHUNK_CONCURRENCY, async (chunk) => {
     const res = await supabaseRest('rpc/get_document_view_stats_batch', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -59,7 +96,10 @@ async function fetchViewStatsMap(slugs: string[]): Promise<Map<string, ViewStat>
     if (!res.ok) {
       throw new Error(`View-stats RPC failed with status ${res.status}`)
     }
-    const rows = (await res.json()) as ({ document_slug: string } & ViewStat)[]
+    return (await res.json()) as ({ document_slug: string } & ViewStat)[]
+  })
+
+  for (const rows of chunkRows) {
     for (const v of rows) {
       map.set(v.document_slug, {
         views_7d: v.views_7d || 0,
@@ -407,24 +447,25 @@ export async function bulkDeleteStale(prisma: PrismaClient, slugs: string[], dry
   const supabase = getSupabaseClient()
 
   if (dryRun) {
-    const impact = await Promise.all(
-      purgeableDocs.map(async (doc) => {
-        let chat = { channels: 0, messages: 0, members: 0, mediaBytes: 0, mediaObjects: 0 }
-        if (supabase) {
-          const { data } = await supabase.rpc('get_document_chat_deletion_impact', {
-            p_document_id: doc.documentId
-          })
-          if (data) chat = data as typeof chat
+    const impact = await mapFailClosed(purgeableDocs, DRY_RUN_IMPACT_CONCURRENCY, async (doc) => {
+      let chat = { channels: 0, messages: 0, members: 0, mediaBytes: 0, mediaObjects: 0 }
+      if (supabase) {
+        const { data, error } = await supabase.rpc('get_document_chat_deletion_impact', {
+          p_document_id: doc.documentId
+        })
+        if (error) {
+          throw new Error(`Chat deletion impact RPC failed: ${error.message}`)
         }
-        return {
-          slug: doc.slug,
-          title: doc.title,
-          versions: doc.versionCount,
-          bytes: Number(doc.totalVersionBytes),
-          ...chat
-        }
-      })
-    )
+        if (data) chat = data as typeof chat
+      }
+      return {
+        slug: doc.slug,
+        title: doc.title,
+        versions: doc.versionCount,
+        bytes: Number(doc.totalVersionBytes),
+        ...chat
+      }
+    })
     return {
       dryRun: true,
       documentsFound: purgeableDocs.length,

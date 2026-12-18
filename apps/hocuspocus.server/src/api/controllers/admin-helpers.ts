@@ -61,6 +61,18 @@ export function unwrapSettledRpc<T>(
   return res.value.data as T
 }
 
+export function unwrapSettledValue<T>(
+  res: PromiseSettledResult<T>,
+  section: string,
+  errors: string[],
+  scope: string
+): T | null {
+  if (res.status === 'fulfilled') return res.value
+  adminLogger.error({ err: res.reason, section }, `${scope} section failed`)
+  errors.push(section)
+  return null
+}
+
 export interface RawPushQueueStats {
   queue_length: number
   oldest_message_age_seconds: number

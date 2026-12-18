@@ -1,8 +1,6 @@
 import { isRecord } from '../../lib/isRecord'
 import { maskEmail } from '../../lib/maskEmail'
-import type { getSupabaseClient } from '../utils/supabase'
-
-type AdminClient = NonNullable<ReturnType<typeof getSupabaseClient>>
+import type { AdminSupabaseClient } from '../utils/supabase'
 
 export interface DisableFailedSubsParams {
   minFailures: number
@@ -32,7 +30,7 @@ export type UnsuppressBouncedUserResult =
   | { status: 'error'; error: unknown }
 
 export async function disableFailedSubscriptions(
-  client: AdminClient,
+  client: AdminSupabaseClient,
   params: DisableFailedSubsParams
 ): Promise<{ error: unknown } | { result: DisableFailedSubsResult }> {
   const { data, error } = await client.rpc('disable_failed_subscriptions', {
@@ -52,7 +50,7 @@ export async function disableFailedSubscriptions(
 }
 
 export async function deleteInactiveSubscriptions(
-  client: AdminClient,
+  client: AdminSupabaseClient,
   subscriptionIds: string[] | null
 ): Promise<{ error: unknown } | { result: DeleteInactiveSubsResult }> {
   const { data, error } = await client.rpc('delete_inactive_push_subscriptions', {
@@ -75,7 +73,7 @@ export async function deleteInactiveSubscriptions(
  * rows intact for audit history and returns `not_found` for missing or erased accounts.
  */
 export async function unsuppressBouncedUser(
-  client: AdminClient,
+  client: AdminSupabaseClient,
   userId: string,
   now: Date = new Date()
 ): Promise<UnsuppressBouncedUserResult> {
@@ -120,4 +118,48 @@ export async function unsuppressBouncedUser(
     previous_email_enabled: previousEmailEnabled,
     masked_email: typeof user.email === 'string' && user.email ? maskEmail(user.email) : null
   }
+}
+
+export async function listRecentPushActivity(supabase: AdminSupabaseClient, limit: number) {
+  const { data, error } = await supabase
+    .from('push_subscriptions')
+    .select('id, user_id, device_name, platform, is_active, failed_count, last_used_at, created_at')
+    .not('last_used_at', 'is', null)
+    .order('last_used_at', { ascending: false })
+    .limit(limit)
+
+  if (error) throw error
+  const rows = data ?? []
+  const userIds = [...new Set(rows.map((r) => r.user_id).filter(Boolean) as string[])]
+
+  const userMap = new Map<
+    string,
+    { username: string | null; email: string | null; full_name: string | null }
+  >()
+  if (userIds.length > 0) {
+    const { data: userRows } = await supabase
+      .from('users')
+      .select('id, username, email, full_name')
+      .in('id', userIds)
+    for (const u of userRows ?? []) {
+      userMap.set(u.id, { username: u.username, email: u.email, full_name: u.full_name })
+    }
+  }
+
+  return rows.map((r) => {
+    const u = r.user_id ? userMap.get(r.user_id) : null
+    return {
+      id: r.id,
+      user_id: r.user_id,
+      username: u?.username ?? null,
+      email: u?.email ?? null,
+      full_name: u?.full_name ?? null,
+      device_name: r.device_name,
+      platform: r.platform,
+      is_active: r.is_active,
+      failed_count: r.failed_count,
+      last_used_at: r.last_used_at,
+      created_at: r.created_at
+    }
+  })
 }

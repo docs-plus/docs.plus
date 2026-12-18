@@ -4,6 +4,8 @@ import { getServiceRoleClient, SUPABASE_FETCH_TIMEOUT_MS } from '../../lib/supab
 /** Service-role Supabase client (bypasses RLS); memoized. Null if not configured. */
 export const getSupabaseClient = getServiceRoleClient
 
+export type AdminSupabaseClient = NonNullable<ReturnType<typeof getSupabaseClient>>
+
 /**
  * PostgREST fetch with the service-role key merged into the headers (extra
  * headers win on conflict). Null when the service-role key is not configured.

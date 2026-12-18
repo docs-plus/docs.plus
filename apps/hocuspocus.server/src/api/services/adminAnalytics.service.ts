@@ -4,9 +4,7 @@
  */
 
 import { Prisma, type PrismaClient } from '../../generated/prisma/client'
-import { getSupabaseClient } from '../utils/supabase'
-
-type AdminClient = NonNullable<ReturnType<typeof getSupabaseClient>>
+import type { AdminSupabaseClient } from '../utils/supabase'
 
 async function metaMapForSlugs(
   prisma: PrismaClient,
@@ -22,7 +20,7 @@ async function metaMapForSlugs(
 }
 
 export async function getTopViewedDocuments(
-  supabase: AdminClient,
+  supabase: AdminSupabaseClient,
   prisma: PrismaClient,
   limit: number,
   days: number

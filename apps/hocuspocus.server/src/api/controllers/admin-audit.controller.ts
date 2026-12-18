@@ -1,7 +1,5 @@
-import { mapWithConcurrency } from '../../lib/concurrency'
 import { discardEmailDlqEntry, listEmailDlqEntries, replayEmailDlqEntry } from '../../lib/email/dlq'
 import { adminLogger } from '../../lib/logger'
-import { maskEmail } from '../../lib/maskEmail'
 import type {
   AdminReasonBody,
   AuditEmailBouncesQuery,
@@ -16,6 +14,7 @@ import type {
   GhostCleanupAnonymousInput,
   GhostSummaryQuery,
   MediaStorageQuery,
+  PushActivityQuery,
   StaleDocumentsQuery,
   UserIdParamInput
 } from '../../schemas/admin.schema'
@@ -28,27 +27,19 @@ import * as stale from '../services/adminStaleDocuments.service'
 import { getSupabaseClient } from '../utils/supabase'
 import { rpcRoute, valid } from './admin-helpers'
 
-const ANONYMOUS_CLEANUP_CONCURRENCY = 5
+export async function getPushRecentActivity(c: AppContext) {
+  const supabase = getSupabaseClient()
+  if (!supabase) return c.json({ error: 'Supabase not configured' }, 500)
 
-export const getNotificationHealth = rpcRoute({
-  rpc: 'get_notification_health',
-  logMsg: 'Failed to get notification health',
-  errMsg: 'Failed to fetch notification health'
-})
+  const { limit } = valid<PushActivityQuery>(c, 'query')
 
-export const getPushFailureSummary = rpcRoute({
-  rpc: 'get_push_failure_summary',
-  fallback: [],
-  logMsg: 'Failed to get push failure summary',
-  errMsg: 'Failed to fetch push failure summary'
-})
-
-export const getEmailFailureSummary = rpcRoute({
-  rpc: 'get_email_failure_summary',
-  fallback: [],
-  logMsg: 'Failed to get email failure summary',
-  errMsg: 'Failed to fetch email failure summary'
-})
+  try {
+    return c.json(await notificationFailures.listRecentPushActivity(supabase, limit))
+  } catch (error) {
+    adminLogger.error({ err: error }, 'Failed to fetch push recent activity')
+    return c.json({ error: 'Failed to fetch recent push activity' }, 500)
+  }
+}
 
 export const getFailedPushSubscriptions = rpcRoute({
   rpc: 'get_failed_push_subscriptions',
@@ -435,27 +426,17 @@ export async function resendGhostConfirmation(c: AppContext) {
 
   try {
     const { id: userId } = valid<UserIdParamInput>(c, 'param')
-    const { data, error: lookupError } = await adminAuth.auth.admin.getUserById(userId)
-    if (lookupError && lookupError.status !== 404) throw lookupError
-    if (lookupError || !data.user) return c.json({ error: 'User not found' }, 404)
-
-    const authUser = data.user as ghost.AuthUser
-    const ghostType = ghost.classifyGhost(authUser, 0)
-    if (
-      !authUser.email ||
-      (ghostType !== 'unconfirmed_magic_link' && ghostType !== 'stale_unconfirmed')
-    ) {
+    const result = await ghost.resendGhostConfirmation(adminAuth, userId)
+    if (result.status === 'not_found') return c.json({ error: 'User not found' }, 404)
+    if (result.status === 'not_pending') {
       return c.json({ error: 'User does not have a pending email confirmation' }, 409)
     }
-
-    const { error } = await adminAuth.auth.resend({ type: 'signup', email: authUser.email })
-    if (error) throw error
 
     setAdminAuditMeta(c, {
       action: 'ghost.resend_confirmation',
       targetType: 'user',
       targetId: userId,
-      diff: { email: maskEmail(authUser.email), ghostType }
+      diff: { email: result.maskedEmail, ghostType: result.ghostType }
     })
     return c.json({ success: true })
   } catch (error) {
@@ -470,26 +451,16 @@ export async function cleanupAnonymousSessions(c: AppContext) {
 
   try {
     const { minAgeDays, reason } = valid<GhostCleanupAnonymousInput>(c, 'json')
-    const { ids, totalMatching } = await ghost.fetchStaleAnonymousIds(adminAuth, minAgeDays, 50)
+    const result = await ghost.cleanupAnonymousSessions(adminAuth, minAgeDays)
 
-    const settled = await mapWithConcurrency(ids, ANONYMOUS_CLEANUP_CONCURRENCY, (userId) =>
-      adminAuth.auth.admin.deleteUser(userId)
-    )
-    const results = { deleted: 0, failed: 0 }
-    for (const outcome of settled) {
-      if (outcome.status === 'fulfilled' && !outcome.value.error) results.deleted++
-      else results.failed++
-    }
-
-    const remaining = Math.max(0, totalMatching - ids.length)
     setAdminAuditMeta(c, {
       action: 'ghost.cleanup_anonymous',
       targetType: 'user',
-      count: results.deleted,
-      diff: { minAgeDays, failed: results.failed, remaining },
+      count: result.deleted,
+      diff: { minAgeDays, failed: result.failed, remaining: result.remaining },
       reason
     })
-    return c.json({ success: true, ...results, remaining })
+    return c.json({ success: true, ...result })
   } catch (error) {
     adminLogger.error({ err: error }, 'Failed to cleanup anonymous sessions')
     return c.json({ error: 'Failed to cleanup' }, 500)

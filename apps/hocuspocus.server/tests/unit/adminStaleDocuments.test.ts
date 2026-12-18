@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 
 import {
   bulkDeleteStale,
+  DRY_RUN_IMPACT_CONCURRENCY,
+  VIEW_STATS_CHUNK_CONCURRENCY,
   VIEW_STATS_CHUNK_SIZE
 } from '../../src/api/services/adminStaleDocuments.service'
 import * as documentPurgeService from '../../src/api/services/documentPurge.service'
@@ -151,6 +153,185 @@ describe('bulkDeleteStale over more ids than one read carries', () => {
         'status 502'
       )
       expect(purgeSpy).not.toHaveBeenCalled()
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  })
+})
+
+describe('bulkDeleteStale bounded concurrency and fail-closed abort', () => {
+  // 6 chunks (> VIEW_STATS_CHUNK_CONCURRENCY of 4) so concurrency cap and early abort are observable.
+  const chunkCount = VIEW_STATS_CHUNK_CONCURRENCY + 2
+  const manyChunkCandidates = Array.from(
+    { length: VIEW_STATS_CHUNK_SIZE * (chunkCount - 1) + 10 },
+    (_, i) => ({
+      ...oldCandidate,
+      id: i + 1,
+      slug: `chunk-pad-${i}`,
+      documentId: `CHUNK-DOC-${i}`
+    })
+  )
+  const manyChunksPrisma = {
+    documentMetadata: {
+      findMany: async () => manyChunkCandidates
+    }
+  } as unknown as PrismaClient
+
+  test('bounds view-stats RPC fan-out to VIEW_STATS_CHUNK_CONCURRENCY (4)', async () => {
+    let active = 0
+    let peak = 0
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async () => {
+      active++
+      peak = Math.max(peak, active)
+      await Bun.sleep(10)
+      active--
+      return new Response('[]', { status: 200 })
+    }) as unknown as typeof fetch)
+
+    try {
+      const result = await bulkDeleteStale(manyChunksPrisma, [manyChunkCandidates[0].slug], false)
+      expect(fetchSpy).toHaveBeenCalledTimes(chunkCount)
+      expect(peak).toBeGreaterThan(1)
+      expect(peak).toBeLessThanOrEqual(VIEW_STATS_CHUNK_CONCURRENCY)
+      expect(result.deleted).toBe(1)
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  })
+
+  test('aborts remaining view-stats chunks on first failure and purges nothing', async () => {
+    let dispatched = 0
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async () => {
+      const current = ++dispatched
+      if (current === 2) {
+        return new Response('[]', { status: 503 })
+      }
+      await Bun.sleep(15)
+      return new Response('[]', { status: 200 })
+    }) as unknown as typeof fetch)
+
+    try {
+      await expect(
+        bulkDeleteStale(manyChunksPrisma, [manyChunkCandidates[0].slug], false)
+      ).rejects.toThrow('status 503')
+      expect(purgeSpy).not.toHaveBeenCalled()
+      // Only the first concurrent wave (<= 4 chunks) should start; chunks 5-6 must not fire.
+      expect(dispatched).toBeLessThanOrEqual(VIEW_STATS_CHUNK_CONCURRENCY)
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  })
+
+  const dryRunCount = DRY_RUN_IMPACT_CONCURRENCY * 2 + 2
+  const dryRunCandidates = Array.from({ length: dryRunCount }, (_, i) => ({
+    ...oldCandidate,
+    id: i + 1,
+    slug: `dry-pad-${i}`,
+    documentId: `DRY-DOC-${i}`
+  }))
+  const dryRunPrisma = {
+    documentMetadata: {
+      findMany: async () => dryRunCandidates
+    }
+  } as unknown as PrismaClient
+
+  test('bounds dryRun chat-impact RPC fan-out to DRY_RUN_IMPACT_CONCURRENCY (5) and preserves order', async () => {
+    let activeImpact = 0
+    let peakImpact = 0
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
+      input: RequestInfo | URL,
+      init?: RequestInit
+    ) => {
+      const url =
+        typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.includes('get_document_view_stats_batch')) {
+        return new Response('[]', { status: 200 })
+      }
+      if (url.includes('get_document_chat_deletion_impact')) {
+        activeImpact++
+        peakImpact = Math.max(peakImpact, activeImpact)
+        const parsed = JSON.parse(String(init?.body ?? '{}')) as { p_document_id: string }
+        const index = Number(parsed.p_document_id.replace('DRY-DOC-', ''))
+        await Bun.sleep(10)
+        activeImpact--
+        return new Response(
+          JSON.stringify({
+            channels: 1,
+            messages: index,
+            members: 2,
+            mediaBytes: 0,
+            mediaObjects: 0
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`)
+    }) as unknown as typeof fetch)
+
+    try {
+      const result = await bulkDeleteStale(
+        dryRunPrisma,
+        dryRunCandidates.map((c) => c.slug),
+        true
+      )
+      expect(result.dryRun).toBe(true)
+      expect(purgeSpy).not.toHaveBeenCalled()
+      expect(peakImpact).toBeGreaterThan(1)
+      expect(peakImpact).toBeLessThanOrEqual(DRY_RUN_IMPACT_CONCURRENCY)
+      expect('impact' in result && result.impact.map((item) => item.slug)).toEqual(
+        dryRunCandidates.map((c) => c.slug)
+      )
+      expect('impact' in result && result.impact.map((item) => item.messages)).toEqual(
+        dryRunCandidates.map((_, i) => i)
+      )
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  })
+
+  test('aborts remaining dryRun chat-impact calls and rejects when one RPC fails', async () => {
+    let impactDispatched = 0
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
+      input: RequestInfo | URL
+    ) => {
+      const url =
+        typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.includes('get_document_view_stats_batch')) {
+        return new Response('[]', { status: 200 })
+      }
+      if (url.includes('get_document_chat_deletion_impact')) {
+        const current = ++impactDispatched
+        if (current === 2) {
+          return new Response(JSON.stringify({ message: 'rpc timeout' }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json' }
+          })
+        }
+        await Bun.sleep(15)
+        return new Response(
+          JSON.stringify({
+            channels: 0,
+            messages: 0,
+            members: 0,
+            mediaBytes: 0,
+            mediaObjects: 0
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`)
+    }) as unknown as typeof fetch)
+
+    try {
+      await expect(
+        bulkDeleteStale(
+          dryRunPrisma,
+          dryRunCandidates.map((c) => c.slug),
+          true
+        )
+      ).rejects.toThrow('rpc timeout')
+      expect(purgeSpy).not.toHaveBeenCalled()
+      expect(impactDispatched).toBeLessThanOrEqual(DRY_RUN_IMPACT_CONCURRENCY)
     } finally {
       fetchSpy.mockRestore()
     }

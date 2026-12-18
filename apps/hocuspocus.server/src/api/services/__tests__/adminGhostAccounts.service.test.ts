@@ -10,9 +10,11 @@ import type {
   UnfinishedErasure
 } from '../adminGhostAccounts.service'
 import {
+  cleanupAnonymousSessions,
   eraseAccounts,
   erasureFailureText,
   isUnfinishedErasure,
+  resendGhostConfirmation,
   supabaseAccountStore
 } from '../adminGhostAccounts.service'
 
@@ -508,6 +510,188 @@ describe('supabaseAccountStore — erasure hygiene (#856)', () => {
       id: 'u1',
       status: 'incomplete',
       steps: ['document grant removal']
+    })
+  })
+})
+
+describe('resendGhostConfirmation', () => {
+  type ResendMockOptions = {
+    getUserById: () => Promise<{
+      data: { user: AuthUser | null }
+      error: { status?: number; message: string } | null
+    }>
+    resend?: (args: {
+      type: string
+      email: string
+    }) => Promise<{ error: { message: string } | null }>
+  }
+
+  function makeAuthClient(opts: ResendMockOptions) {
+    const resendCalls: Array<{ type: string; email: string }> = []
+    const client = {
+      auth: {
+        admin: {
+          getUserById: opts.getUserById
+        },
+        resend: async (args: { type: string; email: string }) => {
+          resendCalls.push(args)
+          return opts.resend ? opts.resend(args) : { error: null }
+        }
+      }
+    } as unknown as Parameters<typeof resendGhostConfirmation>[0]
+    return { client, resendCalls }
+  }
+
+  test('returns not_found on 404 error or missing user and never calls resend', async () => {
+    const notFoundErr = makeAuthClient({
+      getUserById: async () => ({
+        data: { user: null },
+        error: { status: 404, message: 'not found' }
+      })
+    })
+    expect(await resendGhostConfirmation(notFoundErr.client, 'u-404')).toEqual({
+      status: 'not_found'
+    })
+    expect(notFoundErr.resendCalls).toEqual([])
+
+    const nullUser = makeAuthClient({
+      getUserById: async () => ({ data: { user: null }, error: null })
+    })
+    expect(await resendGhostConfirmation(nullUser.client, 'u-null')).toEqual({
+      status: 'not_found'
+    })
+    expect(nullUser.resendCalls).toEqual([])
+  })
+
+  test('throws on non-404 lookup error', async () => {
+    const { client, resendCalls } = makeAuthClient({
+      getUserById: async () => ({
+        data: { user: null },
+        error: { status: 500, message: 'auth outage' }
+      })
+    })
+    await expect(resendGhostConfirmation(client, 'u-500')).rejects.toEqual({
+      status: 500,
+      message: 'auth outage'
+    })
+    expect(resendCalls).toEqual([])
+  })
+
+  test('returns not_pending for active user or user without email and never calls resend', async () => {
+    const confirmed = makeAuthClient({
+      getUserById: async () => ({ data: { user: activeUser('u-active', 'a@b.test') }, error: null })
+    })
+    expect(await resendGhostConfirmation(confirmed.client, 'u-active')).toEqual({
+      status: 'not_pending'
+    })
+    expect(confirmed.resendCalls).toEqual([])
+
+    const noEmail = makeAuthClient({
+      getUserById: async () => ({ data: { user: ghostUser('u-no-email') }, error: null })
+    })
+    expect(await resendGhostConfirmation(noEmail.client, 'u-no-email')).toEqual({
+      status: 'not_pending'
+    })
+    expect(noEmail.resendCalls).toEqual([])
+  })
+
+  test('resends signup confirmation and returns masked email with ghostType; throws on resend error', async () => {
+    const recentUnconfirmed: AuthUser = {
+      id: 'u-recent',
+      email: 'alice@example.com',
+      created_at: new Date().toISOString(),
+      app_metadata: { provider: 'email' }
+    }
+    const ok = makeAuthClient({
+      getUserById: async () => ({ data: { user: recentUnconfirmed }, error: null })
+    })
+    expect(await resendGhostConfirmation(ok.client, 'u-recent')).toEqual({
+      status: 'sent',
+      maskedEmail: 'a***@example.com',
+      ghostType: 'unconfirmed_magic_link'
+    })
+    expect(ok.resendCalls).toEqual([{ type: 'signup', email: 'alice@example.com' }])
+
+    const stale = makeAuthClient({
+      getUserById: async () => ({
+        data: { user: ghostUser('u-stale', 'bob@example.com') },
+        error: null
+      }),
+      resend: async () => ({ error: { message: 'rate limited' } })
+    })
+    await expect(resendGhostConfirmation(stale.client, 'u-stale')).rejects.toEqual({
+      message: 'rate limited'
+    })
+  })
+})
+
+describe('cleanupAnonymousSessions', () => {
+  test('counts partial delete failures, clamps remaining at 0, and bypasses ghostDeleteRefusal', async () => {
+    const deletedIds: string[] = []
+    let touchedAdminUsers = false
+    let touchedGetUserById = false
+
+    const client = {
+      rpc: async (_fn: string, args: { p_min_age_days: number; p_limit: number }) => {
+        expect(args).toEqual({ p_min_age_days: 90, p_limit: 50 })
+        return {
+          data: [
+            { user_id: 'anon-1', total_matching: 10 },
+            { user_id: 'anon-2', total_matching: 10 },
+            { user_id: 'anon-3', total_matching: 10 }
+          ],
+          error: null
+        }
+      },
+      from: () => {
+        touchedAdminUsers = true
+        throw new Error('should not query tables')
+      },
+      auth: {
+        admin: {
+          getUserById: async () => {
+            touchedGetUserById = true
+            throw new Error('should not call getUserById')
+          },
+          deleteUser: async (id: string) => {
+            deletedIds.push(id)
+            if (id === 'anon-2') return { error: { message: 'delete failed' } }
+            if (id === 'anon-3') throw new Error('network drop')
+            return { error: null }
+          }
+        }
+      }
+    } as unknown as Parameters<typeof cleanupAnonymousSessions>[0]
+
+    expect(await cleanupAnonymousSessions(client, 90)).toEqual({
+      deleted: 1,
+      failed: 2,
+      remaining: 7
+    })
+    expect(deletedIds).toEqual(['anon-1', 'anon-2', 'anon-3'])
+    expect(touchedAdminUsers).toBe(false)
+    expect(touchedGetUserById).toBe(false)
+
+    // Clamps remaining to 0 when totalMatching < ids.length.
+    const clampedClient = {
+      rpc: async () => ({
+        data: [
+          { user_id: 'anon-a', total_matching: 1 },
+          { user_id: 'anon-b', total_matching: 1 }
+        ],
+        error: null
+      }),
+      auth: {
+        admin: {
+          deleteUser: async () => ({ error: null })
+        }
+      }
+    } as unknown as Parameters<typeof cleanupAnonymousSessions>[0]
+
+    expect(await cleanupAnonymousSessions(clampedClient, 30, 10)).toEqual({
+      deleted: 2,
+      failed: 0,
+      remaining: 0
     })
   })
 })

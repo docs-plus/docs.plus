@@ -5,7 +5,6 @@ import {
   auditEmailBouncesQuerySchema,
   auditFailedSubsQuerySchema,
   bulkDeleteSchema,
-  daysQuerySchema,
   deleteDocumentSchema,
   deleteInactiveSubsSchema,
   digestSettingsBodySchema,
@@ -22,12 +21,10 @@ import {
   mediaStorageQuerySchema,
   numericIdParamSchema,
   overviewQuerySchema,
-  paginationQuerySchema,
   pushActivityQuerySchema,
   setAdminRoleSchema,
   slugParamSchema,
   staleDocumentsQuerySchema,
-  trendQuerySchema,
   updateDocumentSchema,
   userIdParamSchema
 } from '../../../../schemas/admin.schema'
@@ -85,28 +82,7 @@ const routes: AdminRoute[] = [
     summary: 'Composite notification delivery summary',
     group: 'Delivery',
     description:
-      'Returns notification health, push subscription breakdown, push pgmq metrics, worker VAPID health, notification category counts, 7-day send logs, email DLQ depth, rolling 7-day deliverability (sent, bounce and spam complaint rates) and bell read rate, opt-out counts since this server started (per-document unfollow against global categories), and failure summaries in one call. Aggregate counts only.'
-  },
-  {
-    path: '/stats',
-    method: 'get',
-    id: 'adminGetDashboardStats',
-    summary: 'Document aggregate stats',
-    group: 'Overview'
-  },
-  {
-    path: '/stats/platform',
-    method: 'get',
-    id: 'adminGetPlatformStats',
-    summary: 'Platform counts for users, channels, messages, and notifications',
-    group: 'Overview'
-  },
-  {
-    path: '/stats/notifications',
-    method: 'get',
-    id: 'adminGetNotificationStats',
-    summary: 'Notification totals and per-category counts',
-    group: 'Delivery'
+      'Returns notification health, push subscription breakdown, push pgmq metrics, worker VAPID health, notification category counts, 7-day send logs, email DLQ depth, rolling 7-day deliverability (sent, bounce and spam complaint rates) and bell read rate, rolling 7-day UTC opt-out counts from Redis with process-lifetime fallback (per-document unfollow against global categories), and failure summaries in one call. Aggregate counts only.'
   },
   {
     path: '/email/digest-grouping',
@@ -141,13 +117,6 @@ const routes: AdminRoute[] = [
     }
   },
   {
-    path: '/stats/push/pipeline',
-    method: 'get',
-    id: 'adminGetPushPipeline',
-    summary: 'Push queue and subscription pipeline stats',
-    group: 'Delivery'
-  },
-  {
     path: '/push/gateway',
     method: 'get',
     id: 'adminGetPushGateway',
@@ -171,13 +140,6 @@ const routes: AdminRoute[] = [
     summary: 'List users with inline document counts, admin flags, and delivery flags',
     group: 'Users',
     query: listUsersQuerySchema
-  },
-  {
-    path: '/users/admins',
-    method: 'get',
-    id: 'adminGetAdminUserIds',
-    summary: 'All admin user ids',
-    group: 'Users'
   },
   {
     path: '/users/{id}',
@@ -291,78 +253,12 @@ const routes: AdminRoute[] = [
     pathSchema: numericIdParamSchema
   },
   {
-    path: '/stats/views',
-    method: 'get',
-    id: 'adminGetViewsSummary',
-    summary: 'Overall document view summary (aligned UTC windows)',
-    group: 'Overview'
-  },
-  {
-    path: '/stats/views/top',
-    method: 'get',
-    id: 'adminGetTopViewedDocuments',
-    summary: 'Top viewed documents',
-    group: 'Overview',
-    query: paginationQuerySchema
-  },
-  {
-    path: '/stats/views/trend',
-    method: 'get',
-    id: 'adminGetViewsTrend',
-    summary: 'Daily view trend series',
-    group: 'Overview',
-    query: trendQuerySchema
-  },
-  {
-    path: '/stats/user-lifecycle',
-    method: 'get',
-    id: 'adminGetUserLifecycleSegments',
-    summary: 'User lifecycle segments',
-    group: 'Overview'
-  },
-  {
-    path: '/stats/active-users',
-    method: 'get',
-    id: 'adminGetActiveUsersSummary',
-    summary: 'Direct 7d and 30d active chatter, reader, and seen-recently counts',
-    group: 'Overview'
-  },
-  {
-    path: '/stats/signups-trend',
-    method: 'get',
-    id: 'adminGetSignupsTrend',
-    summary: 'Daily signups trend',
-    group: 'Overview',
-    query: daysQuerySchema
-  },
-  {
     path: '/audit/media-storage',
     method: 'get',
     id: 'adminListMediaStorage',
     summary: 'Paginated per-workspace chat media usage enriched with pad slugs',
     group: 'Documents',
     query: mediaStorageQuerySchema
-  },
-  {
-    path: '/audit/notifications/health',
-    method: 'get',
-    id: 'adminGetNotificationHealth',
-    summary: 'Combined push and email delivery health metrics',
-    group: 'Delivery'
-  },
-  {
-    path: '/audit/notifications/push-failures',
-    method: 'get',
-    id: 'adminGetPushFailureSummary',
-    summary: 'Push failure breakdown by error category and platform',
-    group: 'Delivery'
-  },
-  {
-    path: '/audit/notifications/email-failures',
-    method: 'get',
-    id: 'adminGetEmailFailureSummary',
-    summary: 'Email failure and bounce breakdown',
-    group: 'Delivery'
   },
   {
     path: '/audit/notifications/failed-subscriptions',

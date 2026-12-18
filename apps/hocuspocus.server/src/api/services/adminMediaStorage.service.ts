@@ -13,9 +13,7 @@ import {
   type WorkspaceMediaStorageSummary,
   workspaceMediaStorageSummarySchema
 } from '../../schemas/admin.schema'
-import { getSupabaseClient } from '../utils/supabase'
-
-type AdminClient = NonNullable<ReturnType<typeof getSupabaseClient>>
+import type { AdminSupabaseClient } from '../utils/supabase'
 
 export type { MediaStorageQuery, WorkspaceMediaStorageStat, WorkspaceMediaStorageSummary }
 
@@ -36,7 +34,7 @@ type SummaryResult =
 
 /** Used by workerMetricsSampler to publish max workspace usage percent to Prometheus. */
 export async function fetchFleetRows(
-  supabase: AdminClient
+  supabase: AdminSupabaseClient
 ): Promise<
   { status: 'ok'; data: WorkspaceMediaStorageStat[] } | { status: 'error'; message: string }
 > {
@@ -59,7 +57,9 @@ export async function fetchFleetRows(
   return { status: 'ok', data: rows }
 }
 
-export async function getMediaStorageSummary(supabase: AdminClient): Promise<SummaryResult> {
+export async function getMediaStorageSummary(
+  supabase: AdminSupabaseClient
+): Promise<SummaryResult> {
   const { data, error } = await supabase.rpc('get_workspace_media_storage_summary')
   if (error) return { status: 'error', message: error.message }
 
@@ -75,7 +75,7 @@ interface MediaListRpcRow extends WorkspaceMediaStorageStat {
 }
 
 export async function listMediaStorage(
-  supabase: AdminClient,
+  supabase: AdminSupabaseClient,
   prisma: PrismaClient,
   query: MediaStorageQuery
 ): Promise<ListResult> {

@@ -66,20 +66,6 @@ export const deleteDocumentSchema = z.object({
   reason: z.string().trim().max(300).optional()
 })
 
-export const paginationQuerySchema = z.object({
-  limit: z.coerce.number().int().min(1).max(100).optional().default(10),
-  days: z.coerce.number().int().min(1).max(90).optional().default(7)
-})
-
-export const trendQuerySchema = z.object({
-  slug: z.string().optional(),
-  days: z.coerce.number().int().min(1).max(90).optional().default(30)
-})
-
-export const daysQuerySchema = z.object({
-  days: z.coerce.number().int().min(1).max(90).optional().default(30)
-})
-
 export const staleDocumentsQuerySchema = z.object({
   page: z.coerce.number().int().min(1).optional().default(1),
   limit: z.coerce.number().int().min(1).max(100).optional().default(20),
@@ -155,6 +141,7 @@ export const ghostAccountsQuerySchema = z.object({
       'never_signed_in',
       'stale_anonymous',
       'anonymous_session',
+      'all_anonymous',
       'orphaned_auth'
     ])
     .optional(),

@@ -1,5 +1,6 @@
 import { adminLogger } from '../../lib/logger'
 import { getRedisClient } from '../../lib/redis'
+import { createSingleFlight } from '../../lib/singleFlight'
 import { MCP_USAGE_MAX_DAYS, readMcpUsage } from '../../modules/mcp/infra/usageStore'
 import type { McpUsage } from '../../modules/mcp/types'
 import { getSupabaseClient } from '../utils/supabase'
@@ -16,11 +17,11 @@ type OAuthClientRecord = {
   redirect_uris: string[]
 }
 
-let oauthClientsCache: { expiresAt: number; value: OAuthClientRecord[] | null } | null = null
-let oauthClientsInFlight: Promise<OAuthClientRecord[] | null> | null = null
+let oauthClientsCache: { expiresAt: number; value: OAuthClientRecord[] } | null = null
+const oauthClientsFlight = createSingleFlight<OAuthClientRecord[] | null>()
 
-const mcpUsageCache = new Map<number, { expiresAt: number; value: McpUsage | null }>()
-const mcpUsageInFlight = new Map<number, Promise<McpUsage | null>>()
+const mcpUsageCache = new Map<number, { expiresAt: number; value: McpUsage }>()
+const mcpUsageFlight = createSingleFlight<McpUsage | null>()
 
 const originOf = (uri: string): string | null => {
   try {
@@ -42,9 +43,8 @@ async function listOAuthClients(): Promise<OAuthClientRecord[] | null> {
   if (oauthClientsCache && oauthClientsCache.expiresAt > now) {
     return oauthClientsCache.value
   }
-  if (oauthClientsInFlight) return oauthClientsInFlight
 
-  oauthClientsInFlight = (async () => {
+  return oauthClientsFlight('oauth-clients', async () => {
     const supabase = getSupabaseClient()
     if (!supabase) return null
     const { data, error } = await supabase.auth.admin.oauth.listClients({
@@ -63,11 +63,7 @@ async function listOAuthClients(): Promise<OAuthClientRecord[] | null> {
     }
     oauthClientsCache = { expiresAt: Date.now() + OAUTH_CLIENTS_TTL_MS, value: clients }
     return clients
-  })().finally(() => {
-    oauthClientsInFlight = null
   })
-
-  return oauthClientsInFlight
 }
 
 async function readMcpUsageCached(days: number): Promise<McpUsage | null> {
@@ -75,22 +71,13 @@ async function readMcpUsageCached(days: number): Promise<McpUsage | null> {
   const hit = mcpUsageCache.get(days)
   if (hit && hit.expiresAt > now) return hit.value
 
-  const existing = mcpUsageInFlight.get(days)
-  if (existing) return existing
-
-  const promise = readMcpUsage(getRedisClient(), days)
-    .then((value) => {
-      if (value !== null) {
-        mcpUsageCache.set(days, { expiresAt: Date.now() + MCP_USAGE_TTL_MS, value })
-      }
-      return value
-    })
-    .finally(() => {
-      mcpUsageInFlight.delete(days)
-    })
-
-  mcpUsageInFlight.set(days, promise)
-  return promise
+  return mcpUsageFlight(String(days), async () => {
+    const value = await readMcpUsage(getRedisClient(), days)
+    if (value !== null) {
+      mcpUsageCache.set(days, { expiresAt: Date.now() + MCP_USAGE_TTL_MS, value })
+    }
+    return value
+  })
 }
 
 function summarizeMcpErrors(usage: McpUsage | null) {

@@ -1,9 +1,7 @@
 import type { PrismaClient } from '../../generated/prisma/client'
 import type { ListUsersQuery } from '../../schemas/admin.schema'
-import { getSupabaseClient } from '../utils/supabase'
+import type { AdminSupabaseClient } from '../utils/supabase'
 import { getUserDocumentCountsForIds } from './adminStats.service'
-
-type AdminClient = NonNullable<ReturnType<typeof getSupabaseClient>>
 
 interface ListAdminUsersRow {
   id: string
@@ -26,7 +24,7 @@ interface ListAdminUsersRow {
 
 export async function listUsers(
   prisma: PrismaClient,
-  supabase: AdminClient,
+  supabase: AdminSupabaseClient,
   query: ListUsersQuery
 ) {
   const offset = (query.page - 1) * query.limit
@@ -77,8 +75,17 @@ export async function listUsers(
   }
 }
 
-export async function getUserDetail(prisma: PrismaClient, supabase: AdminClient, userId: string) {
-  const [userRes, adminRes, authRes, pushRes, ownedDocs, workspaceMembersRes] =
+interface OwnedDocCountsRow {
+  live_count: bigint
+  trashed_count: bigint
+}
+
+export async function getUserDetail(
+  prisma: PrismaClient,
+  supabase: AdminSupabaseClient,
+  userId: string
+) {
+  const [userRes, adminRes, authRes, pushRes, ownedDocs, ownedDocCounts, workspaceMembersRes] =
     await Promise.allSettled([
       supabase
         .from('users')
@@ -118,6 +125,13 @@ export async function getUserDetail(prisma: PrismaClient, supabase: AdminClient,
           deletedAt: true
         }
       }),
+      prisma.$queryRaw<OwnedDocCountsRow[]>`
+        SELECT
+          COUNT(*) FILTER (WHERE "deletedAt" IS NULL)::bigint AS live_count,
+          COUNT(*) FILTER (WHERE "deletedAt" IS NOT NULL)::bigint AS trashed_count
+        FROM "DocumentMetadata"
+        WHERE "ownerId" = ${userId}
+      `,
       supabase
         .from('workspace_members')
         .select('workspace_id, created_at', { count: 'exact' })
@@ -143,15 +157,20 @@ export async function getUserDetail(prisma: PrismaClient, supabase: AdminClient,
     const { data: bounceRows } = await supabase
       .from('email_bounces')
       .select('id, bounce_type, provider, reason, created_at')
-      .ilike('email', email)
+      .eq('email', email.toLowerCase())
       .order('created_at', { ascending: false })
       .limit(10)
     bounces = (bounceRows ?? []) as typeof bounces
   }
 
   const docs = ownedDocs.status === 'fulfilled' ? ownedDocs.value : []
-  const liveDocs = docs.filter((d) => d.deletedAt === null)
-  const trashedDocs = docs.filter((d) => d.deletedAt !== null)
+  const countRow = ownedDocCounts.status === 'fulfilled' ? ownedDocCounts.value[0] : undefined
+  const liveCount = countRow
+    ? Number(countRow.live_count)
+    : docs.filter((d) => d.deletedAt === null).length
+  const trashedCount = countRow
+    ? Number(countRow.trashed_count)
+    : docs.filter((d) => d.deletedAt !== null).length
   const prefs = (profile?.notification_preferences ?? {}) as Record<string, unknown>
 
   return {
@@ -184,8 +203,8 @@ export async function getUserDetail(prisma: PrismaClient, supabase: AdminClient,
       bounces
     },
     documents: {
-      liveCount: liveDocs.length,
-      trashedCount: trashedDocs.length,
+      liveCount,
+      trashedCount,
       items: docs.map((d) => ({
         id: d.id,
         slug: d.slug,
@@ -212,7 +231,7 @@ export type SetAdminRoleResult =
   | { status: 'error'; message: string }
 
 export async function setAdminRole(
-  supabase: AdminClient,
+  supabase: AdminSupabaseClient,
   userId: string,
   grant: boolean,
   currentAdminId: string | undefined
@@ -261,10 +280,4 @@ export async function setAdminRole(
     .insert({ user_id: userId, created_by: currentAdminId || null })
   if (error) return { status: 'error', message: error.message }
   return { status: 'ok', is_admin: true, changed: true }
-}
-
-export async function getAdminUserIds(supabase: AdminClient) {
-  const { data, error } = await supabase.from('admin_users').select('user_id, created_at')
-  if (error) return { status: 'error' as const, message: error.message }
-  return { status: 'ok' as const, data: data || [] }
 }

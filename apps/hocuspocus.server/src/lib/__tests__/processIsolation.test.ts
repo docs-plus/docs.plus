@@ -23,7 +23,9 @@ const FORBIDDEN_MODULES = new Set([
   'lib/email/pgmqConsumer.ts',
   'lib/email/worker.ts',
   'lib/push/pgmqConsumer.ts',
-  'lib/push/sender.ts'
+  'lib/push/sender.ts',
+  'lib/metrics/ws.ts',
+  'lib/metrics/worker.ts'
 ])
 
 const FORBIDDEN_PACKAGES = new Set(['web-push'])
@@ -117,11 +119,29 @@ describe('rest-api vs hocuspocus-worker process isolation', () => {
     expect(leakedPackages).toEqual([])
   })
 
-  it('keeps deleted mixed email and push barrel files absent', () => {
+  it('keeps deleted mixed barrels, legacy metrics, and absorbed helpers absent', () => {
     expect(existsSync(resolve(SRC_ROOT, 'lib/email/index.ts'))).toBe(false)
     expect(existsSync(resolve(SRC_ROOT, 'lib/push/index.ts'))).toBe(false)
     expect(existsSync(resolve(SRC_ROOT, 'lib/email/settings.ts'))).toBe(false)
     expect(existsSync(resolve(SRC_ROOT, 'lib/contentChangeAudience.ts'))).toBe(false)
+    expect(existsSync(resolve(SRC_ROOT, 'lib/metrics.ts'))).toBe(false)
+    expect(existsSync(resolve(SRC_ROOT, 'lib/metrics/index.ts'))).toBe(false)
+    expect(existsSync(resolve(SRC_ROOT, 'lib/consumeWithin.ts'))).toBe(false)
+    expect(existsSync(resolve(SRC_ROOT, 'api/controllers/admin-stats.controller.ts'))).toBe(false)
+  })
+
+  it('keeps process-scoped metrics modules isolated across WS and worker entrypoints', () => {
+    const wsGraph = collectRuntimeGraph(resolve(SRC_ROOT, 'hocuspocus.server.ts'))
+    expect(wsGraph.localFiles.has('lib/metrics/registry.ts')).toBe(true)
+    expect(wsGraph.localFiles.has('lib/metrics/ws.ts')).toBe(true)
+    expect(wsGraph.localFiles.has('lib/metrics/rest.ts')).toBe(false)
+    expect(wsGraph.localFiles.has('lib/metrics/worker.ts')).toBe(false)
+
+    const workerGraph = collectRuntimeGraph(resolve(SRC_ROOT, 'hocuspocus.worker.ts'))
+    expect(workerGraph.localFiles.has('lib/metrics/registry.ts')).toBe(true)
+    expect(workerGraph.localFiles.has('lib/metrics/worker.ts')).toBe(true)
+    expect(workerGraph.localFiles.has('lib/metrics/rest.ts')).toBe(false)
+    expect(workerGraph.localFiles.has('lib/metrics/ws.ts')).toBe(false)
   })
 })
 
@@ -134,7 +154,10 @@ describe('ws-protocol zero-infra isolation', () => {
     'config/env.ts',
     'lib/accessRealtime.ts',
     'lib/auth.ts',
-    'lib/metrics.ts',
+    'lib/metrics/registry.ts',
+    'lib/metrics/rest.ts',
+    'lib/metrics/ws.ts',
+    'lib/metrics/worker.ts',
     'lib/instrument.ts'
   ])
   const FORBIDDEN_WS_PROTOCOL_PACKAGES = new Set([

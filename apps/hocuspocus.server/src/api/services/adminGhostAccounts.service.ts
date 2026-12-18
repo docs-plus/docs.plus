@@ -4,12 +4,15 @@
  */
 
 import type { PrismaClient } from '../../generated/prisma/client'
+import { mapWithConcurrency } from '../../lib/concurrency'
 import { adminLogger } from '../../lib/logger'
-import { getSupabaseClient } from '../utils/supabase'
+import { maskEmail } from '../../lib/maskEmail'
+import type { AdminSupabaseClient } from '../utils/supabase'
 
 // Must match the bucket that packages/supabase/scripts/12-buckets.sql creates.
 const AVATAR_BUCKET = 'user_avatars'
 const ERASED_RECIPIENT = '<erased>'
+const ANONYMOUS_CLEANUP_CONCURRENCY = 5
 
 export type GhostType =
   | 'unconfirmed_magic_link'
@@ -44,8 +47,6 @@ export type AuthUser = {
   is_anonymous?: boolean
   app_metadata?: Record<string, unknown>
 }
-
-type AdminClient = NonNullable<ReturnType<typeof getSupabaseClient>>
 
 export function isAnonymousAuthUser(user: AuthUser): boolean {
   return Boolean(user.is_anonymous) || user.app_metadata?.provider === 'anonymous'
@@ -124,7 +125,7 @@ interface GhostRpcRow {
 }
 
 export async function listGhostAccounts(
-  client: AdminClient,
+  client: AdminSupabaseClient,
   params: GhostListParams
 ): Promise<GhostListResult> {
   const { minAgeDays, ghostType, includeAnonymous, page, perPage } = params
@@ -179,7 +180,7 @@ export interface GhostSummaryResult {
 }
 
 export async function getGhostSummary(
-  client: AdminClient,
+  client: AdminSupabaseClient,
   minAgeDays = 7
 ): Promise<GhostSummaryResult> {
   const { data, error } = await client.rpc('get_ghost_accounts_summary', {
@@ -191,7 +192,7 @@ export async function getGhostSummary(
 }
 
 export async function fetchStaleAnonymousIds(
-  client: AdminClient,
+  client: AdminSupabaseClient,
   minAgeDays: number,
   limit = 50
 ): Promise<{ ids: string[]; totalMatching: number }> {
@@ -227,7 +228,7 @@ const EMPTY_GHOST_IMPACT: Required<GhostDeletionImpact> = {
 }
 
 export async function getGhostDeletionImpact(
-  client: AdminClient,
+  client: AdminSupabaseClient,
   userId: string | undefined
 ): Promise<{ error: string } | { impact: GhostDeletionImpact }> {
   const { data, error } = await client.rpc('get_user_deletion_impact', { p_user_id: userId })
@@ -238,7 +239,7 @@ export async function getGhostDeletionImpact(
 
 const deletedUsername = (id: string): string => `deleted_${id.replace(/-/g, '').slice(0, 12)}`
 
-async function removeAvatarObjects(client: AdminClient, userId: string): Promise<void> {
+async function removeAvatarObjects(client: AdminSupabaseClient, userId: string): Promise<void> {
   const bucket = client.storage.from(AVATAR_BUCKET)
   const { data, error } = await bucket.list(userId)
   if (error) throw error
@@ -258,7 +259,7 @@ const deleteFavoritesForUser = (prisma: PrismaClient, userId: string) =>
 const deleteGrantsForUser = (prisma: PrismaClient, userId: string) =>
   prisma.documentGrant.deleteMany({ where: { userId } })
 
-const deleteMirrorGrantsForUser = (client: AdminClient, userId: string) =>
+const deleteMirrorGrantsForUser = (client: AdminSupabaseClient, userId: string) =>
   client.from('document_access_grants').delete().eq('user_id', userId)
 
 const scrubSentEmailLogs = (prisma: PrismaClient, email: string | null) =>
@@ -275,7 +276,7 @@ export type SoftDeleteOutcome =
   | { id: string; status: 'incomplete'; steps: string[] }
 
 async function softDeleteUsers(
-  client: AdminClient,
+  client: AdminSupabaseClient,
   prisma: PrismaClient,
   targets: ErasureTarget[]
 ): Promise<SoftDeleteOutcome[]> {
@@ -451,7 +452,10 @@ export interface AccountStore {
   hardDelete(target: ErasureTarget): Promise<void>
 }
 
-export function supabaseAccountStore(client: AdminClient, prisma: PrismaClient): AccountStore {
+export function supabaseAccountStore(
+  client: AdminSupabaseClient,
+  prisma: PrismaClient
+): AccountStore {
   return {
     async readAuthUser(id) {
       const { data, error } = await client.auth.admin.getUserById(id)
@@ -575,4 +579,56 @@ export async function eraseAccounts(
     }
   }
   return outcomes
+}
+
+export type ResendGhostConfirmationResult =
+  | { status: 'sent'; maskedEmail: string; ghostType: GhostType }
+  | { status: 'not_found' }
+  | { status: 'not_pending' }
+
+export async function resendGhostConfirmation(
+  client: AdminSupabaseClient,
+  userId: string
+): Promise<ResendGhostConfirmationResult> {
+  const { data, error: lookupError } = await client.auth.admin.getUserById(userId)
+  if (lookupError && lookupError.status !== 404) throw lookupError
+  if (lookupError || !data.user) return { status: 'not_found' }
+
+  const authUser = data.user as AuthUser
+  const ghostType = classifyGhost(authUser, 0)
+  if (
+    !authUser.email ||
+    (ghostType !== 'unconfirmed_magic_link' && ghostType !== 'stale_unconfirmed')
+  ) {
+    return { status: 'not_pending' }
+  }
+
+  const { error } = await client.auth.resend({ type: 'signup', email: authUser.email })
+  if (error) throw error
+
+  return { status: 'sent', maskedEmail: maskEmail(authUser.email), ghostType }
+}
+
+/**
+ * Intentionally bypasses `ghostDeleteRefusal` (maintainer ruling 2026-10-19):
+ * deletes only stale anonymous auth sessions selected by `list_stale_anonymous_user_ids`.
+ */
+export async function cleanupAnonymousSessions(
+  client: AdminSupabaseClient,
+  minAgeDays: number,
+  batchLimit = 50
+): Promise<{ deleted: number; failed: number; remaining: number }> {
+  const { ids, totalMatching } = await fetchStaleAnonymousIds(client, minAgeDays, batchLimit)
+
+  const settled = await mapWithConcurrency(ids, ANONYMOUS_CLEANUP_CONCURRENCY, (userId) =>
+    client.auth.admin.deleteUser(userId)
+  )
+  let deleted = 0
+  let failed = 0
+  for (const outcome of settled) {
+    if (outcome.status === 'fulfilled' && !outcome.value.error) deleted++
+    else failed++
+  }
+
+  return { deleted, failed, remaining: Math.max(0, totalMatching - ids.length) }
 }

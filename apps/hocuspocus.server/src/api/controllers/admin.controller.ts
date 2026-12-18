@@ -1,14 +1,15 @@
 import { fail, ok } from '../../http/envelope'
 import { readDigestSettings, writeDigestSettings } from '../../lib/email/digest'
 import { getEmailDlqDepth } from '../../lib/email/dlq'
+import { readOptOutCounts7d } from '../../lib/email/optOutStore'
 import { adminLogger } from '../../lib/logger'
-import { readEmailUnsubscribeCounts } from '../../lib/metrics'
 import { getPushGatewayHealth } from '../../lib/push/health'
 import { getRedisClient } from '../../lib/redis'
 import type {
   DeleteDocumentInput,
   DigestSettingsBody,
   ListDocumentsQuery,
+  ListUsersQuery,
   McpUsageQuery,
   NumericIdParam,
   OverviewQuery,
@@ -21,28 +22,34 @@ import type { AppContext } from '../../types/hono.types'
 import { setAdminAuditMeta } from '../middleware/adminAuth'
 import * as analytics from '../services/adminAnalytics.service'
 import * as deliveryHealth from '../services/adminDeliveryHealth.service'
+import * as adminDocuments from '../services/adminDocuments.service'
 import * as mcp from '../services/adminMcp.service'
 import * as stats from '../services/adminStats.service'
 import * as users from '../services/adminUsers.service'
 import { getSupabaseClient } from '../utils/supabase'
-import { mapPushQueueStats, type RawPushQueueStats, unwrapSettledRpc, valid } from './admin-helpers'
+import {
+  mapPushQueueStats,
+  type RawPushQueueStats,
+  unwrapSettledRpc,
+  unwrapSettledValue,
+  valid
+} from './admin-helpers'
 
-export * from './admin-analytics.controller'
 export * from './admin-audit.controller'
-export * from './admin-stats.controller'
 
-export async function getDashboardStats(c: AppContext) {
-  try {
-    return c.json(await stats.getDashboardStats(c.get('prisma')))
-  } catch (error) {
-    adminLogger.error({ err: error }, 'Failed to get dashboard stats')
-    return c.json({ error: 'Failed to fetch statistics' }, 500)
-  }
-}
+/** Answers 200 even when push is down, so the dashboard reads VAPID and sent counts from the body. */
+export const getPushGatewayAdmin = async (c: AppContext) =>
+  c.json(await getPushGatewayHealth(c.get('prisma')))
 
 export async function listDocuments(c: AppContext) {
   try {
-    return c.json(await stats.listDocuments(c.get('prisma'), valid<ListDocumentsQuery>(c, 'query')))
+    return c.json(
+      await adminDocuments.listDocuments(
+        c.get('prisma'),
+        getSupabaseClient(),
+        valid<ListDocumentsQuery>(c, 'query')
+      )
+    )
   } catch (error) {
     adminLogger.error({ err: error }, 'Failed to list documents')
     return c.json({ error: 'Failed to fetch documents' }, 500)
@@ -52,7 +59,11 @@ export async function listDocuments(c: AppContext) {
 export async function getDocumentDetail(c: AppContext) {
   try {
     const { slug } = valid<SlugParam>(c, 'param')
-    const detail = await stats.getDocumentDetail(c.get('prisma'), getSupabaseClient(), slug)
+    const detail = await adminDocuments.getDocumentDetail(
+      c.get('prisma'),
+      getSupabaseClient(),
+      slug
+    )
     if (!detail) return c.json({ error: 'Document not found' }, 404)
     return c.json(detail)
   } catch (error) {
@@ -66,7 +77,10 @@ export async function updateDocument(c: AppContext) {
     const { id } = valid<NumericIdParam>(c, 'param')
     const { isPrivate, readOnly, reason } = valid<UpdateDocumentInput>(c, 'json')
 
-    const result = await stats.updateDocumentFlags(c.get('prisma'), id, { isPrivate, readOnly })
+    const result = await adminDocuments.updateDocumentFlags(c.get('prisma'), id, {
+      isPrivate,
+      readOnly
+    })
     if (result.status === 'not_found') return c.json({ error: 'Document not found' }, 404)
     if (result.status === 'conflict') return c.json({ error: result.message }, 409)
     if (result.status === 'mirror_unavailable') return c.json({ error: result.message }, 503)
@@ -91,7 +105,11 @@ export async function updateDocument(c: AppContext) {
 export async function getDocumentDeletionImpact(c: AppContext) {
   try {
     const { id } = valid<NumericIdParam>(c, 'param')
-    const impact = await stats.getDocumentDeletionImpact(c.get('prisma'), id)
+    const impact = await adminDocuments.getDocumentDeletionImpact(
+      c.get('prisma'),
+      getSupabaseClient(),
+      id
+    )
     if (!impact) return c.json({ error: 'Document not found' }, 404)
     return c.json(impact)
   } catch (error) {
@@ -106,7 +124,12 @@ export async function deleteDocument(c: AppContext) {
     const { id } = valid<NumericIdParam>(c, 'param')
     const { confirmSlug, reason } = valid<DeleteDocumentInput>(c, 'json')
 
-    const result = await stats.deleteDocument(c.get('prisma'), id, confirmSlug)
+    const result = await adminDocuments.deleteDocument(
+      c.get('prisma'),
+      getSupabaseClient(),
+      id,
+      confirmSlug
+    )
     if (result.status === 'not_found') return c.json({ error: 'Document not found' }, 404)
     if (result.status === 'mismatch') {
       return c.json({ error: 'Confirmation slug does not match' }, 400)
@@ -127,6 +150,20 @@ export async function deleteDocument(c: AppContext) {
   } catch (error) {
     adminLogger.error({ err: error }, 'Failed to delete document')
     return c.json({ error: 'Failed to delete document' }, 500)
+  }
+}
+
+export async function listUsers(c: AppContext) {
+  const supabase = getSupabaseClient()
+  if (!supabase) return c.json({ error: 'Supabase not configured' }, 500)
+
+  try {
+    return c.json(
+      await users.listUsers(c.get('prisma'), supabase, valid<ListUsersQuery>(c, 'query'))
+    )
+  } catch (error) {
+    adminLogger.error({ err: error }, 'Failed to list users')
+    return c.json({ error: 'Failed to fetch users' }, 500)
   }
 }
 
@@ -176,20 +213,6 @@ export async function setAdminRole(c: AppContext) {
   } catch (error) {
     adminLogger.error({ err: error }, 'Failed to set admin role')
     return c.json({ error: 'Failed to update admin role' }, 500)
-  }
-}
-
-export async function getAdminUserIds(c: AppContext) {
-  const supabase = getSupabaseClient()
-  if (!supabase) return c.json({ error: 'Supabase not configured' }, 500)
-
-  try {
-    const result = await users.getAdminUserIds(supabase)
-    if (result.status === 'error') throw new Error(result.message)
-    return c.json(result.data)
-  } catch (error) {
-    adminLogger.error({ err: error }, 'Failed to fetch admin user IDs')
-    return c.json({ error: 'Failed to fetch admin users' }, 500)
   }
 }
 
@@ -264,13 +287,6 @@ export async function getOverview(c: AppContext) {
     mcp.getMcpOverviewSummary(days)
   ])
 
-  const unwrapValue = <T>(res: PromiseSettledResult<T>, section: string): T | null => {
-    if (res.status === 'fulfilled') return res.value
-    adminLogger.error({ err: res.reason, section }, 'Overview section failed')
-    errors.push(section)
-    return null
-  }
-
   let topDocuments = null
   if (topDocsRes.status === 'fulfilled') {
     if ('error' in topDocsRes.value) {
@@ -287,16 +303,17 @@ export async function getOverview(c: AppContext) {
   return c.json({
     windowDays: days,
     refreshedAt: new Date().toISOString(),
-    documents: unwrapValue(docStatsRes, 'documents')?.documents ?? null,
+    documents: unwrapSettledValue(docStatsRes, 'documents', errors, 'Overview')?.documents ?? null,
     platform: unwrapSettledRpc(platformRes, 'platform', errors, 'Overview'),
     viewsSummary: unwrapSettledRpc(viewsSummaryRes, 'viewsSummary', errors, 'Overview'),
     topDocuments,
     viewsTrend: unwrapSettledRpc(viewsTrendRes, 'viewsTrend', errors, 'Overview') ?? [],
     signupsTrend: unwrapSettledRpc(signupsTrendRes, 'signupsTrend', errors, 'Overview') ?? [],
-    documentCreationTrend: unwrapValue(docCreationRes, 'documentCreationTrend') ?? [],
+    documentCreationTrend:
+      unwrapSettledValue(docCreationRes, 'documentCreationTrend', errors, 'Overview') ?? [],
     activeUsers: unwrapSettledRpc(activeUsersRes, 'activeUsers', errors, 'Overview'),
     lifecycleSegments: unwrapSettledRpc(lifecycleRes, 'lifecycleSegments', errors, 'Overview'),
-    mcpSummary: unwrapValue(mcpSummaryRes, 'mcpSummary'),
+    mcpSummary: unwrapSettledValue(mcpSummaryRes, 'mcpSummary', errors, 'Overview'),
     errors
   })
 }
@@ -317,7 +334,8 @@ export async function getDeliverySummary(c: AppContext) {
     emailFailuresRes,
     pushGatewayRes,
     emailDlqDepthRes,
-    deliveryHealthRes
+    deliveryHealthRes,
+    optOutsRes
   ] = await Promise.allSettled([
     supabase.rpc('get_notification_health'),
     supabase.rpc('get_push_subscription_summary'),
@@ -328,7 +346,8 @@ export async function getDeliverySummary(c: AppContext) {
     supabase.rpc('get_email_failure_summary'),
     getPushGatewayHealth(prisma),
     getEmailDlqDepth(),
-    deliveryHealth.getDeliveryHealth7d(supabase)
+    deliveryHealth.getDeliveryHealth7d(supabase),
+    readOptOutCounts7d(getRedisClient())
   ])
 
   const rawQueue = unwrapSettledRpc<RawPushQueueStats>(
@@ -338,47 +357,19 @@ export async function getDeliverySummary(c: AppContext) {
     'Delivery'
   )
 
-  const sentLog7d =
-    sentLogRes.status === 'fulfilled'
-      ? sentLogRes.value
-      : (adminLogger.error({ err: sentLogRes.reason }, 'Delivery sent log 7d failed'),
-        errors.push('sentLog7d'),
-        null)
-
-  const gateway =
-    pushGatewayRes.status === 'fulfilled'
-      ? pushGatewayRes.value
-      : (adminLogger.error({ err: pushGatewayRes.reason }, 'Delivery push gateway health failed'),
-        errors.push('pushGateway'),
-        null)
-
-  const emailDlqCount =
-    emailDlqDepthRes.status === 'fulfilled'
-      ? emailDlqDepthRes.value
-      : (adminLogger.error({ err: emailDlqDepthRes.reason }, 'Delivery email DLQ depth failed'),
-        errors.push('emailDlqCount'),
-        null)
-
-  const health7d =
-    deliveryHealthRes.status === 'fulfilled'
-      ? deliveryHealthRes.value
-      : (adminLogger.error({ err: deliveryHealthRes.reason }, 'Delivery health 7d failed'),
-        errors.push('deliveryHealth7d'),
-        null)
-
   return c.json({
     refreshedAt: new Date().toISOString(),
     health: unwrapSettledRpc(healthRes, 'health', errors, 'Delivery'),
     pushSummary: unwrapSettledRpc(pushSummaryRes, 'pushSummary', errors, 'Delivery'),
     pushQueue: rawQueue ? mapPushQueueStats(rawQueue) : null,
     notifications: unwrapSettledRpc(notifStatsRes, 'notifications', errors, 'Delivery'),
-    sentLog7d,
+    sentLog7d: unwrapSettledValue(sentLogRes, 'sentLog7d', errors, 'Delivery'),
     pushFailures: unwrapSettledRpc(pushFailuresRes, 'pushFailures', errors, 'Delivery') ?? [],
     emailFailures: unwrapSettledRpc(emailFailuresRes, 'emailFailures', errors, 'Delivery') ?? [],
-    pushGateway: gateway,
-    emailDlqCount,
-    deliveryHealth7d: health7d,
-    optOuts: await readEmailUnsubscribeCounts(),
+    pushGateway: unwrapSettledValue(pushGatewayRes, 'pushGateway', errors, 'Delivery'),
+    emailDlqCount: unwrapSettledValue(emailDlqDepthRes, 'emailDlqCount', errors, 'Delivery'),
+    deliveryHealth7d: unwrapSettledValue(deliveryHealthRes, 'deliveryHealth7d', errors, 'Delivery'),
+    optOuts: unwrapSettledValue(optOutsRes, 'optOuts', errors, 'Delivery'),
     errors
   })
 }
