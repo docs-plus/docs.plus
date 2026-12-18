@@ -10,6 +10,14 @@ This package is private and ships inside docs.plus, so each heading names the do
 
 ## [Unreleased]
 
+### Fixed
+
+- `20261218100000_admin_user_list_and_anon_preview_fixes.sql` updates `public.list_admin_users` (`scripts/22-user-retention.sql`) to escape `\`, `%`, and `_` in search queries and match `email_bounces` with `eb.email = lower(u.email)`. Preserves deterministic outer `order by p.rn asc` after `left join push_flags`. Updates `public.list_ghost_accounts` (`scripts/28-ghost-accounts-audit.sql`) to support `p_ghost_type = 'all_anonymous'` covering both `anonymous_session` and `stale_anonymous` rows. Keeps `service_role`-only grants and regenerates `seed.sql` ([#894](https://github.com/docs-plus/docs.plus/issues/894)).
+
+### Migration
+
+- Push `20261218100000_admin_user_list_and_anon_preview_fixes.sql` (`bunx supabase db push --linked`) and verify `packages/supabase/scripts/check-grants.sql` returns `0` rows before deploying the `@docs.plus/admin-dashboard` build that sends `ghostType: 'all_anonymous'` ([#894](https://github.com/docs-plus/docs.plus/issues/894)).
+
 ## [2.4.0] — 2026-12-11
 
 ### Added

@@ -10,6 +10,28 @@ This app is private and ships inside docs.plus, so each heading names the docs.p
 
 ## [Unreleased]
 
+### Changed
+
+- Switches `API_URL` in `constants/config.ts` to default to `''` outside development and trims trailing slashes so same-origin `/api/admin` paths work without CORS preflights. Moves `NEXT_PUBLIC_API_URL` below dependency install in `docker/Dockerfile.bun` to preserve build cache ([#889](https://github.com/docs-plus/docs.plus/issues/889)).
+- Statically imports `AuthGuard` in `pages/_app.tsx` to remove the cold-boot chunk waterfall. Tunes `QueryClient` defaults (`staleTime: 60s`, `gcTime: 15m`, at most 1 retry on `502`/`503`/`504` or network errors) ([#891](https://github.com/docs-plus/docs.plus/issues/891)).
+- Parallelizes initial `getUser()` and `is_admin` checks in `AdminAuthContext`, adds single-flight token refresh, and shows a retryable banner on transient auth errors. Adds typed `ApiError`, single-refresh `401` retry, and auth-code-scoped `403` redirects in `services/api.ts` ([#891](https://github.com/docs-plus/docs.plus/issues/891)).
+- Updates `DeliveryHealthCard` and `DeliveryOptOutCounts` to show `"Opt-outs (7d)"` for Redis fleet counters while keeping `"Opt-outs (since restart)"` as fallback ([#892](https://github.com/docs-plus/docs.plus/issues/892)).
+- Disables Recharts area mount animations and replaces chart spinners with height-matched skeletons and fetch dimming (`TrendAreaChart`, `LazyTrendAreaChart`). Hoists static chart and column constants (`pages/index.tsx`, `pages/mcp.tsx`) and sets `2m`/`5m` per-query `staleTime` overrides ([#893](https://github.com/docs-plus/docs.plus/issues/893)).
+- Normalizes drawer and impact query keys to plural tuples and narrows mutation invalidations across Documents, Users, and Delivery. Adds empty-page recovery (`Previous page` / `Go to page N`) in `DataTable` ([#893](https://github.com/docs-plus/docs.plus/issues/893)).
+
+### Fixed
+
+- Preserves pre-hydration dark mode and avoids `ThemeToggle` SSR hydration mismatches via cached SSR/client `hydrated` snapshots in `lib/adminTheme.ts` ([#891](https://github.com/docs-plus/docs.plus/issues/891)).
+- Fixes drawer cross-route `<Link>` close races and trailing 404 fetches after document purge (`DocumentDrawer`, `DocumentActionDialogs`, `UserDrawer`). Disables `DigestSettingsCard` controls while loading or saving without dropping newer edits. Shows summary errors in `AnonymousSessionsTab` ([#893](https://github.com/docs-plus/docs.plus/issues/893)).
+- Passes `ghostType: 'all_anonymous'` in `AnonymousSessionsTab` across all age filters so 30-day and 60-day previews include stale anonymous sessions ([#894](https://github.com/docs-plus/docs.plus/issues/894)).
+
+### Internal
+
+- Extracts zero-React session and authenticated fetch orchestration into `services/adminSession.ts` (`createAdminSession`, `adminSession`, `ApiError`, `isRetryableAdminError`). Removes the `AdminAuthContext` and `services/api.ts` cycle, closes burst-`401` and sign-out races with epoch guards, and routes sign-outs through `adminSession.signOut()`.
+- Centralizes cross-domain React Query invalidation in `services/adminCache.ts`, closing stale-cache gaps across Documents, Users, Delivery, and Overview mutations.
+- Replaces `stores/uiStore.ts` with zero-Zustand `lib/adminTheme.ts` (`THEME_BOOT_SCRIPT`, `useAdminTheme` via `useSyncExternalStore`, cross-tab storage sync) and removes theme logic from `AuthGuard`.
+- Consolidates document lock rules, refusal copy, and `isPrivate` dialog notices into pure `lib/adminDocumentAccess.ts` (`projectAdminPadAccess`, `projectAdminFlagDialog`), and adds `"bun-types"` to `tsconfig.json` for `bun test src/`.
+
 ## [2.4.0] — 2026-12-11
 
 ### Added

@@ -14,6 +14,7 @@ This file is the product changelog. Every app, package and extension keeps its o
 
 - Adds personal desktop **Viewing mode** (`⌥⇧⌘C` / `Ctrl+Alt+Shift+C`) and session-only **Read full screen** with section stepping and live collaboration. Detail: `apps/webapp/CHANGELOG.md` ([#613](https://github.com/docs-plus/docs.plus/issues/613), [#614](https://github.com/docs-plus/docs.plus/issues/614)).
 - Adds the **Pad title** action menu (`Title ▾`), quiet save-status hover card, dismissible first-visit banner, `Mod+Shift+L` theme flip, and `Mod+/` keyboard shortcuts dialog. Detail: `apps/webapp/CHANGELOG.md` ([#175](https://github.com/docs-plus/docs.plus/issues/175), [#610](https://github.com/docs-plus/docs.plus/issues/610), [#612](https://github.com/docs-plus/docs.plus/issues/612), [#615](https://github.com/docs-plus/docs.plus/issues/615), [#621](https://github.com/docs-plus/docs.plus/issues/621), [#625](https://github.com/docs-plus/docs.plus/issues/625)).
+- Adds four Grafana alerting rules for worker dequeue stalls (`worker-replica-dequeue-stalled`), retention lease stalls (`worker-retention-lease-stalled`), rate-limit fail-open events (`slo-rate-limit-fail-open`), and degraded revert cooldowns (`realtime-revert-cooldown-degraded`). Zero-seeds their Prometheus series on boot. Detail: `apps/hocuspocus.server/CHANGELOG.md` ([#154](https://github.com/docs-plus/docs.plus/issues/154), [#243](https://github.com/docs-plus/docs.plus/issues/243)).
 
 ### Changed
 
@@ -21,6 +22,11 @@ This file is the product changelog. Every app, package and extension keeps its o
 - Renames the Slash menu **Picture** row to **Media**, batches Slash insert and deletion into one undo step, and hides redundant list items inside matching lists. Detail: `apps/webapp/CHANGELOG.md` ([#332](https://github.com/docs-plus/docs.plus/issues/332), [#333](https://github.com/docs-plus/docs.plus/issues/333), [#334](https://github.com/docs-plus/docs.plus/issues/334), [#346](https://github.com/docs-plus/docs.plus/issues/346)).
 - Moves Trash bulk purge (`POST /api/documents/trash/purge`) off the request path onto a background worker queue (`202 { queued: true }`) so emptying large Trashes never times out. Detail: `apps/hocuspocus.server/CHANGELOG.md`, `apps/webapp/CHANGELOG.md` ([#216](https://github.com/docs-plus/docs.plus/issues/216)).
 - Drains WebSocket replicas gracefully during deploys (`503` on `/health` and `/health/ready` while draining, 6 s drain wait before room teardown), verifies `/` and `/demo` on every new webapp container before traffic shifts, and alerts on edge webapp `5xx` spikes in Grafana Loki. Detail: `apps/hocuspocus.server/CHANGELOG.md` ([#709](https://github.com/docs-plus/docs.plus/issues/709)).
+- Routes `admin.docs.plus/api/admin` directly to `rest-api` via Traefik (`rest-api-admin-sameorigin`) while keeping `prodback.docs.plus` active for a two-stage rollout. Trims and normalizes `API_URL` in the admin dashboard for same-origin paths. Detail: `apps/admin-dashboard/CHANGELOG.md` ([#889](https://github.com/docs-plus/docs.plus/issues/889)).
+- Moves admin email opt-out counts to a 7-day rolling Redis fleet counter (`email:optouts:{YYYY-MM-DD}`, zero PII) with a process-counter fallback. Detail: `apps/hocuspocus.server/CHANGELOG.md`, `apps/admin-dashboard/CHANGELOG.md` ([#892](https://github.com/docs-plus/docs.plus/issues/892)).
+- Speeds up admin dashboard boot, charts, and cache refreshes. Statically imports `AuthGuard`, removes chart mount animations, normalizes drawer query keys, narrows mutation invalidations, and adds `DataTable` empty-page recovery. Detail: `apps/admin-dashboard/CHANGELOG.md` ([#891](https://github.com/docs-plus/docs.plus/issues/891), [#893](https://github.com/docs-plus/docs.plus/issues/893)).
+- Drops two unused size-sort indexes on `DocumentMetadata` and sets `fillfactor = 85` so frequent metadata writes stay eligible for Postgres HOT updates. Detail: `apps/hocuspocus.server/CHANGELOG.md` ([#887](https://github.com/docs-plus/docs.plus/issues/887)).
+- Switches `hocuspocus-server` deploy and rollback smoke checks to DB-gated `/health/ready` and removes the hardcoded port-4000 `HEALTHCHECK` from the backend Dockerfile. Detail: `apps/hocuspocus.server/CHANGELOG.md` ([#156](https://github.com/docs-plus/docs.plus/issues/156), [#158](https://github.com/docs-plus/docs.plus/issues/158)).
 
 ### Fixed
 
@@ -28,10 +34,22 @@ This file is the product changelog. Every app, package and extension keeps its o
 - Blocks `make clean` when a production Docker stack is running ([#476](https://github.com/docs-plus/docs.plus/issues/476)).
 - Fixes Change digest accuracy and delivery: excludes reparented blocks from false deletion/addition snippets when headings are inserted or removed (`#450`), re-arms `content_change` digest fan-out once a queued carrier leaves `pending` with a 2-hour per-document cadence floor (`#451`), anchors null-visit digests on the carrier's save time and excludes the recipient from contributor counts (`#452`), and keeps astral emoji whole in document diffs and excerpts (`#453`). Detail: `apps/hocuspocus.server/CHANGELOG.md` ([#450](https://github.com/docs-plus/docs.plus/issues/450), [#451](https://github.com/docs-plus/docs.plus/issues/451), [#452](https://github.com/docs-plus/docs.plus/issues/452), [#453](https://github.com/docs-plus/docs.plus/issues/453)).
 - Catches unexpected document render errors behind a recoverable reload card without a stuck skeleton behind it (`#478`), and shows the client error view instead of a `404` server error when a browser render error has no HTTP status code (`#488`). Detail: `apps/webapp/CHANGELOG.md` ([#478](https://github.com/docs-plus/docs.plus/issues/478), [#488](https://github.com/docs-plus/docs.plus/issues/488)).
+- Fixes admin service accuracy and concurrency. Keeps creation trend dates in UTC, counts all owner documents beyond the 25-row preview, matches bounce emails exactly, and bounds stale-document RPC concurrency fail-closed. Detail: `apps/hocuspocus.server/CHANGELOG.md` ([#890](https://github.com/docs-plus/docs.plus/issues/890)).
+- Fixes admin user list sorting, search wildcard escaping, and 30-day/60-day anonymous session previews (`all_anonymous`). Detail: `packages/supabase/CHANGELOG.md`, `apps/hocuspocus.server/CHANGELOG.md`, `apps/admin-dashboard/CHANGELOG.md` ([#894](https://github.com/docs-plus/docs.plus/issues/894)).
+
+### Security
+
+- Hardens admin authentication with pre-upstream JWT and connected-app gates, per-IP failed-auth rate limits, and single-flight `GET`/`HEAD` verification. Enforces fail-closed production mutation limiters and cold-Redis recovery. Detail: `apps/hocuspocus.server/CHANGELOG.md`, `apps/admin-dashboard/CHANGELOG.md` ([#888](https://github.com/docs-plus/docs.plus/issues/888), [#891](https://github.com/docs-plus/docs.plus/issues/891)).
 
 ### Removed
 
 - Removes the unused `POST /api/email/send-generic` route and the retired `ws-frame-repeat` probe script. Detail: `apps/hocuspocus.server/CHANGELOG.md` ([#472](https://github.com/docs-plus/docs.plus/issues/472), [#602](https://github.com/docs-plus/docs.plus/issues/602)).
+- Removes 14 uncalled legacy `/api/admin/*` routes and the unused worker `GET /health/ready` endpoint. Keeps `GET /api/admin/push/gateway` and all underlying Supabase RPCs intact. Detail: `apps/hocuspocus.server/CHANGELOG.md` ([#157](https://github.com/docs-plus/docs.plus/issues/157), [#895](https://github.com/docs-plus/docs.plus/issues/895)).
+
+### Documentation
+
+- Defines **Heading subtree** beside **Section** in `CONTEXT.md` and aligns section terminology in `apps/hocuspocus.server/API.md` ([#234](https://github.com/docs-plus/docs.plus/issues/234)).
+- Documents Version History compare rules (`ChangeSet` in read-only editors) and `document-versions` `initWsOps` wiring in area `CLAUDE.md` files ([#209](https://github.com/docs-plus/docs.plus/issues/209)).
 
 ## [2.4.0] — 2026-12-11
 

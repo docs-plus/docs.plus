@@ -10,10 +10,24 @@ This file is the operator and API changelog. The pad product lives in the [root 
 
 ## [Unreleased]
 
+### Migration
+
+- Apply Prisma migration `20261218093000_drop_document_metadata_size_sort_indexes` (`bunx prisma migrate deploy`) to drop the two unused size-sort indexes and set `fillfactor = 85` on `DocumentMetadata` ([#887](https://github.com/docs-plus/docs.plus/issues/887)).
+- Push Supabase migration `20261218100000_admin_user_list_and_anon_preview_fixes.sql` (`bunx supabase db push --linked`) and confirm `packages/supabase/scripts/check-grants.sql` returns `0` rows before deploying the admin dashboard build that sends `ghostType: 'all_anonymous'` ([#894](https://github.com/docs-plus/docs.plus/issues/894)).
+- Reload Grafana alerting rules (`rules-workers.yml`, `rules-app-slo.yml`, `rules-realtime.yml`) for the four new alerts ([#154](https://github.com/docs-plus/docs.plus/issues/154), [#243](https://github.com/docs-plus/docs.plus/issues/243)).
+
+### Added
+
+- Adds Redis UTC-day opt-out tracking (`lib/email/optOutStore.ts`, `email:optouts:{YYYY-MM-DD}`, 35-day TTL, zero PII) with a `150 ms` timeout and fail-open fallback to process counters. Records opt-outs in `api/email.ts` (`processUnsubscribe`) and reads rolling 7-day totals concurrently in `getDeliverySummary` ([#892](https://github.com/docs-plus/docs.plus/issues/892)).
+- Zero-seeds Prometheus alert series in `lib/metrics/{rest,ws,worker}.ts` for `store-documents` completions, `retention_lease_total{outcome="ran"}`, `revert_cooldown_total` degraded outcomes, and all HTTP `rate_limit_fail_open_total` buckets. Moves `seedWorkerAlertSeries()` ahead of the startup retention sweep in `hocuspocus.worker.ts` ([#154](https://github.com/docs-plus/docs.plus/issues/154), [#243](https://github.com/docs-plus/docs.plus/issues/243), [#888](https://github.com/docs-plus/docs.plus/issues/888)).
+
 ### Changed
 
 - Moves `POST /api/documents/trash/purge` onto the background `trash-purge` BullMQ queue (`lib/trashPurgeQueue.ts` + `lib/trashPurgeWorker.ts`, concurrency `1`), answering `202 { queued: true }` (or `503 SERVICE_UNAVAILABLE` if queueing fails) with colon-free owner-scoped empty-all job deduplication and unbounded 50-row batch draining, and adds a `batchPurged === 0` early-exit guard to `reapSoftDeletedDocuments` (`lib/retention.ts`) ([#216](https://github.com/docs-plus/docs.plus/issues/216)).
 - Adds graceful WebSocket replica drain in `hocuspocus.server.ts` and `hocuspocus.config.ts` (`/health` and `/health/ready` return immediate `503 {"status":"draining"}` without hitting Postgres, rooms unregister from `roomRegistry`, clean `exitCode === 0` shutdowns wait `6 s` before `20 s` `server.destroy()` + `2 s` internal HTTP drain inside the `30 s` `stop_grace_period`), adds per-container `/` and `/demo` smoke checks in `.github/workflows/prod.docs.plus.yml`, and adds the `edge-webapp-5xx-accesslog` Grafana Loki alert rule ([#709](https://github.com/docs-plus/docs.plus/issues/709)).
+- Adds Prisma migration `20261218093000_drop_document_metadata_size_sort_indexes` dropping `"DocumentMetadata_live_versionCount_idx"` and `"DocumentMetadata_live_headBytes_idx"` and setting `fillfactor = 85` on `DocumentMetadata` for Postgres HOT updates ([#887](https://github.com/docs-plus/docs.plus/issues/887)).
+- Adds `'all_anonymous'` to `ghostAccountsQuerySchema.ghostType` in `schemas/admin.schema.ts` to filter both active and stale anonymous sessions ([#894](https://github.com/docs-plus/docs.plus/issues/894)).
+- Removes the hardcoded port-4000 `HEALTHCHECK` from `docker/Dockerfile.bun`; `docker-compose.prod.yml` defines per-service healthchecks for REST (4000), WebSocket (4001), and worker (4002) ([#158](https://github.com/docs-plus/docs.plus/issues/158)).
 
 ### Fixed
 
@@ -21,19 +35,37 @@ This file is the operator and API changelog. The pad product lives in the [root 
 - Re-arms `content_change` digest fan-out in `notify_document_content_change` once an unread carrier's `email_queue` row leaves `pending`, and adds a 2-hour per-document cadence floor in `queue_email_notification` (Supabase migration `20261218075000_content_change_carrier_rearm.sql`) ([#451](https://github.com/docs-plus/docs.plus/issues/451)).
 - Anchors null-visit Change digests on the carrier's save timestamp (`carrierSince - 60_000` in `lib/email/digestModel.ts` and `lib/email/digest.ts`) so owners who never joined and early-morning edits do not collapse to `same-anchor`, and filters the recipient out of digest `contributorCount` ([#452](https://github.com/docs-plus/docs.plus/issues/452)).
 - Widens UTF-16 diff spans across surrogate boundaries (`widenSurrogateBoundaries` in `@docs.plus/doc-diff` `prosemirrorDiff.ts`) and strips edge lone surrogates in `sanitizePlainText` (`sections.ts`) so astral emoji stay whole in Change digests and excerpts ([#453](https://github.com/docs-plus/docs.plus/issues/453)).
+- Keeps `getDocumentCreationTrend` (`adminStats.service.ts`) day buckets and `generate_series` bounds in naive UTC so dates do not shift under non-UTC Postgres sessions ([#890](https://github.com/docs-plus/docs.plus/issues/890)).
+- Computes exact `liveCount` and `trashedCount` in `getUserDetail` (`adminUsers.service.ts`) beyond the 25-row preview cap, and switches `email_bounces` lookup from `.ilike()` to exact lowercase `.eq()` ([#890](https://github.com/docs-plus/docs.plus/issues/890)).
+- Bounds stale-document view-stats chunks (`4`) and `bulkDeleteStale` `dryRun` chat-impact RPCs (`5`) in `adminStaleDocuments.service.ts` behind a fail-closed `mapFailClosed` helper with early abort ([#890](https://github.com/docs-plus/docs.plus/issues/890)).
+- Skips `authTokenCacheLookupsTotal` miss increments in `lib/auth.ts` when callers pass `bypassCache: true` ([#888](https://github.com/docs-plus/docs.plus/issues/888)).
+
+### Security
+
+- Refactors `api/middleware/adminAuth.ts` into `createAdminAuthMiddleware` with a strict 11-step gate order. Adds per-IP failed-auth pre-checks (`rl-admin-auth-fail`, `60 / 900s`) and pre-upstream JWT `sub`/`exp` and connected-app (`403 CONNECTED_APP_FORBIDDEN`) gates. Runs token verification and `admin_users` lookups in parallel with `GET`/`HEAD` single-flight coalescing (`0 ms` TTL) and outcome-first error evaluation. Recovers from cold Redis and fails closed (`503`) on production mutations when rate limiters are unavailable ([#888](https://github.com/docs-plus/docs.plus/issues/888)).
 
 ### Removed
 
 - Removed unused `POST /api/email/send-generic` route, `sendGenericEmailSchema`, and `sendGenericEmail` queue wrapper ([#472](https://github.com/docs-plus/docs.plus/issues/472)).
 - Removed the retired `ws-frame-repeat` WebSocket probe script ([#602](https://github.com/docs-plus/docs.plus/issues/602)).
+- Removes the uncalled worker `GET /health/ready` route from `hocuspocus.worker.ts` and its obsolete integration test (`tests/integration/worker.test.ts`) ([#157](https://github.com/docs-plus/docs.plus/issues/157)).
+- Removes 14 uncalled legacy `/api/admin/*` routes (`stats`, `stats/platform`, `stats/notifications`, `stats/push/pipeline`, `users/admins`, `stats/views*`, `stats/user-lifecycle`, `stats/active-users`, `stats/signups-trend`, `audit/notifications/health`, `push-failures`, `email-failures`). Deletes `admin-analytics.controller.ts` and prunes unused schemas, handlers, OpenAPI paths, and `API.md` entries. Keeps `GET /api/admin/push/gateway` and all underlying Supabase RPCs ([#895](https://github.com/docs-plus/docs.plus/issues/895)).
+
+### Documentation
+
+- Aligns **Heading subtree** terminology and active admin delivery routes in `API.md`. Updates `CLAUDE.md` with `document-versions` `initWsOps`, `DocumentMetadata` HOT rules, same-origin admin routing, and `#895` route cleanup notes ([#209](https://github.com/docs-plus/docs.plus/issues/209), [#234](https://github.com/docs-plus/docs.plus/issues/234), [#887](https://github.com/docs-plus/docs.plus/issues/887), [#889](https://github.com/docs-plus/docs.plus/issues/889), [#895](https://github.com/docs-plus/docs.plus/issues/895)).
 
 ### Internal
 
 - Updated `document-changes` consumers to import from the module root instead of internal paths ([#238](https://github.com/docs-plus/docs.plus/issues/238)).
-- Introduces the BullMQ producer/worker lifecycle seam (`lib/bullmqProducer.ts` `createLazyQueue` / `getMonitoredQueues` and worker-only `lib/bullmqWorker.ts` `createManagedWorker` / `isTerminalJobFailure`): makes `lib/queue.ts` lazy (`getStoreDocumentQueue`, `getDeadLetterQueue`, `getStateRedis`) with clean no-Redis dev degradation, splits `changeSummaryWorker.ts` and `trashPurgeWorker.ts` out of their producer modules, unifies retry-vs-terminal failure accounting and queue depth monitoring (including `trash-purge` in `metrics.ts` and `workerMetricsSampler.ts`), enforces worker isolation in `processIsolation.test.ts`, and adds `HocuspocusConfig` queue DI so `hocuspocusConfig.test.ts` drops `mock.module('../../src/lib/queue')`.
+- Introduces the BullMQ producer/worker lifecycle seam (`lib/bullmqProducer.ts` `createLazyQueue` / `getMonitoredQueues` and worker-only `lib/bullmqWorker.ts` `createManagedWorker` / `isTerminalJobFailure`): makes `lib/queue.ts` lazy (`getStoreDocumentQueue`, `getDeadLetterQueue`, `getStateRedis`) with clean no-Redis dev degradation, splits `changeSummaryWorker.ts` and `trashPurgeWorker.ts` out of their producer modules, unifies retry-vs-terminal failure accounting and queue depth monitoring (including `trash-purge` in `lib/metrics/registry.ts` and `workerMetricsSampler.ts`), enforces worker isolation in `processIsolation.test.ts`, and adds `HocuspocusConfig` queue DI so `hocuspocusConfig.test.ts` drops `mock.module('../../src/lib/queue')`.
 - Replaces `documentPurge.service.ts`'s 2-arm scope with explicit 3-arm `PurgeScope` (`{ retention: Date } | { trashedByOwner: string } | { livePermanent: true }`) enforcing atomic `deleteMany` predicates to close concurrent restore-vs-purge races, and extracts shared zero-infra `lib/drainTombstonedDocuments.ts` used by both `lib/retention.ts` and `lib/trashPurgeWorker.ts`.
 - Consolidates signal handling, synchronous `isDraining()` flips, re-entrant `Math.max` exit-code escalation, ordered shutdown teardown, observability flushing, and optional sliding-window fatal `uncaughtPolicy` into `lib/processLifecycle.ts` (`createProcessLifecycle`) across `index.ts`, `hocuspocus.server.ts`, and `hocuspocus.worker.ts`.
 - Splits hypermultimedia handlers (`getMedia`, `createMediaSession`, `clearMediaSession`, `uploadMedia`) out of `api/controllers/documents.controller.ts` into `api/controllers/hypermultimedia.controller.ts` behind shared `api/controllers/httpResponses.ts` (`privateGateResponse`, `authUnavailableResponse`, `handleControllerError` logging 4xx `AppError` at `warn` and `>= 500` at `error`), and converts legacy bare `{ error }` 400s to the house `VALIDATION_ERROR` envelope.
+- Unifies all remaining Redis rate limiters (`adminAuth.ts`, `revertCooldown.ts`, `testSendBudget.ts`) behind `lib/rateLimitPolicy.ts` with lazy Redis resolution, non-consuming `check()`, and outage `fallbackReason`. Inlines timeout helpers and deletes `lib/consumeWithin.ts`.
+- Splits `lib/metrics.ts` into process-scoped `lib/metrics/{registry,rest,ws,worker}.ts` with no barrel `index.ts`, preserving all 68 Prometheus metrics while zero-seeding `rl-admin-read`. Decouples `lib/redis.ts` (`onReconnect`) and `hocuspocusApply.ts` (`onApplyMetric`), moves process opt-out counting into `lib/email/optOutStore.ts`, and enforces process isolation in `processIsolation.test.ts`.
+- Adds bounded daily-UTC Redis telemetry windowing in `lib/dailyRedisWindow.ts` (readiness gate, `150 ms` timeout, 35-day TTL). Both `lib/email/optOutStore.ts` and `modules/mcp/infra/usageStore.ts` share it so a stalled Redis socket cannot block admin overview or MCP usage reads.
+- Splits admin document operations into `api/services/adminDocuments.service.ts` with injected Supabase clients and parameterized owner queries, keeping aggregate stats in `adminStats.service.ts`. Deletes `api/controllers/admin-stats.controller.ts`, moves ghost confirmation resend and anonymous cleanup into `adminGhostAccounts.service.ts`, uses `createSingleFlight` in `adminMcp.service.ts`, and exposes `createAdminRouter(deps)`.
 
 ## [2.4.0] — 2026-12-11
 

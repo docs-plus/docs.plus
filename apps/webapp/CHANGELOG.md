@@ -48,6 +48,10 @@ plus the house order in [`RELEASE_POLICY.md`](../../RELEASE_POLICY.md).
 
 - Enforces `encodeURIComponent(documentId)` on document restore and permanent-delete routes and passes `'noopener'` on every new-tab document open (`services/documentOperations/`).
 
+### Documentation
+
+- Documents the Version History compare rule (`editable: false` read-only history editor using `ChangeSet` from `@tiptap/pm/changeset` via `packages/doc-diff`) in `apps/webapp/CLAUDE.md` ([#209](https://github.com/docs-plus/docs.plus/issues/209)).
+
 ### Internal
 
 - Deepens five client seams behind clean interfaces: `services/documentOperations/` (`DocumentOperationsPort`, zero-Supabase `cache.ts` and `exportFormats.ts`), `services/desktopReadingMode/` (Axis 2 modes + 2-owner `browserFullscreen` controller), `utils/shortcuts.ts` + zero-store `overlayRegistry.hasActiveModal()`, `services/padSurfaceOpener.ts` + `PadPopoverSurfaceHost.tsx`, and `TipTap/slash/slashMenuCore.ts` (8 files consolidated to 4). Deletes 14 obsolete shallow modules and keeps `_app`, `/`, and `/[...slugs]` under `check:bundle` budgets.
