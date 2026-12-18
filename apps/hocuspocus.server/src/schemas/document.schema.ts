@@ -91,9 +91,8 @@ export const documentTitlesQuerySchema = z.object({
 })
 
 // Bulk Trash purge — omit `ids` to empty the whole trash; pass ids to purge a
-// selection. The `ids` path is capped at 500. The empty-all path is bounded only
-// by the owner's own trash size, small in practice because the 30-day reaper caps
-// growth. Both run sequentially — see purgeTrash for the synchronous-scale note.
+// selection (capped at 500). Enqueued onto the worker's `trash-purge` queue and
+// drained in batches with no `take` cap on empty-all (see `lib/trashPurgeQueue.ts`).
 export const trashPurgeSchema = z.object({
   ids: z.array(z.string().min(1)).max(500).optional()
 })

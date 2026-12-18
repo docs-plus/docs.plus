@@ -1,17 +1,32 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 
-import type { PrismaClient } from '../../generated/prisma/client'
+import type { Prisma, PrismaClient } from '../../generated/prisma/client'
 import { type DocumentAccessEvent, publishDocumentAccessEvent } from '../../lib/accessRealtime'
 import { resolveSlugDocumentId } from '../../lib/documentId'
 import { documentsServiceLogger as purgeLogger } from '../../lib/logger'
 import { forgetPadCards } from '../../lib/padLinkCards'
 import { deleteDocumentMedia } from './media.service'
 
-// `permanent` deletes the row whether or not it is tombstoned, so it must be spelled
-// out. An optional cutoff would make an unguarded hard delete the arm a caller reaches
-// by forgetting a field. Callers that pass it have already gated (owner plus
-// soft-deleted, or admin slug confirmation).
-export type PurgeScope = { retention: Date } | { permanent: true }
+// Three explicit purge scopes — no unguarded default arm:
+// - `retention`: soft-deleted and older than the cutoff (hourly reaper).
+// - `trashedByOwner`: soft-deleted and owned by the given user (owner Trash delete / bulk empty).
+// - `livePermanent`: deletes the row whether or not it is tombstoned (admin purge, local seed teardown).
+// Both `retention` and `trashedByOwner` are asserted pre-RPC (before irreversible
+// Supabase/media erasure) AND atomically inside `tx.documentMetadata.deleteMany`.
+export type PurgeScope = { retention: Date } | { trashedByOwner: string } | { livePermanent: true }
+
+const buildDeleteWhere = (
+  documentId: string,
+  scope: PurgeScope
+): Prisma.DocumentMetadataWhereInput => {
+  if ('retention' in scope) {
+    return { documentId, deletedAt: { not: null, lt: scope.retention } }
+  }
+  if ('trashedByOwner' in scope) {
+    return { documentId, ownerId: scope.trashedByOwner, deletedAt: { not: null } }
+  }
+  return { documentId }
+}
 
 export interface PurgeDocumentOptions {
   documentId: string
@@ -31,12 +46,14 @@ export async function purgeDocumentFootprint(
   { documentId, slug, scope, publishAccessEvent }: PurgeDocumentOptions
 ): Promise<{ purged: number }> {
   if (!documentId) return { purged: 0 }
+  if ('trashedByOwner' in scope && !scope.trashedByOwner.trim()) return { purged: 0 }
   if (!supabase) throw new Error('Supabase service-role client unavailable')
 
-  // A retention scope is asserted here as well as on the row delete below, because
-  // the RPC and the media delete run first and neither can be undone. This is a
-  // check, not a lock: a Restore landing after this read still loses its chat,
-  // analytics and editor media, and the row delete then matches nothing.
+  // Guarded scopes (`retention` and `trashedByOwner`) are asserted here as well as
+  // on the row delete below, because the RPC and the media delete run first and
+  // neither can be undone. This is a check, not a lock: a Restore landing after
+  // this read still loses its chat, analytics and editor media, and the atomic
+  // `deleteMany` below then matches nothing so the restored document row survives.
   if ('retention' in scope) {
     const current = await prisma.documentMetadata.findUnique({
       where: { documentId },
@@ -44,6 +61,18 @@ export async function purgeDocumentFootprint(
     })
     if (!current?.deletedAt || current.deletedAt >= scope.retention) {
       purgeLogger.warn({ documentId, slug }, 'Purge refused — document is no longer past retention')
+      return { purged: 0 }
+    }
+  } else if ('trashedByOwner' in scope) {
+    const current = await prisma.documentMetadata.findUnique({
+      where: { documentId },
+      select: { ownerId: true, deletedAt: true }
+    })
+    if (!current?.deletedAt || current.ownerId !== scope.trashedByOwner) {
+      purgeLogger.warn(
+        { documentId, slug, ownerId: scope.trashedByOwner },
+        'Purge refused — document is no longer in owner trash'
+      )
       return { purged: 0 }
     }
   }
@@ -72,13 +101,11 @@ export async function purgeDocumentFootprint(
   // Row delete, tombstone and epoch bump share a transaction, because the delete frees
   // the slug. A draft opened in the gap would derive this document's id, and let a
   // stale IndexedDB mirror sync the erased content back.
+  const deleteWhere = buildDeleteWhere(documentId, scope)
   const count = await prisma.$transaction(
     async (tx) => {
       const { count } = await tx.documentMetadata.deleteMany({
-        where: {
-          documentId,
-          deletedAt: 'retention' in scope ? { not: null, lt: scope.retention } : undefined
-        }
+        where: deleteWhere
       })
       if (count === 0) return 0
 

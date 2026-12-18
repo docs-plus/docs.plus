@@ -16,10 +16,10 @@ import { prisma } from '../src/lib/prisma'
 import {
   buildStoreJobId,
   closeQueues,
-  DeadLetterQueue,
   enqueueStoreDocument,
-  refreshPendingStateKeyTtls,
-  StoreDocumentQueue
+  getDeadLetterQueue,
+  getStoreDocumentQueue,
+  refreshPendingStateKeyTtls
 } from '../src/lib/queue'
 import { createRedisConnection, disconnectRedis } from '../src/lib/redis'
 import { drainStoreDeadLetterQueue } from '../src/lib/storeDlqDrain'
@@ -32,6 +32,8 @@ const { check, outcome } = createTally()
 // queue.ts keeps its state client private, so the claim-check keys are read here.
 const stateRedis = createRedisConnection()
 if (!stateRedis) throw new Error('store pipeline E2E needs REDIS_HOST/REDIS_PORT')
+const StoreDocumentQueue = getStoreDocumentQueue()
+const DeadLetterQueue = getDeadLetterQueue()
 
 function yjsStateBase64(text: string): string {
   const doc = new Y.Doc()

@@ -442,7 +442,7 @@ export async function bulkDeleteStale(prisma: PrismaClient, slugs: string[], dry
       const { purged } = await purgeDocumentFootprint(prisma, supabase, {
         documentId: doc.documentId,
         slug: doc.slug,
-        scope: { permanent: true }
+        scope: { livePermanent: true }
       })
       if (purged === 0) throw new Error('Purge removed no document row')
       workspacesDeleted++

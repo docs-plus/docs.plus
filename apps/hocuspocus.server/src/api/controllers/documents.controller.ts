@@ -1,28 +1,16 @@
-import type { Context } from 'hono'
-import { getCookie, setCookie } from 'hono/cookie'
-import type { ContentfulStatusCode } from 'hono/utils/http-status'
-
 import { config } from '../../config/env'
 import { fail, ok } from '../../http/envelope'
 import {
   firstEditOwner,
-  hasRoleAtLeast,
   resolveCallerDocumentAccess,
   resolveGeneralAccess
 } from '../../lib/documentAccess'
 import { sendNewDocumentNotification } from '../../lib/email/newDocumentEmail'
-import { AppError, getErrorResponse } from '../../lib/errors'
 import * as instrument from '../../lib/instrument'
 import { getJoinedDocumentIds } from '../../lib/joinedDocuments'
 import { documentsControllerLogger } from '../../lib/logger'
-import {
-  MEDIA_SESSION_COOKIE,
-  MEDIA_SESSION_PATH,
-  MEDIA_SESSION_TTL_S,
-  signMediaSession,
-  verifyMediaSession
-} from '../../lib/mediaSession'
 import { getOwnerProfile } from '../../lib/profiles'
+import { enqueueTrashPurge } from '../../lib/trashPurgeQueue'
 import { createDocumentWithContent } from '../../modules/document-content'
 import { attachCard, wantsCard } from '../../modules/social-card'
 import type {
@@ -36,18 +24,22 @@ import type {
 } from '../../schemas/document.schema'
 import type { SearchDocumentsParams } from '../../types'
 import type { AppContext } from '../../types/hono.types'
-import { authUnavailableResponse } from '../middleware/auth'
 import { duplicateDocument as duplicateDocumentService } from '../services/documentDuplicate.service'
 import * as documentsService from '../services/documents.service'
 import { searchDocuments } from '../services/documentSearch.service'
-import * as mediaService from '../services/media.service'
+import {
+  authUnavailableResponse,
+  deniedAccessResponse,
+  handleControllerError
+} from './httpResponses'
 
 type DocumentHandler = (c: AppContext) => Promise<Response>
 
-/** Both fields open sockets — the email queue and Supabase. A test hands its own. */
+/** Deps that open sockets (email queue, Supabase, trash purge queue). Tests hand their own. */
 export interface DocumentsControllerDeps {
   notifyNewDocument: typeof sendNewDocumentNotification
   getOwnerProfile: typeof getOwnerProfile
+  enqueueTrashPurge?: typeof enqueueTrashPurge
   largeDecodeWaitMs?: number
 }
 
@@ -70,45 +62,15 @@ export interface DocumentsHandlers {
 const getValidJson = <T>(c: AppContext): T => (c.req as any).valid('json') as T
 const getValidQuery = <T>(c: AppContext): T => (c.req as any).valid('query') as T
 
-export const isRequestBodyAbort = (error: unknown, signal?: AbortSignal): boolean => {
-  if (signal?.aborted) return true
-  if (!error || typeof error !== 'object') return false
-  const err = error as { name?: unknown; code?: unknown }
-  return err.name === 'AbortError' || err.code === 'ABORT_ERR'
-}
-
-export const clientClosedResponse = (
-  c: Context,
-  context: Record<string, unknown> = {}
-): Response => {
-  documentsControllerLogger.info(context, 'Client closed request during media upload')
-  return fail(c, 499 as ContentfulStatusCode, 'CLIENT_CLOSED_REQUEST', 'Client closed request')
-}
-
-const handleError = (c: AppContext, error: unknown, context: Record<string, unknown> = {}) => {
-  documentsControllerLogger.error({ err: error, ...context }, 'Document operation failed')
-  const statusCode = (error instanceof AppError ? error.statusCode : 500) as 400 | 404 | 500
-  instrument.captureHttpError(error, { extra: context })
-  return c.json(
-    getErrorResponse(error instanceof Error ? error : new Error(String(error))),
-    statusCode
-  )
-}
-
-// The one response the house envelope cannot build: a top-level `access` hint the
-// webapp gate reads to pick its CTA. Widening `fail` for one caller is the wrong trade.
-const privateGateResponse = (c: AppContext, access: 'sign-in-required' | 'denied') =>
-  c.json(
-    { success: false, error: { code: 'FORBIDDEN', message: 'This document is private' }, access },
-    403
-  )
+const handleError = (c: AppContext, error: unknown, context: Record<string, unknown> = {}) =>
+  handleControllerError(c, documentsControllerLogger, error, context, 'Document operation failed')
 
 // Strict-owner 403 for lifecycle actions; returned directly (not thrown) so it
 // stays out of the 5xx Sentry path, mirroring the private-gate/list-owner checks.
 const forbiddenResponse = (c: AppContext) =>
   fail(c, 403, 'FORBIDDEN', 'Only the owner can modify this document')
 
-export const getDocumentTitles = async (c: AppContext): Promise<Response> => {
+const getDocumentTitles = async (c: AppContext): Promise<Response> => {
   const prisma = c.get('prisma')
   const { ids } = getValidQuery<DocumentTitlesQueryInput>(c)
   // requireUser guarantees userId (401 upstream on a missing or invalid token).
@@ -124,10 +86,10 @@ export const getDocumentTitles = async (c: AppContext): Promise<Response> => {
   }
 }
 
-export const getDocumentBySlug = async (c: AppContext): Promise<Response> => {
+const getDocumentBySlug = async (c: AppContext): Promise<Response> => {
   const prisma = c.get('prisma')
   const docName = c.req.param('docName')
-  if (docName === undefined) return c.json({ error: 'Missing document name' }, 400)
+  if (docName === undefined) return fail(c, 400, 'VALIDATION_ERROR', 'Missing document name')
 
   const user = c.get('user')
   const requesterId = c.get('userId')
@@ -156,14 +118,8 @@ export const getDocumentBySlug = async (c: AppContext): Promise<Response> => {
       want: 'full-resolution'
     })
 
-    if (resolution.status === 'not-found') {
-      return fail(c, 404, 'NOT_FOUND', 'Document not found')
-    }
-    if (resolution.status === 'unavailable') {
-      return authUnavailableResponse(c)
-    }
-    if (resolution.status === 'sign-in-required' || resolution.status === 'denied') {
-      return privateGateResponse(c, resolution.status)
+    if (resolution.status !== 'allow') {
+      return deniedAccessResponse(c, resolution) ?? authUnavailableResponse(c)
     }
 
     const withCardDoc = await attachCard({
@@ -184,7 +140,7 @@ export const getDocumentBySlug = async (c: AppContext): Promise<Response> => {
   }
 }
 
-export const listDocuments = async (c: AppContext): Promise<Response> => {
+const listDocuments = async (c: AppContext): Promise<Response> => {
   const prisma = c.get('prisma')
   const query = getValidQuery<DocumentQueryInput>(c)
   const requesterId = c.get('userId') as string | undefined
@@ -253,8 +209,6 @@ export const listDocuments = async (c: AppContext): Promise<Response> => {
   }
 }
 
-// Only this handler reads a dep, so only this one is a factory. The other twelve
-// keep the request-scoped client that `src/index.ts` puts on the context.
 const buildCreateDocument =
   (deps: DocumentsControllerDeps): DocumentHandler =>
   async (c) => {
@@ -321,10 +275,10 @@ const buildCreateDocument =
     }
   }
 
-export const updateDocument = async (c: AppContext): Promise<Response> => {
+const updateDocument = async (c: AppContext): Promise<Response> => {
   const prisma = c.get('prisma')
   const docId = c.req.param('docId')
-  if (docId === undefined) return c.json({ error: 'Missing document id' }, 400)
+  if (docId === undefined) return fail(c, 400, 'VALIDATION_ERROR', 'Missing document id')
   const body = getValidJson<UpdateDocumentMetadataInput>(c)
   const user = c.get('user')
   const requesterId = c.get('userId')
@@ -346,10 +300,10 @@ export const updateDocument = async (c: AppContext): Promise<Response> => {
   }
 }
 
-export const deleteDocument = async (c: AppContext): Promise<Response> => {
+const deleteDocument = async (c: AppContext): Promise<Response> => {
   const prisma = c.get('prisma')
   const documentId = c.req.param('documentId')
-  if (documentId === undefined) return c.json({ error: 'Missing document id' }, 400)
+  if (documentId === undefined) return fail(c, 400, 'VALIDATION_ERROR', 'Missing document id')
   const requesterId = c.get('userId') as string | undefined
 
   try {
@@ -361,10 +315,10 @@ export const deleteDocument = async (c: AppContext): Promise<Response> => {
   }
 }
 
-export const restoreDocument = async (c: AppContext): Promise<Response> => {
+const restoreDocument = async (c: AppContext): Promise<Response> => {
   const prisma = c.get('prisma')
   const documentId = c.req.param('documentId')
-  if (documentId === undefined) return c.json({ error: 'Missing document id' }, 400)
+  if (documentId === undefined) return fail(c, 400, 'VALIDATION_ERROR', 'Missing document id')
   const requesterId = c.get('userId') as string | undefined
 
   try {
@@ -376,10 +330,10 @@ export const restoreDocument = async (c: AppContext): Promise<Response> => {
   }
 }
 
-export const permanentDeleteDocument = async (c: AppContext): Promise<Response> => {
+const permanentDeleteDocument = async (c: AppContext): Promise<Response> => {
   const prisma = c.get('prisma')
   const documentId = c.req.param('documentId')
-  if (documentId === undefined) return c.json({ error: 'Missing document id' }, 400)
+  if (documentId === undefined) return fail(c, 400, 'VALIDATION_ERROR', 'Missing document id')
   const requesterId = c.get('userId') as string | undefined
 
   try {
@@ -399,23 +353,31 @@ export const permanentDeleteDocument = async (c: AppContext): Promise<Response> 
   }
 }
 
-export const purgeTrash = async (c: AppContext): Promise<Response> => {
-  const prisma = c.get('prisma')
-  // requireUser guarantees userId (401 upstream on a missing/invalid token), so
-  // trust it like every sibling handler. The service also guards the empty-all
-  // query so a missing owner can never widen the scope.
-  const requesterId = c.get('userId') as string
-  const { ids } = getValidJson<TrashPurgeInput>(c)
+const buildPurgeTrash =
+  (enqueue: typeof enqueueTrashPurge = enqueueTrashPurge): DocumentHandler =>
+  async (c: AppContext): Promise<Response> => {
+    // requireUser guarantees userId (401 upstream on a missing/invalid token).
+    // Guard again so a falsy owner can never enqueue a cross-tenant empty-all job.
+    const requesterId = c.get('userId') as string | undefined
+    if (!requesterId) {
+      return fail(c, 401, 'UNAUTHORIZED', 'Authentication required')
+    }
+    const { ids } = getValidJson<TrashPurgeInput>(c)
 
-  try {
-    const result = await documentsService.purgeTrash(prisma, requesterId, ids)
-    return ok(c, result)
-  } catch (error) {
-    return handleError(c, error, { requesterId })
+    try {
+      await enqueue({ ownerId: requesterId, ...(ids !== undefined ? { ids } : {}) })
+      return c.json({ success: true, data: { queued: true } }, 202)
+    } catch (error) {
+      documentsControllerLogger.error(
+        { err: error, requesterId },
+        'Failed to enqueue trash purge job'
+      )
+      instrument.captureHttpError(error, { extra: { requesterId } })
+      return fail(c, 503, 'SERVICE_UNAVAILABLE', 'Trash purge is temporarily unavailable')
+    }
   }
-}
 
-export const restoreTrash = async (c: AppContext): Promise<Response> => {
+const restoreTrash = async (c: AppContext): Promise<Response> => {
   const prisma = c.get('prisma')
   // Owner-scoped; { ids } required. requireUser already set userId.
   const requesterId = c.get('userId') as string
@@ -429,10 +391,10 @@ export const restoreTrash = async (c: AppContext): Promise<Response> => {
   }
 }
 
-export const setDocumentFavorite = async (c: AppContext): Promise<Response> => {
+const setDocumentFavorite = async (c: AppContext): Promise<Response> => {
   const prisma = c.get('prisma')
   const documentId = c.req.param('documentId')
-  if (documentId === undefined) return c.json({ error: 'Missing document id' }, 400)
+  if (documentId === undefined) return fail(c, 400, 'VALIDATION_ERROR', 'Missing document id')
   const requesterId = c.get('userId') as string
   const isAnonymous = c.get('user')?.is_anonymous === true
   const { favorite } = getValidJson<SetDocumentFavoriteInput>(c)
@@ -456,10 +418,10 @@ export const setDocumentFavorite = async (c: AppContext): Promise<Response> => {
   }
 }
 
-export const touchDocumentOpened = async (c: AppContext): Promise<Response> => {
+const touchDocumentOpened = async (c: AppContext): Promise<Response> => {
   const prisma = c.get('prisma')
   const documentId = c.req.param('documentId')
-  if (documentId === undefined) return c.json({ error: 'Missing document id' }, 400)
+  if (documentId === undefined) return fail(c, 400, 'VALIDATION_ERROR', 'Missing document id')
   const requesterId = c.get('userId') as string
 
   try {
@@ -481,7 +443,7 @@ const buildDuplicateDocument =
   async (c: AppContext): Promise<Response> => {
     const prisma = c.get('prisma')
     const documentId = c.req.param('documentId')
-    if (documentId === undefined) return c.json({ error: 'Missing document id' }, 400)
+    if (documentId === undefined) return fail(c, 400, 'VALIDATION_ERROR', 'Missing document id')
     const user = c.get('user')
     // Guaranteed by requireUser + requireNonAnonymousUser in documents.router.ts.
     const requesterId = c.get('userId') as string
@@ -512,149 +474,6 @@ const buildDuplicateDocument =
     }
   }
 
-export const duplicateDocument = buildDuplicateDocument()
-
-export const getMedia = async (c: AppContext): Promise<Response> => {
-  const { documentId, mediaId } = c.req.param()
-  if (documentId === undefined || mediaId === undefined) {
-    return c.json({ error: 'Missing document or media id' }, 400)
-  }
-  const prisma = c.get('prisma')
-
-  try {
-    // A missing row still serves: a purge already deleted its objects, and older
-    // media sits under ids that never had a row.
-    const meta = await prisma.documentMetadata.findUnique({
-      where: { documentId },
-      select: {
-        deletedAt: true,
-        generalAccess: true,
-        isPrivate: true,
-        readOnly: true,
-        ownerId: true
-      }
-    })
-    if (meta?.deletedAt) {
-      return fail(c, 404, 'NOT_FOUND', 'Document not found')
-    }
-
-    const isInviteOnly = meta ? resolveGeneralAccess(meta) === 'invite' : false
-    if (meta && isInviteOnly) {
-      const uid = verifyMediaSession({
-        value: getCookie(c, MEDIA_SESSION_COOKIE),
-        secret: config.storage.mediaCookieSecret
-      })
-      const resolution = await resolveCallerDocumentAccess(
-        prisma,
-        documentId,
-        meta,
-        { userId: uid },
-        { want: 'read' }
-      )
-      if (resolution.status !== 'allow') return fail(c, 404, 'NOT_FOUND', 'Document not found')
-    }
-
-    const res = await mediaService.getMedia(documentId, mediaId, c)
-    if (isInviteOnly) res.headers.set('Cache-Control', 'private, no-cache')
-    return res
-  } catch (error) {
-    return handleError(c, error, { documentId, mediaId })
-  }
-}
-
-const mediaCookieOptions = {
-  httpOnly: true,
-  secure: config.app.env === 'production',
-  sameSite: 'Lax',
-  path: MEDIA_SESSION_PATH
-} as const
-
-export const createMediaSession = async (c: AppContext): Promise<Response> => {
-  const secret = config.storage.mediaCookieSecret
-  if (!secret) return fail(c, 503, 'SERVICE_UNAVAILABLE', 'Private media is not configured')
-  // Guaranteed by requireUser + requireNonAnonymousUser in hypermultimedia.router.ts.
-  const userId = c.get('userId') as string
-
-  setCookie(c, MEDIA_SESSION_COOKIE, signMediaSession({ uid: userId, secret }), {
-    ...mediaCookieOptions,
-    maxAge: MEDIA_SESSION_TTL_S
-  })
-  return c.body(null, 204)
-}
-
-// No auth: after sign-out there is no token, and JavaScript cannot clear an
-// HttpOnly cookie itself.
-export const clearMediaSession = async (c: AppContext): Promise<Response> => {
-  setCookie(c, MEDIA_SESSION_COOKIE, '', { ...mediaCookieOptions, maxAge: 0 })
-  return c.body(null, 204)
-}
-
-export const uploadMedia = async (c: AppContext): Promise<Response> => {
-  const documentId = c.req.param('documentId')
-  if (documentId === undefined) return c.json({ error: 'Missing document id' }, 400)
-  const prisma = c.get('prisma')
-  const user = c.get('user')
-  const userId = c.get('userId')
-
-  try {
-    // The path segment is the storage prefix, so a session alone parks publicly
-    // served bytes under an id no purge path can reach. Same gate the conversion
-    // import runs. Residual: a draft anchors on editor focus, so an upload racing
-    // that write by under a second 404s — allowing a row-less id reopens the hole.
-    const meta = await prisma.documentMetadata.findUnique({
-      where: { documentId },
-      select: {
-        ownerId: true,
-        deletedAt: true,
-        generalAccess: true,
-        isPrivate: true,
-        readOnly: true
-      }
-    })
-    if (!meta || meta.deletedAt) {
-      return fail(c, 404, 'NOT_FOUND', 'Document not found')
-    }
-    const caller = { userId, isAnonymous: user?.is_anonymous }
-    const resolution = await resolveCallerDocumentAccess(prisma, documentId, meta, caller, {
-      want: 'write'
-    })
-    if (resolution.status === 'not-found') {
-      return fail(c, 404, 'NOT_FOUND', 'Document not found')
-    }
-    if (resolution.status === 'unavailable') {
-      return authUnavailableResponse(c)
-    }
-    if (resolution.status === 'sign-in-required' || resolution.status === 'denied') {
-      return privateGateResponse(c, resolution.status)
-    }
-    if (!hasRoleAtLeast(resolution.effectiveRole, 'edit')) {
-      return fail(c, 403, 'FORBIDDEN', 'This document is read-only')
-    }
-
-    // Only multipart request reads can fail from a client disconnect; storage
-    // calls below stay in the outer catch so upstream aborts still alert (#803).
-    let formData: FormData
-    try {
-      formData = await c.req.formData()
-    } catch (error) {
-      if (isRequestBodyAbort(error, c.req.raw.signal)) {
-        return clientClosedResponse(c, { documentId, userId })
-      }
-      throw error
-    }
-    const mediaFile = formData.get('mediaFile')
-
-    if (!mediaFile || typeof mediaFile === 'string') {
-      return c.json({ error: 'No valid file was uploaded' }, 400)
-    }
-
-    const result = await mediaService.uploadMedia(documentId, mediaFile)
-    return c.json(result, 201)
-  } catch (error) {
-    return handleError(c, error, { documentId, userId })
-  }
-}
-
 export const createDocumentsController = (deps: DocumentsControllerDeps): DocumentsHandlers => ({
   getDocumentTitles,
   getDocumentBySlug,
@@ -664,7 +483,7 @@ export const createDocumentsController = (deps: DocumentsControllerDeps): Docume
   deleteDocument,
   restoreDocument,
   permanentDeleteDocument,
-  purgeTrash,
+  purgeTrash: buildPurgeTrash(deps.enqueueTrashPurge),
   restoreTrash,
   setDocumentFavorite,
   touchDocumentOpened,
@@ -673,5 +492,6 @@ export const createDocumentsController = (deps: DocumentsControllerDeps): Docume
 
 export const defaultDocumentsController = createDocumentsController({
   notifyNewDocument: sendNewDocumentNotification,
-  getOwnerProfile
+  getOwnerProfile,
+  enqueueTrashPurge
 })

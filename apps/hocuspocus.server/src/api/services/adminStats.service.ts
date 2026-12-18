@@ -641,7 +641,7 @@ export async function deleteDocument(prisma: PrismaClient, id: number, confirmSl
   const { purged } = await purgeDocumentFootprint(prisma, getSupabaseClient(), {
     documentId: document.documentId,
     slug: document.slug,
-    scope: { permanent: true }
+    scope: { livePermanent: true }
   })
 
   return {

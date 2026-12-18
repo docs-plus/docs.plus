@@ -153,4 +153,39 @@ describe('retention', () => {
     const now = Date.UTC(2026, 0, 31)
     expect(reapCutoff(30, now).toISOString()).toBe('2026-01-01T00:00:00.000Z')
   })
+
+  test('reaps via drainTombstonedDocuments with retention scope and no redundant findUnique', async () => {
+    let findUniqueCalls = 0
+    const remaining = [
+      { documentId: 'doc-1', slug: 'slug-1' },
+      { documentId: 'doc-2', slug: 'slug-2' }
+    ]
+    const purged: Array<{ documentId: string; slug: string; scope: { retention: Date } }> = []
+    const { prisma } = harness({
+      documentMetadata: {
+        findMany: async () => remaining.splice(0, remaining.length),
+        findUnique: async () => {
+          findUniqueCalls += 1
+          return null
+        }
+      }
+    })
+
+    await createRetention({
+      prisma,
+      purge: async (target) => {
+        purged.push(target)
+        return { purged: 1 }
+      },
+      logger: silent,
+      autosaveRetentionDays: 0,
+      deleteRetentionDays: 30
+    }).run()
+
+    expect(findUniqueCalls).toBe(0)
+    expect(purged).toHaveLength(2)
+    expect(purged[0]?.documentId).toBe('doc-1')
+    expect(purged[0]?.scope.retention).toBeInstanceOf(Date)
+    expect(purged[1]?.documentId).toBe('doc-2')
+  })
 })

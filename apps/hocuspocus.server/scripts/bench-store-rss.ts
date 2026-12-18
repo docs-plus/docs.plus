@@ -45,7 +45,8 @@ process.env.NODE_ENV = 'test'
 process.env.LOG_LEVEL = 'warn'
 process.env.REDIS_DB = String(redisDb)
 const { prisma } = await import('../src/lib/prisma')
-const { enqueueStoreDocument, StoreDocumentQueue, closeQueues } = await import('../src/lib/queue')
+const { enqueueStoreDocument, getStoreDocumentQueue, closeQueues } =
+  await import('../src/lib/queue')
 const { migrationExtensions } = await import('../src/lib/migration-extensions')
 // The workers inherit this. Their "Document stored successfully" line names the job,
 // and each worker writes its own log, so the log tells which worker ran which job.
@@ -213,7 +214,7 @@ const logOffsets = () =>
   )
 
 const readJob = async (id: string) => {
-  const job = await StoreDocumentQueue.getJob(id)
+  const job = await getStoreDocumentQueue().getJob(id)
   if (!job) return null
   return {
     id,

@@ -26,7 +26,7 @@ import { resendTagValue } from './lib/email/providers/resend'
 import { closeEmailQueue, getEmailQueueHealth } from './lib/email/queue'
 import { AppError, getErrorResponse } from './lib/errors'
 import { createInFlightRoutes } from './lib/inFlightRoutes'
-import { captureHttpError, captureUnknown, flushObservability } from './lib/instrument'
+import { captureHttpError } from './lib/instrument'
 import { conversionLogger, logger, restApiLogger } from './lib/logger'
 import { mediaCookieHeader } from './lib/mediaSession'
 import {
@@ -40,10 +40,12 @@ import {
 } from './lib/metrics'
 import { setPadCardForgetter } from './lib/padLinkCards'
 import { prisma, shutdownDatabase } from './lib/prisma'
+import { createProcessLifecycle } from './lib/processLifecycle'
 import { getOwnerProfiles } from './lib/profiles'
 import { disconnectRedis, getRedisClient } from './lib/redis'
 import { padSlugOfUrl } from './lib/slug'
 import { getServiceRoleClient } from './lib/supabase'
+import { closeTrashPurgeQueue } from './lib/trashPurgeQueue'
 import { TIMED_OUT, withinTimeout } from './lib/withinTimeout'
 import { setupMiddleware, userRateLimiter } from './middleware'
 import * as documentChanges from './modules/document-changes'
@@ -346,22 +348,13 @@ restApiLogger.info({
 // from idle Traefik keep-alive sockets (`pendingRequests` > 0 with empty map).
 const DRAIN_TIMEOUT_MS = 10_000
 
-let shuttingDown = false
-let shutdownExitCode = 0
-
 // exitCode is 1 on a crash. A crash that drained cleanly still exited 0, so
 // `concurrently --kill-others-on-fail` never fired and the rest of the dev stack
 // stayed up against a dead REST. Docker's restart policy reads the same code.
-const shutdown = async (exitCode = 0) => {
-  if (shuttingDown) {
-    shutdownExitCode = Math.max(shutdownExitCode, exitCode)
-    return
-  }
-  shuttingDown = true
-  shutdownExitCode = Math.max(shutdownExitCode, exitCode)
-  restApiLogger.info('Shutting down REST API gracefully...')
-
-  try {
+const lifecycle = createProcessLifecycle({
+  name: 'REST API',
+  logger: restApiLogger,
+  onShutdown: async () => {
     // Stop accepting new requests, then wait for the in-flight ones. A bare
     // stop() drops that promise. An export or import was therefore cut on every
     // rolling deploy — work that holds no pooled Prisma client to delay the tail.
@@ -382,31 +375,9 @@ const shutdown = async (exitCode = 0) => {
     // Close MCP after in-flight HTTP requests drain so active MCP tool calls finish
     // cleanly during rolling deploys instead of failing mid-request.
     await mcpModule.close()
-    await closeEmailQueue()
+    await Promise.all([closeEmailQueue(), closeTrashPurgeQueue()])
     await shutdownDatabase()
     await disconnectRedis()
-
-    restApiLogger.info('✅ REST API shutdown complete')
-    await flushObservability()
-    process.exit(shutdownExitCode)
-  } catch (err) {
-    restApiLogger.error({ err }, '❌ Error during shutdown')
-    captureUnknown(err)
-    await flushObservability()
-    process.exit(1)
   }
-}
-
-// Wrapped: a bare handler receives the signal name, which would land in exitCode.
-process.on('SIGINT', () => void shutdown())
-process.on('SIGTERM', () => void shutdown())
-
-process.on('unhandledRejection', (reason) => {
-  restApiLogger.error({ err: reason }, 'Unhandled promise rejection')
-  captureUnknown(reason)
 })
-process.on('uncaughtException', (err) => {
-  restApiLogger.error({ err }, 'Uncaught exception — shutting down')
-  captureUnknown(err)
-  void shutdown(1)
-})
+lifecycle.install()

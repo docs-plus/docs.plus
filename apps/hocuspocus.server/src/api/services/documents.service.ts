@@ -599,14 +599,14 @@ export const permanentlyDeleteDocument = async (
   })
 
   if (!existing) return { status: 'ok' }
-  if (!isDocumentOwner(existing, requesterId)) return { status: 'forbidden' }
+  if (!requesterId || !isDocumentOwner(existing, requesterId)) return { status: 'forbidden' }
   if (!existing.deletedAt) return { status: 'not-deleted' }
 
   try {
     await purgeDocumentFootprint(prisma, getServiceRoleClient(), {
       documentId,
       slug: existing.slug,
-      scope: { permanent: true }
+      scope: { trashedByOwner: requesterId }
     })
   } catch (error) {
     documentsServiceLogger.error({ err: error, documentId }, 'Error purging document footprint')
@@ -615,36 +615,7 @@ export const permanentlyDeleteDocument = async (
   return { status: 'ok' }
 }
 
-// Bulk Trash purge. `ids` omitted → every soft-deleted doc the requester owns; each id
-// reuses the single-doc purge, inheriting its owner gating and idempotency. Sequential on
-// purpose — each purge fans out to storage and the Supabase footprint RPC. Synchronous, so
-// a huge trash times out: move the loop to the worker, never cap it with a bare `take`.
-export const purgeTrash = async (
-  prisma: PrismaClient,
-  requesterId: string,
-  ids?: string[]
-): Promise<{ purged: number }> => {
-  // Defense-in-depth: a falsy owner would drop Prisma's `ownerId` filter on the
-  // empty-all query and match EVERY tenant's trash. requireUser already prevents
-  // this — guard anyway so the cross-tenant scope is impossible by construction.
-  if (!requesterId) return { purged: 0 }
-
-  let targetIds = ids
-  if (!targetIds) {
-    const rows = await prisma.documentMetadata.findMany({
-      where: { ownerId: requesterId, deletedAt: { not: null } },
-      select: { documentId: true }
-    })
-    targetIds = rows.map((r) => r.documentId)
-  }
-
-  let purged = 0
-  for (const documentId of targetIds) {
-    const result = await permanentlyDeleteDocument(prisma, documentId, requesterId)
-    if (result.status === 'ok') purged += 1
-  }
-  return { purged }
-}
+// Bulk Trash purge runs asynchronously in the worker (see lib/trashPurgeQueue.ts).
 
 // Bulk Trash restore — clears deletedAt on each owned id (non-owner ids are
 // silently skipped, mirroring the single-doc 403). Count reflects rows restored.

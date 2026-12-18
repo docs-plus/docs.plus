@@ -4,12 +4,12 @@
  */
 
 import { resolveUserAvatarUrl } from '@docs.plus/pad-url'
-import { type Job, Worker } from 'bullmq'
+import type { Job } from 'bullmq'
 
 import { config } from '../config/env'
 import type { Prisma } from '../generated/prisma/client'
 import type { DeadLetterJobData, StoreDocumentData } from '../types'
-import { toBullMQConnection } from '../types/redis.types'
+import { createManagedWorker } from './bullmqWorker'
 import { enqueueChangeSummary } from './changeSummaryQueue'
 import { fanOutContentChange } from './contentChangeFanout'
 import { firstEditOwner } from './documentAccess'
@@ -21,7 +21,6 @@ import { queueLogger } from './logger'
 import {
   documentHeadBytes,
   documentStoreOutcomeTotal,
-  recordJobOutcome,
   sizeClass,
   type StoreJobPhase,
   storeJobPhaseSeconds,
@@ -29,8 +28,13 @@ import {
 } from './metrics'
 import { type PersistOutcome, persistSnapshot, type PersistSnapshotResult } from './persistSnapshot'
 import { prisma } from './prisma'
-import { DeadLetterQueue, deleteStoreStateKey, readStoreStateBuffer } from './queue'
-import { bullmqWorkerConnectionOptions, createRedisConnection, getRedisPublisher } from './redis'
+import {
+  deleteStoreStateKey,
+  getDeadLetterQueue,
+  readStoreStateBuffer,
+  STORE_JOB_ATTEMPTS
+} from './queue'
+import { getRedisPublisher } from './redis'
 import { withUniqueSlug } from './slug'
 import {
   type ExtractedSnapshotProjection,
@@ -81,16 +85,6 @@ async function upsertDocumentMetadata(
     }
   })
   return row.slug
-}
-
-const createWorkerConnection = () => {
-  const conn = createRedisConnection(bullmqWorkerConnectionOptions)
-  const bullmqConn = toBullMQConnection(conn)
-  if (!bullmqConn) {
-    queueLogger.error('Failed to create Redis connection for BullMQ Worker')
-    throw new Error('Redis configuration required for worker operations')
-  }
-  return bullmqConn
 }
 
 async function resolveJobState(data: StoreDocumentData): Promise<Buffer> {
@@ -197,11 +191,15 @@ export const drainPendingPostCommitTasks = async (): Promise<void> => {
 
 export const createDocumentWorker = () => {
   const redisPublisher = getRedisPublisher()
-  const workerConnection = createWorkerConnection()
 
-  const worker = new Worker<StoreDocumentData>(
-    'store-documents',
-    async (job: Job<StoreDocumentData>) => {
+  return createManagedWorker<
+    StoreDocumentData,
+    { success: true; version: number; unchanged?: true }
+  >({
+    queueName: 'store-documents',
+    logger: queueLogger,
+    defaultAttempts: STORE_JOB_ATTEMPTS,
+    processor: async (job: Job<StoreDocumentData>) => {
       const { data } = job
       let rawState: Buffer | null = null
       const phaseMs: PhaseMs = {}
@@ -427,7 +425,7 @@ export const createDocumentWorker = () => {
         queueLogger.error({ err, jobId: job.id }, 'Error storing data for job')
 
         // Final attempt -> DLQ (`attemptsMade` counts prior attempts inside processor).
-        if (job.attemptsMade + 1 >= (job.opts.attempts || 5)) {
+        if (job.attemptsMade + 1 >= (job.opts.attempts || STORE_JOB_ATTEMPTS)) {
           queueLogger.error({ jobId: job.id }, 'Job exhausted all retries. Moving to DLQ')
           captureUnknown(err)
 
@@ -448,7 +446,7 @@ export const createDocumentWorker = () => {
             failureReason: err instanceof Error ? err.message : 'Unknown error',
             failedAt: new Date().toISOString()
           }
-          await DeadLetterQueue.add('failed-document', dlqData)
+          await getDeadLetterQueue().add('failed-document', dlqData)
           if (data.stateKey) deleteStoreStateKey(data.stateKey)
         }
 
@@ -457,8 +455,7 @@ export const createDocumentWorker = () => {
         recordStorePhases(phaseMs, incomingBytes)
       }
     },
-    {
-      connection: workerConnection,
+    workerOptions: {
       concurrency: config.bullmq.concurrency,
       limiter: {
         max: config.bullmq.rateLimitMax,
@@ -469,32 +466,16 @@ export const createDocumentWorker = () => {
       lockRenewTime: 30000,
       stalledInterval: 60000,
       maxStalledCount: 2
+    },
+    onActive: (job) => recordStoreJobWait(job),
+    onCompleted: (job) => {
+      queueLogger.info({ jobId: job.id }, 'Job completed successfully')
+    },
+    onFailed: (job, err) => {
+      if (job) queueLogger.error({ jobId: job.id, err }, 'Worker: Job failed')
+    },
+    onStalled: (jobId) => {
+      queueLogger.warn({ jobId }, 'Worker: Job stalled')
     }
-  )
-
-  worker.on('active', (job) => recordStoreJobWait(job))
-
-  worker.on('completed', (job) => {
-    recordJobOutcome(worker.name, 'completed', job)
-    queueLogger.info({ jobId: job.id }, 'Job completed successfully')
   })
-
-  worker.on('failed', (job, err) => {
-    // Only the terminal attempt counts as `failed` and pages; earlier attempts count as `retried`.
-    const last = !job || job.attemptsMade >= (job.opts.attempts || 5)
-    recordJobOutcome(worker.name, last ? 'failed' : 'retried')
-    if (job) queueLogger.error({ jobId: job.id, err }, 'Worker: Job failed')
-  })
-
-  worker.on('error', (err) => {
-    queueLogger.error({ err }, 'Worker error')
-    captureUnknown(err)
-  })
-
-  worker.on('stalled', (jobId) => {
-    queueLogger.warn({ jobId }, 'Worker: Job stalled')
-    recordJobOutcome(worker.name, 'stalled')
-  })
-
-  return worker
 }

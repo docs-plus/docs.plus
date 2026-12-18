@@ -384,15 +384,15 @@ export const documentsPaths: OpenApiPaths = {
       operationId: 'purgeTrash',
       summary: 'Bulk permanent-delete from Trash',
       description:
-        'Owner-only. Omit `ids` to empty the whole trash, or pass a selection capped at 500. Runs the per-document purge sequentially, so a very large trash can exceed the request timeout.',
+        'Owner-only. Omit `ids` to empty the whole trash, or pass a selection capped at 500. Enqueues the purge onto the worker and answers `202` immediately; the worker drains owned soft-deleted documents in batches.',
       tags,
       security: requireUserSecurity,
       requestBody: jsonBody(toJsonSchema(trashPurgeSchema)),
       responses: {
-        '200': okEnvelope('Purge count.', {
+        '202': okEnvelope('Purge queued.', {
           type: 'object',
-          properties: { purged: { type: 'integer' } },
-          required: ['purged']
+          properties: { queued: { type: 'boolean', enum: [true] } },
+          required: ['queued']
         }),
         '400': { $ref: '#/components/responses/ValidationError' },
         '401': { $ref: '#/components/responses/Unauthorized' },

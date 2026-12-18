@@ -12,10 +12,13 @@ const SRC_ROOT = resolve(import.meta.dir, '../..')
 const REST_ENTRY = resolve(SRC_ROOT, 'index.ts')
 
 const FORBIDDEN_MODULES = new Set([
+  'lib/bullmqWorker.ts',
   'lib/queue.ts',
   'lib/storeDlqDrain.ts',
   'lib/storeDocumentWorker.ts',
   'lib/changeSummaryQueue.ts',
+  'lib/changeSummaryWorker.ts',
+  'lib/trashPurgeWorker.ts',
   'lib/pgmqConsumer.ts',
   'lib/email/pgmqConsumer.ts',
   'lib/email/worker.ts',

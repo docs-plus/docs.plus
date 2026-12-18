@@ -2,9 +2,13 @@ import './lib/instrument'
 
 import { Hono } from 'hono'
 
-import { purgeDocumentFootprint } from './api/services/documentPurge.service'
+import {
+  purgeDocumentFootprint,
+  type PurgeDocumentOptions
+} from './api/services/documentPurge.service'
 import { config } from './config/env'
-import { closeChangeSummaryQueue, createChangeSummaryWorker } from './lib/changeSummaryQueue'
+import { closeChangeSummaryQueue } from './lib/changeSummaryQueue'
+import { createChangeSummaryWorker } from './lib/changeSummaryWorker'
 import { createEmailPgmqConsumer } from './lib/email/pgmqConsumer'
 import { closeEmailQueue, getEmailGatewayHealth } from './lib/email/queue'
 import {
@@ -23,6 +27,7 @@ import {
   seedWorkerAlertSeries
 } from './lib/metrics'
 import { checkDatabaseHealth, prisma, shutdownDatabase } from './lib/prisma'
+import { createProcessLifecycle } from './lib/processLifecycle'
 import { getPushGatewayHealth, publishPushVapidStatus } from './lib/push/health'
 import { createPushPgmqConsumer } from './lib/push/pgmqConsumer'
 import { configureVapid } from './lib/push/sender'
@@ -32,6 +37,8 @@ import { type LeaseOutcome, withRedisLease } from './lib/redisLease'
 import { createRetention } from './lib/retention'
 import { createDocumentWorker, drainPendingPostCommitTasks } from './lib/storeDocumentWorker'
 import { getServiceRoleClient } from './lib/supabase'
+import { closeTrashPurgeQueue } from './lib/trashPurgeQueue'
+import { createTrashPurgeWorker } from './lib/trashPurgeWorker'
 import { TIMED_OUT, withinTimeout } from './lib/withinTimeout'
 import { startWorkerMetricsSampling } from './lib/workerMetricsSampler'
 
@@ -40,13 +47,16 @@ const CLEANUP_INTERVAL_MS = config.worker.idempotencyCleanupIntervalMs
 const EMAIL_CONFIG_INVALID_REPEAT_MS = 5 * 60 * 1000
 
 // The entry point schedules; the rules live in lib/retention so a test can
-// reach them without booting a worker.
+// reach them without booting a worker. Both retention and trashPurgeWorker
+// share this single service-role purge adapter.
 const supabaseForPurge = getServiceRoleClient()
+const purgeFootprint = supabaseForPurge
+  ? (target: PurgeDocumentOptions) => purgeDocumentFootprint(prisma, supabaseForPurge, target)
+  : null
+
 const retention = createRetention({
   prisma,
-  purge: supabaseForPurge
-    ? (target) => purgeDocumentFootprint(prisma, supabaseForPurge, target)
-    : null,
+  purge: purgeFootprint,
   logger: workerLogger,
   autosaveRetentionDays: config.worker.autosaveRetentionDays,
   deleteRetentionDays: config.worker.deleteRetentionDays
@@ -81,6 +91,11 @@ const documentWorker = createDocumentWorker()
 const changeSummaryWorker = config.socialCard.kinds.has('version')
   ? createChangeSummaryWorker()
   : null
+const trashPurgeWorker = createTrashPurgeWorker({
+  prisma,
+  purge: purgeFootprint,
+  logger: workerLogger
+})
 
 workerLogger.info({
   msg: '🔧 BullMQ document worker started',
@@ -315,32 +330,25 @@ workerLogger.info({
   url: `http://localhost:${healthServer.port}/health`
 })
 
-const ERROR_THRESHOLD = config.worker.errorThreshold
-const ERROR_WINDOW_MS = config.worker.errorWindowMs
 const SHUTDOWN_TIMEOUT_MS = config.worker.shutdownTimeoutMs
-
-let errorCount = 0
-let lastErrorTime = 0
 
 const FATAL_ERRORS = ['EADDRINUSE', 'ERR_WORKER_OUT_OF_MEMORY', 'ENOMEM', 'FATAL']
 
-const isFatalError = (err: Error | unknown): boolean => {
+const isFatalError = (err: unknown): boolean => {
   const message = err instanceof Error ? err.message : String(err)
   const code = isRecord(err) ? err.code : undefined
   return FATAL_ERRORS.some((fatal) => message.includes(fatal) || code === fatal)
 }
 
-let isShuttingDown = false
-// exitCode is 1 on a crash — a fatal error or a breached error threshold. Both
-// paths drained cleanly and then exited 0, so BullMQ job loss looked like a
-// normal stop to Docker's restart policy and to --kill-others-on-fail.
-const shutdown = async (exitCode = 0) => {
-  if (isShuttingDown) return
-  isShuttingDown = true
-
-  workerLogger.info('🛑 Shutting down worker gracefully...')
-
-  try {
+const lifecycle = createProcessLifecycle({
+  name: 'worker',
+  logger: workerLogger,
+  uncaughtPolicy: {
+    threshold: config.worker.errorThreshold,
+    windowMs: config.worker.errorWindowMs,
+    isFatal: isFatalError
+  },
+  onShutdown: async () => {
     // 1. Fail health checks and stop recurring timers first.
     healthServer.stop()
 
@@ -353,7 +361,9 @@ const shutdown = async (exitCode = 0) => {
       invalidEmailRepeatInterval = null
     }
 
-    await documentWorker.pause()
+    // `doNotWaitActive = true` stops pulling new jobs immediately so active jobs
+    // drain via `documentWorker.close()` strictly inside `withinTimeout` below.
+    await documentWorker.pause(true)
     workerLogger.info('Document worker paused')
 
     workerLogger.info({ timeoutMs: SHUTDOWN_TIMEOUT_MS }, 'Waiting for active jobs to complete...')
@@ -368,14 +378,24 @@ const shutdown = async (exitCode = 0) => {
 
       // 4. Close documentWorker, then drain tracked post-commit fan-outs / new-doc
       //    emails (which may still touch Supabase or enqueue onto emailQueue), then
-      //    close changeSummaryWorker and emailWorker, then drain in-flight DLQ moves.
+      //    close changeSummaryWorker, trashPurgeWorker, and emailWorker, then drain
+      //    in-flight DLQ moves.
       await documentWorker.close()
       await drainPendingPostCommitTasks()
-      await Promise.all([changeSummaryWorker?.close(), emailWorker?.close()])
+      await Promise.all([
+        changeSummaryWorker?.close(),
+        trashPurgeWorker.close(),
+        emailWorker?.close()
+      ])
       await drainPendingEmailDlqMoves()
 
       // 5. Close producer queues and email provider last before DB/Redis shutdown.
-      await Promise.all([closeQueues(), closeChangeSummaryQueue(), closeEmailQueue()])
+      await Promise.all([
+        closeQueues(),
+        closeChangeSummaryQueue(),
+        closeTrashPurgeQueue(),
+        closeEmailQueue()
+      ])
     })()
 
     try {
@@ -394,60 +414,9 @@ const shutdown = async (exitCode = 0) => {
 
     await shutdownDatabase()
     await disconnectRedis()
-
-    workerLogger.info('✅ Worker shutdown complete')
-    await flushObservability()
-    process.exit(exitCode)
-  } catch (err) {
-    workerLogger.error({ err }, '❌ Error during shutdown')
-    captureUnknown(err)
-    await flushObservability()
-    process.exit(1)
   }
-}
-
-// Wrapped: a bare handler receives the signal name, which would land in exitCode.
-process.on('SIGINT', () => void shutdown())
-process.on('SIGTERM', () => void shutdown())
-
-// Don't exit for transient errors
-process.on('uncaughtException', (err) => {
-  workerLogger.error({ err }, '💥 Uncaught exception in worker')
-  captureUnknown(err)
-
-  if (isFatalError(err)) {
-    workerLogger.error('Fatal error detected - shutting down')
-    void shutdown(1)
-    return
-  }
-
-  const now = Date.now()
-  if (now - lastErrorTime > ERROR_WINDOW_MS) {
-    errorCount = 1
-  } else {
-    errorCount++
-  }
-  lastErrorTime = now
-
-  if (errorCount >= ERROR_THRESHOLD) {
-    workerLogger.error(
-      { errorCount, windowMs: ERROR_WINDOW_MS },
-      'Error threshold exceeded - shutting down'
-    )
-    void shutdown(1)
-    return
-  }
-
-  workerLogger.warn(
-    { errorCount, threshold: ERROR_THRESHOLD, windowMs: ERROR_WINDOW_MS },
-    'Non-fatal error - continuing (BullMQ will retry failed jobs)'
-  )
 })
 
-process.on('unhandledRejection', (reason) => {
-  workerLogger.error({ reason }, '💥 Unhandled rejection in worker')
-  captureUnknown(reason)
-  // Don't exit - BullMQ handles job retries internally
-})
+lifecycle.install()
 
 export { documentWorker, emailWorker }

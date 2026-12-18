@@ -12,16 +12,6 @@ mock.module('../../src/lib/supabase', () => ({
   getServiceRoleClient: () => serviceRoleClient
 }))
 
-// Capture footprint-purge invocations so the permanent-delete tests can assert
-// the purge path runs (and forwards the row's slug) without a live Supabase/RPC.
-const purgeCalls: Array<{ documentId: string; slug: string }> = []
-mock.module('../../src/api/services/documentPurge.service', () => ({
-  purgeDocumentFootprint: async (_prisma: any, _supabase: any, opts: any) => {
-    purgeCalls.push(opts)
-    return { purged: 1 }
-  }
-}))
-
 import * as dns from 'node:dns/promises'
 import { readdir } from 'fs/promises'
 import path from 'path'
@@ -42,6 +32,7 @@ import {
 } from '../../src/api/middleware/auth'
 import { createDocumentsRouter } from '../../src/api/routers/documents.router'
 import { updateDocumentFlags } from '../../src/api/services/adminStats.service'
+import * as documentPurgeService from '../../src/api/services/documentPurge.service'
 import { getDocumentTitles } from '../../src/api/services/documents.service'
 import { searchDocuments } from '../../src/api/services/documentSearch.service'
 import { config } from '../../src/config/env'
@@ -70,6 +61,10 @@ describe('Documents API', () => {
   let testServer: TestServer
   let app: Hono
   let mockPrisma: any
+  const purgeCalls: documentPurgeService.PurgeDocumentOptions[] = []
+  let purgeSpy: ReturnType<typeof spyOn> | undefined
+  const queuedTrashPurges: Array<{ ownerId: string; ids?: string[] }> = []
+  let enqueueTrashPurgeError: Error | null = null
 
   beforeAll(() => {
     app = new Hono()
@@ -90,6 +85,10 @@ describe('Documents API', () => {
         controller: createDocumentsController({
           notifyNewDocument: sendNewDocumentNotification,
           getOwnerProfile,
+          enqueueTrashPurge: async (job) => {
+            if (enqueueTrashPurgeError) throw enqueueTrashPurgeError
+            queuedTrashPurges.push(job)
+          },
           largeDecodeWaitMs: 25
         }),
         optionalUser,
@@ -104,10 +103,19 @@ describe('Documents API', () => {
   beforeEach(() => {
     mockPrisma = createMockPrisma()
     purgeCalls.length = 0
+    purgeSpy = spyOn(documentPurgeService, 'purgeDocumentFootprint').mockImplementation(
+      async (_prisma, _supabase, opts) => {
+        purgeCalls.push(opts)
+        return { purged: 1 }
+      }
+    )
+    queuedTrashPurges.length = 0
+    enqueueTrashPurgeError = null
     serviceRoleClient = null
   })
 
   afterEach(() => {
+    purgeSpy?.mockRestore()
     serviceRoleClient = null
   })
 
@@ -2470,9 +2478,13 @@ describe('Documents API', () => {
 
       expect(response.status).toBe(200)
       expect(data.success).toBe(true)
-      // The purge path runs and receives the row's own slug.
+      // The purge path runs and receives the row's own slug and owner trash scope.
       expect(purgeCalls).toHaveLength(1)
-      expect(purgeCalls[0]).toMatchObject({ documentId: 'abc123', slug: 'my-slug' })
+      expect(purgeCalls[0]).toMatchObject({
+        documentId: 'abc123',
+        slug: 'my-slug',
+        scope: { trashedByOwner: 'user-123' }
+      })
     })
 
     test('permanent delete of an already-gone doc is idempotent success', async () => {
@@ -2498,17 +2510,36 @@ describe('Documents API', () => {
       expect(data.error).toHaveProperty('code', 'UNAUTHORIZED')
     })
 
-    test('empty trash (no ids) purges every owned soft-deleted doc, owner-scoped', async () => {
-      let findManyArgs: any
-      mockPrisma.documentMetadata.findMany = async (args: any) => {
-        findManyArgs = args
-        return [{ documentId: 'a1' }, { documentId: 'b2' }, { documentId: 'c3' }]
-      }
-      mockPrisma.documentMetadata.findUnique = async () => ({
-        ownerId: 'user-123',
-        slug: 'slug',
-        deletedAt: new Date()
-      })
+    test('empty trash (no ids) enqueues an owner-scoped worker job and returns 202', async () => {
+      const response = await testServer.post(
+        '/api/documents/trash/purge',
+        {},
+        { token: 'valid-test-token' }
+      )
+      const data = await response.json()
+
+      expect(response.status).toBe(202)
+      expect(data).toEqual({ success: true, data: { queued: true } })
+      expect(queuedTrashPurges).toEqual([{ ownerId: 'user-123' }])
+      expect(purgeCalls).toHaveLength(0)
+    })
+
+    test('selected ids enqueues only those ids for the authenticated owner and returns 202', async () => {
+      const response = await testServer.post(
+        '/api/documents/trash/purge',
+        { ids: ['a1', 'b2'] },
+        { token: 'valid-test-token' }
+      )
+      const data = await response.json()
+
+      expect(response.status).toBe(202)
+      expect(data).toEqual({ success: true, data: { queued: true } })
+      expect(queuedTrashPurges).toEqual([{ ownerId: 'user-123', ids: ['a1', 'b2'] }])
+      expect(purgeCalls).toHaveLength(0)
+    })
+
+    test('returns 503 SERVICE_UNAVAILABLE when the trash purge queue is unavailable', async () => {
+      enqueueTrashPurgeError = new Error('Redis connection refused')
 
       const response = await testServer.post(
         '/api/documents/trash/purge',
@@ -2517,58 +2548,11 @@ describe('Documents API', () => {
       )
       const data = await response.json()
 
-      expect(response.status).toBe(200)
-      expect(data.data.purged).toBe(3)
-      expect(purgeCalls).toHaveLength(3)
-      expect(purgeCalls.map((c) => c.documentId)).toEqual(['a1', 'b2', 'c3'])
-      // The empty-all query MUST stay scoped to the caller + soft-deleted rows —
-      // dropping either turns "empty my trash" into a cross-tenant / live-doc purge.
-      expect(findManyArgs.where.ownerId).toBe('user-123')
-      expect(findManyArgs.where.deletedAt).toEqual({ not: null })
-    })
-
-    test('purges only the selected ids (never queries the whole trash)', async () => {
-      let findManyCalled = false
-      mockPrisma.documentMetadata.findMany = async () => {
-        findManyCalled = true
-        return []
-      }
-      mockPrisma.documentMetadata.findUnique = async () => ({
-        ownerId: 'user-123',
-        slug: 's',
-        deletedAt: new Date()
+      expect(response.status).toBe(503)
+      expect(data.error).toEqual({
+        code: 'SERVICE_UNAVAILABLE',
+        message: 'Trash purge is temporarily unavailable'
       })
-
-      const response = await testServer.post(
-        '/api/documents/trash/purge',
-        { ids: ['a1', 'b2'] },
-        { token: 'valid-test-token' }
-      )
-      const data = await response.json()
-
-      expect(response.status).toBe(200)
-      expect(data.data.purged).toBe(2)
-      expect(purgeCalls.map((c) => c.documentId)).toEqual(['a1', 'b2'])
-      expect(findManyCalled).toBe(false)
-    })
-
-    test('skips non-owned ids in a selection; count reflects purged only', async () => {
-      mockPrisma.documentMetadata.findUnique = async (args: any) =>
-        args.where.documentId === 'mine'
-          ? { ownerId: 'user-123', slug: 's', deletedAt: new Date() }
-          : { ownerId: 'someone-else', slug: 'x', deletedAt: new Date() }
-
-      const response = await testServer.post(
-        '/api/documents/trash/purge',
-        { ids: ['mine', 'theirs'] },
-        { token: 'valid-test-token' }
-      )
-      const data = await response.json()
-
-      expect(response.status).toBe(200)
-      expect(data.data.purged).toBe(1)
-      expect(purgeCalls).toHaveLength(1)
-      expect(purgeCalls[0].documentId).toBe('mine')
     })
   })
 

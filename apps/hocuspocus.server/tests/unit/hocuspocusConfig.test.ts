@@ -9,9 +9,9 @@ import { type DocumentAccessEvent, handleDocumentAccessEvent } from '../../src/l
 import { recordContributor } from '../../src/lib/contributors'
 import { documentStoreRejectionsTotal } from '../../src/lib/metrics'
 
-// The real queue module opens a Redis connection at import (and throws without
-// one), so the store hook's collaborators are stubbed. The stub job id stays a
-// pure function of the bytes, which is all the dedupe assertions rely on.
+// `src/lib/queue.ts` opens Redis lazily, so the store hook's queue collaborators
+// are injected via HocuspocusConfig options instead of a process-global mock.module.
+// The stub job id stays a pure function of the bytes for dedupe assertions.
 const enqueued: EnqueueStoreDocumentParams[] = []
 const jobIdFor = (documentName: string, state: Uint8Array) =>
   `doc-${documentName.replaceAll(':', '_')}-${state.byteLength}-${Bun.hash(state).toString(36)}`
@@ -21,17 +21,15 @@ const jobIdFor = (documentName: string, state: Uint8Array) =>
 // and a database that behave.
 let enqueueFailure: Error | null = null
 let transactionFailure: Error | null = null
+let dbHealthy = true
+let dbHealthChecks = 0
 
 // `mock.module` is process-global and outlives this file, so every remaining
 // export is stubbed to throw by name. Omitting them hands a later-loaded suite
 // `undefined` and a "not a function" thrown nowhere near the cause.
-const notStubbed =
-  (name: string, module = 'queue') =>
-  () => {
-    throw new Error(
-      `src/lib/${module}.${name} is mocked out by tests/unit/hocuspocusConfig.test.ts`
-    )
-  }
+const notStubbed = (name: string, module: string) => () => {
+  throw new Error(`src/lib/${module}.${name} is mocked out by tests/unit/hocuspocusConfig.test.ts`)
+}
 
 // The Prisma client is a Proxy, so spyOn cannot reach $transaction — the module
 // is replaced instead. Only the store hook's fallback path uses it here.
@@ -42,29 +40,18 @@ mock.module('../../src/lib/prisma', () => ({
       throw new Error('prisma.$transaction is mocked out by tests/unit/hocuspocusConfig.test.ts')
     }
   },
-  checkDatabaseHealth: notStubbed('checkDatabaseHealth', 'prisma'),
-  shutdownDatabase: notStubbed('shutdownDatabase', 'prisma')
-}))
-
-mock.module('../../src/lib/queue', () => ({
-  buildStoreJobId: jobIdFor,
-  enqueueStoreDocument: async (params: EnqueueStoreDocumentParams) => {
-    if (enqueueFailure) throw enqueueFailure
-    enqueued.push(params)
+  checkDatabaseHealth: async () => {
+    dbHealthChecks += 1
+    return dbHealthy
   },
-  DeadLetterQueue: notStubbed('DeadLetterQueue'),
-  StoreDocumentQueue: notStubbed('StoreDocumentQueue'),
-  closeQueues: notStubbed('closeQueues'),
-  deleteStoreStateKey: notStubbed('deleteStoreStateKey'),
-  getStoreQueueOldestWaitingAgeMs: notStubbed('getStoreQueueOldestWaitingAgeMs'),
-  readStoreStateBuffer: notStubbed('readStoreStateBuffer'),
-  refreshPendingStateKeyTtls: notStubbed('refreshPendingStateKeyTtls')
+  shutdownDatabase: notStubbed('shutdownDatabase', 'prisma')
 }))
 
 const DOCUMENT_NAME = 'aB3dEfGhIjKlMnOpQrS'
 const BYTES = Buffer.from([1, 2, 3, 4])
 const OTHER_BYTES = Buffer.from([9, 8, 7, 6, 5])
 
+let HocuspocusConfigFactory: typeof import('../../src/config/hocuspocus.config').default
 let store: (
   document: Y.Doc,
   context: StoreDocumentContext,
@@ -73,7 +60,14 @@ let store: (
 
 beforeAll(async () => {
   const { default: HocuspocusConfig } = await import('../../src/config/hocuspocus.config')
-  const database = HocuspocusConfig().extensions.find((extension: unknown) => {
+  HocuspocusConfigFactory = HocuspocusConfig
+  const database = HocuspocusConfig({
+    buildStoreJobId: jobIdFor,
+    enqueueStoreDocument: async (params: EnqueueStoreDocumentParams) => {
+      if (enqueueFailure) throw enqueueFailure
+      enqueued.push(params)
+    }
+  }).extensions.find((extension: unknown) => {
     return extension instanceof Database
   }) as { configuration: { store: (data: unknown) => Promise<void> } }
 
@@ -85,6 +79,8 @@ beforeEach(() => {
   enqueued.length = 0
   enqueueFailure = null
   transactionFailure = null
+  dbHealthy = true
+  dbHealthChecks = 0
 })
 
 const liveDoc = (metadata: Record<string, unknown> = {}) => {
@@ -249,5 +245,49 @@ describe('store hook — sealed room', () => {
     await store(document, {})
 
     expect(enqueued).toHaveLength(1)
+  })
+})
+
+describe('onRequest — draining health probes (#709)', () => {
+  const probe = async (onRequest: (data: unknown) => Promise<unknown>, url: string) => {
+    let statusCode = 0
+    let body = ''
+    const response = {
+      writeHead: (code: number) => {
+        statusCode = code
+      },
+      end: (chunk: string) => {
+        body = chunk
+      }
+    }
+    const instance = { documents: new Map() }
+    // Hocuspocus short-circuits default HTTP handling when onRequest rejects.
+    await onRequest({ request: { url }, response, instance }).catch(() => {})
+    return { statusCode, body: JSON.parse(body) as Record<string, unknown> }
+  }
+
+  test('/health and /health/ready return 503 immediately while draining without querying Postgres', async () => {
+    let draining = false
+    const { onRequest } = HocuspocusConfigFactory({ isDraining: () => draining })
+
+    const liveHealth = await probe(onRequest, '/health')
+    expect(liveHealth.statusCode).toBe(200)
+    expect(liveHealth.body.status).toBe('ok')
+
+    const liveReady = await probe(onRequest, '/health/ready')
+    expect(liveReady.statusCode).toBe(200)
+    expect(liveReady.body.status).toBe('ready')
+    expect(dbHealthChecks).toBe(1)
+
+    draining = true
+
+    const drainingHealth = await probe(onRequest, '/health')
+    expect(drainingHealth.statusCode).toBe(503)
+    expect(drainingHealth.body).toEqual({ status: 'draining' })
+
+    const drainingReady = await probe(onRequest, '/health/ready')
+    expect(drainingReady.statusCode).toBe(503)
+    expect(drainingReady.body).toEqual({ status: 'draining' })
+    expect(dbHealthChecks).toBe(1)
   })
 })

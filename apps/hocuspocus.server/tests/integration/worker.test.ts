@@ -43,7 +43,7 @@ describe('Worker Server - Integration Tests', () => {
           process.env.DATABASE_URL ?? 'postgresql://postgres:postgres@localhost:5432/postgres',
         SUPABASE_URL: process.env.SUPABASE_URL ?? 'http://localhost:54321',
         SUPABASE_ANON_KEY: process.env.SUPABASE_ANON_KEY ?? 'test-anon-key'
-        // No REDIS_HOST → getRedisConfig() returns null → queue.ts throws at import.
+        // No REDIS_HOST → getRedisClient() returns null → worker startup guard exits 1.
       }
 
       const proc = spawn({
@@ -54,9 +54,8 @@ describe('Worker Server - Integration Tests', () => {
         cwd: process.cwd()
       })
 
-      // Recovered source throws at module import time in lib/queue.ts when no
-      // Redis config is present. The failure surfaces on stderr (a thrown error
-      // trace), not stdout. Drain both streams before checking exit code.
+      // Queues are lazy, so the worker reaches its explicit Redis startup guard,
+      // logs a structured error, flushes observability, and exits 1.
       const [stdout, stderr] = await Promise.all([
         new Response(proc.stdout).text(),
         new Response(proc.stderr).text()
@@ -65,7 +64,9 @@ describe('Worker Server - Integration Tests', () => {
       await proc.exited
 
       expect(proc.exitCode).toBe(1)
-      expect(stdout + stderr).toContain('Redis configuration required for queue operations')
+      expect(stdout + stderr).toContain(
+        'Redis is required for queue worker. Set REDIS_HOST and REDIS_PORT.'
+      )
     }, 10000)
 
     test.skipIf(!hasRedis)(

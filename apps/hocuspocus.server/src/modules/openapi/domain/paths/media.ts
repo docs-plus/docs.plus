@@ -46,9 +46,7 @@ export const mediaPaths: OpenApiPaths = {
             'application/json': { schema: { type: 'object', additionalProperties: true } }
           }
         },
-        '400': envelopeOrLegacyResponse(
-          'No `mediaFile` part (`LegacyError`), or `documentId` failed the path-charset check before the handler ran (`ErrorEnvelope`).'
-        ),
+        '400': { $ref: '#/components/responses/ValidationError' },
         '401': { $ref: '#/components/responses/Unauthorized' },
         // `access` is optional here, unlike the slug read: the read-only arm
         // returns a plain envelope, and only the privacy arm carries the hint.

@@ -6,9 +6,11 @@ import { APPLY_MODES } from '../modules/document-content/types'
 import { BOUNCE_TYPES } from '../types/email.types'
 import { UNSUBSCRIBE_ACTIONS } from './unsubscribeToken'
 
-// Kept inline (matching lib/email/queue.ts and lib/changeSummaryQueue.ts) so metrics.ts stays free of redis/env imports.
+// Kept inline (matching lib/email/queue.ts, lib/changeSummaryQueue.ts, and lib/trashPurgeQueue.ts)
+// so metrics.ts stays free of redis/env imports.
 const EMAIL_QUEUE_NAME = 'email-notifications'
 export const CHANGE_SUMMARY_QUEUE_NAME = 'version-change-summary'
+export const TRASH_PURGE_QUEUE_NAME = 'trash-purge'
 
 // One shared registry for every service; runtime defaults (heap, RSS, CPU,
 // event-loop lag, GC where Bun exposes them) attach here once at import time.
@@ -718,15 +720,27 @@ export const seedRestAlertSeries = (): void => {
   }
 }
 
-export const seedWorkerAlertSeries = (): void => {
-  for (const queue of ['store-documents', EMAIL_QUEUE_NAME, CHANGE_SUMMARY_QUEUE_NAME]) {
-    jobsTotal.inc({ queue, status: 'failed' }, 0)
+/**
+ * Seeds `jobs_total` alert series for a single BullMQ worker queue at 0 so
+ * Prometheus `increase()` captures the very first failure or retry after boot.
+ */
+export const seedWorkerQueueSeries = (
+  queue: string,
+  { seedCompleted = false }: { seedCompleted?: boolean } = {}
+): void => {
+  jobsTotal.inc({ queue, status: 'failed' }, 0)
+  jobsTotal.inc({ queue, status: 'retried' }, 0)
+  if (seedCompleted) {
+    jobsTotal.inc({ queue, status: 'completed' }, 0)
   }
-  // Store and email queues split retried attempts from terminal failures.
-  jobsTotal.inc({ queue: 'store-documents', status: 'retried' }, 0)
-  jobsTotal.inc({ queue: EMAIL_QUEUE_NAME, status: 'retried' }, 0)
+}
+
+export const seedWorkerAlertSeries = (): void => {
+  seedWorkerQueueSeries('store-documents')
   // #866: the 7d spam complaint rate alert divides complaints by completed email jobs.
-  jobsTotal.inc({ queue: EMAIL_QUEUE_NAME, status: 'completed' }, 0)
+  seedWorkerQueueSeries(EMAIL_QUEUE_NAME, { seedCompleted: true })
+  seedWorkerQueueSeries(CHANGE_SUMMARY_QUEUE_NAME)
+  seedWorkerQueueSeries(TRASH_PURGE_QUEUE_NAME)
   // Worker records synchronous SMTP permanent bounces via `recordEmailBounce`.
   for (const type of BOUNCE_TYPES) {
     emailBouncesTotal.inc({ type }, 0)

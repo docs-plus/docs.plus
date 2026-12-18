@@ -47,7 +47,7 @@ const purgeSingleSlug = async (deps: SeedApplierDeps, rawSlug: string): Promise<
   await purgeDocumentFootprint(deps.prisma, deps.supabase, {
     documentId: existing.documentId,
     slug: existing.slug,
-    scope: { permanent: true },
+    scope: { livePermanent: true },
     publishAccessEvent: deps.redis ? undefined : NOOP_PUBLISH_ACCESS_EVENT
   })
   await mustOk(

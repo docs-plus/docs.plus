@@ -1,7 +1,11 @@
+// Side-effect imports register all lazy monitored producer queues without opening Redis sockets.
+import './changeSummaryQueue'
+import './email/queue'
+import './queue'
+import './trashPurgeQueue'
+
 import { fetchFleetRows } from '../api/services/adminMediaStorage.service'
-import { config } from '../config/env'
-import { getChangeSummaryQueue } from './changeSummaryQueue'
-import { getEmailDeadLetterQueue, getEmailQueue } from './email/queue'
+import { getMonitoredQueues } from './bullmqProducer'
 import { workerLogger } from './logger'
 import {
   cronJobLastSuccess,
@@ -12,7 +16,6 @@ import {
 } from './metrics'
 import { publishPushVapidStatus } from './push/health'
 import { getVapidStatus } from './push/sender'
-import { DeadLetterQueue, StoreDocumentQueue } from './queue'
 import { getServiceRoleClient } from './supabase'
 
 const QUEUE_METRICS_INTERVAL_MS = 15000
@@ -22,18 +25,11 @@ const QUEUE_METRICS_INTERVAL_MS = 15000
 // and 10m + 3m sample lag + scrape stays under it.
 const CRON_HEALTH_SAMPLE_EVERY_TICKS = 12
 
-// DLQs included: their `waiting` depth is the alerting signal for poisoned jobs.
-const monitoredQueues = [StoreDocumentQueue, DeadLetterQueue].filter((queue) => queue !== null)
-
 async function sampleQueueDepth() {
-  // Got per tick, not at import: lazy queues open their sockets on first use.
-  // Change summary queue is gated on `version` card kind so idle workers never open its socket.
-  const queues = [
-    ...monitoredQueues,
-    getEmailQueue(),
-    getEmailDeadLetterQueue(),
-    config.socialCard.kinds.has('version') ? getChangeSummaryQueue() : null
-  ].filter((queue) => queue !== null)
+  // Resolved per tick, not at import: lazy queues open their sockets on first use,
+  // and gated queues (e.g. version change summary) stay closed when disabled.
+  // DLQs are included: their `waiting` depth is the alerting signal for poisoned jobs.
+  const queues = getMonitoredQueues()
   for (const queue of queues) {
     try {
       const counts = await queue.getJobCounts()

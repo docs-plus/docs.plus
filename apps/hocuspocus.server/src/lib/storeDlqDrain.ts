@@ -7,7 +7,7 @@
 import { config } from '../config/env'
 import type { StoreDlqDrainResult } from '../types'
 import { prisma } from './prisma'
-import { buildStoreJobId, DeadLetterQueue, enqueueStoreDocument } from './queue'
+import { buildStoreJobId, enqueueStoreDocument, getDeadLetterQueue } from './queue'
 import { judgeStoreDlqEntry } from './storeDlqDisposition'
 
 // One hydrated slice per pass so inline base64 blobs never blow heap on a deep DLQ.
@@ -32,8 +32,9 @@ export async function drainStoreDeadLetterQueue({
   /** Narrows the pass to one documentId within the current batch window. */
   documentId?: string
 }): Promise<StoreDlqDrainResult> {
-  const counts = await DeadLetterQueue.getJobCounts(...DLQ_PARKED_STATES)
-  const jobs = (await DeadLetterQueue.getJobs([...DLQ_PARKED_STATES], 0, DLQ_DRAIN_BATCH - 1))
+  const dlq = getDeadLetterQueue()
+  const counts = await dlq.getJobCounts(...DLQ_PARKED_STATES)
+  const jobs = (await dlq.getJobs([...DLQ_PARKED_STATES], 0, DLQ_DRAIN_BATCH - 1))
     .slice(0, DLQ_DRAIN_BATCH)
     .filter((job) => documentId === undefined || job.data.documentName === documentId)
   const documentIds = [...new Set(jobs.map((job) => job.data.documentName))]

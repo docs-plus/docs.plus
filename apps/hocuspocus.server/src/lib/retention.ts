@@ -2,6 +2,7 @@ import type { Logger } from 'pino'
 
 import { Prisma, type PrismaClient } from '../generated/prisma/client'
 import { MACHINE_VERSION_TRIGGERS } from '../types'
+import { drainTombstonedDocuments } from './drainTombstonedDocuments'
 
 const PRUNE_BATCH_SIZE = 1000
 const PRUNE_MAX_BATCHES = 10
@@ -120,39 +121,26 @@ export const createRetention = (deps: RetentionDeps): { run: () => Promise<void>
       return
     }
     try {
-      let totalPurged = 0
-      for (let batch = 0; batch < PRUNE_MAX_BATCHES; batch += 1) {
-        const cutoff = reapCutoff(deps.deleteRetentionDays)
-        // Oldest tombstones first. A batch that all fails burns this pass and
-        // defers the rest to the next run rather than starving them.
-        const candidates = await prisma.documentMetadata.findMany({
-          where: { deletedAt: { not: null, lt: cutoff } },
-          orderBy: { deletedAt: 'asc' },
-          select: { documentId: true, slug: true },
-          take: PRUNE_BATCH_SIZE
-        })
-        if (candidates.length === 0) break
-
-        for (const { documentId, slug } of candidates) {
-          // Re-assert the tombstone at action time, so a document Undone
-          // mid-pass is never purged.
-          const fresh = await prisma.documentMetadata.findUnique({
-            where: { documentId },
-            select: { deletedAt: true }
+      const { purged: totalPurged } = await drainTombstonedDocuments({
+        nextBatch: async () => {
+          const cutoff = reapCutoff(deps.deleteRetentionDays)
+          // Oldest tombstones first. If a full batch purges nothing, stop this pass
+          // instead of re-selecting the same failing rows on every iteration.
+          const candidates = await prisma.documentMetadata.findMany({
+            where: { deletedAt: { not: null, lt: cutoff } },
+            orderBy: { deletedAt: 'asc' },
+            select: { documentId: true, slug: true },
+            take: PRUNE_BATCH_SIZE
           })
-          if (!fresh?.deletedAt || fresh.deletedAt >= cutoff) continue
-
-          try {
-            const { purged } = await purge({ documentId, slug, scope: { retention: cutoff } })
-            totalPurged += purged
-          } catch (err) {
-            logger.warn({ err, documentId }, 'Document purge failed; retry next pass')
-            continue
-          }
-        }
-
-        if (candidates.length < PRUNE_BATCH_SIZE) break
-      }
+          return candidates.map((candidate) => ({ ...candidate, cutoff }))
+        },
+        purge: ({ documentId, slug, cutoff }) =>
+          purge({ documentId, slug, scope: { retention: cutoff } }),
+        logger,
+        batchSize: PRUNE_BATCH_SIZE,
+        maxBatches: PRUNE_MAX_BATCHES,
+        failureMessage: 'Document purge failed; retry next pass'
+      })
       if (totalPurged > 0) logger.info({ purged: totalPurged }, '🧹 Reaped soft-deleted documents')
     } catch (err) {
       logger.warn({ err }, 'Failed to reap soft-deleted documents')

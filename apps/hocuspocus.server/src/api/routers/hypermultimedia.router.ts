@@ -5,7 +5,7 @@ import { bodyLimit } from 'hono/body-limit'
 import { houseEnvelopeHook } from '../../http/envelope'
 import { MEDIA_SESSION_PATH } from '../../lib/mediaSession'
 import { documentIdParamSchema, mediaIdParamSchema } from '../../schemas/hypermultimedia.schema'
-import * as documentsController from '../controllers/documents.controller'
+import * as hypermultimediaController from '../controllers/hypermultimedia.controller'
 import { requireNonAnonymousUser, requireUser } from '../middleware/auth'
 import { MEDIA_MAX_FILE_SIZE } from '../services/media.service'
 
@@ -38,8 +38,8 @@ const uploadBodyLimitGuard: MiddlewareHandler = async (c, next) => {
       await next()
     })
   } catch (error) {
-    if (!reachedNext && documentsController.isRequestBodyAbort(error, c.req.raw.signal)) {
-      return documentsController.clientClosedResponse(c, {
+    if (!reachedNext && hypermultimediaController.isRequestBodyAbort(error, c.req.raw.signal)) {
+      return hypermultimediaController.clientClosedResponse(c, {
         documentId: c.req.param('documentId'),
         userId: c.get('userId')
       })
@@ -54,15 +54,15 @@ hypermultimedia.post(
   '/session',
   requireUser,
   requireNonAnonymousUser('An anonymous user cannot load private media'),
-  documentsController.createMediaSession
+  hypermultimediaController.createMediaSession
 )
-hypermultimedia.delete('/session', documentsController.clearMediaSession)
+hypermultimedia.delete('/session', hypermultimediaController.clearMediaSession)
 
 // Public read for a public document. A Private one needs the media cookie.
 hypermultimedia.get(
   '/:documentId/:mediaId',
   zValidator('param', mediaIdParamSchema, houseEnvelopeHook),
-  documentsController.getMedia
+  hypermultimediaController.getMedia
 )
 
 // Upload is a write — require a verified Supabase user (token sent by the webapp).
@@ -71,7 +71,7 @@ hypermultimedia.post(
   requireUser,
   uploadBodyLimitGuard,
   zValidator('param', documentIdParamSchema, houseEnvelopeHook),
-  documentsController.uploadMedia
+  hypermultimediaController.uploadMedia
 )
 
 export default hypermultimedia

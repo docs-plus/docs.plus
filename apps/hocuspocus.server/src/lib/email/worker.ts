@@ -6,20 +6,18 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { type Job, UnrecoverableError, Worker } from 'bullmq'
+import { type Job, UnrecoverableError, type Worker } from 'bullmq'
 
 import type { EmailConfig } from '../../config/email'
 import { config } from '../../config/env'
 import type { PrismaClient } from '../../generated/prisma/client'
 import type { EmailDLQData, EmailJobData, EmailResult } from '../../types/email.types'
-import { toBullMQConnection } from '../../types/redis.types'
+import { createManagedWorker, isStalledJobError, isTerminalJobFailure } from '../bullmqWorker'
 import { activeGrantRole } from '../documentAccess'
 import { captureUnknown } from '../instrument'
 import { emailLogger } from '../logger'
 import { maskEmailsIn } from '../maskEmail'
-import { recordJobOutcome } from '../metrics'
 import { openableSlug, type PadLinkRow, readPadLinkRows } from '../padLink'
-import { bullmqWorkerConnectionOptions, createRedisConnection } from '../redis'
 import { getServiceRoleClient } from '../supabase'
 import {
   buildEmailMessage,
@@ -70,29 +68,14 @@ export function decideEmailFailure(
   return attemptsMade + 1 >= attempts ? 'dead-letter' : 'retry'
 }
 
-const STALLED_ERROR_RE = /stalled/i
-
-/** Whether BullMQ moved the job straight to failed after exhausting `maxStalledCount`. */
-const isStalledEmailError = (err: Error): boolean => STALLED_ERROR_RE.test(err.message)
-
-/**
- * Whether a BullMQ `worker.on('failed')` event is terminal (will not retry).
- * Stalled-out jobs fail with `attemptsMade < attempts` and a plain `Error`, so
- * checking `isStalledEmailError` ahead of `attemptsMade >= attempts` is required
- * for stalled jobs to count as `failed` and settle into the DLQ.
- */
+/** Whether a BullMQ `worker.on('failed')` event is terminal (will not retry). */
 export function isTerminalEmailFailure(
   err: Error,
   attemptsMade: number | undefined,
   attempts: number
 ): boolean {
-  if (attemptsMade === undefined) return true
-  return (
-    isStalledEmailError(err) ||
-    err instanceof UnrecoverableError ||
-    err.name === 'UnrecoverableError' ||
-    attemptsMade >= attempts
-  )
+  const job = attemptsMade === undefined ? undefined : { attemptsMade, opts: { attempts } }
+  return isTerminalJobFailure(job, err, attempts)
 }
 
 /** Auto-suppresses only synchronous SMTP 5.1.x rejects; Resend reports bounces via webhook. */
@@ -570,22 +553,17 @@ export function createEmailWorker(deps: EmailWorkerDeps): Worker<EmailJobData> |
     return null
   }
 
-  // Worker needs dedicated connection (uses blocking commands)
-  const workerRedis = createRedisConnection(bullmqWorkerConnectionOptions)
-  const workerConnection = toBullMQConnection(workerRedis)
-
-  if (!workerConnection) {
-    emailLogger.warn('Cannot create email worker - Redis not configured')
-    return null
-  }
-
   // Jobs whose processor catch already settled + moved them to DLQ so `worker.on('failed')`
   // only dead-letters terminal jobs that bypassed the processor catch (e.g. stalled jobs).
   const settledToDlq = new WeakSet<Job<EmailJobData>>()
 
-  const worker = new Worker<EmailJobData>(
-    EMAIL_QUEUE_NAME,
-    (job: Job<EmailJobData>): Promise<EmailResult> =>
+  const worker = createManagedWorker<EmailJobData, EmailResult>({
+    queueName: EMAIL_QUEUE_NAME,
+    optional: true,
+    seedCompleted: true,
+    defaultAttempts: EMAIL_JOB_ATTEMPTS,
+    logger: emailLogger,
+    processor: (job: Job<EmailJobData>): Promise<EmailResult> =>
       processEmailJob(
         {
           id: job.id,
@@ -601,8 +579,7 @@ export function createEmailWorker(deps: EmailWorkerDeps): Worker<EmailJobData> |
           }
         }
       ),
-    {
-      connection: workerConnection,
+    workerOptions: {
       concurrency: config.email.gateway.workerConcurrency,
       limiter: {
         max: config.email.gateway.rateLimitMax,
@@ -612,53 +589,47 @@ export function createEmailWorker(deps: EmailWorkerDeps): Worker<EmailJobData> |
       lockRenewTime: 15000,
       stalledInterval: 30000,
       maxStalledCount: 2 // 1 min total before marking stalled
-    }
-  )
+    },
+    onCompleted: (job) => {
+      emailLogger.debug({ jobId: job.id }, 'Email job completed')
+    },
+    // A job that stalls past maxStalledCount fails here and never reaches the
+    // processor catch. No `err` key, so each err_kind count stays one line.
+    onFailed: (job, err, terminal) => {
+      const isStalled = isStalledJobError(err)
+      const failedReason = maskEmailsIn(err.message)
+      emailLogger.warn(
+        { jobId: job?.id, attempts: job?.attemptsMade, terminal, failedReason },
+        'Email job attempt failed'
+      )
 
-  worker.on('completed', (job) => {
-    recordJobOutcome(worker.name, 'completed', job)
-    emailLogger.debug({ jobId: job.id }, 'Email job completed')
-  })
-
-  // A job that stalls past maxStalledCount fails here and never reaches the
-  // processor catch. No `err` key, so each err_kind count stays one line.
-  worker.on('failed', (job, err) => {
-    const attempts = job?.opts.attempts ?? EMAIL_JOB_ATTEMPTS
-    const isStalled = isStalledEmailError(err)
-    const terminal = !job || isTerminalEmailFailure(err, job.attemptsMade, attempts)
-    recordJobOutcome(worker.name, terminal ? 'failed' : 'retried')
-    const failedReason = maskEmailsIn(err.message)
-    emailLogger.warn(
-      { jobId: job?.id, attempts: job?.attemptsMade, terminal, failedReason },
-      'Email job attempt failed'
-    )
-
-    // Settle terminal jobs that bypassed the processor catch (e.g. stalled out).
-    if (terminal && job && !settledToDlq.has(job)) {
-      settledToDlq.add(job)
-      const dlqData: EmailDLQData = {
-        ...job.data,
-        originalJobId: job.id ?? undefined,
-        failureReason: failedReason,
-        failureKind: 'transient',
-        failureCode: isStalled ? 'stalled' : undefined,
-        failedAt: new Date().toISOString()
+      // Settle terminal jobs that bypassed the processor catch (e.g. stalled out).
+      if (terminal && job && !settledToDlq.has(job)) {
+        settledToDlq.add(job)
+        const dlqData: EmailDLQData = {
+          ...job.data,
+          originalJobId: job.id ?? undefined,
+          failureReason: failedReason,
+          failureKind: 'transient',
+          failureCode: isStalled ? 'stalled' : undefined,
+          failedAt: new Date().toISOString()
+        }
+        const task = moveJobToDlq(
+          job,
+          dlqData,
+          `transient failure (${isStalled ? 'stalled' : 'terminal'}): ${failedReason}`
+        ).finally(() => {
+          pendingDlqMoves.delete(task)
+        })
+        pendingDlqMoves.add(task)
       }
-      const task = moveJobToDlq(
-        job,
-        dlqData,
-        `transient failure (${isStalled ? 'stalled' : 'terminal'}): ${failedReason}`
-      ).finally(() => {
-        pendingDlqMoves.delete(task)
-      })
-      pendingDlqMoves.add(task)
     }
   })
 
-  worker.on('error', (err) => {
-    emailLogger.error({ err }, 'Email worker error')
-    captureUnknown(err)
-  })
+  if (!worker) {
+    emailLogger.warn('Cannot create email worker - Redis not configured')
+    return null
+  }
 
   emailLogger.info('Email worker started')
 

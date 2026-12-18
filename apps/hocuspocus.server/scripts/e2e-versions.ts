@@ -12,7 +12,7 @@ import { OutgoingMessage } from '@hocuspocus/server'
 import * as Y from 'yjs'
 
 import { prisma } from '../src/lib/prisma'
-import { closeQueues, StoreDocumentQueue } from '../src/lib/queue'
+import { closeQueues, getStoreDocumentQueue } from '../src/lib/queue'
 import { disconnectRedis } from '../src/lib/redis'
 import { createDocumentWorker } from '../src/lib/storeDocumentWorker'
 import {
@@ -67,7 +67,7 @@ const versionRow = (documentId: string, version: number) =>
 
 /** Store job ids for one document, newest last. The suffix is what the pins read. */
 const storeJobIds = async (documentId: string): Promise<string[]> => {
-  const jobs = await StoreDocumentQueue.getJobs(
+  const jobs = await getStoreDocumentQueue().getJobs(
     ['completed', 'waiting', 'active', 'delayed', 'failed'],
     0,
     500
@@ -375,7 +375,7 @@ try {
     // Pausing as well as closing: the durability claim is about nothing draining
     // the queue. A dev stack on the same Redis would otherwise drain the queue.
     await worker.close()
-    await StoreDocumentQueue.pause()
+    await getStoreDocumentQueue().pause()
 
     const restore = await rest(`/api/documents/${doc.documentId}/versions/1/restore`, {
       method: 'POST'
@@ -403,7 +403,7 @@ try {
       `the restore itself did not persist while the worker was down (${withWorkerDown} rows)`
     )
 
-    await StoreDocumentQueue.resume()
+    await getStoreDocumentQueue().resume()
     worker = createDocumentWorker()
     await worker.waitUntilReady()
 
@@ -793,7 +793,9 @@ try {
   console.error('\nE2E aborted:', error)
   check(false, 'the run completed')
 } finally {
-  await StoreDocumentQueue.resume().catch(() => {})
+  await getStoreDocumentQueue()
+    .resume()
+    .catch(() => {})
   await deleteTestUser(actor, SERVICE_KEY)
   await cleanup()
   killServers()

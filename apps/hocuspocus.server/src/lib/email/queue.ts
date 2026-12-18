@@ -8,7 +8,7 @@
 
 import { createHash, randomUUID } from 'node:crypto'
 
-import { Queue } from 'bullmq'
+import type { Queue } from 'bullmq'
 
 import { config } from '../../config/env'
 import type {
@@ -19,7 +19,7 @@ import type {
   QueuedEmail
 } from '../../types/email.types'
 import { toBullMQConnection } from '../../types/redis.types'
-import { captureUnknown } from '../instrument'
+import { createLazyQueue } from '../bullmqProducer'
 import { emailLogger } from '../logger'
 import { bullmqConnectionOptions, createRedisConnection } from '../redis'
 import { emailQueueIds, sendEmailInline, updateSupabaseEmailStatuses } from './delivery'
@@ -50,8 +50,6 @@ export const providerIdempotencyKey = (namespace: string, id: string): string =>
 
 // Opened on first use so importing this module (e.g. from REST or tests) opens no Redis socket.
 let emailQueueConnection: ReturnType<typeof toBullMQConnection> | undefined
-let emailQueue: Queue<EmailJobData> | null = null
-let emailDeadLetterQueue: Queue<EmailDLQData> | null = null
 
 function getQueueConnection() {
   if (emailQueueConnection !== undefined) return emailQueueConnection
@@ -62,51 +60,49 @@ function getQueueConnection() {
   return emailQueueConnection
 }
 
-export function getEmailQueue(): Queue<EmailJobData> | null {
-  if (emailQueue) return emailQueue
-  const connection = getQueueConnection()
-  if (!connection) return null
-  emailQueue = new Queue<EmailJobData>(EMAIL_QUEUE_NAME, {
-    connection,
-    defaultJobOptions: {
-      attempts: EMAIL_JOB_ATTEMPTS,
-      backoff: {
-        type: 'exponential',
-        delay: 30_000
-      },
-      removeOnComplete: {
-        count: 500,
-        age: 24 * 3600
-      },
-      // EmailDeadLetterQueue holds the payload and failure reason from the final
-      // attempt, so the failed set stays bounded at 200 / 7 days.
-      removeOnFail: {
-        count: 200,
-        age: 7 * 24 * 3600
-      }
+const emailQueue = createLazyQueue<EmailJobData>({
+  name: EMAIL_QUEUE_NAME,
+  logger: emailLogger,
+  optional: true,
+  getConnection: getQueueConnection,
+  defaultJobOptions: {
+    attempts: EMAIL_JOB_ATTEMPTS,
+    backoff: {
+      type: 'exponential',
+      delay: 30_000
+    },
+    removeOnComplete: {
+      count: 500,
+      age: 24 * 3600
+    },
+    // EmailDeadLetterQueue holds the payload and failure reason from the final
+    // attempt, so the failed set stays bounded at 200 / 7 days.
+    removeOnFail: {
+      count: 200,
+      age: 7 * 24 * 3600
     }
-  })
-  emailQueue.on('error', (err: Error) => {
-    emailLogger.error({ err }, 'Email queue error')
-    captureUnknown(err)
-  })
-  return emailQueue
+  }
+})
+
+const emailDeadLetterQueue = createLazyQueue<EmailDLQData>({
+  name: EMAIL_DLQ_NAME,
+  logger: emailLogger,
+  optional: true,
+  getConnection: getQueueConnection,
+  defaultJobOptions: {
+    removeOnComplete: {
+      count: 200,
+      age: 30 * 24 * 3600
+    }
+  }
+})
+
+export function getEmailQueue(): Queue<EmailJobData> | null {
+  return emailQueue.get()
 }
 
 export function getEmailDeadLetterQueue(): Queue<EmailDLQData> | null {
-  if (emailDeadLetterQueue) return emailDeadLetterQueue
-  const connection = getQueueConnection()
-  if (!connection) return null
-  emailDeadLetterQueue = new Queue<EmailDLQData>(EMAIL_DLQ_NAME, {
-    connection,
-    defaultJobOptions: {
-      removeOnComplete: {
-        count: 200,
-        age: 30 * 24 * 3600
-      }
-    }
-  })
-  return emailDeadLetterQueue
+  return emailDeadLetterQueue.get()
 }
 
 /**
@@ -189,14 +185,7 @@ export async function getEmailQueueHealth() {
 }
 
 export async function closeEmailQueue(): Promise<void> {
-  if (emailQueue) {
-    await emailQueue.close()
-    emailQueue = null
-  }
-  if (emailDeadLetterQueue) {
-    await emailDeadLetterQueue.close()
-    emailDeadLetterQueue = null
-  }
+  await Promise.all([emailQueue.close(), emailDeadLetterQueue.close()])
   emailQueueConnection = undefined
   await closeEmailProvider()
   emailLogger.info('Email queue closed')
