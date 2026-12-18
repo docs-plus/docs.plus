@@ -533,6 +533,9 @@ jobs:
           retention-days: 7
           overwrite: true
 
+      - name: 🧪 Unit Tests (admin-dashboard)
+        run: bun run --filter @docs.plus/admin-dashboard test
+
       - name: 🏗️ Build Admin Dashboard
         run: bun run --filter @docs.plus/admin-dashboard build:ci
         env:

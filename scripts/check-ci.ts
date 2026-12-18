@@ -293,6 +293,7 @@ const unitResults = await Promise.all([
   runParallelGate('webapp Jest', ['bun', 'run', '--filter', '@docs.plus/webapp', 'test'], {
     env: SUPABASE_STUB
   }),
+  runParallelGate('admin tests', ['bun', 'run', '--filter', '@docs.plus/admin-dashboard', 'test']),
   runParallelGate('backend tests', ['bun', 'run', 'test'], {
     cwd: resolve(ROOT, 'apps/hocuspocus.server')
   })
