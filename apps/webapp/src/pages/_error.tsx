@@ -29,7 +29,7 @@ Error.getInitialProps = async (contextData: NextPageContext) => {
   // Forward render/SSR errors to GlitchTip (no-ops when no DSN is configured).
   await Sentry.captureUnderscoreErrorException(contextData)
   const { res, err } = contextData
-  const statusCode = res?.statusCode ?? err?.statusCode ?? 404
+  const statusCode = res?.statusCode || (err ? err.statusCode : 404)
   return { statusCode }
 }
 

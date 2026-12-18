@@ -4,6 +4,7 @@ import useAddDeviceTypeHtmlClass from '@components/pages/document/hooks/useAddDe
 import { SlugPageLoader } from '@components/skeleton/SlugPageLoader'
 import Button from '@components/ui/Button'
 import { EmptyState } from '@components/ui/EmptyState'
+import * as Sentry from '@sentry/nextjs'
 import { useStore } from '@stores'
 import { documentServerSideProps } from '@utils/documentServerSideProps'
 import { isIPadDevice } from '@utils/platform'
@@ -11,16 +12,14 @@ import type { PrivateGateVariant } from '@utils/toPrivateGateVariant'
 import { type GetServerSidePropsContext } from 'next'
 import dynamic from 'next/dynamic'
 import Head from 'next/head'
-import React from 'react'
+import { useEffect, useRef, useState } from 'react'
 
-// Chunk-load failure (e.g. stale hashes after a deploy) would otherwise leave the
-// SSR skeleton up forever — every in-app recovery path lives inside the failed chunk.
-const ChunkLoadError = () => (
+const PadErrorCard = ({ title, body }: { title: string; body: string }) => (
   <div className="bg-base-100 fixed inset-0 z-50 flex items-center justify-center">
     <EmptyState
       tone="error"
-      title="Couldn’t load the editor."
-      body="A new version may have been deployed."
+      title={title}
+      body={body}
       action={
         <Button variant="primary" size="sm" onClick={() => window.location.reload()}>
           Reload
@@ -28,6 +27,12 @@ const ChunkLoadError = () => (
       }
     />
   </div>
+)
+
+// Chunk-load failure (e.g. stale hashes after a deploy) would otherwise leave the
+// SSR skeleton up forever — every in-app recovery path lives inside the failed chunk.
+const ChunkLoadError = () => (
+  <PadErrorCard title="Couldn’t load the editor." body="A new version may have been deployed." />
 )
 
 // Start fetching the DocumentPage chunk at module load so it overlaps `_app` hydration (#733).
@@ -70,6 +75,22 @@ const Document = ({
   const hasProvider = useStore((state) => Boolean(state.settings.hocuspocusProvider))
   const accessRemoved = useStore((state) => Boolean(state.settings.accessRemoved))
 
+  const documentId: string | undefined = docMetadata?.documentId
+  const boundaryRef = useRef<InstanceType<typeof Sentry.ErrorBoundary>>(null)
+  const [crashedDocId, setCrashedDocId] = useState<string | null>(null)
+
+  // `[...slugs]` stays mounted across pad switches; reset a tripped boundary without
+  // keying it (keying would remount DocumentPage on every switch).
+  useEffect(() => {
+    if (crashedDocId && crashedDocId !== documentId) {
+      if (boundaryRef.current) {
+        boundaryRef.current.resetErrorBoundary()
+      } else {
+        setCrashedDocId(null)
+      }
+    }
+  }, [crashedDocId, documentId])
+
   // Blocked viewers short-circuit BEFORE SlugPageLoader/DocumentPage — no provider, no WS,
   // no private title/description/OG. Hooks run first so the order stays stable across navs.
   if (gateVariant) {
@@ -108,13 +129,23 @@ const Document = ({
   // Title and OG tags live in _app.tsx (DocumentHead).
   return (
     <>
-      {!hasProvider && !accessRemoved && <SlugPageLoader isMobile={isMobile} isAuthed={isAuthed} />}
+      {!hasProvider && !accessRemoved && !crashedDocId && (
+        <SlugPageLoader isMobile={isMobile} isAuthed={isAuthed} />
+      )}
 
-      <DocumentPage
-        docMetadata={docMetadata}
-        isMobile={isMobileDevice}
-        deviceType={resolvedDeviceType}
-      />
+      <Sentry.ErrorBoundary
+        ref={boundaryRef}
+        onError={() => setCrashedDocId(documentId ?? '__unknown__')}
+        onReset={() => setCrashedDocId(null)}
+        fallback={
+          <PadErrorCard title="Couldn’t show this document." body="Reload to try again." />
+        }>
+        <DocumentPage
+          docMetadata={docMetadata}
+          isMobile={isMobileDevice}
+          deviceType={resolvedDeviceType}
+        />
+      </Sentry.ErrorBoundary>
     </>
   )
 }
