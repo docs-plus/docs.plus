@@ -1,4 +1,4 @@
-import { supabaseClient } from '@utils/supabase'
+import { documentRestPath, RestApiError, restApiRequest } from '@services/restApi'
 
 import type {
   BulkRestoreTrashResult,
@@ -72,118 +72,68 @@ export class DuplicateError extends Error {
   }
 }
 
-const apiBaseUrl = (): string => process.env.NEXT_PUBLIC_RESTAPI_URL ?? ''
-
-// Same `token` header convention as useUpdateDocMetadata — the backend
-// strict-owner-gates lifecycle mutations off the Supabase JWT.
-const authHeaders = async (): Promise<Record<string, string>> => {
-  const {
-    data: { session }
-  } = await supabaseClient.auth.getSession()
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  if (session?.access_token) headers.token = session.access_token
-  return headers
-}
-
-const documentPath = (documentId: string, suffix = ''): string =>
-  `/documents/${encodeURIComponent(documentId)}${suffix}`
-
-async function requestJsonEnvelope<T>(
-  path: string,
-  init: { method: 'PUT' | 'POST'; body?: string },
-  messages: {
-    httpError: string | ((response: Response) => Promise<Error>)
-    invalidEnvelope: string
-  }
-): Promise<T> {
-  const response = await fetch(`${apiBaseUrl()}${path}`, {
-    method: init.method,
-    headers: await authHeaders(),
-    ...(init.body !== undefined ? { body: init.body } : {})
-  })
-  if (!response.ok) {
-    throw typeof messages.httpError === 'function'
-      ? await messages.httpError(response)
-      : new Error(messages.httpError)
-  }
-
-  const json = await response.json().catch(() => null)
-  if (!json?.success || !json.data) throw new Error(messages.invalidEnvelope)
-  return json.data as T
-}
-
-async function requestVoid(
-  path: string,
-  method: 'POST' | 'DELETE',
-  httpError: string
-): Promise<void> {
-  const response = await fetch(`${apiBaseUrl()}${path}`, {
-    method,
-    headers: await authHeaders()
-  })
-  if (!response.ok) throw new Error(httpError)
-}
-
 /**
  * Production REST adapter for `DocumentOperationsPort`.
- * Owns the single `authHeaders()` + `apiBaseUrl()` + `{ success, data }` envelope parser
- * and guarantees `encodeURIComponent(documentId)` on every `:id` route.
+ * Delegates auth headers, URL encoding, and house envelope parsing to `services/restApi.ts`.
  */
 export const restDocumentTransport: DocumentOperationsPort = {
   toggleFavorite: (documentId, favorite) =>
-    requestJsonEnvelope<FavoriteToggleResult>(
-      documentPath(documentId, '/favorite'),
-      { method: 'PUT', body: JSON.stringify({ favorite }) },
-      {
-        httpError: 'Failed to update favorite',
-        invalidEnvelope: 'Invalid favorite response'
-      }
-    ),
+    restApiRequest<FavoriteToggleResult>(documentRestPath(documentId, '/favorite'), {
+      method: 'PUT',
+      body: { favorite },
+      fallbackError: 'Failed to update favorite',
+      invalidResponseError: 'Invalid favorite response'
+    }),
 
-  duplicate: (documentId) =>
-    requestJsonEnvelope<DuplicatedDocument>(
-      documentPath(documentId, '/duplicate'),
-      { method: 'POST' },
-      {
-        httpError: async (response) => {
-          const body = await response.json().catch(() => null)
-          const code = typeof body?.error?.code === 'string' ? body.error.code : undefined
-          return new DuplicateError(response.status, code, response.headers.get('Retry-After'))
-        },
-        invalidEnvelope: 'Invalid duplicate response'
+  duplicate: async (documentId) => {
+    try {
+      return await restApiRequest<DuplicatedDocument>(documentRestPath(documentId, '/duplicate'), {
+        method: 'POST',
+        fallbackError: 'Couldn’t duplicate document',
+        invalidResponseError: 'Invalid duplicate response'
+      })
+    } catch (error) {
+      if (error instanceof RestApiError) {
+        throw new DuplicateError(error.status, error.code, error.retryAfter)
       }
-    ),
+      throw error
+    }
+  },
 
   softDelete: (documentId) =>
-    requestVoid(documentPath(documentId), 'DELETE', 'Failed to delete document'),
+    restApiRequest<void>(documentRestPath(documentId), {
+      method: 'DELETE',
+      envelope: 'void',
+      fallbackError: 'Failed to delete document'
+    }),
 
   restore: (documentId) =>
-    requestVoid(documentPath(documentId, '/restore'), 'POST', 'Failed to restore document'),
+    restApiRequest<void>(documentRestPath(documentId, '/restore'), {
+      method: 'POST',
+      envelope: 'void',
+      fallbackError: 'Failed to restore document'
+    }),
 
   permanentDelete: (documentId) =>
-    requestVoid(
-      documentPath(documentId, '/permanent'),
-      'DELETE',
-      'Failed to permanently delete document'
-    ),
+    restApiRequest<void>(documentRestPath(documentId, '/permanent'), {
+      method: 'DELETE',
+      envelope: 'void',
+      fallbackError: 'Failed to permanently delete document'
+    }),
 
   purgeTrash: (ids) =>
-    requestJsonEnvelope<PurgeTrashResult>(
-      '/documents/trash/purge',
-      { method: 'POST', body: JSON.stringify({ ids }) },
-      {
-        httpError: 'Failed to empty trash',
-        invalidEnvelope: 'Invalid purge response'
-      }
-    ),
+    restApiRequest<PurgeTrashResult>('/documents/trash/purge', {
+      method: 'POST',
+      body: { ids },
+      fallbackError: 'Failed to empty trash',
+      invalidResponseError: 'Invalid purge response'
+    }),
 
   bulkRestoreTrash: (ids) =>
-    requestJsonEnvelope<BulkRestoreTrashResult>(
-      '/documents/trash/restore',
-      { method: 'POST', body: JSON.stringify({ ids }) },
-      {
-        httpError: 'Failed to restore documents',
-        invalidEnvelope: 'Invalid restore response'
-      }
-    )
+    restApiRequest<BulkRestoreTrashResult>('/documents/trash/restore', {
+      method: 'POST',
+      body: { ids },
+      fallbackError: 'Failed to restore documents',
+      invalidResponseError: 'Invalid restore response'
+    })
 }

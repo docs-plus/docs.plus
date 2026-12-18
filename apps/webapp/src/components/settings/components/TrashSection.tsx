@@ -1,12 +1,11 @@
-import * as toast from '@components/toast'
 import Button, { dangerGhostClassName } from '@components/ui/Button'
 import { EmptyState } from '@components/ui/EmptyState'
 import { TextLine } from '@components/ui/TextLine'
+import { documentOperations } from '@services/documentOperations'
+import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useRef, useState } from 'react'
 import { LuArrowLeft, LuFileText, LuRotateCcw, LuTrash2, LuX } from 'react-icons/lu'
 
-import { useTrashCache } from '../hooks/documentsCache'
-import useDeleteDocument from '../hooks/useDeleteDocument'
 import { useTrashedDocuments } from '../hooks/useTrashedDocuments'
 import { openDeleteForeverConfirm } from '../openDeleteForeverConfirm'
 import type { OwnedDocument } from '../types'
@@ -47,9 +46,7 @@ interface TrashSectionProps {
  * cache key, so the Owner live list is never disturbed except where a restore says so.
  */
 const TrashSection = ({ userId, onBack }: TrashSectionProps) => {
-  const cache = useTrashCache(userId)
-  const { restoreDocument, permanentlyDeleteDocument, purgeTrash, bulkRestoreDocuments } =
-    useDeleteDocument()
+  const queryClient = useQueryClient()
 
   const {
     data,
@@ -126,42 +123,27 @@ const TrashSection = ({ userId, onBack }: TrashSectionProps) => {
     else requestAnimationFrame(run)
   }
 
-  const handleRestore = async (doc: OwnedDocument) => {
+  const handleRestore = (doc: OwnedDocument) => {
     const index = docs.findIndex((d) => d.documentId === doc.documentId)
-    const rollback = await cache.removeDocuments([doc.documentId])
-    reconcileFocus(index, docs.length - 1)
-    restoreDocument(
-      { documentId: doc.documentId },
-      {
-        onSuccess: () => {
-          cache.resyncOwnerList()
-          toast.Success('Document restored')
-        },
-        onError: () => {
-          rollback?.()
-          toast.Error('Couldn’t restore document')
-        }
-      }
-    )
+    const remaining = docs.length - 1
+    void documentOperations.restore({
+      documentId: doc.documentId,
+      userId,
+      queryClient,
+      onOptimisticRemove: () => reconcileFocus(index, remaining)
+    })
   }
 
-  const confirmDeleteForever = async (doc: OwnedDocument) => {
+  const confirmDeleteForever = (doc: OwnedDocument) => {
     const index = docs.findIndex((d) => d.documentId === doc.documentId)
-    const rollback = await cache.removeDocuments([doc.documentId])
-    // 100ms clears the dialog's floating-ui return-focus to the unmounted trigger.
-    reconcileFocus(index, docs.length - 1, 100)
-    permanentlyDeleteDocument(
-      { documentId: doc.documentId },
-      {
-        onSuccess: () => {
-          toast.Success('Deleted forever')
-        },
-        onError: () => {
-          rollback?.()
-          toast.Error('Couldn’t delete document')
-        }
-      }
-    )
+    const remaining = docs.length - 1
+    void documentOperations.permanentDelete({
+      documentId: doc.documentId,
+      userId,
+      queryClient,
+      // 100ms clears the dialog's floating-ui return-focus to the unmounted trigger.
+      onOptimisticRemove: () => reconcileFocus(index, remaining, 100)
+    })
   }
 
   const handleDeleteForever = (doc: OwnedDocument) => {
@@ -177,45 +159,26 @@ const TrashSection = ({ userId, onBack }: TrashSectionProps) => {
     })
   }
 
-  const handleBulkRestore = async () => {
+  const handleBulkRestore = () => {
     const ids = [...selected]
     if (ids.length === 0) return
-    const rollback = await cache.removeDocuments(ids)
-    clearSelection()
-    bulkRestoreDocuments(
-      { ids },
-      {
-        onSuccess: (res) => {
-          cache.resyncOwnerList()
-          toast.Success(
-            res.restored === 1 ? 'Document restored' : `${res.restored} documents restored`
-          )
-        },
-        onError: () => {
-          rollback?.()
-          toast.Error('Couldn’t restore documents')
-        }
-      }
-    )
+    void documentOperations.bulkRestoreTrash({
+      ids,
+      userId,
+      queryClient,
+      onOptimisticRemove: clearSelection
+    })
   }
 
-  const runBulkDeleteForever = async () => {
+  const runBulkDeleteForever = () => {
     const ids = [...selected]
     if (ids.length === 0) return
-    const rollback = await cache.removeDocuments(ids)
-    clearSelection()
-    purgeTrash(
-      { ids },
-      {
-        onSuccess: (res) => {
-          toast.Success(res.purged === 1 ? 'Deleted forever' : `${res.purged} documents deleted`)
-        },
-        onError: () => {
-          rollback?.()
-          toast.Error('Couldn’t delete documents')
-        }
-      }
-    )
+    void documentOperations.purgeTrash({
+      ids,
+      userId,
+      queryClient,
+      onOptimisticRemove: clearSelection
+    })
   }
 
   const handleBulkDeleteForever = () => {
@@ -229,24 +192,12 @@ const TrashSection = ({ userId, onBack }: TrashSectionProps) => {
     })
   }
 
-  const runEmptyTrash = async () => {
-    const rollback = await cache.removeDocuments(docs.map((d) => d.documentId))
-    clearSelection()
-    purgeTrash(
-      {},
-      {
-        onSuccess: (res) => {
-          // The only Trash write that is not a removal of loaded rows: it purges pages this
-          // list never held, so only the server knows the new total.
-          cache.resync()
-          toast.Success(res.purged === 1 ? 'Deleted forever' : `${res.purged} documents deleted`)
-        },
-        onError: () => {
-          rollback?.()
-          toast.Error('Couldn’t empty trash')
-        }
-      }
-    )
+  const runEmptyTrash = () => {
+    void documentOperations.purgeTrash({
+      userId,
+      queryClient,
+      onOptimisticRemove: clearSelection
+    })
   }
 
   const handleEmptyTrash = () => {

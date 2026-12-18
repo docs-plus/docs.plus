@@ -1,5 +1,9 @@
 import { isVisitor } from '@components/auth/isVisitor'
-import { documentFavoriteKey, makeDocumentsKey } from '@components/settings/documentsQueryKey'
+import {
+  documentFavoriteKey,
+  makeDocumentsKey,
+  makeTrashKey
+} from '@components/settings/documentsQueryKey'
 import type { DocumentsPage, OwnedDocument } from '@components/settings/types'
 import * as toast from '@components/toast'
 import { QueryClient } from '@tanstack/react-query'
@@ -11,6 +15,7 @@ import {
 } from '../../api/documents/exportDocument'
 import {
   createDocumentOperations,
+  createTrashCache,
   type DocumentOperationsPort,
   DuplicateError,
   duplicateErrorMessage,
@@ -80,7 +85,7 @@ function createInMemoryPort(
     softDelete: jest.fn(async () => undefined),
     restore: jest.fn(async () => undefined),
     permanentDelete: jest.fn(async () => undefined),
-    purgeTrash: jest.fn(async () => ({ purged: 1 })),
+    purgeTrash: jest.fn(async () => ({ queued: true })),
     bulkRestoreTrash: jest.fn(async (ids) => ({ restored: ids.length })),
     ...overrides
   } as jest.Mocked<DocumentOperationsPort>
@@ -300,6 +305,330 @@ describe('createDocumentOperations (in-memory port)', () => {
     expect(onStart).toHaveBeenCalledTimes(1)
     expect(toast.Loading).not.toHaveBeenCalled()
   })
+
+  it('softDelete removes optimistically, resyncs trash, and rolls back with onRollback + error toast on failure', async () => {
+    const trashKey = makeTrashKey('u1')
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    client.setQueryData(scopeKey, seedPages([doc('d1'), doc('d2')]))
+    client.setQueryData(trashKey, seedPages([doc('t0')]))
+
+    const onOptimisticRemove = jest.fn()
+    const port = createInMemoryPort()
+    const ops = createDocumentOperations(port)
+
+    expect(
+      await ops.softDelete({
+        documentId: 'd1',
+        userId: 'u1',
+        queryClient: client,
+        onOptimisticRemove
+      })
+    ).toBe(true)
+
+    expect(onOptimisticRemove).toHaveBeenCalledTimes(1)
+    expect(
+      client
+        .getQueryData<{ pages: DocumentsPage[] }>(scopeKey)
+        ?.pages[0].docs.map((d) => d.documentId)
+    ).toEqual(['d2'])
+    expect(client.getQueryState(trashKey)?.isInvalidated).toBe(true)
+
+    // Missing document returns false without touching port.
+    expect(
+      await ops.softDelete({
+        documentId: 'missing',
+        userId: 'u1',
+        queryClient: client
+      })
+    ).toBe(false)
+    expect(port.softDelete).toHaveBeenCalledTimes(1)
+
+    // Failure restores owner list, fires onRollback, and toasts.
+    port.softDelete.mockRejectedValueOnce(new Error('network'))
+    const onRollback = jest.fn()
+    expect(
+      await ops.softDelete({
+        documentId: 'd2',
+        userId: 'u1',
+        queryClient: client,
+        onRollback
+      })
+    ).toBe(false)
+
+    expect(onRollback).toHaveBeenCalledTimes(1)
+    expect(
+      client
+        .getQueryData<{ pages: DocumentsPage[] }>(scopeKey)
+        ?.pages[0].docs.map((d) => d.documentId)
+    ).toEqual(['d2'])
+    expect(toast.Error).toHaveBeenCalledWith('Couldn’t delete document')
+  })
+
+  it('softDelete without queryClient runs on-pad delete and toasts on failure', async () => {
+    const port = createInMemoryPort()
+    const ops = createDocumentOperations(port)
+
+    expect(await ops.softDelete({ documentId: 'pad-1' })).toBe(true)
+    expect(port.softDelete).toHaveBeenCalledWith('pad-1')
+    expect(toast.Error).not.toHaveBeenCalled()
+
+    port.softDelete.mockRejectedValueOnce(new Error('forbidden'))
+    expect(await ops.softDelete({ documentId: 'pad-1' })).toBe(false)
+    expect(toast.Error).toHaveBeenCalledWith('Couldn’t move document to trash')
+  })
+
+  it('restore handles both Trash view (optimistic remove + resync + toast + rollback) and Owner-list Undo', async () => {
+    const trashKey = makeTrashKey('u1')
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    client.setQueryData(scopeKey, seedPages([doc('live-1')]))
+    client.setQueryData(trashKey, seedPages([doc('t1'), doc('t2')]))
+
+    const port = createInMemoryPort()
+    const ops = createDocumentOperations(port)
+    const onOptimisticRemove = jest.fn()
+
+    // Trash view success
+    expect(
+      await ops.restore({
+        documentId: 't1',
+        userId: 'u1',
+        queryClient: client,
+        onOptimisticRemove
+      })
+    ).toBe(true)
+    expect(onOptimisticRemove).toHaveBeenCalledTimes(1)
+    expect(
+      client
+        .getQueryData<{ pages: DocumentsPage[] }>(trashKey)
+        ?.pages[0].docs.map((d) => d.documentId)
+    ).toEqual(['t2'])
+    expect(client.getQueryState(scopeKey)?.isInvalidated).toBe(true)
+    expect(client.getQueryState(trashKey)?.isInvalidated).toBe(true)
+    expect(toast.Success).toHaveBeenCalledWith('Document restored')
+
+    // Trash view failure rolls back Trash
+    port.restore.mockRejectedValueOnce(new Error('boom'))
+    expect(await ops.restore({ documentId: 't2', userId: 'u1', queryClient: client })).toBe(false)
+    expect(
+      client
+        .getQueryData<{ pages: DocumentsPage[] }>(trashKey)
+        ?.pages[0].docs.map((d) => d.documentId)
+    ).toEqual(['t2'])
+    expect(toast.Error).toHaveBeenCalledWith('Couldn’t restore document')
+
+    // Owner-list Undo (fromTrash: false): skips Trash optimistic remove & success toast; invalidates owner list on failure
+    const undoClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    undoClient.setQueryData(scopeKey, seedPages([doc('d1')]))
+    undoClient.setQueryData(trashKey, seedPages([doc('d1')]))
+    ;(toast.Success as jest.Mock).mockClear()
+    ;(toast.Error as jest.Mock).mockClear()
+
+    expect(
+      await ops.restore({
+        documentId: 'd1',
+        userId: 'u1',
+        queryClient: undoClient,
+        fromTrash: false
+      })
+    ).toBe(true)
+    expect(
+      undoClient
+        .getQueryData<{ pages: DocumentsPage[] }>(trashKey)
+        ?.pages[0].docs.map((d) => d.documentId)
+    ).toEqual(['d1'])
+    expect(undoClient.getQueryState(trashKey)?.isInvalidated).toBe(true)
+    expect(undoClient.getQueryState(scopeKey)?.isInvalidated).toBe(false)
+    expect(toast.Success).not.toHaveBeenCalled()
+
+    port.restore.mockRejectedValueOnce(new Error('undo failed'))
+    expect(
+      await ops.restore({
+        documentId: 'd1',
+        userId: 'u1',
+        queryClient: undoClient,
+        fromTrash: false
+      })
+    ).toBe(false)
+    expect(undoClient.getQueryState(scopeKey)?.isInvalidated).toBe(true)
+    expect(toast.Error).toHaveBeenCalledWith('Couldn’t restore document')
+  })
+
+  it('permanentDelete removes from Trash, toasts on success, and rolls back on failure', async () => {
+    const trashKey = makeTrashKey('u1')
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    client.setQueryData(trashKey, seedPages([doc('t1'), doc('t2')]))
+
+    const port = createInMemoryPort()
+    const ops = createDocumentOperations(port)
+    const onOptimisticRemove = jest.fn()
+
+    expect(
+      await ops.permanentDelete({
+        documentId: 't1',
+        userId: 'u1',
+        queryClient: client,
+        onOptimisticRemove
+      })
+    ).toBe(true)
+    expect(onOptimisticRemove).toHaveBeenCalledTimes(1)
+    expect(
+      client
+        .getQueryData<{ pages: DocumentsPage[] }>(trashKey)
+        ?.pages[0].docs.map((d) => d.documentId)
+    ).toEqual(['t2'])
+    expect(toast.Success).toHaveBeenCalledWith('Deleted forever')
+
+    port.permanentDelete.mockRejectedValueOnce(new Error('fail'))
+    expect(await ops.permanentDelete({ documentId: 't2', userId: 'u1', queryClient: client })).toBe(
+      false
+    )
+    expect(
+      client
+        .getQueryData<{ pages: DocumentsPage[] }>(trashKey)
+        ?.pages[0].docs.map((d) => d.documentId)
+    ).toEqual(['t2'])
+    expect(toast.Error).toHaveBeenCalledWith('Couldn’t delete document')
+  })
+
+  it('bulkRestoreTrash guards empty ids, resyncs owner list with singular/plural toast, and rolls back on error', async () => {
+    const trashKey = makeTrashKey('u1')
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    client.setQueryData(scopeKey, seedPages([doc('live-1')]))
+    client.setQueryData(trashKey, seedPages([doc('t1'), doc('t2'), doc('t3')]))
+
+    const port = createInMemoryPort()
+    const ops = createDocumentOperations(port)
+    const onOptimisticRemove = jest.fn()
+
+    expect(
+      await ops.bulkRestoreTrash({
+        ids: [],
+        userId: 'u1',
+        queryClient: client,
+        onOptimisticRemove
+      })
+    ).toBeNull()
+    expect(port.bulkRestoreTrash).not.toHaveBeenCalled()
+    expect(onOptimisticRemove).not.toHaveBeenCalled()
+
+    expect(
+      await ops.bulkRestoreTrash({
+        ids: ['t1'],
+        userId: 'u1',
+        queryClient: client,
+        onOptimisticRemove
+      })
+    ).toBe(1)
+    expect(onOptimisticRemove).toHaveBeenCalledTimes(1)
+    expect(client.getQueryState(scopeKey)?.isInvalidated).toBe(true)
+    expect(toast.Success).toHaveBeenCalledWith('Document restored')
+
+    expect(
+      await ops.bulkRestoreTrash({
+        ids: ['t2', 't3'],
+        userId: 'u1',
+        queryClient: client
+      })
+    ).toBe(2)
+    expect(toast.Success).toHaveBeenLastCalledWith('2 documents restored')
+
+    // Failure restores Trash snapshot.
+    client.setQueryData(trashKey, seedPages([doc('t4')]))
+    port.bulkRestoreTrash.mockRejectedValueOnce(new Error('fail'))
+    expect(
+      await ops.bulkRestoreTrash({ ids: ['t4'], userId: 'u1', queryClient: client })
+    ).toBeNull()
+    expect(
+      client
+        .getQueryData<{ pages: DocumentsPage[] }>(trashKey)
+        ?.pages[0].docs.map((d) => d.documentId)
+    ).toEqual(['t4'])
+    expect(toast.Error).toHaveBeenCalledWith('Couldn’t restore documents')
+  })
+
+  it('purgeTrash guards empty selection, handles selection vs empty-all clear, avoids Trash refetch, and rolls back on error', async () => {
+    const trashKey = makeTrashKey('u1')
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    client.setQueryData(trashKey, seedPages([doc('t1'), doc('t2'), doc('t3')]))
+
+    const port = createInMemoryPort()
+    const ops = createDocumentOperations(port)
+    const onOptimisticRemove = jest.fn()
+
+    // Empty selection guard
+    expect(
+      await ops.purgeTrash({
+        ids: [],
+        userId: 'u1',
+        queryClient: client,
+        onOptimisticRemove
+      })
+    ).toBe(false)
+    expect(port.purgeTrash).not.toHaveBeenCalled()
+    expect(onOptimisticRemove).not.toHaveBeenCalled()
+
+    // Single selection purge
+    expect(
+      await ops.purgeTrash({
+        ids: ['t1'],
+        userId: 'u1',
+        queryClient: client,
+        onOptimisticRemove
+      })
+    ).toBe(true)
+    expect(onOptimisticRemove).toHaveBeenCalledTimes(1)
+    expect(
+      client
+        .getQueryData<{ pages: DocumentsPage[] }>(trashKey)
+        ?.pages[0].docs.map((d) => d.documentId)
+    ).toEqual(['t2', 't3'])
+    expect(client.getQueryState(trashKey)?.isInvalidated).toBe(false)
+    expect(toast.Success).toHaveBeenCalledWith('Deleting document…')
+
+    // Multi-selection purge
+    expect(
+      await ops.purgeTrash({
+        ids: ['t2', 't3'],
+        userId: 'u1',
+        queryClient: client
+      })
+    ).toBe(true)
+    expect(toast.Success).toHaveBeenLastCalledWith('Deleting selected documents…')
+
+    // Selection purge failure rolls back
+    client.setQueryData(trashKey, seedPages([doc('t4')]))
+    port.purgeTrash.mockRejectedValueOnce(new Error('purge failed'))
+    expect(await ops.purgeTrash({ ids: ['t4'], userId: 'u1', queryClient: client })).toBe(false)
+    expect(
+      client
+        .getQueryData<{ pages: DocumentsPage[] }>(trashKey)
+        ?.pages[0].docs.map((d) => d.documentId)
+    ).toEqual(['t4'])
+    expect(toast.Error).toHaveBeenCalledWith('Couldn’t delete documents')
+
+    // Empty-all clears multi-page Trash and rolls back on failure
+    const multiPage = {
+      pages: [
+        { total: 42, docs: [doc('a1'), doc('a2')] },
+        { total: 42, docs: [doc('a3')] }
+      ],
+      pageParams: [0, 20]
+    }
+    client.setQueryData(trashKey, multiPage)
+    expect(await ops.purgeTrash({ userId: 'u1', queryClient: client })).toBe(true)
+    expect(client.getQueryData(trashKey)).toEqual({
+      pages: [{ docs: [], total: 0 }],
+      pageParams: [0]
+    })
+    expect(client.getQueryState(trashKey)?.isInvalidated).toBe(false)
+    expect(toast.Success).toHaveBeenLastCalledWith('Emptying trash…')
+
+    client.setQueryData(trashKey, multiPage)
+    port.purgeTrash.mockRejectedValueOnce(new Error('empty failed'))
+    expect(await ops.purgeTrash({ userId: 'u1', queryClient: client })).toBe(false)
+    expect(client.getQueryData(trashKey)).toEqual(multiPage)
+    expect(toast.Error).toHaveBeenLastCalledWith('Couldn’t empty trash')
+  })
 })
 
 describe('restDocumentTransport', () => {
@@ -336,7 +665,7 @@ describe('restDocumentTransport', () => {
       `http://rest.test/api/documents/${encoded}/restore`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', token: 'tok-1' }
+        headers: { token: 'tok-1' }
       }
     )
     expect(fetchMock).toHaveBeenNthCalledWith(
@@ -344,12 +673,12 @@ describe('restDocumentTransport', () => {
       `http://rest.test/api/documents/${encoded}/permanent`,
       {
         method: 'DELETE',
-        headers: { 'Content-Type': 'application/json', token: 'tok-1' }
+        headers: { token: 'tok-1' }
       }
     )
     expect(fetchMock).toHaveBeenNthCalledWith(3, `http://rest.test/api/documents/${encoded}`, {
       method: 'DELETE',
-      headers: { 'Content-Type': 'application/json', token: 'tok-1' }
+      headers: { token: 'tok-1' }
     })
     expect(fetchMock).toHaveBeenNthCalledWith(
       4,
@@ -377,5 +706,55 @@ describe('restDocumentTransport', () => {
       retryAfterSeconds: 90,
       message: 'You’ve duplicated too many documents. Try again in 2 minutes.'
     })
+  })
+
+  it('accepts 202 { queued: true } from POST /documents/trash/purge for empty-all and selections', async () => {
+    const fetchMock = jest.fn(async () => ({
+      ok: true,
+      status: 202,
+      json: async () => ({ success: true, data: { queued: true } })
+    }))
+    global.fetch = fetchMock as unknown as typeof fetch
+
+    expect(await restDocumentTransport.purgeTrash()).toEqual({ queued: true })
+    expect(await restDocumentTransport.purgeTrash(['a1', 'b2'])).toEqual({ queued: true })
+
+    expect(fetchMock).toHaveBeenNthCalledWith(1, 'http://rest.test/api/documents/trash/purge', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', token: 'tok-1' },
+      body: '{}'
+    })
+    expect(fetchMock).toHaveBeenNthCalledWith(2, 'http://rest.test/api/documents/trash/purge', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', token: 'tok-1' },
+      body: JSON.stringify({ ids: ['a1', 'b2'] })
+    })
+  })
+})
+
+describe('createTrashCache.clear', () => {
+  it('zeroes multi-page total and docs for async Empty Trash and rolls back full snapshot on failure', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const trashKey = makeTrashKey('u1')
+    const initial = {
+      pages: [
+        { total: 55, docs: [doc('t1'), doc('t2')] },
+        { total: 55, docs: [doc('t3')] }
+      ],
+      pageParams: [0, 20]
+    }
+    client.setQueryData(trashKey, initial)
+
+    const cache = createTrashCache(client, 'u1')
+    const rollback = await cache.clear()
+
+    expect(rollback).not.toBeNull()
+    expect(client.getQueryData(trashKey)).toEqual({
+      pages: [{ docs: [], total: 0 }],
+      pageParams: [0]
+    })
+
+    rollback?.()
+    expect(client.getQueryData(trashKey)).toEqual(initial)
   })
 })

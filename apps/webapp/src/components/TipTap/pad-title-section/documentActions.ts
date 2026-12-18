@@ -88,18 +88,19 @@ export function openMoveToTrashConfirm(args: { documentId: string; title?: strin
     tone: 'danger',
     waitForConfirm: true,
     onConfirm: async () => {
-      try {
-        const { documentOperations } = await import('@services/documentOperations')
-        await documentOperations.softDelete(args.documentId)
-        // Server publishes `{ type: 'deleted', state: true }` which runs `exitSealed('/')`
-        // immediately on connected sockets; fallback redirect covers offline/lagging sockets.
-        window.setTimeout(() => {
-          window.location.assign('/')
-        }, 400)
-      } catch (error) {
+      const { documentOperations } = await import('@services/documentOperations').catch((error) => {
         toast.Error('Couldn’t move document to trash')
         throw error
+      })
+      const ok = await documentOperations.softDelete({ documentId: args.documentId })
+      if (!ok) {
+        throw new Error('Couldn’t move document to trash')
       }
+      // Server publishes `{ type: 'deleted', state: true }` which runs `exitSealed('/')`
+      // immediately on connected sockets; fallback redirect covers offline/lagging sockets.
+      window.setTimeout(() => {
+        window.location.assign('/')
+      }, 400)
     }
   })
 }

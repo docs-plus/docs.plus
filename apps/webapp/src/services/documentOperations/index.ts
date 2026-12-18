@@ -2,29 +2,37 @@ import type { ExportFormat } from '@api'
 import { isVisitor } from '@components/auth/isVisitor'
 import * as toast from '@components/toast'
 import { padUrl } from '@services/padUrl'
+import type { QueryClient } from '@tanstack/react-query'
 import hotToast from 'react-hot-toast'
 
 import {
   exportDocument as apiExportDocument,
   pickExportTarget
 } from '../../api/documents/exportDocument'
-import { createOwnerDocumentsCache } from './cache'
+import { createOwnerDocumentsCache, createTrashCache } from './cache'
 import { EXPORT_FORMATS } from './exportFormats'
 import { DuplicateError, restDocumentTransport } from './transport'
 import type {
+  BulkRestoreTrashInput,
   DocumentOperations,
   DocumentOperationsPort,
   DuplicatedDocument,
   DuplicateDocumentInput,
   ExportDocumentInput,
   ExportOperationOutcome,
-  ToggleFavoriteInput
+  PermanentDeleteDocumentInput,
+  PurgeTrashInput,
+  RestoreDocumentInput,
+  SoftDeleteDocumentInput,
+  ToggleFavoriteInput,
+  TrashCache
 } from './types'
 
 export { createOwnerDocumentsCache, createTrashCache } from './cache'
 export { EXPORT_FORMATS } from './exportFormats'
 export { DuplicateError, duplicateErrorMessage, restDocumentTransport } from './transport'
 export type {
+  BulkRestoreTrashInput,
   BulkRestoreTrashResult,
   DocumentOperations,
   DocumentOperationsPort,
@@ -37,9 +45,13 @@ export type {
   ExportOperationOutcome,
   FavoriteToggleResult,
   OwnerDocumentsCache,
+  PermanentDeleteDocumentInput,
+  PurgeTrashInput,
   PurgeTrashResult,
   RemovedDocument,
+  RestoreDocumentInput,
   Rollback,
+  SoftDeleteDocumentInput,
   ToggleFavoriteInput,
   TrashCache
 } from './types'
@@ -59,6 +71,29 @@ const openInNewTabNoopener = (path: string): void => {
 export function createDocumentOperations(
   port: DocumentOperationsPort = restDocumentTransport
 ): DocumentOperations {
+  const runTrashMutation = async <T>(
+    input: { queryClient: QueryClient; userId: string; onOptimisticRemove?: () => void },
+    ids: string[] | undefined,
+    mutate: (trash: TrashCache) => Promise<T>,
+    messages: { success: string | ((result: T) => string); error: string }
+  ): Promise<T | null> => {
+    const trash = createTrashCache(input.queryClient, input.userId)
+    const rollback = ids === undefined ? await trash.clear() : await trash.removeDocuments(ids)
+    input.onOptimisticRemove?.()
+
+    try {
+      const result = await mutate(trash)
+      toast.Success(
+        typeof messages.success === 'function' ? messages.success(result) : messages.success
+      )
+      return result
+    } catch {
+      rollback?.()
+      toast.Error(messages.error)
+      return null
+    }
+  }
+
   return {
     async toggleFavorite({
       queryClient,
@@ -118,11 +153,132 @@ export function createDocumentOperations(
       }
     },
 
-    softDelete: (documentId) => port.softDelete(documentId),
-    restore: (documentId) => port.restore(documentId),
-    permanentDelete: (documentId) => port.permanentDelete(documentId),
-    purgeTrash: (ids) => port.purgeTrash(ids),
-    bulkRestoreTrash: (ids) => port.bulkRestoreTrash(ids),
+    async softDelete({
+      documentId,
+      userId,
+      queryClient,
+      onOptimisticRemove,
+      onRollback
+    }: SoftDeleteDocumentInput): Promise<boolean> {
+      if (queryClient && userId) {
+        const ownerCache = createOwnerDocumentsCache(queryClient, userId)
+        const trashCache = createTrashCache(queryClient, userId)
+        const outcome = await ownerCache.removeDocument(documentId)
+        if (!outcome) return false
+
+        onOptimisticRemove?.(outcome)
+
+        try {
+          await port.softDelete(documentId)
+          void trashCache.resync()
+          return true
+        } catch {
+          outcome.rollback()
+          onRollback?.()
+          toast.Error('Couldn’t delete document')
+          return false
+        }
+      }
+
+      try {
+        await port.softDelete(documentId)
+        return true
+      } catch {
+        toast.Error('Couldn’t move document to trash')
+        return false
+      }
+    },
+
+    async restore(input: RestoreDocumentInput): Promise<boolean> {
+      const { documentId, userId, queryClient, fromTrash = true } = input
+      if (!fromTrash) {
+        const trash = createTrashCache(queryClient, userId)
+        const ownerCache = createOwnerDocumentsCache(queryClient, userId)
+        try {
+          await port.restore(documentId)
+          void trash.resync()
+          return true
+        } catch {
+          ownerCache.invalidate()
+          toast.Error('Couldn’t restore document')
+          return false
+        }
+      }
+
+      return (
+        (await runTrashMutation(
+          input,
+          [documentId],
+          async (trash) => {
+            await port.restore(documentId)
+            trash.resyncOwnerList()
+            void trash.resync()
+            return true
+          },
+          { success: 'Document restored', error: 'Couldn’t restore document' }
+        )) ?? false
+      )
+    },
+
+    async permanentDelete(input: PermanentDeleteDocumentInput): Promise<boolean> {
+      return (
+        (await runTrashMutation(
+          input,
+          [input.documentId],
+          async () => {
+            await port.permanentDelete(input.documentId)
+            return true
+          },
+          { success: 'Deleted forever', error: 'Couldn’t delete document' }
+        )) ?? false
+      )
+    },
+
+    async bulkRestoreTrash(input: BulkRestoreTrashInput): Promise<number | null> {
+      if (input.ids.length === 0) return null
+
+      return runTrashMutation(
+        input,
+        input.ids,
+        async (trash) => {
+          const result = await port.bulkRestoreTrash(input.ids)
+          trash.resyncOwnerList()
+          return result.restored
+        },
+        {
+          success: (restored) =>
+            restored === 1 ? 'Document restored' : `${restored} documents restored`,
+          error: 'Couldn’t restore documents'
+        }
+      )
+    },
+
+    async purgeTrash(input: PurgeTrashInput): Promise<boolean> {
+      const { ids } = input
+      if (ids !== undefined && ids.length === 0) return false
+
+      // Purge drains asynchronously in the worker (202); avoid an immediate refetch
+      // that would flash still-draining rows back.
+      return (
+        (await runTrashMutation(
+          input,
+          ids,
+          async () => {
+            await port.purgeTrash(ids)
+            return true
+          },
+          {
+            success:
+              ids === undefined
+                ? 'Emptying trash…'
+                : ids.length === 1
+                  ? 'Deleting document…'
+                  : 'Deleting selected documents…',
+            error: ids === undefined ? 'Couldn’t empty trash' : 'Couldn’t delete documents'
+          }
+        )) ?? false
+      )
+    },
 
     async exportDocument({
       documentId,

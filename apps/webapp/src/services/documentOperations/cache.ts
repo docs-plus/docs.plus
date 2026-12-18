@@ -15,6 +15,34 @@ import type { QueryClient, QueryKey } from '@tanstack/react-query'
 
 import type { DocumentsCache, OwnerDocumentsCache, Rollback, TrashCache } from './types'
 
+const readLoadedPages = (queryClient: QueryClient, prefix: QueryKey): [QueryKey, Pages][] =>
+  queryClient
+    .getQueriesData<Pages>({ queryKey: prefix })
+    .filter((entry): entry is [QueryKey, Pages] => entry[1] !== undefined)
+
+const restorePages =
+  (queryClient: QueryClient, snapshots: [QueryKey, Pages][]): Rollback =>
+  () =>
+    snapshots.forEach(([key, pages]) => queryClient.setQueryData(key, pages))
+
+// Cancel first: a refetch already in flight lands after the patch and reverts it.
+// Only a list that holds rows: cancelling a first fetch (Home's next pick) reverts it
+// to idle with no data, and it never fetches again.
+const cancelLoadedPages = (queryClient: QueryClient, prefix: QueryKey) =>
+  queryClient.cancelQueries({ queryKey: prefix, predicate: (q) => q.state.data !== undefined })
+
+async function editPages(
+  queryClient: QueryClient,
+  prefix: QueryKey,
+  change: (pages: Pages) => Pages
+): Promise<Rollback | null> {
+  await cancelLoadedPages(queryClient, prefix)
+  const snapshots = readLoadedPages(queryClient, prefix)
+  if (snapshots.length === 0) return null
+  for (const [key, pages] of snapshots) queryClient.setQueryData(key, change(pages))
+  return restorePages(queryClient, snapshots)
+}
+
 /**
  * Pure QueryClient cache adapter for paginated document lists under `prefix`.
  * Kept zero-React, zero-Supabase, and zero-export so both imperative operations
@@ -28,36 +56,10 @@ export function createDocumentPagesCache(
   queryClient: QueryClient,
   prefix: QueryKey
 ): DocumentsCache {
-  const filter = { queryKey: prefix }
-
-  const readAll = () =>
-    queryClient
-      .getQueriesData<Pages>(filter)
-      .filter((entry): entry is [QueryKey, Pages] => entry[1] !== undefined)
-
-  const restore =
-    (snapshots: [QueryKey, Pages][]): Rollback =>
-    () =>
-      snapshots.forEach(([key, pages]) => queryClient.setQueryData(key, pages))
-
-  // Cancel first: a refetch already in flight lands after the patch and reverts it.
-  // Only a list that holds rows: cancelling a first fetch (Home's next pick) reverts it
-  // to idle with no data, and it never fetches again.
-  const cancelLoaded = () =>
-    queryClient.cancelQueries({ ...filter, predicate: (q) => q.state.data !== undefined })
-
-  const edit = async (change: (pages: Pages) => Pages): Promise<Rollback | null> => {
-    await cancelLoaded()
-    const snapshots = readAll()
-    if (snapshots.length === 0) return null
-    for (const [key, pages] of snapshots) queryClient.setQueryData(key, change(pages))
-    return restore(snapshots)
-  }
-
   return {
     async removeDocument(documentId) {
-      await cancelLoaded()
-      const snapshots = readAll()
+      await cancelLoadedPages(queryClient, prefix)
+      const snapshots = readLoadedPages(queryClient, prefix)
       const outcomes = snapshots.flatMap(([key, pages]) => {
         const outcome = removeDocumentFromPages(pages, documentId)
         return outcome ? [{ key, ...outcome }] : []
@@ -66,7 +68,7 @@ export function createDocumentPagesCache(
       for (const { key, pages } of outcomes) queryClient.setQueryData(key, pages)
       return {
         removed: outcomes[0].removed,
-        rollback: restore(snapshots),
+        rollback: restorePages(queryClient, snapshots),
         // Each list puts the row back at its own slot.
         reinsert: () => {
           for (const { key, removed, slot } of outcomes) {
@@ -76,15 +78,16 @@ export function createDocumentPagesCache(
         }
       }
     },
-    removeDocuments: (documentIds) => edit((pages) => removeDocumentsFromPages(pages, documentIds)),
+    removeDocuments: (documentIds) =>
+      editPages(queryClient, prefix, (pages) => removeDocumentsFromPages(pages, documentIds)),
     patchDocument: (documentId, fields) =>
-      edit((pages) => patchDocumentInPages(pages, documentId, fields)),
+      editPages(queryClient, prefix, (pages) => patchDocumentInPages(pages, documentId, fields)),
     setFavorite: (documentId, isFavorite) =>
-      edit((pages) => setFavoriteInPages(pages, documentId, isFavorite)),
+      editPages(queryClient, prefix, (pages) => setFavoriteInPages(pages, documentId, isFavorite)),
     invalidate() {
       // Refetch, never patch inserts: a copy has no `lastOpenedAt`, so under `lastOpenedAt_desc`
       // the server sorts it last, past the loaded window.
-      void queryClient.invalidateQueries(filter)
+      void queryClient.invalidateQueries({ queryKey: prefix })
     }
   }
 }
@@ -126,6 +129,11 @@ export function createTrashCache(queryClient: QueryClient, userId: string): Tras
 
   return {
     ...pages,
+    clear: () =>
+      editPages(queryClient, trashKey, () => ({
+        pages: [{ docs: [], total: 0 }],
+        pageParams: [0]
+      })),
     resync: () => queryClient.invalidateQueries({ queryKey: trashKey }),
     resyncOwnerList: () => {
       void queryClient.invalidateQueries({ queryKey: ownerDocumentsPrefix(userId) })

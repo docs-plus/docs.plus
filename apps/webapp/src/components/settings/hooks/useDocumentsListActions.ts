@@ -1,10 +1,9 @@
-import * as toast from '@components/toast'
+import { documentOperations } from '@services/documentOperations'
+import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { OwnedDocument } from '../types'
 import { documentDisplayName } from '../utils/documentDisplayName'
-import { useOwnerDocumentsCache } from './documentsCache'
-import useDeleteDocument from './useDeleteDocument'
 
 // One pending soft-delete at a time. `reinsert` comes from the cache and stays bound to the
 // list the row left, which a search or sort change may have replaced.
@@ -28,13 +27,20 @@ export type DocumentsListActions = ReturnType<typeof useDocumentsListActions>
  * its row. Settings → Documents and the Home card share it.
  */
 export function useDocumentsListActions({ userId, docs }: DocumentsListActionsInput) {
-  const cache = useOwnerDocumentsCache(userId)
-  const { deleteDocument, restoreDocument } = useDeleteDocument()
+  const queryClient = useQueryClient()
 
   // The timer auto-dismisses the banner (the soft-delete stands) after the window.
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null)
+  const pendingDeleteIdRef = useRef<string | null>(null)
   const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  useEffect(() => () => clearTimeout(dismissTimerRef.current ?? undefined), [])
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      clearTimeout(dismissTimerRef.current ?? undefined)
+    }
+  }, [])
 
   // Roving tabindex: one tab stop per row or tile; arrows move the active item.
   const listRef = useRef<HTMLElement | null>(null)
@@ -77,35 +83,41 @@ export function useDocumentsListActions({ userId, docs }: DocumentsListActionsIn
   const handleDelete = (documentId: string, keyboard: boolean) => {
     const delIndex = docs.findIndex((d) => d.documentId === documentId)
 
-    void cache.removeDocument(documentId).then((outcome) => {
-      if (!outcome) return
+    void documentOperations.softDelete({
+      documentId,
+      userId,
+      queryClient,
+      onOptimisticRemove: (outcome) => {
+        if (!mountedRef.current) return
 
-      // The ⋮ trigger unmounts, so the list (not the closing menu) lands focus on the
-      // adjacent row; 100ms clears floating-ui's 80ms return-focus race.
-      if (keyboard && delIndex !== -1) {
-        setTimeout(() => focusRowAt(delIndex), 100)
-      }
-
-      // Replace the prior banner (one pending delete at a time) and arm auto-dismiss.
-      clearTimeout(dismissTimerRef.current ?? undefined)
-      setPendingDelete({
-        documentId,
-        title: documentDisplayName(outcome.removed),
-        reinsert: outcome.reinsert
-      })
-      dismissTimerRef.current = setTimeout(() => setPendingDelete(null), UNDO_WINDOW_MS)
-
-      deleteDocument(
-        { documentId },
-        {
-          onError: () => {
-            outcome.rollback()
-            clearTimeout(dismissTimerRef.current ?? undefined)
-            setPendingDelete(null)
-            toast.Error('Couldn’t delete document')
-          }
+        // The ⋮ trigger unmounts, so the list (not the closing menu) lands focus on the
+        // adjacent row; 100ms clears floating-ui's 80ms return-focus race.
+        if (keyboard && delIndex !== -1) {
+          setTimeout(() => {
+            if (mountedRef.current) focusRowAt(delIndex)
+          }, 100)
         }
-      )
+
+        // Replace the prior banner (one pending delete at a time) and arm auto-dismiss.
+        clearTimeout(dismissTimerRef.current ?? undefined)
+        pendingDeleteIdRef.current = documentId
+        setPendingDelete({
+          documentId,
+          title: documentDisplayName(outcome.removed),
+          reinsert: outcome.reinsert
+        })
+        dismissTimerRef.current = setTimeout(() => {
+          if (!mountedRef.current) return
+          pendingDeleteIdRef.current = null
+          setPendingDelete(null)
+        }, UNDO_WINDOW_MS)
+      },
+      onRollback: () => {
+        if (pendingDeleteIdRef.current !== documentId) return
+        clearTimeout(dismissTimerRef.current ?? undefined)
+        pendingDeleteIdRef.current = null
+        if (mountedRef.current) setPendingDelete(null)
+      }
     })
   }
 
@@ -114,12 +126,15 @@ export function useDocumentsListActions({ userId, docs }: DocumentsListActionsIn
     const pending = pendingDelete
     if (!pending) return
     clearTimeout(dismissTimerRef.current ?? undefined)
+    pendingDeleteIdRef.current = null
     setPendingDelete(null)
     pending.reinsert()
-    restoreDocument(
-      { documentId: pending.documentId },
-      { onError: () => toast.Error('Couldn’t restore document') }
-    )
+    void documentOperations.restore({
+      documentId: pending.documentId,
+      userId,
+      queryClient,
+      fromTrash: false
+    })
   }
 
   return {
