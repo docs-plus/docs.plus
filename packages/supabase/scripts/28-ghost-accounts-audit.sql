@@ -125,7 +125,12 @@ as $$
     where ghost_type is not null
       and age_days >= greatest(coalesce(p_min_age_days, 7), 0)
       and (p_include_anonymous or not is_anon)
-      and (p_ghost_type is null or trim(p_ghost_type) = '' or ghost_type = p_ghost_type)
+      and (
+        p_ghost_type is null
+        or trim(p_ghost_type) = ''
+        or (p_ghost_type = 'all_anonymous' and is_anon)
+        or ghost_type = p_ghost_type
+      )
   )
   select
     f.user_id,

@@ -336,7 +336,15 @@ set search_path = public
 as $$
     with params as (
         select
-            nullif(btrim(coalesce(p_search, '')), '') as q,
+            replace(
+                replace(
+                    replace(nullif(btrim(coalesce(p_search, '')), ''), '\', '\\'),
+                    '%',
+                    '\%'
+                ),
+                '_',
+                '\_'
+            ) as q_escaped,
             coalesce(nullif(p_role, ''), 'all') as role_filter,
             coalesce(nullif(p_status, ''), 'active') as status_filter,
             coalesce(nullif(p_delivery, ''), 'all') as delivery_filter,
@@ -380,38 +388,45 @@ as $$
                     and exists (
                         select 1
                         from public.email_bounces eb
-                        where lower(eb.email) = lower(u.email)
+                        where eb.email = lower(u.email)
                     )
                 )
             )
             and (
-                p.q is null
-                or u.username ilike '%' || p.q || '%'
-                or u.email ilike '%' || p.q || '%'
-                or u.full_name ilike '%' || p.q || '%'
+                p.q_escaped is null
+                or u.username ilike '%' || p.q_escaped || '%' escape '\'
+                or u.email ilike '%' || p.q_escaped || '%' escape '\'
+                or u.full_name ilike '%' || p.q_escaped || '%' escape '\'
             )
     ),
-    paged as (
+    ranked as (
         select
             f.*,
-            count(*) over()::bigint as total_count
+            count(*) over ()::bigint as total_count,
+            row_number() over (
+                order by
+                    case when p.sort_dir = 'asc' and p.sort_col = 'username' then lower(f.username) end asc nulls last,
+                    case when p.sort_dir = 'desc' and p.sort_col = 'username' then lower(f.username) end desc nulls last,
+                    case when p.sort_dir = 'asc' and p.sort_col = 'email' then lower(f.email) end asc nulls last,
+                    case when p.sort_dir = 'desc' and p.sort_col = 'email' then lower(f.email) end desc nulls last,
+                    case when p.sort_dir = 'asc' and p.sort_col = 'full_name' then lower(f.full_name) end asc nulls last,
+                    case when p.sort_dir = 'desc' and p.sort_col = 'full_name' then lower(f.full_name) end desc nulls last,
+                    case when p.sort_dir = 'asc' and p.sort_col = 'status' then f.status::text end asc nulls last,
+                    case when p.sort_dir = 'desc' and p.sort_col = 'status' then f.status::text end desc nulls last,
+                    case when p.sort_dir = 'asc' and p.sort_col = 'online_at' then f.online_at end asc nulls last,
+                    case when p.sort_dir = 'desc' and p.sort_col = 'online_at' then f.online_at end desc nulls last,
+                    case when p.sort_dir = 'asc' and p.sort_col = 'created_at' then f.created_at end asc nulls last,
+                    case when p.sort_dir = 'desc' and p.sort_col = 'created_at' then f.created_at end desc nulls last,
+                    f.created_at desc,
+                    f.id asc
+            ) as rn
         from filtered f
         cross join params p
-        order by
-            case when p.sort_dir = 'asc' and p.sort_col = 'username' then lower(f.username) end asc nulls last,
-            case when p.sort_dir = 'desc' and p.sort_col = 'username' then lower(f.username) end desc nulls last,
-            case when p.sort_dir = 'asc' and p.sort_col = 'email' then lower(f.email) end asc nulls last,
-            case when p.sort_dir = 'desc' and p.sort_col = 'email' then lower(f.email) end desc nulls last,
-            case when p.sort_dir = 'asc' and p.sort_col = 'full_name' then lower(f.full_name) end asc nulls last,
-            case when p.sort_dir = 'desc' and p.sort_col = 'full_name' then lower(f.full_name) end desc nulls last,
-            case when p.sort_dir = 'asc' and p.sort_col = 'status' then f.status::text end asc nulls last,
-            case when p.sort_dir = 'desc' and p.sort_col = 'status' then f.status::text end desc nulls last,
-            case when p.sort_dir = 'asc' and p.sort_col = 'online_at' then f.online_at end asc nulls last,
-            case when p.sort_dir = 'desc' and p.sort_col = 'online_at' then f.online_at end desc nulls last,
-            case when p.sort_dir = 'asc' and p.sort_col = 'created_at' then f.created_at end asc nulls last,
-            case when p.sort_dir = 'desc' and p.sort_col = 'created_at' then f.created_at end desc nulls last,
-            f.created_at desc,
-            f.id asc
+    ),
+    paged as (
+        select r.*
+        from ranked r
+        order by r.rn asc
         limit (select lim from params)
         offset (select off from params)
     ),
@@ -444,7 +459,8 @@ as $$
         coalesce((p.notification_preferences->>'email_enabled')::boolean, false) as email_enabled,
         p.total_count
     from paged p
-    left join push_flags pf on pf.user_id = p.id;
+    left join push_flags pf on pf.user_id = p.id
+    order by p.rn asc;
 $$;
 
 comment on function public.list_admin_users(text, text, text, text, text, text, integer, integer) is
