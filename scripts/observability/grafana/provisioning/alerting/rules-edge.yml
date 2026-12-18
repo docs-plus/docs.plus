@@ -126,3 +126,45 @@ groups:
               conditions:
                 - evaluator: { type: gt, params: [20] }
               refId: C
+
+      - uid: edge-webapp-5xx-accesslog
+        title: Webapp edge 5xx burst (access log >3 in 10m)
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: 'More than 3 Traefik 5xx responses on webapp in 10m (catches short SSR 500 bursts faster than edge-webapp-5xx-ratio)'
+        data:
+          - refId: A
+            queryType: instant
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: loki
+            model:
+              datasource: { type: loki, uid: loki }
+              # Line filters only so each evaluation stays cheap; complements
+              # edge-webapp-5xx-ratio (which holds for 10m and needs >0.1 req/s).
+              expr: 'sum(count_over_time({service="traefik"} |= "\"RouterName\":\"webapp" |= "\"DownstreamStatus\":5" [10m])) or vector(0)'
+              queryType: instant
+              intervalMs: 1000
+              maxDataPoints: 43200
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              datasource: { type: __expr__, uid: __expr__ }
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              datasource: { type: __expr__, uid: __expr__ }
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [3] }
+              refId: C

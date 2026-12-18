@@ -970,6 +970,21 @@ jobs:
             fi
             echo "✅ ${#NEW_IDS[@]} new ${SERVICE} replicas healthy"
 
+            # /api/health never loads _app, so a broken SSR bundle can pass the
+            # container healthcheck while returning 500 on every page (#709).
+            if [ "${SERVICE}" = "webapp" ]; then
+              echo "🔍 Smoke-testing / and /demo on ${#NEW_IDS[@]} new webapp replicas..."
+              for id in "${NEW_IDS[@]}"; do
+                name=$(docker inspect -f '{{.Name}}' "${id}" 2>/dev/null || echo "${id}")
+                if ! docker exec "${id}" bun -e "Promise.all(['/', '/demo'].map((p) => fetch('http://localhost:3000' + p, { signal: AbortSignal.timeout(15000) }).then((r) => r.status))).then((s) => process.exit(s.every((c) => c === 200) ? 0 : 1)).catch(() => process.exit(1))"; then
+                  echo "::error::New webapp replica ${name} failed page smoke test (/ and /demo must return 200). Old replicas left running."
+                  cleanup_new
+                  return 1
+                fi
+              done
+              echo "✅ ${#NEW_IDS[@]} new webapp replicas passed page smoke test"
+            fi
+
             # One at a time, so the service never loses more than one backend.
             # A bare `docker stop` honours the container's StopTimeout, which
             # compose sets from stop_grace_period — 150s for the worker (its
@@ -1160,10 +1175,10 @@ jobs:
           # Real public-availability monitoring belongs in uptime-kuma, not here.
           echo ""
           echo "🌐 Public URL probe (informational):"
-          PUBLIC_CODE=$(curl -sf -o /dev/null -w "%{http_code}" --max-time 10 https://docs.plus/ 2>/dev/null || echo "000")
-          echo "  https://docs.plus/ → ${PUBLIC_CODE}"
-          API_CODE=$(curl -sf -o /dev/null -w "%{http_code}" --max-time 10 https://prodback.docs.plus/health 2>/dev/null || echo "000")
-          echo "  https://prodback.docs.plus/health → ${API_CODE}"
+          PUBLIC_CODE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 https://docs.plus/ 2>/dev/null || true)
+          echo "  https://docs.plus/ → ${PUBLIC_CODE:-000}"
+          API_CODE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 https://prodback.docs.plus/health 2>/dev/null || true)
+          echo "  https://prodback.docs.plus/health → ${API_CODE:-000}"
 
           echo ""
           echo "✅ Deployment verified"

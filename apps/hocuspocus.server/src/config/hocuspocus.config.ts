@@ -13,7 +13,10 @@ import { isRoomSealed } from '../lib/accessRealtime'
 import { fanOutContentChange } from '../lib/contentChangeFanout'
 import { drainContributorsAcrossReplicas } from '../lib/contributors'
 import { sectionCaches } from '../lib/historySectionCache'
-import { buildStoreJobId, enqueueStoreDocument } from '../lib/queue'
+import {
+  buildStoreJobId as defaultBuildStoreJobId,
+  enqueueStoreDocument as defaultEnqueueStoreDocument
+} from '../lib/queue'
 import { getRedisClient } from '../lib/redis'
 import { lockDocumentStore } from '../lib/lockDocumentStore'
 import { type PersistSnapshotResult, persistSnapshot } from '../lib/persistSnapshot'
@@ -127,7 +130,19 @@ async function persistMigratedSnapshot(
   }
 }
 
-const configureExtensions = (): { extensions: Extension[]; redisWired: boolean } => {
+export interface HocuspocusConfigOptions {
+  isDraining?: () => boolean
+  enqueueStoreDocument?: typeof defaultEnqueueStoreDocument
+  buildStoreJobId?: typeof defaultBuildStoreJobId
+}
+
+const configureExtensions = ({
+  enqueueStoreDocument = defaultEnqueueStoreDocument,
+  buildStoreJobId = defaultBuildStoreJobId
+}: Pick<HocuspocusConfigOptions, 'enqueueStoreDocument' | 'buildStoreJobId'> = {}): {
+  extensions: Extension[]
+  redisWired: boolean
+} => {
   const extensions: Extension[] = []
   // Stated here, never found by scanning the array: a dependency that renames its
   // exported class must break the import, not flip a probe to 'disabled'.
@@ -426,10 +441,17 @@ const configureExtensions = (): { extensions: Extension[]; redisWired: boolean }
   return { extensions, redisWired }
 }
 
-export default () => {
+export default ({
+  isDraining = () => false,
+  enqueueStoreDocument,
+  buildStoreJobId
+}: HocuspocusConfigOptions = {}) => {
   // Build extensions ONCE. Re-invoking configureExtensions() (the old onListen did)
   // opens a second set of Redis/DB connections that are never closed — a leak.
-  const { extensions, redisWired } = configureExtensions()
+  const { extensions, redisWired } = configureExtensions({
+    enqueueStoreDocument,
+    buildStoreJobId
+  })
   return {
     name: getServerName(),
     port: config.hocuspocus.port,
@@ -443,7 +465,16 @@ export default () => {
     async onRequest(data: any) {
       const { request, response, instance } = data
 
-      // Gated, apart from the liveness routes below, which always answer 200. The
+      // Fail Traefik (/health) and container readiness (/health/ready) probes
+      // immediately while draining so traffic leaves before sockets close (#709).
+      if (isDraining() && (request.url === '/health' || request.url === '/health/ready')) {
+        response.writeHead(503, { 'Content-Type': 'application/json' })
+        response.end(JSON.stringify({ status: 'draining' }))
+        // Rejecting short-circuits Hocuspocus's default request handling.
+        return Promise.reject()
+      }
+
+      // Gated, apart from the liveness routes below, which answer 200 unless draining. The
       // rolling deploy retires the live replicas on this answer, and a replica
       // that cannot reach Postgres cannot load a document. Redis is reported but
       // not gated — store() falls back to a direct DB write when the queue is down.

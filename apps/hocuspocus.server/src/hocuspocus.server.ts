@@ -21,7 +21,7 @@ import { firstEditOwner } from './lib/documentAccess'
 import { mirrorOwnedDocumentAccessBestEffort } from './lib/documentAccessMirror'
 import { countActiveConnections } from './lib/health'
 import { historySection, wsHistoryReadPort } from './lib/history-stateless'
-import { captureUnknown, flushObservability } from './lib/instrument'
+import { captureUnknown } from './lib/instrument'
 import { loadedStateBytes } from './lib/loadedStateBytes'
 import { wsLogger } from './lib/logger'
 import {
@@ -46,6 +46,7 @@ import {
   ydocUpdateBytes
 } from './lib/metrics'
 import { prisma, shutdownDatabase } from './lib/prisma'
+import { createProcessLifecycle } from './lib/processLifecycle'
 import { closeQueues, refreshPendingStateKeyTtls } from './lib/queue'
 import { disconnectRedis, getRedisClient } from './lib/redis'
 import { createRevertCooldown } from './lib/revertCooldown'
@@ -199,13 +200,10 @@ const roomRegistry = roomRegistryAdvertiseUrl
     })
   : null
 
-let shuttingDown = false
-let shutdownExitCode = 0
-
 const roomRegistryExtension = roomRegistry
   ? {
       async afterLoadDocument({ documentName }: { documentName: string }) {
-        if (shuttingDown) return
+        if (lifecycle.isDraining()) return
         await roomRegistry.register(documentName)
       },
       async afterUnloadDocument({ documentName }: { documentName: string }) {
@@ -243,7 +241,7 @@ const wsProtocol: WsRoomProtocol = createWsRoomProtocol({
   captureUnknown
 })
 
-const baseConfig = HocuspocusConfig()
+const baseConfig = HocuspocusConfig({ isDraining: () => lifecycle.isDraining() })
 const serverConfig = {
   ...baseConfig,
   extensions: [
@@ -412,27 +410,33 @@ const stateKeyTtlRefresh = setInterval(() => {
     .catch((err) => wsLogger.warn({ err }, 'State-key TTL refresh failed'))
 }, STATE_KEY_TTL_REFRESH_INTERVAL_MS)
 
+// One Traefik health-check interval (5s in docker-compose.prod.yml) plus 1s margin.
+// /health returns 503 immediately on shutdown, so waiting here lets Traefik mark this
+// replica down before server.destroy() closes sockets and stops the port (#709).
+const DRAIN_WAIT_MS = 6_000
 // server.destroy() waits for every room to unload, so one wedged room holds it
 // past the 30s stop_grace_period. SIGKILL then takes the queue drain, the DB
-// close and the Sentry flush with it. The 25s leaves the tail room to finish.
-const SERVER_DESTROY_TIMEOUT_MS = 25_000
+// close and the Sentry flush with it. 6s drain + 20s destroy + 2s internal HTTP = 28s < 30s.
+const SERVER_DESTROY_TIMEOUT_MS = 20_000
 // Bounds in-flight internal HTTP requests (content apply / version ops) before
 // closing queues, DB, and Redis inside the 30s stop_grace_period.
-const INTERNAL_HTTP_DRAIN_TIMEOUT_MS = 3_000
+const INTERNAL_HTTP_DRAIN_TIMEOUT_MS = 2_000
 
 // exitCode is 1 on a crash, so a crashed replica reports failure. Draining
 // cleanly then exiting 0 hid every crash from Docker's restart policy and from
 // `concurrently --kill-others-on-fail` in local development.
-const shutdown = async (exitCode = 0) => {
-  if (shuttingDown) {
-    shutdownExitCode = Math.max(shutdownExitCode, exitCode)
-    return
-  }
-  shuttingDown = true
-  shutdownExitCode = Math.max(shutdownExitCode, exitCode)
-  wsLogger.info('Shutting down WebSocket server gracefully...')
+const lifecycle = createProcessLifecycle({
+  name: 'WebSocket server',
+  logger: wsLogger,
+  onShutdown: async ({ exitCode }) => {
+    wsLogger.info(
+      {
+        documentsLoaded: server.hocuspocus.getDocumentsCount(),
+        activeConnections: countActiveConnections(server.hocuspocus)
+      },
+      'Draining WebSocket server...'
+    )
 
-  try {
     clearInterval(stateKeyTtlRefresh)
     if (roomRegistryHeartbeat) clearInterval(roomRegistryHeartbeat)
 
@@ -440,6 +444,12 @@ const shutdown = async (exitCode = 0) => {
     // to this draining replica while WS rooms flush and unload.
     if (roomRegistry) {
       await roomRegistry.unregisterMany([...server.hocuspocus.documents.keys()])
+    }
+
+    // Hold the port open while /health answers 503 so Traefik stops routing new
+    // upgrades here before sockets close. Skip on crash (exitCode !== 0).
+    if (exitCode === 0) {
+      await new Promise((resolve) => setTimeout(resolve, DRAIN_WAIT_MS))
     }
 
     // A rejection is caught here, not rethrown. The outer catch flushes Sentry
@@ -455,6 +465,26 @@ const shutdown = async (exitCode = 0) => {
 
     if (roomRegistry && server.hocuspocus.documents.size > 0) {
       await roomRegistry.unregisterMany([...server.hocuspocus.documents.keys()])
+    }
+
+    if (destroyOutcome === TIMED_OUT) {
+      // Counts only, never pad ids: tells a room that never unloaded from a slow socket (#760, #709).
+      wsLogger.error(
+        {
+          timeoutMs: SERVER_DESTROY_TIMEOUT_MS,
+          documentsLoaded: server.hocuspocus.getDocumentsCount(),
+          activeConnections: countActiveConnections(server.hocuspocus)
+        },
+        'WebSocket server did not stop in time — continuing shutdown so queues, DB and Sentry still close'
+      )
+    } else if (destroyOutcome) {
+      wsLogger.error(
+        { err: destroyOutcome },
+        'WebSocket server stop threw — continuing shutdown so queues, DB and Sentry still close'
+      )
+      captureUnknown(destroyOutcome)
+    } else {
+      wsLogger.info('WebSocket server stopped')
     }
 
     // Stop accepting new internal requests and wait for in-flight content/version
@@ -473,50 +503,9 @@ const shutdown = async (exitCode = 0) => {
       )
     }
 
-    if (destroyOutcome === TIMED_OUT) {
-      // A count only, never pad ids: it tells a room that never unloaded from a slow socket (#760).
-      wsLogger.error(
-        {
-          timeoutMs: SERVER_DESTROY_TIMEOUT_MS,
-          documentsLoaded: server.hocuspocus.getDocumentsCount()
-        },
-        'WebSocket server did not stop in time — continuing shutdown so queues, DB and Sentry still close'
-      )
-    } else if (destroyOutcome) {
-      wsLogger.error(
-        { err: destroyOutcome },
-        'WebSocket server stop threw — continuing shutdown so queues, DB and Sentry still close'
-      )
-      captureUnknown(destroyOutcome)
-    } else {
-      wsLogger.info('WebSocket server stopped')
-    }
-
     await closeQueues()
     await shutdownDatabase()
     await disconnectRedis()
-
-    wsLogger.info('✅ WebSocket server shutdown complete')
-    await flushObservability()
-    process.exit(shutdownExitCode)
-  } catch (err) {
-    wsLogger.error({ err }, '❌ Error during shutdown')
-    captureUnknown(err)
-    await flushObservability()
-    process.exit(1)
   }
-}
-
-// Wrapped: a bare handler receives the signal name, which would land in exitCode.
-process.on('SIGINT', () => void shutdown())
-process.on('SIGTERM', () => void shutdown())
-
-process.on('unhandledRejection', (reason) => {
-  wsLogger.error({ err: reason }, 'Unhandled promise rejection')
-  captureUnknown(reason)
 })
-process.on('uncaughtException', (err) => {
-  wsLogger.error({ err }, 'Uncaught exception — shutting down')
-  captureUnknown(err)
-  void shutdown(1)
-})
+lifecycle.install()
