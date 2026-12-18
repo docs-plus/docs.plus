@@ -464,7 +464,7 @@ The caller's own soft-deleted docs (Trash), newest-tombstone-first. `requireUser
 
 ### POST /api/documents/trash/purge
 
-Bulk permanent-delete (owner-only). Body `{ ids?: string[] }` — omit `ids` to empty the whole trash, or pass a selection (capped at 500). Returns `{ purged: <count> }`. Runs the per-doc purge sequentially; synchronous, so a very large trash can exceed the request timeout (small in practice — the reaper bounds growth).
+Bulk permanent-delete (owner-only). Body `{ ids?: string[] }` — omit `ids` to empty the whole trash, or pass a selection (capped at 500). Enqueues the purge onto the worker and returns `202` with `{ queued: true }`. The worker drains the caller's owned soft-deleted documents in batches (with no `take` cap on empty-all), running the same per-document footprint purge as the retention reaper. Returns `503 SERVICE_UNAVAILABLE` if the job cannot be queued.
 
 ### POST /api/documents/trash/restore
 
@@ -1018,19 +1018,19 @@ A named checkpoint of an unchanged document mints a row whose bytes duplicate it
 }
 ```
 
-| Field            | Meaning                                                                                              |
-| ---------------- | ---------------------------------------------------------------------------------------------------- |
-| `tocId`          | The heading's stored `toc-id`, or `null`. Sanitized and cut at 200 characters                        |
-| `text`           | The heading's text, sanitized and cut at 200 characters. `""` on the preamble                        |
-| `level`          | The heading level, clamped to 1–6. A non-numeric stored level reads as `1`. `0` marks the preamble   |
-| `status`         | One of `added`, `removed`, `modified`, `moved`, `unchanged` — see [Section status](#section-status)  |
-| `magnitude`      | `{ wordsAdded, wordsRemoved, blocksBefore, blocksAfter }`, or `null` when nothing countable moved    |
-| `previousLevel`  | The baseline heading level. Set only on a `modified` section whose level changed                     |
-| `previousText`   | The baseline heading text. Set only on a paired heading whose visible title changed                  |
-| `excerpt`        | Up to 140 characters of the text that arrived. The key is omitted when there is nothing to show      |
-| `removedExcerpt` | Up to 140 characters of the text that left. A removed section puts its body here. Omitted when empty |
-| `runs`           | Ordered same, removed, and added text around each edit. A `gap` run (no text) marks skipped context  |
-| `children`       | Nested sections. Always an array, often empty                                                        |
+| Field            | Meaning                                                                                                                                                                                                                                                                              |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `tocId`          | The heading's stored `toc-id`, or `null`. Sanitized and cut at 200 characters                                                                                                                                                                                                        |
+| `text`           | The heading's text, sanitized and cut at 200 characters. `""` on the preamble                                                                                                                                                                                                        |
+| `level`          | The heading level, clamped to 1–6. A non-numeric stored level reads as `1`. `0` marks the preamble                                                                                                                                                                                   |
+| `status`         | One of `added`, `removed`, `modified`, `moved`, `unchanged` — see [Section status](#section-status)                                                                                                                                                                                  |
+| `magnitude`      | `{ wordsAdded, wordsRemoved, blocksBefore, blocksAfter }`, or `null` when nothing countable moved                                                                                                                                                                                    |
+| `previousLevel`  | The baseline heading level. Set only on a `modified` section whose level changed                                                                                                                                                                                                     |
+| `previousText`   | The baseline heading text. Set only on a paired heading whose visible title changed                                                                                                                                                                                                  |
+| `excerpt`        | Up to 140 characters of the text that arrived. The key is omitted when there is nothing to show                                                                                                                                                                                      |
+| `removedExcerpt` | Up to 140 characters of the text that left. A removed section puts its body here. Omitted when empty                                                                                                                                                                                 |
+| `runs`           | Ordered same, removed, and added text around each edit. A `gap` run (no text) marks skipped context. `runs`, `excerpt`, and `removedExcerpt` omit unchanged body blocks that only changed section when a heading was deleted or inserted (`status` and `magnitude` still count them) |
+| `children`       | Nested sections. Always an array, often empty                                                                                                                                                                                                                                        |
 
 **A section is one heading plus the top-level nodes up to the next heading of any level.** So a section does not contain its subsections, and editing a child never marks its parent `modified`. The document title is a section like any other.
 
@@ -1046,13 +1046,13 @@ When present, `runs` holds at least one `added` or `removed` run, and it never e
 
 ### Section status
 
-| `status`    | When                                                                                                       | `magnitude`                                                                                 |
-| ----------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `added`     | The section has no baseline side                                                                           | Every word and block in it, counted as added                                                |
-| `removed`   | The section has no head side                                                                               | Every word and block in it, counted as removed. The body is `removedExcerpt`, not `excerpt` |
-| `modified`  | Both sides exist and their canonical forms differ                                                          | Word deltas plus the block count on each side, or `null` — see below                        |
-| `moved`     | Both sides exist, the canonical forms are equal, and the shared toc-id sits outside one common subsequence | Always `null`                                                                               |
-| `unchanged` | Both sides exist and their canonical forms are equal                                                       | Always `null`. An unchanged pair is never measured                                          |
+| `status`    | When                                                                                                       | `magnitude`                                                                                                                                                                                                                                              |
+| ----------- | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `added`     | The section has no baseline side                                                                           | Every word and block in it, counted as added                                                                                                                                                                                                             |
+| `removed`   | The section has no head side                                                                               | Every word and block in it, counted as removed. The body is `removedExcerpt`, not `excerpt`; `runs` and `removedExcerpt` omit blocks that only moved into a neighboring section when the heading was deleted (`status` and `magnitude` still count them) |
+| `modified`  | Both sides exist and their canonical forms differ                                                          | Word deltas plus the block count on each side, or `null` — see below                                                                                                                                                                                     |
+| `moved`     | Both sides exist, the canonical forms are equal, and the shared toc-id sits outside one common subsequence | Always `null`                                                                                                                                                                                                                                            |
+| `unchanged` | Both sides exist and their canonical forms are equal                                                       | Always `null`. An unchanged pair is never measured                                                                                                                                                                                                       |
 
 The canonical form covers the heading node and the body together. So a heading level change from 2 to 3 stays visible, even when both node lists are otherwise identical. It drops the `toc-id` attribute, because the editor stamps that on first open and it is churn, not an edit.
 
@@ -1528,7 +1528,7 @@ The API names snapshots with `http://`. The server upgrades the scheme, then acc
 
 ## Email
 
-Base path `/api/email` (`src/api/email.ts`). Notification delivery runs through a pgmq consumer, not HTTP: `email_queue` → `pg_cron` → pgmq → worker → BullMQ → the configured provider, SMTP or Resend. **The direct HTTP send endpoints were removed.** Digests and transactional emails send only through the queue. Most endpoints below are internal triggers and webhooks. `bounce` and `preview/:type` require the service-role key. `webhooks/resend` takes a signature instead. `health`, `status`, `validate`, and both `unsubscribe` routes need no credential. A rejected JSON or query body on `bounce`, `validate`, and `POST /unsubscribe` is the house envelope (`VALIDATION_ERROR`), not a raw Zod body.
+Base path `/api/email` (`src/api/email.ts`). Notification delivery runs through a pgmq consumer, not HTTP: `email_queue` → `pg_cron` → pgmq → worker → BullMQ → the configured provider, SMTP or Resend. **The direct HTTP send endpoints were removed.** Digests and transactional emails send only through the queue. Once a `content_change` carrier's `email_queue` row leaves `pending`, a later edit creates a new carrier, subject to a 2-hour minimum cadence per document (each reader receives at most one content digest per document every 2 hours, alongside their daily/weekly digest schedule). Most endpoints below are internal triggers and webhooks. `bounce` and `preview/:type` require the service-role key. `webhooks/resend` takes a signature instead. `health`, `status`, `validate`, and both `unsubscribe` routes need no credential. A rejected JSON or query body on `bounce`, `validate`, and `POST /unsubscribe` is the house envelope (`VALIDATION_ERROR`), not a raw Zod body.
 
 ### POST /api/email/bounce
 

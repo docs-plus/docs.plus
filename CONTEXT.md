@@ -51,7 +51,7 @@ Shared names for docs.plus domain concepts. Architecture reviews and deepenings 
   _Avoid_: mermaid block, chart
 - **Fold module** — the per-editor owner of each Diagram's folded state, head and Copy state (`createFolds`, `extensions/extension-mermaid/src/nodeView/fold.ts`). It writes `data-source` as output, and no script reads it back. Known limit: `blockAt` finds a block through `view.nodeDOM(pos)`. A host that wraps the node view DOM silently breaks caret-enter open and the arrow-key step.
 - **Render loop** — the module that turns a Diagram's source edits, first visibility and Try again into published snapshots (`createRenderLoop`, `extensions/extension-mermaid/src/nodeView/renderLoop.ts`). It owns the redraw and error timing, the stale-run guard and the crash marker. The timing lives in its JSDoc.
-- **Overlay arbiter** — the one O(1) registry of open floating and fullscreen overlays (zero-dep `apps/webapp/src/services/overlayRegistry.ts` imported by shared `components/ui/*` and self-registering pad/chat overlays, plus pad-only `padOverlays` in `apps/webapp/src/services/padOverlays.ts`; layers `modal`, `menu`, `popover`, `passive`) that resolves Escape order, shortcut gating, and layout-switch dismissal without DOM portal scans or pulling TipTap into Home `/`. Passive previews dismiss on Escape and layout switches but never block shortcuts.
+- **Overlay arbiter** — the one O(1) registry of open floating and fullscreen overlays (zero-dep `apps/webapp/src/services/overlayRegistry.ts` imported by shared `components/ui/*` and self-registering pad/chat overlays, including the selection comment dock in `selectionChatPlugin.ts` via `dismissLayer('passive')`, plus pad-only `padOverlays` in `apps/webapp/src/services/padOverlays.ts`; layers `modal`, `menu`, `popover`, `passive`) that resolves Escape order, shortcut gating, and layout-switch dismissal without DOM portal scans or pulling TipTap into Home `/`. Passive previews and the selection comment dock dismiss on Escape, sash drags, and layout switches without blocking shortcuts.
   _Avoid_: blockingOverlay, DOM portal scans, pad-layout-switch
 
 ## Settings
@@ -76,7 +76,7 @@ Shared names for docs.plus domain concepts. Architecture reviews and deepenings 
   _Avoid_: DocumentPreview (admin stale-doc shape), screenshot, thumbnail
 - **Last opened** — `DocumentMetadata.lastOpenedAt`, stamped when the owner opens the pad. Sort key `lastOpenedAt_desc`. Does not move Last modified. Owner lists only. A row the caller does not own never carries it and sorts as never opened. The Shared with me and Joined filters hide this sort.
 - **Date buckets** — Today / Yesterday / Previous 7 days / Previous 30 days / Earlier / Never opened. Used on date sorts in Settings → Documents and on Home. Favorites stay unbucketed. Never opened is for a null sort timestamp: Last opened with no stamp, or a row the caller does not own. Row badges and action flags project through `apps/webapp/src/components/settings/utils/documentRowState.ts` (`projectDocumentRow`).
-- **Document operations** — the single client seam (`documentOperations`, `apps/webapp/src/services/documentOperations/index.ts`) for document favorite, duplicate, trash/restore/purge, and export, owning list-cache patching and rollback behind one authenticated `rest-api` transport port.
+- **Document operations** — the single client seam (`documentOperations`, `apps/webapp/src/services/documentOperations/index.ts`) for document favorite, duplicate, unmount-safe Owner Trash list lifecycles (soft-delete, restore, permanent delete, bulk restore, and async `202` Trash purge; `useDeleteDocument.ts` deleted), and export, owning list-cache patching, rollback, and toasts behind one authenticated `rest-api` transport port.
 
 ## Document access
 
@@ -164,6 +164,7 @@ Shared names for docs.plus domain concepts. Architecture reviews and deepenings 
 ## Product HTTP
 
 - **rest-api** — the Hono HTTP process on port 4000. The browser base is `NEXT_PUBLIC_RESTAPI_URL`, which already ends in `/api`.
+- **Authenticated rest-api transport** — the shared zero-React JSON `token`-header client (`apps/webapp/src/services/restApi.ts`: `restApiRequest`, `createRestApiClient`, `documentRestPath`, `getRestApiToken`, `RestApiError`) used by document operations, sharing, metadata, opened-stamp, owner/trash lists, and title batches. Keeps ADR-0005 `Bearer` `inviteApi.ts`, binary exports, and multipart `FormData` uploaders separate.
 - **Health** — Next `GET /api/health` only (`apps/webapp/src/pages/api/health.ts`). Do not retarget Traefik, Docker HEALTHCHECK, compose, or CI.
 - **Validate** — `POST /api/email/validate` on rest-api. Public. Body `{ email }`. Success is `{ isValid }` on 200. House regex, then MX. Not the house envelope.
 - **Status** — writing `users.status`. Heartbeat and visibility stay `updateUser` plus RLS. Tab close is a keepalive `PATCH` to Supabase REST. The client never reads it back, and migration `20261009120500` removed the client SELECT grant (#434). Not a Hono route.
@@ -173,6 +174,12 @@ Shared names for docs.plus domain concepts. Architecture reviews and deepenings 
   _Avoid_: email health (the public `GET /api/email/health` is the Email gateway status, which returns `status` and `queue_connected` only)
 - **Push gateway status** — `GET /api/admin/push/gateway`, admin only. It answers 200 even when push is not configured, so read the VAPID and queue flags in the body. The public `GET /health/push` is removed and answers 404 (#433).
   _Avoid_: push health
+
+## Backend runtime
+
+- **BullMQ producer/worker seam** — thin lifecycle factories splitting lazy queue producers (`apps/hocuspocus.server/src/lib/bullmqProducer.ts`: `createLazyQueue`, `getMonitoredQueues`) from worker-only BullMQ consumers (`apps/hocuspocus.server/src/lib/bullmqWorker.ts`: `createManagedWorker`, `isTerminalJobFailure`) across store, email, change-summary (`changeSummaryWorker.ts`), and trash-purge (`trashPurgeWorker.ts`) queues so `rest-api` never imports `Worker`s and retry vs terminal failures report uniformly.
+- **Soft-deleted document purge** — explicit 3-arm `PurgeScope` (`{ retention: Date } | { trashedByOwner: string } | { livePermanent: true }`) in `apps/hocuspocus.server/src/api/services/documentPurge.service.ts` closing concurrent restore-vs-purge races with atomic `deleteMany` predicates, paired with zero-infra `apps/hocuspocus.server/src/lib/drainTombstonedDocuments.ts` shared by hourly `reapSoftDeletedDocuments` and the worker `trash-purge` queue.
+- **Process lifecycle** — shared graceful-shutdown coordinator (`apps/hocuspocus.server/src/lib/processLifecycle.ts`: `createProcessLifecycle`) used by `rest-api`, `hocuspocus-server`, and `hocuspocus-worker` for synchronous `isDraining()` flips, re-entrant `Math.max` exit-code escalation, ordered signal/drain teardown, observability flush, and optional sliding-window fatal `uncaughtPolicy`.
 
 ## Email delivery
 
