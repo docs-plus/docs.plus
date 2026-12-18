@@ -188,7 +188,17 @@ async function withSections(
   const { ports } = ctx
   const documentId = doc.workspace_id
   const effectiveVisit = latestDate(ctx.baselineByDocument.get(documentId) ?? null, lastVisit)
-  const since = resolveDigestSince(effectiveVisit, ctx.frequency, ctx.now, ports.retentionDays)
+  const parsedCarrierSince = doc.content_changes?.since
+    ? Date.parse(doc.content_changes.since)
+    : Number.NaN
+  const carrierSince = Number.isNaN(parsedCarrierSince) ? null : new Date(parsedCarrierSince)
+  const since = resolveDigestSince(
+    effectiveVisit,
+    ctx.frequency,
+    ctx.now,
+    ports.retentionDays,
+    carrierSince
+  )
   const outcome = await ports.computeChanges({
     documentId,
     since,
@@ -209,7 +219,10 @@ async function withSections(
   if (placed.sections.length === 0) return { kind: 'ok', doc: dropContentChanges(doc) }
 
   // Omit 0 contributors: service-role writes carry no person and must not render "0 people".
-  const contributorCount = outcome.result.summary.contributors.length
+  // Exclude the recipient so their own trailing save never inflates "N people contributed".
+  const contributorCount = outcome.result.summary.contributors.filter(
+    (person) => person.id !== ctx.recipientId
+  ).length
   const sinceIso = since.toISOString()
   const content_changes: DigestContentChanges = {
     document_id: documentId,

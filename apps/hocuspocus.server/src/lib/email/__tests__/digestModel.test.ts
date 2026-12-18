@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import { parseLastVisitStamp } from '../../changeWindow'
 import { resolveContentChangeAudience } from '../../padLink'
 import { sanitizePlainText } from '../../sanitizePlainText'
-import { resolveAnchorDate, resolveHeadingLabel } from '../digestModel'
+import { resolveAnchorDate, resolveDigestSince, resolveHeadingLabel } from '../digestModel'
 
 const OWNER = 'owner-uuid'
 
@@ -79,5 +79,25 @@ describe('resolveAnchorDate, parseLastVisitStamp, sanitizePlainText, and resolve
         ownerId: null
       }).kind
     ).toBe('none')
+  })
+
+  test('resolveDigestSince widens null-lastVisit window to carrierSince - 60s when earlier (#452)', () => {
+    const now = new Date('2026-09-04T00:00:00.000Z')
+    const earlierCarrier = new Date('2026-09-02T10:00:00.000Z')
+    const laterCarrier = new Date('2026-09-03T10:00:00.000Z')
+    const visit = new Date('2026-09-03T20:00:00.000Z')
+
+    expect(resolveDigestSince(null, 'daily', now, 30, earlierCarrier).toISOString()).toBe(
+      '2026-09-02T09:59:00.000Z'
+    )
+    expect(resolveDigestSince(null, 'daily', now, 30, laterCarrier).toISOString()).toBe(
+      '2026-09-03T00:00:00.000Z'
+    )
+    expect(resolveDigestSince(visit, 'daily', now, 30, earlierCarrier).toISOString()).toBe(
+      visit.toISOString()
+    )
+    expect(
+      resolveDigestSince(null, 'daily', now, 30, new Date('2026-01-01T00:00:00.000Z')).toISOString()
+    ).toBe('2026-08-05T00:00:00.000Z')
   })
 })

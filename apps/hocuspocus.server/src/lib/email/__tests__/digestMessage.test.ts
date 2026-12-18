@@ -6,6 +6,7 @@ import { createMemoryRedis } from '../../../../tests/helpers/memory-redis'
 import type { ComputeOutcome, SectionNode } from '../../../modules/document-changes'
 import type { DigestDocument, DigestEmailRequest, EmailJobData } from '../../../types/email.types'
 import { type PadLinkRow } from '../../padLink'
+import type { ProfileLite } from '../../profiles'
 import {
   DEFAULT_DIGEST_MAX_KB,
   deliverDigest,
@@ -82,7 +83,12 @@ const section = (over: Partial<SectionNode> & { text: string }): SectionNode => 
 })
 
 const changesResult = (
-  over: { documentId?: string; changed?: boolean; sections?: SectionNode[] } = {}
+  over: {
+    documentId?: string
+    changed?: boolean
+    sections?: SectionNode[]
+    contributors?: ProfileLite[]
+  } = {}
 ): ComputeOutcome => ({
   ok: true,
   result: {
@@ -101,7 +107,7 @@ const changesResult = (
       wordsRemoved: 0,
       versions: 1,
       triggers: [],
-      contributors: []
+      contributors: over.contributors ?? []
     },
     sections: over.sections ?? [section({ text: 'Intro', tocId: 'intro' })]
   }
@@ -741,6 +747,74 @@ describe('deliverDigest enrichment, deferral, Last left merge, and section place
       status: 'skipped',
       reason: 'empty'
     })
+  })
+
+  test('starts null-lastVisit window at carrier since - 60s (with unparseable fallback) and excludes recipient from contributorCount (#452)', async () => {
+    let seenSince: Date | undefined
+    const earlierCarrierHarness = createMemoryDigestHarness({
+      rows: [apiRow()],
+      computeChanges: async ({ since }) => {
+        seenSince = since
+        return changesResult({ documentId: DOC_ID })
+      }
+    })
+    await earlierCarrierHarness.run({
+      recipientId: OWNER,
+      notifications: [carrier(DOC_ID, { created_at: '2026-09-02T10:00:00.000Z' })]
+    })
+    expect(seenSince?.toISOString()).toBe('2026-09-02T09:59:00.000Z')
+    const earlierDoc = earlierCarrierHarness.queuedPayloads()[0]!.documents[0]!
+    expect(earlierDoc.content_changes?.since).toBe('2026-09-02T09:59:00.000Z')
+    expect(earlierDoc.content_changes?.fromLastLeft).toBe(false)
+
+    let fallbackSince: Date | undefined
+    const invalidCarrierHarness = createMemoryDigestHarness({
+      rows: [apiRow()],
+      computeChanges: async ({ since }) => {
+        fallbackSince = since
+        return changesResult({ documentId: DOC_ID })
+      }
+    })
+    await invalidCarrierHarness.run({
+      recipientId: OWNER,
+      notifications: [carrier(DOC_ID, { created_at: 'not-a-date' })]
+    })
+    expect(fallbackSince?.toISOString()).toBe('2026-09-03T00:00:00.000Z')
+
+    const profile = (id: string, name: string): ProfileLite => ({
+      id,
+      username: name.toLowerCase(),
+      avatar_url: null,
+      avatar_updated_at: null,
+      full_name: name,
+      display_name: name
+    })
+
+    const twoContributors = createMemoryDigestHarness({
+      rows: [apiRow()],
+      computeChanges: async () =>
+        changesResult({
+          documentId: DOC_ID,
+          contributors: [profile(OWNER, 'Owner'), profile(STRANGER, 'Ada')]
+        })
+    })
+    await twoContributors.run({ recipientId: OWNER, notifications: [carrier(DOC_ID)] })
+    expect(
+      twoContributors.queuedPayloads()[0]!.documents[0]!.content_changes?.contributorCount
+    ).toBe(1)
+
+    const onlyRecipient = createMemoryDigestHarness({
+      rows: [apiRow()],
+      computeChanges: async () =>
+        changesResult({
+          documentId: DOC_ID,
+          contributors: [profile(OWNER, 'Owner')]
+        })
+    })
+    await onlyRecipient.run({ recipientId: OWNER, notifications: [carrier(DOC_ID)] })
+    expect(
+      onlyRecipient.queuedPayloads()[0]!.documents[0]!.content_changes?.contributorCount
+    ).toBeUndefined()
   })
 
   test('names a doc by slug when title is null/blank, counts content-change docs as 1, and renders daily wording', async () => {

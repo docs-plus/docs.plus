@@ -22,6 +22,7 @@ import { sanitizePlainText } from '../sanitizePlainText'
 import { RAW_OR_HYPHENATED_UUID_PATTERN } from '../uuid'
 
 const DAY_MS = 24 * 60 * 60 * 1000
+const CARRIER_MARGIN_MS = 60 * 1000
 
 /** notification_category value written by notify_document_content_change. */
 export const CONTENT_CHANGE_TYPE = 'content_change'
@@ -387,16 +388,25 @@ export function planDigestMails(
 
 /**
  * Falls back to the digest frequency window when a reader has no Last left,
+ * widening to `carrierSince - 60s` when the carrier's save predates that window,
  * then clamps to `retentionDays` so stale stamps never mark the whole doc added.
  */
 export function resolveDigestSince(
   lastVisit: Date | null,
   frequency: 'daily' | 'weekly',
   now: Date,
-  retentionDays: number
+  retentionDays: number,
+  carrierSince: Date | null = null
 ): Date {
   const window = frequency === 'weekly' ? 7 * DAY_MS : DAY_MS
-  const start = lastVisit ?? new Date(now.getTime() - window)
+  const windowStartMs = now.getTime() - window
+  const start =
+    lastVisit ??
+    new Date(
+      carrierSince !== null
+        ? Math.min(windowStartMs, carrierSince.getTime() - CARRIER_MARGIN_MS)
+        : windowStartMs
+    )
   return clampChangeWindowStart(start, now, retentionDays)
 }
 
