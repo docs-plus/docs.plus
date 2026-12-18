@@ -1159,15 +1159,15 @@ jobs:
             local SVC="$1" PORT="$2" PATH_="$3"
             if docker compose -f "${COMPOSE_FILE}" --env-file "${ENV_FILE}" exec -T "${SVC}" \
               bun -e "fetch('http://localhost:${PORT}${PATH_}').then(r => r.ok ? process.exit(0) : process.exit(1)).catch(() => process.exit(1))"; then
-              echo "  ✅ ${SVC} internal health"
+              echo "  ✅ ${SVC} ${PATH_} internal health"
             else
-              echo "  ❌ ${SVC} internal health"
+              echo "  ❌ ${SVC} ${PATH_} internal health"
               return 1
             fi
           }
           smoke webapp 3000 /api/health
           smoke rest-api 4000 /health
-          smoke hocuspocus-server 4001 /health
+          smoke hocuspocus-server 4001 /health/ready
           smoke hocuspocus-worker 4002 /health
           smoke admin-dashboard 3100 /api/health
 
@@ -1377,17 +1377,17 @@ jobs:
             local SVC="$1" PORT="$2" PATH_="$3"
             if docker compose -f "${COMPOSE_FILE}" --env-file "${ENV_FILE}" exec -T "${SVC}" \
               bun -e "fetch('http://localhost:${PORT}${PATH_}').then(r => r.ok ? process.exit(0) : process.exit(1)).catch(() => process.exit(1))"; then
-              echo "  ✅ ${SVC} internal health (post-rollback)"
+              echo "  ✅ ${SVC} ${PATH_} internal health (post-rollback)"
               return 0
             else
-              echo "  ❌ ${SVC} internal health (post-rollback)"
+              echo "  ❌ ${SVC} ${PATH_} internal health (post-rollback)"
               return 1
             fi
           }
 
           smoke webapp 3000 /api/health || ROLLBACK_OK=0
           smoke rest-api 4000 /health || ROLLBACK_OK=0
-          smoke hocuspocus-server 4001 /health || ROLLBACK_OK=0
+          smoke hocuspocus-server 4001 /health/ready || ROLLBACK_OK=0
           smoke hocuspocus-worker 4002 /health || ROLLBACK_OK=0
           smoke admin-dashboard 3100 /api/health || ROLLBACK_OK=0
 
