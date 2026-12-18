@@ -1,7 +1,6 @@
 import type { Logger } from 'pino'
-import { RateLimiterRedis } from 'rate-limiter-flexible'
 
-import { consumeWithin } from '../../../lib/consumeWithin'
+import { createRateLimitPolicy } from '../../../lib/rateLimitPolicy'
 import type { RedisClient } from '../../../types/redis.types'
 import type { TestSendBudget } from '../types'
 
@@ -10,23 +9,15 @@ import type { TestSendBudget } from '../types'
  * with no Redis, or a slow one, nothing bounds a click loop on a real send.
  */
 export const createTestSendBudget = (redis: RedisClient | null, logger: Logger): TestSendBudget => {
-  if (!redis) return async () => 'unavailable'
-
-  const limiter = new RateLimiterRedis({
-    storeClient: redis,
+  const policy = createRateLimitPolicy({
     points: 1,
     duration: 60,
-    keyPrefix: 'email-test-send'
+    keyPrefix: 'email-test-send',
+    redis,
+    onUnavailable: 'fail-closed',
+    whenNoRedis: 'fail-closed',
+    logger
   })
 
-  return async (userId) => {
-    const outcome = await consumeWithin(limiter, userId)
-    if (outcome.kind === 'unavailable') {
-      logger.warn(
-        { reason: outcome.reason },
-        'email test-send budget unavailable, refusing the send'
-      )
-    }
-    return outcome.kind
-  }
+  return async (userId) => (await policy.consume(userId)).kind
 }

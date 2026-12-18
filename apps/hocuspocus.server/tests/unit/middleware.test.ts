@@ -9,7 +9,7 @@ import {
 } from '../../src/middleware'
 import type { RedisClient } from '../../src/types/redis.types'
 
-// Minimal in-memory rlflxIncr stub exercising real RateLimiterRedis + consumeWithin.
+// Minimal in-memory rlflxIncr stub exercising real RateLimiterRedis + createRateLimitPolicy.
 const makeMemoryRateLimitRedis = (): RedisClient => {
   const counts = new Map<string, number>()
   return {

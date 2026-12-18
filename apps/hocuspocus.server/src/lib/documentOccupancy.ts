@@ -7,7 +7,7 @@ import type { ChainableCommander } from 'ioredis'
 
 import type { RedisClient } from '../types/redis.types'
 import { logger } from './logger'
-import { documentOccupancyReadsTotal, documentOccupancyWritesTotal } from './metrics'
+import { documentOccupancyReadsTotal, documentOccupancyWritesTotal } from './metrics/registry'
 import { getRedisClient } from './redis'
 
 const occupancyLogger = logger.child({ service: 'document-occupancy' })
@@ -19,7 +19,7 @@ export const OCCUPANT_STALE_MS = 45_000
 export const OCCUPANCY_TOUCH_MS = 10_000
 
 /**
- * Same budget as `consumeWithin`. REDIS_COMMAND_TIMEOUT defaults to 60000 and
+ * Same budget as `rateLimitPolicy`. REDIS_COMMAND_TIMEOUT defaults to 60000 and
  * `enableOfflineQueue` is true, so an unbounded call can hang for a minute.
  */
 export const OCCUPANCY_TIMEOUT_MS = 500
@@ -72,7 +72,7 @@ const pruneAndListMembers = async (
 
 /**
  * Never rejects and never waits past the budget, so a caller may fire it
- * detached. Shaped on `consumeWithin`: Promise.race already handles a late
+ * detached. Shaped on `withinTimeout`: Promise.race already handles a late
  * rejection, so only the timer needs clearing.
  */
 const withinBudget = async <T>(

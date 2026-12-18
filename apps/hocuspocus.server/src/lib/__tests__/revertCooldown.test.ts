@@ -1,17 +1,23 @@
 import { describe, expect, test } from 'bun:test'
 
 import type { RedisClient } from '../../types/redis.types'
-import { revertCooldownTotal } from '../metrics'
+import { revertCooldownTotal } from '../metrics/ws'
 import { createRevertCooldown, REVERT_COOLDOWN_MS } from '../revertCooldown'
 
 // The Redis arm and the fleet-wide claim are proved by scripts/e2e-backend-limits.ts,
 // which runs two real processes. This file covers the fallback arm, which is what
 // answers when Redis is absent or wedged, and it needs no infrastructure.
 describe('revert cooldown — local fallback arm', () => {
-  test('refuses a second revert on the same document inside the window', async () => {
+  test('refuses a second revert on the same document inside the window and labels allowed/limited (not degraded)', async () => {
+    const allowedBefore = await outcomeCount('allowed')
+    const limitedBefore = await outcomeCount('limited')
+    const degradedBefore = await outcomeCount('degraded-store-error')
     const cooldown = createRevertCooldown(null)
     expect(await cooldown.coolingDown('doc-a')).toBe(false)
     expect(await cooldown.coolingDown('doc-a')).toBe(true)
+    expect(await outcomeCount('allowed')).toBe(allowedBefore + 1)
+    expect(await outcomeCount('limited')).toBe(limitedBefore + 1)
+    expect(await outcomeCount('degraded-store-error')).toBe(degradedBefore)
   })
 
   test('holds one budget per document, not one overall', async () => {
