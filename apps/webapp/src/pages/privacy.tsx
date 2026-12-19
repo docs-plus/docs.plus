@@ -202,6 +202,7 @@ export default function PrivacyPage() {
             text.
           </li>
         </ul>
+        <p>Our admins can see which apps you connected.</p>
         <p>
           To stop an app, open Settings › Connected apps and choose Disconnect. Disconnect does not
           delete what the app already read.

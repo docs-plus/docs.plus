@@ -2,12 +2,10 @@ import { MCP_GUIDE_URL, mcpServerUrl } from '@utils/mcpServerUrl'
 
 const SITE_ORIGIN = (process.env.NEXT_PUBLIC_APP_URL || 'https://docs.plus').replace(/\/$/, '')
 
-/** Only the landing route emits GA (`getRoutePolicy().analytics`). */
-
 export const HOME_TITLE = 'docs.plus — Get everyone on the same page'
 
 export const HOME_DESCRIPTION =
-  'Free, open-source collaborative documents for teams, communities, and classrooms. Create a doc in seconds — no signup required.'
+  'Free, open-source collaborative documents for teams, communities, and projects. Create a doc in seconds — no signup required.'
 
 export const HOME_SITE_URL = SITE_ORIGIN
 

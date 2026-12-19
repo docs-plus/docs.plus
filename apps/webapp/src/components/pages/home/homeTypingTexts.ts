@@ -1,16 +1,8 @@
 import { TypingTextItem } from '@components/ui/TypingText'
 import { createElement } from 'react'
-import {
-  LuBuilding2,
-  LuCalendar,
-  LuGlobe,
-  LuGraduationCap,
-  LuRocket,
-  LuUsers
-} from 'react-icons/lu'
+import { LuBuilding2, LuCalendar, LuGlobe, LuRocket, LuUsers } from 'react-icons/lu'
 
-// Raw hues read 1.7-4.3:1 on the light floor. Accent and secondary have no ink token, so they
-// borrow the nearest one.
+// Raw hues read 1.7-4.3:1 on the light floor, so each item uses a contrast-safe ink token.
 export const HOME_TYPING_TEXTS: TypingTextItem[] = [
   {
     text: 'teams',
@@ -20,11 +12,6 @@ export const HOME_TYPING_TEXTS: TypingTextItem[] = [
   {
     text: 'communities',
     icon: createElement(LuGlobe, { size: 14 }),
-    className: 'text-[var(--warning-ink)]'
-  },
-  {
-    text: 'classrooms',
-    icon: createElement(LuGraduationCap, { size: 14 }),
     className: 'text-[var(--success-ink)]'
   },
   {
@@ -44,5 +31,4 @@ export const HOME_TYPING_TEXTS: TypingTextItem[] = [
   }
 ]
 
-export const HOME_TYPING_SR_LABEL =
-  'teams, communities, classrooms, projects, meetups, and organizations'
+export const HOME_TYPING_SR_LABEL = 'teams, communities, projects, meetups, and organizations'

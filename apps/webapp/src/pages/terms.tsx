@@ -2,6 +2,7 @@ import {
   LEGAL_CONTACT_EMAIL,
   LEGAL_OPERATOR,
   LEGAL_OPERATOR_URL,
+  LEGAL_POSTAL_ADDRESS,
   LEGAL_UPDATED,
   PRIVACY_PATH,
   TERMS_PATH
@@ -61,9 +62,16 @@ export default function TermsPage() {
         </p>
       </LegalSection>
 
-      <LegalSection title="Public and private documents">
-        <p>A public document is open to anyone with the link.</p>
-        <p>A private document is open to the owner only.</p>
+      <LegalSection title="Document access">
+        <p>
+          A public document is open to anyone with the link. An owner can set link access to Can
+          edit, Can comment, or Can view.
+        </p>
+        <p>
+          An Invite only document and its chat are open only to the owner and signed-in People with
+          access. An owner or Full access member can grant Full access, Can edit, Can comment, or
+          Can view.
+        </p>
       </LegalSection>
 
       <LegalSection title="Acceptable use">
@@ -125,6 +133,9 @@ export default function TermsPage() {
       </LegalSection>
 
       <LegalSection title="Contact">
+        <p>
+          <TextLink href={LEGAL_OPERATOR_URL}>{LEGAL_OPERATOR}</TextLink>, {LEGAL_POSTAL_ADDRESS}.
+        </p>
         <p>
           Email <TextLink href={CONTACT_MAILTO}>{LEGAL_CONTACT_EMAIL}</TextLink>. See also the{' '}
           <TextLink href={PRIVACY_PATH}>privacy page</TextLink>.
