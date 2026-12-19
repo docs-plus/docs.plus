@@ -126,6 +126,24 @@ describe('padUrlCore.plan', () => {
     expect(plan('/doc?h=t&id=x', { kind: 'chatClosed', headingId: 'room' })).toBeNull()
   })
 
+  it('replaces only the first path segment on slugRenamed while keeping filters, query, and hash', () => {
+    expect(
+      plan('/old-slug/term-1/term-2?h=a&id=h1&mode=and#history?version=3', {
+        kind: 'slugRenamed',
+        slug: 'team-handbook'
+      })
+    ).toEqual({
+      to: '/team-handbook/term-1/term-2?h=a&id=h1&mode=and#history?version=3',
+      writer: 'routerReplace'
+    })
+    expect(plan('/old-slug', { kind: 'slugRenamed', slug: 'new-slug' })).toEqual({
+      to: '/new-slug',
+      writer: 'routerReplace'
+    })
+    expect(plan('/same-slug', { kind: 'slugRenamed', slug: 'same-slug' })).toBeNull()
+    expect(plan('/old-slug', { kind: 'slugRenamed', slug: '   ' })).toBeNull()
+  })
+
   it('writes nothing off a pad', () => {
     expect(plan('/', { kind: 'filterAdd', term: 'x' })).toBeNull()
   })

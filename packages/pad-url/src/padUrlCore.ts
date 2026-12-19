@@ -97,10 +97,12 @@ const tryUrl = (href: string, base?: string): URL | null => {
   }
 }
 
+// eslint-disable-next-line no-control-regex -- strip C0 controls and leading slashes before writing a path segment
+const stripLeadingSlugChars = (raw: string): string => raw.replace(/^[\u0000-\u0020/\\]+/, '')
+
 function format(target: PadTarget, ctx: PadLinkContext, form: 'absolute' | 'path' = 'absolute') {
   const rawSlug = (target.kind === 'document' ? target.slug : undefined) ?? ctx.slug
-  // eslint-disable-next-line no-control-regex -- strip C0 controls and leading slashes before setting pathname
-  const slug = rawSlug?.replace(/^[\u0000-\u0020/\\]+/, '') ?? ''
+  const slug = rawSlug ? stripLeadingSlugChars(rawSlug) : ''
   const originUrl = ctx.origin ? tryUrl('/', ctx.origin) : null
   const url = originUrl ?? new URL('/', PATH_BASE)
   if (slug) url.pathname = `/${slug}`
@@ -170,6 +172,14 @@ function plan(change: PadChange, ctx: PadUrlContext): PadWrite | null {
       stripChat(url, change.headingId)
       writer = 'routerReplace'
       break
+    case 'slugRenamed': {
+      const nextSlug = stripLeadingSlugChars(change.slug).split('/')[0] ?? ''
+      if (!nextSlug) return null
+      const rest = url.pathname.split('/').filter(Boolean).slice(1)
+      url.pathname = `/${[nextSlug, ...rest].join('/')}`
+      writer = 'routerReplace'
+      break
+    }
   }
 
   const to = pathOf(url)

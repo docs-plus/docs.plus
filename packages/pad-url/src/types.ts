@@ -26,6 +26,7 @@ export type PadChange =
   | { kind: 'filterReset' }
   | { kind: 'filterOpen'; href: string }
   | { kind: 'chatClosed'; headingId: string | null }
+  | { kind: 'slugRenamed'; slug: string }
 
 /** What an address says. Old forms (`%20` terms, `?act=ch`) read as the current ones. */
 export type PadFacets = {
