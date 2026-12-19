@@ -142,6 +142,20 @@ const routes: AdminRoute[] = [
     query: listUsersQuerySchema
   },
   {
+    path: '/users/connected-apps',
+    method: 'get',
+    id: 'adminGetUserConnectedApps',
+    summary: 'Live OAuth connected apps per user',
+    group: 'Users',
+    description:
+      'Returns `{ available, users }` in house envelope, mapping each user id to deduplicated live connected apps (`name` and sorted redirect `origins`). Answers `available: false` when OAuth tables are absent.',
+    extraResponses: {
+      '500': envelopeOrLegacyResponse(
+        'The connected-apps read failed (`ErrorEnvelope`, code `CONNECTED_APPS_FAILED`), or the admin guard failed (`LegacyError`).'
+      )
+    }
+  },
+  {
     path: '/users/{id}',
     method: 'get',
     id: 'adminGetUserDetail',

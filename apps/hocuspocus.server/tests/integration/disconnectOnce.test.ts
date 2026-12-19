@@ -1,11 +1,14 @@
 /**
- * Pins #601: Hocuspocus 3.4.4 fires `onDisconnect` twice for one client close
- * (upstream ueberdosis/hocuspocus#1199). A real server and a real provider close
- * once, and each disconnect RPC and the Last left metric must still count once.
+ * Pins #601 / #702: Hocuspocus 4.11.0 fixes ueberdosis/hocuspocus#1199 so one
+ * client close fires `onDisconnect` once. A real bare Hocuspocus + Bun.serve
+ * instance and a real provider close once, and each disconnect RPC counts once.
  */
 import { afterAll, beforeAll, describe, expect, mock, setSystemTime, test } from 'bun:test'
-import { type Extension, Server } from '@hocuspocus/server'
+import { type Extension, Hocuspocus } from '@hocuspocus/server'
 import * as Y from 'yjs'
+
+import { startBunHocuspocusServer } from '../../src/lib/bunHocuspocusServer'
+import { MAX_WS_MESSAGE_BYTES } from '../../src/modules/document-content/types'
 
 const USER = '83bac16e-8ba7-4c1c-88c0-6e0a024b52c7'
 const DOC = 'disconnect-once'
@@ -59,12 +62,7 @@ const probe: Extension = {
   }
 }
 
-const probePort = Bun.serve({ port: 0, fetch: () => new Response('') })
-const port = probePort.port
-probePort.stop(true)
-
-const server = new Server({
-  port,
+const hocuspocus = new Hocuspocus({
   quiet: true,
   async onAuthenticate() {
     return { user: { sub: USER }, deviceType: 'desktop' }
@@ -72,16 +70,22 @@ const server = new Server({
   extensions: [probe, new DocumentViewsExtension(), new DocumentOccupancyExtension()]
 })
 
+let wsServer: ReturnType<typeof startBunHocuspocusServer>
+
 describe('one client close', () => {
   let stampedBefore = 0
 
   beforeAll(async () => {
     serviceRoleClient = disconnectServiceRoleStub
-    await server.listen()
+    wsServer = startBunHocuspocusServer({
+      hocuspocus,
+      port: 0,
+      maxPayloadLength: MAX_WS_MESSAGE_BYTES
+    })
     stampedBefore = await stamped()
 
     const provider = new HocuspocusProvider({
-      url: `ws://127.0.0.1:${port}`,
+      url: `ws://127.0.0.1:${wsServer.port}`,
       name: DOC,
       document: new Y.Doc(),
       token: 'test',
@@ -95,7 +99,7 @@ describe('one client close', () => {
     provider.setAwarenessField('user', { name: 'reader' })
     await sleep(200)
 
-    // Awareness is still set here, which is the state that makes the hook run twice.
+    // Awareness is still set here, which used to trigger the duplicate disconnect hook in 3.4.4.
     provider.disconnect()
     await sleep(500)
     provider.destroy()
@@ -105,13 +109,13 @@ describe('one client close', () => {
   afterAll(async () => {
     serviceRoleClient = null
     setSystemTime()
-    await server.destroy()
+    wsServer.stopAccepting()
+    await hocuspocus.destroy()
+    await wsServer.closeAll()
   })
 
-  test('CONTROL Hocuspocus still runs onDisconnect twice for this close', () => {
-    // A 1 means a fix for hocuspocus#1199, or v4's default `flushDelay: 0` hiding it.
-    // Either way, drop this control and the one-shot takes in both hooks.
-    expect(hookRuns).toBe(2)
+  test('CONTROL Hocuspocus v4 runs onDisconnect once for this close (#1199)', () => {
+    expect(hookRuns).toBe(1)
   })
 
   test('CONTROL the socket opened a view, so the duration write was reachable', () => {

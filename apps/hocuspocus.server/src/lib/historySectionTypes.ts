@@ -1,3 +1,4 @@
+import type { AiAppProvenanceLabel } from '@docs.plus/app-trust'
 import { isUsableTocId } from '@docs.plus/doc-diff'
 
 import type { VersionTrigger } from '../types/versionTrigger'
@@ -65,8 +66,14 @@ export type SectionTimelineEntry = {
   readonly commitMessage: string | null
   readonly trigger: VersionTrigger | null
   readonly triggeredBy: string | null
+  readonly viaApp: AiAppProvenanceLabel | null
   readonly contributors: readonly string[]
   readonly changeKind: SectionTimelineChangeKind
+}
+
+/** Unmasked DB-shaped timeline entry stored in `sectionTimelineCache`; projected per viewer on read. */
+export type RawSectionTimelineEntry = Omit<SectionTimelineEntry, 'viaApp'> & {
+  readonly viaApp: string | null
 }
 
 export type SectionSuggestedCompare = {
@@ -89,6 +96,10 @@ export type HistorySectionTimelineReply = {
   readonly profiles: Readonly<Record<string, ProfileLite>>
   readonly suggestedCompare?: SectionSuggestedCompare
   readonly degraded?: true
+}
+
+export type RawHistorySectionTimelineReply = Omit<HistorySectionTimelineReply, 'entries'> & {
+  readonly entries: readonly RawSectionTimelineEntry[]
 }
 
 export type HistorySectionReply =
@@ -124,6 +135,7 @@ export interface SectionTimelineScanRow {
   commitMessage: string | null
   trigger: VersionTrigger | null
   triggeredBy: string | null
+  viaApp?: string | null
   contributors: string[]
   hasPrints: boolean
   printVersion: string | null

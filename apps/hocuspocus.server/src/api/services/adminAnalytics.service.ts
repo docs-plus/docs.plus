@@ -4,7 +4,7 @@
  */
 
 import { Prisma, type PrismaClient } from '../../generated/prisma/client'
-import type { AdminSupabaseClient } from '../utils/supabase'
+import type { AppSupabaseClient } from '../../lib/supabase'
 
 async function metaMapForSlugs(
   prisma: PrismaClient,
@@ -20,7 +20,7 @@ async function metaMapForSlugs(
 }
 
 export async function getTopViewedDocuments(
-  supabase: AdminSupabaseClient,
+  supabase: AppSupabaseClient,
   prisma: PrismaClient,
   limit: number,
   days: number
@@ -31,13 +31,7 @@ export async function getTopViewedDocuments(
   })
   if (error) return { error }
 
-  const rows = (data || []) as {
-    document_slug: string
-    views: number
-    unique_visitors: number
-    avg_duration_ms: number
-    bounce_rate: number
-  }[]
+  const rows = data ?? []
   const metaMap = await metaMapForSlugs(
     prisma,
     rows.map((d) => d.document_slug)

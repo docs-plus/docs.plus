@@ -769,6 +769,33 @@ describe('history.list', () => {
     expect(listCalls).toHaveLength(2)
     expect(conn.sent[4]).toMatchObject({ error: HISTORY_FAILED, reason: 'unauthorized' })
   })
+
+  test('passes viewerUserId to listVersions for signed-in connections and omits it for anonymous sessions', async () => {
+    const seenViewers: Array<string | null | undefined> = []
+    const h = makeHarness({
+      historyRead: {
+        listVersions: async (params) => {
+          seenViewers.push(params.viewerUserId)
+          return { versions: [], hasMore: false, profiles: {}, clientAuthors: [] }
+        },
+        readVersionSnapshot: async () => null
+      }
+    })
+    const doc = makeDocument()
+
+    await h.protocol.onStateless({
+      payload: JSON.stringify({ msg: 'history', type: LIST_TYPE }),
+      connection: makeConnection({ user: { sub: 'user-signed-in', is_anonymous: false } }),
+      document: doc
+    })
+    await h.protocol.onStateless({
+      payload: JSON.stringify({ msg: 'history', type: LIST_TYPE }),
+      connection: makeConnection({ user: { sub: 'anon-1', is_anonymous: true } }),
+      document: doc
+    })
+
+    expect(seenViewers).toEqual(['user-signed-in', undefined])
+  })
 })
 
 describe('history.watch & createWatchBudget', () => {

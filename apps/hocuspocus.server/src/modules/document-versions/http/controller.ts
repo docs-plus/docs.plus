@@ -1,13 +1,20 @@
+import type { Hocuspocus } from '@hocuspocus/server'
 import type { Context, MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import type { Logger } from 'pino'
 
 import type { PrismaClient } from '../../../generated/prisma/client'
 import { fail, ok } from '../../../http/envelope'
+import {
+  type LoadMaskedAiAuthorIds,
+  projectVisibleViaApp,
+  resolveMaskedAiAuthorsSafe
+} from '../../../lib/aiProvenanceMask'
 import { type ClientAuthorBinding, resolveClientAuthors } from '../../../lib/client-authors'
 import { captureUnknown } from '../../../lib/instrument'
+import { REQUIRE_LOADED_HEADER, ROOM_NOT_LOADED_CODE } from '../../../lib/internalHop'
 import { largeDecodeGate } from '../../../lib/largeDecodeGate'
-import { distinctUserIds } from '../../../lib/profiles'
+import { distinctUserIds, resolveProfileRecordSafe } from '../../../lib/profiles'
 import { toBufferView } from '../../../lib/ydoc'
 import { readContent } from '../../document-content/domain/readContent'
 import { findDocumentMeta } from '../../document-content/infra/contentStore'
@@ -68,22 +75,7 @@ export interface ListControllerDeps {
   prisma: PrismaClient
   logger: Logger
   getOwnerProfiles: GetOwnerProfiles
-}
-
-// Attribution is decoration: a profile-service outage must degrade to bare uids
-// rather than fail the page the history sidebar is built from.
-const resolveProfiles = async (
-  deps: ListControllerDeps,
-  userIds: string[]
-): Promise<Map<string, ProfileLite>> => {
-  if (userIds.length === 0) return new Map()
-  try {
-    const profiles = await deps.getOwnerProfiles(userIds)
-    return new Map(profiles.map((profile) => [profile.id, profile]))
-  } catch (error) {
-    deps.logger.warn({ err: error, count: userIds.length }, 'Version attribution lookup failed')
-    return new Map()
-  }
+  loadMaskedAiAuthorIds?: LoadMaskedAiAuthorIds
 }
 
 export const createListVersionsHandler =
@@ -110,15 +102,29 @@ export const createListVersionsHandler =
       since,
       until
     })
-    const profiles = await resolveProfiles(deps, distinctUserIds(rows))
+    // Service-role REST has no end-user viewer id, so every author who enabled mask_ai_app_name masks to 'AI'.
+    const [profiles, maskedAuthorIds] = await Promise.all([
+      resolveProfileRecordSafe(
+        distinctUserIds(rows),
+        deps.getOwnerProfiles,
+        deps.logger,
+        'Version attribution lookup failed'
+      ),
+      resolveMaskedAiAuthorsSafe(rows, null, {
+        loadMaskedAiAuthorIds: deps.loadMaskedAiAuthorIds,
+        logger: deps.logger,
+        logMessage: 'Version AI provenance mask lookup failed; masking to AI'
+      })
+    ])
 
     const versions: VersionListItem[] = rows.map((row) => ({
       version: row.version,
       name: row.commitMessage || null,
       trigger: (row.trigger as VersionTrigger | null) ?? null,
-      triggeredBy: (row.triggeredBy && profiles.get(row.triggeredBy)) || null,
+      triggeredBy: (row.triggeredBy && profiles[row.triggeredBy]) || null,
+      viaApp: projectVisibleViaApp(row, null, maskedAuthorIds),
       contributors: row.contributors
-        .map((id) => profiles.get(id))
+        .map((id) => profiles[id])
         .filter((profile): profile is ProfileLite => Boolean(profile)),
       createdAt: row.createdAt
     }))
@@ -218,10 +224,15 @@ const resolveDiffAuthors = async (
   }
   if (bindings.length === 0) return []
 
-  const profiles = await resolveProfiles(deps, [...new Set(bindings.map((row) => row.userId))])
+  const profiles = await resolveProfileRecordSafe(
+    [...new Set(bindings.map((row) => row.userId))],
+    deps.getOwnerProfiles,
+    deps.logger,
+    'Version attribution lookup failed'
+  )
   return bindings.map((binding) => ({
     clientId: binding.clientId,
-    user: profiles.get(binding.userId) ?? null,
+    user: profiles[binding.userId] ?? null,
     anonymous: binding.isAnonymous
   }))
 }
@@ -433,10 +444,27 @@ export const createRestoreHandler =
     return restoreResponse(c, documentId, outcome)
   }
 
+const refuseIfNotLoaded = (
+  c: Context,
+  documentId: string,
+  hocuspocus?: Hocuspocus
+): Response | null => {
+  if (
+    hocuspocus &&
+    c.req.header(REQUIRE_LOADED_HEADER) === '1' &&
+    !hocuspocus.documents.has(documentId)
+  ) {
+    return fail(c, 412, ROOM_NOT_LOADED_CODE, 'Document room is not loaded on this replica')
+  }
+  return null
+}
+
 export const createInternalCheckpointHandler =
-  (ops: VersionOps) =>
+  (ops: VersionOps, hocuspocus?: Hocuspocus) =>
   async (c: Context): Promise<Response> => {
     const documentId = c.req.param('documentId') as string
+    const notLoaded = refuseIfNotLoaded(c, documentId, hocuspocus)
+    if (notLoaded) return notLoaded
     const { name } = c.req.valid('json' as never) as { name: string }
 
     // Injected checkpoints are nobody's edit: the REST surface is service-role
@@ -446,12 +474,14 @@ export const createInternalCheckpointHandler =
   }
 
 export const createInternalRestoreHandler =
-  (ops: VersionOps) =>
+  (ops: VersionOps, hocuspocus?: Hocuspocus) =>
   async (c: Context): Promise<Response> => {
     const { documentId, version } = c.req.valid('param' as never) as {
       documentId: string
       version: number
     }
+    const notLoaded = refuseIfNotLoaded(c, documentId, hocuspocus)
+    if (notLoaded) return notLoaded
 
     const outcome = await ops.revertOp(documentId, version, {})
     return restoreResponse(c, documentId, outcome)

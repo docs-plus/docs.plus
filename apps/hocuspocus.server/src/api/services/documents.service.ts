@@ -1,5 +1,6 @@
 import ShortUniqueId from 'short-unique-id'
 
+import { config } from '../../config/env'
 import type { Prisma, PrismaClient } from '../../generated/prisma/client'
 import {
   activeGrantRole,
@@ -11,21 +12,46 @@ import {
 } from '../../lib/documentAccess'
 import { mirrorOwnedDocumentAccessBestEffort } from '../../lib/documentAccessMirror'
 import {
+  type CancelledOwnershipTransfer,
   transitionDocumentAccess,
   transitionDocumentDeletion
 } from '../../lib/documentAccessTransactions'
 import { resolveSlugDocumentId } from '../../lib/documentId'
 import { PUBLIC_METADATA_SELECT } from '../../lib/documentMetadataSelect'
-import { AppError, handlePrismaError, NotFoundError, ValidationError } from '../../lib/errors'
+import { queueEmail } from '../../lib/email/queue'
+import {
+  AppError,
+  ConflictError,
+  handlePrismaError,
+  NotFoundError,
+  ValidationError
+} from '../../lib/errors'
 import { documentsServiceLogger } from '../../lib/logger'
 import { isPadTitleChange, notifyPadTitleChange } from '../../lib/padTitleChange'
-import { getOwnerProfile } from '../../lib/profiles'
-import { normalizeSlug } from '../../lib/slug'
+import { getOwnerProfile, toActorEmailIdentity } from '../../lib/profiles'
+import {
+  avoidReservedSlug,
+  claimUniqueSlugInTx,
+  isReservedRenameSlug,
+  isSlugHeld,
+  lockDocumentSlugs,
+  normalizeCreateSlug,
+  normalizeSlug,
+  resolveDocumentBySlug,
+  withUniqueSlug
+} from '../../lib/slug'
 import { getServiceRoleClient } from '../../lib/supabase'
 import type { CreateDocumentParams, UpdateDocumentParams } from '../../types'
 import { purgeDocumentFootprint } from './documentPurge.service'
 
 export { duplicateDocument, type DuplicateDocumentResult } from './documentDuplicate.service'
+export {
+  checkDocumentSlugAvailability,
+  type CheckDocumentSlugResult,
+  renameDocumentSlug,
+  type RenameDocumentSlugResult,
+  type SlugAvailabilityStatus
+} from './documentSlugRename.service'
 
 // Derived, so two people opening one new slug share a room instead of forking into
 // two documents. Random only where derivation cannot apply: an empty normalized slug,
@@ -39,13 +65,22 @@ const resolveDraftDocumentId = async (prisma: PrismaClient, normalizedSlug: stri
   // one first and force this slug back to a random id. Keep it: without the probe that
   // squatter's document would be served to the next visitor. It is TOCTOU against an
   // anchor landing after it, and it cannot stop a squatter who never anchors.
-  const taken = await prisma.documentMetadata.findUnique({
-    where: { documentId: candidate },
-    select: { id: true }
-  })
-  if (!taken) return candidate
+  const [taken, alias] = await Promise.all([
+    prisma.documentMetadata.findUnique({
+      where: { documentId: candidate },
+      select: { id: true }
+    }),
+    prisma.documentSlugAlias.findUnique({
+      where: { slug: normalizedSlug },
+      select: { documentId: true }
+    })
+  ])
+  if (!taken && !alias) return candidate
 
-  documentsServiceLogger.warn({ slug: normalizedSlug, candidate }, 'Derived documentId taken')
+  documentsServiceLogger.warn(
+    { slug: normalizedSlug, candidate, heldByAlias: Boolean(alias) },
+    'Derived documentId or slug alias taken'
+  )
   return new ShortUniqueId().stamp(19)
 }
 
@@ -63,6 +98,8 @@ export const createDraftDocument = async (prisma: PrismaClient, slug: string) =>
     email: null,
     generalAccess: 'edit' as const,
     agentAccessPolicy: 'owner_only' as const,
+    disableViewerExport: false,
+    allowVisitorCopy: true,
     isPrivate: false,
     readOnly: false,
     effectiveRole: 'edit' as const,
@@ -70,32 +107,60 @@ export const createDraftDocument = async (prisma: PrismaClient, slug: string) =>
   }
 }
 
+export interface EnsureDraftMetadataResult {
+  created: boolean
+  slug: string | null
+  renamed: boolean
+}
+
 // Anchor a draft's identity on the first real edit, so a reload's slug lookup returns the
 // same documentId: the IndexedDB key and WS room the mirror restores early edits from.
-// The row may carry the first signed-in editor as owner. skipDuplicates cedes when the row is
-// already anchored or a concurrent first-open won the slug: no write, no error log, no claim.
+// The row may carry the first signed-in editor as owner. If a concurrent rename claimed the
+// draft's requested slug (or it belongs to a DocumentSlugAlias), allocate a suffixed slug so
+// the drafter's text is kept and the WS room can move the drafter's tab via `draftSlug`.
 export const ensureDraftDocumentMetadata = async (
   prisma: PrismaClient,
   params: { documentId: string; slug: string; ownerId?: string | null; email?: string | null }
-): Promise<boolean> => {
-  const newSlug = normalizeSlug(params.slug)
-  if (!newSlug) return false
+): Promise<EnsureDraftMetadataResult> => {
+  const requestedSlug = normalizeSlug(params.slug)
+  if (!requestedSlug) return { created: false, slug: null, renamed: false }
+  const baseSlug = avoidReservedSlug(requestedSlug)
 
-  const { count } = await prisma.documentMetadata.createMany({
-    data: [
-      {
-        documentId: params.documentId,
-        slug: newSlug,
-        title: newSlug,
-        description: newSlug,
-        keywords: '',
-        ownerId: params.ownerId ?? null,
-        email: params.email ?? null
-      }
-    ],
-    skipDuplicates: true
-  })
-  return count === 1
+  return withUniqueSlug(baseSlug, (candidateSlug) =>
+    prisma.$transaction(async (tx) => {
+      const [existing, tombstone] = await Promise.all([
+        tx.documentMetadata.findUnique({
+          where: { documentId: params.documentId },
+          select: { slug: true }
+        }),
+        tx.documentPurgeTombstone.findUnique({
+          where: { documentId: params.documentId },
+          select: { documentId: true }
+        })
+      ])
+      if (tombstone) return { created: false, slug: null, renamed: false }
+      if (existing) return { created: false, slug: existing.slug, renamed: false }
+
+      await claimUniqueSlugInTx(tx, candidateSlug, params.documentId)
+
+      const { count } = await tx.documentMetadata.createMany({
+        data: [
+          {
+            documentId: params.documentId,
+            slug: candidateSlug,
+            title: baseSlug,
+            description: baseSlug,
+            keywords: '',
+            ownerId: params.ownerId ?? null,
+            email: params.email ?? null
+          }
+        ],
+        skipDuplicates: true
+      })
+      if (count !== 1) return { created: false, slug: null, renamed: false }
+      return { created: true, slug: candidateSlug, renamed: candidateSlug !== requestedSlug }
+    })
+  )
 }
 
 export const createDocument = async (prisma: PrismaClient, params: CreateDocumentParams) => {
@@ -107,6 +172,12 @@ export const createDocument = async (prisma: PrismaClient, params: CreateDocumen
 
   try {
     const newSlug = normalizeSlug(slug)
+    if (!newSlug) {
+      throw new ValidationError('Slug is required and cannot be empty')
+    }
+    if (isReservedRenameSlug(newSlug)) {
+      throw new ConflictError('This link name is reserved')
+    }
     const uid = new ShortUniqueId()
     const documentId = uid.stamp(19)
 
@@ -123,21 +194,30 @@ export const createDocument = async (prisma: PrismaClient, params: CreateDocumen
       readOnly: false
     }
 
-    const doc = await prisma.documentMetadata.create({
-      data: newDocumentMeta,
-      select: PUBLIC_METADATA_SELECT
-    })
-    if (doc.ownerId) {
-      await mirrorOwnedDocumentAccessBestEffort({
-        documentId: doc.documentId,
-        ownerId: doc.ownerId
+    const doc = await prisma.$transaction(async (tx) => {
+      await lockDocumentSlugs(tx, [newSlug])
+      if (await isSlugHeld(tx, newSlug)) {
+        throw new ConflictError('A document with this slug already exists')
+      }
+      return tx.documentMetadata.create({
+        data: newDocumentMeta,
+        select: PUBLIC_METADATA_SELECT
       })
-    }
-    const ownerProfile = userId ? await getOwnerProfile(userId) : null
+    })
+    const [, ownerProfile] = await Promise.all([
+      doc.ownerId
+        ? mirrorOwnedDocumentAccessBestEffort({
+            documentId: doc.documentId,
+            ownerId: doc.ownerId
+          })
+        : Promise.resolve(),
+      userId ? getOwnerProfile(userId) : Promise.resolve(null)
+    ])
 
     documentsServiceLogger.info({ documentId, slug: newSlug }, 'Document created successfully')
     return { ...doc, ownerProfile }
   } catch (error) {
+    if (error instanceof AppError) throw error
     documentsServiceLogger.error({ err: error, slug }, 'Error creating document')
     throw handlePrismaError(error)
   }
@@ -208,15 +288,11 @@ export const getDocumentBySlug = async (prisma: PrismaClient, slug: string, with
   }
 
   try {
-    const normalizedSlug = normalizeSlug(slug)
-
-    const doc = await prisma.documentMetadata.findUnique({
-      where: { slug: normalizedSlug },
-      // `cardData` is for the page head's card only; `attachCard` strips `cardData`.
-      select: withCard ? { ...PUBLIC_METADATA_SELECT, cardData: true } : PUBLIC_METADATA_SELECT
-    })
-
-    if (!doc) return null
+    // `cardData` is for the page head's card only; `attachCard` strips `cardData`.
+    const select = withCard ? { ...PUBLIC_METADATA_SELECT, cardData: true } : PUBLIC_METADATA_SELECT
+    const resolved = await resolveDocumentBySlug(prisma, slug, select)
+    if (!resolved) return null
+    const { row: doc, matchedAlias } = resolved
 
     const keywords = doc.keywords
       ? doc.keywords
@@ -227,7 +303,7 @@ export const getDocumentBySlug = async (prisma: PrismaClient, slug: string, with
 
     const ownerProfile = doc.ownerId ? await getOwnerProfile(doc.ownerId) : null
 
-    return { ...doc, keywords, ownerProfile }
+    return { ...doc, keywords, ownerProfile, ...(matchedAlias ? { matchedAlias: true } : {}) }
   } catch (error) {
     documentsServiceLogger.error({ err: error, slug }, 'Error fetching document by slug')
     throw handlePrismaError(error)
@@ -263,13 +339,15 @@ export const updateDocument = async (
   if (title !== undefined) baseMetadataFields.title = title
   if (keywords !== undefined) baseMetadataFields.keywords = keywords.join(',')
   const anchorSlug = slug || title
+  const baseCreateSlug = normalizeCreateSlug(anchorSlug, documentId)
   const buildCreateData = (
+    createSlug: string,
     accessFields: Partial<
       Pick<Prisma.DocumentMetadataCreateInput, 'generalAccess' | 'isPrivate' | 'readOnly'>
     > = {}
   ) => ({
     documentId,
-    slug: anchorSlug ? normalizeSlug(anchorSlug) : documentId,
+    slug: createSlug,
     title: title || documentId,
     description: description || '',
     keywords: keywords ? keywords.join(',') : '',
@@ -297,107 +375,156 @@ export const updateDocument = async (
       assertMutableDocumentMetadata(existing, tombstone, requesterId)
 
       existingBefore = existing
-      upsertedDoc = await prisma.documentMetadata.upsert({
-        where: { documentId },
-        update: baseMetadataFields,
-        create: buildCreateData(),
-        select: PUBLIC_METADATA_SELECT
-      })
+      if (existing) {
+        upsertedDoc = await prisma.documentMetadata.update({
+          where: { documentId },
+          data: baseMetadataFields,
+          select: PUBLIC_METADATA_SELECT
+        })
+      } else {
+        upsertedDoc = await withUniqueSlug(baseCreateSlug, (candidateSlug) =>
+          prisma.$transaction(async (tx) => {
+            const [concurrent, txTombstone] = await Promise.all([
+              tx.documentMetadata.findUnique({
+                where: { documentId },
+                select: { ownerId: true, deletedAt: true, title: true }
+              }),
+              tx.documentPurgeTombstone.findUnique({
+                where: { documentId },
+                select: { documentId: true }
+              })
+            ])
+            assertMutableDocumentMetadata(concurrent, txTombstone, requesterId)
+            if (concurrent) {
+              existingBefore = concurrent
+              return tx.documentMetadata.update({
+                where: { documentId },
+                data: baseMetadataFields,
+                select: PUBLIC_METADATA_SELECT
+              })
+            }
 
-      if (!existing && upsertedDoc.ownerId) {
+            await claimUniqueSlugInTx(tx, candidateSlug, documentId)
+
+            return tx.documentMetadata.create({
+              data: buildCreateData(candidateSlug),
+              select: PUBLIC_METADATA_SELECT
+            })
+          })
+        )
+      }
+
+      if (!existingBefore && upsertedDoc.ownerId) {
         await mirrorOwnedDocumentAccessBestEffort({
           documentId,
           ownerId: upsertedDoc.ownerId
         })
       }
     } else {
-      const outcome = await transitionDocumentAccess({
-        prisma,
-        documentId,
-        effects: { logger: documentsServiceLogger },
-        prepare: async (tx) => {
-          const existing = await tx.documentMetadata.findUnique({
-            where: { documentId },
-            select: {
-              slug: true,
-              ownerId: true,
-              generalAccess: true,
-              readOnly: true,
-              isPrivate: true,
-              deletedAt: true,
-              title: true
-            }
-          })
-          const tombstone = await tx.documentPurgeTombstone.findUnique({
-            where: { documentId },
-            select: { documentId: true }
-          })
-          assertMutableDocumentMetadata(existing, tombstone, requesterId)
-
-          const ownerAfterWrite = existing ? existing.ownerId : createOwnerId
-          const mayMutateAccess = ownerAfterWrite != null && ownerAfterWrite === requesterId
-
-          // Locking an ownerless document seals it against everyone, with nobody able to undo it.
-          if (ownerAfterWrite === null && (isPrivate === true || readOnly === true)) {
-            throw new ValidationError('Cannot lock an ownerless document; assign an owner first')
-          }
-
-          const prevGeneralAccess = existing ? resolveGeneralAccess(existing) : 'edit'
-          const requestedAccess = resolveNextAccessFromLegacyFlags({
-            existing,
-            isPrivate,
-            readOnly
-          })
-
-          const requestedFlagDiff =
-            !existing ||
-            requestedAccess.generalAccess !== prevGeneralAccess ||
-            requestedAccess.isPrivate !== existing.isPrivate ||
-            requestedAccess.readOnly !== existing.readOnly
-
-          if (!mayMutateAccess && requestedFlagDiff) {
-            documentsServiceLogger.warn(
-              { documentId, requesterId },
-              'Ignored access flag change on an open document'
-            )
-          }
-
-          const nextGeneralAccess = mayMutateAccess
-            ? requestedAccess.generalAccess
-            : prevGeneralAccess
-
-          return {
-            proceed: true as const,
-            existed: existing !== null,
-            slug: existing?.slug ?? (anchorSlug ? normalizeSlug(anchorSlug) : documentId),
-            ownerId: ownerAfterWrite,
-            prevGeneralAccess,
-            nextGeneralAccess,
-            grantedBy: requesterId,
-            repairMirror: mayMutateAccess && requestedFlagDiff,
-            writeMetadata: async (writeTx, flags) => {
-              const accessFields = mayMutateAccess
-                ? {
-                    generalAccess: flags.generalAccess,
-                    isPrivate: flags.isPrivate,
-                    readOnly: flags.readOnly
-                  }
-                : {}
-              const doc = await writeTx.documentMetadata.upsert({
+      // Slug-collision retry lives outside the `doc-access` tx so each attempt acquires
+      // `doc-access` -> single `doc-slug` (ADR-0004) and rolls back cleanly on collision.
+      const outcome = await withUniqueSlug(baseCreateSlug, (candidateSlug) =>
+        transitionDocumentAccess({
+          prisma,
+          documentId,
+          effects: { logger: documentsServiceLogger },
+          prepare: async (tx) => {
+            const [existing, tombstone] = await Promise.all([
+              tx.documentMetadata.findUnique({
                 where: { documentId },
-                update: { ...baseMetadataFields, ...accessFields },
-                create: buildCreateData(accessFields),
-                select: PUBLIC_METADATA_SELECT
+                select: {
+                  slug: true,
+                  ownerId: true,
+                  generalAccess: true,
+                  readOnly: true,
+                  isPrivate: true,
+                  deletedAt: true,
+                  title: true
+                }
+              }),
+              tx.documentPurgeTombstone.findUnique({
+                where: { documentId },
+                select: { documentId: true }
               })
-              return {
-                result: { doc, existing },
-                slug: doc.slug,
-                ownerId: doc.ownerId
+            ])
+            assertMutableDocumentMetadata(existing, tombstone, requesterId)
+
+            const ownerAfterWrite = existing ? existing.ownerId : createOwnerId
+            const mayMutateAccess = ownerAfterWrite != null && ownerAfterWrite === requesterId
+
+            // Locking an ownerless document seals it against everyone, with nobody able to undo it.
+            if (ownerAfterWrite === null && (isPrivate === true || readOnly === true)) {
+              throw new ValidationError('Cannot lock an ownerless document; assign an owner first')
+            }
+
+            const prevGeneralAccess = existing ? resolveGeneralAccess(existing) : 'edit'
+            const requestedAccess = resolveNextAccessFromLegacyFlags({
+              existing,
+              isPrivate,
+              readOnly
+            })
+
+            const requestedFlagDiff =
+              !existing ||
+              requestedAccess.generalAccess !== prevGeneralAccess ||
+              requestedAccess.isPrivate !== existing.isPrivate ||
+              requestedAccess.readOnly !== existing.readOnly
+
+            if (!mayMutateAccess && requestedFlagDiff) {
+              documentsServiceLogger.warn(
+                { documentId, requesterId },
+                'Ignored access flag change on an open document'
+              )
+            }
+
+            const nextGeneralAccess = mayMutateAccess
+              ? requestedAccess.generalAccess
+              : prevGeneralAccess
+
+            return {
+              proceed: true as const,
+              existed: existing !== null,
+              slug: existing?.slug ?? candidateSlug,
+              ownerId: ownerAfterWrite,
+              prevGeneralAccess,
+              nextGeneralAccess,
+              grantedBy: requesterId,
+              repairMirror: mayMutateAccess && requestedFlagDiff,
+              writeMetadata: async (writeTx, flags) => {
+                const accessFields = mayMutateAccess
+                  ? {
+                      generalAccess: flags.generalAccess,
+                      isPrivate: flags.isPrivate,
+                      readOnly: flags.readOnly
+                    }
+                  : {}
+                let doc: Prisma.DocumentMetadataGetPayload<{
+                  select: typeof PUBLIC_METADATA_SELECT
+                }>
+                if (existing) {
+                  doc = await writeTx.documentMetadata.update({
+                    where: { documentId },
+                    data: { ...baseMetadataFields, ...accessFields },
+                    select: PUBLIC_METADATA_SELECT
+                  })
+                } else {
+                  // doc-access lock is already held; acquire single doc-slug lock after it.
+                  await claimUniqueSlugInTx(writeTx, candidateSlug, documentId)
+                  doc = await writeTx.documentMetadata.create({
+                    data: buildCreateData(candidateSlug, accessFields),
+                    select: PUBLIC_METADATA_SELECT
+                  })
+                }
+                return {
+                  result: { doc, existing },
+                  slug: doc.slug,
+                  ownerId: doc.ownerId
+                }
               }
             }
           }
-        }
-      })
+        })
+      )
 
       existingBefore = outcome.result.existing
       upsertedDoc = outcome.result.doc
@@ -442,6 +569,65 @@ export const updateDocument = async (
 
 export type OwnerGuardedWrite = { authorized: boolean }
 
+export interface SoftDeleteDeps {
+  enqueueEmail?: typeof queueEmail
+  readActorProfile?: typeof getOwnerProfile
+}
+
+const notifySoftDeleteCancelledTransfers = async (
+  documentId: string,
+  requesterId: string | undefined,
+  cancelledTransfers: readonly CancelledOwnershipTransfer[],
+  deps?: SoftDeleteDeps
+): Promise<void> => {
+  if (cancelledTransfers.length === 0) return
+
+  const readActorProfile = deps?.readActorProfile ?? getOwnerProfile
+  const enqueue = deps?.enqueueEmail ?? queueEmail
+  let profile = null
+  if (requesterId) {
+    try {
+      profile = await readActorProfile(requesterId)
+    } catch (err) {
+      documentsServiceLogger.warn(
+        { err, documentId, requesterId },
+        'Failed to resolve actor profile for soft-delete cancelled ownership transfer email'
+      )
+    }
+  }
+  const actor = toActorEmailIdentity(profile, config.supabase.url)
+
+  await Promise.allSettled(
+    cancelledTransfers.map(async (transfer) => {
+      try {
+        await enqueue(
+          {
+            type: 'ownership-transfer-status',
+            payload: {
+              transferId: transfer.id,
+              recipientUserId: transfer.toUserId ?? undefined,
+              recipientEmail: transfer.toEmail,
+              documentId: transfer.documentId,
+              documentTitle: transfer.title || transfer.slug,
+              documentSlug: transfer.slug,
+              status: 'cancelled',
+              actorName: actor.name,
+              actorAvatarUrl: actor.avatarUrl
+            },
+            created_at: new Date().toISOString()
+          },
+          `doc-owner-transfer-cancelled-${transfer.id}`
+        )
+      } catch (err) {
+        documentsServiceLogger.warn(
+          { err, documentId, transferId: transfer.id },
+          'Failed to enqueue cancelled ownership transfer email on soft-delete'
+        )
+      }
+    })
+  )
+}
+
 // Strict-owner soft-delete/restore. The ownership read is intentionally NOT
 // deletedAt-filtered: restore targets a soft-deleted row, and idempotent
 // re-delete relies on the still-present tombstone row resolving to the owner.
@@ -450,7 +636,7 @@ const setDeletedAt = async (
   documentId: string,
   requesterId: string | undefined,
   deletedAt: Date | null
-): Promise<OwnerGuardedWrite> => {
+): Promise<OwnerGuardedWrite & { cancelledTransfers?: CancelledOwnershipTransfer[] }> => {
   if (!documentId || documentId.trim().length === 0) {
     throw new ValidationError('Document ID is required and cannot be empty')
   }
@@ -463,7 +649,14 @@ const setDeletedAt = async (
     prepare: async (tx) => {
       const existing = await tx.documentMetadata.findUnique({
         where: { documentId },
-        select: { ownerId: true, generalAccess: true, isPrivate: true, readOnly: true, slug: true }
+        select: {
+          ownerId: true,
+          generalAccess: true,
+          isPrivate: true,
+          readOnly: true,
+          slug: true,
+          title: true
+        }
       })
       if (!existing || !isDocumentOwner(existing, requesterId)) {
         return { proceed: false as const, value: { authorized: false as const } }
@@ -472,23 +665,47 @@ const setDeletedAt = async (
         proceed: true as const,
         ownerId: existing.ownerId,
         slug: existing.slug,
+        title: existing.title,
         generalAccess: resolveGeneralAccess(existing)
       }
     }
   })
 
   if (outcome.status === 'aborted') return outcome.value
-  return { authorized: true }
+  return {
+    authorized: true,
+    ...(!outcome.gone && outcome.cancelledTransfers.length > 0
+      ? { cancelledTransfers: outcome.cancelledTransfers }
+      : {})
+  }
 }
 
-export const softDeleteDocument = (
+export const softDeleteDocument = async (
+  prisma: PrismaClient,
+  documentId: string,
+  requesterId?: string,
+  deps?: SoftDeleteDeps
+): Promise<OwnerGuardedWrite> => {
+  const result = await setDeletedAt(prisma, documentId, requesterId, new Date())
+  if (result.authorized && result.cancelledTransfers?.length) {
+    await notifySoftDeleteCancelledTransfers(
+      documentId,
+      requesterId,
+      result.cancelledTransfers,
+      deps
+    )
+  }
+  return { authorized: result.authorized }
+}
+
+export const restoreDocument = async (
   prisma: PrismaClient,
   documentId: string,
   requesterId?: string
-) => setDeletedAt(prisma, documentId, requesterId, new Date())
-
-export const restoreDocument = (prisma: PrismaClient, documentId: string, requesterId?: string) =>
-  setDeletedAt(prisma, documentId, requesterId, null)
+): Promise<OwnerGuardedWrite> => {
+  const result = await setDeletedAt(prisma, documentId, requesterId, null)
+  return { authorized: result.authorized }
+}
 
 export type SetFavoriteResult =
   | { status: 'ok'; documentId: string; isFavorite: boolean }

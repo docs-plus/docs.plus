@@ -137,6 +137,9 @@ describe('persistSnapshot editor upserts', () => {
         }
         return 1
       },
+      documentPurgeTombstone: {
+        findUnique: async () => null
+      },
       documents: {
         create: async () => ({ version: 1, createdAt })
       }
@@ -229,6 +232,9 @@ describe('persistSnapshot editor upserts', () => {
         }
         return 1
       },
+      documentPurgeTombstone: {
+        findUnique: async () => null
+      },
       documents: {
         create: async () => ({ version: 1, createdAt })
       }
@@ -252,5 +258,208 @@ describe('persistSnapshot editor upserts', () => {
     expect(editorCalls).toHaveLength(1)
     expect(editorCalls[0]).toContainEqual([UUID_BOB])
     expect(editorCalls[0]).toContain(createdAt)
+  })
+})
+
+describe('persistSnapshot purge tombstone guard (#362)', () => {
+  const makeSnapshot = (text: string) => {
+    const doc = new Y.Doc()
+    doc.clientID = 1
+    doc.getText('t').insert(0, text)
+    return Y.encodeStateAsUpdate(doc)
+  }
+
+  test('drops a first-save when a DocumentPurgeTombstone exists without calling onFirstSave or creating rows', async () => {
+    let onFirstSaveCalls = 0
+    let documentCreateCalls = 0
+    let editorUpsertCalls = 0
+    const tombstoneLookups: unknown[] = []
+    const phases: string[] = []
+
+    const fakeTx = {
+      $queryRaw: async () => [],
+      $executeRaw: async (strings: TemplateStringsArray) => {
+        if (strings.join('').includes('INSERT INTO "DocumentEditor"')) {
+          editorUpsertCalls += 1
+        }
+        return 1
+      },
+      documentPurgeTombstone: {
+        findUnique: async (args: unknown) => {
+          tombstoneLookups.push(args)
+          return { documentId: 'doc-purged-1' }
+        }
+      },
+      documents: {
+        create: async () => {
+          documentCreateCalls += 1
+          return { version: 1, createdAt: new Date() }
+        }
+      }
+    }
+    const fakePrisma = {
+      $transaction: async (fn: (tx: typeof fakeTx) => Promise<unknown>) => fn(fakeTx)
+    } as never
+
+    const res = await persistSnapshot(fakePrisma, {
+      documentId: 'doc-purged-1',
+      incoming: makeSnapshot('erased text'),
+      commitMessage: '',
+      trigger: 'websocket',
+      triggeredBy: UUID_ALICE,
+      contributors: [UUID_ALICE],
+      forced: false,
+      skipUnchanged: true,
+      addPhase: (phase) => phases.push(phase),
+      onFirstSave: async () => {
+        onFirstSaveCalls += 1
+        return 'resurrected-slug'
+      }
+    })
+
+    expect(res).toEqual({
+      outcome: 'purged',
+      version: null,
+      versionData: null,
+      previousBytes: 0,
+      isFirst: false
+    })
+    expect(tombstoneLookups).toEqual([
+      {
+        where: { documentId: 'doc-purged-1' },
+        select: { documentId: true }
+      }
+    ])
+    expect(onFirstSaveCalls).toBe(0)
+    expect(documentCreateCalls).toBe(0)
+    expect(editorUpsertCalls).toBe(0)
+    expect(phases).toContain('head_read')
+    expect(phases).toContain('lock_wait')
+    expect(phases).toContain('commit')
+    expect(phases).not.toContain('merge_strip')
+    expect(phases).not.toContain('insert')
+  })
+
+  test('skips the tombstone lookup when a Documents head row already exists', async () => {
+    const raw = makeSnapshot('live doc')
+    const stripped = stripSnapshotMetadata(raw)
+    let tombstoneLookups = 0
+    const fakeTx = {
+      $queryRaw: async (strings: TemplateStringsArray) => {
+        if (strings.join('').includes('FROM "Documents" d')) {
+          return [
+            {
+              id: 1,
+              version: 1,
+              data: stripped,
+              contributors: [UUID_ALICE],
+              commitMessage: '',
+              trigger: 'websocket',
+              createdAt: new Date('2026-12-07T08:00:00.000Z'),
+              hasOlder: false
+            }
+          ]
+        }
+        return []
+      },
+      $executeRaw: async () => 1,
+      documentPurgeTombstone: {
+        findUnique: async () => {
+          tombstoneLookups += 1
+          return null
+        }
+      },
+      documents: {
+        create: async () => ({ version: 2, createdAt: new Date() })
+      }
+    }
+    const fakePrisma = {
+      $transaction: async (fn: (tx: typeof fakeTx) => Promise<unknown>) => fn(fakeTx)
+    } as never
+
+    const res = await persistSnapshot(fakePrisma, {
+      documentId: 'doc-live-1',
+      incoming: raw,
+      commitMessage: '',
+      trigger: 'websocket',
+      triggeredBy: UUID_ALICE,
+      contributors: [UUID_ALICE],
+      forced: false,
+      skipUnchanged: true
+    })
+
+    expect(res.outcome).toBe('inserted')
+    expect(tombstoneLookups).toBe(0)
+  })
+})
+
+describe('persistSnapshot viaApp provenance (#899)', () => {
+  const makeSnapshot = (text: string) => {
+    const doc = new Y.Doc()
+    doc.clientID = 1
+    doc.getText('t').insert(0, text)
+    return Y.encodeStateAsUpdate(doc)
+  }
+
+  test('persists verified viaApp on MCP saves and clamps non-MCP or invalid values to null', async () => {
+    const createdRows: Array<Record<string, unknown>> = []
+    const fakeTx = {
+      $queryRaw: async () => [],
+      $executeRaw: async () => 1,
+      documentPurgeTombstone: {
+        findUnique: async () => null
+      },
+      documents: {
+        create: async (args: { data: Record<string, unknown> }) => {
+          createdRows.push(args.data)
+          return { version: createdRows.length, createdAt: new Date() }
+        }
+      }
+    }
+    const fakePrisma = {
+      $transaction: async (fn: (tx: typeof fakeTx) => Promise<unknown>) => fn(fakeTx)
+    } as never
+
+    await persistSnapshot(fakePrisma, {
+      documentId: 'doc-mcp-claude',
+      incoming: makeSnapshot('claude edit'),
+      commitMessage: '',
+      trigger: 'mcp',
+      triggeredBy: UUID_ALICE,
+      viaApp: 'Claude',
+      contributors: [],
+      forced: false,
+      skipUnchanged: true
+    })
+
+    await persistSnapshot(fakePrisma, {
+      documentId: 'doc-ws-clamp',
+      incoming: makeSnapshot('human edit'),
+      commitMessage: '',
+      trigger: 'websocket',
+      triggeredBy: UUID_ALICE,
+      viaApp: 'Claude',
+      contributors: [UUID_ALICE],
+      forced: false,
+      skipUnchanged: true
+    })
+
+    await persistSnapshot(fakePrisma, {
+      documentId: 'doc-invalid-clamp',
+      incoming: makeSnapshot('corrupt job'),
+      commitMessage: '',
+      trigger: 'mcp',
+      triggeredBy: UUID_ALICE,
+      viaApp: 'Cursor' as never,
+      contributors: [],
+      forced: false,
+      skipUnchanged: true
+    })
+
+    expect(createdRows.map((row) => ({ trigger: row.trigger, viaApp: row.viaApp }))).toEqual([
+      { trigger: 'mcp', viaApp: 'Claude' },
+      { trigger: 'websocket', viaApp: null },
+      { trigger: 'mcp', viaApp: null }
+    ])
   })
 })

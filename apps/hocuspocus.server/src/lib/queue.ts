@@ -101,10 +101,15 @@ export const deleteStoreStateKey = (stateKey: string): void => {
 
 // Colon-free by contract: BullMQ reserves ':' as its Redis key separator and
 // validateOptions throws on custom ids containing it — '-' joins, always.
-export function buildStoreJobId(documentName: string, state: Uint8Array): string {
+export function buildStoreJobId(
+  documentName: string,
+  state: Uint8Array,
+  forceKey?: string
+): string {
   const timeWindow = Math.floor(Date.now() / 10000)
   const stateHash = Bun.hash(state).toString(36)
-  return `doc-${documentName.replaceAll(':', '_')}-${timeWindow}-${state.byteLength}-${stateHash}`
+  const base = `doc-${documentName.replaceAll(':', '_')}-${timeWindow}-${state.byteLength}-${stateHash}`
+  return forceKey ? `${base}-${forceKey.replaceAll(':', '_')}` : base
 }
 
 export async function enqueueStoreDocument(params: EnqueueStoreDocumentParams): Promise<void> {
@@ -128,6 +133,7 @@ export async function enqueueStoreDocument(params: EnqueueStoreDocumentParams): 
         commitMessage: params.commitMessage,
         trigger: params.trigger,
         triggeredBy: params.triggeredBy,
+        ...(params.viaApp !== undefined ? { viaApp: params.viaApp } : {}),
         contributors: params.contributors
       },
       { jobId: params.jobId }

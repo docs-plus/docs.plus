@@ -68,9 +68,24 @@ const upload = (server: TestServer, bytes: Buffer) =>
   )
 
 const paragraph = (text: string) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`
-// 40 MiB of Word text deflates to about 306 KiB: small upload, large parse.
-const heavyDocx = () =>
-  minimalDocx(paragraph('Water early, mulch after rain. '.repeat(40)).repeat(32 * 1024))
+// Deterministic varied ASCII paragraphs deflate reliably into (256 KiB, 400 KiB) across
+// zlib implementations: crosses the 256 KiB large-import threshold without blowing test time.
+const heavyDocx = () => {
+  let state = 0x12345678
+  const chunks: string[] = []
+  for (let i = 0; i < 15_500; i += 1) {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+    const a = state.toString(36).padStart(7, '0')
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+    const b = state.toString(36).padStart(7, '0')
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+    const c = state.toString(36).padStart(7, '0')
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+    const d = state.toString(36).padStart(7, '0')
+    chunks.push(paragraph(`${a} ${b} ${c} ${d}`))
+  }
+  return minimalDocx(chunks.join(''))
+}
 
 const result: ImportResult = {
   content: { type: 'doc', content: [{ type: 'heading', attrs: { level: 1 }, content: [] }] },
@@ -79,21 +94,34 @@ const result: ImportResult = {
 }
 
 describe('Document import — one at a time per process', () => {
-  afterEach(() => {
+  let pendingFinish: ((value: ImportResult) => void) | null = null
+  let pendingRequest: Promise<unknown> | null = null
+
+  afterEach(async () => {
+    if (pendingFinish) {
+      pendingFinish(result)
+      pendingFinish = null
+    }
+    if (pendingRequest) {
+      await pendingRequest.catch(() => {})
+      pendingRequest = null
+    }
     importDocxHook = null
   })
 
   test('a second import while one runs gets 503 IMPORT_BUSY, then the slot frees', async () => {
     let started!: () => void
     const running = new Promise<void>((resolve) => (started = resolve))
-    let finish!: (value: ImportResult) => void
     importDocxHook = () => {
       started()
-      return new Promise((resolve) => (finish = resolve))
+      return new Promise((resolve) => {
+        pendingFinish = resolve
+      })
     }
     const server = createServer()
 
     const first = upload(server, minimalDocx(paragraph('Garden')))
+    pendingRequest = first
     await running
 
     const heavy = heavyDocx()
@@ -104,8 +132,10 @@ describe('Document import — one at a time per process', () => {
     expect(busy.headers.get('Retry-After')).toBe('10')
     expect((await busy.json()).error).toHaveProperty('code', 'IMPORT_BUSY')
 
-    finish(result)
+    pendingFinish!(result)
+    pendingFinish = null
     expect((await first).status).toBe(200)
+    pendingRequest = null
 
     importDocxHook = async () => result
     expect((await upload(server, minimalDocx(paragraph('Garden')))).status).toBe(200)

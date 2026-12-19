@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import type { Logger } from 'pino'
 
 import type { PrismaClient } from '../../generated/prisma/client'
+import { retentionPassErrorsTotal } from '../metrics/worker'
 import { createRetention, reapCutoff } from '../retention'
 
 const silent = {
@@ -187,5 +188,38 @@ describe('retention', () => {
     expect(purged[0]?.documentId).toBe('doc-1')
     expect(purged[0]?.scope.retention).toBeInstanceOf(Date)
     expect(purged[1]?.documentId).toBe('doc-2')
+  })
+
+  test('increments retention_pass_errors_total when a SQL pass throws while letting other passes run', async () => {
+    const errorsFor = async (pass: string): Promise<number> => {
+      const { values } = await retentionPassErrorsTotal.get()
+      return values.find((entry) => entry.labels.pass === pass)?.value ?? 0
+    }
+    const autosaveBefore = await errorsFor('autosave-versions')
+    const sharingBefore = await errorsFor('settled-sharing')
+    const seenTables: string[] = []
+
+    const { prisma } = harness({
+      $executeRaw: async (strings: TemplateStringsArray) => {
+        const sql = strings.join('?')
+        seenTables.push(sql)
+        if (sql.includes('"Documents"')) throw new Error('simulated autosave prune error')
+        if (sql.includes('"DocumentOwnershipTransfer"'))
+          throw new Error('simulated sharing prune error')
+        return 0
+      }
+    })
+
+    await createRetention({
+      prisma,
+      purge: null,
+      logger: silent,
+      autosaveRetentionDays: 30,
+      deleteRetentionDays: 0
+    }).run()
+
+    expect(await errorsFor('autosave-versions')).toBe(autosaveBefore + 1)
+    expect(await errorsFor('settled-sharing')).toBe(sharingBefore + 1)
+    expect(seenTables.some((q) => q.includes('"EmailSentLog"'))).toBe(true)
   })
 })

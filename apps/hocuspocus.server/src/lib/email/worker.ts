@@ -5,7 +5,8 @@
  * Strictly `hocuspocus-worker`-only — NEVER import from `rest-api`.
  */
 
-import type { SupabaseClient } from '@supabase/supabase-js'
+import { randomUUID } from 'node:crypto'
+
 import { type Job, UnrecoverableError, type Worker } from 'bullmq'
 
 import type { EmailConfig } from '../../config/email'
@@ -13,12 +14,12 @@ import { config } from '../../config/env'
 import type { PrismaClient } from '../../generated/prisma/client'
 import type { EmailDLQData, EmailJobData, EmailResult } from '../../types/email.types'
 import { createManagedWorker, isStalledJobError, isTerminalJobFailure } from '../bullmqWorker'
-import { activeGrantRole } from '../documentAccess'
 import { captureUnknown } from '../instrument'
+import { isRecord } from '../isRecord'
 import { emailLogger } from '../logger'
 import { maskEmailsIn } from '../maskEmail'
-import { openableSlug, type PadLinkRow, readPadLinkRows } from '../padLink'
-import { getServiceRoleClient } from '../supabase'
+import { type PadLinkRow, readPadLinkRows } from '../padLink'
+import { type AppSupabaseClient, getServiceRoleClient } from '../supabase'
 import {
   buildEmailMessage,
   deliverEmail,
@@ -28,9 +29,7 @@ import {
   recordEmailBounce,
   updateSupabaseEmailStatuses
 } from './delivery'
-import { gateDigestAtSendTime } from './digest'
 import {
-  checkRecipientEmailEnabled,
   DOC_NOT_OPENABLE_REASON,
   reconcileDigestSendRows,
   type SendTimeRecipient
@@ -46,11 +45,29 @@ import {
   EMAIL_JOB_ATTEMPTS,
   EMAIL_QUEUE_NAME,
   getEmailDeadLetterQueue,
+  getEmailQueue,
   providerIdempotencyKey,
+  queueEmail,
   sentLogKey
 } from './queue'
+import {
+  applySendTimeGate,
+  type SendTimeAccessRequest,
+  type SendTimeEmailInvite,
+  type SendTimeGateDeps,
+  type SendTimeGateOutcome,
+  type SendTimeOwnershipTransfer
+} from './sendGate'
 
-export type { SendTimeRecipient }
+export {
+  applySendTimeGate,
+  type SendTimeAccessRequest,
+  type SendTimeEmailInvite,
+  type SendTimeGateDeps,
+  type SendTimeGateOutcome,
+  type SendTimeOwnershipTransfer,
+  type SendTimeRecipient
+}
 
 export type EmailFailureAction = 'retry' | 'dead-letter'
 
@@ -88,135 +105,11 @@ export function shouldRecordSmtpBounce(err: unknown, delivery: EmailConfig): boo
   )
 }
 
-export interface SendTimeEmailInvite {
-  documentId: string
-  acceptedAt: Date | null
-  revokedAt: Date | null
-  expiresAt: Date
-}
-
-export interface SendTimeGateDeps {
-  readRecipient: (userId: string) => Promise<SendTimeRecipient | null>
-  readPadRows: (documentIds: string[]) => Promise<PadLinkRow[]>
-  readEmailInvite?: (inviteId: string) => Promise<SendTimeEmailInvite | null>
-  now?: () => Date
-}
-
-export type SendTimeGateOutcome =
-  | { action: 'send'; data: EmailJobData; skippedQueueIds?: string[] }
-  | { action: 'skip'; reason: string }
-
-/**
- * Re-checks document access and recipient opt-out concurrently at send time.
- * Delegates Change digest gating and `email_queue` row partitioning to `./digest.ts`.
- * Lookup errors throw so BullMQ retries on transient database outages.
- */
-export async function applySendTimeGate(
-  data: EmailJobData,
-  deps: SendTimeGateDeps
-): Promise<SendTimeGateOutcome> {
-  if (data.type === 'generic') {
-    return { action: 'send', data }
-  }
-
-  if (data.type === 'digest') {
-    const result = await gateDigestAtSendTime(data.payload, deps)
-    if (result.action === 'skip') return result
-    return {
-      action: 'send',
-      data: result.payload === data.payload ? data : { ...data, payload: result.payload },
-      ...(result.skippedQueueIds ? { skippedQueueIds: result.skippedQueueIds } : {})
-    }
-  }
-
-  if (data.type === 'document-invite') {
-    const now = (deps.now ?? (() => new Date()))()
-    const { documentId, inviteId, isDirectGrant, recipientUserId } = data.payload
-    const [rows, invite, recipient] = await Promise.all([
-      documentId ? deps.readPadRows([documentId]) : Promise.resolve<PadLinkRow[]>([]),
-      inviteId && deps.readEmailInvite
-        ? deps.readEmailInvite(inviteId)
-        : Promise.resolve<SendTimeEmailInvite | null | undefined>(undefined),
-      isDirectGrant && recipientUserId
-        ? deps.readRecipient(recipientUserId)
-        : Promise.resolve<SendTimeRecipient | null | undefined>(undefined)
-    ])
-
-    const doc = rows.find((row) => row.documentId === documentId)
-    if (!doc || doc.deletedAt !== null) {
-      return { action: 'skip', reason: 'Document missing or trashed' }
-    }
-
-    // Transactional share notice: skips email_enabled, but still requires an active recipient and grant.
-    if (isDirectGrant && recipientUserId) {
-      if (!recipient || recipient.deleted_at !== null) {
-        return { action: 'skip', reason: 'Recipient erased or missing' }
-      }
-      const isOwner = doc.ownerId === recipientUserId
-      const hasActiveGrant = Boolean(
-        doc.grants?.some(
-          (grant) =>
-            grant.userId === recipientUserId &&
-            activeGrantRole(
-              {
-                role: grant.role ?? 'view',
-                revokedAt: grant.revokedAt,
-                expiresAt: grant.expiresAt
-              },
-              now
-            ) !== null
-        )
-      )
-      if (!isOwner && !hasActiveGrant) {
-        return { action: 'skip', reason: 'Recipient access revoked' }
-      }
-    }
-
-    if (inviteId) {
-      if (!deps.readEmailInvite) {
-        throw new Error('Email invite send-time lookup is not configured')
-      }
-      if (!invite || invite.documentId !== documentId) {
-        return { action: 'skip', reason: 'Invitation not found' }
-      }
-      if (invite.revokedAt !== null) {
-        return { action: 'skip', reason: 'Invitation cancelled' }
-      }
-      if (invite.acceptedAt !== null) {
-        return { action: 'skip', reason: 'Invitation already accepted' }
-      }
-      if (invite.expiresAt.getTime() <= now.getTime()) {
-        return { action: 'skip', reason: 'Invitation expired' }
-      }
-    }
-
-    return { action: 'send', data }
-  }
-
-  const recipientId = data.payload.recipient_id
-  const docIds = data.payload.document_id ? [data.payload.document_id] : []
-
-  const [recipient, rows] = await Promise.all([
-    recipientId ? deps.readRecipient(recipientId) : Promise.resolve(undefined),
-    docIds.length > 0 ? deps.readPadRows(docIds) : Promise.resolve<PadLinkRow[]>([])
-  ])
-
-  if (recipient !== undefined) {
-    const skipReason = checkRecipientEmailEnabled(recipient)
-    if (skipReason) return { action: 'skip', reason: skipReason }
-  }
-
-  if (docIds.length > 0 && !openableSlug(rows[0] ?? null, recipientId, deps.now?.())) {
-    return { action: 'skip', reason: DOC_NOT_OPENABLE_REASON }
-  }
-  return { action: 'send', data }
-}
-
 const pendingDlqMoves = new Set<Promise<void>>()
 
 async function readRecipientForSendGate(
   userId: string,
-  supabaseClient?: SupabaseClient | null
+  supabaseClient?: AppSupabaseClient | null
 ): Promise<SendTimeRecipient | null> {
   const supabase = supabaseClient ?? getServiceRoleClient()
   if (!supabase) throw new Error('Supabase service-role client is not configured')
@@ -229,8 +122,9 @@ async function readRecipientForSendGate(
   if (!data) return null
   return {
     deleted_at: data.deleted_at ?? null,
-    notification_preferences:
-      (data.notification_preferences as Record<string, unknown> | null) ?? null
+    notification_preferences: isRecord(data.notification_preferences)
+      ? data.notification_preferences
+      : null
   }
 }
 
@@ -288,8 +182,15 @@ export async function checkEmailProviderConnection(): Promise<void> {
 }
 
 export interface EmailWorkerDeps {
-  prisma: Pick<PrismaClient, 'emailSentLog' | 'documentMetadata' | 'documentEmailInvite'>
-  supabase?: SupabaseClient | null
+  prisma: Pick<
+    PrismaClient,
+    | 'emailSentLog'
+    | 'documentMetadata'
+    | 'documentEmailInvite'
+    | 'documentAccessRequest'
+    | 'documentOwnershipTransfer'
+  >
+  supabase?: AppSupabaseClient | null
 }
 
 export interface EmailJobInput {
@@ -299,13 +200,13 @@ export interface EmailJobInput {
   attempts?: number
 }
 
-export interface ProcessEmailJobDeps {
-  prisma: Pick<PrismaClient, 'emailSentLog' | 'documentMetadata' | 'documentEmailInvite'>
-  supabase?: SupabaseClient | null
+export interface ProcessEmailJobDeps extends EmailWorkerDeps {
   delivery?: EmailConfig
   readRecipient?: (userId: string) => Promise<SendTimeRecipient | null>
   readPadRows?: (documentIds: string[]) => Promise<PadLinkRow[]>
   readEmailInvite?: (inviteId: string) => Promise<SendTimeEmailInvite | null>
+  readAccessRequest?: (requestId: string) => Promise<SendTimeAccessRequest | null>
+  readOwnershipTransfer?: (transferId: string) => Promise<SendTimeOwnershipTransfer | null>
   now?: () => Date
   buildMessage?: (data: EmailJobData) => EmailMessage
   deliver?: typeof deliverEmail
@@ -428,11 +329,33 @@ export async function processEmailJob(
           where: { id: inviteId },
           select: { documentId: true, acceptedAt: true, revokedAt: true, expiresAt: true }
         }))
+    const readAccessRequest =
+      deps.readAccessRequest ??
+      ((requestId: string) =>
+        deps.prisma.documentAccessRequest.findUnique({
+          where: { id: requestId },
+          select: { documentId: true, status: true }
+        }))
+    const readOwnershipTransfer =
+      deps.readOwnershipTransfer ??
+      ((transferId: string) =>
+        deps.prisma.documentOwnershipTransfer.findUnique({
+          where: { id: transferId },
+          select: {
+            documentId: true,
+            acceptedAt: true,
+            declinedAt: true,
+            cancelledAt: true,
+            expiresAt: true
+          }
+        }))
 
     const gate = await applySendTimeGate(data, {
       readRecipient,
       readPadRows,
       readEmailInvite,
+      readAccessRequest,
+      readOwnershipTransfer,
       now: deps.now
     })
     if (gate.action === 'skip') {
@@ -634,4 +557,39 @@ export function createEmailWorker(deps: EmailWorkerDeps): Worker<EmailJobData> |
   emailLogger.info('Email worker started')
 
   return worker
+}
+
+/**
+ * Worker-side email enqueuer: delegates to BullMQ when Redis is configured, or runs
+ * `processEmailJob` inline (preserving `applySendTimeGate` and `EmailSentLog`) when Redis is off.
+ * Keeps `queue.ts` strictly Prisma-free and Worker-free (`processIsolation.test.ts`).
+ */
+export function createWorkerEmailEnqueuer(
+  deps: EmailWorkerDeps & {
+    getQueue?: typeof getEmailQueue
+    enqueue?: typeof queueEmail
+    processJob?: typeof processEmailJob
+  }
+): typeof queueEmail {
+  const getQueue = deps.getQueue ?? getEmailQueue
+  const enqueue = deps.enqueue ?? queueEmail
+  const runJob = deps.processJob ?? processEmailJob
+
+  return async (data, jobId) => {
+    if (getQueue()) return enqueue(data, jobId)
+    try {
+      const result = await runJob(
+        { id: jobId ?? randomUUID(), data, attemptsMade: 0, attempts: 1 },
+        { prisma: deps.prisma, supabase: deps.supabase, moveToDlq: async () => {} }
+      )
+      return { inline: result }
+    } catch (err) {
+      return {
+        inline: {
+          success: false,
+          error: maskEmailsIn(err instanceof Error ? err.message : String(err))
+        }
+      }
+    }
+  }
 }

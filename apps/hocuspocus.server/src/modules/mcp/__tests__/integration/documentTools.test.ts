@@ -100,7 +100,18 @@ const createToolHarness = (
   const createdMetadata: Array<
     { documentId: string; isPrivate?: boolean } & Record<string, unknown>
   > = []
-  prisma.documentMetadata.findUnique = async () => doc
+  prisma.documentMetadata.findUnique = async (arg?: {
+    where?: { documentId?: string; slug?: string }
+  }) => {
+    if (!arg?.where) return doc
+    if (arg.where.documentId !== undefined) {
+      return arg.where.documentId === doc.documentId ? doc : null
+    }
+    if (arg.where.slug !== undefined) {
+      return arg.where.slug === doc.slug ? doc : null
+    }
+    return doc
+  }
   prisma.documentMetadata.findMany = async (arg?: { take?: number }) =>
     options.findManyRows
       ? options.findManyRows(arg?.take ?? 20)

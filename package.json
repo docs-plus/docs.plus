@@ -129,12 +129,12 @@
   },
   "catalog": {
     "@eslint/js": "^9.39.5",
-    "@hocuspocus/extension-database": "^3.4.4",
-    "@hocuspocus/extension-logger": "^3.4.4",
-    "@hocuspocus/extension-redis": "3.4.4",
-    "@hocuspocus/extension-throttle": "^3.4.4",
+    "@hocuspocus/extension-database": "4.11.0",
+    "@hocuspocus/extension-logger": "4.11.0",
+    "@hocuspocus/extension-redis": "4.11.0",
+    "@hocuspocus/extension-throttle": "4.11.0",
     "@hocuspocus/provider": "^3.4.4",
-    "@hocuspocus/server": "^3.4.4",
+    "@hocuspocus/server": "4.11.0",
     "@hocuspocus/transformer": "^3.4.4",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.120.0",
@@ -207,9 +207,9 @@
     "typescript": "^5.9.3"
   },
   "patchedDependencies": {
-    "@hocuspocus/extension-redis@3.4.4": "patches/@hocuspocus%2Fextension-redis@3.4.4.patch",
     "y-indexeddb@9.0.12": "patches/y-indexeddb@9.0.12.patch",
     "@tiptap/core@3.33.1": "patches/@tiptap%2Fcore@3.33.1.patch",
-    "@tiptap/y-tiptap@3.3.0": "patches/@tiptap%2Fy-tiptap@3.3.0.patch"
+    "@tiptap/y-tiptap@3.3.0": "patches/@tiptap%2Fy-tiptap@3.3.0.patch",
+    "@hocuspocus/extension-redis@4.11.0": "patches/@hocuspocus%2Fextension-redis@4.11.0.patch"
   }
 }

@@ -1,17 +1,21 @@
-import type { SupabaseClient } from '@supabase/supabase-js'
-
 import { chunkIds } from '../../../lib/concurrency'
-import { queueDocumentInviteEmail } from '../../../lib/email/queue'
+import { stampDocumentMembersLeft } from '../../../lib/documentAccessMirror'
+import { queueEmail } from '../../../lib/email/queue'
 import { validateEmailBatch } from '../../../lib/email/validateEmail'
 import { AppError } from '../../../lib/errors'
 import { getOwnerProfiles } from '../../../lib/profiles'
-import { getServiceRoleClient } from '../../../lib/supabase'
+import { type AppSupabaseClient, getServiceRoleClient } from '../../../lib/supabase'
 import { isUuid } from '../../../lib/uuid'
 import type {
+  DeleteChatBan,
+  DocumentChatBanRow,
   GetUserEmails,
   GetWorkspaceMembers,
+  InsertSharingNotification,
+  ListChatBans,
   MatchedEmailUser,
   SharingDirectoryPort,
+  UpsertChatBan,
   WorkspaceMemberVisitRow
 } from '../types'
 
@@ -32,7 +36,7 @@ const escapeIlike = (value: string): string => value.replace(/[\\%_]/g, (ch) => 
 const serviceUnavailable = (message: string) => new AppError(message, 503, 'SERVICE_UNAVAILABLE')
 
 const findActiveUserByEmail = async (
-  supabase: SupabaseClient,
+  supabase: AppSupabaseClient,
   target: string,
   errorMessage: string
 ): Promise<SupabaseActiveUserRow | null> => {
@@ -43,9 +47,13 @@ const findActiveUserByEmail = async (
     .is('deleted_at', null)
     .limit(5)
   if (error) throw serviceUnavailable(errorMessage)
-  const rows = (data ?? []) as SupabaseActiveUserRow[]
   return (
-    rows.find((row) => row.email.trim().toLowerCase() === target && row.deleted_at == null) ?? null
+    (data ?? []).find(
+      (row): row is SupabaseActiveUserRow =>
+        typeof row.email === 'string' &&
+        row.email.trim().toLowerCase() === target &&
+        row.deleted_at == null
+    ) ?? null
   )
 }
 
@@ -65,7 +73,7 @@ const defaultGetWorkspaceMembers: GetWorkspaceMembers = async (documentId) => {
       .range(from, from + MEMBERS_PAGE_SIZE - 1)
     if (error) throw serviceUnavailable('Document people are unavailable')
 
-    const page = (data ?? []) as WorkspaceMemberVisitRow[]
+    const page = data ?? []
     rows.push(...page)
     if (page.length < MEMBERS_PAGE_SIZE) return rows
   }
@@ -86,7 +94,7 @@ const defaultGetUserEmails: GetUserEmails = async (userIds) => {
   )
   for (const { data, error } of results) {
     if (error) continue
-    for (const row of (data ?? []) as Array<{ id: string; email: string | null }>) {
+    for (const row of data ?? []) {
       emails.set(row.id, row.email ?? null)
     }
   }
@@ -99,7 +107,7 @@ const defaultGetUserEmails: GetUserEmails = async (userIds) => {
  */
 export const defaultLookupUsersByEmail = async (
   emails: readonly string[],
-  client?: SupabaseClient | null
+  client?: AppSupabaseClient | null
 ): Promise<Map<string, MatchedEmailUser>> => {
   const normalized = [...new Set(emails.map((e) => e.trim().toLowerCase()).filter(Boolean))]
   const matched = new Map<string, MatchedEmailUser>()
@@ -156,7 +164,7 @@ const defaultGetSuppressedEmails = async (
   emails: readonly string[],
   matchedUsers: ReadonlyMap<string, MatchedEmailUser>,
   now: Date,
-  client?: SupabaseClient | null
+  client?: AppSupabaseClient | null
 ): Promise<Set<string>> => {
   const normalized = [...new Set(emails.map((e) => e.trim().toLowerCase()).filter(Boolean))]
   const suppressed = new Set<string>()
@@ -175,7 +183,7 @@ const defaultGetSuppressedEmails = async (
 
   if (error) throw serviceUnavailable('Email suppression lookup failed')
 
-  const bounceRows = (data ?? []) as Array<{ email: string; created_at: string }>
+  const bounceRows = data ?? []
   if (bounceRows.length === 0) return suppressed
 
   const reenabledByEmail = new Map<string, string | null>()
@@ -217,6 +225,84 @@ const defaultGetSuppressedEmails = async (
   return suppressed
 }
 
+const defaultListChatBans: ListChatBans = async (documentId) => {
+  const supabase = getServiceRoleClient()
+  if (!supabase) throw serviceUnavailable('Chat moderation is unavailable')
+
+  const { data, error } = await supabase
+    .from('document_chat_bans')
+    .select('user_id, banned_by, created_at')
+    .eq('document_id', documentId)
+    .order('created_at', { ascending: false })
+
+  if (error) throw serviceUnavailable('Chat moderation list could not be loaded')
+  return (data ?? []).map((row): DocumentChatBanRow => ({
+    userId: row.user_id,
+    bannedBy: row.banned_by,
+    createdAt: row.created_at
+  }))
+}
+
+const defaultUpsertChatBan: UpsertChatBan = async ({ documentId, userId, bannedBy }) => {
+  const supabase = getServiceRoleClient()
+  if (!supabase) throw serviceUnavailable('Chat moderation is unavailable')
+
+  const { data, error } = await supabase
+    .from('document_chat_bans')
+    .upsert(
+      { document_id: documentId, user_id: userId, banned_by: bannedBy },
+      { onConflict: 'document_id,user_id' }
+    )
+    .select('user_id, banned_by, created_at')
+    .single()
+
+  if (error || !data) throw serviceUnavailable('Could not update chat ban')
+  return { userId: data.user_id, bannedBy: data.banned_by, createdAt: data.created_at }
+}
+
+const defaultDeleteChatBan: DeleteChatBan = async ({ documentId, userId }) => {
+  const supabase = getServiceRoleClient()
+  if (!supabase) throw serviceUnavailable('Chat moderation is unavailable')
+
+  const { error } = await supabase
+    .from('document_chat_bans')
+    .delete()
+    .eq('document_id', documentId)
+    .eq('user_id', userId)
+
+  if (error) throw serviceUnavailable('Could not remove chat ban')
+}
+
+export const defaultInsertNotification = async (
+  {
+    recipientUserId,
+    senderUserId,
+    type,
+    messagePreview,
+    actionUrl
+  }: Parameters<InsertSharingNotification>[0],
+  client?: AppSupabaseClient | null
+): Promise<void> => {
+  if (!isUuid(recipientUserId) || !isUuid(senderUserId)) return
+  const supabase = client !== undefined ? client : getServiceRoleClient()
+  if (!supabase) return
+
+  // `channel_id` and `message_id` stay NULL because a document may have no chat channels yet.
+  // Never pass raw `dpt_` tokens in `actionUrl` (bell rows carry `allowCopyLink: true`).
+  const { error } = await supabase.from('notifications').insert({
+    receiver_user_id: recipientUserId,
+    sender_user_id: senderUserId,
+    type,
+    channel_id: null,
+    message_id: null,
+    message_preview: messagePreview,
+    action_url: actionUrl
+  })
+  if (error) {
+    throw new Error(`Failed to insert sharing notification: ${error.message}`)
+  }
+}
+
 export const resolveSharingDirectoryPort = (
   overrides?: Partial<SharingDirectoryPort>
 ): SharingDirectoryPort => ({
@@ -226,5 +312,10 @@ export const resolveSharingDirectoryPort = (
   lookupUsersByEmail: overrides?.lookupUsersByEmail ?? defaultLookupUsersByEmail,
   getSuppressedEmails: overrides?.getSuppressedEmails ?? defaultGetSuppressedEmails,
   validateEmails: overrides?.validateEmails ?? validateEmailBatch,
-  enqueueInviteEmail: overrides?.enqueueInviteEmail ?? queueDocumentInviteEmail
+  enqueueEmail: overrides?.enqueueEmail ?? queueEmail,
+  insertNotification: overrides?.insertNotification ?? defaultInsertNotification,
+  listChatBans: overrides?.listChatBans ?? defaultListChatBans,
+  upsertChatBan: overrides?.upsertChatBan ?? defaultUpsertChatBan,
+  deleteChatBan: overrides?.deleteChatBan ?? defaultDeleteChatBan,
+  stampChatBanMembersLeft: overrides?.stampChatBanMembersLeft ?? stampDocumentMembersLeft
 })

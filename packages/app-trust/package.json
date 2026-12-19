@@ -1,0 +1,15 @@
+{
+  "name": "@docs.plus/app-trust",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Zero-React OAuth client trust, brand classification, and display-name helpers shared by webapp and server",
+  "type": "module",
+  "main": "index.ts",
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "bun check --no-script"
+  },
+  "devDependencies": {
+    "bun-types": "catalog:"
+  }
+}

@@ -1,14 +1,12 @@
 import type { Hocuspocus } from '@hocuspocus/server'
 import { zValidator } from '@hono/zod-validator'
-import { Hono } from 'hono'
-import { HTTPException } from 'hono/http-exception'
-import { requestId } from 'hono/request-id'
+import type { Hono } from 'hono'
 import type { Logger } from 'pino'
 
 import type { PrismaClient } from '../../../generated/prisma/client'
-import { fail, houseEnvelopeHook } from '../../../http/envelope'
+import { houseEnvelopeHook } from '../../../http/envelope'
+import { createBaseInternalApp } from '../../../http/internalApp'
 import { requireServiceRole } from '../../../http/serviceRole'
-import { captureUnknown } from '../../../lib/instrument'
 import type { ApplyContent } from '../infra/hocuspocusApply'
 import type { VerifyServiceRole } from '../types'
 import { INTERNAL_BODY_HEADROOM_BYTES, MAX_CONTENT_BYTES } from '../types'
@@ -33,11 +31,13 @@ export interface InternalAppDeps {
  * `X-Request-Id` so an incident is traceable across the hop.
  */
 export const createInternalApp = (deps: InternalAppDeps): Hono => {
-  const app = new Hono()
+  const app = createBaseInternalApp({
+    logger: deps.logger,
+    errorLabel: 'Internal apply threw'
+  })
   const applyPath = '/internal/documents/:documentId/content'
   const readPath = '/internal/documents/:documentId/content/live'
 
-  app.use('*', requestId())
   // Each path needs its own guard: `use` matches the exact path, not subpaths,
   // and this listener binds 0.0.0.0.
   app.use(applyPath, requireServiceRole(deps.verifyServiceRole))
@@ -57,19 +57,6 @@ export const createInternalApp = (deps: InternalAppDeps): Hono => {
     zValidator('param', documentIdParamSchema, houseEnvelopeHook),
     createInternalReadHandler(deps)
   )
-
-  app.notFound((c) => fail(c, 404, 'NOT_FOUND', 'Not found'))
-
-  // Hono answers an unhandled throw with an unstructured text/plain 500 the hop
-  // reports as an empty body. The HTTPException arm comes first because
-  // zValidator throws one for malformed JSON — that is a 400, not our bug.
-  app.onError((err, c) => {
-    if (err instanceof HTTPException) return err.getResponse()
-    const requestId = c.get('requestId') as string | undefined
-    deps.logger.error({ err, requestId, path: c.req.path }, 'Internal apply threw')
-    captureUnknown(err, { extra: { requestId, path: c.req.path } })
-    return fail(c, 500, 'INTERNAL_SERVER_ERROR', 'Internal server error')
-  })
 
   return app
 }

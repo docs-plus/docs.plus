@@ -6,6 +6,7 @@ import type { PrismaClient } from '../../../generated/prisma/client'
 import { houseEnvelopeHook } from '../../../http/envelope'
 import type { VerifyServiceRole } from '../../../http/serviceRole'
 import { requireServiceRole } from '../../../http/serviceRole'
+import type { LoadMaskedAiAuthorIds } from '../../../lib/aiProvenanceMask'
 import type { GetOwnerProfiles } from '../../../lib/profiles'
 import type { WsVersionsClient } from '../infra/wsVersionsClient'
 import {
@@ -31,6 +32,7 @@ export interface RouterDeps {
   logger: Logger
   verifyServiceRole: VerifyServiceRole
   getOwnerProfiles: GetOwnerProfiles
+  loadMaskedAiAuthorIds?: LoadMaskedAiAuthorIds
   wsVersions: WsVersionsClient
 }
 
@@ -55,7 +57,8 @@ export const createRouter = (deps: RouterDeps): Hono => {
     createListVersionsHandler({
       prisma: deps.prisma,
       logger: deps.logger,
-      getOwnerProfiles: deps.getOwnerProfiles
+      getOwnerProfiles: deps.getOwnerProfiles,
+      loadMaskedAiAuthorIds: deps.loadMaskedAiAuthorIds
     })
   )
 

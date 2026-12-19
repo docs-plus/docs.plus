@@ -3,6 +3,11 @@ import type { Logger } from 'pino'
 
 import { distinctUserIds, toValidVersion } from '../types/document.types'
 import {
+  type LoadMaskedAiAuthorIds,
+  projectVisibleViaApp,
+  resolveMaskedAiAuthorsSafe
+} from './aiProvenanceMask'
+import {
   type CachedTimelinePage,
   createSectionChangeCache,
   createSectionReadLimiter,
@@ -38,9 +43,11 @@ import {
   type HistorySectionReply,
   type HistorySectionRequest,
   type HistorySectionTimelineReply,
+  type RawSectionTimelineEntry,
   SECTION_SCAN_MAX_ROWS,
   SECTION_SCAN_PAGE_SIZE,
   SECTION_TIMELINE_PAGE_SIZE,
+  type SectionSuggestedCompare,
   type SectionTimelineAnchorRow,
   type SectionTimelineEntry,
   unknownHeadingReply
@@ -77,6 +84,7 @@ export interface HistorySectionReaderDeps {
   cache?: SectionChangeCache
   timelineCache?: SectionTimelineCache
   resolveProfiles?: (userIds: string[]) => Promise<Record<string, ProfileLite>>
+  loadMaskedAiAuthorIds?: LoadMaskedAiAuthorIds
   logger?: Pick<Logger, 'warn'>
   maxPerConnection?: number
   maxPerProcess?: number
@@ -119,7 +127,7 @@ export function createHistorySectionReader(deps: HistorySectionReaderDeps): Hist
   }
 
   const resolveProfilesSafe = async (
-    entries: readonly SectionTimelineEntry[]
+    entries: readonly RawSectionTimelineEntry[]
   ): Promise<Record<string, ProfileLite>> => {
     if (!deps.resolveProfiles || entries.length === 0) return {}
     const userIds = distinctUserIds(entries)
@@ -130,6 +138,27 @@ export function createHistorySectionReader(deps: HistorySectionReaderDeps): Hist
       logger?.warn({ err, count: userIds.length }, 'Section timeline attribution lookup failed')
       return {}
     }
+  }
+
+  // Strictly post-cache: `sectionTimelineCache` stores viewer-agnostic raw `viaApp`
+  // strings so every page-1/page-2 hit and miss projects masking for the active viewer.
+  const finalizeTimelineReply = async (
+    baseReply: CachedTimelinePage['baseReply'],
+    suggestedCompare: SectionSuggestedCompare | undefined,
+    viewerUserId: string | null
+  ): Promise<HistorySectionTimelineReply> => {
+    const maskedAuthorIds = await resolveMaskedAiAuthorsSafe(baseReply.entries, viewerUserId, {
+      loadMaskedAiAuthorIds: deps.loadMaskedAiAuthorIds,
+      logger,
+      logMessage: 'Section timeline AI provenance mask lookup failed; masking to AI'
+    })
+    const entries: SectionTimelineEntry[] = baseReply.entries.map((entry) => ({
+      ...entry,
+      viaApp: projectVisibleViaApp(entry, viewerUserId, maskedAuthorIds)
+    }))
+    return suggestedCompare
+      ? { ...baseReply, entries, suggestedCompare }
+      : { ...baseReply, entries }
   }
 
   const resolveAnchorWithFallback = async (
@@ -222,11 +251,14 @@ export function createHistorySectionReader(deps: HistorySectionReaderDeps): Hist
     documentId: string,
     tocId: string,
     beforeVersion: number | undefined,
-    sinceMs: number
+    sinceMs: number,
+    viewerUserId: string | null
   ): Promise<HistorySectionTimelineReply> => {
     const cached = timelineCache.getLatest(documentId, beforeVersion, tocId)
     if (cached) {
-      if (beforeVersion !== undefined) return cached.baseReply
+      if (beforeVersion !== undefined) {
+        return finalizeTimelineReply(cached.baseReply, undefined, viewerUserId)
+      }
 
       const headVersion = cached.baseReply.headVersion
       const anchor = await resolveAnchorWithFallback(
@@ -261,17 +293,18 @@ export function createHistorySectionReader(deps: HistorySectionReaderDeps): Hist
               )
       }
 
-      return {
-        ...cached.baseReply,
-        suggestedCompare: computeSuggestedCompare({
+      return finalizeTimelineReply(
+        cached.baseReply,
+        computeSuggestedCompare({
           headVersion,
           headPrint: cached.headPrint,
           formVersion: cached.formVersion,
           entries: cached.baseReply.entries,
           anchor,
           anchorBirthRekeyed
-        })
-      }
+        }),
+        viewerUserId
+      )
     }
 
     const readToken = timelineCache.beginRead(documentId)
@@ -349,7 +382,7 @@ export function createHistorySectionReader(deps: HistorySectionReaderDeps): Hist
         )
       }
 
-      return suggestedCompare ? { ...baseReply, suggestedCompare } : baseReply
+      return finalizeTimelineReply(baseReply, suggestedCompare, viewerUserId)
     } finally {
       timelineCache.endRead(readToken)
     }
@@ -377,7 +410,7 @@ export function createHistorySectionReader(deps: HistorySectionReaderDeps): Hist
           request,
           ctx.connection,
           degradedTimelineReply(tocId),
-          () => handleSectionTimeline(request.documentId, tocId, beforeVersion, sinceMs)
+          () => handleSectionTimeline(request.documentId, tocId, beforeVersion, sinceMs, ctx.userId)
         )
       }
 

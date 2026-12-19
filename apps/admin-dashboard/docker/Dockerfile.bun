@@ -15,6 +15,7 @@ COPY package.json bun.lock* bunfig.toml ./
 COPY patches ./patches
 COPY packages/email-templates ./packages/email-templates
 COPY packages/pad-url ./packages/pad-url
+COPY packages/app-trust/package.json ./packages/app-trust/
 COPY packages/doc-diff/package.json ./packages/doc-diff/
 COPY packages/eslint-config ./packages/eslint-config
 COPY packages/release-tooling/package.json ./packages/release-tooling/
@@ -80,6 +81,7 @@ RUN bun install --frozen-lockfile --ignore-scripts
 # so a manifest change still invalidates the install. COPY merges into the existing
 # directory so apps/admin-dashboard/node_modules survives. Never add --link here.
 COPY apps/admin-dashboard ./apps/admin-dashboard
+COPY packages/supabase/types ./packages/supabase/types
 
 # Declared below the install, not above: an ENV enters a later RUN's cache key,
 # an unchanged COPY does not. Warm deploy 32946907649: the COPY above was CACHED,

@@ -59,7 +59,7 @@ function createMirrorHarness(
       role: g.role,
       grantedBy: OWNER_ID,
       revokedAt: g.revokedAt ?? null,
-      expiresAt: null,
+      expiresAt: (g as { expiresAt?: Date | null }).expiresAt ?? null,
       createdAt: NOW
     })
   }
@@ -105,18 +105,24 @@ function createMirrorHarness(
     count: async () => [...grants.values()].filter((g) => g.revokedAt == null).length,
     upsert: async (arg: {
       where: { documentId_userId: { userId: string } }
-      create: { userId: string; role: DocumentRole; grantedBy: string }
-      update: { role: DocumentRole; grantedBy: string; revokedAt: Date | null }
+      create: { userId: string; role: DocumentRole; grantedBy: string; expiresAt?: Date | null }
+      update: {
+        role: DocumentRole
+        grantedBy: string
+        revokedAt: Date | null
+        expiresAt?: Date | null
+      }
     }) => {
       const userId = arg.where.documentId_userId.userId
       timeline.push(`prisma:grant.upsert:${userId}:inTx=${txDepth > 0}`)
+      const existing = grants.get(userId)
       const next: StoredGrant = {
         userId,
-        role: arg.create.role,
-        grantedBy: arg.create.grantedBy,
+        role: existing ? arg.update.role : arg.create.role,
+        grantedBy: existing ? arg.update.grantedBy : arg.create.grantedBy,
         revokedAt: null,
-        expiresAt: null,
-        createdAt: NOW
+        expiresAt: existing ? (arg.update.expiresAt ?? null) : (arg.create.expiresAt ?? null),
+        createdAt: existing?.createdAt ?? NOW
       }
       grants.set(userId, next)
       return next
@@ -331,7 +337,7 @@ describe('documentAccessMirror deep seam', () => {
       effects: h.effects,
       prepare: async () => ({ proceed: true, doc: h.doc, selfLeave: false })
     })
-    expect(res).toEqual({ status: 'ok' })
+    expect(res).toEqual({ status: 'ok', cancelledTransfers: [] })
     expect(h.lockEvents).toEqual([
       { inTx: true, key: `doc-access:${DOC_ID}` },
       { inTx: true, key: `doc-grant:${DOC_ID}:${USER_A}` }
@@ -398,7 +404,7 @@ describe('documentAccessMirror deep seam', () => {
         generalAccess: 'edit'
       })
     })
-    expect(delRes).toEqual({ status: 'ok', gone: false })
+    expect(delRes).toEqual({ status: 'ok', gone: false, cancelledTransfers: [] })
     expect(delH.timeline).toEqual([
       'tx:begin',
       `lock:doc-access:${DOC_ID}`,
@@ -424,7 +430,7 @@ describe('documentAccessMirror deep seam', () => {
         generalAccess: 'invite'
       })
     })
-    expect(restoreRes).toEqual({ status: 'ok', gone: false })
+    expect(restoreRes).toEqual({ status: 'ok', gone: false, cancelledTransfers: [] })
     expect(restoreH.timeline).toEqual([
       'tx:begin',
       `lock:doc-access:${DOC_ID}`,
@@ -595,5 +601,223 @@ describe('documentAccessMirror deep seam', () => {
     expect(result).toBe(42)
     expect(h.txOptionsSeen).toEqual([{ maxWait: 5_000, timeout: 15_000 }])
     expect(h.timeline).toEqual(['tx:begin', `lock:doc-access:${DOC_ID}`, 'callback', 'tx:commit'])
+  })
+
+  test('transitionDocumentAccess preserves active timed grant expiresAt when Public -> Invite only keeps the user', async () => {
+    const futureExpiry = new Date('2026-12-20T00:00:00.000Z')
+    const h = createMirrorHarness({
+      generalAccess: 'view',
+      grants: [{ userId: USER_A, role: 'view', expiresAt: futureExpiry } as never]
+    })
+    const upsertedExpiries: Array<{ userId: string; create?: Date | null; update?: Date | null }> =
+      []
+    const origUpsert = (h.prisma as any).documentGrant.upsert
+    ;(h.prisma as any).documentGrant.upsert = async (arg: any) => {
+      upsertedExpiries.push({
+        userId: arg.where.documentId_userId.userId,
+        create: arg.create.expiresAt,
+        update: arg.update.expiresAt
+      })
+      return origUpsert(arg)
+    }
+
+    const res = await transitionDocumentAccess({
+      prisma: h.prisma,
+      documentId: DOC_ID,
+      now: NOW,
+      effects: h.effects,
+      prepare: async () => ({
+        proceed: true,
+        existed: true,
+        slug: 'my-pad',
+        ownerId: OWNER_ID,
+        prevGeneralAccess: 'view',
+        nextGeneralAccess: 'invite',
+        keep: [
+          { userId: USER_A, role: 'edit' },
+          { userId: USER_B, role: 'comment' }
+        ],
+        writeMetadata: async () => ({ result: undefined })
+      })
+    })
+
+    expect(res.status).toBe('ok')
+    expect(upsertedExpiries).toEqual([
+      { userId: USER_A, create: futureExpiry, update: futureExpiry },
+      { userId: USER_B, create: null, update: null }
+    ])
+  })
+
+  test('transitionDocumentDeletion and revokeDocumentAccessGrant return active cancelledTransfers (including email-matched revoke)', async () => {
+    const activeTransfer = {
+      id: 'tr-active',
+      fromOwnerId: OWNER_ID,
+      toUserId: null,
+      toEmail: 'alice@example.com'
+    }
+    const delH = createMirrorHarness({ generalAccess: 'invite' })
+    const delWhereSeen: unknown[] = []
+    ;(delH.prisma as any).documentOwnershipTransfer = {
+      findMany: async (arg: { where: unknown }) => {
+        delWhereSeen.push(arg.where)
+        return [activeTransfer]
+      },
+      updateMany: async () => ({ count: 1 })
+    }
+
+    const delRes = await transitionDocumentDeletion({
+      prisma: delH.prisma,
+      documentId: DOC_ID,
+      deletedAt: NOW,
+      now: NOW,
+      effects: delH.effects,
+      prepare: async () => ({
+        proceed: true,
+        ownerId: OWNER_ID,
+        slug: 'my-pad',
+        title: 'Launch Spec',
+        generalAccess: 'invite'
+      })
+    })
+    expect(delRes).toEqual({
+      status: 'ok',
+      gone: false,
+      cancelledTransfers: [
+        {
+          id: 'tr-active',
+          documentId: DOC_ID,
+          slug: 'my-pad',
+          title: 'Launch Spec',
+          fromOwnerId: OWNER_ID,
+          toUserId: null,
+          toEmail: 'alice@example.com'
+        }
+      ]
+    })
+    expect(delWhereSeen[0]).toMatchObject({ documentId: DOC_ID, expiresAt: { gt: NOW } })
+
+    const revH = createMirrorHarness({
+      generalAccess: 'invite',
+      grants: [{ userId: USER_A, role: 'edit' }]
+    })
+    const revWhereSeen: unknown[] = []
+    ;(revH.prisma as any).documentOwnershipTransfer = {
+      findMany: async (arg: { where: unknown }) => {
+        revWhereSeen.push(arg.where)
+        return [activeTransfer]
+      },
+      updateMany: async (arg: { where: unknown }) => {
+        revWhereSeen.push(arg.where)
+        return { count: 1 }
+      }
+    }
+
+    const revRes = await revokeDocumentAccessGrant({
+      prisma: revH.prisma,
+      documentId: DOC_ID,
+      targetUserId: USER_A,
+      targetUserEmail: 'Alice@Example.com',
+      now: NOW,
+      effects: revH.effects,
+      prepare: async () => ({
+        proceed: true,
+        doc: { ...revH.doc, slug: 'my-pad', title: 'Launch Spec' },
+        selfLeave: false
+      })
+    })
+    expect(revRes).toEqual({
+      status: 'ok',
+      cancelledTransfers: [
+        {
+          id: 'tr-active',
+          documentId: DOC_ID,
+          slug: 'my-pad',
+          title: 'Launch Spec',
+          fromOwnerId: OWNER_ID,
+          toUserId: null,
+          toEmail: 'alice@example.com'
+        }
+      ]
+    })
+    expect(revWhereSeen[0]).toMatchObject({
+      documentId: DOC_ID,
+      OR: [{ toUserId: USER_A }, { toEmail: { equals: 'alice@example.com', mode: 'insensitive' } }]
+    })
+  })
+
+  test('transitionDocumentAccess (invite-only & narrowing) and transitionDocumentDeletion evict current slug AND all DocumentSlugAlias cards post-commit', async () => {
+    const attachAliases = (h: ReturnType<typeof createMirrorHarness>, aliasSlugs: string[]) => {
+      ;(h.prisma as any).documentSlugAlias = {
+        findMany: async () => aliasSlugs.map((slug) => ({ slug }))
+      }
+    }
+
+    // 1. Public -> Invite only evicts current slug + both aliases post-commit.
+    const inviteH = createMirrorHarness({ generalAccess: 'edit' })
+    attachAliases(inviteH, ['old-name-1', 'old-name-2'])
+    await transitionDocumentAccess({
+      prisma: inviteH.prisma,
+      documentId: DOC_ID,
+      now: NOW,
+      effects: inviteH.effects,
+      prepare: async () => ({
+        proceed: true,
+        existed: true,
+        slug: 'current-pad',
+        ownerId: OWNER_ID,
+        prevGeneralAccess: 'edit',
+        nextGeneralAccess: 'invite',
+        writeMetadata: async () => ({ result: undefined })
+      })
+    })
+    expect(inviteH.forgotten).toEqual([
+      { inTx: false, slug: 'current-pad' },
+      { inTx: false, slug: 'old-name-1' },
+      { inTx: false, slug: 'old-name-2' }
+    ])
+
+    // 2. Public edit -> view narrowing evicts current slug + aliases post-commit.
+    const narrowH = createMirrorHarness({ generalAccess: 'edit' })
+    attachAliases(narrowH, ['legacy-pad'])
+    await transitionDocumentAccess({
+      prisma: narrowH.prisma,
+      documentId: DOC_ID,
+      now: NOW,
+      effects: narrowH.effects,
+      prepare: async () => ({
+        proceed: true,
+        existed: true,
+        slug: 'current-pad',
+        ownerId: OWNER_ID,
+        prevGeneralAccess: 'edit',
+        nextGeneralAccess: 'view',
+        writeMetadata: async () => ({ result: undefined })
+      })
+    })
+    expect(narrowH.forgotten).toEqual([
+      { inTx: false, slug: 'current-pad' },
+      { inTx: false, slug: 'legacy-pad' }
+    ])
+
+    // 3. Soft-delete evicts current slug + aliases post-commit.
+    const delH = createMirrorHarness({ generalAccess: 'edit' })
+    attachAliases(delH, ['old-pad', 'current-pad'])
+    await transitionDocumentDeletion({
+      prisma: delH.prisma,
+      documentId: DOC_ID,
+      deletedAt: NOW,
+      now: NOW,
+      effects: delH.effects,
+      prepare: async () => ({
+        proceed: true,
+        ownerId: OWNER_ID,
+        slug: 'current-pad',
+        generalAccess: 'edit'
+      })
+    })
+    expect(delH.forgotten).toEqual([
+      { inTx: false, slug: 'current-pad' },
+      { inTx: false, slug: 'old-pad' }
+    ])
   })
 })

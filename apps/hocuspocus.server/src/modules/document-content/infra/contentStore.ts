@@ -1,5 +1,4 @@
 import ShortUniqueId from 'short-unique-id'
-import slugify from 'slugify'
 import * as Y from 'yjs'
 
 import type { PrismaClient } from '../../../generated/prisma/client'
@@ -8,10 +7,18 @@ import {
   writeDocumentAccessMirror
 } from '../../../lib/documentAccessMirror'
 import { PUBLIC_METADATA_SELECT } from '../../../lib/documentMetadataSelect'
-import { AppError, handlePrismaError, ValidationError } from '../../../lib/errors'
+import { AppError, ConflictError, handlePrismaError, ValidationError } from '../../../lib/errors'
 import { upsertDocumentEditors } from '../../../lib/persistSnapshot'
-import { withUniqueSlug } from '../../../lib/slug'
+import {
+  claimUniqueSlugInTx,
+  isReservedRenameSlug,
+  normalizeCreateSlug,
+  normalizeSlug,
+  SlugHeldError,
+  withUniqueSlug
+} from '../../../lib/slug'
 import { isUuid } from '../../../lib/uuid'
+import { resolveActorViaApp } from '../../../lib/versionAttribution'
 import { encodeContent } from '../domain/encodeContent'
 import type { ApplyActor, CreateOutcome, TiptapDocJson } from '../types'
 
@@ -110,12 +117,26 @@ export const createDocumentWithContent = async (
   if (!encoded.ok) return { status: 'invalid-content', detail: encoded.detail }
 
   const data = Buffer.from(Y.encodeStateAsUpdate(encoded.scratch))
-  const newSlug = slugify(params.slug.toLowerCase(), { lower: true, strict: true })
+  const newSlug = params.uniqueSlug
+    ? normalizeCreateSlug(params.slug, documentId)
+    : normalizeSlug(params.slug)
+  if (!params.uniqueSlug) {
+    if (!newSlug) throw new ValidationError('Slug is required and cannot be empty')
+    if (isReservedRenameSlug(newSlug)) throw new ConflictError('This link name is reserved')
+  }
   const isPrivate = Boolean(params.isPrivate)
   const generalAccess = isPrivate ? ('invite' as const) : ('edit' as const)
 
   const write = (slug: string) =>
     prisma.$transaction(async (tx) => {
+      try {
+        await claimUniqueSlugInTx(tx, slug, documentId)
+      } catch (err) {
+        if (!params.uniqueSlug && err instanceof SlugHeldError) {
+          throw new ConflictError('A document with this slug already exists')
+        }
+        throw err
+      }
       const metadata = await tx.documentMetadata.create({
         data: {
           documentId,
@@ -132,6 +153,7 @@ export const createDocumentWithContent = async (
         select: PUBLIC_METADATA_SELECT
       })
       // Same attribution rule as the apply route in http/controller.ts.
+      const viaApp = resolveActorViaApp(params.actor)
       const versionRow = await tx.documents.create({
         data: {
           documentId,
@@ -139,7 +161,8 @@ export const createDocumentWithContent = async (
           data,
           commitMessage: '',
           trigger: params.actor ? 'mcp' : 'api',
-          triggeredBy: params.actor?.sub ?? null
+          triggeredBy: params.actor?.sub ?? null,
+          viaApp
         },
         select: { createdAt: true }
       })

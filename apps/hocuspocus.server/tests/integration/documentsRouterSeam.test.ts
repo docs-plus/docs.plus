@@ -214,3 +214,75 @@ describe('POST /api/documents/:documentId/duplicate (#820 gates)', () => {
     expect(readCalled).toBe(false)
   })
 })
+
+describe('GET /api/documents/:docName (#830 access request state)', () => {
+  test('attaches hasPendingRequest and cooldownUntil on 403 denied without leaking metadata, and myAccessRequest on 200 read-only docs', async () => {
+    const cooldown = new Date(Date.now() + 86_400_000)
+
+    // 1. Invite-only document -> signed-in stranger gets 403 denied + hasPendingRequest: true, zero title/owner/documentId.
+    const lockedPending = harness({ userId: STRANGER })
+    lockedPending.prisma.documentMetadata.findUnique = async () => ({
+      id: 1,
+      documentId: DOCUMENT_ID,
+      slug: 'secret-spec',
+      title: 'Top Secret Spec',
+      description: 'Private',
+      keywords: '',
+      ownerId: OWNER,
+      generalAccess: 'invite',
+      agentAccessPolicy: 'owner_only',
+      disableViewerExport: false,
+      allowVisitorCopy: true,
+      isPrivate: true,
+      readOnly: false,
+      deletedAt: null,
+      createdAt: new Date(),
+      updatedAt: new Date()
+    })
+    lockedPending.prisma.documentAccessRequest.findMany = async () => [
+      { status: 'pending', requestedRole: 'edit', cooldownUntil: null }
+    ]
+
+    const deniedRes = await lockedPending.server.get('/api/documents/secret-spec')
+    const deniedBody = await deniedRes.json()
+    expect(deniedRes.status).toBe(403)
+    expect(deniedBody.access).toBe('denied')
+    expect(deniedBody.hasPendingRequest).toBe(true)
+    expect(deniedBody.cooldownUntil).toBeNull()
+    expect(JSON.stringify(deniedBody)).not.toContain('Top Secret Spec')
+    expect(JSON.stringify(deniedBody)).not.toContain(DOCUMENT_ID)
+
+    // 2. Public view-only owned document -> signed-in viewer gets 200 with myAccessRequest cooldown state.
+    const viewOnly = harness({ userId: STRANGER })
+    viewOnly.prisma.documentMetadata.findUnique = async () => ({
+      id: 2,
+      documentId: DOCUMENT_ID,
+      slug: 'public-handbook',
+      title: 'Public Handbook',
+      description: '',
+      keywords: '',
+      ownerId: OWNER,
+      generalAccess: 'view',
+      agentAccessPolicy: 'owner_only',
+      disableViewerExport: false,
+      allowVisitorCopy: true,
+      isPrivate: false,
+      readOnly: true,
+      deletedAt: null,
+      createdAt: new Date(),
+      updatedAt: new Date()
+    })
+    viewOnly.prisma.documentAccessRequest.findMany = async () => [
+      { status: 'declined', requestedRole: 'edit', cooldownUntil: cooldown }
+    ]
+
+    const viewRes = await viewOnly.server.get('/api/documents/public-handbook')
+    const viewBody = await viewRes.json()
+    expect(viewRes.status).toBe(200)
+    expect(viewBody.data.myAccessRequest).toEqual({
+      status: 'declined',
+      requestedRole: 'edit',
+      cooldownUntil: cooldown.toISOString()
+    })
+  })
+})

@@ -87,12 +87,13 @@ export function createAdminRouter(deps: Partial<AdminRouterDeps> = {}): Hono {
     controller.getMcpUsage
   )
 
-  // Users directory & role management
+  // Users directory & role management (static paths before parameterized `:id`)
   admin.get(
     '/users',
     zValidator('query', listUsersQuerySchema, houseEnvelopeHook),
     controller.listUsers
   )
+  admin.get('/users/connected-apps', controller.getUserConnectedApps)
   admin.get(
     '/users/:id',
     zValidator('param', userIdParamSchema, houseEnvelopeHook),

@@ -201,3 +201,101 @@ describe('liveWrite Redis cross-replica write lease', () => {
     expect(evalCalls[1]).toEqual({ key: setKey, token: setToken })
   })
 })
+
+describe('liveWrite version stamp & viaApp lifecycle', () => {
+  const makeStampHarness = () => {
+    const ydoc = new Y.Doc()
+    const documents = new Map<string, Y.Doc>()
+    let disconnectContext: Record<string, unknown> | null = null
+    let liveContext: Record<string, unknown> | null = null
+
+    const hocuspocus = {
+      documents,
+      openDirectConnection: async (_id: string, context: Record<string, unknown>) => {
+        liveContext = context
+        documents.set('doc-stamp', ydoc)
+        return {
+          document: ydoc,
+          transact: async (fn: (doc: Y.Doc) => void) => {
+            fn(ydoc)
+          },
+          disconnect: async () => {
+            // Snapshot context at disconnect time (Hocuspocus v4 runs storeDocumentHooks here).
+            disconnectContext = { ...context }
+          }
+        }
+      }
+    } as unknown as Hocuspocus
+
+    const prisma = {
+      documentMetadata: {
+        findUnique: async () => ({
+          documentId: 'doc-stamp',
+          slug: 'stamp-doc',
+          ownerId: 'owner-1',
+          email: null,
+          deletedAt: null
+        })
+      },
+      documents: { findFirst: async () => ({ version: 1 }) }
+    } as unknown as PrismaClient
+
+    const writer = createLiveWrite({ hocuspocus, prisma, logger: silentLogger })
+    return {
+      writer,
+      getDisconnectContext: () => disconnectContext,
+      getLiveContext: () => liveContext
+    }
+  }
+
+  test('keeps versionViaApp and stamp intact during disconnect() on success, then scrubs after', async () => {
+    const { writer, getDisconnectContext, getLiveContext } = makeStampHarness()
+
+    const res = await writer.write('doc-stamp', {
+      stamp: {
+        name: 'MCP write',
+        trigger: 'mcp',
+        triggeredBy: 'user-1',
+        viaApp: 'Claude',
+        forceKey: 'req-1'
+      },
+      mutate: () => ({ ok: true })
+    })
+
+    expect(res.status).toBe('done')
+    expect(getDisconnectContext()).toMatchObject({
+      versionName: 'MCP write',
+      versionTrigger: 'mcp',
+      versionTriggeredBy: 'user-1',
+      versionViaApp: 'Claude',
+      versionForceKey: 'req-1'
+    })
+    expect(getLiveContext()?.versionName).toBeUndefined()
+    expect(getLiveContext()?.versionTrigger).toBeUndefined()
+    expect(getLiveContext()?.versionViaApp).toBeUndefined()
+    expect(getLiveContext()?.versionTriggeredBy).toBeNull()
+  })
+
+  test('scrubs versionViaApp and stamp before disconnect() when mutate refuses or throws', async () => {
+    const { writer, getDisconnectContext } = makeStampHarness()
+
+    await writer.write('doc-stamp', {
+      stamp: { trigger: 'mcp', triggeredBy: 'user-1', viaApp: 'ChatGPT', forceKey: 'req-2' },
+      mutate: () => ({ ok: false })
+    })
+    expect(getDisconnectContext()?.versionViaApp).toBeUndefined()
+    expect(getDisconnectContext()?.versionTrigger).toBeUndefined()
+    expect(getDisconnectContext()?.versionForceKey).toBeUndefined()
+
+    const failed = await writer.write('doc-stamp', {
+      stamp: { trigger: 'mcp', triggeredBy: 'user-1', viaApp: 'Claude', forceKey: 'req-3' },
+      mutate: () => {
+        throw new Error('boom')
+      }
+    })
+    expect(failed).toEqual({ status: 'persist-failed' })
+    expect(getDisconnectContext()?.versionViaApp).toBeUndefined()
+    expect(getDisconnectContext()?.versionTrigger).toBeUndefined()
+    expect(getDisconnectContext()?.versionForceKey).toBeUndefined()
+  })
+})

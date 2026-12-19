@@ -1,7 +1,11 @@
 import { z } from 'zod'
 
 import { parseBareHttpOrigin } from '../lib/httpOrigin'
+import { MAX_WS_MESSAGE_BYTES } from '../modules/document-content/types'
 import { CARD_KINDS } from '../modules/social-card/domain/cardRequest'
+
+// Active sync byte budgets must sit at least 1 MiB above MAX_WS_MESSAGE_BYTES (#836).
+export const MIN_WS_SYNC_BUDGET_BYTES = MAX_WS_MESSAGE_BYTES + 1024 * 1024
 
 const booleanString = z
   .string()
@@ -29,6 +33,18 @@ const positiveByteString = (defaultValue: string) => {
       return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback
     })
 }
+
+// Per-connection 60 s sync byte budget (#836). 0 keeps measure-only mode.
+const wsSyncBudgetBytes = z
+  .string()
+  .optional()
+  .transform((val) => (val === undefined || val.trim() === '' ? '0' : val.trim()))
+  .refine((val) => /^\d+$/.test(val), 'WS_SYNC_BUDGET_BYTES must be a non-negative integer')
+  .transform((val) => parseInt(val, 10))
+  .refine(
+    (val) => Number.isSafeInteger(val) && (val === 0 || val >= MIN_WS_SYNC_BUDGET_BYTES),
+    `WS_SYNC_BUDGET_BYTES must be 0 (disabled) or at least ${MIN_WS_SYNC_BUDGET_BYTES}`
+  )
 
 const commaSeparatedList = z
   .string()
@@ -169,6 +185,8 @@ export const envSchema = z.object({
   // @hocuspocus/extension-throttle treats banTime as MINUTES (banTime * 60 * 1000),
   // so keep this small — 60000 here would ban an IP for ~41.7 days.
   HOCUSPOCUS_THROTTLE_BANTIME: numericString('1'),
+  // Per-connection 60 s sync payload byte budget (#836). Default 0 (measure-only).
+  WS_SYNC_BUDGET_BYTES: wsSyncBudgetBytes,
 
   PERSIST_TO_LOCAL_STORAGE: booleanString,
   LOCAL_STORAGE_PATH: z.string().default('./temp'),

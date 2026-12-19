@@ -1,3 +1,4 @@
+import type { Database } from '@docs.plus/supabase_back/types'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 
 import { config } from '../config/env'
@@ -5,7 +6,9 @@ import { logger } from './logger'
 
 // Single memoized clients instead of per-call createClient across the codebase.
 
-/** Default per-request deadline for every Supabase call, `supabaseRest` included. */
+export type AppSupabaseClient = SupabaseClient<Database>
+
+/** Default per-request deadline for every Supabase call. */
 export const SUPABASE_FETCH_TIMEOUT_MS = 10_000
 
 // A caller-supplied signal wins, so the health probe keeps its own 2 s bound.
@@ -41,26 +44,26 @@ const timedFetch = (client: 'service-role' | 'anon'): typeof fetch => {
   return Object.assign(timed, { preconnect: fetch.preconnect })
 }
 
-let serviceRoleClient: SupabaseClient | null = null
+let serviceRoleClient: AppSupabaseClient | null = null
 /** Service-role client (bypasses RLS). Null if URL/key not configured. */
-export const getServiceRoleClient = (): SupabaseClient | null => {
-  if (serviceRoleClient) return serviceRoleClient
+export const getServiceRoleClient = (): AppSupabaseClient | null => {
   const { url, serviceRoleKey } = config.supabase
   if (!url || !serviceRoleKey) return null
-  serviceRoleClient = createClient(url, serviceRoleKey, {
+  if (serviceRoleClient) return serviceRoleClient
+  serviceRoleClient = createClient<Database>(url, serviceRoleKey, {
     auth: { persistSession: false },
     global: { fetch: timedFetch('service-role') }
   })
   return serviceRoleClient
 }
 
-let anonClient: SupabaseClient | null = null
+let anonClient: AppSupabaseClient | null = null
 /** Anon client (RLS-scoped); used for user-token verification. Null if unconfigured. */
-export const getAnonClient = (): SupabaseClient | null => {
-  if (anonClient) return anonClient
+export const getAnonClient = (): AppSupabaseClient | null => {
   const { url, anonKey } = config.supabase
   if (!url || !anonKey) return null
-  anonClient = createClient(url, anonKey, {
+  if (anonClient) return anonClient
+  anonClient = createClient<Database>(url, anonKey, {
     auth: { persistSession: false, autoRefreshToken: false },
     global: { fetch: timedFetch('anon') }
   })

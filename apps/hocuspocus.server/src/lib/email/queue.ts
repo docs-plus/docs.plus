@@ -12,7 +12,6 @@ import type { Queue } from 'bullmq'
 
 import { config } from '../../config/env'
 import type {
-  DocumentInviteEmailRequest,
   EmailDLQData,
   EmailGatewayHealth,
   EmailJobData,
@@ -31,6 +30,17 @@ export const EMAIL_DLQ_NAME = 'email-notifications-dlq'
 // 30 + 60 + 120 + 240 + 480 s: about 15 min of retries, so a short provider
 // outage heals on its own. Only a transient failure uses the ladder.
 export const EMAIL_JOB_ATTEMPTS = 6
+
+const EMAIL_JOB_PRIORITY: Record<EmailJobData['type'], 1 | 2> = {
+  notification: 1,
+  'document-invite': 1,
+  'access-request': 1,
+  'access-request-outcome': 1,
+  'ownership-transfer': 1,
+  'ownership-transfer-status': 1,
+  digest: 2,
+  generic: 2
+}
 
 /**
  * Deterministic id for payloads with no single business id (digests, new-doc alerts),
@@ -125,28 +135,13 @@ export async function queueEmail(data: EmailJobData, jobId?: string): Promise<Qu
 
   const id = jobId ?? randomUUID()
   await queue.add('send-email', data, {
-    priority: data.type === 'notification' || data.type === 'document-invite' ? 1 : 2,
+    priority: EMAIL_JOB_PRIORITY[data.type],
     jobId: id
   })
 
   emailLogger.debug({ jobId: id, type: data.type }, 'Email queued')
 
   return { jobId: id }
-}
-
-/** Enqueues a transactional document invitation email (zero raw tokens in job data). */
-export async function queueDocumentInviteEmail(
-  request: DocumentInviteEmailRequest,
-  jobId?: string
-): Promise<QueuedEmail> {
-  return queueEmail(
-    {
-      type: 'document-invite',
-      payload: request,
-      created_at: new Date().toISOString()
-    },
-    jobId
-  )
 }
 
 /** Queue & provider health (replaces deleted `emailGateway.getHealth`). */

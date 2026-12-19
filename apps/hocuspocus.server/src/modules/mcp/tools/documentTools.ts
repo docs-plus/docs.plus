@@ -56,7 +56,7 @@ const toToolResult = (result: DocumentOperationResult<Record<string, unknown>>):
 export const registerDocumentTools = (
   server: McpServer,
   deps: ServerFactoryDeps,
-  { caller, requestId, run, openDocument, loadContent }: ToolContext,
+  { caller, requestId, resolveViaApp, run, openDocument, loadContent }: ToolContext,
   options?: DocumentToolOptions
 ): void => {
   const ops = createDocumentOperations({
@@ -68,6 +68,7 @@ export const registerDocumentTools = (
     logger: deps.logger,
     openDocument,
     loadContent,
+    resolveViaApp,
     listDocuments: (args) => listDocuments(deps.prisma, args),
     createDocument: (args) =>
       createOwnedDocument(deps.prisma, { ...args, writeAccessMirror: options?.writeAccessMirror }),

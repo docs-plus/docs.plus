@@ -10,11 +10,11 @@ import { adminLogger } from '../../lib/logger'
 import { createRateLimitPolicy } from '../../lib/rateLimitPolicy'
 import { getRedisClient } from '../../lib/redis'
 import { createSingleFlight } from '../../lib/singleFlight'
+import { getServiceRoleClient } from '../../lib/supabase'
 import { isUuid } from '../../lib/uuid'
 import { TIMED_OUT, withinTimeout } from '../../lib/withinTimeout'
 import type { AdminAuditMeta } from '../../types/hono.types'
 import type { RedisClient } from '../../types/redis.types'
-import { getSupabaseClient } from '../utils/supabase'
 
 // Per-admin buckets keep admin reads/mutations independent from the public IP limiter.
 // Mutations fail closed when Redis is unavailable so sensitive actions cannot run unthrottled.
@@ -103,7 +103,7 @@ export function createAdminAuthMiddleware(deps?: Partial<AdminAuthDeps>): Middle
   const adminOriginAllowlist = deps?.adminOriginAllowlist ?? config.security.adminOriginAllowlist
   const verifyToken: typeof verifySupabaseTokenOutcome =
     deps?.verifyToken ?? ((token, opts) => verifySupabaseTokenOutcome(token, opts))
-  const resolveSupabaseClient = deps?.getSupabaseClient ?? (() => getSupabaseClient())
+  const resolveSupabaseClient = deps?.getSupabaseClient ?? (() => getServiceRoleClient())
   const resolveRedisClient = deps?.getRedisClient ?? (() => getRedisClient())
   const nowSec = deps?.nowSec ?? (() => Math.floor(Date.now() / 1000))
   const verifyDeadlineMs = deps?.verifyDeadlineMs ?? ADMIN_AUTH_VERIFY_DEADLINE_MS

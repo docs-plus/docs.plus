@@ -5,6 +5,7 @@
  */
 
 import { renderUnsubscribePage } from '@docs.plus/email-templates'
+import type { Database, Json } from '@docs.plus/supabase_back/types'
 import { zValidator } from '@hono/zod-validator'
 import { type Context, Hono, type MiddlewareHandler } from 'hono'
 import { z } from 'zod'
@@ -113,6 +114,23 @@ interface UnsubscribeResult {
   email?: string
   prev?: Record<string, unknown> | null
   error?: string
+}
+
+const stringOrUndefined = (value: unknown): string | undefined =>
+  typeof value === 'string' ? value : undefined
+
+function parseUnsubscribeResult(data: unknown): UnsubscribeResult {
+  if (!isRecord(data)) return { success: false }
+  return {
+    success: data.success === true,
+    user_id: stringOrUndefined(data.user_id),
+    action: stringOrUndefined(data.action),
+    action_description: stringOrUndefined(data.action_description),
+    message: stringOrUndefined(data.message),
+    email: stringOrUndefined(data.email),
+    prev: isRecord(data.prev) ? data.prev : data.prev === null ? null : undefined,
+    error: stringOrUndefined(data.error)
+  }
 }
 
 type UnsubscribeOutcome =
@@ -230,12 +248,12 @@ async function processUnsubscribe(
   if (payload === 'unconfigured') return { status: 'unconfigured' }
   if (!payload) return { status: 'invalid', message: INVALID_TOKEN_MESSAGE }
 
-  const rpcArgs: Record<string, unknown> = {
+  const rpcArgs: Database['public']['Functions']['apply_unsubscribe']['Args'] = {
     p_user_id: payload.uid,
     p_action: payload.act
   }
   if (payload.doc !== undefined) rpcArgs.p_document_id = payload.doc
-  if (payload.prev !== undefined) rpcArgs.p_prev = payload.prev
+  if (payload.prev !== undefined) rpcArgs.p_prev = payload.prev as Json
 
   const { data, error } = await supabase.rpc('apply_unsubscribe', rpcArgs)
   if (error) {
@@ -243,7 +261,7 @@ async function processUnsubscribe(
     return { status: 'failed' }
   }
 
-  const result = data as UnsubscribeResult
+  const result = parseUnsubscribeResult(data)
   if (result.success) {
     emailUnsubscribeActionsTotal.inc({ action: payload.act })
     void recordOptOutInRedis(getRedisClient(), payload.act)

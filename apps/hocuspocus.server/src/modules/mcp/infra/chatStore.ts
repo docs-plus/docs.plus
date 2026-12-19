@@ -1,6 +1,8 @@
-import type { SupabaseClient } from '@supabase/supabase-js'
+import { isAiAppProvenanceLabel } from '@docs.plus/app-trust'
+import type { Logger } from 'pino'
 
 import { parseLastVisitStamp } from '../../../lib/changeWindow'
+import type { AppSupabaseClient } from '../../../lib/supabase'
 import { parseCommentQuote } from '../domain/formatText'
 import type { ChatStore } from '../types'
 
@@ -15,12 +17,6 @@ const failed = (method: keyof ChatStore, error: { code?: string }): Error =>
 const embedded = <T>(value: T | T[] | null | undefined): T | null =>
   Array.isArray(value) ? (value[0] ?? null) : (value ?? null)
 
-interface RoomRow {
-  heading_id: string
-  last_activity_at: string | null
-  channel_message_counts: { message_count: number } | { message_count: number }[] | null
-}
-
 interface MessageRow {
   seq: number
   content: string | null
@@ -33,15 +29,14 @@ interface MessageRow {
   author: { username: string | null } | { username: string | null }[] | null
 }
 
-interface LastVisitRow {
-  last_connection_closed_at: string | null
-}
-
 /**
  * Service role, never the caller's token. The document gate in the tools decides access.
  * A room is keyed by (workspace_id, heading_id), so every query scopes to the document (#402).
  */
-export const createChatStore = (supabase: SupabaseClient): ChatStore => ({
+export const createChatStore = (
+  supabase: AppSupabaseClient,
+  logger?: Pick<Logger, 'warn'>
+): ChatStore => ({
   listRooms: async (documentId) => {
     const { data, error } = await supabase
       .from('channels')
@@ -51,7 +46,7 @@ export const createChatStore = (supabase: SupabaseClient): ChatStore => ({
       .is('deleted_at', null)
       .limit(MAX_ROOMS)
     if (error) throw failed('listRooms', error)
-    return ((data ?? []) as RoomRow[]).map((row) => ({
+    return (data ?? []).map((row) => ({
       sectionId: row.heading_id,
       messageCount: embedded(row.channel_message_counts)?.message_count ?? 0,
       lastActivityAt: row.last_activity_at
@@ -68,7 +63,7 @@ export const createChatStore = (supabase: SupabaseClient): ChatStore => ({
       .is('deleted_at', null)
       .maybeSingle()
     if (error) throw failed('findRoom', error)
-    return (data as { id: string } | null)?.id ?? null
+    return data?.id ?? null
   },
 
   readThread: async (documentId, channelId, { beforeSeq, limit }) => {
@@ -106,7 +101,7 @@ export const createChatStore = (supabase: SupabaseClient): ChatStore => ({
   },
 
   // The webapp's first-send shape (`persistChatMessage`), so the feed and triggers treat it alike.
-  postMessage: async ({ id, channelId, userId, content, html }) => {
+  postMessage: async ({ id, channelId, userId, content, html, appBrand }) => {
     const { data, error } = await supabase
       .from('messages')
       .insert({
@@ -121,7 +116,26 @@ export const createChatStore = (supabase: SupabaseClient): ChatStore => ({
       .select('seq')
       .single()
     if (error) throw failed('postMessage', error)
-    return { seq: Number((data as { seq: number }).seq) }
+
+    // Best-effort brand provenance (#899): the chat row already committed with via_agent: true,
+    // and all 5 chat read RPCs fall back to 'AI' if this insert ever fails transiently.
+    const verifiedBrand = isAiAppProvenanceLabel(appBrand) ? appBrand : 'AI'
+    try {
+      const { error: provenanceError } = await supabase.from('message_agent_provenance').insert({
+        message_id: id,
+        app_brand: verifiedBrand
+      })
+      if (provenanceError) {
+        logger?.warn(
+          { code: provenanceError.code, messageId: id },
+          'Failed to record message agent provenance'
+        )
+      }
+    } catch {
+      logger?.warn({ messageId: id }, 'Failed to record message agent provenance')
+    }
+
+    return { seq: Number(data.seq) }
   },
 
   // Mirrors `readDigestLastVisitsSingle` filters (`workspace_id`, `member_id`, `left_at is null`)
@@ -135,7 +149,6 @@ export const createChatStore = (supabase: SupabaseClient): ChatStore => ({
       .is('left_at', null)
       .maybeSingle()
     if (error) throw failed('readLastVisit', error)
-    const row = data as LastVisitRow | null
-    return parseLastVisitStamp(row?.last_connection_closed_at)
+    return parseLastVisitStamp(data?.last_connection_closed_at)
   }
 })

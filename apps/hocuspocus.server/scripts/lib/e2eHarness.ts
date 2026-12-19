@@ -91,7 +91,7 @@ export interface Servers {
  * Both entry points on free ports, so parallel runs cannot collide. Log levels
  * are turned down because a passing run's output is the assertion list.
  */
-export const spawnServers = (): Servers => {
+export const spawnServers = (extraEnv: Record<string, string> = {}): Servers => {
   const wsPort = freePort()
   const internalPort = freePort()
   const restPort = freePort()
@@ -106,7 +106,8 @@ export const spawnServers = (): Servers => {
     HOCUSPOCUS_INTERNAL_HTTP_PORT: String(internalPort),
     HOCUSPOCUS_INTERNAL_HTTP_HOST: '127.0.0.1',
     HOCUSPOCUS_INTERNAL_URL: `http://127.0.0.1:${internalPort}`,
-    APP_PORT: String(restPort)
+    APP_PORT: String(restPort),
+    ...extraEnv
   }
 
   const spawn = (entry: string) =>

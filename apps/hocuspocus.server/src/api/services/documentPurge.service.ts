@@ -4,7 +4,8 @@ import type { Prisma, PrismaClient } from '../../generated/prisma/client'
 import { type DocumentAccessEvent, publishDocumentAccessEvent } from '../../lib/accessRealtime'
 import { resolveSlugDocumentId } from '../../lib/documentId'
 import { documentsServiceLogger as purgeLogger } from '../../lib/logger'
-import { forgetPadCards } from '../../lib/padLinkCards'
+import { forgetPadCards, forgetPadCardsForSlugs } from '../../lib/padLinkCards'
+import { normalizeSlug } from '../../lib/slug'
 import { deleteDocumentMedia } from './media.service'
 
 // Three explicit purge scopes — no unguarded default arm:
@@ -99,15 +100,22 @@ export async function purgeDocumentFootprint(
   })
 
   // Row delete, tombstone and epoch bump share a transaction, because the delete frees
-  // the slug. A draft opened in the gap would derive this document's id, and let a
-  // stale IndexedDB mirror sync the erased content back.
+  // the slug and cascades old link-name aliases. A draft opened in the gap would derive
+  // this document's id, and let a stale IndexedDB mirror sync the erased content back.
   const deleteWhere = buildDeleteWhere(documentId, scope)
-  const count = await prisma.$transaction(
+  const { count, slugsToForget } = await prisma.$transaction(
     async (tx) => {
+      // Read historical aliases BEFORE deleteMany cascades them so every erased name's
+      // epoch is bumped and every link card cache generation is invalidated.
+      const aliases = await tx.documentSlugAlias.findMany({
+        where: { documentId },
+        select: { slug: true }
+      })
+
       const { count } = await tx.documentMetadata.deleteMany({
         where: deleteWhere
       })
-      if (count === 0) return 0
+      if (count === 0) return { count: 0, slugsToForget: [] }
 
       // Above the derived-id check on purpose: a random-id document takes the warn
       // return below, and it is just as resurrectable by a client already holding the
@@ -119,32 +127,44 @@ export async function purgeDocumentFootprint(
         update: {}
       })
 
-      // One key for the read, the derivation and the bump. `updateDocument` and the store
-      // worker can both persist an un-normalized slug, and `resolveDraftDocumentId` reads
-      // the epoch normalized. Keying the bump off the raw slug lands it where nothing
-      // reads it, and the next visitor re-derives the erased id.
-      const {
-        slug: key,
-        epoch: current,
-        documentId: derivedId
-      } = await resolveSlugDocumentId(tx, slug)
+      const rawSlugs = [slug, ...aliases.map((alias) => alias.slug)]
+      const seenNormalized = new Set<string>()
+      let bumpedAnyEpoch = false
 
-      // Detects only: a non-derived id means the base slug stays unbumped, so this
-      // warns, it does not repair.
-      if (derivedId !== documentId) {
-        purgeLogger.warn(
-          { documentId, slug },
-          'Purged document id is not derived from its slug; epoch not bumped'
-        )
-        return count
+      for (const candidateSlug of rawSlugs) {
+        const normalized = normalizeSlug(candidateSlug)
+        if (!normalized || seenNormalized.has(normalized)) continue
+        seenNormalized.add(normalized)
+
+        // One key for the read, the derivation and the bump. `updateDocument` and the store
+        // worker can both persist an un-normalized slug, and `resolveDraftDocumentId` reads
+        // the epoch normalized. Keying the bump off the raw slug lands it where nothing
+        // reads it, and the next visitor re-derives the erased id.
+        const {
+          slug: key,
+          epoch: current,
+          documentId: derivedId
+        } = await resolveSlugDocumentId(tx, candidateSlug)
+
+        if (derivedId !== documentId) continue
+
+        await tx.documentSlugEpoch.upsert({
+          where: { slug: key },
+          create: { slug: key, epoch: current + 1 },
+          update: { epoch: { increment: 1 } }
+        })
+        bumpedAnyEpoch = true
       }
 
-      await tx.documentSlugEpoch.upsert({
-        where: { slug: key },
-        create: { slug: key, epoch: current + 1 },
-        update: { epoch: { increment: 1 } }
-      })
-      return count
+      // Detects only: a non-derived id means no historical slug derived it, so this warns.
+      if (!bumpedAnyEpoch) {
+        purgeLogger.warn(
+          { documentId, slug, aliasCount: aliases.length },
+          'Purged document id is not derived from its slug or aliases; epoch not bumped'
+        )
+      }
+
+      return { count, slugsToForget: [...new Set(rawSlugs.filter(Boolean))] }
     },
     // The reaper is hourly and background, so both bounds favour finishing over failing
     // fast — the opposite of the save path's. Prisma's 2s/5s defaults are a deadline the
@@ -152,7 +172,9 @@ export async function purgeDocumentFootprint(
     // version rows. A P2028 re-runs an already-erased footprint into the same wall.
     { maxWait: 10_000, timeout: 30_000 }
   )
-  // An admin purge erases a live pad, and the freed slug may name a new one.
-  if (count > 0) void forgetPadCards(slug)
+  // An admin purge erases a live pad, and any freed slug or alias may name a new one.
+  if (count > 0) {
+    void forgetPadCardsForSlugs(slugsToForget, forgetPadCards)
+  }
   return { purged: count }
 }

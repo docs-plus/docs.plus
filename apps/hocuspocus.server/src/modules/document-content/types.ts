@@ -1,3 +1,4 @@
+import type { AiAppProvenanceLabel } from '@docs.plus/app-trust'
 import type { Hocuspocus } from '@hocuspocus/server'
 import type { JSONContent } from '@tiptap/core'
 import type { Logger } from 'pino'
@@ -109,13 +110,7 @@ export type EncodeOutcome =
 export const DOCUMENT_BUSY_CODE = 'DOCUMENT_BUSY'
 export const NOT_CONFIRMED_CODE = 'SAVE_NOT_CONFIRMED'
 
-/**
- * Sent by `contentClient.apply` when routing to a registered room owner. A replica
- * that no longer holds the room refuses with 412 `ROOM_NOT_LOADED` before calling
- * `openDirectConnection`, avoiding a cold duplicate `Y.Doc` load.
- */
-export const REQUIRE_LOADED_HEADER = 'x-require-loaded'
-export const ROOM_NOT_LOADED_CODE = 'ROOM_NOT_LOADED'
+export { REQUIRE_LOADED_HEADER, ROOM_NOT_LOADED_CODE } from '../../lib/internalHop'
 
 /**
  * `busy`: the per-document lock was still held at the deadline, so nothing was
@@ -167,6 +162,8 @@ export type ContentReadOutcome =
 export interface ApplyActor {
   sub: string
   email?: string
+  /** Verified OAuth app brand label for MCP writes (`'Claude' | 'ChatGPT' | 'AI'`). */
+  viaApp?: AiAppProvenanceLabel
 }
 
 interface ApplyRequestBase {
@@ -186,6 +183,8 @@ export interface VersionStamp {
   name?: string
   trigger: NonNullable<StoreDocumentContext['versionTrigger']>
   triggeredBy: string | null
+  /** Verified OAuth app brand label for MCP saves (`'Claude' | 'ChatGPT' | 'AI'`); null/absent otherwise. */
+  viaApp?: AiAppProvenanceLabel | null
   forceKey?: string
 }
 

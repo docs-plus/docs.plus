@@ -71,7 +71,11 @@ export async function fanOutContentChange(params: FanOutContentChangeParams): Pr
       occupantUserIds: occupancy.userIds
     })
 
-    const { data, error } = await client.rpc('notify_document_content_change', rpcParams)
+    const { data, error } = await client.rpc('notify_document_content_change', {
+      ...rpcParams,
+      p_actor_id: rpcParams.p_actor_id ?? undefined,
+      p_only_user: rpcParams.p_only_user ?? undefined
+    })
 
     if (error) {
       contentChangeFanoutTotal.inc({ outcome: 'error' })

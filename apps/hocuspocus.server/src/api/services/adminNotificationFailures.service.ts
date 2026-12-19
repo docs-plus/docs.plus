@@ -1,6 +1,8 @@
+import type { Json } from '@docs.plus/supabase_back/types'
+
 import { isRecord } from '../../lib/isRecord'
 import { maskEmail } from '../../lib/maskEmail'
-import type { AdminSupabaseClient } from '../utils/supabase'
+import type { AppSupabaseClient } from '../../lib/supabase'
 
 export interface DisableFailedSubsParams {
   minFailures: number
@@ -30,13 +32,13 @@ export type UnsuppressBouncedUserResult =
   | { status: 'error'; error: unknown }
 
 export async function disableFailedSubscriptions(
-  client: AdminSupabaseClient,
+  client: AppSupabaseClient,
   params: DisableFailedSubsParams
 ): Promise<{ error: unknown } | { result: DisableFailedSubsResult }> {
   const { data, error } = await client.rpc('disable_failed_subscriptions', {
     p_min_failures: params.minFailures,
     p_error_pattern: params.errorPattern,
-    p_subscription_ids: params.subscriptionIds
+    p_subscription_ids: params.subscriptionIds ?? undefined
   })
   if (error) return { error }
 
@@ -50,11 +52,11 @@ export async function disableFailedSubscriptions(
 }
 
 export async function deleteInactiveSubscriptions(
-  client: AdminSupabaseClient,
+  client: AppSupabaseClient,
   subscriptionIds: string[] | null
 ): Promise<{ error: unknown } | { result: DeleteInactiveSubsResult }> {
   const { data, error } = await client.rpc('delete_inactive_push_subscriptions', {
-    p_subscription_ids: subscriptionIds
+    p_subscription_ids: subscriptionIds ?? undefined
   })
   if (error) return { error }
 
@@ -73,7 +75,7 @@ export async function deleteInactiveSubscriptions(
  * rows intact for audit history and returns `not_found` for missing or erased accounts.
  */
 export async function unsuppressBouncedUser(
-  client: AdminSupabaseClient,
+  client: AppSupabaseClient,
   userId: string,
   now: Date = new Date()
 ): Promise<UnsuppressBouncedUserResult> {
@@ -87,7 +89,7 @@ export async function unsuppressBouncedUser(
   if (!user || user.deleted_at !== null) return { status: 'not_found' }
 
   const rawPrefs = user.notification_preferences
-  const currentPrefs: Record<string, unknown> = isRecord(rawPrefs) ? { ...rawPrefs } : {}
+  const currentPrefs: Record<string, Json | undefined> = isRecord(rawPrefs) ? { ...rawPrefs } : {}
 
   const clearedBounceInfo = 'email_bounce_info' in currentPrefs
   const previousEmailEnabled = currentPrefs.email_enabled === true
@@ -113,14 +115,14 @@ export async function unsuppressBouncedUser(
   return {
     status: 'ok',
     user_id: userId,
-    email_reenabled_at: (updated.email_reenabled_at as string | null) ?? reenabledAt,
+    email_reenabled_at: updated.email_reenabled_at ?? reenabledAt,
     cleared_bounce_info: clearedBounceInfo,
     previous_email_enabled: previousEmailEnabled,
     masked_email: typeof user.email === 'string' && user.email ? maskEmail(user.email) : null
   }
 }
 
-export async function listRecentPushActivity(supabase: AdminSupabaseClient, limit: number) {
+export async function listRecentPushActivity(supabase: AppSupabaseClient, limit: number) {
   const { data, error } = await supabase
     .from('push_subscriptions')
     .select('id, user_id, device_name, platform, is_active, failed_count, last_used_at, created_at')

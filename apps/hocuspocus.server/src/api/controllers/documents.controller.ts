@@ -8,15 +8,18 @@ import {
 import { sendNewDocumentNotification } from '../../lib/email/newDocumentEmail'
 import * as instrument from '../../lib/instrument'
 import { getJoinedDocumentIds } from '../../lib/joinedDocuments'
+import { type ReadLiveSnapshot, readLiveSnapshot } from '../../lib/liveSnapshotClient'
 import { documentsControllerLogger } from '../../lib/logger'
 import { getOwnerProfile } from '../../lib/profiles'
 import { enqueueTrashPurge } from '../../lib/trashPurgeQueue'
 import { createDocumentWithContent } from '../../modules/document-content'
 import { attachCard, wantsCard } from '../../modules/social-card'
 import type {
+  CheckSlugQueryInput,
   CreateDocumentInput,
   DocumentQueryInput,
   DocumentTitlesQueryInput,
+  RenameSlugInput,
   SetDocumentFavoriteInput,
   TrashPurgeInput,
   TrashRestoreInput,
@@ -41,6 +44,7 @@ export interface DocumentsControllerDeps {
   getOwnerProfile: typeof getOwnerProfile
   enqueueTrashPurge?: typeof enqueueTrashPurge
   largeDecodeWaitMs?: number
+  readLiveSnapshot?: ReadLiveSnapshot
 }
 
 export interface DocumentsHandlers {
@@ -57,6 +61,8 @@ export interface DocumentsHandlers {
   setDocumentFavorite: DocumentHandler
   touchDocumentOpened: DocumentHandler
   duplicateDocument: DocumentHandler
+  checkDocumentSlug: DocumentHandler
+  renameDocumentSlug: DocumentHandler
 }
 
 const getValidJson = <T>(c: AppContext): T => (c.req as any).valid('json') as T
@@ -83,6 +89,74 @@ const getDocumentTitles = async (c: AppContext): Promise<Response> => {
     return ok(c, titles)
   } catch (error) {
     return handleError(c, error, { count: ids.length })
+  }
+}
+
+const EMPTY_CALLER_ACCESS_REQUEST_STATE = {
+  hasPendingRequest: false,
+  cooldownUntil: null,
+  myAccessRequest: null
+} as const
+
+const readCallerAccessRequestState = async (
+  prisma: AppContext['var']['prisma'],
+  documentId: string,
+  requesterId: string | undefined,
+  isAnonymous: boolean | undefined
+): Promise<{
+  hasPendingRequest: boolean
+  cooldownUntil: string | null
+  myAccessRequest: {
+    status: 'pending' | 'declined'
+    requestedRole: 'edit' | 'comment' | 'view'
+    cooldownUntil: string | null
+  } | null
+}> => {
+  if (!requesterId || isAnonymous) {
+    return { ...EMPTY_CALLER_ACCESS_REQUEST_STATE }
+  }
+  try {
+    const now = new Date()
+    const rows = await prisma.documentAccessRequest.findMany({
+      where: {
+        documentId,
+        requesterUserId: requesterId,
+        OR: [{ status: 'pending' }, { status: 'declined', cooldownUntil: { gt: now } }]
+      },
+      select: { status: true, requestedRole: true, cooldownUntil: true },
+      orderBy: { createdAt: 'desc' },
+      take: 5
+    })
+    const pending = rows.find((row) => row.status === 'pending')
+    if (pending && pending.requestedRole !== 'full') {
+      return {
+        hasPendingRequest: true,
+        cooldownUntil: null,
+        myAccessRequest: {
+          status: 'pending',
+          requestedRole: pending.requestedRole,
+          cooldownUntil: null
+        }
+      }
+    }
+    const activeCooldown = rows.find(
+      (row) => row.status === 'declined' && row.cooldownUntil && row.cooldownUntil > now
+    )
+    if (activeCooldown && activeCooldown.cooldownUntil && activeCooldown.requestedRole !== 'full') {
+      const iso = activeCooldown.cooldownUntil.toISOString()
+      return {
+        hasPendingRequest: false,
+        cooldownUntil: iso,
+        myAccessRequest: {
+          status: 'declined',
+          requestedRole: activeCooldown.requestedRole,
+          cooldownUntil: iso
+        }
+      }
+    }
+    return { ...EMPTY_CALLER_ACCESS_REQUEST_STATE }
+  } catch {
+    return { ...EMPTY_CALLER_ACCESS_REQUEST_STATE }
   }
 }
 
@@ -119,21 +193,45 @@ const getDocumentBySlug = async (c: AppContext): Promise<Response> => {
     })
 
     if (resolution.status !== 'allow') {
-      return deniedAccessResponse(c, resolution) ?? authUnavailableResponse(c)
+      const requestState =
+        resolution.status === 'denied' && requesterId && !user?.is_anonymous
+          ? await readCallerAccessRequestState(
+              prisma,
+              doc.documentId,
+              requesterId,
+              user?.is_anonymous
+            )
+          : undefined
+      return deniedAccessResponse(c, resolution, requestState) ?? authUnavailableResponse(c)
     }
 
-    const withCardDoc = await attachCard({
-      prisma,
-      doc,
-      req: c.req,
-      kinds: config.socialCard.kinds,
-      withCard
-    })
+    // Reload survival for read-only in-pad request CTAs: only for signed-in view/comment on owned docs.
+    const shouldLoadMyRequest =
+      Boolean(doc.ownerId) &&
+      Boolean(requesterId) &&
+      !user?.is_anonymous &&
+      (resolution.effectiveRole === 'view' || resolution.effectiveRole === 'comment')
+
+    // Skip social-card attachment on old link names: GSSP immediately 307-redirects.
+    const shouldAttachCard = withCard && !doc.matchedAlias
+    const [withCardDoc, myRequestState] = await Promise.all([
+      attachCard({
+        prisma,
+        doc,
+        req: c.req,
+        kinds: config.socialCard.kinds,
+        withCard: shouldAttachCard
+      }),
+      shouldLoadMyRequest
+        ? readCallerAccessRequestState(prisma, doc.documentId, requesterId, user?.is_anonymous)
+        : Promise.resolve(null)
+    ])
     return ok(c, {
       ...withCardDoc,
       generalAccess: resolution.generalAccess,
       effectiveRole: resolution.effectiveRole,
-      storedGrantRole: resolution.storedGrantRole
+      storedGrantRole: resolution.storedGrantRole,
+      ...(shouldLoadMyRequest ? { myAccessRequest: myRequestState?.myAccessRequest ?? null } : {})
     })
   } catch (error) {
     return handleError(c, error, { docName })
@@ -439,7 +537,7 @@ const touchDocumentOpened = async (c: AppContext): Promise<Response> => {
 const DUPLICATE_BUSY_RETRY_SECONDS = '10'
 
 const buildDuplicateDocument =
-  (largeDecodeWaitMs?: number): DocumentHandler =>
+  (largeDecodeWaitMs?: number, liveSnapshotReader?: ReadLiveSnapshot): DocumentHandler =>
   async (c: AppContext): Promise<Response> => {
     const prisma = c.get('prisma')
     const documentId = c.req.param('documentId')
@@ -454,8 +552,15 @@ const buildDuplicateDocument =
         documentId,
         requesterId,
         user?.email,
-        largeDecodeWaitMs
+        largeDecodeWaitMs,
+        liveSnapshotReader
       )
+      if (result.status === 'unavailable') {
+        return authUnavailableResponse(c)
+      }
+      if (result.status === 'forbidden') {
+        return fail(c, 403, 'FORBIDDEN', 'Duplicating this document is disabled')
+      }
       if (result.status === 'not-found') {
         return fail(c, 404, 'NOT_FOUND', 'Document not found')
       }
@@ -474,6 +579,82 @@ const buildDuplicateDocument =
     }
   }
 
+const slugErrorResponse = (
+  c: AppContext,
+  result:
+    | { status: 'invalid'; message: string }
+    | { status: 'not-found' }
+    | { status: 'forbidden' }
+    | { status: 'document-private' }
+): Response => {
+  switch (result.status) {
+    case 'invalid':
+      return fail(c, 400, 'VALIDATION_ERROR', result.message)
+    case 'not-found':
+      return fail(c, 404, 'NOT_FOUND', 'Document not found')
+    case 'forbidden':
+      return fail(c, 403, 'FORBIDDEN', 'Only the document owner can rename this link')
+    case 'document-private':
+      return fail(c, 409, 'DOCUMENT_PRIVATE', 'Private documents cannot have a custom link name')
+  }
+}
+
+const checkDocumentSlug = async (c: AppContext): Promise<Response> => {
+  const prisma = c.get('prisma')
+  const documentId = c.req.param('documentId')
+  if (documentId === undefined) return fail(c, 400, 'VALIDATION_ERROR', 'Missing document id')
+  const { name } = getValidQuery<CheckSlugQueryInput>(c)
+  const requesterId = c.get('userId') as string
+
+  try {
+    const result = await documentsService.checkDocumentSlugAvailability(
+      prisma,
+      documentId,
+      requesterId,
+      name
+    )
+    if (result.status !== 'ok') return slugErrorResponse(c, result)
+    c.header('Cache-Control', 'private, no-store')
+    return ok(c, { name: result.name, status: result.availability })
+  } catch (error) {
+    return handleError(c, error, { documentId })
+  }
+}
+
+const renameDocumentSlug = async (c: AppContext): Promise<Response> => {
+  const prisma = c.get('prisma')
+  const documentId = c.req.param('documentId')
+  if (documentId === undefined) return fail(c, 400, 'VALIDATION_ERROR', 'Missing document id')
+  const { name } = getValidJson<RenameSlugInput>(c)
+  const requesterId = c.get('userId') as string
+
+  try {
+    const result = await documentsService.renameDocumentSlug(prisma, documentId, requesterId, name)
+    switch (result.status) {
+      case 'invalid':
+      case 'not-found':
+      case 'forbidden':
+      case 'document-private':
+        return slugErrorResponse(c, result)
+      case 'slug-reserved':
+        return fail(c, 409, 'SLUG_RESERVED', 'docs.plus uses this word. Pick another.')
+      case 'slug-taken':
+        return fail(c, 409, 'SLUG_TAKEN', 'This link name is already taken')
+      case 'alias-limit':
+        return fail(
+          c,
+          409,
+          'ALIAS_LIMIT',
+          'This document has reached the maximum number of old link names'
+        )
+      case 'ok':
+        return ok(c, { slug: result.slug, previousSlug: result.previousSlug })
+    }
+  } catch (error) {
+    return handleError(c, error, { documentId })
+  }
+}
+
 export const createDocumentsController = (deps: DocumentsControllerDeps): DocumentsHandlers => ({
   getDocumentTitles,
   getDocumentBySlug,
@@ -487,11 +668,14 @@ export const createDocumentsController = (deps: DocumentsControllerDeps): Docume
   restoreTrash,
   setDocumentFavorite,
   touchDocumentOpened,
-  duplicateDocument: buildDuplicateDocument(deps.largeDecodeWaitMs)
+  duplicateDocument: buildDuplicateDocument(deps.largeDecodeWaitMs, deps.readLiveSnapshot),
+  checkDocumentSlug,
+  renameDocumentSlug
 })
 
 export const defaultDocumentsController = createDocumentsController({
   notifyNewDocument: sendNewDocumentNotification,
   getOwnerProfile,
-  enqueueTrashPurge
+  enqueueTrashPurge,
+  readLiveSnapshot
 })

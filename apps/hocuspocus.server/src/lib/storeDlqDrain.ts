@@ -106,13 +106,14 @@ export async function drainStoreDeadLetterQueue({
 
     if (disposition === 'replay' && state) {
       await enqueueStoreDocument({
-        jobId: buildStoreJobId(data.documentName, state),
+        jobId: buildStoreJobId(data.documentName, state, data.context?.versionForceKey),
         documentName: data.documentName,
         state,
         context: data.context,
         commitMessage: data.commitMessage ?? '',
         trigger: data.trigger,
         triggeredBy: data.triggeredBy,
+        viaApp: data.viaApp,
         contributors: data.contributors
       })
     }

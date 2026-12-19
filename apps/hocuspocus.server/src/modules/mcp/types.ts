@@ -1,3 +1,4 @@
+import type { AiAppProvenanceLabel } from '@docs.plus/app-trust'
 import type { CallToolResult } from '@modelcontextprotocol/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { JSONContent } from '@tiptap/core'
@@ -117,6 +118,9 @@ export interface FormatChangesInput {
   maxChars?: number
 }
 
+/** Resolves an MCP OAuth `client_id` to its verified provenance brand label (`'Claude' | 'ChatGPT' | 'AI'`). */
+export type ResolveAppLabel = (clientId: string) => Promise<AiAppProvenanceLabel>
+
 export interface ServerFactoryDeps {
   prisma: PrismaClient
   logger: Logger
@@ -125,6 +129,8 @@ export interface ServerFactoryDeps {
   usage: RecordUsage
   /** Null when Supabase is not configured; chat tools refuse and `get_changes` requires `since`. */
   chat: ChatStore | null
+  /** Optional bounded-TTL OAuth brand resolver; defaults to `'AI'` when omitted. */
+  resolveAppLabel?: ResolveAppLabel
   computeChanges: ComputeDocumentChanges
   retentionDays: number
   /** `PUBLIC_RESTAPI_URL`, origin only, used to distinguish docs.plus media uploads (#695). */
@@ -141,6 +147,8 @@ export interface DocumentToolOptions {
 export interface ToolContext {
   caller: Caller
   requestId?: string
+  /** Memoized per-request OAuth brand resolution for MCP writes and chat posts (#899). */
+  resolveViaApp: () => Promise<AiAppProvenanceLabel>
   /** Budget, refusal, one log line and one usage count around each call. */
   run: <A>(
     tool: string,
@@ -183,6 +191,8 @@ export interface DocumentOperationsPorts {
   logger: Logger
   openDocument: (slug: string, need: 'read' | 'write') => Promise<DocumentRecord>
   loadContent: (doc: DocumentRecord) => Promise<JSONContent>
+  /** Resolves the caller's verified OAuth brand label (`'Claude' | 'ChatGPT' | 'AI'`) for writes. */
+  resolveViaApp?: () => Promise<AiAppProvenanceLabel>
   listDocuments: (args: {
     scope: 'mine' | 'public'
     callerId: string
@@ -353,6 +363,8 @@ export interface ChatStore {
     userId: string
     content: string
     html: string
+    /** Verified OAuth brand label recorded in `public.message_agent_provenance`. Defaults to `'AI'`. */
+    appBrand?: AiAppProvenanceLabel
   }) => Promise<{ seq: number }>
   /** Service-role reader for a member's `Last left` stamp on one document (#345). */
   readLastVisit: (documentId: string, memberId: string) => Promise<Date | null>

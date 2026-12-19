@@ -6,8 +6,7 @@ import type {
   onAuthenticatePayload,
   onStatelessPayload
 } from '@hocuspocus/server'
-import { Server } from '@hocuspocus/server'
-import { Hono } from 'hono'
+import { Hocuspocus } from '@hocuspocus/server'
 
 import { ensureDraftDocumentMetadata } from './api/services/documents.service'
 import { config } from './config/env'
@@ -15,13 +14,16 @@ import HocuspocusConfig from './config/hocuspocus.config'
 import { clientAuthorsExtension } from './extensions/client-authors.extension'
 import { contributorsExtension } from './extensions/contributors.extension'
 import { syncBytesExtension } from './extensions/syncBytes.extension'
+import { createBaseInternalApp } from './http/internalApp'
 import { isConnectionEvicted, isRoomSealed } from './lib/accessRealtime'
 import { verifyServiceRole, verifySupabaseTokenOutcome } from './lib/auth'
+import { startBunHocuspocusServer } from './lib/bunHocuspocusServer'
 import { firstEditOwner } from './lib/documentAccess'
 import { mirrorOwnedDocumentAccessBestEffort } from './lib/documentAccessMirror'
 import { countActiveConnections } from './lib/health'
 import { historySection, wsHistoryReadPort } from './lib/history-stateless'
 import { captureUnknown } from './lib/instrument'
+import { createLiveSnapshotApp } from './lib/liveSnapshotRoute'
 import { loadedStateBytes } from './lib/loadedStateBytes'
 import { wsLogger } from './lib/logger'
 import {
@@ -42,6 +44,7 @@ import {
   wsAuthRejectionsTotal,
   wsAwarenessFramesDroppedTotal,
   wsAwarenessUpdatesTotal,
+  wsBackpressureDropsTotal,
   wsCloseCodeLabel,
   wsConnectionsTotal,
   wsDisconnectsTotal,
@@ -161,18 +164,27 @@ const firstEditMetadataExtension = {
     draftMetadataEnsured.add(document)
     try {
       const { ownerId, email } = firstEditOwner(context?.user)
-      const created = await ensureDraftDocumentMetadata(prisma, {
+      const anchored = await ensureDraftDocumentMetadata(prisma, {
         documentId: documentName,
         slug,
         ownerId,
         email
       })
-      if (created && ownerId) {
-        // Mirror every owned document into public.document_access for RLS parity.
-        void mirrorOwnedDocumentAccessBestEffort({ documentId: documentName, ownerId })
-        // Every peer in the room, the creator included, holds a stale ownerId null.
-        document.broadcastStateless(JSON.stringify({ type: 'owner', ownerId }))
-        wsLogger.info({ documentName, ownerId }, 'First edit stamped owner')
+      if (anchored.created) {
+        if (ownerId) {
+          // Mirror every owned document into public.document_access for RLS parity.
+          void mirrorOwnedDocumentAccessBestEffort({ documentId: documentName, ownerId })
+          // Every peer in the room, the creator included, holds a stale ownerId null.
+          document.broadcastStateless(JSON.stringify({ type: 'owner', ownerId }))
+          wsLogger.info({ documentName, ownerId }, 'First edit stamped owner')
+        }
+        if (anchored.renamed && anchored.slug) {
+          document.broadcastStateless(JSON.stringify({ type: 'draftSlug', slug: anchored.slug }))
+          wsLogger.info(
+            { documentName, requestedSlug: slug, assignedSlug: anchored.slug },
+            'First edit reassigned held draft slug'
+          )
+        }
       }
     } catch (err) {
       wsLogger.warn({ err, documentName }, 'First-edit metadata anchor failed')
@@ -215,8 +227,8 @@ const roomRegistryExtension = roomRegistry
     }
   : null
 
-// Bound right after `initWsOps` (strictly before `server.listen()`) so `wsProtocol`
-// can be constructed ahead of `serverConfig` without a TDZ forward reference.
+// Bound right after `initWsOps` (strictly before `startBunHocuspocusServer`) so
+// `wsProtocol` can be constructed ahead of `hocuspocus` without a TDZ forward reference.
 let revertOp: WsRoomProtocolPorts['revertVersion'] | null = null
 
 const wsProtocol: WsRoomProtocol = createWsRoomProtocol({
@@ -244,11 +256,11 @@ const wsProtocol: WsRoomProtocol = createWsRoomProtocol({
   captureUnknown
 })
 
-const baseConfig = HocuspocusConfig({ isDraining: () => lifecycle.isDraining() })
-const serverConfig = {
-  ...baseConfig,
+const base = HocuspocusConfig({ isDraining: () => lifecycle.isDraining() })
+const hocuspocus = new Hocuspocus({
+  ...base.hocuspocusConfig,
   extensions: [
-    ...baseConfig.extensions,
+    ...base.hocuspocusConfig.extensions,
     metricsExtension,
     syncBytesExtension,
     contributorsExtension,
@@ -269,17 +281,15 @@ const serverConfig = {
   },
 
   onAuthenticate: (payload: onAuthenticatePayload) => wsProtocol.onAuthenticate(payload)
-}
-
-const server = new Server(serverConfig, { maxPayload: MAX_WS_MESSAGE_BYTES })
+})
 
 // Content injection and version ops both have to run where the live Y.Doc is, so
 // the WS process serves their internal endpoints beside /metrics. REST reaches
 // them over the docker network via HOCUSPOCUS_INTERNAL_URL; Traefik never routes
-// this port. Wired strictly before `server.listen()` so `wsProtocol` holds a
-// live revert op before the socket accepts its first connection.
+// this port. Wired strictly before listening so `wsProtocol` holds a live revert
+// op before the socket accepts its first connection.
 const contentApply = documentContent.initWsApply({
-  hocuspocus: server.hocuspocus,
+  hocuspocus,
   prisma,
   redis: roomRegistryRedis,
   verifyServiceRole,
@@ -288,7 +298,7 @@ const contentApply = documentContent.initWsApply({
 })
 
 const documentVersionOps = documentVersions.initWsOps({
-  hocuspocus: server.hocuspocus,
+  hocuspocus,
   prisma,
   redis: roomRegistryRedis,
   verifyServiceRole,
@@ -297,38 +307,33 @@ const documentVersionOps = documentVersions.initWsOps({
 revertOp = (documentId, targetVersion, params) =>
   documentVersionOps.ops.revertOp(documentId, targetVersion, params)
 
-// Hocuspocus 3.4.4 onDisconnect carries no close code, so read it on the socket (#729).
-// Bun 1.4.4 sends 1009 over maxPayload but reports 1006 to the server's close event;
-// the error code is the only trace. The ws package ships no types here.
-type ClosableSocket = {
-  once(event: 'close', listener: (code: number) => void): void
-  once(event: 'error', listener: (error: { code?: unknown } | undefined) => void): void
-}
-server.webSocketServer.on('connection', (socket: ClosableSocket) => {
-  let refusedCode: number | undefined
-  socket.once('error', (error) => {
-    if (error?.code === 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH') refusedCode = 1009
-  })
-  socket.once('close', (code) =>
-    wsDisconnectsTotal.inc({ code: wsCloseCodeLabel(refusedCode ?? code) })
-  )
-})
-
 // Read live counts at scrape time rather than tracking inc/dec, which drifts up
 // forever: a load that failed before unload, or a socket rejected pre-auth whose
 // onDisconnect never fires. The count is shared, so ws_active_connections and
 // /health/websocket can never report different numbers.
-setActiveDocumentsProvider(() => server.hocuspocus.documents.size)
-setActiveConnectionsProvider(() => countActiveConnections(server.hocuspocus))
+setActiveDocumentsProvider(() => hocuspocus.documents.size)
+setActiveConnectionsProvider(() => countActiveConnections(hocuspocus))
 // A room with no entry yet counts 0, so a load in flight never inflates the sum.
 setLoadedStateProvider(function* () {
-  for (const document of server.hocuspocus.documents.values()) {
+  for (const document of hocuspocus.documents.values()) {
     yield loadedStateBytes.get(document) ?? 0
   }
 })
 seedWsAlertSeries()
 
-server.listen()
+const wsServer = startBunHocuspocusServer({
+  hocuspocus,
+  port: base.port,
+  maxPayloadLength: MAX_WS_MESSAGE_BYTES,
+  healthHandler: base.createHealthHandler(hocuspocus),
+  onClose: (code) => {
+    wsDisconnectsTotal.inc({ code: wsCloseCodeLabel(code) })
+  },
+  onBackpressureDrop: () => {
+    wsBackpressureDropsTotal.inc()
+    wsLogger.warn('Closing WebSocket connection: send backpressure limit exceeded')
+  }
+})
 
 if (!config.hocuspocus.sectionChangeLine) {
   wsLogger.info('Section change line reads disabled (DOC_SECTION_CHANGE_LINE=false)')
@@ -336,26 +341,33 @@ if (!config.hocuspocus.sectionChangeLine) {
 
 wsLogger.info({
   msg: '🚀 WebSocket Server started successfully',
-  port: baseConfig.port,
+  port: wsServer.port,
   environment: config.app.env,
-  url: `ws://localhost:${baseConfig.port}`,
-  maxPayload: server.webSocketServer.options.maxPayload,
+  url: `ws://localhost:${wsServer.port}`,
+  maxPayload: wsServer.maxPayloadLength,
+  syncBudgetBytes: config.hocuspocus.syncBudgetBytes,
   bun: Bun.version
 })
 
-// Hono's route() copies a sub-app's routes but not its notFound handler. An
-// unknown internal path would therefore fall to the framework default (plain
-// text) unless the house envelope is re-declared on the parent.
-const internalApp = new Hono()
+const liveSnapshotApp = createLiveSnapshotApp({
+  hocuspocus,
+  verifyServiceRole,
+  logger: wsLogger.child({ module: 'live-snapshot' })
+})
+
+// Hono's route() copies a sub-app's routes but not its notFound handler;
+// `createBaseInternalApp` declares the house 404/500 envelope once on the parent.
+const internalApp = createBaseInternalApp({
+  logger: wsLogger,
+  errorLabel: 'Internal HTTP threw'
+})
 // These routes run in the WS process, beside the live Y.Doc, so they are the ones
 // most able to stall other people's typing. Registered before the routes, or Hono
 // never wraps them. The /metrics arm below stays ahead of this dispatch.
 internalApp.use('*', httpMetricsMiddleware())
 internalApp.route('/', contentApply.app)
 internalApp.route('/', documentVersionOps.app)
-internalApp.notFound((c) =>
-  c.json({ success: false, error: { message: 'Not found', code: 'NOT_FOUND' } }, 404)
-)
+internalApp.route('/', liveSnapshotApp)
 
 // Dedicated internal port (NOT 4001 — that's the WS server's own port; a second
 // listener there is a fatal EADDRINUSE). Off the Traefik route.
@@ -395,7 +407,7 @@ wsLogger.info({
 
 const roomRegistryHeartbeat = roomRegistry
   ? setInterval(() => {
-      const loaded = [...server.hocuspocus.documents.keys()]
+      const loaded = [...hocuspocus.documents.keys()]
       if (loaded.length === 0) return
       void roomRegistry.refreshMany(loaded)
     }, documentContent.ROOM_OWNER_HEARTBEAT_MS)
@@ -435,8 +447,8 @@ const lifecycle = createProcessLifecycle({
   onShutdown: async ({ exitCode }) => {
     wsLogger.info(
       {
-        documentsLoaded: server.hocuspocus.getDocumentsCount(),
-        activeConnections: countActiveConnections(server.hocuspocus)
+        documentsLoaded: hocuspocus.getDocumentsCount(),
+        activeConnections: countActiveConnections(hocuspocus)
       },
       'Draining WebSocket server...'
     )
@@ -447,7 +459,7 @@ const lifecycle = createProcessLifecycle({
     // De-advertise live rooms immediately so REST stops routing new internal hops
     // to this draining replica while WS rooms flush and unload.
     if (roomRegistry) {
-      await roomRegistry.unregisterMany([...server.hocuspocus.documents.keys()])
+      await roomRegistry.unregisterMany([...hocuspocus.documents.keys()])
     }
 
     // Hold the port open while /health answers 503 so Traefik stops routing new
@@ -456,19 +468,24 @@ const lifecycle = createProcessLifecycle({
       await new Promise((resolve) => setTimeout(resolve, DRAIN_WAIT_MS))
     }
 
+    // Stop accepting new upgrades while active sockets stay open for flush and unload.
+    wsServer.stopAccepting()
+
     // A rejection is caught here, not rethrown. The outer catch flushes Sentry
     // but skips the queue, DB and Redis close below — the tail this bound exists
     // to reach. A hang and a throw have to end the same way.
     const destroyOutcome = await withinTimeout(
-      server
+      hocuspocus
         .destroy()
         .then(() => null)
-        .catch((err: unknown) => err ?? new Error('server.destroy() rejected')),
+        .catch((err: unknown) => err ?? new Error('hocuspocus.destroy() rejected')),
       SERVER_DESTROY_TIMEOUT_MS
     )
 
-    if (roomRegistry && server.hocuspocus.documents.size > 0) {
-      await roomRegistry.unregisterMany([...server.hocuspocus.documents.keys()])
+    await wsServer.closeAll()
+
+    if (roomRegistry && hocuspocus.documents.size > 0) {
+      await roomRegistry.unregisterMany([...hocuspocus.documents.keys()])
     }
 
     if (destroyOutcome === TIMED_OUT) {
@@ -476,8 +493,8 @@ const lifecycle = createProcessLifecycle({
       wsLogger.error(
         {
           timeoutMs: SERVER_DESTROY_TIMEOUT_MS,
-          documentsLoaded: server.hocuspocus.getDocumentsCount(),
-          activeConnections: countActiveConnections(server.hocuspocus)
+          documentsLoaded: hocuspocus.getDocumentsCount(),
+          activeConnections: countActiveConnections(hocuspocus)
         },
         'WebSocket server did not stop in time — continuing shutdown so queues, DB and Sentry still close'
       )

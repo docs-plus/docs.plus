@@ -33,7 +33,7 @@ import {
 import { createDocumentsRouter } from '../../src/api/routers/documents.router'
 import { updateDocumentFlags } from '../../src/api/services/adminDocuments.service'
 import * as documentPurgeService from '../../src/api/services/documentPurge.service'
-import { getDocumentTitles } from '../../src/api/services/documents.service'
+import { getDocumentTitles, softDeleteDocument } from '../../src/api/services/documents.service'
 import { searchDocuments } from '../../src/api/services/documentSearch.service'
 import { config } from '../../src/config/env'
 import { LARGE_DECODE_BYTES, largeDecodeGate } from '../../src/lib/largeDecodeGate'
@@ -1344,23 +1344,28 @@ describe('Documents API', () => {
     })
 
     test('prevents an anonymous Supabase session from claiming ownerId or setting locks on create', async () => {
-      let upsertArgs: any
-      let upserted = 0
       const anonPrisma = createMockPrisma() as any
-      anonPrisma.documentMetadata.upsert = async (data: any) => {
-        upserted += 1
-        upsertArgs = data
+      let createdArgs: any
+      let writes = 0
+      anonPrisma.documentMetadata.findUnique = async () => null
+      anonPrisma.documentMetadata.create = async (args: any) => {
+        writes += 1
+        createdArgs = args.data
         return {
           id: 1,
           documentId: 'anon-doc-1',
-          slug: data.create.slug,
-          title: data.create.title,
+          slug: args.data.slug,
+          title: args.data.title,
           description: '',
           keywords: '',
-          ownerId: data.create.ownerId,
+          ownerId: args.data.ownerId,
           readOnly: false,
           isPrivate: false
         }
+      }
+      anonPrisma.documentMetadata.update = async () => {
+        writes += 1
+        return {}
       }
 
       const anonApp = new Hono()
@@ -1394,7 +1399,7 @@ describe('Documents API', () => {
       const lockedData = await lockedRes.json()
       expect(lockedRes.status).toBe(400)
       expect(lockedData.error).toHaveProperty('code', 'VALIDATION_ERROR')
-      expect(upserted).toBe(0)
+      expect(writes).toBe(0)
 
       const openRes = await anonServer.put('/api/documents/anon-doc-1', {
         title: 'Anon Draft'
@@ -1402,11 +1407,9 @@ describe('Documents API', () => {
       const openData = await openRes.json()
       expect(openRes.status).toBe(200)
       expect(openData.success).toBe(true)
-      expect(upsertArgs.create.ownerId).toBeNull()
-      for (const payload of [upsertArgs.update, upsertArgs.create]) {
-        expect(payload).not.toHaveProperty('readOnly')
-        expect(payload).not.toHaveProperty('isPrivate')
-      }
+      expect(createdArgs.ownerId).toBeNull()
+      expect(createdArgs).not.toHaveProperty('readOnly')
+      expect(createdArgs).not.toHaveProperty('isPrivate')
     })
 
     // Without the owner refusal, anyone could retitle a document someone owns.
@@ -1475,14 +1478,14 @@ describe('Documents API', () => {
         isPrivate: false
       })
       let capturedUpdate: any
-      mockPrisma.documentMetadata.upsert = async (data: any) => {
-        capturedUpdate = data.update
+      mockPrisma.documentMetadata.update = async (args: any) => {
+        capturedUpdate = args.data
         return {
           id: 1,
           documentId: 'abc123',
           ownerId: 'user-123',
-          isPrivate: data.update.isPrivate,
-          readOnly: data.update.readOnly,
+          isPrivate: args.data.isPrivate,
+          readOnly: args.data.readOnly,
           keywords: ''
         }
       }
@@ -1520,15 +1523,15 @@ describe('Documents API', () => {
         title: 'Spec'
       })
       let capturedUpdate: any
-      mockPrisma.documentMetadata.upsert = async (data: any) => {
-        capturedUpdate = data.update
+      mockPrisma.documentMetadata.update = async (args: any) => {
+        capturedUpdate = args.data
         return {
           id: 1,
           documentId: 'abc123',
           ownerId: 'user-123',
-          generalAccess: data.update.generalAccess,
+          generalAccess: args.data.generalAccess,
           isPrivate: false,
-          readOnly: data.update.readOnly,
+          readOnly: args.data.readOnly,
           keywords: ''
         }
       }
@@ -1577,14 +1580,14 @@ describe('Documents API', () => {
         deletedAt: null,
         title: 'Edit Doc'
       })
-      mockPrisma.documentMetadata.upsert = async (data: any) => {
-        events.push(`prisma:upsert:${data.update.generalAccess}`)
+      mockPrisma.documentMetadata.update = async (args: any) => {
+        events.push(`prisma:upsert:${args.data.generalAccess}`)
         return {
           id: 1,
           documentId: 'edit-doc-1',
           slug: 'edit-doc',
           ownerId: 'user-123',
-          generalAccess: data.update.generalAccess,
+          generalAccess: args.data.generalAccess,
           isPrivate: false,
           readOnly: true,
           keywords: ''
@@ -1603,14 +1606,14 @@ describe('Documents API', () => {
       events.length = 0
       mirrorWrites.length = 0
       mockPrisma.documentMetadata.findUnique = async () => null
-      mockPrisma.documentMetadata.upsert = async (data: any) => {
-        events.push(`prisma:create:${data.create.generalAccess}`)
+      mockPrisma.documentMetadata.create = async (args: any) => {
+        events.push(`prisma:create:${args.data.generalAccess}`)
         return {
           id: 2,
           documentId: 'new-ro-doc',
-          slug: data.create.slug,
+          slug: args.data.slug,
           ownerId: 'user-123',
-          generalAccess: data.create.generalAccess,
+          generalAccess: args.data.generalAccess,
           isPrivate: false,
           readOnly: true,
           keywords: ''
@@ -1665,14 +1668,14 @@ describe('Documents API', () => {
       mockPrisma.documentGrant.findMany = async () => [
         { userId: GRANTEE_ID, role: 'edit', expiresAt: null }
       ]
-      mockPrisma.documentMetadata.upsert = async (data: any) => {
+      mockPrisma.documentMetadata.update = async (args: any) => {
         events.push('prisma:upsert')
         return {
           id: 1,
           documentId: 'legacy-priv-1',
           slug: 'shared-doc',
           ownerId: 'user-123',
-          generalAccess: data.update.generalAccess,
+          generalAccess: args.data.generalAccess,
           isPrivate: true,
           readOnly: false,
           keywords: ''
@@ -1785,7 +1788,10 @@ describe('Documents API', () => {
     })
 
     test('should handle database error when updating document', async () => {
-      mockPrisma.documentMetadata.upsert = async () => {
+      mockPrisma.documentMetadata.create = async () => {
+        throw new Error('Database update error')
+      }
+      mockPrisma.documentMetadata.update = async () => {
         throw new Error('Database update error')
       }
 
@@ -1921,6 +1927,79 @@ describe('Documents API', () => {
       })
       expect(captured.where).toEqual({ documentId: 'abc123' })
       expect(captured.data.deletedAt).toBeInstanceOf(Date)
+    })
+
+    test('softDeleteDocument enqueues cancelled ownership-transfer emails post-commit and never fails soft-delete on queue errors', async () => {
+      serviceRoleClient = {
+        from: () => ({
+          upsert: async () => ({ error: null })
+        })
+      }
+      mockPrisma.documentMetadata.findUnique = async () => ({
+        ownerId: 'user-123',
+        generalAccess: 'invite',
+        isPrivate: true,
+        readOnly: false,
+        slug: 'my-doc',
+        title: 'My Doc'
+      })
+      mockPrisma.documentMetadata.update = async (args: any) => ({
+        id: 1,
+        documentId: 'abc123',
+        deletedAt: args.data.deletedAt
+      })
+      mockPrisma.documentOwnershipTransfer = {
+        findMany: async () => [
+          {
+            id: 'tr-soft-del-1',
+            fromOwnerId: 'user-123',
+            toUserId: 'user-456',
+            toEmail: 'target@example.com'
+          }
+        ],
+        updateMany: async () => ({ count: 1 })
+      }
+
+      const queued: Array<{ job: unknown; jobId?: string }> = []
+      const res = await softDeleteDocument(mockPrisma, 'abc123', 'user-123', {
+        readActorProfile: async () => ({
+          id: 'user-123',
+          avatar_url: null,
+          avatar_updated_at: null,
+          full_name: 'Alice Owner',
+          display_name: 'Alice'
+        }),
+        enqueueEmail: async (job, jobId) => {
+          queued.push({ job, jobId })
+          return { jobId: jobId ?? 'job-1' }
+        }
+      })
+
+      expect(res).toEqual({ authorized: true })
+      expect(queued).toHaveLength(1)
+      expect(queued[0]!.jobId).toBe('doc-owner-transfer-cancelled-tr-soft-del-1')
+      expect(queued[0]!.job).toMatchObject({
+        type: 'ownership-transfer-status',
+        payload: {
+          transferId: 'tr-soft-del-1',
+          recipientUserId: 'user-456',
+          recipientEmail: 'target@example.com',
+          documentId: 'abc123',
+          documentTitle: 'My Doc',
+          documentSlug: 'my-doc',
+          status: 'cancelled',
+          actorName: 'Alice'
+        }
+      })
+
+      // Queue failure must never fail the soft-delete mutation.
+      const resOnError = await softDeleteDocument(mockPrisma, 'abc123', 'user-123', {
+        readActorProfile: async () => null,
+        enqueueEmail: async () => {
+          throw new Error('redis down')
+        }
+      })
+      expect(resOnError).toEqual({ authorized: true })
     })
 
     test('soft-delete fails closed with 503 and skips Prisma when mirror is unavailable', async () => {
@@ -2183,7 +2262,9 @@ describe('Documents API', () => {
     ]) {
       test(`non-owner can duplicate a ${variant.label} into an owned copy`, async () => {
         const sourceBytes = Buffer.from([1, 2, 3, 4])
-        mockPrisma.documentMetadata.findUnique = async () => variant.source
+        mockPrisma.documentMetadata.findUnique = async (args: {
+          where?: { documentId?: string }
+        }) => (args?.where?.documentId ? variant.source : null)
         mockPrisma.documents.findFirst = async () => ({ data: sourceBytes })
 
         let metaCreate: { data: Record<string, unknown> } | undefined
@@ -2244,15 +2325,18 @@ describe('Documents API', () => {
 
     test('owner duplicate creates a copy with reset flags, media-less bytes unchanged', async () => {
       const sourceBytes = Buffer.from([1, 2, 3, 4])
-      mockPrisma.documentMetadata.findUnique = async () => ({
-        ownerId: 'user-123',
-        title: 'My Notes',
-        description: 'desc',
-        keywords: 'a,b',
-        isPrivate: true,
-        readOnly: true,
-        deletedAt: null
-      })
+      mockPrisma.documentMetadata.findUnique = async (args: { where?: { documentId?: string } }) =>
+        args?.where?.documentId
+          ? {
+              ownerId: 'user-123',
+              title: 'My Notes',
+              description: 'desc',
+              keywords: 'a,b',
+              isPrivate: true,
+              readOnly: true,
+              deletedAt: null
+            }
+          : null
       mockPrisma.documents.findFirst = async () => ({ data: sourceBytes })
 
       let metaCreate: any
@@ -2323,13 +2407,18 @@ describe('Documents API', () => {
           })
         )
         // Non-owner duplicating a public pad owned by someone else.
-        mockPrisma.documentMetadata.findUnique = async () => ({
-          ownerId: 'user-456',
-          title: 'Media',
-          isPrivate: false,
-          readOnly: false,
-          deletedAt: null
-        })
+        mockPrisma.documentMetadata.findUnique = async (args: {
+          where?: { documentId?: string }
+        }) =>
+          args?.where?.documentId
+            ? {
+                ownerId: 'user-456',
+                title: 'Media',
+                isPrivate: false,
+                readOnly: false,
+                deletedAt: null
+              }
+            : null
         mockPrisma.documents.findFirst = async () => ({
           data: Buffer.from(Y.encodeStateAsUpdate(source))
         })
@@ -2858,18 +2947,35 @@ describe('Documents API', () => {
       for (const url of urls) await card(url)
       for (const url of urls) expect(await card(url)).toMatchObject({ title: TITLE, cached: true })
 
-      serviceRoleClient = { from: () => ({ upsert: async () => ({ error: null }) }) }
+      serviceRoleClient = {
+        from: () => ({
+          upsert: async () => ({ error: null }),
+          select: () => ({
+            eq: () => ({
+              order: () => ({
+                range: async () => ({ data: [], error: null })
+              }),
+              is: () => ({
+                order: () => ({
+                  range: async () => ({ data: [], error: null })
+                })
+              })
+            })
+          })
+        })
+      }
       mockPrisma.documentMetadata.findUnique = async () => ({
+        slug: 'launch-plan',
         ownerId: 'user-123',
         readOnly: false,
         isPrivate: false
       })
-      mockPrisma.documentMetadata.upsert = async (data: any) => ({
+      mockPrisma.documentMetadata.update = async (args: any) => ({
         id: 1,
         documentId: 'abc123',
         slug: 'launch-plan',
         ownerId: 'user-123',
-        isPrivate: data.update.isPrivate,
+        isPrivate: args.data.isPrivate,
         readOnly: false,
         keywords: ''
       })

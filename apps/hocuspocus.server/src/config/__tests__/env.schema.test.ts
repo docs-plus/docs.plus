@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { envSchema } from '../env.schema'
+import { envSchema, MIN_WS_SYNC_BUDGET_BYTES } from '../env.schema'
 
 const REQUIRED_ENV = {
   DATABASE_URL: 'postgresql://postgres:postgres@localhost:5432/postgres',
@@ -162,6 +162,40 @@ describe('envSchema', () => {
         const parsed = envSchema.safeParse({ ...REQUIRED_ENV, DOC_SECTION_CHANGE_LINE: on })
         expect(parsed.success).toBe(true)
         if (parsed.success) expect(parsed.data.DOC_SECTION_CHANGE_LINE).toBe(true)
+      }
+    })
+  })
+
+  describe('WS_SYNC_BUDGET_BYTES', () => {
+    test('defaults to 0 (measure-only) when unset, blank, or zero', () => {
+      for (const value of [undefined, '', '   ', '0']) {
+        const parsed = envSchema.safeParse({ ...REQUIRED_ENV, WS_SYNC_BUDGET_BYTES: value })
+        expect(parsed.success).toBe(true)
+        if (parsed.success) expect(parsed.data.WS_SYNC_BUDGET_BYTES).toBe(0)
+      }
+    })
+
+    test('accepts integer budgets at or above MIN_WS_SYNC_BUDGET_BYTES', () => {
+      for (const value of [String(MIN_WS_SYNC_BUDGET_BYTES), String(32 * 1024 * 1024)]) {
+        const parsed = envSchema.safeParse({ ...REQUIRED_ENV, WS_SYNC_BUDGET_BYTES: value })
+        expect(parsed.success).toBe(true)
+        if (parsed.success) expect(parsed.data.WS_SYNC_BUDGET_BYTES).toBe(Number(value))
+      }
+    })
+
+    test('rejects positive budgets below the floor and non-integer values', () => {
+      const invalid = [
+        '1',
+        String(1024 * 1024),
+        String(MIN_WS_SYNC_BUDGET_BYTES - 1),
+        '-1',
+        '32MiB',
+        '17825792.5',
+        'abc'
+      ]
+      for (const value of invalid) {
+        const parsed = envSchema.safeParse({ ...REQUIRED_ENV, WS_SYNC_BUDGET_BYTES: value })
+        expect(parsed.success).toBe(false)
       }
     })
   })

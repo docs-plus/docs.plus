@@ -1,11 +1,13 @@
+import type { AiAppProvenanceLabel } from '@docs.plus/app-trust'
 import type { Hocuspocus } from '@hocuspocus/server'
 import type { Logger } from 'pino'
 
 import type { PrismaClient } from '../../generated/prisma/client'
 import type { VerifyServiceRole } from '../../http/serviceRole'
+import type { LoadMaskedAiAuthorIds } from '../../lib/aiProvenanceMask'
 import type { GetOwnerProfiles, ProfileLite } from '../../lib/profiles'
 import type { MachineVersionTrigger, RedisClient, VersionTrigger } from '../../types'
-import type { ReadFormat, TiptapDocJson } from '../document-content/types'
+import type { ReadFormat, RoomRegistryReader, TiptapDocJson } from '../document-content/types'
 
 // Re-exported so this stays the module's single type surface: the trigger
 // vocabulary is shared with the store hook, the rest with the content module.
@@ -108,6 +110,8 @@ export interface VersionListItem {
   name: string | null
   trigger: VersionTrigger | null
   triggeredBy: ProfileLite | null
+  /** Verified OAuth app brand for MCP saves, server-masked to `'AI'` when the author opted in. */
+  viaApp: AiAppProvenanceLabel | null
   contributors: ProfileLite[]
   createdAt: Date
 }
@@ -172,6 +176,13 @@ export interface InitDeps {
   serviceRoleKey: string | null
   wsOpsBaseUrl: string
   getOwnerProfiles: GetOwnerProfiles
+  loadMaskedAiAuthorIds?: LoadMaskedAiAuthorIds
+  /** Optional shared Redis client for multi-replica room-owner routing. */
+  redis?: RedisClient | null
+  /** Optional explicit peer allowlist for non-DNS multi-replica topologies. */
+  allowedPeerUrls?: readonly string[]
+  /** Optional shared room-owner reader (shares DNS allowlist cache across REST clients). */
+  roomRegistry?: RoomRegistryReader
 }
 
 export interface InitWsOpsDeps {

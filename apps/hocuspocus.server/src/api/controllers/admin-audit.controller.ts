@@ -1,5 +1,6 @@
 import { discardEmailDlqEntry, listEmailDlqEntries, replayEmailDlqEntry } from '../../lib/email/dlq'
 import { adminLogger } from '../../lib/logger'
+import { getServiceRoleClient } from '../../lib/supabase'
 import type {
   AdminReasonBody,
   AuditEmailBouncesQuery,
@@ -24,11 +25,10 @@ import * as ghost from '../services/adminGhostAccounts.service'
 import * as mediaStorage from '../services/adminMediaStorage.service'
 import * as notificationFailures from '../services/adminNotificationFailures.service'
 import * as stale from '../services/adminStaleDocuments.service'
-import { getSupabaseClient } from '../utils/supabase'
 import { rpcRoute, valid } from './admin-helpers'
 
 export async function getPushRecentActivity(c: AppContext) {
-  const supabase = getSupabaseClient()
+  const supabase = getServiceRoleClient()
   if (!supabase) return c.json({ error: 'Supabase not configured' }, 500)
 
   const { limit } = valid<PushActivityQuery>(c, 'query')
@@ -56,7 +56,7 @@ export const getEmailBounces = rpcRoute({
   rpc: 'get_email_bounces',
   args: (c) => {
     const { bounceType, days, limit } = valid<AuditEmailBouncesQuery>(c, 'query')
-    return { p_bounce_type: bounceType ?? null, p_days: days, p_limit: limit }
+    return { p_bounce_type: bounceType ?? undefined, p_days: days, p_limit: limit }
   },
   fallback: [],
   logMsg: 'Failed to get email bounces',
@@ -102,7 +102,7 @@ export async function bulkDeleteStaleDocuments(c: AppContext) {
 }
 
 export async function listMediaStorage(c: AppContext) {
-  const supabase = getSupabaseClient()
+  const supabase = getServiceRoleClient()
   if (!supabase) return c.json({ error: 'Supabase not configured' }, 500)
 
   const result = await mediaStorage.listMediaStorage(
@@ -119,7 +119,7 @@ export async function listMediaStorage(c: AppContext) {
 }
 
 export async function disableFailedSubscriptions(c: AppContext) {
-  const supabase = getSupabaseClient()
+  const supabase = getServiceRoleClient()
   if (!supabase) return c.json({ error: 'Supabase not configured' }, 500)
 
   try {
@@ -151,7 +151,7 @@ export async function disableFailedSubscriptions(c: AppContext) {
 }
 
 export async function deleteInactiveSubscriptions(c: AppContext) {
-  const supabase = getSupabaseClient()
+  const supabase = getServiceRoleClient()
   if (!supabase) return c.json({ error: 'Supabase not configured' }, 500)
 
   try {
@@ -250,7 +250,7 @@ export const discardEmailDlqJob = (c: AppContext) =>
   })
 
 export async function unsuppressBouncedUser(c: AppContext) {
-  const supabase = getSupabaseClient()
+  const supabase = getServiceRoleClient()
   if (!supabase) return c.json({ error: 'Supabase not configured' }, 500)
 
   try {
@@ -291,7 +291,7 @@ export async function unsuppressBouncedUser(c: AppContext) {
 }
 
 export async function getGhostAccounts(c: AppContext) {
-  const adminAuth = getSupabaseClient()
+  const adminAuth = getServiceRoleClient()
   if (!adminAuth) return c.json({ error: 'Supabase not configured' }, 500)
 
   try {
@@ -312,7 +312,7 @@ export async function getGhostAccounts(c: AppContext) {
 }
 
 export async function getGhostAccountsSummary(c: AppContext) {
-  const adminAuth = getSupabaseClient()
+  const adminAuth = getServiceRoleClient()
   if (!adminAuth) return c.json({ error: 'Supabase not configured' }, 500)
 
   try {
@@ -325,7 +325,7 @@ export async function getGhostAccountsSummary(c: AppContext) {
 }
 
 export async function getGhostDeletionImpact(c: AppContext) {
-  const supabase = getSupabaseClient()
+  const supabase = getServiceRoleClient()
   if (!supabase) return c.json({ error: 'Supabase not configured' }, 500)
 
   try {
@@ -343,7 +343,7 @@ export async function getGhostDeletionImpact(c: AppContext) {
 }
 
 async function eraseSingleAccount(c: AppContext, mode: 'ghost' | 'owner_request') {
-  const adminAuth = getSupabaseClient()
+  const adminAuth = getServiceRoleClient()
   if (!adminAuth) return c.json({ error: 'Supabase not configured' }, 500)
 
   try {
@@ -389,7 +389,7 @@ export const deleteGhostAccount = (c: AppContext) => eraseSingleAccount(c, 'ghos
 export const deleteUserAccount = (c: AppContext) => eraseSingleAccount(c, 'owner_request')
 
 export async function bulkDeleteGhostAccounts(c: AppContext) {
-  const adminAuth = getSupabaseClient()
+  const adminAuth = getServiceRoleClient()
   if (!adminAuth) return c.json({ error: 'Supabase not configured' }, 500)
 
   try {
@@ -421,7 +421,7 @@ export async function bulkDeleteGhostAccounts(c: AppContext) {
 }
 
 export async function resendGhostConfirmation(c: AppContext) {
-  const adminAuth = getSupabaseClient()
+  const adminAuth = getServiceRoleClient()
   if (!adminAuth) return c.json({ error: 'Supabase not configured' }, 500)
 
   try {
@@ -446,7 +446,7 @@ export async function resendGhostConfirmation(c: AppContext) {
 }
 
 export async function cleanupAnonymousSessions(c: AppContext) {
-  const adminAuth = getSupabaseClient()
+  const adminAuth = getServiceRoleClient()
   if (!adminAuth) return c.json({ error: 'Supabase not configured' }, 500)
 
   try {

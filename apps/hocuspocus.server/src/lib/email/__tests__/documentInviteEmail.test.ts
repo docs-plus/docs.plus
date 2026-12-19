@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 
-import { verifyEmailInviteToken } from '../../../modules/document-sharing/domain/inviteTokens'
+import {
+  verifyEmailInviteToken,
+  verifyOwnershipTransferToken
+} from '../../../modules/document-sharing/domain/inviteTokens'
 import type { EmailDLQData, EmailJobData } from '../../../types/email.types'
 import { buildEmailMessage, emailJobRecipients } from '../delivery'
 import { summarizeEmailDlqJob } from '../dlq'
@@ -117,5 +120,82 @@ describe('document-invite worker signing & DLQ masking', () => {
     expect(summary.to).toHaveLength(1)
     expect(summary.to[0]).not.toContain('invitee@example.com')
     expect(summary.to[0]).toContain('@')
+  })
+
+  test('ownership-transfer job keeps dpt_ out of payload, derives valid HMAC URL at render time, and masks DLQ recipient (#834)', () => {
+    const transferId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+    const job: EmailJobData = {
+      type: 'ownership-transfer',
+      created_at: '2026-12-07T10:00:00.000Z',
+      payload: {
+        transferId,
+        documentId: 'DocLaunchPlan123456',
+        recipientEmail: 'newowner@example.com',
+        fromOwnerName: 'Alice',
+        documentTitle: 'Q4 Launch Plan',
+        documentSlug: 'q4-launch-plan',
+        expiresDays: 7
+      }
+    }
+
+    expect(JSON.stringify(job)).not.toContain('dpt_')
+    expect(emailJobRecipients(job)).toEqual(['newowner@example.com'])
+
+    const message = buildEmailMessage(job, {
+      from: 'docs.plus <notifications@docs.plus>',
+      appUrl: 'https://docs.plus',
+      supabaseUrl: 'https://supabase.example',
+      replyTo: undefined,
+      inviteLinkSecret: INVITE_SECRET
+    })
+
+    const match = message.html.match(/https:\/\/docs\.plus\/invite#(dpt_[A-Za-z0-9_.-]+)/)
+    expect(match).not.toBeNull()
+    expect(verifyOwnershipTransferToken(match![1], INVITE_SECRET)).toBe(transferId)
+    expect(message.text).toContain(`https://docs.plus/invite#${match![1]}`)
+
+    const summary = summarizeEmailDlqJob({
+      id: 'dlq-transfer-1',
+      name: 'ownership-transfer',
+      timestamp: Date.parse('2026-12-07T10:05:00.000Z'),
+      data: {
+        ...job,
+        failureKind: 'operator',
+        failureCode: 'invite_secret_missing',
+        failureReason: 'missing secret',
+        failedAt: '2026-12-07T10:05:00.000Z'
+      },
+      failedReason: 'missing secret'
+    })
+    expect(summary.to[0]).not.toContain('newowner@example.com')
+    expect(summary.to[0]).toContain('@')
+  })
+
+  test('access-request email links directly to ?share=requests (#830)', () => {
+    const job: EmailJobData = {
+      type: 'access-request',
+      created_at: '2026-12-07T10:00:00.000Z',
+      payload: {
+        requestId: '11111111-2222-4333-8444-555555555555',
+        recipientUserId: '66666666-7777-4888-8999-000000000000',
+        recipientEmail: 'owner@example.com',
+        documentId: 'DocLaunchPlan123456',
+        documentTitle: 'Q4 Launch Plan',
+        documentSlug: 'q4-launch-plan',
+        requesterName: 'Bob',
+        requestedRole: 'edit',
+        note: 'Need edit access'
+      }
+    }
+
+    const message = buildEmailMessage(job, {
+      from: 'docs.plus <notifications@docs.plus>',
+      appUrl: 'https://docs.plus',
+      supabaseUrl: 'https://supabase.example',
+      replyTo: undefined
+    })
+
+    expect(message.html).toContain('https://docs.plus/q4-launch-plan?share=requests')
+    expect(message.text).toContain('https://docs.plus/q4-launch-plan?share=requests')
   })
 })

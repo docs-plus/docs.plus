@@ -11,6 +11,8 @@ export const PUBLIC_METADATA_SELECT = {
   ownerId: true,
   generalAccess: true,
   agentAccessPolicy: true,
+  disableViewerExport: true,
+  allowVisitorCopy: true,
   readOnly: true,
   isPrivate: true,
   createdAt: true,

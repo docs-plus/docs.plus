@@ -5,8 +5,13 @@ import { createConnectedAppsRouter } from './http/connectedApps'
 import { createBearerCheck, createMcpRateLimit, type McpRateLimit } from './http/controller'
 import { createRouter, createWellKnownRouter } from './http/router'
 import { createServerFactory } from './http/serverFactory'
+import { createAppLabelResolver } from './infra/appLabelResolver'
 import { createChatStore } from './infra/chatStore'
-import { createClientRedirects, createGrantRedirects } from './infra/grantRedirects'
+import {
+  createClientRedirects,
+  createClientRedirectsLookup,
+  createGrantRedirects
+} from './infra/grantRedirects'
 import { createRequestBudget, createToolBudget } from './infra/toolBudget'
 import { createUsageRecorder } from './infra/usageStore'
 import type { InitDeps } from './types'
@@ -28,6 +33,16 @@ export const init = (deps: InitDeps): InitResult => {
     allowedOrigins: deps.allowedOrigins
   }
   const checkBearer = createBearerCheck(deps.verifyToken)
+  const clientRedirectsLookup = createClientRedirectsLookup({
+    supabase: deps.supabase,
+    logger: deps.logger
+  })
+  const clientRedirects = createClientRedirects({
+    supabase: deps.supabase,
+    logger: deps.logger,
+    lookup: clientRedirectsLookup
+  })
+  const resolveAppLabel = createAppLabelResolver({ lookupRedirects: clientRedirectsLookup })
   const { router, close } = createRouter({
     ...endpoint,
     checkBearer,
@@ -38,17 +53,14 @@ export const init = (deps: InitDeps): InitResult => {
       content: deps.content,
       budget: createToolBudget(deps.redis, deps.logger),
       usage: createUsageRecorder(deps.redis, deps.logger),
-      chat: deps.supabase ? createChatStore(deps.supabase) : null,
+      chat: deps.supabase ? createChatStore(deps.supabase, deps.logger) : null,
+      resolveAppLabel,
       computeChanges: deps.computeChanges,
       retentionDays: deps.retentionDays,
       publicBaseUrl: deps.publicBaseUrl,
       appUrl: deps.appUrl,
       version: deps.version
     })
-  })
-  const clientRedirects = createClientRedirects({
-    supabase: deps.supabase,
-    logger: deps.logger
   })
   return {
     router,

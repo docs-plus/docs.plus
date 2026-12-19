@@ -67,7 +67,7 @@ const renderChatMessage = (message: ChatMessage): string => {
 export const registerChatTools = (
   server: McpServer,
   deps: ServerFactoryDeps,
-  { caller, requestId, run, openDocument, loadContent }: ToolContext
+  { caller, requestId, resolveViaApp, run, openDocument, loadContent }: ToolContext
 ): void => {
   const openChat = (): ChatStore => deps.chat ?? refuse(CHAT_OFF_TEXT)
 
@@ -213,9 +213,16 @@ export const registerChatTools = (
       // A post into the main room or a deleted heading's room is one nobody sees on the pad.
       const { chat, channelId } = await openChatRoom(doc, sectionId)
       const id = crypto.randomUUID()
+      const appBrand = await resolveViaApp()
       let posted: { seq: number }
       try {
-        posted = await chat.postMessage({ id, channelId, userId: caller.sub, ...message })
+        posted = await chat.postMessage({
+          id,
+          channelId,
+          userId: caller.sub,
+          appBrand,
+          ...message
+        })
       } catch (err) {
         // The insert can commit after the client gave up, so a blind retry may post twice.
         deps.logger.error(

@@ -74,17 +74,16 @@ export function isEmailReplayWindowExpired(facts: EmailDlqFacts, now: number): b
 const sumCounts = (counts: Record<string, number>): number =>
   Object.values(counts).reduce((sum, n) => sum + (Number.isFinite(n) ? n : 0), 0)
 
-function toEmailJobData(data: EmailDLQData): EmailJobData {
-  switch (data.type) {
-    case 'notification':
-      return { type: 'notification', payload: data.payload, created_at: data.created_at }
-    case 'digest':
-      return { type: 'digest', payload: data.payload, created_at: data.created_at }
-    case 'generic':
-      return { type: 'generic', payload: data.payload, created_at: data.created_at }
-    case 'document-invite':
-      return { type: 'document-invite', payload: data.payload, created_at: data.created_at }
-  }
+export function toEmailJobData(data: EmailDLQData): EmailJobData {
+  const {
+    originalJobId: _originalJobId,
+    failureReason: _failureReason,
+    failureKind: _failureKind,
+    failureCode: _failureCode,
+    failedAt: _failedAt,
+    ...job
+  } = data
+  return job as EmailJobData
 }
 
 /** Job payloads hold raw recipients and message bodies, so only masked metadata leaves the server. */

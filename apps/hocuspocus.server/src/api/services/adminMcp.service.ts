@@ -1,9 +1,11 @@
+import { parseRedirectOrigin } from '@docs.plus/app-trust'
+
 import { adminLogger } from '../../lib/logger'
 import { getRedisClient } from '../../lib/redis'
 import { createSingleFlight } from '../../lib/singleFlight'
+import { getServiceRoleClient } from '../../lib/supabase'
 import { MCP_USAGE_MAX_DAYS, readMcpUsage } from '../../modules/mcp/infra/usageStore'
 import type { McpUsage } from '../../modules/mcp/types'
-import { getSupabaseClient } from '../utils/supabase'
 
 const UNKNOWN_APP = 'Unknown app'
 const OAUTH_CLIENTS_PER_PAGE = 1000
@@ -23,15 +25,7 @@ const oauthClientsFlight = createSingleFlight<OAuthClientRecord[] | null>()
 const mcpUsageCache = new Map<number, { expiresAt: number; value: McpUsage }>()
 const mcpUsageFlight = createSingleFlight<McpUsage | null>()
 
-const originOf = (uri: string): string | null => {
-  try {
-    return new URL(uri).origin
-  } catch {
-    return null
-  }
-}
-
-// A count of 1 to 4 people could point at one person, so it never leaves the server.
+// The usage chart hides counts of 1 to 4, so it cannot point at one person. The Users page names each person's connected apps on purpose.
 const maskSmallCount = (count: number): number | '<5' => (count > 0 && count < 5 ? '<5' : count)
 
 /**
@@ -45,7 +39,7 @@ async function listOAuthClients(): Promise<OAuthClientRecord[] | null> {
   }
 
   return oauthClientsFlight('oauth-clients', async () => {
-    const supabase = getSupabaseClient()
+    const supabase = getServiceRoleClient()
     if (!supabase) return null
     const { data, error } = await supabase.auth.admin.oauth.listClients({
       perPage: OAUTH_CLIENTS_PER_PAGE
@@ -113,7 +107,7 @@ export async function getMcpUsageView(days: number) {
           name: client.client_name || UNKNOWN_APP,
           createdAt: client.created_at,
           redirectOrigins: [
-            ...new Set(client.redirect_uris.map(originOf).filter((o) => o !== null))
+            ...new Set(client.redirect_uris.map(parseRedirectOrigin).filter((o) => o !== null))
           ]
         }))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt)) ?? null

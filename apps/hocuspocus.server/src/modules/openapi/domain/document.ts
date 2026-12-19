@@ -5,7 +5,8 @@ import { documentChangesPaths } from './paths/documentChanges'
 import { documentContentPaths } from './paths/documentContent'
 import { documentConversionPaths } from './paths/documentConversion'
 import { documentsPaths } from './paths/documents'
-import { documentSharingPaths } from './paths/documentSharing'
+import { documentSharingAccessPaths } from './paths/documentSharingAccess'
+import { documentSharingInvitePaths } from './paths/documentSharingInvites'
 import { documentVersionsPaths } from './paths/documentVersions'
 import { emailPaths } from './paths/email'
 import { healthPaths } from './paths/health'
@@ -75,7 +76,8 @@ export const buildOpenApiDocument = (deps: BuildDeps): OpenApiDocument => ({
     ...servicePaths,
     ...healthPaths,
     ...documentsPaths,
-    ...documentSharingPaths,
+    ...documentSharingAccessPaths,
+    ...documentSharingInvitePaths,
     ...documentContentPaths,
     ...documentVersionsPaths,
     ...documentChangesPaths,

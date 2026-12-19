@@ -20,7 +20,10 @@ export const init = (deps: InitDeps): InitResult => {
   const wsVersions = createWsVersionsClient({
     baseUrl: deps.wsOpsBaseUrl,
     serviceRoleKey: deps.serviceRoleKey,
-    logger: deps.logger
+    logger: deps.logger,
+    redis: deps.redis,
+    allowedPeerUrls: deps.allowedPeerUrls,
+    roomRegistry: deps.roomRegistry
   })
 
   return {
@@ -29,6 +32,7 @@ export const init = (deps: InitDeps): InitResult => {
       logger: deps.logger,
       verifyServiceRole: deps.verifyServiceRole,
       getOwnerProfiles: deps.getOwnerProfiles,
+      loadMaskedAiAuthorIds: deps.loadMaskedAiAuthorIds,
       wsVersions
     })
   }
@@ -47,7 +51,12 @@ export const initWsOps = (deps: InitWsOpsDeps): InitWsOpsResult => {
   })
 
   return {
-    app: createInternalApp({ verifyServiceRole: deps.verifyServiceRole, ops, logger: deps.logger }),
+    app: createInternalApp({
+      verifyServiceRole: deps.verifyServiceRole,
+      ops,
+      hocuspocus: deps.hocuspocus,
+      logger: deps.logger
+    }),
     ops
   }
 }

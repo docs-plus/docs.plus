@@ -21,6 +21,35 @@ export const retentionLeaseTotal = new Counter({
   registers: [register]
 })
 
+export const RETENTION_PASSES = [
+  'expired-logs',
+  'autosave-versions',
+  'soft-deleted-docs',
+  'settled-sharing'
+] as const
+export type RetentionPass = (typeof RETENTION_PASSES)[number]
+
+export const retentionPassErrorsTotal = new Counter({
+  name: 'retention_pass_errors_total',
+  help: 'Retention sweep pass failures by pass name',
+  labelNames: ['pass'] as const,
+  registers: [register]
+})
+
+export const grantExpiryReaperLeaseTotal = new Counter({
+  name: 'grant_expiry_reaper_lease_total',
+  help: 'Expiring grant reaper sweep attempts by lease outcome',
+  labelNames: ['outcome'] as const,
+  registers: [register]
+})
+
+export const expiredGrantsReapedTotal = new Counter({
+  name: 'expired_grants_reaped_total',
+  help: 'Expired document grants revoked by the reaper, by document visibility',
+  labelNames: ['visibility'] as const,
+  registers: [register]
+})
+
 // `skipped` changed no row: the data was the same, or a newer head won. `nulled` is a fail-closed
 // write after an extract error; `failed` means even that write failed.
 const CARD_DATA_WRITE_OUTCOMES = ['ok', 'skipped', 'nulled', 'failed'] as const
@@ -196,4 +225,12 @@ export const seedWorkerAlertSeries = (): void => {
   }
   // #243: worker-retention-lease-stalled watches the 2h fleet increase of `ran`.
   retentionLeaseTotal.inc({ outcome: 'ran' }, 0)
+  for (const pass of RETENTION_PASSES) {
+    retentionPassErrorsTotal.inc({ pass }, 0)
+  }
+  // #834: seed 5-minute expiring grant reaper counters so first sweep counts.
+  grantExpiryReaperLeaseTotal.inc({ outcome: 'ran' }, 0)
+  for (const visibility of ['invite', 'public'] as const) {
+    expiredGrantsReapedTotal.inc({ visibility }, 0)
+  }
 }

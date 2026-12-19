@@ -6,6 +6,7 @@
 import type { connectedPayload, Extension, onDisconnectPayload } from '@hocuspocus/server'
 import { isbot } from 'isbot'
 
+import { isRecord } from '../lib/isRecord'
 import { logger } from '../lib/logger'
 import { getServiceRoleClient } from '../lib/supabase'
 import { drainTrackedPromises } from './document-occupancy.extension'
@@ -34,7 +35,7 @@ const enqueueView = async (
     const { data, error } = await client.rpc('enqueue_document_view', {
       p_document_slug: ctx.documentSlug,
       p_session_id: ctx.sessionId,
-      p_user_id: userId || null,
+      p_user_id: userId || undefined,
       p_is_anonymous: isAnonymous || false,
       p_device_type: ctx.deviceType
     })
@@ -44,7 +45,7 @@ const enqueueView = async (
       return null
     }
 
-    return data?.view_id || null
+    return isRecord(data) && typeof data.view_id === 'string' && data.view_id ? data.view_id : null
   } catch (err) {
     viewLogger.error({ err, slug: ctx.documentSlug }, 'Error enqueuing view')
     return null
@@ -78,7 +79,7 @@ export class DocumentViewsExtension implements Extension {
   async connected({ context, requestHeaders, documentName, socketId }: connectedPayload) {
     // Crawlers/AI bots that render the page open this socket like a browser.
     // The user-agent is the standard signal to keep them out of analytics.
-    const userAgent = requestHeaders['user-agent']
+    const userAgent = requestHeaders.get('user-agent')
     if (!userAgent || isbot(userAgent)) return
 
     const userId = context?.user?.sub || null
@@ -103,7 +104,7 @@ export class DocumentViewsExtension implements Extension {
   async onDisconnect({ context }: onDisconnectPayload) {
     const ctx = context?.viewContext as ViewContext | undefined
     if (!ctx) return
-    // Hocuspocus 3.4.4 runs this hook twice for one close (#601), so the first run takes the marker.
+    // Defensive one-shot guard: take the marker once so a duplicate disconnect call cannot run twice (#601).
     delete context.viewContext
     if (!ctx.viewId) return
 

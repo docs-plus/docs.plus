@@ -1,35 +1,18 @@
-import type { PrismaClient } from '../../generated/prisma/client'
-import type { ListUsersQuery } from '../../schemas/admin.schema'
-import type { AdminSupabaseClient } from '../utils/supabase'
-import { getUserDocumentCountsForIds } from './adminStats.service'
+import { displayClientName, parseRedirectOrigin } from '@docs.plus/app-trust'
 
-interface ListAdminUsersRow {
-  id: string
-  username: string | null
-  email: string | null
-  full_name: string | null
-  avatar_url: string | null
-  avatar_updated_at: string | null
-  status: string
-  created_at: string
-  online_at: string | null
-  deleted_at: string | null
-  is_admin: boolean
-  web: boolean
-  ios: boolean
-  android: boolean
-  email_enabled: boolean
-  total_count: number
-}
+import type { PrismaClient } from '../../generated/prisma/client'
+import type { AppSupabaseClient } from '../../lib/supabase'
+import type { ListUsersQuery } from '../../schemas/admin.schema'
+import { getUserDocumentCountsForIds } from './adminStats.service'
 
 export async function listUsers(
   prisma: PrismaClient,
-  supabase: AdminSupabaseClient,
+  supabase: AppSupabaseClient,
   query: ListUsersQuery
 ) {
   const offset = (query.page - 1) * query.limit
   const { data, error } = await supabase.rpc('list_admin_users', {
-    p_search: query.search || null,
+    p_search: query.search || undefined,
     p_role: query.role,
     p_status: query.status,
     p_delivery: query.delivery,
@@ -40,7 +23,7 @@ export async function listUsers(
   })
   if (error) throw new Error(error.message)
 
-  const rows = (data ?? []) as ListAdminUsersRow[]
+  const rows = data ?? []
   const total = rows.length > 0 ? Number(rows[0].total_count) : 0
   const docCountMap = await getUserDocumentCountsForIds(
     prisma,
@@ -82,7 +65,7 @@ interface OwnedDocCountsRow {
 
 export async function getUserDetail(
   prisma: PrismaClient,
-  supabase: AdminSupabaseClient,
+  supabase: AppSupabaseClient,
   userId: string
 ) {
   const [userRes, adminRes, authRes, pushRes, ownedDocs, ownedDocCounts, workspaceMembersRes] =
@@ -160,7 +143,7 @@ export async function getUserDetail(
       .eq('email', email.toLowerCase())
       .order('created_at', { ascending: false })
       .limit(10)
-    bounces = (bounceRows ?? []) as typeof bounces
+    bounces = bounceRows ?? []
   }
 
   const docs = ownedDocs.status === 'fulfilled' ? ownedDocs.value : []
@@ -231,7 +214,7 @@ export type SetAdminRoleResult =
   | { status: 'error'; message: string }
 
 export async function setAdminRole(
-  supabase: AdminSupabaseClient,
+  supabase: AppSupabaseClient,
   userId: string,
   grant: boolean,
   currentAdminId: string | undefined
@@ -280,4 +263,78 @@ export async function setAdminRole(
     .insert({ user_id: userId, created_by: currentAdminId || null })
   if (error) return { status: 'error', message: error.message }
   return { status: 'ok', is_admin: true, changed: true }
+}
+
+export interface UserConnectedApp {
+  name: string
+  origins: string[]
+}
+
+export interface UserConnectedApps {
+  available: boolean
+  users: Record<string, UserConnectedApp[]>
+}
+
+const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+const parseGrantOrigins = (rawUris: unknown): string[] => {
+  let parts: string[]
+  if (typeof rawUris === 'string') {
+    parts = rawUris.split(',')
+  } else if (Array.isArray(rawUris)) {
+    parts = rawUris.filter((u): u is string => typeof u === 'string')
+  } else {
+    return []
+  }
+  const origins = new Set<string>()
+  for (const part of parts) {
+    const origin = parseRedirectOrigin(part)
+    if (origin) origins.add(origin)
+  }
+  return [...origins].sort()
+}
+
+/**
+ * Reads live OAuth grants per user from `public.admin_get_user_connected_apps()`.
+ * Returns `available: false` when OAuth tables are absent (`null` from RPC), and throws
+ * on RPC errors or unexpected shapes so the controller never masks failures as "None".
+ */
+export async function getUserConnectedApps(
+  supabase: AppSupabaseClient
+): Promise<UserConnectedApps> {
+  const { data, error } = await supabase.rpc('admin_get_user_connected_apps')
+  if (error) throw new Error(error.message)
+  if (data === null) return { available: false, users: {} }
+
+  if (typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error('Unexpected connected apps response shape')
+  }
+
+  const users: Record<string, UserConnectedApp[]> = {}
+  for (const [userId, rawGrants] of Object.entries(data)) {
+    if (UNSAFE_OBJECT_KEYS.has(userId)) continue
+    if (!Array.isArray(rawGrants)) {
+      throw new Error('Unexpected connected apps response shape')
+    }
+
+    const seen = new Set<string>()
+    const apps: UserConnectedApp[] = []
+    for (const grant of rawGrants) {
+      if (!grant || typeof grant !== 'object' || Array.isArray(grant)) {
+        throw new Error('Unexpected connected apps grant shape')
+      }
+      const name = displayClientName(typeof grant.name === 'string' ? grant.name : '')
+      const origins = parseGrantOrigins(grant.redirectUris)
+      const dedupeKey = `${name}\0${origins.join('\0')}`
+      if (seen.has(dedupeKey)) continue
+      seen.add(dedupeKey)
+      apps.push({ name, origins })
+    }
+
+    if (apps.length > 0) {
+      users[userId] = apps
+    }
+  }
+
+  return { available: true, users }
 }

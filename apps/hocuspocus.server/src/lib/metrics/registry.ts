@@ -71,10 +71,15 @@ export const STORE_JOB_PHASES = [
 ] as const
 export type StoreJobPhase = (typeof STORE_JOB_PHASES)[number]
 
-// #703 seeded all four. `unchanged` and `head-moved` move since #704; `coalesced`
-// reads 0 until #706. The worker and the queue-down fallback both count, so a panel
-// sums both jobs.
-export const DOCUMENT_STORE_OUTCOMES = ['inserted', 'unchanged', 'coalesced', 'head-moved'] as const
+// #703 seeded the first four outcomes. #704 moves `unchanged` and `head-moved`, #362
+// counts `purged` drops, and `coalesced` reads 0 until #706.
+export const DOCUMENT_STORE_OUTCOMES = [
+  'inserted',
+  'unchanged',
+  'coalesced',
+  'head-moved',
+  'purged'
+] as const
 export const documentStoreOutcomeTotal = new Counter({
   name: 'document_store_outcome_total',
   help: 'Document saves by what they did to the version rows, by outcome',

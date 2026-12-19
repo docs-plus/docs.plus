@@ -1,9 +1,11 @@
 import {
+  checkSlugQuerySchema,
   createDocumentSchema,
   DOCUMENT_TITLES_MAX_IDS,
   documentIdField,
   documentQuerySchema,
   documentTitlesQuerySchema,
+  renameSlugBodySchema,
   setDocumentFavoriteSchema,
   trashPurgeSchema,
   trashRestoreSchema,
@@ -188,7 +190,7 @@ export const documentsPaths: OpenApiPaths = {
       operationId: 'getDocumentBySlug',
       summary: 'Fetch one document by slug',
       description:
-        'An unmatched slug returns a synthesized draft with no `id` or `createdAt` rather than a 404. A soft-deleted slug returns 404. Public documents are open to anyone; Invite only documents admit the owner and active grant holders. Allowed replies include `generalAccess`, `agentAccessPolicy`, `effectiveRole`, and `storedGrantRole`. Blocked replies carry a top-level `access` hint of `sign-in-required` or `denied`.',
+        'An unmatched slug returns a synthesized draft with no `id` or `createdAt` rather than a 404. Old link names (`DocumentSlugAlias`) resolve to the canonical document with `matchedAlias: true` (skipping social-card attachment so SSR can 307-redirect). A soft-deleted slug or old link name returns 404. Public documents are open to anyone; Invite only documents admit the owner and active grant holders. Allowed replies include `generalAccess`, `agentAccessPolicy`, `disableViewerExport`, `allowVisitorCopy`, `effectiveRole`, and `storedGrantRole`, plus `myAccessRequest` for signed-in `view`/`comment` callers on owned documents. Blocked replies carry a top-level `access` hint of `sign-in-required` or `denied` (and `hasPendingRequest`/`cooldownUntil` on `denied` with zero metadata leaks).',
       tags,
       security: optionalUserSecurity,
       parameters: [
@@ -207,7 +209,21 @@ export const documentsPaths: OpenApiPaths = {
         '200': okEnvelope('Document metadata, or a synthesized draft.', {
           allOf: [
             { $ref: '#/components/schemas/DocumentSummary' },
-            { type: 'object', properties: { card: socialCard } }
+            {
+              type: 'object',
+              properties: {
+                card: socialCard,
+                myAccessRequest: {
+                  type: ['object', 'null'],
+                  properties: {
+                    status: { type: 'string', enum: ['pending', 'declined'] },
+                    requestedRole: { type: 'string', enum: ['edit', 'comment', 'view'] },
+                    cooldownUntil: { type: ['string', 'null'], format: 'date-time' }
+                  },
+                  required: ['status', 'requestedRole', 'cooldownUntil']
+                }
+              }
+            }
           ]
         }),
         '400': { $ref: '#/components/responses/ValidationError' },
@@ -221,7 +237,9 @@ export const documentsPaths: OpenApiPaths = {
                   {
                     type: 'object',
                     properties: {
-                      access: { type: 'string', enum: ['sign-in-required', 'denied'] }
+                      access: { type: 'string', enum: ['sign-in-required', 'denied'] },
+                      hasPendingRequest: { type: 'boolean' },
+                      cooldownUntil: { type: ['string', 'null'], format: 'date-time' }
                     },
                     required: ['access']
                   }
@@ -322,11 +340,73 @@ export const documentsPaths: OpenApiPaths = {
       'Owner-only. Sets `lastOpenedAt` with raw SQL so `@updatedAt` does not move. Soft-deleted documents are 404. Writes more than 30 seconds apart; a closer repeat is a no-op success.'
     )
   },
+  '/api/documents/{documentId}/slug/check': {
+    get: {
+      operationId: 'checkDocumentSlugAvailability',
+      summary: 'Check custom link name availability',
+      description:
+        'Owner-only, non-anonymous, per-user rate limit (60 requests per minute). Refuses soft-deleted documents (404), non-owners (403), and Invite only documents (409 `DOCUMENT_PRIVATE`). Returns `Cache-Control: private, no-store` and one of five availability states: `free`, `own` (an earlier link name of this document), `same` (the current link name), `taken` (held as a current or old link name by another document), or `reserved`.',
+      tags,
+      security: requireUserSecurity,
+      parameters: [
+        pathParam('documentId', DOCUMENT_ID_NOTE),
+        ...toParameters(checkSlugQuerySchema, 'query', {
+          name: 'Proposed custom link name (3–60 lowercase letters, digits, and single internal hyphens).'
+        })
+      ],
+      responses: {
+        '200': okEnvelope('Link name availability check result.', {
+          type: 'object',
+          properties: {
+            name: { type: 'string' },
+            status: { type: 'string', enum: ['free', 'own', 'same', 'taken', 'reserved'] }
+          },
+          required: ['name', 'status']
+        }),
+        '400': { $ref: '#/components/responses/ValidationError' },
+        '401': { $ref: '#/components/responses/Unauthorized' },
+        '403': { $ref: '#/components/responses/Forbidden' },
+        '404': { $ref: '#/components/responses/NotFound' },
+        '409': envelopeResponse('Document is Invite only (`DOCUMENT_PRIVATE`).'),
+        '429': rateLimitedResponse('Per-user slug check limiter tripped (60 requests per minute).')
+      }
+    }
+  },
+  '/api/documents/{documentId}/slug': {
+    put: {
+      operationId: 'renameDocumentSlug',
+      summary: 'Rename a document custom link name',
+      description:
+        'Owner-only, non-anonymous, per-user rate limit (10 renames per hour). Refuses Invite only documents (`409 DOCUMENT_PRIVATE`), reserved names (`409 SLUG_RESERVED`), names held by another document (`409 SLUG_TAKEN`), and documents already holding 20 old link names (`409 ALIAS_LIMIT`, except when reclaiming one of this document’s own earlier names). Records the previous slug as a `DocumentSlugAlias` and invalidates cached link cards for both old and new names.',
+      tags,
+      security: requireUserSecurity,
+      parameters: [pathParam('documentId', DOCUMENT_ID_NOTE)],
+      requestBody: jsonBody(toJsonSchema(renameSlugBodySchema)),
+      responses: {
+        '200': okEnvelope('Document renamed (or unchanged no-op).', {
+          type: 'object',
+          properties: {
+            slug: { type: 'string' },
+            previousSlug: { type: 'string' }
+          },
+          required: ['slug', 'previousSlug']
+        }),
+        '400': { $ref: '#/components/responses/ValidationError' },
+        '401': { $ref: '#/components/responses/Unauthorized' },
+        '403': { $ref: '#/components/responses/Forbidden' },
+        '404': { $ref: '#/components/responses/NotFound' },
+        '409': envelopeResponse(
+          'Conflict (`SLUG_TAKEN`, `SLUG_RESERVED`, `ALIAS_LIMIT`, or `DOCUMENT_PRIVATE`).'
+        ),
+        '429': rateLimitedResponse('Per-user slug rename limiter tripped (10 renames per hour).')
+      }
+    }
+  },
   '/api/documents/{documentId}/duplicate': {
     post: ownedLifecycle(
       'duplicateDocument',
       'Duplicate a document',
-      `Requires a non-anonymous signed-in user (anonymous sessions get 403). Any signed-in user may duplicate a readable public, public Read-only, or Open document; the owner may also duplicate their own Private document. Missing, soft-deleted, and unreadable Private sources all return 404 so Private existence never leaks. Copies the source's latest Yjs bytes into a fresh caller-owned document (\`isPrivate: false\`, \`readOnly: false\`, \`deletedAt: null\`) without modifying or claiming the source row; the slug is \`<title> (copy)\`, uniquified. Media is cloned, not shared: the source's objects are copied under the copy's own prefix and the snapshot's URLs repointed there, so purging either document leaves the other intact. Capped at ${MAX_DUPLICATE_MEDIA_OBJECTS} media objects. Media under a document in Trash or a Private document the caller cannot read is not copied and does not count. Enforces a per-user 10 / 15 min rate limit and gates snapshots of 4 MiB or more behind the process-wide large-decode slot (503 with \`Retry-After: 10\` when busy).`,
+      `Requires a non-anonymous signed-in user (anonymous sessions get 403). Owner, Full access, and Can edit callers can always duplicate; Can comment and Can view callers can duplicate only on public documents where \`allowVisitorCopy\` is true and \`disableViewerExport\` is false (otherwise 403). Missing, soft-deleted, and unreadable Private sources all return 404 so Private existence never leaks. Reads the live Yjs room snapshot from the WebSocket process when loaded (falling back to Postgres \`Documents\` bytes) and writes it into a fresh caller-owned document (\`isPrivate: false\`, \`readOnly: false\`, \`deletedAt: null\`) without modifying or claiming the source row; the slug is \`<title> (copy)\`, uniquified across current and alias slugs. Media is cloned, not shared: the source's objects are copied under the copy's own prefix and the snapshot's URLs repointed there, so purging either document leaves the other intact. Capped at ${MAX_DUPLICATE_MEDIA_OBJECTS} media objects. Media under a document in Trash or a Private document the caller cannot read is not copied and does not count. Enforces a per-user 10 / 15 min rate limit and gates snapshots of 4 MiB or more behind the process-wide large-decode slot (503 with \`Retry-After: 10\` when busy).`,
       {
         '200': okEnvelope('The duplicated document.', {
           type: 'object',

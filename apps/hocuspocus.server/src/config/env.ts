@@ -45,6 +45,7 @@ export const config = {
       attempts: env.HOCUSPOCUS_THROTTLE_ATTEMPTS,
       banTime: env.HOCUSPOCUS_THROTTLE_BANTIME
     },
+    syncBudgetBytes: env.WS_SYNC_BUDGET_BYTES,
     sectionChangeLine: env.DOC_SECTION_CHANGE_LINE
   },
 

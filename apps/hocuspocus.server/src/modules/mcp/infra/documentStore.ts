@@ -1,9 +1,7 @@
-import { isReservedSlug } from '@docs.plus/pad-url'
-
 import type { PrismaClient } from '../../../generated/prisma/client'
 import { sendNewDocumentNotification } from '../../../lib/email/newDocumentEmail'
 import { emailLogger } from '../../../lib/logger'
-import { normalizeSlug } from '../../../lib/slug'
+import { avoidReservedSlug, normalizeSlug, resolveDocumentBySlug } from '../../../lib/slug'
 import {
   createDocumentWithContent,
   type WriteAccessMirror
@@ -11,24 +9,23 @@ import {
 import type { ApplyActor, CreateOutcome, TiptapDocJson } from '../../document-content/types'
 import type { DocumentListing, DocumentRecord } from '../types'
 
+const MCP_DOCUMENT_SELECT = {
+  documentId: true,
+  slug: true,
+  generalAccess: true,
+  agentAccessPolicy: true,
+  isPrivate: true,
+  readOnly: true,
+  ownerId: true,
+  deletedAt: true
+} as const
+
 /** Lean on purpose: `getDocumentBySlug` adds a Supabase profile call per read. */
-export const findDocumentBySlug = (
+export const findDocumentBySlug = async (
   prisma: PrismaClient,
   slug: string
 ): Promise<DocumentRecord | null> =>
-  prisma.documentMetadata.findUnique({
-    where: { slug: normalizeSlug(slug) },
-    select: {
-      documentId: true,
-      slug: true,
-      generalAccess: true,
-      agentAccessPolicy: true,
-      isPrivate: true,
-      readOnly: true,
-      ownerId: true,
-      deletedAt: true
-    }
-  })
+  (await resolveDocumentBySlug(prisma, slug, MCP_DOCUMENT_SELECT))?.row ?? null
 
 // Prisma sends `contains` to ILIKE unescaped, so a bare `%` matched every row.
 const escapeLike = (text: string): string => text.replace(/[\\%_]/g, (char) => `\\${char}`)
@@ -94,10 +91,7 @@ export const listDocuments = (
 // slugify spells most scripts in Latin letters, but a Japanese title becomes ''.
 const FALLBACK_SLUG = 'untitled'
 // A document on a reserved slug would have no working link; the webapp refuses it too.
-const baseSlug = (title: string): string => {
-  const slug = normalizeSlug(title) || FALLBACK_SLUG
-  return isReservedSlug(slug) ? `${slug}-document` : slug
-}
+const baseSlug = (title: string): string => avoidReservedSlug(normalizeSlug(title) || FALLBACK_SLUG)
 
 /** Not `documentsService.createDocument`: slugs are global, so its 409 would fail a common title. */
 export const createOwnedDocument = async (

@@ -67,6 +67,28 @@ export function hasRoleAtLeast(role: EffectiveRole, minRole: AllowedEffectiveRol
   return ROLE_RANK[role] >= ROLE_RANK[minRole]
 }
 
+/**
+ * Export gate: Owner, Full access, and Can edit can always export;
+ * Can comment and Can view are blocked when `disableViewerExport` is enabled.
+ */
+export const canExportDocument = (args: {
+  effectiveRole: AllowedEffectiveRole
+  disableViewerExport?: boolean | null
+}): boolean => hasRoleAtLeast(args.effectiveRole, 'edit') || !args.disableViewerExport
+
+/**
+ * Make a copy gate: Owner, Full access, and Can edit can always duplicate;
+ * Can comment and Can view require a public doc with `allowVisitorCopy !== false` and `!disableViewerExport`.
+ */
+export const canDuplicateDocument = (args: {
+  effectiveRole: AllowedEffectiveRole
+  generalAccess: GeneralAccess
+  allowVisitorCopy?: boolean | null
+  disableViewerExport?: boolean | null
+}): boolean =>
+  hasRoleAtLeast(args.effectiveRole, 'edit') ||
+  (args.generalAccess !== 'invite' && args.allowVisitorCopy !== false && !args.disableViewerExport)
+
 /** True when switching general access removes link capabilities from visitors. */
 export function isAccessNarrowing(prev: GeneralAccess, next: GeneralAccess): boolean {
   return GENERAL_ACCESS_RANK[next] < GENERAL_ACCESS_RANK[prev]
@@ -461,15 +483,36 @@ export interface ExistingActiveGrant {
   expiresAt: Date | null
 }
 
+export interface PlannedKeepGrantEntry extends KeepGrantEntry {
+  expiresAt: Date | null
+}
+
 export type InviteOnlyPlan =
   | { ok: false; reason: 'grant-limit-exceeded' }
   | {
       ok: true
-      merged: Array<{ userId: string; role: DocumentRole; expiresAt: Date | null }>
-      upserts: KeepGrantEntry[]
+      merged: PlannedKeepGrantEntry[]
+      upserts: PlannedKeepGrantEntry[]
       keptUserIds: string[]
       changedUserIds: string[]
     }
+
+/**
+ * Resolves the `expiresAt` to persist when upserting a grant:
+ * - explicit `Date` or `null` wins,
+ * - `undefined` preserves an *active* grant's existing expiry, and clears stale expiry on
+ *   missing, revoked, or already-expired grants so re-granting never resurrects a dead timestamp.
+ */
+export const resolvePreservedGrantExpiry = (
+  existingGrant: Pick<DocumentGrantRecord, 'role' | 'expiresAt' | 'revokedAt'> | null | undefined,
+  requestedExpiresAt: Date | null | undefined,
+  now: Date = new Date()
+): Date | null => {
+  if (requestedExpiresAt !== undefined) return requestedExpiresAt
+  return activeGrantRole(existingGrant ?? null, now) !== null
+    ? (existingGrant?.expiresAt ?? null)
+    : null
+}
 
 /** Deduplicates keep entries (last role wins) and strips the document owner. */
 export function normalizeKeepList(
@@ -508,7 +551,8 @@ const effectiveRoleFor = (
 
 /**
  * Merges preserved active grants with the chosen keep-list for `Public -> Invite only`.
- * Enforces the 200-grant cap when adding grants and identifies kept users whose effective role changed.
+ * Preserves active timed grants' `expiresAt`, enforces the 200-grant cap when adding grants,
+ * and identifies kept users whose effective role changed.
  */
 export function planInviteOnlyGrants(args: {
   existingActiveGrants: readonly ExistingActiveGrant[]
@@ -517,22 +561,28 @@ export function planInviteOnlyGrants(args: {
   prevGeneralAccess: GeneralAccess
   now: Date
 }): InviteOnlyPlan {
-  const upserts = normalizeKeepList(args.keep, args.ownerId)
+  const normalizedKeep = normalizeKeepList(args.keep, args.ownerId)
   const existingByUser = new Map<string, ExistingActiveGrant>()
   for (const grant of args.existingActiveGrants) {
     if (args.ownerId && grant.userId === args.ownerId) continue
     existingByUser.set(grant.userId, grant)
   }
 
-  const mergedByUser = new Map<
-    string,
-    { userId: string; role: DocumentRole; expiresAt: Date | null }
-  >()
+  const upserts: PlannedKeepGrantEntry[] = normalizedKeep.map((entry) => {
+    const prev = existingByUser.get(entry.userId)
+    const preservedExpiry =
+      prev && (prev.expiresAt === null || prev.expiresAt.getTime() > args.now.getTime())
+        ? prev.expiresAt
+        : null
+    return { userId: entry.userId, role: entry.role, expiresAt: preservedExpiry }
+  })
+
+  const mergedByUser = new Map<string, PlannedKeepGrantEntry>()
   for (const [userId, grant] of existingByUser) {
     mergedByUser.set(userId, { userId, role: grant.role, expiresAt: grant.expiresAt })
   }
   for (const entry of upserts) {
-    mergedByUser.set(entry.userId, { userId: entry.userId, role: entry.role, expiresAt: null })
+    mergedByUser.set(entry.userId, entry)
   }
 
   if (upserts.length > 0 && mergedByUser.size > MAX_DOCUMENT_GRANTS) {
@@ -557,4 +607,97 @@ export function planInviteOnlyGrants(args: {
   }
 
   return { ok: true, merged, upserts, keptUserIds, changedUserIds }
+}
+
+export type OwnershipTransferActionMode = 'preview' | 'accept' | 'decline'
+
+export type OwnershipTransferValidationError =
+  | 'not-found'
+  | 'document-unavailable'
+  | 'already-accepted'
+  | 'already-declined'
+  | 'already-cancelled'
+  | 'expired'
+  | 'owner-changed'
+  | 'caller-is-owner'
+  | 'email-mismatch'
+
+export interface OwnershipTransferCandidate {
+  documentId: string
+  fromOwnerId: string
+  toEmail: string
+  acceptedAt: Date | null
+  declinedAt: Date | null
+  cancelledAt: Date | null
+  expiresAt: Date
+}
+
+export interface OwnershipTransferDocState {
+  ownerId: string | null
+  deletedAt: Date | null
+}
+
+/**
+ * Canonical ownership-transfer validity state machine shared by preview, accept,
+ * decline, and the in-memory test harness.
+ *
+ * Precedence checks trashed/purged documents before terminal transfer states so
+ * soft-deleted documents (which also stamp `cancelledAt`) return HTTP 410
+ * (`document-unavailable`) on accept/decline, then checks terminal states, owner
+ * invariants, and exact verified email match for accept/decline.
+ */
+export const evaluateOwnershipTransferAction = <
+  TTransfer extends OwnershipTransferCandidate,
+  TDoc extends OwnershipTransferDocState
+>(args: {
+  transfer: TTransfer | null
+  documentId?: string
+  doc: TDoc | null | undefined
+  docPurged?: boolean
+  callerId?: string | null
+  callerEmail?: string | null
+  mode: OwnershipTransferActionMode
+  now?: Date
+}):
+  | { ok: true; transfer: TTransfer; doc: TDoc }
+  | { ok: false; reason: OwnershipTransferValidationError } => {
+  const { transfer, doc, docPurged, callerId, callerEmail, mode } = args
+  const now = args.now ?? new Date()
+
+  if (!transfer || (args.documentId !== undefined && transfer.documentId !== args.documentId)) {
+    return { ok: false, reason: 'not-found' }
+  }
+  if (!doc || doc.deletedAt !== null || docPurged) {
+    return { ok: false, reason: 'document-unavailable' }
+  }
+  if (transfer.acceptedAt !== null) return { ok: false, reason: 'already-accepted' }
+  if (transfer.declinedAt !== null) return { ok: false, reason: 'already-declined' }
+  if (transfer.cancelledAt !== null) return { ok: false, reason: 'already-cancelled' }
+  if (transfer.expiresAt.getTime() <= now.getTime()) return { ok: false, reason: 'expired' }
+  if (!doc.ownerId || doc.ownerId !== transfer.fromOwnerId) {
+    return { ok: false, reason: 'owner-changed' }
+  }
+
+  if (mode === 'preview') return { ok: true, transfer, doc }
+
+  if (callerId && callerId === transfer.fromOwnerId) {
+    return { ok: false, reason: 'caller-is-owner' }
+  }
+  const normalizedCallerEmail = callerEmail?.trim().toLowerCase() ?? ''
+  if (!normalizedCallerEmail || normalizedCallerEmail !== transfer.toEmail.trim().toLowerCase()) {
+    return { ok: false, reason: 'email-mismatch' }
+  }
+  return { ok: true, transfer, doc }
+}
+
+/** Maps a failed `evaluateOwnershipTransferAction` verdict onto accept/decline store status. */
+export const toTransferMutationFailure = (
+  reason: OwnershipTransferValidationError
+):
+  | { status: 'document-unavailable' }
+  | { status: 'email-mismatch-forbidden' }
+  | { status: 'invalid' } => {
+  if (reason === 'document-unavailable') return { status: 'document-unavailable' }
+  if (reason === 'email-mismatch') return { status: 'email-mismatch-forbidden' }
+  return { status: 'invalid' }
 }

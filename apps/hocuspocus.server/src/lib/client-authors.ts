@@ -2,6 +2,7 @@ import * as Y from 'yjs'
 
 import type { PrismaClient } from '../generated/prisma/client'
 import type { StoreDocumentContext } from '../types'
+import { isRecord } from './isRecord'
 import { logger } from './logger'
 
 const clientAuthorLogger = logger.child({ service: 'client-authors' })
@@ -13,12 +14,10 @@ export interface ClientAuthorBinding {
   isAnonymous: boolean
 }
 
-// Narrowed to the two reads the guard makes, so a unit test can stand in a room
-// without constructing a Hocuspocus Document. Method syntax, not properties:
-// Document.getClients takes ws's WebSocket, and a property-typed parameter is
-// checked contravariantly under strictFunctionTypes, so `object` would refuse it.
+// Narrowed to the two reads the guard makes so unit tests can pass a fake room.
+// Method syntax keeps Document.getClients(connection: Connection) assignable here.
 interface ClientAuthorRoom {
-  getClients(socket: object): Set<number>
+  getClients(connection: object): Set<number>
   getMap(name: string): { get: (key: string) => unknown }
 }
 
@@ -27,7 +26,12 @@ export interface ClientAuthorChange {
   documentName: string
   context: StoreDocumentContext | null | undefined
   update: Uint8Array
-  transactionOrigin: { webSocket?: object } | null | undefined
+  transactionOrigin: unknown
+}
+
+const connectionFromOrigin = (origin: unknown): object | null => {
+  if (!isRecord(origin) || origin.source !== 'connection') return null
+  return origin.connection && typeof origin.connection === 'object' ? origin.connection : null
 }
 
 // Keyed by the live Document so the set dies with the room. Holds the clientIDs
@@ -42,8 +46,8 @@ const boundByDocument = new WeakMap<object, Set<number>>()
  */
 export const recordClientAuthors = (prisma: PrismaClient, change: ClientAuthorChange): void => {
   try {
-    const socket = change.transactionOrigin?.webSocket
-    if (!socket) return
+    const connection = connectionFromOrigin(change.transactionOrigin)
+    if (!connection) return
 
     const userId = change.context?.user?.sub
     if (typeof userId !== 'string' || userId.length === 0) return
@@ -56,7 +60,7 @@ export const recordClientAuthors = (prisma: PrismaClient, change: ClientAuthorCh
     // That rules out replayed sync structs — the accidental mis-binding this guard
     // exists for — but it is NOT proof of ownership. `y-protocols` accepts whatever
     // clientID a socket announces, and Yjs authenticates no authorship at all.
-    const announced = change.document.getClients(socket)
+    const announced = change.document.getClients(connection)
     if (announced.size === 0) return
 
     let bound = boundByDocument.get(change.document)

@@ -31,9 +31,9 @@ export const wsConnectionsTotal = new Counter({
   registers: [register]
 })
 
-// Bound to five values so a client-chosen code cannot grow the series. #739's
-// post-flip stop rule reads 1006 and 1009 per connection.
-const WS_CLOSE_CODES = ['1000', '1001', '1006', '1009'] as const
+// Bound to six values so a client-chosen code cannot grow the series. #739 reads
+// 1006 and 1009; #836 tracks policy closes on 1008.
+const WS_CLOSE_CODES = ['1000', '1001', '1006', '1008', '1009'] as const
 export const wsCloseCodeLabel = (code: number): string => {
   const label = String(code)
   return (WS_CLOSE_CODES as readonly string[]).includes(label) ? label : 'other'
@@ -246,6 +246,20 @@ export const wsSyncWindowBytes = new Histogram({
   registers: [register]
 })
 
+// Connections closed with 1008 after exceeding WS_SYNC_BUDGET_BYTES (#836).
+export const wsSyncBudgetExceededTotal = new Counter({
+  name: 'ws_sync_budget_exceeded_total',
+  help: 'WebSocket connections closed for exceeding the per-connection sync byte budget',
+  registers: [register]
+})
+
+// Connections closed after Bun.serve send() returned 0 on backpressure (#702).
+export const wsBackpressureDropsTotal = new Counter({
+  name: 'ws_backpressure_drops_total',
+  help: 'WebSocket connections closed because an outbound frame hit the backpressure limit',
+  registers: [register]
+})
+
 // The raw state the store hook sends, before the worker merges and strips it. Largest
 // measured head is 12,518,586 B (2026-11-11). The top bucket is 64 MiB because a loaded
 // room costs 16.5-17x its snapshot in heap, which already exceeds the 1024 M WS ceiling.
@@ -281,9 +295,11 @@ export const seedWsAlertSeries = (): void => {
     documentPersistDuration.zero({ size_class })
     documentLoadDuration.zero({ size_class })
   }
-  // The #659 phase 1 read takes p99 and the top filled bucket over 7 days.
+  // The #659 read takes p99 and the top filled bucket over 7 days.
   wsSyncMessageBytes.zero({})
   wsSyncWindowBytes.zero({})
+  wsSyncBudgetExceededTotal.inc(0)
+  wsBackpressureDropsTotal.inc(0)
   // #243: realtime-revert-cooldown-degraded reads degraded-* outcomes.
   for (const outcome of ['degraded-timeout', 'degraded-store-error'] as const) {
     revertCooldownTotal.inc({ outcome }, 0)

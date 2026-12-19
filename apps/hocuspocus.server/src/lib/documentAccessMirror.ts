@@ -1,10 +1,8 @@
-import type { SupabaseClient } from '@supabase/supabase-js'
-
 import { chunkIds } from './concurrency'
 import type { DocumentRole, GeneralAccess } from './documentAccess'
 import { AppError } from './errors'
 import { logger } from './logger'
-import { getServiceRoleClient } from './supabase'
+import { type AppSupabaseClient, getServiceRoleClient } from './supabase'
 import { isUuid } from './uuid'
 
 const mirrorLogger = logger.child({ service: 'document-access-mirror' })
@@ -16,7 +14,10 @@ const SUPABASE_PAGE_SIZE = 1000
 const unavailable = () =>
   new AppError('Document access could not be saved', 503, 'SERVICE_UNAVAILABLE')
 
-const requireClient = (documentId: string, client?: SupabaseClient | null): SupabaseClient => {
+const requireClient = (
+  documentId: string,
+  client?: AppSupabaseClient | null
+): AppSupabaseClient => {
   const supabase = client ?? getServiceRoleClient()
   if (!supabase) {
     mirrorLogger.error({ documentId }, 'No service-role client')
@@ -39,7 +40,7 @@ export interface DocumentAccessMirrorParams {
  */
 export const writeDocumentAccessMirror = async (
   params: DocumentAccessMirrorParams,
-  client?: SupabaseClient | null
+  client?: AppSupabaseClient | null
 ): Promise<void> => {
   const supabase = requireClient(params.documentId, client)
   const generalAccess: GeneralAccess =
@@ -73,7 +74,7 @@ export const mirrorOwnedDocumentAccessBestEffort = async (
     ownerId: string | null
     writeMirror?: typeof writeDocumentAccessMirror
   },
-  client?: SupabaseClient | null
+  client?: AppSupabaseClient | null
 ): Promise<void> => {
   if (!params.ownerId) return
   const writer = params.writeMirror ?? writeDocumentAccessMirror
@@ -105,7 +106,7 @@ interface DocumentAccessGrantMirrorParams {
 
 const upsertDocumentAccessGrant = async (
   params: DocumentAccessGrantMirrorParams,
-  client?: SupabaseClient | null
+  client?: AppSupabaseClient | null
 ): Promise<void> => {
   const supabase = requireClient(params.documentId, client)
   const { error } = await supabase.from('document_access_grants').upsert(
@@ -128,7 +129,7 @@ const upsertDocumentAccessGrant = async (
 
 const deleteDocumentAccessGrant = async (
   params: { documentId: string; userId: string },
-  client?: SupabaseClient | null
+  client?: AppSupabaseClient | null
 ): Promise<void> => {
   const supabase = requireClient(params.documentId, client)
   const { error } = await supabase
@@ -150,7 +151,7 @@ const syncDocumentAccessGrants = async (
     documentId: string
     grants: ReadonlyArray<{ userId: string; role: DocumentRole; expiresAt?: Date | null }>
   },
-  client?: SupabaseClient | null
+  client?: AppSupabaseClient | null
 ): Promise<void> => {
   const supabase = requireClient(params.documentId, client)
   if (params.grants.length === 0) return
@@ -176,7 +177,7 @@ const syncDocumentAccessGrants = async (
 }
 
 const listDocumentChannelIds = async (
-  supabase: SupabaseClient,
+  supabase: AppSupabaseClient,
   documentId: string
 ): Promise<string[]> => {
   const channelIds: string[] = []
@@ -188,14 +189,14 @@ const listDocumentChannelIds = async (
       .order('id')
       .range(from, from + SUPABASE_PAGE_SIZE - 1)
     if (error) throw error
-    const page = (data ?? []) as Array<{ id: string }>
+    const page = data ?? []
     for (const row of page) channelIds.push(row.id)
     if (page.length < SUPABASE_PAGE_SIZE) return channelIds
   }
 }
 
 const listActiveMemberIds = async (
-  supabase: SupabaseClient,
+  supabase: AppSupabaseClient,
   documentId: string,
   channelIds: readonly string[]
 ): Promise<string[]> => {
@@ -209,7 +210,7 @@ const listActiveMemberIds = async (
       .order('member_id')
       .range(from, from + SUPABASE_PAGE_SIZE - 1)
     if (error) throw error
-    const page = (data ?? []) as Array<{ member_id: string }>
+    const page = data ?? []
     for (const row of page) {
       if (row.member_id) active.add(row.member_id)
     }
@@ -226,7 +227,7 @@ const listActiveMemberIds = async (
         .order('id')
         .range(from, from + SUPABASE_PAGE_SIZE - 1)
       if (error) throw error
-      const page = (data ?? []) as Array<{ member_id: string }>
+      const page = data ?? []
       for (const row of page) {
         if (row.member_id) active.add(row.member_id)
       }
@@ -247,7 +248,7 @@ export type StampMembersLeft = (args: {
 /** Stamps `left_at` on `workspace_members` and `channel_members` for removed users. */
 export const stampDocumentMembersLeft = async (
   args: Parameters<StampMembersLeft>[0],
-  client?: SupabaseClient | null
+  client?: AppSupabaseClient | null
 ): Promise<void> => {
   const supabase = client ?? getServiceRoleClient()
   if (!supabase) return

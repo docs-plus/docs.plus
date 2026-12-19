@@ -69,8 +69,8 @@ const rejectingDocuments = new Set<string>()
 
 const database = new Database({
   fetch: async ({ documentName }) => persisted.get(documentName) ?? draftDefaultState(),
-  store: async ({ documentName, state, context }) => {
-    storeCalls.push({ documentName, state, context })
+  store: async ({ documentName, state, lastContext }) => {
+    storeCalls.push({ documentName, state, context: lastContext })
     if (rejectingDocuments.has(documentName)) throw new Error('forced store failure')
     persisted.set(documentName, state)
     persistedVersions.set(documentName, (persistedVersions.get(documentName) ?? 0) + 1)
@@ -455,8 +455,8 @@ describe('Internal content apply — edits inside one section', () => {
   })
 })
 
-describe('Internal content apply — wedged persistence', () => {
-  test('a rejecting store yields the crafted 500 on this call and the next', async () => {
+describe('Internal content apply — store failure & v4 recovery', () => {
+  test('a rejecting store yields the crafted 500 immediately and recovers once the fault clears', async () => {
     metaRows.set(WEDGED_DOC, liveMeta(WEDGED_DOC, 'wedged-doc'))
     rejectingDocuments.add(WEDGED_DOC)
 
@@ -471,9 +471,8 @@ describe('Internal content apply — wedged persistence', () => {
     expect(firstBody.error.code).toBe('INTERNAL_SERVER_ERROR')
     expect(firstBody.error.message).toContain('wedged')
 
-    // Stop the store rejecting before the second call. The debouncer never
-    // cleared the failed execution, so the document stays wedged on its own.
-    // Leaving the store rejecting would let a healthy server pass this too.
+    // Hocuspocus v4 clears debouncer runningExecutions in finally, so clearing the
+    // store fault lets the next write succeed instead of wedging the room forever.
     rejectingDocuments.delete(WEDGED_DOC)
     const storeCallsBefore = storeCalls.length
 
@@ -482,13 +481,9 @@ describe('Internal content apply — wedged persistence', () => {
       { mode: 'replace', content: titleDoc('second') },
       AUTH
     )
-    const secondBody = await second.json()
 
-    expect(second.status).toBe(500)
-    expect(secondBody.error.code).toBe('INTERNAL_SERVER_ERROR')
-    expect(secondBody.error.message).toContain('wedged')
-    // The Database hook is never reached again — that is the wedge.
-    expect(storeCalls.length).toBe(storeCallsBefore)
+    expect(second.status).toBe(200)
+    expect(storeCalls.length).toBeGreaterThan(storeCallsBefore)
   })
 })
 

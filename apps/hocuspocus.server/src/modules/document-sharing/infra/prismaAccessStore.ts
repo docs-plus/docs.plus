@@ -1,4 +1,5 @@
 import type { Prisma, PrismaClient } from '../../../generated/prisma/client'
+import { publishDocumentAccessEvent } from '../../../lib/accessRealtime'
 import {
   type GeneralAccess,
   isDocumentOwner,
@@ -6,7 +7,8 @@ import {
   MAX_DOCUMENT_GRANTS,
   requireDocumentManager,
   resolveCallerDocumentAccess,
-  resolveGeneralAccess
+  resolveGeneralAccess,
+  resolvePreservedGrantExpiry
 } from '../../../lib/documentAccess'
 import {
   type AccessTransitionEffects,
@@ -15,7 +17,7 @@ import {
   transitionDocumentAccess,
   withDocumentAccessLock
 } from '../../../lib/documentAccessTransactions'
-import { canManageGrants } from '../domain/sharingPolicy'
+import { canManageGrants, toAccessRequestRole } from '../domain/sharingPolicy'
 import type {
   InitDeps,
   InviteRedeemResult,
@@ -142,6 +144,8 @@ export const createPrismaAccessStore = ({
         ownerId: true,
         generalAccess: true,
         agentAccessPolicy: true,
+        disableViewerExport: true,
+        allowVisitorCopy: true,
         isPrivate: true,
         readOnly: true,
         deletedAt: true
@@ -163,58 +167,107 @@ export const createPrismaAccessStore = ({
     }
 
     const includeManagerInvites = canManageGrants(resolution.effectiveRole)
-    const [editors, grants, inviteLinks, pendingEmailInvites] = await Promise.all([
-      prisma.documentEditor.findMany({
-        where: { documentId: doc.documentId },
-        select: { userId: true, lastEditAt: true },
-        orderBy: [{ lastEditAt: 'desc' }, { userId: 'asc' }]
-      }),
-      prisma.documentGrant.findMany({
-        where: {
-          documentId: doc.documentId,
-          revokedAt: null,
-          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }]
-        },
-        select: { userId: true, role: true, grantedBy: true, createdAt: true, expiresAt: true },
-        orderBy: [{ createdAt: 'asc' }, { userId: 'asc' }],
-        take: MAX_DOCUMENT_GRANTS
-      }),
-      includeManagerInvites
-        ? prisma.documentInviteLink.findMany({
-            where: { documentId: doc.documentId, revokedAt: null, expiresAt: { gt: now } },
-            select: LINK_VIEW_SELECT,
-            orderBy: { createdAt: 'asc' }
-          })
-        : Promise.resolve(undefined),
-      includeManagerInvites
-        ? prisma.documentEmailInvite.findMany({
-            where: {
-              documentId: doc.documentId,
-              acceptedAt: null,
-              revokedAt: null,
-              expiresAt: { gt: now }
-            },
-            select: {
-              id: true,
-              email: true,
-              role: true,
-              note: true,
-              expiresAt: true,
-              createdAt: true
-            },
-            orderBy: { createdAt: 'asc' }
-          })
-        : Promise.resolve(undefined)
-    ])
+    const [editors, grants, inviteLinks, pendingEmailInvites, accessRequests, pendingTransfer] =
+      await Promise.all([
+        prisma.documentEditor.findMany({
+          where: { documentId: doc.documentId },
+          select: { userId: true, lastEditAt: true },
+          orderBy: [{ lastEditAt: 'desc' }, { userId: 'asc' }]
+        }),
+        prisma.documentGrant.findMany({
+          where: {
+            documentId: doc.documentId,
+            revokedAt: null,
+            OR: [{ expiresAt: null }, { expiresAt: { gt: now } }]
+          },
+          select: { userId: true, role: true, grantedBy: true, createdAt: true, expiresAt: true },
+          orderBy: [{ createdAt: 'asc' }, { userId: 'asc' }],
+          take: MAX_DOCUMENT_GRANTS
+        }),
+        includeManagerInvites
+          ? prisma.documentInviteLink.findMany({
+              where: { documentId: doc.documentId, revokedAt: null, expiresAt: { gt: now } },
+              select: LINK_VIEW_SELECT,
+              orderBy: { createdAt: 'asc' }
+            })
+          : Promise.resolve(undefined),
+        includeManagerInvites
+          ? prisma.documentEmailInvite.findMany({
+              where: {
+                documentId: doc.documentId,
+                acceptedAt: null,
+                revokedAt: null,
+                expiresAt: { gt: now }
+              },
+              select: {
+                id: true,
+                email: true,
+                role: true,
+                note: true,
+                expiresAt: true,
+                createdAt: true
+              },
+              orderBy: { createdAt: 'asc' }
+            })
+          : Promise.resolve(undefined),
+        includeManagerInvites
+          ? prisma.documentAccessRequest.findMany({
+              where: { documentId: doc.documentId, status: 'pending' },
+              select: {
+                id: true,
+                requesterUserId: true,
+                requestedRole: true,
+                message: true,
+                createdAt: true
+              },
+              orderBy: { createdAt: 'asc' }
+            })
+          : Promise.resolve(undefined),
+        doc.ownerId && !isAnonymous
+          ? prisma.documentOwnershipTransfer.findFirst({
+              where: {
+                documentId: doc.documentId,
+                acceptedAt: null,
+                declinedAt: null,
+                cancelledAt: null,
+                expiresAt: { gt: now }
+              },
+              select: {
+                id: true,
+                documentId: true,
+                fromOwnerId: true,
+                toUserId: true,
+                toEmail: true,
+                expiresAt: true,
+                createdAt: true
+              }
+            })
+          : Promise.resolve(null)
+      ])
 
     return {
       status: 'ok',
-      doc: { ...doc, agentAccessPolicy: doc.agentAccessPolicy ?? 'owner_only' },
+      doc: {
+        ...doc,
+        agentAccessPolicy: doc.agentAccessPolicy ?? 'owner_only',
+        disableViewerExport: doc.disableViewerExport ?? false,
+        allowVisitorCopy: doc.allowVisitorCopy ?? true
+      },
       generalAccess: resolution.generalAccess,
       effectiveRole: resolution.effectiveRole,
       editors,
       grants,
-      ...(includeManagerInvites ? { inviteLinks, pendingEmailInvites } : {})
+      ...(includeManagerInvites
+        ? {
+            inviteLinks,
+            pendingEmailInvites,
+            accessRequests: (accessRequests ?? []).map((row) => ({
+              ...row,
+              requestedRole: toAccessRequestRole(row.requestedRole)
+            }))
+          }
+        : {}),
+      ...(pendingTransfer ? { pendingTransfer } : {})
     }
   },
 
@@ -286,7 +339,7 @@ export const createPrismaAccessStore = ({
     }
   },
 
-  upsertGrant: async ({ documentId, requesterId, targetUserId, role, now }) => {
+  upsertGrant: async ({ documentId, requesterId, targetUserId, role, expiresAt, now }) => {
     const outcome = await grantDocumentAccess<
       void,
       Exclude<UpsertGrantOutcome, { status: 'ok' | 'grant-limit-exceeded' }>
@@ -296,13 +349,21 @@ export const createPrismaAccessStore = ({
       targetUserId,
       now,
       effects,
-      prepare: async (tx, txNow) => {
+      prepare: async (tx, txNow, existingGrant) => {
         const gate = await requireDocumentManager(tx, documentId, requesterId, txNow)
         if (gate.status !== 'ok') return { proceed: false as const, value: gate }
         if (gate.doc.ownerId === targetUserId) {
           return { proceed: false as const, value: { status: 'owner-immutable' as const } }
         }
-        return { proceed: true as const, doc: gate.doc, role, grantedBy: requesterId }
+        // Undefined `expiresAt` preserves an active grant's existing expiry; explicit `null` clears it.
+        const resolvedExpiry = resolvePreservedGrantExpiry(existingGrant, expiresAt, txNow)
+        return {
+          proceed: true as const,
+          doc: gate.doc,
+          role,
+          grantedBy: requesterId,
+          expiresAt: resolvedExpiry
+        }
       }
     })
     if (outcome.status === 'aborted') return outcome.value
@@ -315,22 +376,33 @@ export const createPrismaAccessStore = ({
         role: outcome.saved.role,
         effectiveRole: outcome.effectiveRole,
         grantedBy: outcome.saved.grantedBy,
-        createdAt: outcome.saved.createdAt.toISOString()
+        createdAt: outcome.saved.createdAt.toISOString(),
+        expiresAt: outcome.saved.expiresAt ? outcome.saved.expiresAt.toISOString() : null
       }
     }
   },
 
-  revokeGrant: async ({ documentId, requesterId, targetUserId, selfLeave, now }) => {
+  revokeGrant: async ({
+    documentId,
+    requesterId,
+    targetUserId,
+    targetUserEmail,
+    selfLeave,
+    now
+  }) => {
     const outcome = await revokeDocumentAccessGrant<
       Exclude<RevokeGrantOutcome, { status: 'ok' | 'grant-not-found' }>
     >({
       prisma,
       documentId,
       targetUserId,
+      targetUserEmail,
       now,
       effects,
       prepare: async (tx, txNow) => {
         let doc: {
+          slug: string
+          title: string | null
           ownerId: string | null
           generalAccess: GeneralAccess
           isPrivate: boolean
@@ -341,6 +413,8 @@ export const createPrismaAccessStore = ({
           const found = await tx.documentMetadata.findUnique({
             where: { documentId },
             select: {
+              slug: true,
+              title: true,
               ownerId: true,
               generalAccess: true,
               isPrivate: true,
@@ -365,20 +439,65 @@ export const createPrismaAccessStore = ({
     })
     if (outcome.status === 'aborted') return outcome.value
     if (outcome.status === 'grant-not-found') return outcome
-    return { status: 'ok', data: { documentId, userId: targetUserId, revoked: true } }
+    return {
+      status: 'ok',
+      data: { documentId, userId: targetUserId, revoked: true },
+      cancelledTransfers: outcome.cancelledTransfers
+    }
   },
 
-  updateDocumentSettings: ({ documentId, requesterId, agentAccessPolicy }) =>
-    withDocumentAccessLock(prisma, documentId, async (tx) => {
+  updateDocumentSettings: async ({
+    documentId,
+    requesterId,
+    agentAccessPolicy,
+    disableViewerExport,
+    allowVisitorCopy
+  }) => {
+    const outcome = await withDocumentAccessLock(prisma, documentId, async (tx) => {
       const target = await loadOwnedTransitionTarget(tx, documentId, requesterId)
       if (!target.proceed) return target.value
+
+      const patch: Prisma.DocumentMetadataUpdateInput = {}
+      if (agentAccessPolicy !== undefined) patch.agentAccessPolicy = agentAccessPolicy
+      if (disableViewerExport !== undefined) patch.disableViewerExport = disableViewerExport
+      if (allowVisitorCopy !== undefined) patch.allowVisitorCopy = allowVisitorCopy
+
       const updated = await tx.documentMetadata.update({
         where: { documentId },
-        data: { agentAccessPolicy },
-        select: { agentAccessPolicy: true }
+        data: patch,
+        select: {
+          agentAccessPolicy: true,
+          disableViewerExport: true,
+          allowVisitorCopy: true
+        }
       })
-      return { status: 'ok' as const, data: { agentAccessPolicy: updated.agentAccessPolicy } }
-    }),
+      return {
+        status: 'ok' as const,
+        ownerId: target.doc.ownerId,
+        data: {
+          agentAccessPolicy: updated.agentAccessPolicy,
+          disableViewerExport: updated.disableViewerExport,
+          allowVisitorCopy: updated.allowVisitorCopy
+        }
+      }
+    })
+    if (outcome.status !== 'ok') return outcome
+
+    const publishEvent = effects.publishAccessEvent ?? publishDocumentAccessEvent
+    void publishEvent({
+      documentId,
+      action: 'settings-changed',
+      ownerId: outcome.ownerId,
+      agentAccessPolicy: outcome.data.agentAccessPolicy,
+      disableViewerExport: outcome.data.disableViewerExport,
+      allowVisitorCopy: outcome.data.allowVisitorCopy,
+      timestamp: new Date().toISOString()
+    }).catch((err) => {
+      effects.logger?.warn({ err, documentId }, 'Failed to publish document settings update')
+    })
+
+    return { status: 'ok', data: outcome.data }
+  },
 
   checkManagerAccess: async ({ documentId, requesterId, now }) => {
     const gate = await requireDocumentManager(prisma, documentId, requesterId, now)

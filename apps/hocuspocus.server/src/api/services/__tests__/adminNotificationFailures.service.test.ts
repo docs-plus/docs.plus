@@ -84,7 +84,7 @@ describe('deleteInactiveSubscriptions', () => {
     const res = await deleteInactiveSubscriptions(client, null)
     expect(res).toEqual({ result: { deleted_count: 7 } })
     expect(rpcCalls).toEqual([
-      { fn: 'delete_inactive_push_subscriptions', args: { p_subscription_ids: null } }
+      { fn: 'delete_inactive_push_subscriptions', args: { p_subscription_ids: undefined } }
     ])
   })
 

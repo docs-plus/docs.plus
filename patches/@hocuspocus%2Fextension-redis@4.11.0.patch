@@ -1,0 +1,144 @@
+diff --git a/dist/hocuspocus-redis.cjs b/dist/hocuspocus-redis.cjs
+index 774c363fcddfe60be42c3a4db57f92eeafd92fbd..eef69064f79909550543c262d9371e59699befc2 100644
+--- a/dist/hocuspocus-redis.cjs
++++ b/dist/hocuspocus-redis.cjs
+@@ -54,6 +54,8 @@ var Redis = class {
+ 		this.documents = /* @__PURE__ */ new Map();
+ 		this.pendingInitialSyncResolves = /* @__PURE__ */ new Map();
+ 		this.pendingPublishes = /* @__PURE__ */ new Map();
++		// docs.plus patch (#595): per-document SyncStep1 throttle state.
++		this.syncStep1Throttle = /* @__PURE__ */ new Map();
+ 		this.resyncGeneration = 0;
+ 		this.handleIncomingMessage = async (channel, data) => {
+ 			const [identifier, messageBuffer] = this.decodeMessage(data);
+@@ -436,6 +438,12 @@ var Redis = class {
+ 			pending.cancel();
+ 			this.pendingPublishes.delete(documentName);
+ 		}
++		// docs.plus patch (#595): clear any trailing SyncStep1 timer on document release/unload.
++		const throttled = this.syncStep1Throttle.get(documentName);
++		if (throttled) {
++			clearTimeout(throttled.timer);
++			this.syncStep1Throttle.delete(documentName);
++		}
+ 	}
+ 	/**
+ 	* Send everything accumulated for this document in the current turn.
+@@ -541,7 +549,34 @@ var Redis = class {
+ 	*/
+ 	async onChange(data) {
+ 		if ((0, _hocuspocus_server.isTransactionOrigin)(data.transactionOrigin) && data.transactionOrigin.source === "redis") return;
+-		this.schedulePublish(data.documentName, data.document).syncStepPending = true;
++		// docs.plus patch (#595): lossless SyncStep1 throttle. Publish at once, then at most
++		// once per 250 ms window, and always once more after the last change in a window.
++		const documentName = data.documentName;
++		const pending = this.syncStep1Throttle.get(documentName);
++		if (pending) {
++			pending.document = data.document;
++			pending.dirty = true;
++			return;
++		}
++		const entry = {
++			document: data.document,
++			dirty: false,
++			timer: void 0
++		};
++		const tick = () => {
++			if (!entry.dirty || entry.document.isDestroyed) {
++				this.syncStep1Throttle.delete(documentName);
++				return;
++			}
++			entry.dirty = false;
++			entry.timer = setTimeout(tick, 250);
++			this.publishFirstSyncStep(documentName, entry.document).catch((error) => {
++				console.error(`Redis: failed to publish for document "${documentName}"`, error);
++			});
++		};
++		entry.timer = setTimeout(tick, 250);
++		this.syncStep1Throttle.set(documentName, entry);
++		return this.publishFirstSyncStep(documentName, data.document);
+ 	}
+ 	/**
+ 	* Delay unloading to allow syncs to finish, unless no other instance is
+@@ -581,6 +616,9 @@ var Redis = class {
+ 		this.resyncGeneration++;
+ 		this.cancelResyncRetry?.();
+ 		for (const documentName of Array.from(this.pendingPublishes.keys())) this.cancelPendingPublish(documentName);
++		// docs.plus patch (#595): stop pending SyncStep1 timers.
++		for (const entry of this.syncStep1Throttle.values()) clearTimeout(entry.timer);
++		this.syncStep1Throttle.clear();
+ 		await this.redlock.quit();
+ 		this.pub.disconnect(false);
+ 		this.sub.disconnect(false);
+diff --git a/dist/hocuspocus-redis.esm.js b/dist/hocuspocus-redis.esm.js
+index 24f091c357fbc920a9d3ba53b683618f1d480166..29c3845ef1dad73f87a36f8a509e841a7d683c9d 100644
+--- a/dist/hocuspocus-redis.esm.js
++++ b/dist/hocuspocus-redis.esm.js
+@@ -24,6 +24,8 @@ var Redis = class {
+ 		this.documents = /* @__PURE__ */ new Map();
+ 		this.pendingInitialSyncResolves = /* @__PURE__ */ new Map();
+ 		this.pendingPublishes = /* @__PURE__ */ new Map();
++		// docs.plus patch (#595): per-document SyncStep1 throttle state.
++		this.syncStep1Throttle = /* @__PURE__ */ new Map();
+ 		this.resyncGeneration = 0;
+ 		this.handleIncomingMessage = async (channel, data) => {
+ 			const [identifier, messageBuffer] = this.decodeMessage(data);
+@@ -406,6 +408,12 @@ var Redis = class {
+ 			pending.cancel();
+ 			this.pendingPublishes.delete(documentName);
+ 		}
++		// docs.plus patch (#595): clear any trailing SyncStep1 timer on document release/unload.
++		const throttled = this.syncStep1Throttle.get(documentName);
++		if (throttled) {
++			clearTimeout(throttled.timer);
++			this.syncStep1Throttle.delete(documentName);
++		}
+ 	}
+ 	/**
+ 	* Send everything accumulated for this document in the current turn.
+@@ -511,7 +519,34 @@ var Redis = class {
+ 	*/
+ 	async onChange(data) {
+ 		if (isTransactionOrigin(data.transactionOrigin) && data.transactionOrigin.source === "redis") return;
+-		this.schedulePublish(data.documentName, data.document).syncStepPending = true;
++		// docs.plus patch (#595): lossless SyncStep1 throttle. Publish at once, then at most
++		// once per 250 ms window, and always once more after the last change in a window.
++		const documentName = data.documentName;
++		const pending = this.syncStep1Throttle.get(documentName);
++		if (pending) {
++			pending.document = data.document;
++			pending.dirty = true;
++			return;
++		}
++		const entry = {
++			document: data.document,
++			dirty: false,
++			timer: void 0
++		};
++		const tick = () => {
++			if (!entry.dirty || entry.document.isDestroyed) {
++				this.syncStep1Throttle.delete(documentName);
++				return;
++			}
++			entry.dirty = false;
++			entry.timer = setTimeout(tick, 250);
++			this.publishFirstSyncStep(documentName, entry.document).catch((error) => {
++				console.error(`Redis: failed to publish for document "${documentName}"`, error);
++			});
++		};
++		entry.timer = setTimeout(tick, 250);
++		this.syncStep1Throttle.set(documentName, entry);
++		return this.publishFirstSyncStep(documentName, data.document);
+ 	}
+ 	/**
+ 	* Delay unloading to allow syncs to finish, unless no other instance is
+@@ -551,6 +586,9 @@ var Redis = class {
+ 		this.resyncGeneration++;
+ 		this.cancelResyncRetry?.();
+ 		for (const documentName of Array.from(this.pendingPublishes.keys())) this.cancelPendingPublish(documentName);
++		// docs.plus patch (#595): stop pending SyncStep1 timers.
++		for (const entry of this.syncStep1Throttle.values()) clearTimeout(entry.timer);
++		this.syncStep1Throttle.clear();
+ 		await this.redlock.quit();
+ 		this.pub.disconnect(false);
+ 		this.sub.disconnect(false);

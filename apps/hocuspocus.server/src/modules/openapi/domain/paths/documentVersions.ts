@@ -73,7 +73,7 @@ export const documentVersionsPaths: OpenApiPaths = {
       operationId: 'listDocumentVersions',
       summary: "List a document's versions",
       description:
-        'Metadata only, newest first — read snapshot bytes one version at a time. Every debounced save is already a version (10 s idle, 60 s maximum), so rows accumulate whether or not anyone asks for them. `total` counts every row for the document and is read in the same transaction as the page. `since` and `until` bound `createdAt`, not the version number, and both ends are inclusive. Attribution is decoration: when the profile lookup fails, `triggeredBy` falls back to `null` and unresolvable ids drop out of `contributors` rather than failing the request.',
+        'Metadata only, newest first — read snapshot bytes one version at a time. Every debounced save is already a version (10 s idle, 60 s maximum), so rows accumulate whether or not anyone asks for them. `total` counts every row for the document and is read in the same transaction as the page. `since` and `until` bound `createdAt`, not the version number, and both ends are inclusive. Attribution is decoration: when the profile lookup fails, `triggeredBy` falls back to `null` and unresolvable ids drop out of `contributors` rather than failing the request. MCP saves also project `viaApp` (`Claude`, `ChatGPT`, or `AI`), server-masked to `AI` when the author enabled `mask_ai_app_name`.',
       tags,
       security,
       // `since`/`until` are coerced dates, which zod cannot render as JSON Schema —

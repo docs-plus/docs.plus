@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 
-import { isEmailReplayWindowExpired, judgeEmailDlqEntry, summarizeEmailDlqJob } from '../dlq'
+import {
+  isEmailReplayWindowExpired,
+  judgeEmailDlqEntry,
+  summarizeEmailDlqJob,
+  toEmailJobData
+} from '../dlq'
 
 const NOW = Date.parse('2026-10-09T12:00:00.000Z')
 const hoursAgo = (hours: number) => new Date(NOW - hours * 60 * 60 * 1000).toISOString()
@@ -70,5 +75,43 @@ describe('summarizeEmailDlqJob & replayWindowExpired', () => {
     )
     expect(item.to).toEqual(['a***@example.com'])
     expect(item.replayWindowExpired).toBe(true)
+  })
+
+  test('toEmailJobData strips DLQ metadata cleanly while preserving payload verbatim', () => {
+    const restored = toEmailJobData({
+      type: 'ownership-transfer',
+      created_at: hoursAgo(2),
+      payload: {
+        transferId: 'tr-1',
+        recipientUserId: '11111111-1111-4111-8111-111111111111',
+        recipientEmail: 'newowner@example.com',
+        documentId: 'DocLaunchPlan123456',
+        documentTitle: 'Q4 Plan',
+        documentSlug: 'q4-plan',
+        fromOwnerName: 'Alice'
+      },
+      originalJobId: 'doc-owner-transfer-tr-1',
+      failureKind: 'operator',
+      failureCode: 'invite_secret_missing',
+      failureReason: 'missing secret',
+      failedAt: hoursAgo(1)
+    })
+
+    expect(restored).toEqual({
+      type: 'ownership-transfer',
+      created_at: hoursAgo(2),
+      payload: {
+        transferId: 'tr-1',
+        recipientUserId: '11111111-1111-4111-8111-111111111111',
+        recipientEmail: 'newowner@example.com',
+        documentId: 'DocLaunchPlan123456',
+        documentTitle: 'Q4 Plan',
+        documentSlug: 'q4-plan',
+        fromOwnerName: 'Alice'
+      }
+    })
+    expect('failedAt' in restored).toBe(false)
+    expect('failureReason' in restored).toBe(false)
+    expect('originalJobId' in restored).toBe(false)
   })
 })

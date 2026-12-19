@@ -18,6 +18,7 @@ import {
 import { type EmailMessage, EmailSendError } from '../providers/types'
 import {
   applySendTimeGate,
+  createWorkerEmailEnqueuer,
   processEmailJob,
   type SendTimeGateDeps,
   shouldRecordSmtpBounce
@@ -458,6 +459,179 @@ describe('applySendTimeGate', () => {
       )
     ).rejects.toThrow('supabase down')
   })
+
+  it('gates access-request, ownership-transfer, and ownership-transfer-status jobs cleanly (#830, #834)', async () => {
+    const now = new Date('2026-12-07T12:00:00.000Z')
+    const reqJob: EmailJobData = {
+      type: 'access-request',
+      payload: {
+        requestId: 'req-1',
+        recipientUserId: OWNER,
+        recipientEmail: 'owner@docs.plus',
+        documentId: 'doc-public',
+        documentTitle: 'Public doc',
+        documentSlug: 'public-doc',
+        requesterName: 'Bob',
+        requestedRole: 'edit'
+      },
+      created_at: now.toISOString()
+    }
+
+    // Resolved access request skips.
+    expect(
+      await applySendTimeGate(
+        reqJob,
+        makeDeps({
+          readAccessRequest: async () => ({ documentId: 'doc-public', status: 'approved' }),
+          now: () => now
+        })
+      )
+    ).toEqual({ action: 'skip', reason: 'Access request already resolved' })
+
+    // Pending request for active owner proceeds.
+    expect(
+      await applySendTimeGate(
+        reqJob,
+        makeDeps({
+          readAccessRequest: async () => ({ documentId: 'doc-public', status: 'pending' }),
+          now: () => now
+        })
+      )
+    ).toEqual({ action: 'send', data: reqJob })
+
+    // Missing readAccessRequest fails closed instead of sending unverified requests.
+    await expect(applySendTimeGate(reqJob, makeDeps({ now: () => now }))).rejects.toThrow(
+      'Access request send-time lookup is not configured'
+    )
+
+    const transferJob: EmailJobData = {
+      type: 'ownership-transfer',
+      payload: {
+        transferId: 'tr-1',
+        documentId: 'doc-public',
+        recipientEmail: 'target@docs.plus',
+        fromOwnerName: 'Alice',
+        documentTitle: 'Public doc',
+        documentSlug: 'public-doc'
+      },
+      created_at: now.toISOString()
+    }
+
+    // Missing readOwnershipTransfer fails closed instead of sending unverified transfers.
+    await expect(applySendTimeGate(transferJob, makeDeps({ now: () => now }))).rejects.toThrow(
+      'Ownership transfer send-time lookup is not configured'
+    )
+
+    // Cancelled transfer skips.
+    expect(
+      await applySendTimeGate(
+        transferJob,
+        makeDeps({
+          readOwnershipTransfer: async () => ({
+            documentId: 'doc-public',
+            acceptedAt: null,
+            declinedAt: null,
+            cancelledAt: now,
+            expiresAt: new Date(now.getTime() + 86_400_000)
+          }),
+          now: () => now
+        })
+      )
+    ).toEqual({ action: 'skip', reason: 'Ownership transfer no longer pending' })
+
+    // Active transfer proceeds.
+    expect(
+      await applySendTimeGate(
+        transferJob,
+        makeDeps({
+          readOwnershipTransfer: async () => ({
+            documentId: 'doc-public',
+            acceptedAt: null,
+            declinedAt: null,
+            cancelledAt: null,
+            expiresAt: new Date(now.getTime() + 86_400_000)
+          }),
+          now: () => now
+        })
+      )
+    ).toEqual({ action: 'send', data: transferJob })
+
+    // Existing-user transfer with erased recipient skips at send time.
+    const existingUserTransferJob: EmailJobData = {
+      ...transferJob,
+      payload: { ...transferJob.payload, recipientUserId: READER }
+    }
+    const activeTransferRow = {
+      documentId: 'doc-public',
+      acceptedAt: null,
+      declinedAt: null,
+      cancelledAt: null,
+      expiresAt: new Date(now.getTime() + 86_400_000)
+    }
+    expect(
+      await applySendTimeGate(
+        existingUserTransferJob,
+        makeDeps({
+          readRecipient: async () => ({
+            deleted_at: '2026-12-07T11:59:00.000Z',
+            notification_preferences: null
+          }),
+          readOwnershipTransfer: async () => activeTransferRow,
+          now: () => now
+        })
+      )
+    ).toEqual({ action: 'skip', reason: 'Recipient erased or missing' })
+
+    // Existing-user transfer with active recipient proceeds.
+    expect(
+      await applySendTimeGate(
+        existingUserTransferJob,
+        makeDeps({
+          readOwnershipTransfer: async () => activeTransferRow,
+          now: () => now
+        })
+      )
+    ).toEqual({ action: 'send', data: existingUserTransferJob })
+
+    // Cancelled status email still sends even if the document was trashed (e.g. auto-cancel on soft-delete).
+    const cancelStatusJob: EmailJobData = {
+      type: 'ownership-transfer-status',
+      payload: {
+        transferId: 'tr-1',
+        documentId: 'doc-public',
+        recipientEmail: 'target@docs.plus',
+        documentTitle: 'Public doc',
+        documentSlug: 'public-doc',
+        status: 'cancelled',
+        actorName: 'Alice'
+      },
+      created_at: now.toISOString()
+    }
+    expect(
+      await applySendTimeGate(
+        cancelStatusJob,
+        makeDeps({
+          readPadRows: async () => [padRow({ deletedAt: now })],
+          now: () => now
+        })
+      )
+    ).toEqual({ action: 'send', data: cancelStatusJob })
+
+    // Accepted status email skips if document is trashed.
+    const acceptStatusJob: EmailJobData = {
+      ...cancelStatusJob,
+      payload: { ...cancelStatusJob.payload, status: 'accepted' }
+    }
+    expect(
+      await applySendTimeGate(
+        acceptStatusJob,
+        makeDeps({
+          readPadRows: async () => [padRow({ deletedAt: now })],
+          now: () => now
+        })
+      )
+    ).toEqual({ action: 'skip', reason: 'Document missing or trashed' })
+  })
 })
 
 describe('processEmailJob (send-time digest fit, dedupe, SMTP bounce & DLQ)', () => {
@@ -489,6 +663,12 @@ describe('processEmailJob (send-time digest fit, dedupe, SMTP bounce & DLQ)', ()
         findMany: async () => []
       },
       documentEmailInvite: {
+        findUnique: async () => null
+      },
+      documentAccessRequest: {
+        findUnique: async () => null
+      },
+      documentOwnershipTransfer: {
         findUnique: async () => null
       }
     } as unknown as Parameters<typeof processEmailJob>[1]['prisma']
@@ -718,6 +898,12 @@ describe('processEmailJob (send-time digest fit, dedupe, SMTP bounce & DLQ)', ()
         },
         documentEmailInvite: {
           findUnique: async () => c.invite
+        },
+        documentAccessRequest: {
+          findUnique: async () => null
+        },
+        documentOwnershipTransfer: {
+          findUnique: async () => null
         }
       } as unknown as Parameters<typeof processEmailJob>[1]['prisma']
 
@@ -852,6 +1038,12 @@ describe('processEmailJob (send-time digest fit, dedupe, SMTP bounce & DLQ)', ()
         findMany: async () => []
       },
       documentEmailInvite: {
+        findUnique: async () => null
+      },
+      documentAccessRequest: {
+        findUnique: async () => null
+      },
+      documentOwnershipTransfer: {
         findUnique: async () => null
       }
     } as unknown as Parameters<typeof processEmailJob>[1]['prisma']
@@ -1056,5 +1248,77 @@ describe('allowNewDocumentNotification', () => {
       eval: () => new Promise<number>(() => {})
     }
     expect(await allowNewDocumentNotification(hanging, 20)).toBe(true)
+  })
+})
+
+describe('createWorkerEmailEnqueuer (no-Redis worker inline gate + dedupe)', () => {
+  const sampleJob: EmailJobData = {
+    type: 'generic',
+    payload: { to: ['reader@docs.plus'], subject: 'Hi', html: '<p>Hi</p>' },
+    created_at: '2026-12-07T12:00:00.000Z'
+  }
+  const stubPrisma = {
+    emailSentLog: { findUnique: async () => null, create: async () => ({}) },
+    documentMetadata: { findMany: async () => [] },
+    documentEmailInvite: { findUnique: async () => null },
+    documentAccessRequest: { findUnique: async () => null },
+    documentOwnershipTransfer: { findUnique: async () => null }
+  } as unknown as Parameters<typeof createWorkerEmailEnqueuer>[0]['prisma']
+
+  it('delegates to BullMQ enqueue when the email queue is configured', async () => {
+    const enqueued: Array<{ data: EmailJobData; jobId?: string }> = []
+    let processCalls = 0
+    const enqueueFn = createWorkerEmailEnqueuer({
+      prisma: stubPrisma,
+      getQueue: () => ({}) as NonNullable<ReturnType<typeof import('../queue').getEmailQueue>>,
+      enqueue: async (data, jobId) => {
+        enqueued.push({ data, jobId })
+        return { jobId: jobId ?? 'bull-1' }
+      },
+      processJob: async () => {
+        processCalls++
+        return { success: true }
+      }
+    })
+
+    const result = await enqueueFn(sampleJob, 'job-42')
+    expect(result).toEqual({ jobId: 'job-42' })
+    expect(enqueued).toEqual([{ data: sampleJob, jobId: 'job-42' }])
+    expect(processCalls).toBe(0)
+  })
+
+  it('runs processEmailJob inline when Redis is absent and masks thrown UnrecoverableError emails', async () => {
+    const seenJobIds: Array<string | undefined> = []
+    const inlineOk = createWorkerEmailEnqueuer({
+      prisma: stubPrisma,
+      getQueue: () => null,
+      enqueue: async () => {
+        throw new Error('must not call BullMQ enqueue without Redis')
+      },
+      processJob: async (job) => {
+        seenJobIds.push(job.id)
+        return { success: true, message_id: 'inline-msg-1' }
+      }
+    })
+
+    expect(await inlineOk(sampleJob, 'inline-job-1')).toEqual({
+      inline: { success: true, message_id: 'inline-msg-1' }
+    })
+    expect(seenJobIds).toEqual(['inline-job-1'])
+
+    const inlineFail = createWorkerEmailEnqueuer({
+      prisma: stubPrisma,
+      getQueue: () => null,
+      processJob: async () => {
+        throw new UnrecoverableError('550 5.1.1 rejected reader@docs.plus')
+      }
+    })
+
+    const failed = await inlineFail(sampleJob)
+    expect('inline' in failed).toBe(true)
+    if (!('inline' in failed)) throw new Error('expected inline result')
+    expect(failed.inline.success).toBe(false)
+    expect(failed.inline.error).not.toContain('reader@docs.plus')
+    expect(failed.inline.error).toContain('550 5.1.1 rejected')
   })
 })

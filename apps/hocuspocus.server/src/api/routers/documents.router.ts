@@ -2,13 +2,20 @@ import { zValidator } from '@hono/zod-validator'
 import { Hono, type MiddlewareHandler } from 'hono'
 
 import { houseEnvelopeHook } from '../../http/envelope'
-import { createDuplicateRateLimiter } from '../../middleware'
+import {
+  createDuplicateRateLimiter,
+  createSlugCheckRateLimiter,
+  createSlugRenameRateLimiter
+} from '../../middleware'
 import { contentBodyLimit } from '../../modules/document-content'
 import {
+  checkSlugQuerySchema,
   createDocumentSchema,
   docIdParamSchema,
+  documentIdParamSchema,
   documentQuerySchema,
   documentTitlesQuerySchema,
+  renameSlugBodySchema,
   setDocumentFavoriteSchema,
   trashPurgeSchema,
   trashRestoreSchema,
@@ -37,6 +44,10 @@ export interface DocumentsRouterDeps {
   requireServiceRoleOrUser: MiddlewareHandler
   /** Per-user duplicate limiter (10 / 15 min). Optional so seam tests can omit or override it. */
   duplicateRateLimit?: MiddlewareHandler
+  /** Per-user slug check limiter (60 / min). Optional so seam tests can omit or override it. */
+  slugCheckRateLimit?: MiddlewareHandler
+  /** Per-user slug rename limiter (10 / hr). Optional so seam tests can omit or override it. */
+  slugRenameRateLimit?: MiddlewareHandler
 }
 
 export const createDocumentsRouter = (deps: DocumentsRouterDeps): Hono => {
@@ -110,8 +121,30 @@ export const createDocumentsRouter = (deps: DocumentsRouterDeps): Hono => {
 
   documents.post('/:documentId/restore', deps.requireUser, controller.restoreDocument)
 
-  const duplicateRateLimit: MiddlewareHandler =
-    deps.duplicateRateLimit ?? (async (_c, next) => next())
+  const passThrough: MiddlewareHandler = async (_c, next) => next()
+  const duplicateRateLimit = deps.duplicateRateLimit ?? passThrough
+  const slugCheckRateLimit = deps.slugCheckRateLimit ?? passThrough
+  const slugRenameRateLimit = deps.slugRenameRateLimit ?? passThrough
+
+  documents.get(
+    '/:documentId/slug/check',
+    deps.requireUser,
+    requireNonAnonymousUser('Sign in to check link names'),
+    slugCheckRateLimit,
+    zValidator('param', documentIdParamSchema, houseEnvelopeHook),
+    zValidator('query', checkSlugQuerySchema, houseEnvelopeHook),
+    controller.checkDocumentSlug
+  )
+
+  documents.put(
+    '/:documentId/slug',
+    deps.requireUser,
+    requireNonAnonymousUser('Sign in to rename this link'),
+    slugRenameRateLimit,
+    zValidator('param', documentIdParamSchema, houseEnvelopeHook),
+    zValidator('json', renameSlugBodySchema, houseEnvelopeHook),
+    controller.renameDocumentSlug
+  )
 
   documents.post(
     '/:documentId/duplicate',
@@ -139,5 +172,7 @@ export default createDocumentsRouter({
   optionalPadReader,
   requireUser,
   requireServiceRoleOrUser,
-  duplicateRateLimit: createDuplicateRateLimiter()
+  duplicateRateLimit: createDuplicateRateLimiter(),
+  slugCheckRateLimit: createSlugCheckRateLimiter(),
+  slugRenameRateLimit: createSlugRenameRateLimiter()
 })

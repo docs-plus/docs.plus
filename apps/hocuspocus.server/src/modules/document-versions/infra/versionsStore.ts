@@ -2,6 +2,7 @@ import * as Y from 'yjs'
 
 import { Prisma, type PrismaClient } from '../../../generated/prisma/client'
 import { lockDocumentStore } from '../../../lib/lockDocumentStore'
+import { isDocumentPurged, upsertDocumentEditors } from '../../../lib/persistSnapshot'
 import { toBufferView, toUint8ArrayView, withYdoc } from '../../../lib/ydoc'
 import type { MachineVersionTrigger, VersionSnapshot } from '../types'
 
@@ -10,6 +11,7 @@ export interface VersionRow {
   commitMessage: string | null
   trigger: string | null
   triggeredBy: string | null
+  viaApp: string | null
   contributors: string[]
   createdAt: Date
 }
@@ -55,6 +57,7 @@ export const listVersionRows = async (
         commitMessage: true,
         trigger: true,
         triggeredBy: true,
+        viaApp: true,
         contributors: true,
         createdAt: true
       }
@@ -171,6 +174,9 @@ export const appendBackupRow = async (
         FOR UPDATE
       `
       const head = rows[0] ?? null
+      if (!head && (await isDocumentPurged(tx, params.documentId))) {
+        throw new Error('Document purged')
+      }
       // Merge raw, then re-encode. `mergeUpdates` takes struct content from the
       // older head and only unions delete sets. A plain merge therefore carries
       // text deleted inside a surviving parent forward. This row is named, so
@@ -193,8 +199,14 @@ export const appendBackupRow = async (
           triggeredBy: params.triggeredBy,
           contributors: params.contributors
         },
-        select: { version: true }
+        select: { version: true, createdAt: true }
       })
+      await upsertDocumentEditors(
+        tx,
+        params.documentId,
+        [...params.contributors, params.triggeredBy],
+        row.createdAt ?? new Date()
+      )
       return row.version
     })
 

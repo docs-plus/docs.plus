@@ -7,7 +7,6 @@ import { resolveUserAvatarUrl } from '@docs.plus/pad-url'
 import type { Job } from 'bullmq'
 
 import { config } from '../config/env'
-import type { Prisma } from '../generated/prisma/client'
 import type { DeadLetterJobData, StoreDocumentData } from '../types'
 import { createManagedWorker } from './bullmqWorker'
 import { enqueueChangeSummary } from './changeSummaryQueue'
@@ -15,6 +14,7 @@ import { fanOutContentChange } from './contentChangeFanout'
 import { firstEditOwner } from './documentAccess'
 import { mirrorOwnedDocumentAccessBestEffort } from './documentAccessMirror'
 import { sendNewDocumentNotification } from './email/newDocumentEmail'
+import { resolveBaseSaveSlug, upsertFirstSaveMetadata } from './firstSaveMetadata'
 import { captureUnknown } from './instrument'
 import { LARGE_DECODE_BYTES, largeDecodeGate, WORKER_LARGE_DECODE_WAIT_MS } from './largeDecodeGate'
 import { queueLogger } from './logger'
@@ -55,35 +55,6 @@ interface PersistAndExtractResult {
   persisted: PersistSnapshotResult
   extracted: ExtractedSnapshotProjection | null
   extractMs: number
-}
-
-// Upsert document metadata under a caller-chosen slug. Slug-collision retry
-// belongs outside the transaction so a P2002 cannot abort it into 25P02.
-async function upsertDocumentMetadata(
-  tx: Prisma.TransactionClient,
-  params: {
-    documentId: string
-    slug: string
-    title: string
-    ownerId?: string | null
-    email?: string | null
-  }
-): Promise<string> {
-  const row = await tx.documentMetadata.upsert({
-    where: { documentId: params.documentId },
-    // UPDATE is a no-op; CREATE is the sole no-row backstop so content persists never own metadata.
-    update: {},
-    create: {
-      documentId: params.documentId,
-      slug: params.slug,
-      title: params.title,
-      description: params.title,
-      ownerId: params.ownerId,
-      email: params.email,
-      keywords: ''
-    }
-  })
-  return row.slug
 }
 
 async function resolveJobState(data: StoreDocumentData): Promise<Buffer> {
@@ -193,7 +164,7 @@ export const createDocumentWorker = () => {
 
   return createManagedWorker<
     StoreDocumentData,
-    { success: true; version: number; unchanged?: true }
+    { success: true; version: number; unchanged?: true } | { success: true; dropped: 'purged' }
   >({
     queueName: 'store-documents',
     logger: queueLogger,
@@ -224,7 +195,7 @@ export const createDocumentWorker = () => {
         let incoming: Uint8Array | null = toUint8ArrayView(rawState)
         incomingBytes = incoming.byteLength
 
-        const baseSlug = context.slug || data.documentName
+        const baseSlug = resolveBaseSaveSlug(context.slug, data.documentName)
 
         const runPersistAndExtract = async (): Promise<PersistAndExtractResult> => {
           const persisted = await withUniqueSlug(baseSlug, (candidateSlug) =>
@@ -234,12 +205,13 @@ export const createDocumentWorker = () => {
               commitMessage: data.commitMessage || '',
               trigger: data.trigger ?? null,
               triggeredBy: data.triggeredBy ?? null,
+              viaApp: data.viaApp ?? null,
               contributors: data.contributors ?? [],
               forced: Boolean(context.versionForceKey),
               skipUnchanged: config.docStore.skipUnchanged,
               addPhase,
               onFirstSave: (tx) =>
-                upsertDocumentMetadata(tx, {
+                upsertFirstSaveMetadata(tx, {
                   documentId: data.documentName,
                   slug: candidateSlug,
                   title: baseSlug,
@@ -253,6 +225,7 @@ export const createDocumentWorker = () => {
 
           const shouldExtractNow =
             persisted.outcome !== 'unchanged' &&
+            persisted.outcome !== 'purged' &&
             (incomingBytes >= LARGE_DECODE_BYTES ||
               persisted.versionData.byteLength < LARGE_DECODE_BYTES)
           if (!shouldExtractNow) {
@@ -286,11 +259,21 @@ export const createDocumentWorker = () => {
 
         const { persisted, extractMs } = persistedResult
         let { extracted } = persistedResult
-        const { outcome, version, versionData, previousBytes, createdSlug } = persisted
 
-        countOutcome(outcome)
+        countOutcome(persisted.outcome)
 
         if (data.stateKey) deleteStoreStateKey(data.stateKey)
+
+        const duration = Date.now() - startTime
+        if (persisted.outcome === 'purged') {
+          queueLogger.info(
+            { jobId: job.id, documentId: data.documentName, duration: `${duration}ms` },
+            'Dropped queued save for a purged document'
+          )
+          return { success: true, dropped: 'purged' }
+        }
+
+        const { outcome, version, versionData, previousBytes, createdSlug } = persisted
 
         // Fire-and-forget: save is committed and claim-check key deleted.
         const publishSaved = () => {
@@ -307,7 +290,6 @@ export const createDocumentWorker = () => {
             })
         }
 
-        const duration = Date.now() - startTime
         if (outcome === 'unchanged') {
           queueLogger.info(
             { jobId: job.id, duration: `${duration}ms`, headVersion: version },

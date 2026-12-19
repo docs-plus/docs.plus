@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 
 import type { PrismaClient } from '../../../generated/prisma/client'
 import { deriveDocumentId, INITIAL_EPOCH } from '../../../lib/documentId'
+import * as padLinkCards from '../../../lib/padLinkCards'
 import { purgeDocumentFootprint } from '../documentPurge.service'
 import * as mediaService from '../media.service'
 
@@ -13,8 +14,12 @@ interface StoredDoc {
   deletedAt: Date | null
 }
 
-const createHarness = (initial: StoredDoc | null, options?: { restoreBeforeDelete?: boolean }) => {
+const createHarness = (
+  initial: StoredDoc | null,
+  options?: { restoreBeforeDelete?: boolean; aliases?: string[] }
+) => {
   let row: StoredDoc | null = initial ? { ...initial } : null
+  let aliasRows = (options?.aliases ?? []).map((slug) => ({ slug }))
   const calls = {
     findUnique: 0,
     rpc: [] as Array<{ fn: string; params: unknown }>,
@@ -38,6 +43,9 @@ const createHarness = (initial: StoredDoc | null, options?: { restoreBeforeDelet
   }
 
   const tx = {
+    documentSlugAlias: {
+      findMany: async () => [...aliasRows]
+    },
     documentMetadata: {
       deleteMany: async (args: { where: Record<string, unknown> }) => {
         calls.deleteWhere.push(args.where)
@@ -46,6 +54,8 @@ const createHarness = (initial: StoredDoc | null, options?: { restoreBeforeDelet
         }
         if (row && matchesWhere(row, args.where)) {
           row = null
+          // Simulate ON DELETE CASCADE on DocumentSlugAlias.
+          aliasRows = []
           return { count: 1 }
         }
         return { count: 0 }
@@ -264,5 +274,47 @@ describe('purgeDocumentFootprint', () => {
     expect(calls.deleteWhere).toEqual([{ documentId: DERIVED_ID }])
     expect(calls.tombstoneUpserts).toHaveLength(1)
     expect(calls.epochUpserts).toHaveLength(1)
+  })
+
+  test('reads DocumentSlugAlias rows pre-cascade, bumps original derived slug epoch, and forgets all alias link cards (#619)', async () => {
+    const forgetSpy = spyOn(padLinkCards, 'forgetPadCards').mockResolvedValue(undefined)
+    try {
+      const originalSlug = 'original-derived-name'
+      const renamedSlug = 'renamed-handbook'
+      const derivedId = deriveDocumentId(originalSlug, INITIAL_EPOCH)
+
+      const { prisma, supabase, publishAccessEvent, calls } = createHarness(
+        {
+          documentId: derivedId,
+          slug: renamedSlug,
+          ownerId: 'owner-1',
+          deletedAt: new Date('2026-01-01T00:00:00Z')
+        },
+        { aliases: [originalSlug, 'middle-name'] }
+      )
+
+      const result = await purgeDocumentFootprint(prisma, supabase, {
+        documentId: derivedId,
+        slug: renamedSlug,
+        scope: { trashedByOwner: 'owner-1' },
+        publishAccessEvent
+      })
+
+      expect(result).toEqual({ purged: 1 })
+      expect(calls.epochUpserts).toEqual([
+        {
+          where: { slug: originalSlug },
+          create: { slug: originalSlug, epoch: INITIAL_EPOCH + 1 },
+          update: { epoch: { increment: 1 } }
+        }
+      ])
+      expect(forgetSpy.mock.calls.map(([s]) => s)).toEqual([
+        renamedSlug,
+        originalSlug,
+        'middle-name'
+      ])
+    } finally {
+      forgetSpy.mockRestore()
+    }
   })
 })

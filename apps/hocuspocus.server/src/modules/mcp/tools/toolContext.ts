@@ -1,3 +1,4 @@
+import type { AiAppProvenanceLabel } from '@docs.plus/app-trust'
 import type { CallToolResult } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 
@@ -71,102 +72,121 @@ export const createToolContext = (
   deps: ServerFactoryDeps,
   caller: Caller,
   requestId?: string
-): ToolContext => ({
-  caller,
-  requestId,
+): ToolContext => {
+  let viaAppPromise: Promise<AiAppProvenanceLabel> | null = null
 
-  // Never log arguments: they carry private document text.
-  run: (tool, handler) => async (args) => {
-    const started = performance.now()
-    let outcome: ToolOutcome = 'ok'
-    try {
-      const budget = await deps.budget(caller.sub)
-      if (!budget.ok) {
-        outcome = 'rate-limited'
-        return toolError(
-          `Too many docs.plus tool calls. Wait ${budget.retryAfter} seconds, then retry.`
-        )
-      }
-      const result = await handler(args)
-      if (result.isError) outcome = 'tool-error'
-      return result
-    } catch (err) {
-      if (err instanceof ToolRefusal) {
-        outcome = err.outcome
-        return toolError(err.message)
-      }
-      outcome = 'error'
-      deps.logger.error({ err, tool, ...(requestId ? { requestId } : {}) }, 'MCP tool failed')
-      return toolError('docs.plus failed to run this tool. Retry in a moment.')
-    } finally {
-      deps.logger.info(
-        {
-          tool,
-          sub: caller.sub,
-          clientId: caller.clientId,
-          outcome,
-          durationMs: Math.round(performance.now() - started),
-          ...(requestId ? { requestId } : {})
-        },
-        'MCP tool call'
-      )
-      deps.usage({ tool, outcome, clientId: caller.clientId, sub: caller.sub })
-    }
-  },
+  return {
+    caller,
+    requestId,
 
-  openDocument: async (slug, need) => {
-    const doc = await findDocumentBySlug(deps.prisma, slug)
-    if (!doc) return refuse(notFoundText(slug))
-    const accessCaller = { userId: caller.sub, isAnonymous: caller.isAnonymous }
-    const grantLookup = needsAgentGrantLookup(doc, accessCaller, need)
-      ? await loadCallerDocumentGrant(deps.prisma, doc.documentId, accessCaller, doc.ownerId)
-      : { ok: true as const, grant: null }
-    const resolution = resolveAgentDocumentAccess(
-      doc,
-      accessCaller,
-      need,
-      grantLookup.ok ? grantLookup.grant : null,
-      { grantLookupFailed: !grantLookup.ok }
-    )
-    switch (resolution.status) {
-      case 'allow':
-        return doc
-      case 'not-found':
-        return refuse(notFoundText(slug))
-      case 'unavailable':
-        deps.logger.error(
+    resolveViaApp: () => {
+      if (!viaAppPromise) {
+        viaAppPromise = deps.resolveAppLabel
+          ? deps.resolveAppLabel(caller.clientId).catch((err): AiAppProvenanceLabel => {
+              deps.logger.warn(
+                { err, clientId: caller.clientId, ...(requestId ? { requestId } : {}) },
+                'Failed to resolve MCP app label; falling back to AI'
+              )
+              return 'AI'
+            })
+          : Promise.resolve('AI')
+      }
+      return viaAppPromise
+    },
+
+    // Never log arguments: they carry private document text.
+    run: (tool, handler) => async (args) => {
+      const started = performance.now()
+      let outcome: ToolOutcome = 'ok'
+      try {
+        const budget = await deps.budget(caller.sub)
+        if (!budget.ok) {
+          outcome = 'rate-limited'
+          return toolError(
+            `Too many docs.plus tool calls. Wait ${budget.retryAfter} seconds, then retry.`
+          )
+        }
+        const result = await handler(args)
+        if (result.isError) outcome = 'tool-error'
+        return result
+      } catch (err) {
+        if (err instanceof ToolRefusal) {
+          outcome = err.outcome
+          return toolError(err.message)
+        }
+        outcome = 'error'
+        deps.logger.error({ err, tool, ...(requestId ? { requestId } : {}) }, 'MCP tool failed')
+        return toolError('docs.plus failed to run this tool. Retry in a moment.')
+      } finally {
+        deps.logger.info(
           {
-            ...(!grantLookup.ok && grantLookup.error ? { err: grantLookup.error } : {}),
-            documentId: doc.documentId,
+            tool,
+            sub: caller.sub,
+            clientId: caller.clientId,
+            outcome,
+            durationMs: Math.round(performance.now() - started),
             ...(requestId ? { requestId } : {})
           },
-          'MCP document access check unavailable'
+          'MCP tool call'
         )
-        return refuse(
-          'docs.plus could not check access to this document right now. Retry in a moment.',
-          'error'
-        )
-      case 'ai-disabled':
-        return refuse(aiDisabledText(slug))
-      case 'ai-read-only':
-        return refuse(aiReadOnlyText(slug))
-      case 'open-document':
-        return refuse(openDocumentText(slug))
-      case 'owner-only':
-        return refuse(notOwnerText(slug))
-      case 'collaborator-edit-required':
-        return refuse(notCollaboratorEditorText(slug))
-      default: {
-        const unhandled: never = resolution
-        return unhandled
+        deps.usage({ tool, outcome, clientId: caller.clientId, sub: caller.sub })
       }
-    }
-  },
+    },
 
-  loadContent: async (doc) => {
-    const read = await deps.content.read(doc.documentId, requestId)
-    if (read.status === 'ok') return read.content
-    if (read.status === 'not-found') return refuse(notFoundText(doc.slug))
-    return refuse('docs.plus could not read the document right now. Retry in a moment.', 'error')
+    openDocument: async (slug, need) => {
+      const doc = await findDocumentBySlug(deps.prisma, slug)
+      if (!doc) return refuse(notFoundText(slug))
+      const accessCaller = { userId: caller.sub, isAnonymous: caller.isAnonymous }
+      const grantLookup = needsAgentGrantLookup(doc, accessCaller, need)
+        ? await loadCallerDocumentGrant(deps.prisma, doc.documentId, accessCaller, doc.ownerId)
+        : { ok: true as const, grant: null }
+      const resolution = resolveAgentDocumentAccess(
+        doc,
+        accessCaller,
+        need,
+        grantLookup.ok ? grantLookup.grant : null,
+        { grantLookupFailed: !grantLookup.ok }
+      )
+      switch (resolution.status) {
+        case 'allow':
+          return doc
+        case 'not-found':
+          return refuse(notFoundText(slug))
+        case 'unavailable':
+          deps.logger.error(
+            {
+              ...(!grantLookup.ok && grantLookup.error ? { err: grantLookup.error } : {}),
+              documentId: doc.documentId,
+              ...(requestId ? { requestId } : {})
+            },
+            'MCP document access check unavailable'
+          )
+          return refuse(
+            'docs.plus could not check access to this document right now. Retry in a moment.',
+            'error'
+          )
+        case 'ai-disabled':
+          return refuse(aiDisabledText(slug))
+        case 'ai-read-only':
+          return refuse(aiReadOnlyText(slug))
+        case 'open-document':
+          return refuse(openDocumentText(slug))
+        case 'owner-only':
+          return refuse(notOwnerText(slug))
+        case 'collaborator-edit-required':
+          return refuse(notCollaboratorEditorText(slug))
+        default: {
+          const unhandled: never = resolution
+          return unhandled
+        }
+      }
+    },
+
+    loadContent: async (doc) => {
+      const read = await deps.content.read(doc.documentId, requestId)
+      if (read.status === 'ok') return read.content
+      if (read.status === 'not-found') return refuse(notFoundText(doc.slug))
+      return refuse('docs.plus could not read the document right now. Retry in a moment.', 'error')
+    }
   }
-})
+}

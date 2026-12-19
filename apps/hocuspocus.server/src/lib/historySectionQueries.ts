@@ -52,6 +52,7 @@ interface TimelineScanSqlRow {
   commitMessage: string | null
   trigger: VersionTrigger | null
   triggeredBy: string | null
+  viaApp: string | null
   contributors: string[] | null
   hasPrints: boolean
   printVersion: string | null
@@ -101,6 +102,7 @@ const toTimelineScanRow = (r: TimelineScanSqlRow): SectionTimelineScanRow => ({
   commitMessage: r.commitMessage,
   trigger: r.trigger,
   triggeredBy: r.triggeredBy,
+  viaApp: r.viaApp ?? null,
   contributors: normalizeContributors(r.contributors),
   hasPrints: r.hasPrints,
   printVersion: r.printVersion,
@@ -110,6 +112,7 @@ const toTimelineScanRow = (r: TimelineScanSqlRow): SectionTimelineScanRow => ({
 /**
  * Single-pass MVCC-consistent Head + Anchor lookup in 1 RTT.
  * Comparing `"createdAt" <= ${sinceDate}` without `::timestamptz` preserves index scans.
+ * Keep the `(createdAt DESC, version DESC)` / oldest tiebreak in sync with `documentAnchor.ts`.
  */
 export async function readAnchorAndHead(
   db: SectionPrismaClient,
@@ -227,6 +230,7 @@ export async function readTimelinePage(
         d."commitMessage",
         d.trigger,
         d."triggeredBy",
+        d."viaApp",
         d.contributors,
         (d."sectionPrints" IS NOT NULL) AS "hasPrints",
         CASE
@@ -285,6 +289,7 @@ export async function readTimelinePage(
       d."commitMessage",
       d.trigger,
       d."triggeredBy",
+      d."viaApp",
       d.contributors,
       (d."sectionPrints" IS NOT NULL) AS "hasPrints",
       CASE

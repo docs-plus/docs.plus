@@ -26,7 +26,8 @@ import {
 } from './documentAccessMirror'
 import { handlePrismaError } from './errors'
 import { logger } from './logger'
-import { forgetPadCards } from './padLinkCards'
+import { forgetPadCards, forgetPadCardsForSlugs } from './padLinkCards'
+import { readDocumentSlugs } from './slug'
 
 const txLogger = logger.child({ service: 'document-access-transactions' })
 
@@ -38,7 +39,7 @@ const lockDocumentAccess = (
   documentId: string
 ) => tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`doc-access:${documentId}`}), 0)`
 
-const lockDocumentGrant = (
+export const lockDocumentGrant = (
   tx: Pick<Prisma.TransactionClient, '$executeRaw'>,
   documentId: string,
   userId: string
@@ -267,13 +268,14 @@ export async function transitionDocumentAccess(
             documentId: args.documentId,
             userId: entry.userId,
             role: entry.role,
-            grantedBy: grantor
+            grantedBy: grantor,
+            expiresAt: entry.expiresAt
           },
           update: {
             role: entry.role,
             grantedBy: grantor,
             revokedAt: null,
-            expiresAt: null
+            expiresAt: entry.expiresAt
           }
         })
       }
@@ -283,6 +285,11 @@ export async function transitionDocumentAccess(
           ? await writeMeta()
           : { result: undefined, slug: plan.slug, ownerId: plan.ownerId }
 
+      const slugsToForget =
+        plan.existed && (generalAccessChanged || keepEntries.length > 0)
+          ? await readDocumentSlugs(tx, args.documentId, written.slug)
+          : []
+
       return {
         status: 'ok' as const,
         kind: 'invite-only' as const,
@@ -290,6 +297,7 @@ export async function transitionDocumentAccess(
         generalAccessChanged,
         hadKeepWrites: keepEntries.length > 0,
         slug: written.slug,
+        slugsToForget,
         ownerId: written.ownerId,
         nextLockstep,
         keptUserIds: invitePlan.keptUserIds,
@@ -317,6 +325,9 @@ export async function transitionDocumentAccess(
         ? await writeMeta()
         : { result: undefined, slug: plan.slug, ownerId: plan.ownerId }
 
+    const slugsToForget =
+      plan.existed && narrowing ? await readDocumentSlugs(tx, args.documentId, written.slug) : []
+
     return {
       status: 'ok' as const,
       kind: 'public' as const,
@@ -326,6 +337,7 @@ export async function transitionDocumentAccess(
       widening,
       repairMirror: Boolean(plan.repairMirror),
       slug: written.slug,
+      slugsToForget,
       ownerId: written.ownerId,
       nextLockstep,
       result: written.result
@@ -347,7 +359,9 @@ export async function transitionDocumentAccess(
           'Failed to stamp left_at for unkept members after invite-only transition'
         )
       }
-      if (txResult.slug) void forgetCards(txResult.slug)
+      if (txResult.slugsToForget.length > 0) {
+        void forgetPadCardsForSlugs(txResult.slugsToForget, forgetCards)
+      }
       void publish({
         documentId: args.documentId,
         action: 'invite-only',
@@ -385,7 +399,9 @@ export async function transitionDocumentAccess(
     })
   }
 
-  if (txResult.existed && txResult.narrowing && txResult.slug) void forgetCards(txResult.slug)
+  if (txResult.slugsToForget.length > 0) {
+    void forgetPadCardsForSlugs(txResult.slugsToForget, forgetCards)
+  }
 
   if (txResult.generalAccessChanged) {
     void publish({
@@ -407,15 +423,70 @@ export async function transitionDocumentAccess(
   }
 }
 
+export interface CancelledOwnershipTransfer {
+  id: string
+  documentId: string
+  slug: string
+  title: string | null
+  fromOwnerId: string
+  toUserId: string | null
+  toEmail: string
+}
+
+/**
+ * Cancels every unclosed pending ownership transfer matching `where` inside an active
+ * locked transaction, returning only the unexpired rows that warrant a cancellation notice.
+ */
+async function cancelPendingOwnershipTransfers(
+  tx: Prisma.TransactionClient,
+  args: {
+    documentId: string
+    slug: string
+    title: string | null
+    now: Date
+    recipientWhere?: Prisma.DocumentOwnershipTransferWhereInput
+  }
+): Promise<CancelledOwnershipTransfer[]> {
+  const openWhere: Prisma.DocumentOwnershipTransferWhereInput = {
+    documentId: args.documentId,
+    ...args.recipientWhere,
+    acceptedAt: null,
+    declinedAt: null,
+    cancelledAt: null
+  }
+  const active = await tx.documentOwnershipTransfer.findMany({
+    where: { ...openWhere, expiresAt: { gt: args.now } },
+    select: { id: true, fromOwnerId: true, toUserId: true, toEmail: true }
+  })
+
+  await tx.documentOwnershipTransfer.updateMany({
+    where: openWhere,
+    data: { cancelledAt: args.now }
+  })
+
+  return active.map((row) => ({
+    id: row.id,
+    documentId: args.documentId,
+    slug: args.slug,
+    title: args.title,
+    fromOwnerId: row.fromOwnerId,
+    toUserId: row.toUserId,
+    toEmail: row.toEmail
+  }))
+}
+
 export interface DocumentDeletionPlan {
   proceed: true
   ownerId: string | null
   slug: string
+  title?: string | null
   generalAccess: GeneralAccess
 }
 
 export type DocumentDeletionOutcome<TAbort = never> =
-  { status: 'aborted'; value: TAbort } | { status: 'ok'; gone: boolean }
+  | { status: 'aborted'; value: TAbort }
+  | { status: 'ok'; gone: true }
+  | { status: 'ok'; gone: false; cancelledTransfers: CancelledOwnershipTransfer[] }
 
 /**
  * Locked soft-delete or restore transition (`doc-access`, ADR-0004).
@@ -454,11 +525,21 @@ export async function transitionDocumentDeletion<TAbort = never>(args: {
       })
     }
 
+    let cancelledTransfers: CancelledOwnershipTransfer[] = []
     try {
       await tx.documentMetadata.update({
         where: { documentId: args.documentId },
         data: { deletedAt: args.deletedAt }
       })
+      // Soft-deleting a document cancels any pending ownership transfer.
+      if (args.deletedAt !== null) {
+        cancelledTransfers = await cancelPendingOwnershipTransfers(tx, {
+          documentId: args.documentId,
+          slug: plan.slug,
+          title: plan.title ?? null,
+          now
+        })
+      }
     } catch (error) {
       if (
         typeof error === 'object' &&
@@ -475,20 +556,27 @@ export async function transitionDocumentDeletion<TAbort = never>(args: {
       throw handlePrismaError(error)
     }
 
+    const slugsToForget =
+      args.deletedAt !== null ? await readDocumentSlugs(tx, args.documentId, plan.slug) : []
+
     return {
       status: 'ok' as const,
       gone: false as const,
       ownerId: plan.ownerId,
       slug: plan.slug,
+      slugsToForget,
       generalAccess: plan.generalAccess,
-      isPrivate
+      isPrivate,
+      cancelledTransfers
     }
   })
 
   if (txResult.status !== 'ok') return txResult
   if (txResult.gone) return { status: 'ok', gone: true }
 
-  if (args.deletedAt !== null && txResult.slug) void forgetCards(txResult.slug)
+  if (txResult.slugsToForget.length > 0) {
+    void forgetPadCardsForSlugs(txResult.slugsToForget, forgetCards)
+  }
 
   void publish({
     documentId: args.documentId,
@@ -507,7 +595,7 @@ export async function transitionDocumentDeletion<TAbort = never>(args: {
     })
   }
 
-  return { status: 'ok', gone: false }
+  return { status: 'ok', gone: false, cancelledTransfers: txResult.cancelledTransfers }
 }
 
 export interface GrantDocumentTarget {
@@ -529,6 +617,7 @@ export interface SavedDocumentGrant {
   role: DocumentRole
   grantedBy: string
   createdAt: Date
+  expiresAt: Date | null
 }
 
 type AfterGrantUpsertFn<TResult> = (
@@ -542,6 +631,7 @@ interface DocumentGrantPlanBase<TResult> {
   doc: GrantDocumentTarget
   role: DocumentRole
   grantedBy: string
+  expiresAt?: Date | null
   inviteLinkId?: string
   emailInviteId?: string
   /** DB write inside the same locked transaction after the grant upserts; required when `TResult` is non-void. */
@@ -618,12 +708,14 @@ export async function grantDocumentAccess(
         if (activeCount >= MAX_DOCUMENT_GRANTS) return { status: 'grant-limit-exceeded' as const }
       }
 
+      const nextExpiresAt = plan.expiresAt ?? null
+
       // Fail closed: write Supabase grant mirror BEFORE writing Prisma so 503 rolls back cleanly.
       await mirror.upsertGrant({
         documentId: args.documentId,
         userId: args.targetUserId,
         role: plan.role,
-        expiresAt: null
+        expiresAt: nextExpiresAt
       })
 
       const linkRefs = {
@@ -640,22 +732,23 @@ export async function grantDocumentAccess(
           userId: args.targetUserId,
           role: plan.role,
           grantedBy: plan.grantedBy,
+          expiresAt: nextExpiresAt,
           ...linkRefs
         },
         update: {
           role: plan.role,
           grantedBy: plan.grantedBy,
           revokedAt: null,
-          expiresAt: null,
+          expiresAt: nextExpiresAt,
           ...linkRefs
         },
-        select: { userId: true, role: true, grantedBy: true, createdAt: true }
+        select: { userId: true, role: true, grantedBy: true, createdAt: true, expiresAt: true }
       })
 
       const nextResolution = resolveDocumentAccess(
         plan.doc,
         { userId: args.targetUserId },
-        { role: saved.role, revokedAt: null, expiresAt: null },
+        { role: saved.role, revokedAt: null, expiresAt: saved.expiresAt },
         { now }
       )
       const effectiveRole: AllowedEffectiveRole =
@@ -696,6 +789,8 @@ export interface DocumentGrantRevokePlan {
   proceed: true
   doc: {
     ownerId: string | null
+    slug?: string
+    title?: string | null
     generalAccess?: GeneralAccess | null
     isPrivate: boolean
     readOnly: boolean
@@ -704,7 +799,9 @@ export interface DocumentGrantRevokePlan {
 }
 
 export type DocumentGrantRevokeOutcome<TAbort = never> =
-  { status: 'aborted'; value: TAbort } | { status: 'grant-not-found' } | { status: 'ok' }
+  | { status: 'aborted'; value: TAbort }
+  | { status: 'grant-not-found' }
+  | { status: 'ok'; cancelledTransfers: CancelledOwnershipTransfer[] }
 
 /**
  * Locked single-user grant revocation (`doc-access` before `doc-grant`, ADR-0004).
@@ -714,6 +811,7 @@ export async function revokeDocumentAccessGrant<TAbort = never>(args: {
   prisma: PrismaClient
   documentId: string
   targetUserId: string
+  targetUserEmail?: string | null
   now?: Date
   effects?: AccessTransitionEffects
   prepare: (
@@ -755,11 +853,34 @@ export async function revokeDocumentAccessGrant<TAbort = never>(args: {
         data: { revokedAt: now }
       })
 
+      let cancelledTransfers: CancelledOwnershipTransfer[] = []
+      // Revoking a target collaborator's access cancels any pending ownership transfer to them,
+      // matching both `toUserId` and email-addressed transfers (`toUserId: null`) by verified email.
+      if (!plan.selfLeave) {
+        const normalizedEmail = args.targetUserEmail?.trim().toLowerCase() || null
+        const recipientWhere = normalizedEmail
+          ? {
+              OR: [
+                { toUserId: args.targetUserId },
+                { toEmail: { equals: normalizedEmail, mode: 'insensitive' as const } }
+              ]
+            }
+          : { toUserId: args.targetUserId }
+        cancelledTransfers = await cancelPendingOwnershipTransfers(tx, {
+          documentId: args.documentId,
+          slug: plan.doc.slug ?? '',
+          title: plan.doc.title ?? null,
+          now,
+          recipientWhere
+        })
+      }
+
       return {
         status: 'ok' as const,
         ownerId: plan.doc.ownerId,
         generalAccess: resolveGeneralAccess(plan.doc),
-        selfLeave: plan.selfLeave
+        selfLeave: plan.selfLeave,
+        cancelledTransfers
       }
     }
   )
@@ -798,5 +919,5 @@ export async function revokeDocumentAccessGrant<TAbort = never>(args: {
     })
   }
 
-  return { status: 'ok' }
+  return { status: 'ok', cancelledTransfers: txResult.cancelledTransfers }
 }

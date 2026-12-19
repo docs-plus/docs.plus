@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test, mock } from 'bun:test'
 
-import * as realUtils from '../../src/api/utils/supabase'
 import * as realSupabase from '../../src/lib/supabase'
 import { createMockPrisma, stubGetUser, TestServer } from '../helpers/test-server'
 
@@ -62,13 +61,6 @@ const mockedSupabase = () => ({
 
 // Do NOT mock `lib/auth`: the real guard must verify the token.
 mock.module('../../src/lib/supabase', mockedSupabase)
-// `getSupabaseClient` is a copy of `getServiceRoleClient` taken at first import,
-// so an earlier suite can pin it. Point it back at this file's stub.
-const realGetSupabaseClient = realUtils.getSupabaseClient
-mock.module('../../src/api/utils/supabase', () => ({
-  ...realUtils,
-  getSupabaseClient: () => serviceRoleClient ?? realGetSupabaseClient()
-}))
 
 import { Hono } from 'hono'
 

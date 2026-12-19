@@ -27,6 +27,7 @@ import { closeEmailQueue, getEmailQueueHealth } from './lib/email/queue'
 import { AppError, getErrorResponse } from './lib/errors'
 import { createInFlightRoutes } from './lib/inFlightRoutes'
 import { captureHttpError } from './lib/instrument'
+import { configureDefaultLiveSnapshotRegistry } from './lib/liveSnapshotClient'
 import { conversionLogger, logger, restApiLogger } from './lib/logger'
 import { mediaCookieHeader } from './lib/mediaSession'
 import { httpMetricsMiddleware, metricsContentType, metricsText } from './lib/metrics/registry'
@@ -85,7 +86,8 @@ app.use(openapi.DOCS_PATH, openapi.swaggerUiCsp)
 
 // Built before the middleware, whose rate-limit skip shares this module's bearer check.
 // Its own content client, so hop and decode logs carry the `mcp` module, while
-// sharing one room-registry reader and DNS cache with `documentContent`.
+// sharing one room-registry reader and DNS cache across `documentContent`,
+// `documentVersions`, and `liveSnapshotClient`.
 const redisClient = getRedisClient()
 const sharedRoomRegistry = redisClient
   ? documentContent.createRoomRegistryReader({
@@ -95,6 +97,7 @@ const sharedRoomRegistry = redisClient
       logger: logger.child({ module: 'room-registry' })
     })
   : undefined
+configureDefaultLiveSnapshotRegistry(sharedRoomRegistry)
 
 const mcpLogger = logger.child({ module: 'mcp' })
 const mcpComputeChanges = documentChanges.createComputeDocumentChanges({
@@ -200,7 +203,10 @@ const documentVersionsModule = documentVersions.init({
   verifyServiceRole,
   serviceRoleKey: config.supabase.serviceRoleKey ?? null,
   wsOpsBaseUrl: config.hocuspocus.internalUrl,
-  getOwnerProfiles
+  getOwnerProfiles,
+  redis: redisClient,
+  allowedPeerUrls: config.hocuspocus.internalPeers,
+  roomRegistry: sharedRoomRegistry
 })
 app.route('/api/documents', documentVersionsModule.router)
 const documentChangesModule = documentChanges.init({

@@ -6,6 +6,7 @@
 import { z } from 'zod'
 
 import type { PrismaClient } from '../../generated/prisma/client'
+import type { AppSupabaseClient } from '../../lib/supabase'
 import {
   type MediaStorageQuery,
   type WorkspaceMediaStorageStat,
@@ -13,7 +14,6 @@ import {
   type WorkspaceMediaStorageSummary,
   workspaceMediaStorageSummarySchema
 } from '../../schemas/admin.schema'
-import type { AdminSupabaseClient } from '../utils/supabase'
 
 export type { MediaStorageQuery, WorkspaceMediaStorageStat, WorkspaceMediaStorageSummary }
 
@@ -34,7 +34,7 @@ type SummaryResult =
 
 /** Used by workerMetricsSampler to publish max workspace usage percent to Prometheus. */
 export async function fetchFleetRows(
-  supabase: AdminSupabaseClient
+  supabase: AppSupabaseClient
 ): Promise<
   { status: 'ok'; data: WorkspaceMediaStorageStat[] } | { status: 'error'; message: string }
 > {
@@ -57,9 +57,7 @@ export async function fetchFleetRows(
   return { status: 'ok', data: rows }
 }
 
-export async function getMediaStorageSummary(
-  supabase: AdminSupabaseClient
-): Promise<SummaryResult> {
+export async function getMediaStorageSummary(supabase: AppSupabaseClient): Promise<SummaryResult> {
   const { data, error } = await supabase.rpc('get_workspace_media_storage_summary')
   if (error) return { status: 'error', message: error.message }
 
@@ -70,12 +68,8 @@ export async function getMediaStorageSummary(
   return { status: 'ok', data: parsed.data }
 }
 
-interface MediaListRpcRow extends WorkspaceMediaStorageStat {
-  total_count: number
-}
-
 export async function listMediaStorage(
-  supabase: AdminSupabaseClient,
+  supabase: AppSupabaseClient,
   prisma: PrismaClient,
   query: MediaStorageQuery
 ): Promise<ListResult> {
@@ -85,7 +79,7 @@ export async function listMediaStorage(
 
   const [listRes, summaryResult] = await Promise.all([
     supabase.rpc('list_workspace_media_storage', {
-      p_search: query.search || null,
+      p_search: query.search || undefined,
       p_sort_by: query.sortBy,
       p_sort_dir: query.sortDir,
       p_limit: limit,
@@ -97,7 +91,7 @@ export async function listMediaStorage(
   if (listRes.error) return { status: 'error', message: listRes.error.message }
   if (summaryResult.status === 'error') return summaryResult
 
-  const rows = (listRes.data ?? []) as MediaListRpcRow[]
+  const rows = listRes.data ?? []
   const total = rows.length > 0 ? Number(rows[0].total_count) : 0
   const workspaceIds = rows.map((r) => r.workspace_id)
 

@@ -3,9 +3,28 @@ import type { Logger } from 'pino'
 import { Prisma, type PrismaClient } from '../generated/prisma/client'
 import { MACHINE_VERSION_TRIGGERS } from '../types'
 import { drainTombstonedDocuments } from './drainTombstonedDocuments'
+import { type RetentionPass, retentionPassErrorsTotal } from './metrics/worker'
 
 const PRUNE_BATCH_SIZE = 1000
 const PRUNE_MAX_BATCHES = 10
+
+const drainDeleteBatches = async (deleteOneBatch: () => Promise<number>): Promise<number> => {
+  let total = 0
+  for (let batch = 0; batch < PRUNE_MAX_BATCHES; batch += 1) {
+    const deleted = await deleteOneBatch()
+    total += deleted
+    if (deleted < PRUNE_BATCH_SIZE) break
+  }
+  return total
+}
+
+const recordRetentionPassError = (pass: RetentionPass): void => {
+  try {
+    retentionPassErrorsTotal.inc({ pass })
+  } catch {
+    // A metric failure must never abort the remaining retention passes.
+  }
+}
 
 /**
  * Injected already bound to its client, so `lib` neither reaches up into
@@ -32,7 +51,7 @@ export const reapCutoff = (retentionDays: number, now: number = Date.now()): Dat
   new Date(now - retentionDays * 24 * 60 * 60 * 1000)
 
 /**
- * The three hourly passes, behind one call. They live here rather than in the
+ * The four hourly passes, behind one call. They live here rather than in the
  * worker entry point because that file has top-level `await` and `process.exit`,
  * so importing a rule from it boots a worker and no test can reach one.
  */
@@ -42,36 +61,30 @@ export const createRetention = (deps: RetentionDeps): { run: () => Promise<void>
   const cleanupExpiredLogs = async (): Promise<void> => {
     try {
       const cutoff = new Date()
-      let emailDeleted = 0
-      for (let batch = 0; batch < PRUNE_MAX_BATCHES; batch += 1) {
-        const deleted = await prisma.$executeRaw`
+      const emailDeleted = await drainDeleteBatches(
+        () => prisma.$executeRaw`
         DELETE FROM "EmailSentLog"
         WHERE id IN (
           SELECT id FROM "EmailSentLog"
           WHERE "expiresAt" < ${cutoff}
           LIMIT ${PRUNE_BATCH_SIZE}
         )`
-        emailDeleted += deleted
-        if (deleted < PRUNE_BATCH_SIZE) break
-      }
-
-      let pushDeleted = 0
-      for (let batch = 0; batch < PRUNE_MAX_BATCHES; batch += 1) {
-        const deleted = await prisma.$executeRaw`
+      )
+      const pushDeleted = await drainDeleteBatches(
+        () => prisma.$executeRaw`
         DELETE FROM "PushSentLog"
         WHERE id IN (
           SELECT id FROM "PushSentLog"
           WHERE "expiresAt" < ${cutoff}
           LIMIT ${PRUNE_BATCH_SIZE}
         )`
-        pushDeleted += deleted
-        if (deleted < PRUNE_BATCH_SIZE) break
-      }
+      )
 
       if (emailDeleted > 0 || pushDeleted > 0) {
         logger.info({ emailDeleted, pushDeleted }, '🧹 Cleaned up expired idempotency logs')
       }
     } catch (err) {
+      recordRetentionPassError('expired-logs')
       logger.warn({ err }, 'Failed to cleanup expired idempotency logs')
     }
   }
@@ -83,9 +96,8 @@ export const createRetention = (deps: RetentionDeps): { run: () => Promise<void>
   const pruneAutosaveVersions = async (): Promise<void> => {
     if (deps.autosaveRetentionDays <= 0) return
     try {
-      let totalDeleted = 0
-      for (let batch = 0; batch < PRUNE_MAX_BATCHES; batch += 1) {
-        const deleted = await prisma.$executeRaw`
+      const totalDeleted = await drainDeleteBatches(
+        () => prisma.$executeRaw`
         DELETE FROM "Documents" WHERE id IN (
           SELECT id FROM (
             SELECT id, ROW_NUMBER() OVER (
@@ -100,13 +112,12 @@ export const createRetention = (deps: RetentionDeps): { run: () => Promise<void>
           WHERE day_rank > 1
           LIMIT ${PRUNE_BATCH_SIZE}
         )`
-        totalDeleted += deleted
-        if (deleted < PRUNE_BATCH_SIZE) break
-      }
+      )
       if (totalDeleted > 0) {
         logger.info({ deleted: totalDeleted }, '🧹 Pruned old autosave document versions')
       }
     } catch (err) {
+      recordRetentionPassError('autosave-versions')
       logger.warn({ err }, 'Failed to prune autosave document versions')
     }
   }
@@ -143,7 +154,77 @@ export const createRetention = (deps: RetentionDeps): { run: () => Promise<void>
       })
       if (totalPurged > 0) logger.info({ purged: totalPurged }, '🧹 Reaped soft-deleted documents')
     } catch (err) {
+      recordRetentionPassError('soft-deleted-docs')
       logger.warn({ err }, 'Failed to reap soft-deleted documents')
+    }
+  }
+
+  // Prune settled or expired sharing tokens, ownership transfers, and resolved access requests
+  // past 90 days so historical rows stay bounded without affecting active cooldowns.
+  const pruneSettledSharingRecords = async (): Promise<void> => {
+    try {
+      const now = new Date()
+      const cutoff = reapCutoff(90, now.getTime())
+
+      const transfersDeleted = await drainDeleteBatches(
+        () => prisma.$executeRaw`
+        DELETE FROM "DocumentOwnershipTransfer"
+        WHERE id IN (
+          SELECT id FROM "DocumentOwnershipTransfer"
+          WHERE "expiresAt" < ${cutoff}
+             OR "acceptedAt" < ${cutoff}
+             OR "declinedAt" < ${cutoff}
+             OR "cancelledAt" < ${cutoff}
+          LIMIT ${PRUNE_BATCH_SIZE}
+        )`
+      )
+      const linksDeleted = await drainDeleteBatches(
+        () => prisma.$executeRaw`
+        DELETE FROM "DocumentInviteLink"
+        WHERE id IN (
+          SELECT id FROM "DocumentInviteLink"
+          WHERE "expiresAt" < ${cutoff}
+             OR "revokedAt" < ${cutoff}
+          LIMIT ${PRUNE_BATCH_SIZE}
+        )`
+      )
+      const emailInvitesDeleted = await drainDeleteBatches(
+        () => prisma.$executeRaw`
+        DELETE FROM "DocumentEmailInvite"
+        WHERE id IN (
+          SELECT id FROM "DocumentEmailInvite"
+          WHERE "expiresAt" < ${cutoff}
+             OR "acceptedAt" < ${cutoff}
+             OR "revokedAt" < ${cutoff}
+          LIMIT ${PRUNE_BATCH_SIZE}
+        )`
+      )
+      const requestsDeleted = await drainDeleteBatches(
+        () => prisma.$executeRaw`
+        DELETE FROM "DocumentAccessRequest"
+        WHERE id IN (
+          SELECT id FROM "DocumentAccessRequest"
+          WHERE status IN ('approved', 'declined')
+            AND "resolvedAt" < ${cutoff}
+            AND ("cooldownUntil" IS NULL OR "cooldownUntil" < ${now})
+          LIMIT ${PRUNE_BATCH_SIZE}
+        )`
+      )
+
+      if (
+        transfersDeleted > 0 ||
+        linksDeleted > 0 ||
+        emailInvitesDeleted > 0 ||
+        requestsDeleted > 0
+      ) {
+        logger.info(
+          { transfersDeleted, linksDeleted, emailInvitesDeleted, requestsDeleted },
+          '🧹 Pruned expired sharing records'
+        )
+      }
+    } catch (err) {
+      recordRetentionPassError('settled-sharing')
+      logger.warn({ err }, 'Failed to prune expired sharing records')
     }
   }
 
@@ -152,6 +233,7 @@ export const createRetention = (deps: RetentionDeps): { run: () => Promise<void>
       await cleanupExpiredLogs()
       await pruneAutosaveVersions()
       await reapSoftDeletedDocuments()
+      await pruneSettledSharingRecords()
     }
   }
 }

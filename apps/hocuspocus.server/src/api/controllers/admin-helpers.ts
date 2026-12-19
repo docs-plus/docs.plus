@@ -1,6 +1,8 @@
+import type { Database } from '@docs.plus/supabase_back/types'
+
 import { adminLogger } from '../../lib/logger'
+import { getServiceRoleClient } from '../../lib/supabase'
 import type { AppContext } from '../../types/hono.types'
-import { getSupabaseClient } from '../utils/supabase'
 
 /**
  * Single typed accessor for Hono's zValidator outputs so controllers never repeat
@@ -10,25 +12,25 @@ export function valid<T>(c: AppContext, target: 'query' | 'param' | 'json'): T {
   return c.req.valid(target as never) as T
 }
 
-export interface RpcRouteConfig {
-  rpc: string
-  args?: (c: AppContext) => Record<string, unknown>
+type PublicFunctions = Database['public']['Functions']
+
+export interface RpcRouteConfig<Fn extends keyof PublicFunctions> {
+  rpc: Fn
+  args?: (c: AppContext) => PublicFunctions[Fn]['Args']
   fallback?: unknown
   logMsg: string
   errMsg: string
 }
 
 /** Wraps a service_role Supabase RPC read in consistent logging and 500 handling. */
-export function rpcRoute(config: RpcRouteConfig) {
+export function rpcRoute<Fn extends keyof PublicFunctions>(config: RpcRouteConfig<Fn>) {
   return async (c: AppContext) => {
     try {
-      const supabase = getSupabaseClient()
+      const supabase = getServiceRoleClient()
       if (!supabase) return c.json({ error: 'Supabase not configured' }, 500)
 
       const rpcArgs = config.args?.(c)
-      const { data, error } = rpcArgs
-        ? await supabase.rpc(config.rpc, rpcArgs)
-        : await supabase.rpc(config.rpc)
+      const { data, error } = await supabase.rpc(config.rpc, rpcArgs)
 
       if (error) {
         adminLogger.error({ err: error }, config.logMsg)

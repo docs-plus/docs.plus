@@ -7,16 +7,19 @@ export const INVITE_TOKEN_SECRET_MIN_LEN = 32
 const HMAC_BYTE_LENGTH = 32
 const LINK_PREFIX = 'dpi_'
 const EMAIL_PREFIX = 'dpe_'
+const TRANSFER_PREFIX = 'dpt_'
+
+type TokenDomain = 'dpi' | 'dpe' | 'dpt'
 
 /** Empty or short secrets fail closed so weak keys cannot mint or verify invites. */
 export function isUsableInviteSecret(secret: string | undefined | null): secret is string {
   return typeof secret === 'string' && secret.length >= INVITE_TOKEN_SECRET_MIN_LEN
 }
 
-const computeDigest = (domain: 'dpi' | 'dpe', id: string, secret: string): Buffer =>
+const computeDigest = (domain: TokenDomain, id: string, secret: string): Buffer =>
   createHmac('sha256', Buffer.from(secret, 'utf8')).update(`${domain}:${id}`, 'utf8').digest()
 
-const signDomainToken = (domain: 'dpi' | 'dpe', id: string, secret: string): string => {
+const signDomainToken = (domain: TokenDomain, id: string, secret: string): string => {
   if (!isUsableInviteSecret(secret)) {
     throw new Error('INVITE_LINK_SECRET is not set or too short')
   }
@@ -27,7 +30,7 @@ const signDomainToken = (domain: 'dpi' | 'dpe', id: string, secret: string): str
   return `${domain}_${id}.${sig}`
 }
 
-const verifyDomainToken = (domain: 'dpi' | 'dpe', token: string, secret: string): string | null => {
+const verifyDomainToken = (domain: TokenDomain, token: string, secret: string): string | null => {
   if (!isUsableInviteSecret(secret) || typeof token !== 'string') return null
   const prefix = `${domain}_`
   if (!token.startsWith(prefix)) return null
@@ -64,17 +67,27 @@ export function signEmailInviteToken(id: string, secret: string): string {
   return signDomainToken('dpe', id, secret)
 }
 
-/** Verifies a `dpi_` invite link token in constant time; strictly rejects `dpe_` tokens. */
+/** Signs an ownership transfer id with `dpt:` domain separation. */
+export function signOwnershipTransferToken(id: string, secret: string): string {
+  return signDomainToken('dpt', id, secret)
+}
+
+/** Verifies a `dpi_` invite link token in constant time; strictly rejects other domains. */
 export function verifyInviteLinkToken(token: string, secret: string): string | null {
   return verifyDomainToken('dpi', token, secret)
 }
 
-/** Verifies a `dpe_` email invite token in constant time; strictly rejects `dpi_` tokens. */
+/** Verifies a `dpe_` email invite token in constant time; strictly rejects other domains. */
 export function verifyEmailInviteToken(token: string, secret: string): string | null {
   return verifyDomainToken('dpe', token, secret)
 }
 
-/** Verifies either a `dpi_` or `dpe_` token under its own HMAC domain. */
+/** Verifies a `dpt_` ownership transfer token in constant time; strictly rejects other domains. */
+export function verifyOwnershipTransferToken(token: string, secret: string): string | null {
+  return verifyDomainToken('dpt', token, secret)
+}
+
+/** Verifies a `dpi_`, `dpe_`, or `dpt_` token under its own HMAC domain. */
 export function verifyInviteToken(token: string, secret: string): VerifiedInviteToken | null {
   if (typeof token !== 'string') return null
   if (token.startsWith(LINK_PREFIX)) {
@@ -84,6 +97,10 @@ export function verifyInviteToken(token: string, secret: string): VerifiedInvite
   if (token.startsWith(EMAIL_PREFIX)) {
     const id = verifyEmailInviteToken(token, secret)
     return id ? { kind: 'email', id } : null
+  }
+  if (token.startsWith(TRANSFER_PREFIX)) {
+    const id = verifyOwnershipTransferToken(token, secret)
+    return id ? { kind: 'transfer', id } : null
   }
   return null
 }

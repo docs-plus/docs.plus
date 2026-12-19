@@ -130,7 +130,7 @@ const overallHealth: JsonSchema = {
 const documentSummary: JsonSchema = {
   type: 'object',
   description:
-    'Document metadata row. Includes `documentId`, `slug`, `title`, `description`, `keywords`, `generalAccess`, `agentAccessPolicy`, `readOnly`, `isPrivate`, `createdAt`, `updatedAt`, plus the joined snake_case owner profile. Slug GET also returns `effectiveRole` and `storedGrantRole`. Shared list rows include `myRole`, `ownerDisplay`, and `isFavorite`, and omit `lastOpenedAt`. Owner live list sends `isFavorite`, `preview`, and `lastOpenedAt`. Owner Trash sends `preview` and `lastOpenedAt`.',
+    'Document metadata row. Includes `documentId`, `slug`, `title`, `description`, `keywords`, `generalAccess`, `agentAccessPolicy`, `disableViewerExport`, `allowVisitorCopy`, `readOnly`, `isPrivate`, `createdAt`, `updatedAt`, plus the joined snake_case owner profile. Slug GET also returns `effectiveRole`, `storedGrantRole`, and `matchedAlias: true` when resolved via an old link name. Shared list rows include `myRole`, `ownerDisplay`, and `isFavorite`, and omit `lastOpenedAt`. Owner live list sends `isFavorite`, `preview`, and `lastOpenedAt`. Owner Trash sends `preview` and `lastOpenedAt`.',
   additionalProperties: true
 }
 

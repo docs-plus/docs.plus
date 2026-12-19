@@ -7,6 +7,7 @@ import type { PrismaClient } from '../../../generated/prisma/client'
 import { fail, ok } from '../../../http/envelope'
 import { captureUnknown } from '../../../lib/instrument'
 import { largeDecodeGate } from '../../../lib/largeDecodeGate'
+import { resolveActorViaApp } from '../../../lib/versionAttribution'
 import { emptyContent, liveDocJson, readContent } from '../domain/readContent'
 import type { ContentClient } from '../infra/contentClient'
 import { findDocumentMeta, findHeadRow } from '../infra/contentStore'
@@ -221,7 +222,8 @@ export const createInternalApplyHandler =
     const version: VersionStamp = {
       ...(commitMessage ? { name: commitMessage, forceKey: requestId } : {}),
       trigger: edit.actor ? 'mcp' : 'api',
-      triggeredBy: edit.actor ? edit.actor.sub : null
+      triggeredBy: edit.actor ? edit.actor.sub : null,
+      ...(edit.actor ? { viaApp: resolveActorViaApp(edit.actor) } : {})
     }
 
     const outcome = await applyContent({

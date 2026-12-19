@@ -9,13 +9,18 @@ import {
   patchEmailInviteBodySchema,
   patchGrantBodySchema,
   patchInviteLinkBodySchema,
+  postAccessRequestBodySchema,
+  postApproveAccessRequestBodySchema,
   postEmailInvitesBodySchema,
+  postInviteDeclineBodySchema,
   postInviteLinkBodySchema,
   postInviteOnlyBodySchema,
   postInvitePreviewBodySchema,
   postInviteRedeemBodySchema,
+  postOwnershipTransferBodySchema,
   putDocumentSettingsBodySchema,
   putGeneralAccessBodySchema,
+  sharingAccessRequestParamSchema,
   sharingDocParamSchema,
   sharingEmailInviteParamSchema,
   sharingGrantParamSchema,
@@ -42,6 +47,23 @@ export const createRouter = (deps: SharingRouterDeps): Hono => {
     requireNonAnonymousUser('Sign in to accept this invitation'),
     zValidator('json', postInviteRedeemBodySchema, houseEnvelopeHook),
     (c) => handlers.postInviteRedeem(c, c.req.valid('json'))
+  )
+
+  router.post(
+    '/invites/decline',
+    auth,
+    requireNonAnonymousUser('Sign in to decline this invitation'),
+    zValidator('json', postInviteDeclineBodySchema, houseEnvelopeHook),
+    (c) => handlers.postInviteDecline(c, c.req.valid('json'))
+  )
+
+  // Static slug-based access request route mounted BEFORE `/:documentId/*`.
+  router.post(
+    '/access-requests',
+    auth,
+    requireNonAnonymousUser('Sign in to request access'),
+    zValidator('json', postAccessRequestBodySchema, houseEnvelopeHook),
+    (c) => handlers.postAccessRequest(c, c.req.valid('json'))
   )
 
   router.get(
@@ -169,6 +191,88 @@ export const createRouter = (deps: SharingRouterDeps): Hono => {
     requireNonAnonymousUser('Sign in to manage document access'),
     zValidator('param', sharingGrantParamSchema, houseEnvelopeHook),
     (c) => handlers.deleteGrant(c, c.req.valid('param'))
+  )
+
+  router.get(
+    '/:documentId/chat-bans',
+    auth,
+    requireNonAnonymousUser('Sign in to manage chat moderation'),
+    zValidator('param', sharingDocParamSchema, houseEnvelopeHook),
+    (c) => handlers.getChatBans(c, c.req.valid('param'))
+  )
+
+  router.post(
+    '/:documentId/chat-bans/:userId',
+    auth,
+    requireNonAnonymousUser('Sign in to moderate chat'),
+    zValidator('param', sharingGrantParamSchema, houseEnvelopeHook),
+    (c) => handlers.postChatBan(c, c.req.valid('param'))
+  )
+
+  router.delete(
+    '/:documentId/chat-bans/:userId',
+    auth,
+    requireNonAnonymousUser('Sign in to moderate chat'),
+    zValidator('param', sharingGrantParamSchema, houseEnvelopeHook),
+    (c) => handlers.deleteChatBan(c, c.req.valid('param'))
+  )
+
+  router.get(
+    '/:documentId/access-requests',
+    auth,
+    requireNonAnonymousUser('Sign in to review access requests'),
+    zValidator('param', sharingDocParamSchema, houseEnvelopeHook),
+    (c) => handlers.getAccessRequests(c, c.req.valid('param'))
+  )
+
+  router.post(
+    '/:documentId/access-requests/:requestId/approve',
+    auth,
+    requireNonAnonymousUser('Sign in to approve access requests'),
+    zValidator('param', sharingAccessRequestParamSchema, houseEnvelopeHook),
+    zValidator('json', postApproveAccessRequestBodySchema, houseEnvelopeHook),
+    (c) => handlers.postApproveAccessRequest(c, c.req.valid('param'), c.req.valid('json'))
+  )
+
+  router.post(
+    '/:documentId/access-requests/:requestId/decline',
+    auth,
+    requireNonAnonymousUser('Sign in to decline access requests'),
+    zValidator('param', sharingAccessRequestParamSchema, houseEnvelopeHook),
+    (c) => handlers.postDeclineAccessRequest(c, c.req.valid('param'))
+  )
+
+  router.post(
+    '/:documentId/ownership-transfer',
+    auth,
+    requireNonAnonymousUser('Sign in to transfer ownership'),
+    zValidator('param', sharingDocParamSchema, houseEnvelopeHook),
+    zValidator('json', postOwnershipTransferBodySchema, houseEnvelopeHook),
+    (c) => handlers.postOwnershipTransfer(c, c.req.valid('param'), c.req.valid('json'))
+  )
+
+  router.delete(
+    '/:documentId/ownership-transfer',
+    auth,
+    requireNonAnonymousUser('Sign in to cancel ownership transfer'),
+    zValidator('param', sharingDocParamSchema, houseEnvelopeHook),
+    (c) => handlers.deleteOwnershipTransfer(c, c.req.valid('param'))
+  )
+
+  router.post(
+    '/:documentId/ownership-transfer/accept',
+    auth,
+    requireNonAnonymousUser('Sign in to accept ownership'),
+    zValidator('param', sharingDocParamSchema, houseEnvelopeHook),
+    (c) => handlers.postAcceptOwnershipTransfer(c, c.req.valid('param'))
+  )
+
+  router.post(
+    '/:documentId/ownership-transfer/decline',
+    auth,
+    requireNonAnonymousUser('Sign in to decline ownership'),
+    zValidator('param', sharingDocParamSchema, houseEnvelopeHook),
+    (c) => handlers.postDeclineOwnershipTransfer(c, c.req.valid('param'))
   )
 
   return router

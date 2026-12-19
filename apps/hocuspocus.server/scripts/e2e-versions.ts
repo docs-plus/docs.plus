@@ -11,6 +11,7 @@
 import { OutgoingMessage } from '@hocuspocus/server'
 import * as Y from 'yjs'
 
+import { MIN_WS_SYNC_BUDGET_BYTES } from '../src/config/env.schema'
 import { prisma } from '../src/lib/prisma'
 import { closeQueues, getStoreDocumentQueue } from '../src/lib/queue'
 import { disconnectRedis } from '../src/lib/redis'
@@ -41,7 +42,13 @@ if (!SERVICE_KEY) {
   process.exit(1)
 }
 
-const { wsPort, internalPort, restUrl, kill: killServers, waitUntilUp } = spawnServers()
+const {
+  wsPort,
+  internalPort,
+  restUrl,
+  kill: killServers,
+  waitUntilUp
+} = spawnServers({ WS_SYNC_BUDGET_BYTES: String(MIN_WS_SYNC_BUDGET_BYTES) })
 
 const rest = makeRest(restUrl, SERVICE_KEY)
 const {
@@ -788,6 +795,83 @@ try {
 
     attacker.provider.destroy()
     victim.provider.destroy()
+  }
+
+  // 9. Per-connection 60 s sync byte budget (#836). First Update is exempt;
+  //    two 10 MiB updates inside 60 s cross the 17 MiB floor and close with 1008.
+  console.log('\n[9] sync byte budget (#836)')
+  {
+    const metricValue = async (series: string) => {
+      const body = await (await fetch(`http://127.0.0.1:${internalPort}/metrics`)).text()
+      const line = body.split('\n').find((row) => row.startsWith(`${series} `))
+      return line ? Number(line.split(' ').pop()) : 0
+    }
+    const exceededTotal = () => metricValue('ws_sync_budget_exceeded_total')
+
+    const doc = await createDocument('sync-budget', { content: titleDoc('Sync budget') })
+    const observer = await openProvider(doc.documentId, doc.slug)
+    check(observer.synced, 'observer synced on sync-budget document')
+
+    const closed: { code: number | null } = { code: null }
+    class TrackingSocket extends WebSocket {
+      constructor(url: string) {
+        super(url)
+        this.addEventListener('close', (event) => {
+          if (closed.code === null) closed.code = event.code
+        })
+      }
+    }
+
+    const floodDoc = new Y.Doc()
+    let floodSynced = false
+    const floodProvider = new HocuspocusProvider({
+      url: `ws://127.0.0.1:${wsPort}`,
+      name: doc.documentId,
+      document: floodDoc,
+      token: JSON.stringify({ slug: doc.slug, deviceType: 'desktop' }),
+      WebSocketPolyfill: TrackingSocket,
+      onSynced: () => {
+        floodSynced = true
+      }
+    })
+    const syncBy = Date.now() + 10_000
+    while (!floodSynced && Date.now() < syncBy) await sleep(50)
+    check(floodSynced, 'flood client synced before testing budget')
+
+    const exceededBefore = await exceededTotal()
+    // First Update is exempt from budget enforcement.
+    floodDoc.getText('budget-probe').insert(0, 'exempt-first')
+    await sleep(300)
+
+    // Two 10 MiB updates cross the 17 MiB rolling budget while staying under the 16 MiB frame cap.
+    const chunk = 'z'.repeat(10 * 1024 * 1024)
+    floodDoc.getText('budget-probe').insert(12, chunk)
+    await sleep(300)
+    floodDoc.getText('budget-probe').insert(12 + chunk.length, `BLOCKED:${chunk}`)
+
+    const closeBy = Date.now() + 10_000
+    while (closed.code === null && Date.now() < closeBy) await sleep(50)
+
+    check(
+      closed.code === 1008,
+      `an over-budget sync flood closes the socket with 1008 (got ${closed.code})`
+    )
+    check(
+      (await exceededTotal()) >= exceededBefore + 1,
+      'ws_sync_budget_exceeded_total incremented'
+    )
+    await sleep(300)
+    check(
+      !observer.ydoc.getText('budget-probe').toString().includes('BLOCKED:'),
+      'the over-budget update was not applied to peers'
+    )
+
+    floodProvider.destroy()
+    observer.provider.destroy()
+
+    const healthy = await openProvider(doc.documentId, doc.slug)
+    check(healthy.synced, 'a fresh collaborator still syncs after a 1008 close')
+    healthy.provider.destroy()
   }
 } catch (error) {
   console.error('\nE2E aborted:', error)

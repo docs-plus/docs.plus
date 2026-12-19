@@ -1,12 +1,11 @@
+import type { Hocuspocus } from '@hocuspocus/server'
 import { zValidator } from '@hono/zod-validator'
-import { Hono } from 'hono'
-import { HTTPException } from 'hono/http-exception'
-import { requestId } from 'hono/request-id'
+import type { Hono } from 'hono'
 import type { Logger } from 'pino'
 
-import { fail, houseEnvelopeHook } from '../../../http/envelope'
+import { houseEnvelopeHook } from '../../../http/envelope'
+import { createBaseInternalApp } from '../../../http/internalApp'
 import { requireServiceRole } from '../../../http/serviceRole'
-import { captureUnknown } from '../../../lib/instrument'
 import type { VerifyServiceRole, VersionOps } from '../types'
 import {
   createInternalCheckpointHandler,
@@ -18,6 +17,7 @@ import { checkpointBodySchema, documentIdParamSchema, versionParamSchema } from 
 export interface InternalAppDeps {
   verifyServiceRole: VerifyServiceRole
   ops: VersionOps
+  hocuspocus?: Hocuspocus
   logger: Logger
 }
 
@@ -27,12 +27,13 @@ export interface InternalAppDeps {
  * Traefik-routed; `requestId()` adopts the caller's forwarded id across the hop.
  */
 export const createInternalApp = (deps: InternalAppDeps): Hono => {
-  const app = new Hono()
+  const app = createBaseInternalApp({
+    logger: deps.logger,
+    errorLabel: 'Internal version op threw'
+  })
   const auth = requireServiceRole(deps.verifyServiceRole)
   const checkpointPath = '/internal/documents/:documentId/versions'
   const restorePath = '/internal/documents/:documentId/versions/:version/restore'
-
-  app.use('*', requestId())
 
   app.post(
     checkpointPath,
@@ -40,7 +41,7 @@ export const createInternalApp = (deps: InternalAppDeps): Hono => {
     versionBodyLimit(),
     zValidator('param', documentIdParamSchema, houseEnvelopeHook),
     zValidator('json', checkpointBodySchema, houseEnvelopeHook),
-    createInternalCheckpointHandler(deps.ops)
+    createInternalCheckpointHandler(deps.ops, deps.hocuspocus)
   )
 
   app.post(
@@ -48,21 +49,8 @@ export const createInternalApp = (deps: InternalAppDeps): Hono => {
     auth,
     versionBodyLimit(),
     zValidator('param', versionParamSchema, houseEnvelopeHook),
-    createInternalRestoreHandler(deps.ops)
+    createInternalRestoreHandler(deps.ops, deps.hocuspocus)
   )
-
-  app.notFound((c) => fail(c, 404, 'NOT_FOUND', 'Not found'))
-
-  // Hono answers an unhandled throw with an unstructured text/plain 500 the hop
-  // reports as an empty body. The HTTPException arm comes first because
-  // zValidator throws one for malformed JSON — that is a 400, not our bug.
-  app.onError((err, c) => {
-    if (err instanceof HTTPException) return err.getResponse()
-    const requestId = c.get('requestId') as string | undefined
-    deps.logger.error({ err, requestId, path: c.req.path }, 'Internal version op threw')
-    captureUnknown(err, { extra: { requestId, path: c.req.path } })
-    return fail(c, 500, 'INTERNAL_SERVER_ERROR', 'Internal server error')
-  })
 
   return app
 }

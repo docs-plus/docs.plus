@@ -14,14 +14,26 @@ import { closeEmailQueue, getEmailGatewayHealth } from './lib/email/queue'
 import {
   checkEmailProviderConnection,
   createEmailWorker,
+  createWorkerEmailEnqueuer,
   drainPendingEmailDlqMoves,
   logEmailConfig
 } from './lib/email/worker'
+import {
+  createExpiringGrantReaper,
+  GRANT_EXPIRY_REAPER_INTERVAL_MS,
+  GRANT_EXPIRY_REAPER_LOCK_KEY,
+  GRANT_EXPIRY_REAPER_LOCK_TTL_S
+} from './lib/expiringGrantReaper'
 import { captureUnknown, flushObservability } from './lib/instrument'
 import { isRecord } from './lib/isRecord'
 import { workerLogger } from './lib/logger'
 import { metricsContentType, metricsText } from './lib/metrics/registry'
-import { retentionLeaseTotal, seedWorkerAlertSeries } from './lib/metrics/worker'
+import {
+  expiredGrantsReapedTotal,
+  grantExpiryReaperLeaseTotal,
+  retentionLeaseTotal,
+  seedWorkerAlertSeries
+} from './lib/metrics/worker'
 import { checkDatabaseHealth, prisma, shutdownDatabase } from './lib/prisma'
 import { createProcessLifecycle } from './lib/processLifecycle'
 import { getPushGatewayHealth, publishPushVapidStatus } from './lib/push/health'
@@ -58,7 +70,13 @@ const retention = createRetention({
   deleteRetentionDays: config.worker.deleteRetentionDays
 })
 
+const expiringGrantReaper = createExpiringGrantReaper({
+  prisma,
+  logger: workerLogger
+})
+
 let cleanupInterval: ReturnType<typeof setInterval> | null = null
+let grantReaperInterval: ReturnType<typeof setInterval> | null = null
 let invalidEmailRepeatInterval: ReturnType<typeof setInterval> | null = null
 
 const WORKER_HEALTH_PORT = config.worker.healthPort
@@ -136,7 +154,11 @@ if (pushStatus === 'invalid') {
 }
 
 const pushConsumer = createPushPgmqConsumer({ prisma })
-const emailConsumer = createEmailPgmqConsumer({ prisma, redis })
+const emailConsumer = createEmailPgmqConsumer({
+  prisma,
+  redis,
+  queueEmail: createWorkerEmailEnqueuer({ prisma })
+})
 
 const pushConsumerStarted = pushStatus === 'ready' && pushConsumer.start()
 // `invalid` holds mail: the pgmq messages stay unread until the config is fixed.
@@ -171,8 +193,9 @@ const RETENTION_LOCK_KEY = 'retention-sweep-lease'
 // retention.run() spans several connections and opens no transaction.
 const RETENTION_LOCK_TTL_S = Math.max(1, Math.floor(CLEANUP_INTERVAL_MS / 2000))
 
-// Track active retention run so SIGTERM awaits it before closing DB/Redis.
+// Track active sweeps so SIGTERM awaits them before closing DB/Redis.
 let activeRetention: Promise<LeaseOutcome> | null = null
+let activeGrantReaper: Promise<LeaseOutcome> | null = null
 
 // Count every arm; all three are otherwise silent. `retention_lease_total` in
 // lib/metrics/worker.ts records why `skipped` cannot be read on its own.
@@ -195,6 +218,33 @@ const runRetentionOnce = (): Promise<LeaseOutcome> => {
   return run
 }
 
+const runGrantReaperOnce = (): Promise<LeaseOutcome> => {
+  if (activeGrantReaper) return activeGrantReaper
+  const run = (async () => {
+    const outcome = await withRedisLease(
+      redis,
+      GRANT_EXPIRY_REAPER_LOCK_KEY,
+      GRANT_EXPIRY_REAPER_LOCK_TTL_S,
+      async () => {
+        const summary = await expiringGrantReaper.run()
+        if (summary.evictedInviteOnly > 0) {
+          expiredGrantsReapedTotal.inc({ visibility: 'invite' }, summary.evictedInviteOnly)
+        }
+        if (summary.downgradedPublic > 0) {
+          expiredGrantsReapedTotal.inc({ visibility: 'public' }, summary.downgradedPublic)
+        }
+      },
+      workerLogger
+    )
+    grantExpiryReaperLeaseTotal.inc({ outcome })
+    return outcome
+  })().finally(() => {
+    if (activeGrantReaper === run) activeGrantReaper = null
+  })
+  activeGrantReaper = run
+  return run
+}
+
 // Seed worker alert series before startup retention runs so `retention_lease_total{outcome="ran"}`
 // starts at 0 and the first boot sweep counts in Prometheus `increase(...[2h])`.
 seedWorkerAlertSeries()
@@ -202,13 +252,16 @@ seedWorkerAlertSeries()
 cleanupInterval = setInterval(() => void runRetentionOnce(), CLEANUP_INTERVAL_MS)
 // Run once on startup to clean any stale rows
 void runRetentionOnce()
+grantReaperInterval = setInterval(() => void runGrantReaperOnce(), GRANT_EXPIRY_REAPER_INTERVAL_MS)
+void runGrantReaperOnce()
 workerLogger.info(
   {
     intervalMs: CLEANUP_INTERVAL_MS,
+    grantReaperIntervalMs: GRANT_EXPIRY_REAPER_INTERVAL_MS,
     autosaveRetentionDays: config.worker.autosaveRetentionDays,
     deleteRetentionDays: config.worker.deleteRetentionDays
   },
-  '🧹 Idempotency log + autosave version + soft-delete reaper cleanup scheduled'
+  '🧹 Idempotency log + autosave version + soft-delete + grant-expiry cleanup scheduled'
 )
 
 const stopWorkerMetricsSampling = startWorkerMetricsSampling()
@@ -345,6 +398,10 @@ const lifecycle = createProcessLifecycle({
       clearInterval(cleanupInterval)
       cleanupInterval = null
     }
+    if (grantReaperInterval) {
+      clearInterval(grantReaperInterval)
+      grantReaperInterval = null
+    }
     if (invalidEmailRepeatInterval) {
       clearInterval(invalidEmailRepeatInterval)
       invalidEmailRepeatInterval = null
@@ -358,8 +415,8 @@ const lifecycle = createProcessLifecycle({
     workerLogger.info({ timeoutMs: SHUTDOWN_TIMEOUT_MS }, 'Waiting for active jobs to complete...')
 
     const shutdownPromise = (async () => {
-      // 2. Await any in-flight retention sweep and metrics sampler ticks.
-      await Promise.allSettled([activeRetention, stopWorkerMetricsSampling()])
+      // 2. Await any in-flight retention or grant-reaper sweeps and metrics sampler ticks.
+      await Promise.allSettled([activeRetention, activeGrantReaper, stopWorkerMetricsSampling()])
 
       // 3. Drain pgmq consumers before closing BullMQ workers/queues so no in-flight
       //    poll enqueues into a closed email queue or writes after DB teardown.

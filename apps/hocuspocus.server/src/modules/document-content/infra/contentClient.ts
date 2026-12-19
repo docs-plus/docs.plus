@@ -2,22 +2,23 @@ import type { JSONContent } from '@tiptap/core'
 import type { Logger } from 'pino'
 
 import type { PrismaClient } from '../../../generated/prisma/client'
-import { parseBareHttpOrigin } from '../../../lib/httpOrigin'
-import { internalHop } from '../../../lib/internalHop'
+import {
+  createCollabPeerTransport,
+  envelopeError,
+  internalHop,
+  isPreConnectError,
+  isRoomNotLoadedResponse,
+  REQUIRE_LOADED_HEADER
+} from '../../../lib/internalHop'
 import { isRecord } from '../../../lib/isRecord'
 import { largeDecodeGate } from '../../../lib/largeDecodeGate'
 import type { RedisClient } from '../../../types'
 import { emptyContent, readContent } from '../domain/readContent'
 import type { ApplyRequest, ContentReadOutcome, RoomRegistryReader, WsApplyOutcome } from '../types'
-import {
-  DOCUMENT_BUSY_CODE,
-  NOT_CONFIRMED_CODE,
-  REQUIRE_LOADED_HEADER,
-  ROOM_NOT_LOADED_CODE,
-  WS_APPLY_TIMEOUT_MS
-} from '../types'
+import { DOCUMENT_BUSY_CODE, NOT_CONFIRMED_CODE, WS_APPLY_TIMEOUT_MS } from '../types'
 import { findHeadRow } from './contentStore'
-import { createRoomRegistryReader } from './roomRegistry'
+
+export { isPreConnectError }
 
 export interface ContentClient {
   apply: (request: ApplyRequest) => Promise<WsApplyOutcome>
@@ -37,102 +38,15 @@ export interface ContentClientDeps {
   roomRegistry?: RoomRegistryReader
 }
 
-const errorField = (body: unknown, field: 'message' | 'code'): string | undefined => {
-  if (!isRecord(body) || !isRecord(body.error)) return undefined
-  const value = body.error[field]
-  return typeof value === 'string' ? value : undefined
-}
-
 const dataField = (body: unknown): Record<string, unknown> | undefined =>
   isRecord(body) && isRecord(body.data) ? body.data : undefined
 
 const reqMeta = (meta: Record<string, unknown>, requestId?: string): Record<string, unknown> =>
   requestId ? { ...meta, requestId } : meta
 
-// Only unambiguous pre-connect failures are safe to fail over on a non-idempotent apply.
-// Timeouts, aborts, and mid-response socket resets may have already mutated the doc.
-const PRE_CONNECT_ERROR_CODES = new Set([
-  'ConnectionRefused',
-  'ECONNREFUSED',
-  'EHOSTUNREACH',
-  'ENETUNREACH',
-  'ENOTFOUND',
-  'EAI_AGAIN',
-  'FailedToOpenSocket'
-])
-
-/** True only when `fetch()` failed before establishing a TCP connection to the peer. */
-export const isPreConnectError = (error: unknown): boolean => {
-  if (!error || typeof error !== 'object') return false
-  const record = error as { code?: unknown; cause?: unknown }
-  if (typeof record.code === 'string' && PRE_CONNECT_ERROR_CODES.has(record.code)) return true
-  if (record.cause && record.cause !== error) return isPreConnectError(record.cause)
-  return false
-}
-
-const originKey = (url: string): string => {
-  const parsed = parseBareHttpOrigin(url)
-  return parsed ? `${parsed.protocol}//${parsed.host}:${parsed.port}` : url.replace(/\/+$/, '')
-}
-
-type PeerStep<T> =
-  | { kind: 'done'; outcome: T }
-  | { kind: 'evict'; outcome: T; dead: boolean }
-  | { kind: 'preserve'; outcome: T }
-
 /** REST → WS hop. Transport and envelope failures both collapse to `unreachable` (503). */
 export const createContentClient = (deps: ContentClientDeps): ContentClient => {
-  const baseKey = originKey(deps.baseUrl)
-  const roomRegistry: RoomRegistryReader | null =
-    deps.roomRegistry ??
-    (deps.redis
-      ? createRoomRegistryReader({
-          redis: deps.redis,
-          baseUrl: deps.baseUrl,
-          allowedPeerUrls: deps.allowedPeerUrls,
-          logger: deps.logger
-        })
-      : null)
-
-  const forgetStaleOwner = (documentId: string, peerUrl: string): void => {
-    if (!roomRegistry) return
-    void roomRegistry.removeOwner(documentId, peerUrl).catch(() => {})
-  }
-
-  const routeToOwner = async <T>(
-    documentId: string,
-    tryTarget: (targetUrl: string, isRegisteredPeer: boolean) => Promise<PeerStep<T>>,
-    options: {
-      skipFallbackIf: (state: { deadOrigins: Set<string>; triedOrigins: Set<string> }) => boolean
-      finalize: (fallback: T | null, preserved: T | null, last: T | null) => T
-    }
-  ): Promise<T> => {
-    const owners = roomRegistry ? await roomRegistry.lookupOwners(documentId) : []
-    const deadOrigins = new Set<string>()
-    const triedOrigins = new Set<string>()
-    let preserved: T | null = null
-    let lastOutcome: T | null = null
-
-    for (const peerUrl of owners) {
-      const key = originKey(peerUrl)
-      triedOrigins.add(key)
-      const step = await tryTarget(peerUrl, true)
-      if (step.kind === 'done') return step.outcome
-      if (step.kind === 'evict') {
-        forgetStaleOwner(documentId, peerUrl)
-        if (step.dead) deadOrigins.add(key)
-      } else {
-        preserved ??= step.outcome
-      }
-      lastOutcome = step.outcome
-    }
-
-    if (options.skipFallbackIf({ deadOrigins, triedOrigins })) {
-      return options.finalize(null, preserved, lastOutcome)
-    }
-    const fallback = await tryTarget(deps.baseUrl, false)
-    return options.finalize(fallback.outcome, preserved, lastOutcome)
-  }
+  const { baseKey, routeToOwner } = createCollabPeerTransport(deps)
 
   const applyToTarget = async (
     targetUrl: string,
@@ -168,14 +82,11 @@ export const createContentClient = (deps: ContentClientDeps): ContentClient => {
       return { status: 'unreachable' }
     }
 
-    if (
-      requireLoaded &&
-      hop.status === 412 &&
-      errorField(hop.body, 'code') === ROOM_NOT_LOADED_CODE
-    ) {
+    if (requireLoaded && isRoomNotLoadedResponse(hop)) {
       return { status: 'peer-not-loaded' }
     }
 
+    const { message, code } = envelopeError(hop.body)
     switch (hop.status) {
       case 200: {
         const data = dataField(hop.body)
@@ -188,28 +99,27 @@ export const createContentClient = (deps: ContentClientDeps): ContentClient => {
       case 404:
         return { status: 'not-found' }
       case 409:
-        return { status: 'conflict', detail: errorField(hop.body, 'message') ?? 'conflict' }
+        return { status: 'conflict', detail: message ?? 'conflict' }
       case 413:
         return {
           status: 'invalid-content',
-          detail: errorField(hop.body, 'message') ?? 'content exceeds the size limit'
+          detail: message ?? 'content exceeds the size limit'
         }
       case 422:
         return {
           status: 'invalid-content',
-          detail: errorField(hop.body, 'message') ?? 'invalid content'
+          detail: message ?? 'invalid content'
         }
       case 500:
         return { status: 'persist-failed' }
       case 503: {
-        const code = errorField(hop.body, 'code')
         if (code === DOCUMENT_BUSY_CODE) return { status: 'busy' }
         if (code === NOT_CONFIRMED_CODE) return { status: 'not-confirmed' }
         return { status: 'unreachable' }
       }
       case 400:
         deps.logger.warn(
-          reqMeta({ documentId, message: errorField(hop.body, 'message') }, requestId),
+          reqMeta({ documentId, message }, requestId),
           'Internal content apply refused the request shape'
         )
         return { status: 'rejected' }
@@ -222,10 +132,7 @@ export const createContentClient = (deps: ContentClientDeps): ContentClient => {
         return { status: 'upstream-unauthorized' }
       default:
         deps.logger.error(
-          reqMeta(
-            { documentId, status: hop.status, message: errorField(hop.body, 'message') },
-            requestId
-          ),
+          reqMeta({ documentId, status: hop.status, message }, requestId),
           'Unexpected status from the internal content apply endpoint'
         )
         return { status: 'unreachable' }
@@ -287,7 +194,7 @@ export const createContentClient = (deps: ContentClientDeps): ContentClient => {
     deps.logger.error(
       reqMeta(
         hop.ok
-          ? { documentId, status: hop.status, message: errorField(hop.body, 'message') }
+          ? { documentId, status: hop.status, message: envelopeError(hop.body).message }
           : { err: hop.error, documentId, url: hop.url },
         requestId
       ),

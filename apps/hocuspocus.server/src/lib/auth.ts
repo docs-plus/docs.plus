@@ -74,7 +74,10 @@ const inFlight = new Map<string, Promise<TokenVerifyOutcome>>()
 
 // Defined beside the Map so a process without this cache publishes no sample at
 // all. Registered in metrics/registry.ts it reported 0 from the worker, which never imports
-// this file, and a constant 0 reads as an empty cache.
+// this file, and a constant 0 reads as an empty cache. Clear any stale registration first
+// so Bun test module re-evaluation after `mock.module('./supabase')` rebinds `collect()`
+// to the active `tokenCache` Map instead of throwing on duplicate metric registration.
+register.removeSingleMetric('auth_token_cache_size')
 export const authTokenCacheSize = new Gauge({
   name: 'auth_token_cache_size',
   help: 'Supabase access tokens currently held in the verification cache',

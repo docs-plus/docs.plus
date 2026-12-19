@@ -1,3 +1,4 @@
+import { AI_APP_PROVENANCE_LABELS } from '@docs.plus/app-trust'
 import { z } from 'zod'
 
 import { MAX_MARKDOWN_CHARS } from '../../document-conversion/types'
@@ -42,7 +43,8 @@ export const patchBodySchema = z.object({
 /** Bounded so the hop body stays inside INTERNAL_BODY_HEADROOM_BYTES. */
 const actorSchema = z.object({
   sub: z.string().min(1).max(128),
-  email: z.string().max(254).optional()
+  email: z.string().max(254).optional(),
+  viaApp: z.enum(AI_APP_PROVENANCE_LABELS).optional()
 })
 
 /** A block delete and an all-media rewrite carry no new nodes, so these allow an empty body. */

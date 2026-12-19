@@ -1,5 +1,6 @@
-import { describe, expect, test } from 'bun:test'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { describe, expect, test } from 'bun:test'
+import type { Logger } from 'pino'
 
 import { createChatStore } from '../../infra/chatStore'
 
@@ -43,18 +44,32 @@ describe('createChatStore', () => {
     expect(page.messages[0]?.comment).toEqual({ kind: 'text', content: 'venue budget' })
   })
 
-  test('postMessage stamps server-only metadata.via_agent = true', async () => {
-    const insertedRows: Array<Record<string, unknown>> = []
-    const stubQuery = {
-      insert: (row: Record<string, unknown>) => {
-        insertedRows.push(row)
-        return stubQuery
-      },
-      select: () => stubQuery,
-      single: async () => ({ data: { seq: 42 }, error: null })
+  test('postMessage stamps metadata.via_agent = true and records message_agent_provenance', async () => {
+    const insertedByTable: Record<string, Array<Record<string, unknown>>> = {
+      messages: [],
+      message_agent_provenance: []
     }
     const store = createChatStore({
-      from: () => stubQuery
+      from: (table: string) => {
+        if (table === 'messages') {
+          return {
+            insert: (row: Record<string, unknown>) => {
+              insertedByTable.messages.push(row)
+              return {
+                select: () => ({
+                  single: async () => ({ data: { seq: 42 }, error: null })
+                })
+              }
+            }
+          }
+        }
+        return {
+          insert: async (row: Record<string, unknown>) => {
+            insertedByTable.message_agent_provenance.push(row)
+            return { error: null }
+          }
+        }
+      }
     } as unknown as SupabaseClient)
 
     const result = await store.postMessage({
@@ -62,11 +77,12 @@ describe('createChatStore', () => {
       channelId: 'ch-1',
       userId: 'user-1',
       content: 'Hello from AI',
-      html: '<p>Hello from AI</p>'
+      html: '<p>Hello from AI</p>',
+      appBrand: 'Claude'
     })
 
     expect(result).toEqual({ seq: 42 })
-    expect(insertedRows).toEqual([
+    expect(insertedByTable.messages).toEqual([
       {
         id: 'msg-1',
         channel_id: 'ch-1',
@@ -75,6 +91,66 @@ describe('createChatStore', () => {
         html: '<p>Hello from AI</p>',
         reply_to_message_id: null,
         metadata: { via_agent: true }
+      }
+    ])
+    expect(insertedByTable.message_agent_provenance).toEqual([
+      { message_id: 'msg-1', app_brand: 'Claude' }
+    ])
+
+    await store.postMessage({
+      id: 'msg-2',
+      channelId: 'ch-1',
+      userId: 'user-1',
+      content: 'Fallback brand',
+      html: '<p>Fallback brand</p>'
+    })
+    expect(insertedByTable.message_agent_provenance[1]).toEqual({
+      message_id: 'msg-2',
+      app_brand: 'AI'
+    })
+  })
+
+  test('postMessage keeps the committed message when message_agent_provenance insert fails', async () => {
+    const warnings: Array<{ meta: Record<string, unknown>; msg: string }> = []
+    const logger = {
+      warn: (meta: Record<string, unknown>, msg: string) => {
+        warnings.push({ meta, msg })
+      }
+    } as unknown as Logger
+    const store = createChatStore(
+      {
+        from: (table: string) => {
+          if (table === 'messages') {
+            return {
+              insert: () => ({
+                select: () => ({
+                  single: async () => ({ data: { seq: 99 }, error: null })
+                })
+              })
+            }
+          }
+          return {
+            insert: async () => ({ error: { code: '42501', details: 'never log me' } })
+          }
+        }
+      } as unknown as SupabaseClient,
+      logger
+    )
+
+    const result = await store.postMessage({
+      id: 'msg-err',
+      channelId: 'ch-1',
+      userId: 'user-1',
+      content: 'Still succeeds',
+      html: '<p>Still succeeds</p>',
+      appBrand: 'ChatGPT'
+    })
+
+    expect(result).toEqual({ seq: 99 })
+    expect(warnings).toEqual([
+      {
+        meta: { code: '42501', messageId: 'msg-err' },
+        msg: 'Failed to record message agent provenance'
       }
     ])
   })

@@ -1,3 +1,4 @@
+import type { AiAppProvenanceLabel } from '@docs.plus/app-trust'
 import * as Y from 'yjs'
 
 import type { Prisma, PrismaClient } from '../generated/prisma/client'
@@ -6,6 +7,7 @@ import { lockDocumentStore } from './lockDocumentStore'
 import type { StoreJobPhase } from './metrics/registry'
 import { stripSnapshotMetadata } from './snapshotMetadata'
 import { isUuid } from './uuid'
+import { normalizePersistedViaApp } from './versionAttribution'
 import { toBufferView, toUint8ArrayView } from './ydoc'
 
 export interface PersistSnapshotHead {
@@ -32,6 +34,8 @@ export interface PersistSnapshotInput extends SaveFacts {
   /** Raw state from the store hook, before the merge and the strip. */
   incoming: Uint8Array
   triggeredBy: string | null
+  /** Verified OAuth app brand label for MCP saves (`'Claude' | 'ChatGPT' | 'AI'`); defaults to null. */
+  viaApp?: AiAppProvenanceLabel | null
   contributors: string[]
   /** Runs inside the transaction when the document has no row yet. Returns the slug it wrote. */
   onFirstSave?: (tx: Prisma.TransactionClient) => Promise<string | undefined>
@@ -39,18 +43,26 @@ export interface PersistSnapshotInput extends SaveFacts {
   addPhase?: (phase: StoreJobPhase, since: number) => void
 }
 
-export type PersistOutcome = 'inserted' | 'unchanged' | 'head-moved'
+export type PersistOutcome = 'inserted' | 'unchanged' | 'head-moved' | 'purged'
 
-export interface PersistSnapshotResult {
-  outcome: PersistOutcome
-  /** The new row's version, or the kept head's version when `unchanged`. */
-  version: number
-  /** The stored bytes of that row. */
-  versionData: Buffer
-  previousBytes: number
-  isFirst: boolean
-  createdSlug?: string
-}
+export type PersistSnapshotResult =
+  | {
+      outcome: 'inserted' | 'unchanged' | 'head-moved'
+      /** The new row's version, or the kept head's version when `unchanged`. */
+      version: number
+      /** The stored bytes of that row. */
+      versionData: Buffer
+      previousBytes: number
+      isFirst: boolean
+      createdSlug?: string
+    }
+  | {
+      outcome: 'purged'
+      version: null
+      versionData: null
+      previousBytes: 0
+      isFirst: false
+    }
 
 const isMachineTrigger = (trigger: string | null): boolean =>
   (MACHINE_VERSION_TRIGGERS as readonly string[]).includes(trigger ?? '')
@@ -118,6 +130,22 @@ export const upsertDocumentEditors = async (
   `
 }
 
+/**
+ * Single-PK tombstone lookup inside a `lockDocumentStore` transaction.
+ * Call when `!head` before inserting a row so a racing save, backup, or migration
+ * cannot resurrect a permanently purged document.
+ */
+export const isDocumentPurged = async (
+  tx: Pick<Prisma.TransactionClient, 'documentPurgeTombstone'>,
+  documentId: string
+): Promise<boolean> => {
+  const tombstone = await tx.documentPurgeTombstone.findUnique({
+    where: { documentId },
+    select: { documentId: true }
+  })
+  return tombstone !== null
+}
+
 const readHead = async (
   tx: Prisma.TransactionClient,
   documentId: string
@@ -172,7 +200,7 @@ export const persistSnapshot = async (
   const started = performance.now()
   let callbackDone = 0
   const result = await prisma.$transaction(
-    async (tx) => {
+    async (tx): Promise<PersistSnapshotResult> => {
       addPhase('head_read', started)
       const lockStarted = performance.now()
       await lockDocumentStore(tx, input.documentId)
@@ -182,6 +210,19 @@ export const persistSnapshot = async (
       for (;;) {
         const readStarted = performance.now()
         const head = await readHead(tx, input.documentId)
+        if (!head && (await isDocumentPurged(tx, input.documentId))) {
+          // A purged document has no Documents rows left. Drop queued or fallback
+          // saves here before onFirstSave can recreate metadata.
+          addPhase('head_read', readStarted)
+          callbackDone = performance.now()
+          return {
+            outcome: 'purged',
+            version: null,
+            versionData: null,
+            previousBytes: 0,
+            isFirst: false
+          }
+        }
         addPhase('head_read', readStarted)
 
         const mergeStarted = performance.now()
@@ -218,6 +259,7 @@ export const persistSnapshot = async (
         }
 
         const createdSlug = head ? undefined : await input.onFirstSave?.(tx)
+        const viaApp = normalizePersistedViaApp(input.trigger, input.viaApp)
         const row = await tx.documents.create({
           data: {
             documentId: input.documentId,
@@ -226,6 +268,7 @@ export const persistSnapshot = async (
             data: versionData,
             trigger: input.trigger,
             triggeredBy: input.triggeredBy,
+            viaApp,
             contributors: input.contributors
           },
           // The full row would send the snapshot back inside the lock.

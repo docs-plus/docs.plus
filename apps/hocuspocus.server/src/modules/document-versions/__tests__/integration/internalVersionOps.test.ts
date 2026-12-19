@@ -6,11 +6,13 @@ import type { Logger } from 'pino'
 import * as Y from 'yjs'
 
 import { createMockPrisma, TestServer } from '../../../../../tests/helpers/test-server'
+import { REQUIRE_LOADED_HEADER, ROOM_NOT_LOADED_CODE } from '../../../../lib/internalHop'
 import { migrationExtensions } from '../../../../lib/migration-extensions'
 import { stripSnapshotMetadata } from '../../../../lib/snapshotMetadata'
 import { createApplyContent } from '../../../document-content/infra/hocuspocusApply'
 import { createInternalApp } from '../../http/internalApp'
 import { createVersionOps } from '../../infra/versionOps'
+import { appendBackupRow } from '../../infra/versionsStore'
 import { MAX_VERSION_NUMBER } from '../../types'
 
 const SERVICE_KEY = 'internal-versions-service-role-key'
@@ -40,7 +42,7 @@ const heading = (text: string) => ({
 
 const paragraph = (text: string) => ({ type: 'paragraph', content: [{ type: 'text', text }] })
 
-const snapshotBytes = (content: Record<string, unknown>[]): Buffer =>
+const snapshotBytes = (content: Record<string, unknown>[]): Buffer<ArrayBuffer> =>
   Buffer.from(
     Y.encodeStateAsUpdate(
       TiptapTransformer.toYdoc({ type: 'doc', content }, 'default', migrationExtensions)
@@ -85,10 +87,10 @@ const rejecting = new Set<string>()
 
 const database = new Database({
   fetch: async ({ documentName }) => persisted.get(documentName) ?? draftDefaultState(),
-  store: async ({ documentName, state, context }) => {
+  store: async ({ documentName, state, lastContext }) => {
     // The applier mutates this very object once transact resolves, so the
     // one-shot is only observable from a copy taken at store time.
-    const snapshot = { ...(context as Record<string, unknown>) }
+    const snapshot = { ...(lastContext as Record<string, unknown>) }
     stores.push({ documentName, state, context: snapshot })
     events.push(`store:${typeof snapshot.versionName === 'string' ? snapshot.versionName : '-'}`)
     if (rejecting.has(documentName)) throw new Error('forced store failure')
@@ -149,6 +151,7 @@ const ops = createVersionOps({ hocuspocus, prisma, logger: silentLogger })
 const app = createInternalApp({
   verifyServiceRole: (header) => header === `Bearer ${SERVICE_KEY}`,
   ops,
+  hocuspocus,
   logger: silentLogger
 })
 const server = new TestServer(app)
@@ -289,6 +292,36 @@ describe('Internal version ops — existence and validation', () => {
     expect(events).toHaveLength(0)
   })
 
+  test('x-require-loaded: 1 refuses cold checkpoint and restore with 412 ROOM_NOT_LOADED without loading Y.Doc', async () => {
+    const COLD_DOC = 'coldRequireLoaded1A'
+    metaRows.set(COLD_DOC, liveMeta(COLD_DOC, 'cold-require-loaded'))
+    persisted.set(COLD_DOC, persistedState([heading('Cold')]))
+    versionRows.set(`${COLD_DOC}:1`, { version: 1, data: snapshotBytes([heading('Cold')]) })
+    heads.set(COLD_DOC, { version: 1, data: snapshotBytes([heading('Cold')]) })
+
+    const headers = { ...AUTH, [REQUIRE_LOADED_HEADER]: '1' }
+    const cpCold = await server.post(checkpointPath(COLD_DOC), { name: 'Stale route' }, headers)
+    const cpColdBody = await cpCold.json()
+    expect(cpCold.status).toBe(412)
+    expect(cpColdBody.error).toHaveProperty('code', ROOM_NOT_LOADED_CODE)
+
+    const rsCold = await server.post(restorePath(COLD_DOC, 1), {}, headers)
+    const rsColdBody = await rsCold.json()
+    expect(rsCold.status).toBe(412)
+    expect(rsColdBody.error).toHaveProperty('code', ROOM_NOT_LOADED_CODE)
+    expect(events).toHaveLength(0)
+    expect(hocuspocus.documents.has(COLD_DOC)).toBe(false)
+
+    // Once the room is actually loaded on this replica, x-require-loaded: 1 succeeds.
+    const held = await hocuspocus.openDirectConnection(COLD_DOC, { slug: 'cold-require-loaded' })
+    try {
+      const cpLoaded = await server.post(checkpointPath(COLD_DOC), { name: 'Live route' }, headers)
+      expect(cpLoaded.status).toBe(200)
+    } finally {
+      await held.disconnect()
+    }
+  })
+
   test('a restore version past the int4 ceiling is a 400', async () => {
     const response = await server.post(restorePath(LIVE_DOC, MAX_VERSION_NUMBER + 1), {}, AUTH)
 
@@ -319,23 +352,15 @@ describe('Internal version ops — checkpoint', () => {
     })
   })
 
-  test('the flush after the checkpoint keeps the force key and drops only the name', async () => {
+  test('a checkpoint mints a single v4 store with a colon-free force key and no duplicate disconnect flush', async () => {
     await server.post(checkpointPath(LIVE_DOC), { name: 'Kept key' }, AUTH)
 
+    expect(stores).toHaveLength(1)
     const stamped = named('Kept key')[0].context
-    const flush = stores[stores.length - 1].context
-
-    expect(stores.length).toBeGreaterThan(1)
-    expect('versionName' in flush).toBe(false)
-    expect('versionTrigger' in flush).toBe(false)
-    // Present-but-null, so the flush credits nobody instead of the owner the
-    // direct connection carries as `user`.
-    expect('versionTriggeredBy' in flush).toBe(true)
-    expect(flush.versionTriggeredBy).toBeNull()
-    // Kept, so the flush re-derives the SAME widened job id and dedupes rather
-    // than minting a duplicate row.
-    expect(flush.versionForceKey).toBe(stamped.versionForceKey as string)
-    expect(typeof flush.versionForceKey).toBe('string')
+    expect(stamped.versionTrigger).toBe('checkpoint')
+    expect(stamped.versionTriggeredBy).toBeNull()
+    expect(typeof stamped.versionForceKey).toBe('string')
+    expect(stamped.versionForceKey as string).not.toContain(':')
   })
 
   test('a draft document is refused and no store carries the checkpoint stamp', async () => {
@@ -432,8 +457,8 @@ describe('Internal version ops — restore', () => {
   })
 })
 
-describe('Internal version ops — wedged persistence', () => {
-  test('a rejecting store yields the crafted 500 twice and still lands the backup', async () => {
+describe('Internal version ops — store failure & v4 recovery', () => {
+  test('a rejecting store yields the crafted 500, lands the backup, and recovers once the fault clears', async () => {
     metaRows.set(WEDGED_DOC, liveMeta(WEDGED_DOC, 'wedged-versions'))
     persisted.set(WEDGED_DOC, persistedState([heading('Head')]))
     heads.set(WEDGED_DOC, { version: 1, data: snapshotBytes([heading('Head')]) })
@@ -451,20 +476,15 @@ describe('Internal version ops — wedged persistence', () => {
       commitMessage: 'Before restore of version 1'
     })
 
-    // Stop the store rejecting first. The debouncer never cleared the failed
-    // execution, so the document stays wedged on its own. Leaving the store
-    // rejecting would let a healthy server pass this too.
+    // Hocuspocus v4 clears debouncer runningExecutions in finally, so clearing the
+    // store fault lets the next restore succeed instead of staying wedged.
     rejecting.delete(WEDGED_DOC)
     const storesBefore = stores.length
 
     const second = await server.post(restorePath(WEDGED_DOC, 1), {}, AUTH)
-    const secondBody = await second.json()
 
-    expect(second.status).toBe(500)
-    expect(secondBody.error.message).toContain('wedged')
-    // The Database hook is never reached again — that is the wedge. The second
-    // call still writes its own backup, which runs before the restore attempt.
-    expect(stores.length).toBe(storesBefore)
+    expect(second.status).toBe(200)
+    expect(stores.length).toBeGreaterThan(storesBefore)
     expect(backupRows).toHaveLength(2)
   })
 })
@@ -564,5 +584,62 @@ describe('Internal version ops — the store worker lags (#229)', () => {
     expect(reverted.status).toBe('reverted')
     expect(applied.status).toBe('applied')
     expect(await host.settledTexts()).toEqual(['Title', 'after'])
+  })
+})
+
+describe('appendBackupRow — purge guard & DocumentEditor upsert', () => {
+  test('refuses to resurrect a purged document when head is missing (#362)', async () => {
+    let created = 0
+    const purgedPrisma = createMockPrisma() as any
+    purgedPrisma.$queryRaw = async () => []
+    purgedPrisma.documentPurgeTombstone.findUnique = async () => ({ documentId: 'purged-doc' })
+    purgedPrisma.documents.create = async () => {
+      created += 1
+      return { version: 1, createdAt: new Date() }
+    }
+
+    const outcome = await appendBackupRow(purgedPrisma, {
+      documentId: 'purged-doc',
+      snapshot: snapshotBytes([heading('Ghost')]),
+      name: 'Before restore of version 1',
+      triggeredBy: null,
+      contributors: []
+    })
+
+    expect(outcome.ok).toBe(false)
+    expect(created).toBe(0)
+  })
+
+  test('records drained UUID contributors and actor in DocumentEditor', async () => {
+    const editorSql: string[] = []
+    const editorIds: unknown[][] = []
+    const alice = '22222222-2222-4222-8222-222222222222'
+    const bob = '33333333-3333-4333-8333-333333333333'
+    const editorPrisma = createMockPrisma() as any
+    editorPrisma.$queryRaw = async () => [{ version: 1, data: snapshotBytes([heading('Head')]) }]
+    editorPrisma.$executeRaw = async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const sql = strings.join('?')
+      if (sql.includes('"DocumentEditor"')) {
+        editorSql.push(sql)
+        editorIds.push(values)
+      }
+      return 1
+    }
+    editorPrisma.documents.create = async () => ({
+      version: 2,
+      createdAt: new Date('2026-12-19T12:00:00Z')
+    })
+
+    const outcome = await appendBackupRow(editorPrisma, {
+      documentId: 'backup-editors-doc',
+      snapshot: snapshotBytes([heading('Head'), paragraph('unsaved')]),
+      name: 'Before restore of version 1',
+      triggeredBy: bob,
+      contributors: [alice]
+    })
+
+    expect(outcome).toEqual({ ok: true, version: 2 })
+    expect(editorSql).toHaveLength(1)
+    expect(editorIds[0]).toContainEqual([alice, bob])
   })
 })

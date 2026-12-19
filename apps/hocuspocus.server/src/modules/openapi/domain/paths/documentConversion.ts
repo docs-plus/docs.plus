@@ -73,7 +73,7 @@ export const documentConversionPaths: OpenApiPaths = {
     get: {
       operationId: 'getPublicDocumentMarkdown',
       summary: 'Read a public document as Markdown by slug',
-      description: `Public read used by content-negotiated \`Accept: text/markdown\` pad requests. Never drafts a row. Fails closed with 404 for missing, soft-deleted, Private, or unpersisted-version documents so Private existence never leaks. Refuses heads larger than ${MAX_MARKDOWN_READ_HEAD_BYTES} bytes with 413 without decoding them. Concurrent reads of the same document share one head query and decode via single-flight coalescing. Guarded by a dedicated per-IP rate limit (60 requests per 60 seconds).`,
+      description: `Public read used by content-negotiated \`Accept: text/markdown\` pad requests. Never drafts a row. Resolves current slugs and old link names (\`DocumentSlugAlias\`). Fails closed with 404 for missing, soft-deleted, Private, or unpersisted-version documents so Private existence never leaks. Returns 403 when \`disableViewerExport\` is enabled on a public \`view\` or \`comment\` document. Refuses heads larger than ${MAX_MARKDOWN_READ_HEAD_BYTES} bytes with 413 without decoding them. Concurrent reads of the same document share one head query and decode via single-flight coalescing. Guarded by a dedicated per-IP rate limit (60 requests per 60 seconds).`,
       tags,
       security: [{}],
       parameters: [
@@ -92,6 +92,7 @@ export const documentConversionPaths: OpenApiPaths = {
             'text/markdown': { schema: { type: 'string' } }
           }
         },
+        '403': { $ref: '#/components/responses/Forbidden' },
         '404': { $ref: '#/components/responses/NotFound' },
         '413': envelopeResponse(
           `The stored head snapshot exceeds ${MAX_MARKDOWN_READ_HEAD_BYTES} bytes.`
@@ -106,7 +107,7 @@ export const documentConversionPaths: OpenApiPaths = {
       operationId: 'exportDocument',
       summary: 'Download a document as a file',
       description:
-        "Takes the service-role key or a Supabase user token; the browser sends its access token in the `token` header. A credential is required whatever the document's privacy — a tokenless call is a 401, not an anonymous read. A private document stays owner-only: an anonymous session or an ownerless-private document is a 401, and a signed-in non-owner a 403. Converts the persisted head snapshot, so it trails an actively edited document by the store debounce. A document with metadata but no snapshot exports as an empty file. This response is the raw file, not the house envelope — errors still carry the envelope. Conversion is lossy in named ways: DOCX drops highlights and code-block line breaks, ODT renders images as links, and every format flattens embeds to links. DOCX embeds only images hosted on this API's own media origin — the converter downloads whatever `src` it is handed, so a third-party image is dropped rather than fetched.",
+        "Takes the service-role key or a Supabase user token; the browser sends its access token in the `token` header. A credential is required whatever the document's privacy — a tokenless call is a 401, not an anonymous read. A private document stays owner/grantee-only: an anonymous session or an ownerless-private document is a 401, and a signed-in non-member a 403. When `disableViewerExport` is enabled, callers with `view` or `comment` effective role receive 403 while `edit`, `full`, `owner`, and service-role callers remain allowed. Converts the persisted head snapshot, so it trails an actively edited document by the store debounce. A document with metadata but no snapshot exports as an empty file. This response is the raw file, not the house envelope — errors still carry the envelope. Conversion is lossy in named ways: DOCX drops highlights and code-block line breaks, ODT renders images as links, and every format flattens embeds to links. DOCX embeds only images hosted on this API's own media origin — the converter downloads whatever `src` it is handed, so a third-party image is dropped rather than fetched.",
       tags,
       security,
       parameters: [...documentIdParam, ...toParameters(exportQuerySchema, 'query')],

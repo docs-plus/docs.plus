@@ -26,19 +26,19 @@ const prisma = {
 const rows = () => writes.flat()
 
 // A room whose owned-client set is whatever the test declares, standing in for
-// the awareness membership hocuspocus builds per socket.
+// the awareness membership hocuspocus builds per connection.
 const room = (...clientIds: number[]) => ({
-  getClients: () => new Set(clientIds),
+  getClients: (conn: object) => (conn === connection ? new Set(clientIds) : new Set<number>()),
   getMap: () => ({ get: () => undefined })
 })
 
 const draftRoom = (...clientIds: number[]) => ({
-  getClients: () => new Set(clientIds),
+  getClients: (conn: object) => (conn === connection ? new Set(clientIds) : new Set<number>()),
   getMap: () => ({ get: (key: string) => (key === 'isDraft' ? true : undefined) })
 })
 
-const socket = { readyState: 1 }
-const origin = { webSocket: socket }
+const connection = { socketId: 'sock-1' }
+const origin = { source: 'connection', connection }
 
 const updateFrom = (clientId: number, text: string): Uint8Array => {
   const ydoc = new Y.Doc()
@@ -117,13 +117,20 @@ describe('recordClientAuthors', () => {
     const update = updateFrom(42, 'hello')
     const owned = room(42)
 
-    // Redis / DirectConnection origins carry no socket.
+    // Redis / DirectConnection origins carry no client connection.
     recordClientAuthors(prisma, {
       document: owned,
       documentName: 'doc-1',
       context: { user: { sub: 'alice' } },
       update,
-      transactionOrigin: { origin: '__hocuspocus__redis__origin__' } as never
+      transactionOrigin: { source: 'redis' }
+    })
+    recordClientAuthors(prisma, {
+      document: owned,
+      documentName: 'doc-1',
+      context: { user: { sub: 'alice' } },
+      update,
+      transactionOrigin: { source: 'local' }
     })
     recordClientAuthors(prisma, {
       document: owned,

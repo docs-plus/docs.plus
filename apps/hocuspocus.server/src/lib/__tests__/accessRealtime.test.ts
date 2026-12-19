@@ -258,6 +258,34 @@ describe('handleDocumentAccessEvent', () => {
     expect(u2.sent).toEqual([{ type: 'accessRemoved' }])
   })
 
+  test('broadcasts non-disconnecting stateless settings updates to local sockets (#832)', () => {
+    const owner = makeConnection('owner-1', false)
+    const viewer = makeConnection('viewer-2', true)
+    const doc = makeDocument([owner, viewer])
+
+    handleDocumentAccessEvent(
+      doc,
+      'doc-access-1',
+      sampleEvent({
+        action: 'settings-changed',
+        agentAccessPolicy: 'read_only',
+        disableViewerExport: true,
+        allowVisitorCopy: false
+      })
+    )
+
+    const expectedFrame = {
+      type: 'settings',
+      agentAccessPolicy: 'read_only',
+      disableViewerExport: true,
+      allowVisitorCopy: false
+    }
+    expect(owner.sent).toEqual([expectedFrame])
+    expect(viewer.sent).toEqual([expectedFrame])
+    expect(owner.wsClosed).toEqual([])
+    expect(viewer.wsClosed).toEqual([])
+  })
+
   test('stamps isConnectionEvicted synchronously before close runs while sparing kept sockets', () => {
     const owner = makeConnection('owner-1', false)
     const evicted = makeConnection('peer-2', false)
@@ -352,5 +380,38 @@ describe('handleDocumentAccessEvent', () => {
     expect(isConnectionEvicted(peerOnPrivate)).toBe(true)
     expect(peerOnPrivate.sent).toEqual([{ type: 'private', state: true, ownerId: 'owner-1' }])
     expect(peerOnPrivate.closed).toBe(1)
+  })
+
+  test('closes BOTH old and new owners with 4410 on ownership-transferred without setting readOnly (#834)', () => {
+    const oldOwner = makeConnection('owner-old', false)
+    const newOwner = makeConnection('owner-new', false)
+    const bystander = makeConnection('peer-3', false)
+    const anon = makeConnection(undefined, false)
+    const doc = makeDocument([oldOwner, newOwner, bystander, anon])
+
+    handleDocumentAccessEvent(
+      doc,
+      'doc-access-1',
+      sampleEvent({
+        action: 'ownership-transferred',
+        ownerId: 'owner-new',
+        userIds: ['owner-old', 'owner-new']
+      })
+    )
+
+    expect(oldOwner.wsClosed).toEqual([
+      { code: ACCESS_CHANGED_CLOSE_CODE, reason: ACCESS_CHANGED_CLOSE_REASON }
+    ])
+    expect(newOwner.wsClosed).toEqual([
+      { code: ACCESS_CHANGED_CLOSE_CODE, reason: ACCESS_CHANGED_CLOSE_REASON }
+    ])
+    expect(oldOwner.readOnly).toBe(false)
+    expect(newOwner.readOnly).toBe(false)
+    expect(isConnectionEvicted(oldOwner)).toBe(true)
+    expect(isConnectionEvicted(newOwner)).toBe(true)
+    expect(bystander.wsClosed).toEqual([])
+    expect(isConnectionEvicted(bystander)).toBe(false)
+    expect(anon.wsClosed).toEqual([])
+    expect(isConnectionEvicted(anon)).toBe(false)
   })
 })

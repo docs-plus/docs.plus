@@ -96,6 +96,7 @@ interface PendingCommit {
 interface RoomHostState {
   lockTails: Map<string, Promise<void>>
   pendingCommits: Map<string, PendingCommit>
+  failedContexts: WeakSet<object>
 }
 
 // Keyed by the room host, so every writer on one Hocuspocus shares one lock and
@@ -106,8 +107,21 @@ const roomHostStates = new WeakMap<Hocuspocus, RoomHostState>()
 const roomHostState = (hocuspocus: Hocuspocus): RoomHostState => {
   let state = roomHostStates.get(hocuspocus)
   if (!state) {
-    state = { lockTails: new Map(), pendingCommits: new Map() }
+    const failedContexts = new WeakSet<object>()
+    state = { lockTails: new Map(), pendingCommits: new Map(), failedContexts }
     roomHostStates.set(hocuspocus, state)
+    // Hocuspocus v4 catches storeDocumentHooks errors into failedStores and unloads
+    // cold rooms on disconnect, clearing failedStores. Record failed contexts first.
+    if (Array.isArray(hocuspocus.configuration?.extensions)) {
+      hocuspocus.configuration.extensions.push({
+        async beforeUnloadDocument({ documentName }) {
+          const failed = hocuspocus.failedStores?.get(documentName)
+          if (failed?.lastContext && typeof failed.lastContext === 'object') {
+            failedContexts.add(failed.lastContext)
+          }
+        }
+      })
+    }
   }
   return state
 }
@@ -116,6 +130,7 @@ const stampVersion = (context: LiveWriteContext, stamp: VersionStamp): void => {
   if (stamp.name) context.versionName = stamp.name
   context.versionTrigger = stamp.trigger
   context.versionTriggeredBy = stamp.triggeredBy
+  if (stamp.viaApp !== undefined) context.versionViaApp = stamp.viaApp
   if (stamp.forceKey) context.versionForceKey = stamp.forceKey
 }
 
@@ -129,6 +144,7 @@ const consumeVersionStamp = (context: LiveWriteContext): void => {
   delete context.versionName
   delete context.versionTrigger
   context.versionTriggeredBy = null
+  delete context.versionViaApp
 }
 
 /** True when `head` holds every struct `after` names. The worker's strip keeps clocks. */
@@ -154,7 +170,7 @@ export const createLiveWrite = (deps: {
   redis?: RedisClient | null
 }): LiveWrite => {
   const { hocuspocus, prisma, logger, redis = null } = deps
-  const { lockTails, pendingCommits } = roomHostState(hocuspocus)
+  const { lockTails, pendingCommits, failedContexts } = roomHostState(hocuspocus)
 
   /** Short-TTL cross-replica write lease (#381); skipped when Redis is absent or not ready. */
   const withRedisWriteLock = async <T>(
@@ -324,50 +340,67 @@ export const createLiveWrite = (deps: {
     const room = connection.document
     const { stamp, mutate } = plan
     // Set inside the transact callback, which runs before transact resolves.
-    let written!: { result: M; after: Map<number, number> }
+    let written: { result: M; after: Map<number, number> } | undefined
+    let earlyReturn: R | undefined
+    let persistFailed = false
     try {
       // Unreachable after a successful open; thrown so the catch logs it, as a transact would.
       if (!room) throw new Error('direct connection has no document')
       const checked = await plan.check?.(room)
-      if (checked) return checked
-
-      // Stamped after every refusal known before the transact. `finally`
-      // disconnects on every path, and a surviving name would mint a row, which
-      // retention never prunes. A mutate refusal is known only inside the callback.
-      if (stamp) stampVersion(context, stamp)
-      try {
+      if (checked) {
+        earlyReturn = checked
+      } else {
+        // Stamped after every refusal known before the transact. In Hocuspocus v4,
+        // `DirectConnection.transact()` only mutates the Y.Doc and `disconnect()` runs
+        // the single `storeDocumentHooks` flush, so the stamp stays alive through
+        // `disconnect()` on success and is scrubbed before `disconnect()` on refusal/error.
+        if (stamp) stampVersion(context, stamp)
         await connection.transact((document) => {
           written = {
             result: mutate(document),
             after: Y.decodeStateVector(Y.encodeStateVector(document))
           }
-          // The flush that runs next must not mint a named row for a write that
-          // never happened.
+          // The flush that runs next must not mint a named or MCP-attributed row for a
+          // write that never happened.
           if (!written.result.ok && stamp) {
             consumeVersionStamp(context)
             delete context.versionForceKey
           }
         })
-      } finally {
-        // Consume on the rejection path too. The `finally` disconnect below
-        // re-runs the store hooks against this same context object. A surviving
-        // stamp mints a named, attributed row for a write that 500'd.
-        if (stamp) consumeVersionStamp(context)
       }
     } catch (error) {
+      if (stamp) {
+        consumeVersionStamp(context)
+        delete context.versionForceKey
+      }
       logger.error({ err: error, documentId }, 'Live write rejected')
       captureUnknown(error, { extra: { documentId } })
-      return { status: 'persist-failed' }
+      persistFailed = true
     } finally {
-      // A rejected store leaves the debouncer's execution uncleared, so
-      // disconnect() rejects too. A bare await would swap the crafted
-      // persist-failed 500 for a generic onError 500 plus Sentry noise.
-      await connection
-        .disconnect()
-        .catch((error) =>
-          logger.error({ err: error, documentId }, 'Disconnect after a live write failed')
-        )
+      // A rejected store leaves the debouncer's execution uncleared in v3 or rejects
+      // disconnect(). Catch so a crafted persist-failed 500 isn't swapped for an unhandled error.
+      try {
+        await connection.disconnect()
+        const storeFailed =
+          failedContexts.has(context) ||
+          hocuspocus.failedStores?.get(documentId)?.lastContext === context
+        if (storeFailed && !earlyReturn && !persistFailed && written?.result.ok) {
+          logger.error({ documentId }, 'Live write store failed')
+          persistFailed = true
+        }
+      } catch (error) {
+        logger.error({ err: error, documentId }, 'Disconnect after a live write failed')
+        if (!earlyReturn && !persistFailed && written?.result.ok) {
+          captureUnknown(error, { extra: { documentId } })
+          persistFailed = true
+        }
+      } finally {
+        if (stamp) consumeVersionStamp(context)
+      }
     }
+
+    if (earlyReturn) return earlyReturn
+    if (persistFailed || !written) return { status: 'persist-failed' }
 
     const { result, after } = written
     const done: LiveWriteDone<M> = { status: 'done', result }

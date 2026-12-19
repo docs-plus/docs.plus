@@ -1,3 +1,4 @@
+import type { AiAppProvenanceLabel } from '@docs.plus/app-trust'
 import type { Logger } from 'pino'
 
 import type { SupabaseUser, TokenVerifyOutcome } from '../../lib/auth'
@@ -72,6 +73,8 @@ export interface HistoryVersionMeta {
   commitMessage: string | null
   trigger: VersionTrigger | null
   triggeredBy: string | null
+  /** Verified OAuth app brand for MCP saves, server-masked relative to the viewer. */
+  viaApp?: AiAppProvenanceLabel | null
   contributors: string[]
   createdAt: Date
 }
@@ -130,6 +133,8 @@ export interface WsHistoryReadPort {
     documentId: string
     beforeVersion?: number
     since?: string
+    /** Signed-in viewer id for server-side `viaApp` masking (absent/null for guests/anonymous). */
+    viewerUserId?: string | null
   }): Promise<HistoryListResult>
   readVersionSnapshot(params: {
     documentId: string

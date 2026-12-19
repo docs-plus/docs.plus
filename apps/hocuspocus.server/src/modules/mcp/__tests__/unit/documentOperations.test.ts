@@ -1,9 +1,15 @@
-import { describe, expect, test } from 'bun:test'
+import type { AiAppProvenanceLabel } from '@docs.plus/app-trust'
 import type { JSONContent } from '@tiptap/core'
+import { describe, expect, test } from 'bun:test'
 import type { Logger } from 'pino'
 
 import { findSection } from '../../../document-content/domain/sections'
-import type { ApplyRequest, TiptapDocJson, WsApplyOutcome } from '../../../document-content/types'
+import type {
+  ApplyActor,
+  ApplyRequest,
+  TiptapDocJson,
+  WsApplyOutcome
+} from '../../../document-content/types'
 import { createDocumentOperations } from '../../domain/documentOperations'
 import type { DocumentOperationsPorts, DocumentRecord } from '../../types'
 
@@ -56,6 +62,7 @@ const makeOps = (
     applyOutcome?: (request: ApplyRequest) => Promise<WsApplyOutcome>
     publicBaseUrl?: string | null
     isAnonymous?: boolean
+    resolveViaApp?: () => Promise<AiAppProvenanceLabel>
   } = {}
 ) => {
   const doc: DocumentRecord = {
@@ -68,6 +75,7 @@ const makeOps = (
   }
   const applied: ApplyRequest[] = []
   const created: TiptapDocJson[] = []
+  const createdActors: ApplyActor[] = []
   const ports: DocumentOperationsPorts = {
     caller: {
       sub: OWNER,
@@ -83,9 +91,11 @@ const makeOps = (
     logger: makeLogger(),
     openDocument: async () => doc,
     loadContent: async () => content,
+    resolveViaApp: overrides.resolveViaApp,
     listDocuments: async () => [],
     createDocument: async (args) => {
       created.push(args.content)
+      createdActors.push(args.actor)
       return {
         status: 'created',
         document: { slug: 'created-slug' }
@@ -104,7 +114,7 @@ const makeOps = (
     computeChanges: async () => ({ ok: false, reason: 'not-found' })
   }
 
-  return { ops: createDocumentOperations(ports), applied, created }
+  return { ops: createDocumentOperations(ports), applied, created, createdActors }
 }
 
 const revOf = (doc: JSONContent, sectionId: string): string => {
@@ -476,5 +486,60 @@ describe('createDocumentOperations', () => {
     })
     expect(emptyImgRes.ok).toBe(true)
     if (emptyImgRes.ok) expect(emptyImgRes.text).not.toContain('outside media')
+  })
+
+  test('#899: attaches resolved viaApp to actor on document creates and all write modes without calling it on reads', async () => {
+    let viaAppCalls = 0
+    const { ops, applied, createdActors } = makeOps(baseDoc, {
+      resolveViaApp: async () => {
+        viaAppCalls += 1
+        return 'Claude'
+      }
+    })
+
+    await ops.getOutline({ slug: 'garden' })
+    await ops.readDocument({ slug: 'garden' })
+    expect(viaAppCalls).toBe(0)
+
+    await ops.createDocument({ title: 'New note', private: false })
+    expect(createdActors[0]).toEqual({
+      sub: OWNER,
+      email: 'owner@example.com',
+      viaApp: 'Claude'
+    })
+
+    const rev = revOf(baseDoc, 'sec2')
+    await ops.appendToDocument({ slug: 'garden', markdown: 'More text' })
+    await ops.editBlocks({
+      slug: 'garden',
+      sectionId: 'sec2',
+      rev,
+      afterBlock: 0,
+      removeBlocks: 0,
+      markdown: 'Inserted'
+    })
+    await ops.replaceText({
+      slug: 'garden',
+      sectionId: 'sec2',
+      rev,
+      oldText: 'alpha beta',
+      newText: 'gamma beta'
+    })
+    await ops.moveBlock({ slug: 'garden', sectionId: 'sec2', rev, from: 3, afterBlock: 0 })
+    await ops.rewriteSection({
+      slug: 'garden',
+      sectionId: 'sec2',
+      rev,
+      markdown: '[2]\n\nRewritten'
+    })
+
+    expect(applied).toHaveLength(5)
+    expect(applied.map((req) => req.actor?.viaApp)).toEqual([
+      'Claude',
+      'Claude',
+      'Claude',
+      'Claude',
+      'Claude'
+    ])
   })
 })

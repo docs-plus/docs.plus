@@ -1,3 +1,6 @@
+import { resolveUserAvatarUrl } from '@docs.plus/pad-url'
+import type { Logger } from 'pino'
+
 import { chunkIds, mapWithConcurrency } from './concurrency'
 import { documentsServiceLogger } from './logger'
 import { getServiceRoleClient } from './supabase'
@@ -87,5 +90,51 @@ export const getOwnerProfile = async (
     clearTimeout(timer)
   }
 }
+
+/**
+ * Fail-soft profile map lookup shared across history and version read surfaces.
+ * Returns `{}` on empty input or lookup failure so attribution outages never
+ * abort the primary payload.
+ */
+export async function resolveProfileRecordSafe(
+  userIds: readonly string[],
+  getProfiles: GetOwnerProfiles = getOwnerProfiles,
+  logger?: Pick<Logger, 'warn'>,
+  logMessage = 'Attribution profile lookup failed'
+): Promise<Record<string, ProfileLite>> {
+  if (userIds.length === 0) return {}
+  try {
+    const profiles = await getProfiles([...userIds])
+    return Object.fromEntries(profiles.map((profile) => [profile.id, profile]))
+  } catch (err) {
+    logger?.warn({ err, count: userIds.length }, logMessage)
+    return {}
+  }
+}
+
+export interface ActorEmailIdentity {
+  name: string
+  avatarUrl?: string
+}
+
+/** Projects a nullable `ProfileLite` into the sender display name & trusted avatar URL used in transactional emails. */
+export const toActorEmailIdentity = (
+  profile:
+    | Pick<ProfileLite, 'id' | 'display_name' | 'full_name' | 'avatar_url' | 'avatar_updated_at'>
+    | null
+    | undefined,
+  supabaseUrl?: string | null
+): ActorEmailIdentity => ({
+  name: profile?.display_name || profile?.full_name || 'Someone',
+  avatarUrl:
+    resolveUserAvatarUrl(
+      {
+        id: profile?.id,
+        avatarUrl: profile?.avatar_url,
+        avatarUpdatedAt: profile?.avatar_updated_at
+      },
+      supabaseUrl ?? null
+    ) ?? undefined
+})
 
 export { distinctUserIds } from '../types/document.types'

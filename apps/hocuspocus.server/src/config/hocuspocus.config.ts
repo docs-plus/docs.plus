@@ -1,4 +1,4 @@
-import type { Extension } from '@hocuspocus/server'
+import type { Extension, fetchPayload, Hocuspocus, storePayload } from '@hocuspocus/server'
 import { TiptapTransformer } from '@hocuspocus/transformer'
 import * as Y from 'yjs'
 import { Database } from '@hocuspocus/extension-database'
@@ -12,6 +12,9 @@ import { config } from './env'
 import { isRoomSealed } from '../lib/accessRealtime'
 import { fanOutContentChange } from '../lib/contentChangeFanout'
 import { drainContributorsAcrossReplicas } from '../lib/contributors'
+import { firstEditOwner } from '../lib/documentAccess'
+import { mirrorOwnedDocumentAccessBestEffort as defaultMirrorOwnedDocumentAccess } from '../lib/documentAccessMirror'
+import { resolveBaseSaveSlug, upsertFirstSaveMetadata } from '../lib/firstSaveMetadata'
 import { sectionCaches } from '../lib/historySectionCache'
 import {
   buildStoreJobId as defaultBuildStoreJobId,
@@ -19,7 +22,13 @@ import {
 } from '../lib/queue'
 import { getRedisClient } from '../lib/redis'
 import { lockDocumentStore } from '../lib/lockDocumentStore'
-import { type PersistSnapshotResult, persistSnapshot } from '../lib/persistSnapshot'
+import {
+  isDocumentPurged,
+  type PersistSnapshotResult,
+  persistSnapshot
+} from '../lib/persistSnapshot'
+import { withUniqueSlug } from '../lib/slug'
+import { resolveStoreAttribution } from '../lib/versionAttribution'
 import { loadedStateBytes } from '../lib/loadedStateBytes'
 import { documentHeadBytes, documentStoreOutcomeTotal } from '../lib/metrics/registry'
 import {
@@ -27,7 +36,7 @@ import {
   documentSnapshotBytes,
   documentStoreRejectionsTotal
 } from '../lib/metrics/ws'
-import { buildHealthReport, healthRoutes, redisSyncHealth } from '../lib/health'
+import { createWsHealthHandler } from '../lib/bunHocuspocusServer'
 import { RedisSubscriberExtension } from '../extensions/redis-subscriber.extension'
 import { DocumentOccupancyExtension } from '../extensions/document-occupancy.extension'
 import { DocumentViewsExtension } from '../extensions/document-views.extension'
@@ -57,11 +66,13 @@ const noteLoadedBytes = (document: object, bytes: number) => {
   }
 }
 
-const noteFallbackHead = ({ outcome, versionData }: PersistSnapshotResult) => {
+const noteFallbackHead = (saved: PersistSnapshotResult) => {
   try {
-    documentStoreOutcomeTotal.inc({ outcome })
-    // A kept head did not change, so it is not a new head sample.
-    if (outcome !== 'unchanged') documentHeadBytes.observe(versionData.byteLength)
+    documentStoreOutcomeTotal.inc({ outcome: saved.outcome })
+    // Kept heads and purged drops write no new version row.
+    if (saved.outcome !== 'unchanged' && saved.outcome !== 'purged') {
+      documentHeadBytes.observe(saved.versionData.byteLength)
+    }
   } catch {
     // The save is durable; only its count and size sample are lost.
   }
@@ -96,6 +107,8 @@ async function persistMigratedSnapshot(
         FOR UPDATE
       `
       const head = rows[0] ?? null
+      // Drop racing cold migrations on a permanently purged document (#362).
+      if (!head && (await isDocumentPurged(tx, documentName))) return migrated
       // Someone advanced the doc first (another replica's migration or a live
       // save): serve THEIR bytes and retry migration on a later load.
       if (head && head.version > baseVersion) return toUint8ArrayView(head.data)
@@ -133,12 +146,17 @@ export interface HocuspocusConfigOptions {
   isDraining?: () => boolean
   enqueueStoreDocument?: typeof defaultEnqueueStoreDocument
   buildStoreJobId?: typeof defaultBuildStoreJobId
+  mirrorOwnedDocumentAccess?: typeof defaultMirrorOwnedDocumentAccess
 }
 
 const configureExtensions = ({
   enqueueStoreDocument = defaultEnqueueStoreDocument,
-  buildStoreJobId = defaultBuildStoreJobId
-}: Pick<HocuspocusConfigOptions, 'enqueueStoreDocument' | 'buildStoreJobId'> = {}): {
+  buildStoreJobId = defaultBuildStoreJobId,
+  mirrorOwnedDocumentAccess = defaultMirrorOwnedDocumentAccess
+}: Pick<
+  HocuspocusConfigOptions,
+  'enqueueStoreDocument' | 'buildStoreJobId' | 'mirrorOwnedDocumentAccess'
+> = {}): {
   extensions: Extension[]
   redisWired: boolean
 } => {
@@ -179,8 +197,8 @@ const configureExtensions = ({
     const redisOptions: any = {
       host: config.redis.host || 'localhost',
       port: config.redis.port,
-      // Patched option (#726): no 1 s sleep after each direct-connection store. An MCP
-      // write stores twice. The unload grace stays at disconnectDelay (1000 ms).
+      // Native option in extension-redis 4.10+ (#726): skip the 1 s sleep after each
+      // direct-connection store. The unload grace stays at disconnectDelay (1000 ms).
       storeDelay: 0,
       options: {
         db: config.redis.db,
@@ -195,7 +213,7 @@ const configureExtensions = ({
 
   extensions.push(
     new Database({
-      async fetch({ documentName, document }: { documentName: string; document: object }) {
+      async fetch({ documentName, document }: fetchPayload) {
         try {
           const doc = await prisma.documents.findFirst({
             where: { documentId: documentName },
@@ -255,14 +273,12 @@ const configureExtensions = ({
         }
       },
 
-      async store(data: any) {
-        const { documentName, state, context, document } = data
-        const versionContext: StoreDocumentContext = context ?? {}
+      async store(data: storePayload) {
+        const { documentName, state, lastContext, document } = data
+        const versionContext: StoreDocumentContext = lastContext ?? {}
 
-        // The worker's first-save branch cannot tell a resurrection from a
-        // genuine new document, so the flush is dropped here instead. Covers
-        // what is not yet enqueued only. A job already in `wait` when the seal
-        // lands still reaches that branch, a window as wide as queue latency.
+        // Dropping here avoids enqueueing a flush after the seal lands. Queued or
+        // fallback saves that race the seal drop on the tombstone in persistSnapshot (#362).
         if (isRoomSealed(document)) {
           dbLogger.info({ documentName }, 'Dropped store for a sealed (deleted) room')
           return
@@ -291,13 +307,6 @@ const configureExtensions = ({
           if (commitMessage) meta.delete('commitMessage')
         }
 
-        const trigger = versionContext.versionTrigger ?? 'websocket'
-        // Presence wins, so an explicit null stays unattributed; `??` here would
-        // credit the direct connection's owner for a server-driven save.
-        const triggeredBy =
-          'versionTriggeredBy' in versionContext
-            ? (versionContext.versionTriggeredBy ?? null)
-            : (versionContext.user?.sub ?? null)
         // Drain once, above the try: the fallback below must ship the same ids,
         // and a second drain there would find an empty set.
         const contributors = await drainContributorsAcrossReplicas(
@@ -305,6 +314,7 @@ const configureExtensions = ({
           documentName,
           getRedisClient()
         )
+        const attribution = resolveStoreAttribution(versionContext, commitMessage, contributors)
         const stateBuffer: Buffer = state
         noteLoadedBytes(document, stateBuffer.byteLength)
         // Observed above the try so the queue-down fallback is counted too. Both
@@ -313,16 +323,15 @@ const configureExtensions = ({
 
         try {
           await enqueueStoreDocument({
-            jobId:
-              buildStoreJobId(documentName, stateBuffer) +
-              (versionContext.versionForceKey ? `-${versionContext.versionForceKey}` : ''),
+            jobId: buildStoreJobId(documentName, stateBuffer, attribution.forceKey),
             documentName,
             state: stateBuffer,
-            context,
-            commitMessage,
-            trigger,
-            triggeredBy,
-            contributors
+            context: lastContext,
+            commitMessage: attribution.commitMessage,
+            trigger: attribution.trigger ?? undefined,
+            triggeredBy: attribution.triggeredBy,
+            viaApp: attribution.viaApp,
+            contributors: attribution.contributors
           })
         } catch (err) {
           // Fallback: direct DB save when the enqueue fails while the redlock
@@ -337,20 +346,33 @@ const configureExtensions = ({
             dbLogger.warn({ err, documentName }, 'Queue unavailable, falling back to direct save')
             captureDegraded('queue-fallback', err, { extra: { documentName } })
 
+            const baseSlug = resolveBaseSaveSlug(versionContext.slug, documentName)
+            const owner = firstEditOwner(versionContext.user)
+
             // Multiple Hocuspocus instances may hit this fallback simultaneously
             // (redlock can lapse mid-store), so it merges with the locked head through
             // the worker's own write. A plain insert of divergent state would clobber.
             const saveMergedVersion = () =>
-              persistSnapshot(prisma, {
-                documentId: documentName,
-                incoming: toUint8ArrayView(stateBuffer),
-                commitMessage: commitMessage || '',
-                trigger,
-                triggeredBy,
-                contributors,
-                forced: Boolean(versionContext.versionForceKey),
-                skipUnchanged: config.docStore.skipUnchanged
-              })
+              withUniqueSlug(baseSlug, (candidateSlug) =>
+                persistSnapshot(prisma, {
+                  documentId: documentName,
+                  incoming: toUint8ArrayView(stateBuffer),
+                  commitMessage: attribution.commitMessage,
+                  trigger: attribution.trigger,
+                  triggeredBy: attribution.triggeredBy,
+                  viaApp: attribution.viaApp,
+                  contributors: attribution.contributors,
+                  forced: Boolean(attribution.forceKey),
+                  skipUnchanged: config.docStore.skipUnchanged,
+                  onFirstSave: (tx) =>
+                    upsertFirstSaveMetadata(tx, {
+                      documentId: documentName,
+                      slug: candidateSlug,
+                      title: baseSlug,
+                      ...owner
+                    })
+                })
+              )
 
             let saved: PersistSnapshotResult
             try {
@@ -391,13 +413,29 @@ const configureExtensions = ({
               }
             }
 
+            if (saved.outcome === 'purged') {
+              dbLogger.info({ documentName }, 'Dropped fallback save for a purged document')
+              return
+            }
+
             dbLogger.info({ documentName }, 'Document saved via fallback (direct DB)')
             sectionCaches.evictDocument(documentName)
+            if (saved.isFirst && saved.createdSlug && owner.ownerId) {
+              void mirrorOwnedDocumentAccess({
+                documentId: documentName,
+                ownerId: owner.ownerId
+              }).catch((mirrorErr) => {
+                dbLogger.error(
+                  { err: mirrorErr, documentName },
+                  'Failed to mirror owned document access on fallback first save'
+                )
+              })
+            }
             if (saved.outcome !== 'unchanged') {
               void fanOutContentChange({
                 documentId: documentName,
-                contributors,
-                actorId: triggeredBy
+                contributors: attribution.contributors,
+                actorId: attribution.triggeredBy
               }).catch(() => {})
             }
           } catch (dbErr) {
@@ -443,62 +481,33 @@ const configureExtensions = ({
 export default ({
   isDraining = () => false,
   enqueueStoreDocument,
-  buildStoreJobId
+  buildStoreJobId,
+  mirrorOwnedDocumentAccess
 }: HocuspocusConfigOptions = {}) => {
   // Build extensions ONCE. Re-invoking configureExtensions() (the old onListen did)
   // opens a second set of Redis/DB connections that are never closed — a leak.
   const { extensions, redisWired } = configureExtensions({
     enqueueStoreDocument,
-    buildStoreJobId
+    buildStoreJobId,
+    mirrorOwnedDocumentAccess
   })
   return {
-    name: getServerName(),
+    hocuspocusConfig: {
+      name: getServerName(),
+      extensions,
+      // Pin 30 s dead-socket timeout; Hocuspocus v4 defaults to 60 s.
+      timeout: 30_000,
+      debounce: 10_000, // 10 seconds - wait for user to stop typing
+      maxDebounce: 60_000 // 60 seconds - force save even if user keeps typing (prevents data loss)
+    },
     port: config.hocuspocus.port,
-    extensions,
-    debounce: 10_000, // 10 seconds - wait for user to stop typing
-    maxDebounce: 60_000, // 60 seconds - force save even if user keeps typing (prevents data loss)
-    // The app's shutdown() owns SIGTERM ordering (destroy → closeQueues → …);
-    // the library's own handler would process.exit(0) before that tail runs.
-    stopOnSignals: false,
-
-    async onRequest(data: any) {
-      const { request, response, instance } = data
-
-      // Fail Traefik (/health) and container readiness (/health/ready) probes
-      // immediately while draining so traffic leaves before sockets close (#709).
-      if (isDraining() && (request.url === '/health' || request.url === '/health/ready')) {
-        response.writeHead(503, { 'Content-Type': 'application/json' })
-        response.end(JSON.stringify({ status: 'draining' }))
-        // Rejecting short-circuits Hocuspocus's default request handling.
-        return Promise.reject()
-      }
-
-      // Gated, apart from the liveness routes below, which answer 200 unless draining. The
-      // rolling deploy retires the live replicas on this answer, and a replica
-      // that cannot reach Postgres cannot load a document. Redis is reported but
-      // not gated — store() falls back to a direct DB write when the queue is down.
-      if (request.url === '/health/ready') {
-        const dbHealthy = await checkDatabaseHealth()
-        response.writeHead(dbHealthy ? 200 : 503, { 'Content-Type': 'application/json' })
-        response.end(
-          JSON.stringify({
-            status: dbHealthy ? 'ready' : 'not ready',
-            services: {
-              database: dbHealthy ? 'connected' : 'disconnected',
-              redis: redisSyncHealth(redisWired)
-            }
-          })
-        )
-        // Rejecting short-circuits Hocuspocus's default request handling.
-        return Promise.reject()
-      }
-
-      const selectPayload = healthRoutes[request.url]
-      if (selectPayload) {
-        response.writeHead(200, { 'Content-Type': 'application/json' })
-        response.end(JSON.stringify(selectPayload(buildHealthReport(instance, redisWired))))
-        return Promise.reject()
-      }
-    }
+    redisWired,
+    createHealthHandler: (hocuspocus: Hocuspocus) =>
+      createWsHealthHandler({
+        hocuspocus,
+        redisWired,
+        isDraining,
+        checkDatabaseHealth
+      })
   }
 }

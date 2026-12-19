@@ -16,9 +16,13 @@ import {
 } from '../types'
 import {
   inviteLinkExpiryDaysSchema,
+  type PostAccessRequestInput,
+  type PostApproveAccessRequestInput,
   type PostEmailInvitesInput,
+  type PostInviteDeclineInput,
   type PostInvitePreviewInput,
-  type PostInviteRedeemInput
+  type PostInviteRedeemInput,
+  type PostOwnershipTransferInput
 } from './schema'
 
 const SIMPLE_ERRORS = {
@@ -50,10 +54,32 @@ const SIMPLE_ERRORS = {
   'email-mismatch-forbidden': [
     403,
     'EMAIL_MISMATCH_FORBIDDEN',
-    'Full access invitations require signing in with the invited email address'
+    'This invitation requires signing in with the invited email address'
   ],
   suppressed: [400, 'BAD_REQUEST', 'Cannot send email to a suppressed address'],
-  'rate-limit-unavailable': [503, 'SERVICE_UNAVAILABLE', 'Rate limiter unavailable; retry shortly']
+  'rate-limit-unavailable': [503, 'SERVICE_UNAVAILABLE', 'Rate limiter unavailable; retry shortly'],
+  'invite-only-document': [
+    400,
+    'BAD_REQUEST',
+    'Use access removal to remove someone from an Invite only document'
+  ],
+  'self-ban-forbidden': [400, 'BAD_REQUEST', 'You cannot remove yourself from chat'],
+  'invalid-expiry': [
+    400,
+    'VALIDATION_ERROR',
+    'Access expiration must be a future date within 365 days'
+  ],
+  'already-has-access': [409, 'ALREADY_HAS_ACCESS', 'You already have this level of access'],
+  'request-not-found': [404, 'NOT_FOUND', 'Access request not found'],
+  'already-handled': [409, 'ALREADY_HANDLED', 'This request has already been handled'],
+  'transfer-not-found': [404, 'NOT_FOUND', 'No pending ownership transfer found'],
+  'transfer-already-pending': [
+    409,
+    'TRANSFER_ALREADY_PENDING',
+    'An ownership transfer is already pending for this document'
+  ],
+  'self-transfer-forbidden': [400, 'BAD_REQUEST', 'You cannot transfer ownership to yourself'],
+  'invalid-target': [400, 'VALIDATION_ERROR', 'Enter a valid email address or collaborator']
 } as const satisfies Record<string, readonly [ContentfulStatusCode, string, string]>
 
 type ErrorOutcome =
@@ -61,8 +87,11 @@ type ErrorOutcome =
   | { status: 'unavailable' }
   | { status: 'private-denied'; access: 'sign-in-required' | 'denied' }
   | { status: 'rate-limited'; retryAfter: number }
+  | { status: 'cooldown-active'; cooldownUntil: string; retryAfter: number }
 
-type Messages = Partial<Record<'open-document' | 'forbidden' | 'owner-immutable', string>>
+type Messages = Partial<
+  Record<'open-document' | 'forbidden' | 'owner-immutable' | 'email-mismatch-forbidden', string>
+>
 interface RespondOptions {
   cacheControl?: string
   messages?: Messages
@@ -109,7 +138,29 @@ const OPTS = {
   settings: opt(
     'Cannot change settings on an open document',
     'Only the document owner can change document settings'
-  )
+  ),
+  chatBan: opt(
+    'Cannot moderate chat on an open document',
+    'Only the owner or full-access members can moderate chat',
+    'Cannot remove the document owner from chat',
+    PRIVATE_NO_STORE
+  ),
+  accessRequestManage: opt(
+    'Cannot manage access requests on an open document',
+    'Only the owner or full-access members can review access requests',
+    'The document owner already has full access',
+    PRIVATE_NO_STORE
+  ),
+  ownershipTransfer: opt(
+    'Cannot transfer ownership of an open document',
+    'Only the document owner can transfer ownership'
+  ),
+  ownershipTransferAction: {
+    messages: {
+      'email-mismatch-forbidden':
+        'Ownership transfer requires signing in with the recipient email address'
+    }
+  }
 } as const
 
 const respond = <T>(
@@ -135,6 +186,21 @@ const respond = <T>(
   if (outcome.status === 'rate-limited') {
     c.header('Retry-After', outcome.retryAfter.toString())
     return fail(c, 429, 'RATE_LIMIT_EXCEEDED', 'Too many requests; try again later')
+  }
+  if (outcome.status === 'cooldown-active') {
+    c.header('Retry-After', outcome.retryAfter.toString())
+    return c.json(
+      {
+        success: false,
+        error: {
+          code: 'COOLDOWN_ACTIVE',
+          message: 'Your previous access request was declined. Try again later.',
+          details: { cooldownUntil: outcome.cooldownUntil }
+        },
+        cooldownUntil: outcome.cooldownUntil
+      },
+      429
+    )
   }
   const [status, code, fallback] = SIMPLE_ERRORS[outcome.status]
   return fail(c, status, code, options?.messages?.[outcome.status as keyof Messages] ?? fallback)
@@ -215,7 +281,8 @@ export const createSharingHandlers = ({
           ops.readPeople({
             ...p,
             requesterId: uid(c),
-            isAnonymous: c.get('user')?.is_anonymous === true
+            isAnonymous: c.get('user')?.is_anonymous === true,
+            callerEmail: c.get('user')?.email ?? null
           }),
         OPTS.people
       ),
@@ -289,6 +356,105 @@ export const createSharingHandlers = ({
     postResendEmailInvite: bind(ops.resendEmailInvite, OPTS.emailManage),
     patchEmailInvite: bind(ops.updateEmailInviteRole, OPTS.emailManage),
     deleteEmailInvite: bind(ops.revokeEmailInvite, OPTS.emailManage),
-    putDocumentSettings: bind(ops.updateDocumentSettings, OPTS.settings)
+    putDocumentSettings: bind(ops.updateDocumentSettings, OPTS.settings),
+    getChatBans: bind(ops.listChatBans, OPTS.chatBan),
+    postChatBan: (
+      c: Context,
+      { documentId, userId: targetUserId }: { documentId: string; userId: string }
+    ) =>
+      run(
+        c,
+        { documentId, targetUserId },
+        () => ops.banChatUser({ documentId, requesterId: uid(c), targetUserId }),
+        OPTS.chatBan
+      ),
+    deleteChatBan: (
+      c: Context,
+      { documentId, userId: targetUserId }: { documentId: string; userId: string }
+    ) =>
+      run(
+        c,
+        { documentId, targetUserId },
+        () => ops.unbanChatUser({ documentId, requesterId: uid(c), targetUserId }),
+        OPTS.chatBan
+      ),
+    postInviteDecline: (c: Context, body: PostInviteDeclineInput) => {
+      c.header('Cache-Control', 'no-store')
+      const callerId = uid(c)
+      return run(
+        c,
+        { route: 'invites/decline', callerId },
+        () => ops.declineInvite({ ...body, callerId, callerEmail: c.get('user')?.email ?? null }),
+        OPTS.ownershipTransferAction
+      )
+    },
+    postAccessRequest: (c: Context, body: PostAccessRequestInput) =>
+      run(c, { route: 'access-requests' }, () =>
+        ops.createAccessRequest({
+          ...body,
+          requesterId: uid(c),
+          requesterEmail: c.get('user')?.email ?? null
+        })
+      ),
+    getAccessRequests: bind(ops.listAccessRequests, OPTS.accessRequestManage),
+    postApproveAccessRequest: (
+      c: Context,
+      p: { documentId: string; requestId: string },
+      body: PostApproveAccessRequestInput
+    ) =>
+      run(
+        c,
+        p,
+        () =>
+          ops.approveAccessRequest({
+            ...p,
+            requesterId: uid(c),
+            role: body.role
+          }),
+        OPTS.accessRequestManage
+      ),
+    postDeclineAccessRequest: bind(ops.declineAccessRequest, OPTS.accessRequestManage),
+    postOwnershipTransfer: (
+      c: Context,
+      p: { documentId: string },
+      body: PostOwnershipTransferInput
+    ) =>
+      run(
+        c,
+        p,
+        () =>
+          ops.createOwnershipTransfer({
+            ...p,
+            requesterId: uid(c),
+            requesterEmail: c.get('user')?.email ?? null,
+            ...body
+          }),
+        OPTS.ownershipTransfer
+      ),
+    deleteOwnershipTransfer: bind(ops.cancelOwnershipTransfer, OPTS.ownershipTransfer),
+    postAcceptOwnershipTransfer: (c: Context, p: { documentId: string }) =>
+      run(
+        c,
+        p,
+        () =>
+          ops.acceptOwnershipTransfer({
+            ...p,
+            callerId: uid(c),
+            callerEmail: c.get('user')?.email ?? null
+          }),
+        OPTS.ownershipTransferAction
+      ),
+    postDeclineOwnershipTransfer: (c: Context, p: { documentId: string }) =>
+      run(
+        c,
+        p,
+        () =>
+          ops.declineOwnershipTransfer({
+            ...p,
+            callerId: uid(c),
+            callerEmail: c.get('user')?.email ?? null
+          }),
+        OPTS.ownershipTransferAction
+      )
   }
 }

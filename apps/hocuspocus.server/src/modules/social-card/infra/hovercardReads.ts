@@ -1,8 +1,6 @@
-import type { SupabaseClient } from '@supabase/supabase-js'
-
 import type { PrismaClient } from '../../../generated/prisma/client'
-import { normalizeSlug } from '../../../lib/slug'
-import { getServiceRoleClient } from '../../../lib/supabase'
+import { resolveDocumentBySlug } from '../../../lib/slug'
+import { type AppSupabaseClient, getServiceRoleClient } from '../../../lib/supabase'
 import { parseCardData, type StoredOutline } from '../domain/storedData'
 import { type ChatRoom, readChatRoom, type RoomQuery } from './chatRoom'
 
@@ -17,7 +15,7 @@ export type HovercardChatRead = (query: Omit<RoomQuery, 'timeoutMs'>) => Promise
  * pad access check first.
  */
 export const createHovercardChatRead =
-  (getClient: () => SupabaseClient | null = getServiceRoleClient): HovercardChatRead =>
+  (getClient: () => AppSupabaseClient | null = getServiceRoleClient): HovercardChatRead =>
   async (query) => {
     const client = getClient()
     if (!client) throw new Error('hovercard chat read failed: no service-role client')
@@ -29,23 +27,22 @@ export const createHovercardChatRead =
     )
   }
 
-/** The access fields of one pad, found by slug like the slug read. Never drafts a row. */
-export const getPadAccessBySlug = (prisma: PrismaClient, slug: string) =>
-  prisma.documentMetadata.findUnique({
-    where: { slug: normalizeSlug(slug) },
-    select: {
-      documentId: true,
-      slug: true,
-      title: true,
-      generalAccess: true,
-      isPrivate: true,
-      readOnly: true,
-      ownerId: true,
-      deletedAt: true
-    }
-  })
+const HOVERCARD_ACCESS_SELECT = {
+  documentId: true,
+  slug: true,
+  title: true,
+  generalAccess: true,
+  isPrivate: true,
+  readOnly: true,
+  ownerId: true,
+  deletedAt: true
+} as const
 
-/** Read only after the access check, so a locked reader never loads the outline. */
+/** The access fields of one pad, found by current slug or old link name. Never drafts a row. */
+export const getPadAccessBySlug = async (prisma: PrismaClient, slug: string) =>
+  (await resolveDocumentBySlug(prisma, slug, HOVERCARD_ACCESS_SELECT))?.row ?? null
+
+/** Read only after the access check, so a locked reader never loads the TOC. */
 export const getPadOutline = async (
   prisma: PrismaClient,
   documentId: string

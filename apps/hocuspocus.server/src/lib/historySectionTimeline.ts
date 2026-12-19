@@ -1,7 +1,8 @@
 import {
   type BirthRekeyCheck,
   type EvaluateSectionTimelineInput,
-  type HistorySectionTimelineReply,
+  type RawHistorySectionTimelineReply,
+  type RawSectionTimelineEntry,
   SECTION_TIMELINE_PAGE_SIZE,
   type SectionSuggestedCompare,
   type SectionTimelineAnchorRow,
@@ -19,7 +20,7 @@ interface BirthCandidate {
 }
 
 interface WalkTimelineResult {
-  entries: SectionTimelineEntry[]
+  entries: RawSectionTimelineEntry[]
   oldestBirth: BirthCandidate | null
   oldestTrackedVersion: number
   coverage: SectionTimelineCoverage
@@ -111,7 +112,7 @@ export function computeSuggestedCompare(params: {
   headVersion: number | null
   headPrint: string | null
   formVersion: string | null
-  entries: readonly SectionTimelineEntry[]
+  entries: readonly Pick<SectionTimelineEntry, 'version' | 'beforeVersion' | 'createdAt'>[]
   anchor: SectionTimelineAnchorRow | null
   anchorBirthRekeyed: boolean
 }): SectionSuggestedCompare {
@@ -186,7 +187,7 @@ function walkTimelineRows(
   let bridgedNullCount = 0
   let stoppedEarly = false
   let oldestBirth: BirthCandidate | null = null
-  const entries: SectionTimelineEntry[] = []
+  const entries: RawSectionTimelineEntry[] = []
 
   for (let i = 1; i < rows.length; i += 1) {
     const row = rows[i]
@@ -228,6 +229,7 @@ function walkTimelineRows(
         commitMessage: upperPrinted.commitMessage,
         trigger: upperPrinted.trigger,
         triggeredBy: upperPrinted.triggeredBy,
+        viaApp: upperPrinted.viaApp ?? null,
         contributors: upperPrinted.contributors,
         changeKind
       })
@@ -268,7 +270,7 @@ function walkTimelineRows(
 }
 
 async function applyBirthRekeyCheck(params: {
-  entries: SectionTimelineEntry[]
+  entries: RawSectionTimelineEntry[]
   oldestBirth: BirthCandidate | null
   anchorCheck: { lowerVersion: number; upperVersion: number; upperPrint: string } | null
   isBirthRekeyed?: BirthRekeyCheck
@@ -307,7 +309,7 @@ async function applyBirthRekeyCheck(params: {
 
 export async function evaluateSectionTimeline(
   input: EvaluateSectionTimelineInput
-): Promise<HistorySectionTimelineReply> {
+): Promise<RawHistorySectionTimelineReply> {
   const pageSize = input.pageSize ?? SECTION_TIMELINE_PAGE_SIZE
   const rows = input.rows.length > pageSize + 1 ? input.rows.slice(0, pageSize + 1) : input.rows
   const isFirstPage = input.beforeVersion == null
@@ -318,7 +320,7 @@ export async function evaluateSectionTimeline(
         ? (rows[0]?.version ?? null)
         : null
 
-  const emptyReply = (coverage: SectionTimelineCoverage): HistorySectionTimelineReply => ({
+  const emptyReply = (coverage: SectionTimelineCoverage): RawHistorySectionTimelineReply => ({
     mode: 'section-timeline',
     tocId: input.tocId,
     headVersion,

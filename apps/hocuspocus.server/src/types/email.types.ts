@@ -73,6 +73,66 @@ export interface DocumentInviteEmailRequest {
   isDirectGrant: boolean
 }
 
+/** Transactional access-request notice sent to document managers. */
+export interface AccessRequestEmailRequest {
+  requestId: string
+  recipientUserId: string
+  recipientEmail: string
+  documentId: string
+  documentTitle: string
+  documentSlug: string
+  requesterName: string
+  requesterEmail?: string
+  requesterAvatarUrl?: string
+  requestedRole: 'edit' | 'comment' | 'view'
+  note?: string
+}
+
+/** Transactional access-request outcome email sent to the requester. */
+export interface AccessRequestOutcomeEmailRequest {
+  requestId: string
+  recipientUserId: string
+  recipientEmail: string
+  documentId: string
+  documentTitle: string
+  documentSlug: string
+  outcome: 'approved' | 'declined'
+  grantedRole?: 'full' | 'edit' | 'comment' | 'view'
+  cooldownDays?: number
+  responderName?: string
+  responderAvatarUrl?: string
+}
+
+/**
+ * Ownership transfer offer email payload.
+ * Never carries raw `dpt_` tokens; the worker derives the HMAC at render time.
+ */
+export interface OwnershipTransferEmailRequest {
+  transferId: string
+  /** Set when the target already has a docs.plus account so send-time gating checks account erasure. */
+  recipientUserId?: string
+  recipientEmail: string
+  documentId: string
+  documentTitle: string
+  documentSlug: string
+  fromOwnerName: string
+  fromOwnerAvatarUrl?: string
+  expiresDays?: number
+}
+
+/** Transactional ownership transfer status update email (`accepted` | `declined` | `cancelled`). */
+export interface OwnershipTransferStatusEmailRequest {
+  transferId: string
+  recipientUserId?: string
+  recipientEmail: string
+  documentId: string
+  documentTitle: string
+  documentSlug: string
+  status: 'accepted' | 'declined' | 'cancelled'
+  actorName: string
+  actorAvatarUrl?: string
+}
+
 export interface EmailResult {
   success: boolean
   message_id?: string
@@ -88,6 +148,18 @@ export type EmailJobData =
   | { type: 'generic'; payload: GenericEmailRequest; created_at: string }
   | { type: 'digest'; payload: DigestEmailRequest; created_at: string }
   | { type: 'document-invite'; payload: DocumentInviteEmailRequest; created_at: string }
+  | { type: 'access-request'; payload: AccessRequestEmailRequest; created_at: string }
+  | {
+      type: 'access-request-outcome'
+      payload: AccessRequestOutcomeEmailRequest
+      created_at: string
+    }
+  | { type: 'ownership-transfer'; payload: OwnershipTransferEmailRequest; created_at: string }
+  | {
+      type: 'ownership-transfer-status'
+      payload: OwnershipTransferStatusEmailRequest
+      created_at: string
+    }
 
 export type EmailDLQData = EmailJobData & {
   originalJobId?: string

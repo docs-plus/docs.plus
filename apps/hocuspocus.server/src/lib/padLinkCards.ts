@@ -21,3 +21,17 @@ export const forgetPadCards = async (slug: string): Promise<void> => {
     // The bound function may reject; callers never await this.
   }
 }
+
+/** Deduplicates non-empty slugs and forgets every cached link card best-effort. */
+export const forgetPadCardsForSlugs = async (
+  slugs: Iterable<string | null | undefined>,
+  forget: (slug: string) => Promise<void> = forgetPadCards
+): Promise<void> => {
+  const unique = new Set<string>()
+  for (const raw of slugs) {
+    const trimmed = raw?.trim()
+    if (trimmed) unique.add(trimmed)
+  }
+  if (unique.size === 0) return
+  await Promise.allSettled([...unique].map((slug) => forget(slug)))
+}

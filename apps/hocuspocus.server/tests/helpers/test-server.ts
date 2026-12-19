@@ -112,10 +112,19 @@ export const createMockPrisma = (): Partial<PrismaClient> => {
       findUnique: async () => null,
       findMany: async () => [],
       create: async (data: any) => ({ id: 1, ...data.data }),
+      createMany: async (data: any) => ({ count: Array.isArray(data.data) ? data.data.length : 1 }),
       upsert: async (data: any) => ({ id: 1, ...data.create }),
       update: async (data: any) => ({ id: 1, ...data.data }),
       delete: async () => ({ id: 1 }),
       count: async () => 0
+    },
+    documentSlugAlias: {
+      findUnique: async () => null,
+      findMany: async () => [],
+      count: async () => 0,
+      create: async (data: any) => ({ createdAt: new Date(), ...data.data }),
+      delete: async (data: any) => ({ ...data.where }),
+      deleteMany: async () => ({ count: 0 })
     },
     documentFavorite: {
       upsert: async (data: any) => ({ ...data.create }),
@@ -163,6 +172,39 @@ export const createMockPrisma = (): Partial<PrismaClient> => {
         acceptedAt: null,
         acceptedByUserId: null,
         revokedAt: null,
+        ...args.data
+      }),
+      update: async (args: { data?: Record<string, unknown> }) => ({ ...args.data }),
+      updateMany: async () => ({ count: 0 }),
+      deleteMany: async () => ({ count: 0 })
+    },
+    documentAccessRequest: {
+      findUnique: async () => null,
+      findFirst: async () => null,
+      findMany: async () => [],
+      create: async (args: { data?: Record<string, unknown> }) => ({
+        id: '00000000-0000-4000-8000-000000000003',
+        createdAt: new Date(),
+        status: 'pending',
+        resolvedBy: null,
+        resolvedAt: null,
+        cooldownUntil: null,
+        ...args.data
+      }),
+      update: async (args: { data?: Record<string, unknown> }) => ({ ...args.data }),
+      updateMany: async () => ({ count: 0 }),
+      deleteMany: async () => ({ count: 0 })
+    },
+    documentOwnershipTransfer: {
+      findUnique: async () => null,
+      findFirst: async () => null,
+      findMany: async () => [],
+      create: async (args: { data?: Record<string, unknown> }) => ({
+        id: '00000000-0000-4000-8000-000000000004',
+        createdAt: new Date(),
+        acceptedAt: null,
+        declinedAt: null,
+        cancelledAt: null,
         ...args.data
       }),
       update: async (args: { data?: Record<string, unknown> }) => ({ ...args.data }),

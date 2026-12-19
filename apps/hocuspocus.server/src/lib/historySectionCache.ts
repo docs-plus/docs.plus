@@ -2,7 +2,7 @@
 
 import type {
   CheckedBirthVerdict,
-  HistorySectionTimelineReply,
+  RawHistorySectionTimelineReply,
   SectionTimelineAnchorRow
 } from './historySectionTypes'
 
@@ -147,8 +147,11 @@ export function createSectionChangeCache(options?: SectionChangeCacheOptions): S
 }
 
 export interface CachedTimelinePage {
-  /** `since`-independent reply payload (without `suggestedCompare`). */
-  readonly baseReply: Omit<HistorySectionTimelineReply, 'suggestedCompare'>
+  /**
+   * `since`- and viewer-independent reply payload (without `suggestedCompare`,
+   * carrying raw unmasked `viaApp` strings so viewer masking runs strictly post-cache).
+   */
+  readonly baseReply: Omit<RawHistorySectionTimelineReply, 'suggestedCompare'>
   readonly formVersion: string | null
   readonly headPrint: string | null
   /** Lightweight anchor window for in-memory `since` resolution on page 1 cache hits. */

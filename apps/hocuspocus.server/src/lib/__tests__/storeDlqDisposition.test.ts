@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
+import { buildStoreJobId } from '../queue'
 import { judgeStoreDlqEntry, type StoreDlqFacts } from '../storeDlqDisposition'
 
 const NOW = Date.parse('2026-09-07T12:00:00.000Z')
@@ -117,5 +118,17 @@ describe('judgeStoreDlqEntry headSupersedes warning', () => {
       THIRTY_DAYS
     )
     expect(verdict).toEqual({ disposition: 'discard', headSupersedes: false })
+  })
+})
+
+describe('buildStoreJobId', () => {
+  test('appends colon-free versionForceKey so forced saves and DLQ replays never collide with autosaves', () => {
+    const state = new Uint8Array([1, 2, 3, 4])
+    const base = buildStoreJobId('doc:1', state)
+    const forced = buildStoreJobId('doc:1', state, 'fk:abc123')
+
+    expect(base).not.toContain(':')
+    expect(forced).toBe(`${base}-fk_abc123`)
+    expect(forced).not.toContain(':')
   })
 })

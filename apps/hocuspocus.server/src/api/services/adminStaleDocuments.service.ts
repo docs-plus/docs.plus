@@ -7,11 +7,11 @@
 import { Prisma, type PrismaClient } from '../../generated/prisma/client'
 import { chunkIds, mapWithConcurrency } from '../../lib/concurrency'
 import { adminLogger } from '../../lib/logger'
-import { getSupabaseClient, supabaseRest } from '../utils/supabase'
-import { fetchByIds } from '../utils/supabaseFetchByIds'
+import { getServiceRoleClient } from '../../lib/supabase'
 import { purgeDocumentFootprint } from './documentPurge.service'
 
 const MAX_STALE_CANDIDATES = 5000
+const OWNER_FETCH_CHUNK_SIZE = 100
 export const VIEW_STATS_CHUNK_SIZE = 1000
 export const VIEW_STATS_CHUNK_CONCURRENCY = 4
 export const DRY_RUN_IMPACT_CONCURRENCY = 5
@@ -81,22 +81,22 @@ async function fetchViewStatsMap(slugs: string[]): Promise<Map<string, ViewStat>
   const map = new Map<string, ViewStat>()
   if (slugs.length === 0) return map
 
+  const supabase = getServiceRoleClient()
+  if (!supabase) {
+    throw new Error('Supabase URL or service role key is not set')
+  }
+
   // POST RPC taking text[] in bounded concurrent chunks (#578, #890).
   // Fail-closed: a failed chunk aborts remaining chunks and rejects the list or purge.
   const chunks = chunkIds(slugs, VIEW_STATS_CHUNK_SIZE)
   const chunkRows = await mapFailClosed(chunks, VIEW_STATS_CHUNK_CONCURRENCY, async (chunk) => {
-    const res = await supabaseRest('rpc/get_document_view_stats_batch', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ p_slugs: chunk })
+    const { data, error, status } = await supabase.rpc('get_document_view_stats_batch', {
+      p_slugs: chunk
     })
-    if (!res) {
-      throw new Error('Supabase URL or service role key is not set')
+    if (error) {
+      throw new Error(`View-stats RPC failed with status ${status}: ${error.message}`)
     }
-    if (!res.ok) {
-      throw new Error(`View-stats RPC failed with status ${res.status}`)
-    }
-    return (await res.json()) as ({ document_slug: string } & ViewStat)[]
+    return data ?? []
   })
 
   for (const rows of chunkRows) {
@@ -122,20 +122,23 @@ async function fetchOwnerMap(ownerIds: string[]): Promise<Map<string, OwnerInfo>
   const map = new Map<string, OwnerInfo>()
   if (ownerIds.length === 0) return map
   try {
-    const users = await fetchByIds(
-      'users',
-      'id',
-      ownerIds,
-      'id,username,email,avatar_url,avatar_updated_at'
+    const supabase = getServiceRoleClient()
+    if (!supabase) throw new Error('Supabase URL or service-role key is not set')
+
+    await mapFailClosed(
+      chunkIds(ownerIds, OWNER_FETCH_CHUNK_SIZE),
+      VIEW_STATS_CHUNK_CONCURRENCY,
+      async (chunk) => {
+        const { data, error } = await supabase
+          .from('users')
+          .select('id, username, email, avatar_url, avatar_updated_at')
+          .in('id', chunk)
+        if (error) throw new Error(`Supabase read of users failed: ${error.message}`)
+        for (const { id, username, email, avatar_url, avatar_updated_at } of data ?? []) {
+          map.set(id, { username, email, avatar_url, avatar_updated_at })
+        }
+      }
     )
-    ;(users as ({ id: string } & OwnerInfo)[]).forEach((u) => {
-      map.set(u.id, {
-        username: u.username,
-        email: u.email,
-        avatar_url: u.avatar_url,
-        avatar_updated_at: u.avatar_updated_at ?? null
-      })
-    })
   } catch (err) {
     adminLogger.error({ err }, 'Failed to fetch owners for stale docs')
   }
@@ -444,7 +447,7 @@ export async function bulkDeleteStale(prisma: PrismaClient, slugs: string[], dry
     )
   }
 
-  const supabase = getSupabaseClient()
+  const supabase = getServiceRoleClient()
 
   if (dryRun) {
     const impact = await mapFailClosed(purgeableDocs, DRY_RUN_IMPACT_CONCURRENCY, async (doc) => {

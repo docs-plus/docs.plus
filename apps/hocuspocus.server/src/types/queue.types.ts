@@ -1,3 +1,5 @@
+import type { AiAppProvenanceLabel } from '@docs.plus/app-trust'
+
 import type { StoreDlqDisposition } from '../lib/storeDlqDisposition'
 import type { MachineVersionTrigger, VersionTrigger } from './versionTrigger'
 
@@ -20,6 +22,8 @@ export interface StoreDocumentContext {
   versionTrigger?: Exclude<VersionTrigger, 'websocket' | MachineVersionTrigger>
   /** Present-but-null attributes the version to nobody; absent falls back to `user.sub`. */
   versionTriggeredBy?: string | null
+  /** Verified OAuth app brand label for MCP saves (`'Claude' | 'ChatGPT' | 'AI'`); null/absent otherwise. */
+  versionViaApp?: AiAppProvenanceLabel | null
   /** Colon-free (`[0-9a-z]+`) job-id suffix that keeps a forced save off the byte dedupe. */
   versionForceKey?: string
 }
@@ -36,6 +40,7 @@ export interface StoreDocumentData {
   // The hook is the only place that can tell an explicit null from an absent key.
   trigger?: VersionTrigger
   triggeredBy?: string | null
+  viaApp?: AiAppProvenanceLabel | null
   contributors?: string[]
 }
 
@@ -47,6 +52,7 @@ export interface EnqueueStoreDocumentParams {
   commitMessage: string
   trigger?: VersionTrigger
   triggeredBy?: string | null
+  viaApp?: AiAppProvenanceLabel | null
   contributors?: string[]
 }
 

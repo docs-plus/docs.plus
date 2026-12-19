@@ -678,7 +678,7 @@ describe('document-sharing invite links, email invites, rate limits & settings',
     }
   })
 
-  test('PUT /settings updates agentAccessPolicy for Owner only and rejects Full access and Open docs', async () => {
+  test('PUT /settings updates agentAccessPolicy, disableViewerExport, and allowVisitorCopy for Owner only and rejects Full access, Open docs, and empty body', async () => {
     const h = createInviteHarness({
       grants: [{ userId: FULL_ID, role: 'full' }]
     })
@@ -688,9 +688,35 @@ describe('document-sharing invite links, email invites, rate limits & settings',
         agentAccessPolicy: policy
       })
       expect(res.status).toBe(200)
-      expect((await res.json()).data).toEqual({ agentAccessPolicy: policy })
+      expect((await res.json()).data).toEqual({
+        agentAccessPolicy: policy,
+        disableViewerExport: false,
+        allowVisitorCopy: true
+      })
       expect(h.doc.agentAccessPolicy).toBe(policy)
     }
+
+    const flagsRes = await h.server.put(`/api/documents/${DOC_ID}/settings`, {
+      disableViewerExport: true,
+      allowVisitorCopy: false
+    })
+    expect(flagsRes.status).toBe(200)
+    expect((await flagsRes.json()).data).toEqual({
+      agentAccessPolicy: 'owner_only',
+      disableViewerExport: true,
+      allowVisitorCopy: false
+    })
+    expect(h.doc.disableViewerExport).toBe(true)
+    expect(h.doc.allowVisitorCopy).toBe(false)
+    expect(h.publishedEvents.at(-1)).toMatchObject({
+      documentId: DOC_ID,
+      action: 'settings-changed',
+      disableViewerExport: true,
+      allowVisitorCopy: false
+    })
+
+    const emptyRes = await h.server.put(`/api/documents/${DOC_ID}/settings`, {})
+    expect(emptyRes.status).toBe(400)
 
     h.setCaller({ id: FULL_ID, email: 'full@example.com' })
     const fullRes = await h.server.put(`/api/documents/${DOC_ID}/settings`, {
@@ -703,6 +729,82 @@ describe('document-sharing invite links, email invites, rate limits & settings',
       agentAccessPolicy: 'disabled'
     })
     expect(openRes.status).toBe(400)
+  })
+
+  test('chat-bans REST enforces Owner/Full access, refuses open/invite-only/owner/self bans, stamps left_at, and exposes chatBans on GET /chat-bans and GET /people', async () => {
+    const TARGET_ID = '55555555-5555-4555-8555-555555555555'
+    const h = createInviteHarness({
+      generalAccess: 'edit',
+      grants: [
+        { userId: FULL_ID, role: 'full' },
+        { userId: EDIT_ID, role: 'edit' }
+      ]
+    })
+
+    // Owner bans a chatter on a public doc.
+    const banRes = await h.server.post(`/api/documents/${DOC_ID}/chat-bans/${TARGET_ID}`, {})
+    expect(banRes.status).toBe(200)
+    expect((await banRes.json()).data).toMatchObject({
+      documentId: DOC_ID,
+      userId: TARGET_ID,
+      bannedBy: OWNER_ID
+    })
+    expect(h.stampedLeft).toContainEqual({ userIds: [TARGET_ID], keepUserIds: undefined })
+
+    // Owner and Full access both see chatBans via GET /chat-bans and GET /people; Can edit gets 403 on /chat-bans and no chatBans on /people.
+    const ownerList = await h.server.get(`/api/documents/${DOC_ID}/chat-bans`)
+    expect(ownerList.status).toBe(200)
+    expect((await ownerList.json()).data.chatBans).toHaveLength(1)
+
+    const ownerPeople = await (await h.server.get(`/api/documents/${DOC_ID}/people`)).json()
+    expect(ownerPeople.data.chatBans).toHaveLength(1)
+    expect(ownerPeople.data.disableViewerExport).toBe(false)
+    expect(ownerPeople.data.allowVisitorCopy).toBe(true)
+
+    h.setCaller({ id: FULL_ID, email: 'full@example.com' })
+    expect((await h.server.get(`/api/documents/${DOC_ID}/chat-bans`)).status).toBe(200)
+    // Full access cannot ban the document owner or themselves.
+    expect((await h.server.post(`/api/documents/${DOC_ID}/chat-bans/${OWNER_ID}`, {})).status).toBe(
+      400
+    )
+    expect((await h.server.post(`/api/documents/${DOC_ID}/chat-bans/${FULL_ID}`, {})).status).toBe(
+      400
+    )
+
+    h.setCaller({ id: EDIT_ID, email: 'editor@example.com' })
+    expect((await h.server.get(`/api/documents/${DOC_ID}/chat-bans`)).status).toBe(403)
+    expect(
+      (await h.server.post(`/api/documents/${DOC_ID}/chat-bans/${TARGET_ID}`, {})).status
+    ).toBe(403)
+    expect((await h.server.delete(`/api/documents/${DOC_ID}/chat-bans/${TARGET_ID}`)).status).toBe(
+      403
+    )
+    const editorPeople = await (await h.server.get(`/api/documents/${DOC_ID}/people`)).json()
+    expect(editorPeople.data.chatBans).toBeUndefined()
+
+    // Invite-only doc refuses new chat bans (use grant removal) but allows unban cleanup.
+    h.doc.generalAccess = 'invite'
+    h.doc.isPrivate = true
+    h.setCaller({ id: OWNER_ID, email: 'owner@example.com' })
+    expect(
+      (await h.server.post(`/api/documents/${DOC_ID}/chat-bans/${TARGET_ID}`, {})).status
+    ).toBe(400)
+    const unbanRes = await h.server.delete(`/api/documents/${DOC_ID}/chat-bans/${TARGET_ID}`)
+    expect(unbanRes.status).toBe(200)
+    expect((await unbanRes.json()).data).toEqual({
+      documentId: DOC_ID,
+      userId: TARGET_ID,
+      unbanned: true
+    })
+    expect(
+      (await (await h.server.get(`/api/documents/${DOC_ID}/chat-bans`)).json()).data.chatBans
+    ).toEqual([])
+
+    // Open doc refuses moderation.
+    const openH = createInviteHarness({ ownerId: null, generalAccess: 'edit' })
+    expect(
+      (await openH.server.post(`/api/documents/${DOC_ID}/chat-bans/${TARGET_ID}`, {})).status
+    ).toBe(400)
   })
 
   test('PATCH /invite-links/:role rejects roles at or below the document generalAccess floor', async () => {

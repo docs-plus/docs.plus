@@ -15,13 +15,20 @@ import {
 import { isHouseEmailFormat } from '../../../lib/email/validateEmail'
 import type { ProfileLite } from '../../../lib/profiles'
 import {
+  type AccessRequestRole,
   type ActiveDocumentGrantRow,
   type ActiveInviteLinkRecord,
+  type DocumentAccessRequestRow,
+  type DocumentAccessRequestView,
+  type DocumentChatBanRow,
+  type DocumentChatBanView,
   type DocumentEditorPerson,
   type DocumentEditorRow,
   type DocumentGrantPerson,
   type DocumentInviteLinkView,
   type DocumentLastEdit,
+  type DocumentOwnershipTransferRow,
+  type DocumentOwnershipTransferView,
   type DocumentSharingPeopleResult,
   type EmailInviteItemResult,
   type EmailRedeemCandidate,
@@ -34,6 +41,7 @@ import {
   type LinkRedeemCandidate,
   type LinkRedeemDecision,
   MAX_EMAIL_INVITES_PER_HOUR,
+  MAX_GRANT_EXPIRY_DAYS,
   type PendingEmailInviteRecord,
   type PendingEmailInviteView,
   type PeopleSnapshotDocument,
@@ -43,7 +51,7 @@ import {
 } from '../types'
 import { buildInviteUrl, isUsableInviteSecret, signInviteLinkToken } from './inviteTokens'
 
-/** ADR-0005 fail-closed rate limit specifications for all 5 invite endpoints. */
+/** ADR-0005 fail-closed rate limit specifications for invite, request, and transfer endpoints. */
 export const INVITE_RATE_LIMIT_SPECS: Readonly<Record<InviteRateLimitBucket, InviteRateLimitSpec>> =
   {
     linkReset: { points: 10, duration: 3600, keyPrefix: 'rl-invite-link-reset' },
@@ -54,8 +62,49 @@ export const INVITE_RATE_LIMIT_SPECS: Readonly<Record<InviteRateLimitBucket, Inv
       duration: 3600,
       keyPrefix: 'rl-invite-email-recipients'
     },
-    emailResend: { points: 1, duration: 300, keyPrefix: 'rl-invite-email-resend' }
+    emailResend: { points: 1, duration: 300, keyPrefix: 'rl-invite-email-resend' },
+    accessRequest: { points: 10, duration: 3600, keyPrefix: 'rl-doc-access-request' },
+    ownershipTransfer: { points: 5, duration: 3600, keyPrefix: 'rl-doc-owner-transfer' }
   }
+
+const GRANT_EXPIRY_MAX_MS = (MAX_GRANT_EXPIRY_DAYS + 1) * 86_400_000
+
+/**
+ * Validates optional grant expiration:
+ * - `undefined` => preserve existing expiry
+ * - `null` => clear expiry
+ * - ISO string => strictly in the future and at most 365 days (+1d tz slack for local 23:59) ahead
+ */
+export const parseGrantExpiresAt = (
+  raw: string | null | undefined,
+  now: Date
+): { ok: true; value: Date | null | undefined } | { ok: false } => {
+  if (raw === undefined) return { ok: true, value: undefined }
+  if (raw === null) return { ok: true, value: null }
+  const parsedMs = Date.parse(raw)
+  if (Number.isNaN(parsedMs)) return { ok: false }
+  const delta = parsedMs - now.getTime()
+  if (delta <= 0 || delta > GRANT_EXPIRY_MAX_MS) return { ok: false }
+  return { ok: true, value: new Date(parsedMs) }
+}
+
+/** Clamps any `full` document role down to `edit` for access-request presentation. */
+export const toAccessRequestRole = (role: DocumentRole): AccessRequestRole =>
+  role === 'full' ? 'edit' : role
+
+/** True when `caller` is either the transfer sender or the named transfer recipient. */
+export const isOwnershipTransferParty = (
+  transfer: Pick<DocumentOwnershipTransferRow, 'fromOwnerId' | 'toUserId' | 'toEmail'>,
+  callerId: string,
+  callerEmail?: string | null
+): { visible: boolean; isRecipient: boolean } => {
+  const isOwner = transfer.fromOwnerId === callerId
+  const normalizedEmail = callerEmail?.trim().toLowerCase() ?? ''
+  const isRecipient =
+    (transfer.toUserId !== null && transfer.toUserId === callerId) ||
+    (normalizedEmail.length > 0 && normalizedEmail === transfer.toEmail.trim().toLowerCase())
+  return { visible: isOwner || isRecipient, isRecipient }
+}
 
 export const toRateLimitFailure = (
   outcome: InviteRateLimitOutcome
@@ -112,6 +161,9 @@ export const preparePeopleRoster = (args: {
   editors: readonly DocumentEditorRow[]
   grants: readonly ActiveDocumentGrantRow[]
   members: readonly WorkspaceMemberVisitRow[]
+  chatBans?: readonly DocumentChatBanRow[]
+  accessRequests?: readonly DocumentAccessRequestRow[]
+  pendingTransfer?: DocumentOwnershipTransferRow | null
 }): PreparedPeopleRoster => {
   const includeVisitors = canSeeVisitors(args.effectiveRole)
   const includeEmails = canSeeGrantEmails(args.effectiveRole)
@@ -156,10 +208,19 @@ export const preparePeopleRoster = (args: {
     )
 
   const grantUserIds = args.grants.map((row) => row.userId)
+  const transferProfileIds = args.pendingTransfer
+    ? [
+        args.pendingTransfer.fromOwnerId,
+        ...(args.pendingTransfer.toUserId ? [args.pendingTransfer.toUserId] : [])
+      ]
+    : []
   const profileIds = [
     ...editorEntries.map((entry) => entry.userId),
     ...(includeVisitors ? visitorEntries.map((visitor) => visitor.userId) : []),
-    ...grantUserIds
+    ...grantUserIds,
+    ...(includeManagerInvites ? (args.chatBans ?? []).map((ban) => ban.userId) : []),
+    ...(includeManagerInvites ? (args.accessRequests ?? []).map((req) => req.requesterUserId) : []),
+    ...transferProfileIds
   ]
 
   return {
@@ -176,11 +237,16 @@ export const preparePeopleRoster = (args: {
 
 export const projectDocumentPeople = (args: {
   doc: PeopleSnapshotDocument
+  requesterId?: string
+  callerEmail?: string | null
   generalAccess: GeneralAccess
   effectiveRole: AllowedEffectiveRole
   grants: readonly ActiveDocumentGrantRow[]
   inviteLinks?: readonly InviteLinkRecord[]
   pendingEmailInvites?: readonly PendingEmailInviteRecord[]
+  chatBans?: readonly DocumentChatBanRow[]
+  accessRequests?: readonly DocumentAccessRequestRow[]
+  pendingTransfer?: DocumentOwnershipTransferRow | null
   roster: PreparedPeopleRoster
   profileById: ReadonlyMap<string, ProfileLite>
   emailById: ReadonlyMap<string, string | null>
@@ -214,6 +280,9 @@ export const projectDocumentPeople = (args: {
     )
     const effectiveRole: AllowedEffectiveRole =
       resolved.status === 'allow' ? resolved.effectiveRole : row.role
+    const canSeeExpiry =
+      roster.includeManagerInvites ||
+      (args.requesterId !== undefined && row.userId === args.requesterId)
     return {
       userId: row.userId,
       role: row.role,
@@ -221,7 +290,7 @@ export const projectDocumentPeople = (args: {
       profile: profileById.get(row.userId) ?? null,
       grantedBy: row.grantedBy,
       createdAt: row.createdAt.toISOString(),
-      expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
+      expiresAt: canSeeExpiry && row.expiresAt ? row.expiresAt.toISOString() : null,
       effectiveRole
     }
   })
@@ -246,6 +315,47 @@ export const projectDocumentPeople = (args: {
       }))
     : undefined
 
+  const chatBans: DocumentChatBanView[] | undefined = roster.includeManagerInvites
+    ? (args.chatBans ?? []).map((row) => ({
+        userId: row.userId,
+        bannedBy: row.bannedBy,
+        createdAt: row.createdAt,
+        profile: profileById.get(row.userId) ?? null
+      }))
+    : undefined
+
+  const accessRequests: DocumentAccessRequestView[] | undefined = roster.includeManagerInvites
+    ? (args.accessRequests ?? []).map((row) => ({
+        id: row.id,
+        requesterUserId: row.requesterUserId,
+        requestedRole: row.requestedRole,
+        message: row.message,
+        createdAt: row.createdAt.toISOString(),
+        profile: profileById.get(row.requesterUserId) ?? null,
+        ...(roster.includeEmails ? { email: emailById.get(row.requesterUserId) ?? null } : {})
+      }))
+    : undefined
+
+  let pendingTransfer: DocumentOwnershipTransferView | null | undefined
+  if (args.pendingTransfer && args.requesterId) {
+    const party = isOwnershipTransferParty(args.pendingTransfer, args.requesterId, args.callerEmail)
+    if (party.visible) {
+      pendingTransfer = {
+        id: args.pendingTransfer.id,
+        fromOwnerId: args.pendingTransfer.fromOwnerId,
+        toUserId: args.pendingTransfer.toUserId,
+        toEmail: args.pendingTransfer.toEmail,
+        expiresAt: args.pendingTransfer.expiresAt.toISOString(),
+        createdAt: args.pendingTransfer.createdAt.toISOString(),
+        fromOwnerProfile: profileById.get(args.pendingTransfer.fromOwnerId) ?? null,
+        toProfile: args.pendingTransfer.toUserId
+          ? (profileById.get(args.pendingTransfer.toUserId) ?? null)
+          : null,
+        isRecipient: party.isRecipient
+      }
+    }
+  }
+
   return {
     lastEdit,
     editors,
@@ -261,9 +371,14 @@ export const projectDocumentPeople = (args: {
       : {}),
     generalAccess: args.generalAccess,
     agentAccessPolicy: args.doc.agentAccessPolicy ?? 'owner_only',
+    disableViewerExport: args.doc.disableViewerExport ?? false,
+    allowVisitorCopy: args.doc.allowVisitorCopy ?? true,
     effectiveRole: args.effectiveRole,
     grants,
-    ...(roster.includeManagerInvites ? { inviteLinks, pendingEmailInvites } : {})
+    ...(roster.includeManagerInvites
+      ? { inviteLinks, pendingEmailInvites, chatBans, accessRequests }
+      : {}),
+    ...(pendingTransfer !== undefined ? { pendingTransfer } : {})
   }
 }
 

@@ -33,6 +33,15 @@ export const createDocumentSchema = z.object({
 })
 
 export const docIdParamSchema = z.object({ docId: documentIdField })
+export const documentIdParamSchema = z.object({ documentId: documentIdField })
+
+export const checkSlugQuerySchema = z.object({
+  name: z.string().min(1, 'Link name is required').max(120)
+})
+
+export const renameSlugBodySchema = z.object({
+  name: z.string().min(1, 'Link name is required').max(120)
+})
 
 export const updateDocumentMetadataSchema = z.object({
   title: z.string().transform(plainTitle).optional(),
@@ -113,3 +122,5 @@ export type DocumentTitlesQueryInput = z.infer<typeof documentTitlesQuerySchema>
 export type TrashPurgeInput = z.infer<typeof trashPurgeSchema>
 export type TrashRestoreInput = z.infer<typeof trashRestoreSchema>
 export type SetDocumentFavoriteInput = z.infer<typeof setDocumentFavoriteSchema>
+export type CheckSlugQueryInput = z.infer<typeof checkSlugQuerySchema>
+export type RenameSlugInput = z.infer<typeof renameSlugBodySchema>

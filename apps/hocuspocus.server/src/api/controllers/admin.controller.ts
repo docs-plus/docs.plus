@@ -5,6 +5,7 @@ import { readOptOutCounts7d } from '../../lib/email/optOutStore'
 import { adminLogger } from '../../lib/logger'
 import { getPushGatewayHealth } from '../../lib/push/health'
 import { getRedisClient } from '../../lib/redis'
+import { getServiceRoleClient } from '../../lib/supabase'
 import type {
   DeleteDocumentInput,
   DigestSettingsBody,
@@ -26,7 +27,6 @@ import * as adminDocuments from '../services/adminDocuments.service'
 import * as mcp from '../services/adminMcp.service'
 import * as stats from '../services/adminStats.service'
 import * as users from '../services/adminUsers.service'
-import { getSupabaseClient } from '../utils/supabase'
 import {
   mapPushQueueStats,
   type RawPushQueueStats,
@@ -46,7 +46,7 @@ export async function listDocuments(c: AppContext) {
     return c.json(
       await adminDocuments.listDocuments(
         c.get('prisma'),
-        getSupabaseClient(),
+        getServiceRoleClient(),
         valid<ListDocumentsQuery>(c, 'query')
       )
     )
@@ -61,7 +61,7 @@ export async function getDocumentDetail(c: AppContext) {
     const { slug } = valid<SlugParam>(c, 'param')
     const detail = await adminDocuments.getDocumentDetail(
       c.get('prisma'),
-      getSupabaseClient(),
+      getServiceRoleClient(),
       slug
     )
     if (!detail) return c.json({ error: 'Document not found' }, 404)
@@ -107,7 +107,7 @@ export async function getDocumentDeletionImpact(c: AppContext) {
     const { id } = valid<NumericIdParam>(c, 'param')
     const impact = await adminDocuments.getDocumentDeletionImpact(
       c.get('prisma'),
-      getSupabaseClient(),
+      getServiceRoleClient(),
       id
     )
     if (!impact) return c.json({ error: 'Document not found' }, 404)
@@ -126,7 +126,7 @@ export async function deleteDocument(c: AppContext) {
 
     const result = await adminDocuments.deleteDocument(
       c.get('prisma'),
-      getSupabaseClient(),
+      getServiceRoleClient(),
       id,
       confirmSlug
     )
@@ -154,7 +154,7 @@ export async function deleteDocument(c: AppContext) {
 }
 
 export async function listUsers(c: AppContext) {
-  const supabase = getSupabaseClient()
+  const supabase = getServiceRoleClient()
   if (!supabase) return c.json({ error: 'Supabase not configured' }, 500)
 
   try {
@@ -168,7 +168,7 @@ export async function listUsers(c: AppContext) {
 }
 
 export async function getUserDetail(c: AppContext) {
-  const supabase = getSupabaseClient()
+  const supabase = getServiceRoleClient()
   if (!supabase) return c.json({ error: 'Supabase not configured' }, 500)
 
   try {
@@ -183,7 +183,7 @@ export async function getUserDetail(c: AppContext) {
 }
 
 export async function setAdminRole(c: AppContext) {
-  const supabase = getSupabaseClient()
+  const supabase = getServiceRoleClient()
   if (!supabase) return c.json({ error: 'Supabase not configured' }, 500)
 
   try {
@@ -256,10 +256,24 @@ export async function getMcpUsage(c: AppContext) {
   }
 }
 
+export async function getUserConnectedApps(c: AppContext) {
+  const supabase = getServiceRoleClient()
+  if (!supabase) {
+    return fail(c, 500, 'CONNECTED_APPS_FAILED', 'Failed to read connected apps')
+  }
+
+  try {
+    return ok(c, await users.getUserConnectedApps(supabase))
+  } catch (error) {
+    adminLogger.error({ err: error }, 'Failed to read connected apps')
+    return fail(c, 500, 'CONNECTED_APPS_FAILED', 'Failed to read connected apps')
+  }
+}
+
 export async function getOverview(c: AppContext) {
   const { days } = valid<OverviewQuery>(c, 'query')
   const prisma = c.get('prisma')
-  const supabase = getSupabaseClient()
+  const supabase = getServiceRoleClient()
   if (!supabase) return c.json({ error: 'Supabase not configured' }, 500)
 
   const errors: string[] = []
@@ -279,7 +293,7 @@ export async function getOverview(c: AppContext) {
     supabase.rpc('get_admin_platform_stats'),
     supabase.rpc('get_document_views_summary'),
     analytics.getTopViewedDocuments(supabase, prisma, 10, days),
-    supabase.rpc('get_document_views_trend', { p_document_slug: null, p_days: days }),
+    supabase.rpc('get_document_views_trend', { p_days: days }),
     supabase.rpc('get_signups_per_day', { p_days: days }),
     stats.getDocumentCreationTrend(prisma, days),
     supabase.rpc('get_active_users_summary'),
@@ -320,7 +334,7 @@ export async function getOverview(c: AppContext) {
 
 export async function getDeliverySummary(c: AppContext) {
   const prisma = c.get('prisma')
-  const supabase = getSupabaseClient()
+  const supabase = getServiceRoleClient()
   if (!supabase) return c.json({ error: 'Supabase not configured' }, 500)
 
   const errors: string[] = []

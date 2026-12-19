@@ -541,3 +541,120 @@ describe('GET /api/documents/:documentId/export — large decode gate', () => {
     }
   })
 })
+
+describe('disableViewerExport & alias lookup on export and public markdown', () => {
+  const mountExportApp = (prisma: Parameters<typeof createRouter>[0]['prisma']) => {
+    const app = new Hono()
+    app.route(
+      '/api/documents',
+      createRouter({
+        prisma,
+        logger: silentLogger,
+        mediaPublicBaseUrl: null,
+        mediaCookieFor: () => null
+      })
+    )
+    return new TestServer(app)
+  }
+
+  test('GET /export blocks Can view/Can comment with 403 when disableViewerExport=true, while allowing elevated edit/full grantees and owner', async () => {
+    const makeExportPrisma = (grantRole: 'edit' | 'full' | 'comment' | 'view' | null) => {
+      const prisma = createMockPrisma() as any
+      prisma.documentMetadata.findUnique = async () => ({
+        slug: 'handbook',
+        ownerId: 'user-123',
+        deletedAt: null,
+        generalAccess: 'view',
+        disableViewerExport: true,
+        isPrivate: false,
+        readOnly: true
+      })
+      prisma.documentGrant.findUnique = async () =>
+        grantRole ? { role: grantRole, revokedAt: null, expiresAt: null } : null
+      prisma.documents.findFirst = async () => ({
+        version: 1,
+        data: makeSnapshot('Handbook', 'Body')
+      })
+      return prisma
+    }
+
+    expect(
+      (
+        await mountExportApp(makeExportPrisma(null)).get(
+          `/api/documents/${DOCUMENT_ID}/export?format=md`,
+          NON_OWNER
+        )
+      ).status
+    ).toBe(403)
+    expect(
+      (
+        await mountExportApp(makeExportPrisma('comment')).get(
+          `/api/documents/${DOCUMENT_ID}/export?format=md`,
+          NON_OWNER
+        )
+      ).status
+    ).toBe(403)
+    expect(
+      (
+        await mountExportApp(makeExportPrisma('edit')).get(
+          `/api/documents/${DOCUMENT_ID}/export?format=md`,
+          NON_OWNER
+        )
+      ).status
+    ).toBe(200)
+    expect(
+      (
+        await mountExportApp(makeExportPrisma('full')).get(
+          `/api/documents/${DOCUMENT_ID}/export?format=md`,
+          NON_OWNER
+        )
+      ).status
+    ).toBe(200)
+    expect(
+      (
+        await mountExportApp(makeExportPrisma(null)).get(
+          `/api/documents/${DOCUMENT_ID}/export?format=md`,
+          OWNER
+        )
+      ).status
+    ).toBe(200)
+  })
+
+  test('GET /:slug/markdown resolves old link names and enforces disableViewerExport on public view/comment docs', async () => {
+    const aliasPrisma = createMockPrisma() as any
+    aliasPrisma.documentMetadata.findUnique = async () => null
+    aliasPrisma.documentSlugAlias.findUnique = async (args: { where: { slug: string } }) =>
+      args.where.slug === 'old-handbook'
+        ? {
+            metadata: {
+              documentId: DOCUMENT_ID,
+              generalAccess: 'edit',
+              disableViewerExport: true,
+              isPrivate: false,
+              readOnly: false,
+              deletedAt: null
+            }
+          }
+        : null
+    aliasPrisma.$queryRaw = async () => [{ version: 1, data: makeSnapshot('Renamed Doc', 'Hi') }]
+
+    const aliasRes = await mountExportApp(aliasPrisma).get('/api/documents/old-handbook/markdown')
+    expect(aliasRes.status).toBe(200)
+    expect(await aliasRes.text()).toContain('# Renamed Doc')
+
+    for (const generalAccess of ['view', 'comment'] as const) {
+      const blockedPrisma = createMockPrisma() as any
+      blockedPrisma.documentMetadata.findUnique = async () => ({
+        documentId: DOCUMENT_ID,
+        generalAccess,
+        disableViewerExport: true,
+        isPrivate: false,
+        readOnly: true,
+        deletedAt: null
+      })
+      const res = await mountExportApp(blockedPrisma).get('/api/documents/locked-doc/markdown')
+      expect(res.status).toBe(403)
+      expect((await res.json()).error).toHaveProperty('code', 'FORBIDDEN')
+    }
+  })
+})

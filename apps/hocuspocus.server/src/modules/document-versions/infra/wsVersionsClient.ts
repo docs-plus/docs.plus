@@ -1,8 +1,17 @@
 import type { Logger } from 'pino'
 
-import { internalHop } from '../../../lib/internalHop'
+import {
+  createCollabPeerTransport,
+  envelopeError,
+  internalHop,
+  isPreConnectError,
+  isRoomNotLoadedResponse,
+  type PeerStep,
+  REQUIRE_LOADED_HEADER
+} from '../../../lib/internalHop'
 import { isRecord } from '../../../lib/isRecord'
-import { DOCUMENT_BUSY_CODE } from '../../document-content/types'
+import type { RedisClient } from '../../../types'
+import { DOCUMENT_BUSY_CODE, type RoomRegistryReader } from '../../document-content/types'
 import type { WsCheckpointOutcome, WsRevertOutcome } from '../types'
 import { BACKUP_FAILED_CODE, DRAFT_DOCUMENT_CODE, VERSION_OP_TIMEOUT_MS } from '../types'
 
@@ -10,6 +19,12 @@ export interface WsVersionsClientDeps {
   baseUrl: string
   serviceRoleKey: string | null
   logger: Logger
+  /** Shared Redis client for multi-replica room-owner routing. */
+  redis?: RedisClient | null
+  /** Explicit peer origin allowlist for non-DNS multi-replica topologies. */
+  allowedPeerUrls?: readonly string[]
+  /** Injectable room-owner reader (shares one DNS allowlist cache across REST clients). */
+  roomRegistry?: RoomRegistryReader
 }
 
 export interface CheckpointHopRequest {
@@ -29,15 +44,6 @@ export interface WsVersionsClient {
   restore: (request: RestoreHopRequest) => Promise<WsRevertOutcome>
 }
 
-const envelopeError = (body: unknown): { message?: string; code?: string } => {
-  if (!isRecord(body) || !isRecord(body.error)) return {}
-  const { message, code } = body.error
-  return {
-    message: typeof message === 'string' ? message : undefined,
-    code: typeof code === 'string' ? code : undefined
-  }
-}
-
 const envelopeNumber = (body: unknown, key: string): number | null => {
   if (!isRecord(body) || !isRecord(body.data)) return null
   const value = body.data[key]
@@ -47,65 +53,115 @@ const envelopeNumber = (body: unknown, key: string): number | null => {
 const reqMeta = (meta: Record<string, unknown>, requestId?: string): Record<string, unknown> =>
   requestId ? { ...meta, requestId } : meta
 
+type VersionHopOutcome = { status: 'unreachable' } | { status: 'upstream-unauthorized' }
+
 /** REST → WS hop for the two ops that need the live Y.Doc. Reads are Prisma-only. */
 export const createWsVersionsClient = (deps: WsVersionsClientDeps): WsVersionsClient => {
-  const checkpoint = async (request: CheckpointHopRequest): Promise<WsCheckpointOutcome> => {
-    const hop = await internalHop({
-      baseUrl: deps.baseUrl,
+  const { baseKey, routeToOwner } = createCollabPeerTransport(deps)
+
+  const hopVersionOp = <T>(params: {
+    label: 'checkpoint' | 'restore'
+    documentId: string
+    path: string[]
+    body: unknown
+    requestId?: string
+    mapStatus: (hop: {
+      status: number
+      body: unknown
+      message?: string
+      code?: string
+    }) => T | undefined
+  }): Promise<T | VersionHopOutcome> =>
+    routeToOwner<T | VersionHopOutcome>(
+      params.documentId,
+      async (targetUrl, requireLoaded): Promise<PeerStep<T | VersionHopOutcome>> => {
+        const hop = await internalHop({
+          baseUrl: targetUrl,
+          path: params.path,
+          body: params.body,
+          serviceRoleKey: deps.serviceRoleKey,
+          requestId: params.requestId,
+          headers: requireLoaded ? { [REQUIRE_LOADED_HEADER]: '1' } : undefined,
+          timeoutMs: VERSION_OP_TIMEOUT_MS
+        })
+
+        if (!hop.ok) {
+          if (requireLoaded && isPreConnectError(hop.error)) {
+            deps.logger.warn(
+              reqMeta(
+                { err: hop.error, documentId: params.documentId, url: hop.url },
+                params.requestId
+              ),
+              'Registered room owner unreachable before connect; cleaning stale entry'
+            )
+            return { kind: 'evict', outcome: { status: 'unreachable' }, dead: true }
+          }
+          deps.logger.error(
+            reqMeta(
+              { err: hop.error, documentId: params.documentId, url: hop.url },
+              params.requestId
+            ),
+            `Internal ${params.label} unreachable`
+          )
+          return { kind: 'done', outcome: { status: 'unreachable' } }
+        }
+
+        if (requireLoaded && isRoomNotLoadedResponse(hop)) {
+          return { kind: 'evict', outcome: { status: 'unreachable' }, dead: false }
+        }
+
+        const { message, code } = envelopeError(hop.body)
+        const mapped = params.mapStatus({ status: hop.status, body: hop.body, message, code })
+        if (mapped) return { kind: 'done', outcome: mapped }
+
+        if (hop.status === 401 || hop.status === 403) {
+          deps.logger.error(
+            reqMeta({ documentId: params.documentId, status: hop.status }, params.requestId),
+            `Internal ${params.label} rejected our service-role bearer`
+          )
+          return { kind: 'done', outcome: { status: 'upstream-unauthorized' } }
+        }
+
+        deps.logger.error(
+          reqMeta({ documentId: params.documentId, status: hop.status, message }, params.requestId),
+          `Unexpected status from the internal ${params.label} endpoint`
+        )
+        return { kind: 'done', outcome: { status: 'unreachable' } }
+      },
+      {
+        skipFallbackIf: ({ deadOrigins }) => deadOrigins.has(baseKey),
+        finalize: (fallback) => fallback ?? { status: 'unreachable' }
+      }
+    )
+
+  const checkpoint = (request: CheckpointHopRequest): Promise<WsCheckpointOutcome> =>
+    hopVersionOp<WsCheckpointOutcome>({
+      label: 'checkpoint',
+      documentId: request.documentId,
       path: ['internal', 'documents', request.documentId, 'versions'],
       body: { name: request.name },
-      serviceRoleKey: deps.serviceRoleKey,
       requestId: request.requestId,
-      timeoutMs: VERSION_OP_TIMEOUT_MS
+      mapStatus: ({ status }) => {
+        switch (status) {
+          case 200:
+            return { status: 'checkpointed' }
+          case 404:
+            return { status: 'not-found' }
+          // A checkpoint has no content to reject, so its only 422 is the draft guard.
+          case 422:
+            return { status: 'draft-document' }
+          case 500:
+            return { status: 'persist-failed' }
+          default:
+            return undefined
+        }
+      }
     })
 
-    if (!hop.ok) {
-      deps.logger.error(
-        reqMeta(
-          { err: hop.error, documentId: request.documentId, url: hop.url },
-          request.requestId
-        ),
-        'Internal checkpoint unreachable'
-      )
-      return { status: 'unreachable' }
-    }
-
-    switch (hop.status) {
-      case 200:
-        return { status: 'checkpointed' }
-      case 404:
-        return { status: 'not-found' }
-      // A checkpoint has no content to reject, so its only 422 is the draft guard.
-      case 422:
-        return { status: 'draft-document' }
-      case 500:
-        return { status: 'persist-failed' }
-      case 401:
-      case 403:
-        deps.logger.error(
-          reqMeta({ documentId: request.documentId, status: hop.status }, request.requestId),
-          'Internal checkpoint rejected our service-role bearer'
-        )
-        return { status: 'upstream-unauthorized' }
-      default:
-        deps.logger.error(
-          reqMeta(
-            {
-              documentId: request.documentId,
-              status: hop.status,
-              message: envelopeError(hop.body).message
-            },
-            request.requestId
-          ),
-          'Unexpected status from the internal checkpoint endpoint'
-        )
-        return { status: 'unreachable' }
-    }
-  }
-
-  const restore = async (request: RestoreHopRequest): Promise<WsRevertOutcome> => {
-    const hop = await internalHop({
-      baseUrl: deps.baseUrl,
+  const restore = (request: RestoreHopRequest): Promise<WsRevertOutcome> =>
+    hopVersionOp<WsRevertOutcome>({
+      label: 'restore',
+      documentId: request.documentId,
       path: [
         'internal',
         'documents',
@@ -115,63 +171,34 @@ export const createWsVersionsClient = (deps: WsVersionsClientDeps): WsVersionsCl
         'restore'
       ],
       body: {},
-      serviceRoleKey: deps.serviceRoleKey,
       requestId: request.requestId,
-      timeoutMs: VERSION_OP_TIMEOUT_MS
-    })
-
-    if (!hop.ok) {
-      deps.logger.error(
-        reqMeta(
-          { err: hop.error, documentId: request.documentId, url: hop.url },
-          request.requestId
-        ),
-        'Internal restore unreachable'
-      )
-      return { status: 'unreachable' }
-    }
-
-    const { message, code } = envelopeError(hop.body)
-    // Nothing was restored. Any other 503 stays on the default arm below.
-    if (hop.status === 503 && code === DOCUMENT_BUSY_CODE) return { status: 'busy' }
-
-    switch (hop.status) {
-      case 200:
-        return {
-          status: 'reverted',
-          restoredFrom: envelopeNumber(hop.body, 'restoredFrom') ?? request.version,
-          backupVersion: envelopeNumber(hop.body, 'backupVersion')
+      mapStatus: ({ status, body, message, code }) => {
+        // Nothing was restored. Any other 503 stays on the default arm.
+        if (status === 503 && code === DOCUMENT_BUSY_CODE) return { status: 'busy' }
+        switch (status) {
+          case 200:
+            return {
+              status: 'reverted',
+              restoredFrom: envelopeNumber(body, 'restoredFrom') ?? request.version,
+              backupVersion: envelopeNumber(body, 'backupVersion')
+            }
+          case 404:
+            return { status: 'not-found' }
+          case 422:
+            return code === DRAFT_DOCUMENT_CODE
+              ? { status: 'draft-document' }
+              : { status: 'invalid-content', detail: message ?? 'invalid content' }
+          // The document is untouched when the backup failed, so it must not inherit
+          // persist-failed's "may already be visible to collaborators" wording.
+          case 500:
+            return code === BACKUP_FAILED_CODE
+              ? { status: 'backup-failed' }
+              : { status: 'persist-failed' }
+          default:
+            return undefined
         }
-      case 404:
-        return { status: 'not-found' }
-      case 422:
-        return code === DRAFT_DOCUMENT_CODE
-          ? { status: 'draft-document' }
-          : { status: 'invalid-content', detail: message ?? 'invalid content' }
-      // The document is untouched when the backup failed, so it must not inherit
-      // persist-failed's "may already be visible to collaborators" wording.
-      case 500:
-        return code === BACKUP_FAILED_CODE
-          ? { status: 'backup-failed' }
-          : { status: 'persist-failed' }
-      case 401:
-      case 403:
-        deps.logger.error(
-          reqMeta({ documentId: request.documentId, status: hop.status }, request.requestId),
-          'Internal restore rejected our service-role bearer'
-        )
-        return { status: 'upstream-unauthorized' }
-      default:
-        deps.logger.error(
-          reqMeta(
-            { documentId: request.documentId, status: hop.status, message },
-            request.requestId
-          ),
-          'Unexpected status from the internal restore endpoint'
-        )
-        return { status: 'unreachable' }
-    }
-  }
+      }
+    })
 
   return { checkpoint, restore }
 }

@@ -31,6 +31,7 @@
     "tailwindcss": "catalog:"
   },
   "devDependencies": {
+    "@docs.plus/supabase_back": "workspace:*",
     "@tailwindcss/postcss": "catalog:",
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",

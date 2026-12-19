@@ -17,7 +17,7 @@ const BROWSER_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/
 // A signed-in browser socket. Every refusal below changes exactly one fact.
 const candidate = (overrides: Partial<OccupancyCandidate> = {}): OccupancyCandidate => ({
   context: { user: { sub: OWNER } },
-  requestHeaders: { 'user-agent': BROWSER_UA },
+  requestHeaders: new Headers({ 'user-agent': BROWSER_UA }),
   socketId: SOCKET,
   ...overrides
 })
@@ -37,16 +37,16 @@ describe('decideOccupancy', () => {
   })
 
   test('refuses a bot, and a request carrying no user agent at all', () => {
-    const bot = {
+    const bot = new Headers({
       'user-agent': 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)'
-    }
+    })
     expect(decideOccupancy(candidate({ requestHeaders: bot }), NOW)).toBeNull()
-    expect(decideOccupancy(candidate({ requestHeaders: {} }), NOW)).toBeNull()
+    expect(decideOccupancy(candidate({ requestHeaders: new Headers() }), NOW)).toBeNull()
   })
 
-  test('refuses the internal direct connection, which carries the owner id', () => {
-    // `openDirectConnection` fabricates `user.sub` as the document owner and
-    // never fires `connected`. Admitting it here stamps a leave for the owner.
+  test('refuses the legacy server socketId guard for direct connections', () => {
+    // Hocuspocus v4 assigns UUIDs to openDirectConnection and sends no User-Agent.
+    // Keep the legacy 'server' check so synthetic callers cannot slip past.
     expect(decideOccupancy(candidate({ socketId: 'server' }), NOW)).toBeNull()
   })
 

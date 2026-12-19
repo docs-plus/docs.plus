@@ -106,8 +106,9 @@ export const decideOccupancy = (
   { context, requestHeaders, socketId }: OccupancyCandidate,
   nowMs: number
 ): OccupancyContext | null => {
-  const userAgent = requestHeaders['user-agent']
+  const userAgent = requestHeaders.get('user-agent')
   if (!userAgent || isbot(userAgent)) return null
+  // Defensive guard: DirectConnection never runs `connected`, and v4 uses UUIDs rather than 'server'.
   if (socketId === 'server') return null
   if (context?.deviceType === 'service') return null
 
@@ -280,7 +281,7 @@ export class DocumentOccupancyExtension implements Extension {
     // fires this hook carrying the owner's id and never fires `connected`.
     const occupancy = readOccupancyContext(context)
     if (!occupancy) return
-    // Hocuspocus 3.4.4 runs this hook twice for one close (#601), so the first run takes the marker.
+    // Defensive one-shot guard: take the marker once so a duplicate disconnect call cannot run twice (#601).
     delete (context as ConnectionContext).occupancy
 
     let tracked: Promise<void>

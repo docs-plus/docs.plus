@@ -15,10 +15,14 @@ const validContent: TiptapDocJson = {
   ]
 }
 
-const makePrismaRecorder = (opts: { collideFirst?: boolean } = {}) => {
+const makePrismaRecorder = (
+  opts: { collideFirst?: boolean; heldAliasSlugs?: readonly string[] } = {}
+) => {
   const events: string[] = []
   const metadataCreates: Array<Record<string, unknown>> = []
   const metadataSelects: Array<unknown> = []
+  const versionCreates: Array<Record<string, unknown>> = []
+  const heldAliases = new Set(opts.heldAliasSlugs ?? [])
   let txCount = 0
 
   const prisma = {
@@ -33,22 +37,31 @@ const makePrismaRecorder = (opts: { collideFirst?: boolean } = {}) => {
         })
       }
       const tx = {
+        $executeRaw: async () => 0,
         documentMetadata: {
+          findUnique: async () => null,
           create: async (arg: { data: Record<string, unknown>; select?: unknown }) => {
             metadataCreates.push(arg.data)
             metadataSelects.push(arg.select)
             return { ...arg.data, createdAt: new Date() }
           }
         },
+        documentSlugAlias: {
+          findUnique: async (arg: { where: { slug: string } }) =>
+            heldAliases.has(arg.where.slug) ? { documentId: 'other-doc' } : null
+        },
         documents: {
-          create: async (arg: { data: Record<string, unknown> }) => arg.data
+          create: async (arg: { data: Record<string, unknown> }) => {
+            versionCreates.push(arg.data)
+            return arg.data
+          }
         }
       }
       return fn(tx)
     }
   } as unknown as PrismaClient
 
-  return { prisma, events, metadataCreates, metadataSelects }
+  return { prisma, events, metadataCreates, metadataSelects, versionCreates }
 }
 
 describe('createDocumentWithContent', () => {
@@ -208,5 +221,63 @@ describe('createDocumentWithContent', () => {
     } finally {
       warnSpy.mockRestore()
     }
+  })
+
+  test('persists verified viaApp for MCP actor creates and leaves viaApp null for REST API creates (#899)', async () => {
+    const { prisma, versionCreates } = makePrismaRecorder()
+    const noopMirror: WriteAccessMirror = async () => {}
+
+    await createDocumentWithContent(prisma, {
+      slug: 'mcp-claude-doc',
+      content: validContent,
+      ownerId: 'user-1',
+      actor: { sub: 'user-1', viaApp: 'Claude' },
+      writeAccessMirror: noopMirror
+    })
+    await createDocumentWithContent(prisma, {
+      slug: 'mcp-fallback-doc',
+      content: validContent,
+      ownerId: 'user-1',
+      actor: { sub: 'user-1' },
+      writeAccessMirror: noopMirror
+    })
+    await createDocumentWithContent(prisma, {
+      slug: 'rest-api-doc',
+      content: validContent,
+      ownerId: null,
+      writeAccessMirror: noopMirror
+    })
+
+    expect(versionCreates.map((r) => ({ trigger: r.trigger, viaApp: r.viaApp }))).toEqual([
+      { trigger: 'mcp', viaApp: 'Claude' },
+      { trigger: 'mcp', viaApp: 'AI' },
+      { trigger: 'api', viaApp: null }
+    ])
+  })
+
+  test('rejects plain create with 409 Conflict and suffixes uniqueSlug create when an alias holds the slug (#619)', async () => {
+    const noopMirror: WriteAccessMirror = async () => {}
+
+    const plain = makePrismaRecorder({ heldAliasSlugs: ['retired-slug'] })
+    await expect(
+      createDocumentWithContent(plain.prisma, {
+        slug: 'retired-slug',
+        content: validContent,
+        ownerId: null,
+        writeAccessMirror: noopMirror
+      })
+    ).rejects.toMatchObject({ statusCode: 409 })
+    expect(plain.metadataCreates).toHaveLength(0)
+
+    const unique = makePrismaRecorder({ heldAliasSlugs: ['retired-slug'] })
+    const outcome = await createDocumentWithContent(unique.prisma, {
+      slug: 'retired-slug',
+      content: validContent,
+      ownerId: null,
+      uniqueSlug: true,
+      writeAccessMirror: noopMirror
+    })
+    expect(outcome.status).toBe('created')
+    expect(unique.metadataCreates[0]?.slug).toMatch(/^retired-slug-/)
   })
 })

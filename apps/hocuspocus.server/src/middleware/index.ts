@@ -28,6 +28,12 @@ const redisClient = getRedisClient()
 export const DUPLICATE_RATE_LIMIT_POINTS = 10
 export const DUPLICATE_RATE_LIMIT_DURATION_S = 15 * 60
 
+// Per-user custom link name budgets (#619): 60 availability checks/min and 10 renames/hr.
+export const SLUG_CHECK_RATE_LIMIT_POINTS = 60
+export const SLUG_CHECK_RATE_LIMIT_DURATION_S = 60
+export const SLUG_RENAME_RATE_LIMIT_POINTS = 10
+export const SLUG_RENAME_RATE_LIMIT_DURATION_S = 60 * 60
+
 // Dedicated IP budget for public Markdown reads (#822), separate from the global
 // pool so coding-agent traffic cannot exhaust a shared office NAT's pad budget.
 export const MARKDOWN_READ_RATE_LIMIT_POINTS = 60
@@ -289,6 +295,22 @@ export const createDuplicateRateLimiter = (storeClient?: RedisClient | null) =>
     points: DUPLICATE_RATE_LIMIT_POINTS,
     duration: DUPLICATE_RATE_LIMIT_DURATION_S,
     keyPrefix: 'doc-duplicate',
+    storeClient
+  })
+
+export const createSlugCheckRateLimiter = (storeClient?: RedisClient | null) =>
+  userRateLimiter({
+    points: SLUG_CHECK_RATE_LIMIT_POINTS,
+    duration: SLUG_CHECK_RATE_LIMIT_DURATION_S,
+    keyPrefix: 'doc-slug-check',
+    storeClient
+  })
+
+export const createSlugRenameRateLimiter = (storeClient?: RedisClient | null) =>
+  userRateLimiter({
+    points: SLUG_RENAME_RATE_LIMIT_POINTS,
+    duration: SLUG_RENAME_RATE_LIMIT_DURATION_S,
+    keyPrefix: 'doc-slug-rename',
     storeClient
   })
 

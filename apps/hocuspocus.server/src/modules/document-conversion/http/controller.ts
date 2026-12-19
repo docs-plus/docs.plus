@@ -7,6 +7,7 @@ import { authUnavailableResponse } from '../../../api/middleware/auth'
 import type { PrismaClient } from '../../../generated/prisma/client'
 import { fail, ok } from '../../../http/envelope'
 import {
+  canExportDocument,
   type GeneralAccess,
   hasRoleAtLeast,
   isDocumentOwner,
@@ -20,7 +21,7 @@ import {
 } from '../../../lib/largeDecodeGate'
 import { ydocToPmJson } from '../../../lib/nested-flat-migration'
 import { createSingleFlight } from '../../../lib/singleFlight'
-import { normalizeSlug } from '../../../lib/slug'
+import { resolveDocumentBySlug } from '../../../lib/slug'
 import { findHeadRow } from '../../document-content/infra/contentStore'
 import { MAX_CONTENT_DEPTH, MAX_CONTENT_NODES } from '../../document-content/types'
 import { exportDocx } from '../domain/docxExport'
@@ -61,6 +62,7 @@ interface ConversionMeta {
   ownerId: string | null
   deletedAt: Date | null
   generalAccess?: GeneralAccess | null
+  disableViewerExport?: boolean
   isPrivate: boolean
   readOnly: boolean
 }
@@ -78,6 +80,7 @@ const findConversionMeta = (
       ownerId: true,
       deletedAt: true,
       generalAccess: true,
+      disableViewerExport: true,
       isPrivate: true,
       readOnly: true
     }
@@ -89,17 +92,31 @@ const deny = async (
   prisma: PrismaClient,
   documentId: string,
   meta: ConversionMeta,
-  want: 'read' | 'write'
+  want: 'read' | 'write' | 'export'
 ): Promise<Response | null> => {
   if (c.get('serviceRole')) return null
 
   const caller = { userId: c.get('userId'), isAnonymous: c.get('user')?.is_anonymous }
-  const resolution = await resolveCallerDocumentAccess(prisma, documentId, meta, caller, { want })
+  // Export needs `full-resolution` so elevated `edit`/`full` grantees on a public
+  // `view`/`comment` document are not falsely blocked by `disableViewerExport`.
+  const accessWant = want === 'export' ? 'full-resolution' : want
+  const resolution = await resolveCallerDocumentAccess(prisma, documentId, meta, caller, {
+    want: accessWant
+  })
 
   switch (resolution.status) {
     case 'allow':
       if (want === 'write' && !hasRoleAtLeast(resolution.effectiveRole, 'edit')) {
         return fail(c, 403, 'FORBIDDEN', 'This document is read-only')
+      }
+      if (
+        want === 'export' &&
+        !canExportDocument({
+          effectiveRole: resolution.effectiveRole,
+          disableViewerExport: meta.disableViewerExport
+        })
+      ) {
+        return fail(c, 403, 'FORBIDDEN', 'Export is disabled for this document')
       }
       return null
     case 'not-found':
@@ -172,7 +189,7 @@ export const createGetExportHandler =
 
     const meta = await findConversionMeta(deps.prisma, documentId)
     if (!meta || meta.deletedAt) return fail(c, 404, 'NOT_FOUND', 'Document not found')
-    const denied = await deny(c, deps.prisma, documentId, meta, 'read')
+    const denied = await deny(c, deps.prisma, documentId, meta, 'export')
     if (denied) return denied
 
     const head = await findHeadRow(deps.prisma, documentId)
@@ -295,26 +312,39 @@ const readPublicHeadWithin = async (
  * unpersisted-version documents so Private existence never leaks. Coalesces
  * concurrent reads of a hot document through `createSingleFlight`.
  */
+const MARKDOWN_META_SELECT = {
+  documentId: true,
+  generalAccess: true,
+  disableViewerExport: true,
+  isPrivate: true,
+  readOnly: true,
+  deletedAt: true
+} as const
+
 export const createGetMarkdownHandler = (deps: MarkdownReadControllerDeps) => {
   const renderOnce = createSingleFlight<PublicMarkdownOutcome>()
 
   return async (c: Context): Promise<Response> => {
-    const rawSlug = c.req.param('slug')
-    const slug = rawSlug?.trim() ? normalizeSlug(rawSlug) : ''
-    if (!slug) return fail(c, 404, 'NOT_FOUND', 'Document not found')
+    const rawSlug = c.req.param('slug')?.trim()
+    if (!rawSlug) return fail(c, 404, 'NOT_FOUND', 'Document not found')
 
-    const meta = await deps.prisma.documentMetadata.findUnique({
-      where: { slug },
-      select: {
-        documentId: true,
-        generalAccess: true,
-        isPrivate: true,
-        deletedAt: true
-      }
-    })
+    const meta =
+      (await resolveDocumentBySlug(deps.prisma, rawSlug, MARKDOWN_META_SELECT))?.row ?? null
 
-    if (!meta || resolveGeneralAccess(meta) === 'invite' || meta.deletedAt) {
+    if (!meta || meta.deletedAt) {
       return fail(c, 404, 'NOT_FOUND', 'Document not found')
+    }
+    const generalAccess = resolveGeneralAccess(meta)
+    if (generalAccess === 'invite') {
+      return fail(c, 404, 'NOT_FOUND', 'Document not found')
+    }
+    if (
+      !canExportDocument({
+        effectiveRole: generalAccess,
+        disableViewerExport: meta.disableViewerExport
+      })
+    ) {
+      return fail(c, 403, 'FORBIDDEN', 'Export is disabled for this document')
     }
 
     let outcome: PublicMarkdownOutcome

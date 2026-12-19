@@ -128,7 +128,7 @@ module.exports = withPWA({
   },
 
   // Workspace packages that ship raw TypeScript source.
-  transpilePackages: ['@docs.plus/pad-url', '@docs.plus/doc-diff'],
+  transpilePackages: ['@docs.plus/pad-url', '@docs.plus/doc-diff', '@docs.plus/app-trust'],
 
   // Server external packages (moved from experimental in Next.js 15)
   serverExternalPackages: ['@tiptap/pm'],

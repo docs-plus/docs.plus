@@ -94,23 +94,43 @@ interface ClientRedirectsDeps {
   logger: Logger
 }
 
-/** Registered redirect URIs for one `client_id`. Returns `[]` on missing client or failure. */
-export const createClientRedirects =
-  ({ supabase, logger }: ClientRedirectsDeps): ClientRedirects =>
+export type ClientRedirectsLookupResult = { ok: true; redirectUris: string[] } | { ok: false }
+export type ClientRedirectsLookup = (clientId: string) => Promise<ClientRedirectsLookupResult>
+
+/**
+ * Reads registered redirect URIs for one `client_id`, distinguishing a clean empty result
+ * from an auth lookup failure so caches can apply shorter TTLs to transient outages.
+ */
+export const createClientRedirectsLookup =
+  ({ supabase, logger }: ClientRedirectsDeps): ClientRedirectsLookup =>
   async (clientId) => {
-    if (!supabase) return []
+    if (!supabase) return { ok: false }
     try {
       const { data, error } = await supabase.auth.admin.oauth.getClient(clientId)
       if (error) {
         logger.warn({ err: error, clientId }, 'Failed to read OAuth client redirects')
-        return []
+        return { ok: false }
       }
       if (!data || !Array.isArray(data.redirect_uris)) {
-        return []
+        return { ok: true, redirectUris: [] }
       }
-      return data.redirect_uris.filter((u): u is string => typeof u === 'string')
+      return {
+        ok: true,
+        redirectUris: data.redirect_uris.filter((u): u is string => typeof u === 'string')
+      }
     } catch (err) {
       logger.warn({ err, clientId }, 'Failed to read OAuth client redirects')
-      return []
+      return { ok: false }
     }
   }
+
+/** Registered redirect URIs for one `client_id`. Returns `[]` on missing client or failure. */
+export const createClientRedirects = (
+  deps: ClientRedirectsDeps & { lookup?: ClientRedirectsLookup }
+): ClientRedirects => {
+  const lookup = deps.lookup ?? createClientRedirectsLookup(deps)
+  return async (clientId) => {
+    const result = await lookup(clientId)
+    return result.ok ? result.redirectUris : []
+  }
+}

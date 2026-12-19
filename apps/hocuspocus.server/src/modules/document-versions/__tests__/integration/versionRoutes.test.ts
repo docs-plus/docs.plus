@@ -39,6 +39,7 @@ const versionRow = (over: Partial<VersionRow> = {}): VersionRow => ({
   commitMessage: null,
   trigger: null,
   triggeredBy: null,
+  viaApp: null,
   contributors: [],
   createdAt: CREATED_AT,
   ...over
@@ -65,7 +66,12 @@ interface Harness {
 }
 
 const harness = (
-  options: { serviceRoleEnabled?: boolean; profilesThrow?: boolean } = {}
+  options: {
+    serviceRoleEnabled?: boolean
+    profilesThrow?: boolean
+    maskedAiAuthorIds?: readonly string[]
+    maskLookupThrows?: boolean
+  } = {}
 ): Harness => {
   const prisma = createMockPrisma() as any
   const checkpoints: CheckpointHopRequest[] = []
@@ -111,6 +117,11 @@ const harness = (
         profileLookups.push(userIds)
         if (options.profilesThrow) throw new Error('profile service down')
         return userIds.map(profile)
+      },
+      loadMaskedAiAuthorIds: async (userIds) => {
+        if (options.maskLookupThrows) throw new Error('mask lookup down')
+        const masked = new Set(options.maskedAiAuthorIds ?? [])
+        return new Set(userIds.filter((id) => masked.has(id)))
       },
       wsVersions: {
         checkpoint: async (request) => {
@@ -428,6 +439,7 @@ describe('GET /api/documents/:documentId/versions', () => {
       name: null,
       trigger: null,
       triggeredBy: null,
+      viaApp: null,
       contributors: [],
       createdAt: CREATED_AT.toISOString()
     })
@@ -465,6 +477,33 @@ describe('GET /api/documents/:documentId/versions', () => {
 
     expect(response.status).toBe(200)
     expect(body.data.versions[0].triggeredBy).toBeNull()
+  })
+
+  test('projects viaApp and masks opted-in authors to AI (failing closed when mask lookup throws)', async () => {
+    const maskedHarness = harness({ maskedAiAuthorIds: ['u-masked'] })
+    maskedHarness.prisma.documents.findMany = async () => [
+      versionRow({ version: 4, trigger: 'mcp', triggeredBy: 'u-masked', viaApp: 'Claude' }),
+      versionRow({ version: 3, trigger: 'mcp', triggeredBy: 'u-visible', viaApp: 'ChatGPT' }),
+      versionRow({ version: 2, trigger: 'mcp', triggeredBy: 'u-local', viaApp: 'AI' }),
+      versionRow({ version: 1, trigger: 'websocket', triggeredBy: 'u-visible', viaApp: null })
+    ]
+    maskedHarness.prisma.documents.count = async () => 4
+
+    const res = await maskedHarness.server.get(listPath, AUTH)
+    const body = await res.json()
+    expect(res.status).toBe(200)
+    expect(body.data.versions.map((v: any) => v.viaApp)).toEqual(['AI', 'ChatGPT', 'AI', null])
+
+    const failingMask = harness({ maskLookupThrows: true })
+    failingMask.prisma.documents.findMany = async () => [
+      versionRow({ version: 1, trigger: 'mcp', triggeredBy: 'u-visible', viaApp: 'Claude' })
+    ]
+    failingMask.prisma.documents.count = async () => 1
+
+    const failRes = await failingMask.server.get(listPath, AUTH)
+    const failBody = await failRes.json()
+    expect(failRes.status).toBe(200)
+    expect(failBody.data.versions[0].viaApp).toBe('AI')
   })
 })
 

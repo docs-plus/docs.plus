@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import {
   type DocumentRole,
+  evaluateOwnershipTransferAction,
   firstEditOwner,
   type GeneralAccess,
   generalAccessToLegacyFlags,
@@ -13,10 +14,13 @@ import {
   isOpenDocument,
   needsAgentGrantLookup,
   needsGrantLookup,
+  planInviteOnlyGrants,
   resolveAgentDocumentAccess,
   resolveCallerDocumentAccess,
   resolveDocumentAccess,
-  resolveNextAccessFromLegacyFlags
+  resolveNextAccessFromLegacyFlags,
+  resolvePreservedGrantExpiry,
+  toTransferMutationFailure
 } from '../documentAccess'
 import {
   buildContentChangeRpcParams,
@@ -423,5 +427,132 @@ describe('owner helpers, invite floor helpers, unified gate, and Agent access', 
         null
       )
     ).toEqual({ status: 'open-document' })
+  })
+
+  test('resolvePreservedGrantExpiry keeps active expiry on undefined and clears expired or revoked timestamps', () => {
+    const active = { role: 'edit' as const, revokedAt: null, expiresAt: FUTURE }
+    const expired = { role: 'edit' as const, revokedAt: null, expiresAt: PAST }
+    const revoked = { role: 'edit' as const, revokedAt: PAST, expiresAt: FUTURE }
+
+    expect(resolvePreservedGrantExpiry(active, undefined, NOW)).toEqual(FUTURE)
+    expect(resolvePreservedGrantExpiry(active, null, NOW)).toBeNull()
+    expect(resolvePreservedGrantExpiry(active, PAST, NOW)).toEqual(PAST)
+    // Re-upserting an already-expired or revoked grant without explicit expiresAt must clear dead expiry.
+    expect(resolvePreservedGrantExpiry(expired, undefined, NOW)).toBeNull()
+    expect(resolvePreservedGrantExpiry(revoked, undefined, NOW)).toBeNull()
+    expect(resolvePreservedGrantExpiry(null, undefined, NOW)).toBeNull()
+  })
+
+  test('planInviteOnlyGrants preserves active timed grant expiresAt on keep upserts while seeding new grants with null', () => {
+    const newUserId = '33333333-3333-4333-8333-333333333333'
+    const plan = planInviteOnlyGrants({
+      existingActiveGrants: [{ userId: USER_ID, role: 'view', expiresAt: FUTURE }],
+      keep: [
+        { userId: USER_ID, role: 'edit' },
+        { userId: newUserId, role: 'comment' }
+      ],
+      ownerId: OWNER_ID,
+      prevGeneralAccess: 'view',
+      now: NOW
+    })
+
+    expect(plan.ok).toBe(true)
+    if (!plan.ok) return
+    expect(plan.upserts).toEqual([
+      { userId: USER_ID, role: 'edit', expiresAt: FUTURE },
+      { userId: newUserId, role: 'comment', expiresAt: null }
+    ])
+    expect(plan.merged).toEqual([
+      { userId: USER_ID, role: 'edit', expiresAt: FUTURE },
+      { userId: newUserId, role: 'comment', expiresAt: null }
+    ])
+  })
+
+  test('evaluateOwnershipTransferAction enforces canonical precedence across preview, accept, and decline', () => {
+    const baseTransfer = {
+      documentId: 'doc-1',
+      fromOwnerId: OWNER_ID,
+      toEmail: 'NextOwner@Example.com',
+      acceptedAt: null,
+      declinedAt: null,
+      cancelledAt: null,
+      expiresAt: FUTURE
+    }
+    const baseDoc = { ownerId: OWNER_ID, deletedAt: null }
+
+    // Trashed doc takes precedence over cancelledAt so soft-deleted pads return document-unavailable (410).
+    const trashedVerdict = evaluateOwnershipTransferAction({
+      transfer: { ...baseTransfer, cancelledAt: NOW },
+      documentId: 'doc-1',
+      doc: { ...baseDoc, deletedAt: NOW },
+      callerId: USER_ID,
+      callerEmail: 'nextowner@example.com',
+      mode: 'accept',
+      now: NOW
+    })
+    expect(trashedVerdict).toEqual({ ok: false, reason: 'document-unavailable' })
+    if (!trashedVerdict.ok) {
+      expect(toTransferMutationFailure(trashedVerdict.reason)).toEqual({
+        status: 'document-unavailable'
+      })
+    }
+
+    // Preview skips caller/email check; accept/decline require exact case-insensitive email match.
+    expect(
+      evaluateOwnershipTransferAction({
+        transfer: baseTransfer,
+        doc: baseDoc,
+        mode: 'preview',
+        now: NOW
+      })
+    ).toMatchObject({ ok: true })
+
+    const mismatch = evaluateOwnershipTransferAction({
+      transfer: baseTransfer,
+      doc: baseDoc,
+      callerId: USER_ID,
+      callerEmail: 'wrong@example.com',
+      mode: 'decline',
+      now: NOW
+    })
+    expect(mismatch).toEqual({ ok: false, reason: 'email-mismatch' })
+    if (!mismatch.ok) {
+      expect(toTransferMutationFailure(mismatch.reason)).toEqual({
+        status: 'email-mismatch-forbidden'
+      })
+    }
+
+    expect(
+      evaluateOwnershipTransferAction({
+        transfer: baseTransfer,
+        doc: baseDoc,
+        callerId: OWNER_ID,
+        callerEmail: 'nextowner@example.com',
+        mode: 'accept',
+        now: NOW
+      })
+    ).toEqual({ ok: false, reason: 'caller-is-owner' })
+
+    expect(
+      evaluateOwnershipTransferAction({
+        transfer: { ...baseTransfer, expiresAt: PAST },
+        doc: baseDoc,
+        callerId: USER_ID,
+        callerEmail: 'nextowner@example.com',
+        mode: 'accept',
+        now: NOW
+      })
+    ).toEqual({ ok: false, reason: 'expired' })
+
+    expect(
+      evaluateOwnershipTransferAction({
+        transfer: baseTransfer,
+        doc: baseDoc,
+        callerId: USER_ID,
+        callerEmail: ' nextowner@example.com ',
+        mode: 'accept',
+        now: NOW
+      })
+    ).toMatchObject({ ok: true })
   })
 })

@@ -139,6 +139,9 @@ const applyRow = async (row: PlanRow): Promise<void> => {
     const { error } = await client.from('channels').delete().eq('id', row.newerRoomId)
     if (error) throw error
   }
+  if (!row.currentTocId) {
+    throw new Error(`Refusing to update channel ${row.roomId} with null currentTocId`)
+  }
   const { error } = await client
     .from('channels')
     .update({ heading_id: row.currentTocId })

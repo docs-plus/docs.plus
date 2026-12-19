@@ -19,6 +19,8 @@ model Documents {
   // Attribution is projection-only — never a read predicate, so no index.
   trigger       String?
   triggeredBy   String?
+  // Verified AI app brand for MCP saves ('Claude' | 'ChatGPT' | 'AI'); NULL for human/API saves (#899).
+  viaApp        String?
   contributors  String[]         @default([])
   // What this version changed against the previous one, for the Version card. NULL = not computed.
   // Its own worker job writes it with SQL, so updatedAt stays as it was.
@@ -60,15 +62,23 @@ enum AgentAccessPolicy {
   disabled
 }
 
+enum AccessRequestStatus {
+  pending
+  approved
+  declined
+}
+
 model DocumentMetadata {
-  id                Int                   @id @default(autoincrement())
-  slug              String                @unique
-  title             String?
-  description       String?
-  keywords          String?
-  generalAccess     DocumentGeneralAccess @default(edit)
-  agentAccessPolicy AgentAccessPolicy     @default(owner_only)
-  isPrivate         Boolean               @default(false)
+  id                  Int                   @id @default(autoincrement())
+  slug                String                @unique
+  title               String?
+  description         String?
+  keywords            String?
+  generalAccess       DocumentGeneralAccess @default(edit)
+  agentAccessPolicy   AgentAccessPolicy     @default(owner_only)
+  disableViewerExport Boolean               @default(false)
+  allowVisitorCopy    Boolean               @default(true)
+  isPrivate           Boolean               @default(false)
   createdAt     DateTime              @default(now())
   updatedAt     DateTime              @updatedAt
   documentId    String                @unique
@@ -89,13 +99,16 @@ model DocumentMetadata {
   headBytes         Int    @default(0)
   totalVersionBytes BigInt @default(0)
 
-  documents     Documents[]
-  clientAuthors DocumentClientAuthor[]
-  favorites     DocumentFavorite[]
-  editors       DocumentEditor[]
-  grants        DocumentGrant[]
-  inviteLinks   DocumentInviteLink[]
-  emailInvites  DocumentEmailInvite[]
+  documents          Documents[]
+  clientAuthors      DocumentClientAuthor[]
+  favorites          DocumentFavorite[]
+  editors            DocumentEditor[]
+  grants             DocumentGrant[]
+  inviteLinks        DocumentInviteLink[]
+  emailInvites       DocumentEmailInvite[]
+  accessRequests     DocumentAccessRequest[]
+  ownershipTransfers DocumentOwnershipTransfer[]
+  slugAliases        DocumentSlugAlias[]
 
   @@index([ownerId])
   @@index([deletedAt])
@@ -210,6 +223,55 @@ model DocumentEmailInvite {
 
   @@index([documentId])
   @@index([email])
+}
+
+// Access requests from locked gates and read-only docs; partial unique index caps 1 pending per user (#830).
+model DocumentAccessRequest {
+  id              String              @id @default(uuid())
+  documentId      String
+  requesterUserId String
+  requestedRole   DocumentRole
+  message         String?
+  status          AccessRequestStatus @default(pending)
+  resolvedBy      String?
+  resolvedAt      DateTime?
+  cooldownUntil   DateTime?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+  metadata        DocumentMetadata    @relation(fields: [documentId], references: [documentId], onDelete: Cascade)
+
+  @@index([documentId, status, createdAt])
+  @@index([documentId, requesterUserId, status])
+}
+
+// Accept-required ownership transfers; partial unique index caps 1 pending per document (#834).
+model DocumentOwnershipTransfer {
+  id          String           @id @default(uuid())
+  documentId  String
+  fromOwnerId String
+  toUserId    String?
+  toEmail     String
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  declinedAt  DateTime?
+  cancelledAt DateTime?
+  createdAt   DateTime         @default(now())
+  metadata    DocumentMetadata @relation(fields: [documentId], references: [documentId], onDelete: Cascade)
+
+  @@index([documentId])
+  @@index([toUserId])
+  @@index([toEmail])
+  @@index([expiresAt])
+}
+
+// Historical link names that 307-redirect to the current DocumentMetadata.slug (#619).
+model DocumentSlugAlias {
+  slug       String           @id
+  documentId String
+  createdAt  DateTime         @default(now())
+  metadata   DocumentMetadata @relation(fields: [documentId], references: [documentId], onDelete: Cascade)
+
+  @@index([documentId])
 }
 
 // ============================================================================

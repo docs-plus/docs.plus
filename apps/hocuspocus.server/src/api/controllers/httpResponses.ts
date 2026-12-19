@@ -10,22 +10,42 @@ import { authUnavailableResponse } from '../middleware/auth'
 
 export { authUnavailableResponse }
 
+export interface PrivateGateRequestState {
+  hasPendingRequest?: boolean
+  cooldownUntil?: string | null
+}
+
 // The one response the house envelope cannot build: a top-level `access` hint the
 // webapp gate reads to pick its CTA. Widening `fail` for one caller is the wrong trade.
-export const privateGateResponse = (c: Context, access: 'sign-in-required' | 'denied'): Response =>
+export const privateGateResponse = (
+  c: Context,
+  access: 'sign-in-required' | 'denied',
+  requestState?: PrivateGateRequestState
+): Response =>
   c.json(
-    { success: false, error: { code: 'FORBIDDEN', message: 'This document is private' }, access },
+    {
+      success: false,
+      error: { code: 'FORBIDDEN', message: 'This document is private' },
+      access,
+      ...(access === 'denied' && requestState
+        ? {
+            hasPendingRequest: Boolean(requestState.hasPendingRequest),
+            cooldownUntil: requestState.cooldownUntil ?? null
+          }
+        : {})
+    },
     403
   )
 
 export const deniedAccessResponse = (
   c: Context,
-  resolution: DocumentAccessResolution
+  resolution: DocumentAccessResolution,
+  requestState?: PrivateGateRequestState
 ): Response | null => {
   if (resolution.status === 'allow') return null
   if (resolution.status === 'not-found') return fail(c, 404, 'NOT_FOUND', 'Document not found')
   if (resolution.status === 'unavailable') return authUnavailableResponse(c)
-  return privateGateResponse(c, resolution.status)
+  return privateGateResponse(c, resolution.status, requestState)
 }
 
 export const handleControllerError = (

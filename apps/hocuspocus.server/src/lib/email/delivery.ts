@@ -6,22 +6,28 @@
 import { createHash, randomUUID } from 'node:crypto'
 
 import {
+  buildAccessRequestEmail,
+  buildAccessRequestOutcomeEmail,
   buildDigestEmail,
   buildDocumentInviteEmail,
   buildListUnsubscribeHeaders,
   buildNotificationEmailText,
+  buildOwnershipTransferEmail,
+  buildOwnershipTransferStatusEmail,
   type EmailFooter,
   getEmailSubject,
   renderNotificationEmail
 } from '@docs.plus/email-templates'
 import { trustedAvatarUrl } from '@docs.plus/pad-url'
+import type { Database } from '@docs.plus/supabase_back/types'
 
 import type { EmailConfig } from '../../config/email'
 import { config } from '../../config/env'
 import {
   buildInviteUrl,
   isUsableInviteSecret,
-  signEmailInviteToken
+  signEmailInviteToken,
+  signOwnershipTransferToken
 } from '../../modules/document-sharing/domain/inviteTokens'
 import type {
   EmailBounceEvent,
@@ -78,6 +84,10 @@ export function emailJobRecipients(data: EmailJobData): string[] {
     case 'generic':
       return data.payload.to.filter(Boolean)
     case 'document-invite':
+    case 'access-request':
+    case 'access-request-outcome':
+    case 'ownership-transfer':
+    case 'ownership-transfer-status':
       return data.payload.recipientEmail ? [data.payload.recipientEmail] : []
     case 'notification':
     case 'digest':
@@ -207,8 +217,8 @@ function buildDigestListIdHeader(
   appUrl: string
 ): string {
   const domain = mailDomain(appUrl)
-  if (documents.length === 1) {
-    const doc = documents[0]!
+  const [doc] = documents
+  if (documents.length === 1 && doc) {
     const label = sanitizePlainText(doc.name, 80).replace(/["<>\\]/g, '')
     const listToken = doc.workspace_id.toLowerCase().replace(/[^a-z0-9-]/g, '') || 'doc'
     return label ? `"${label}" <digest-${listToken}.${domain}>` : `<digest-${listToken}.${domain}>`
@@ -272,6 +282,36 @@ export function buildEmailMessage(
   const nowSeconds = Math.floor(timestampMs / 1000)
   const year = new Date(timestampMs).getUTCFullYear()
   const tags = { email_type: data.type }
+
+  const transactionalMessage = (
+    to: string,
+    rendered: { subject: string; html: string; text: string }
+  ): EmailMessage => ({
+    from,
+    to: [to],
+    ...(defaultReplyTo ? { replyTo: defaultReplyTo } : {}),
+    subject: cleanSubject(rendered.subject),
+    html: rendered.html,
+    text: rendered.text,
+    headers: { 'Auto-Submitted': 'auto-generated' },
+    tags
+  })
+
+  const buildSignedInviteUrl = (
+    id: string | undefined,
+    label: string,
+    sign: (id: string, secret: string) => string
+  ): string => {
+    const secret = options?.inviteLinkSecret ?? config.security.inviteLinkSecret
+    if (!id || !isUsableInviteSecret(secret)) {
+      throw new EmailSendError(
+        'operator',
+        'invite_secret_missing',
+        `INVITE_LINK_SECRET is not configured for ${label}`
+      )
+    }
+    return buildInviteUrl(appUrl, sign(id, secret))
+  }
 
   switch (data.type) {
     case 'notification': {
@@ -391,45 +431,113 @@ export function buildEmailMessage(
 
     case 'document-invite': {
       const { payload } = data
-      let actionUrl: string
-      if (payload.isDirectGrant) {
-        actionUrl = padLink(payload.documentSlug, { kind: 'document' }, appUrl)
-      } else {
-        const inviteSecret = options?.inviteLinkSecret ?? config.security.inviteLinkSecret
-        if (!payload.inviteId || !isUsableInviteSecret(inviteSecret)) {
-          throw new EmailSendError(
-            'operator',
-            'invite_secret_missing',
-            'INVITE_LINK_SECRET is not configured for invite emails'
-          )
-        }
-        const token = signEmailInviteToken(payload.inviteId, inviteSecret)
-        actionUrl = buildInviteUrl(appUrl, token)
-      }
+      const actionUrl = payload.isDirectGrant
+        ? padLink(payload.documentSlug, { kind: 'document' }, appUrl)
+        : buildSignedInviteUrl(payload.inviteId, 'invite emails', signEmailInviteToken)
 
-      const rendered = buildDocumentInviteEmail({
-        inviterName: payload.inviterName,
-        inviterAvatarUrl: trustedAvatarUrl(payload.inviterAvatarUrl, supabaseUrl) ?? undefined,
+      return transactionalMessage(
+        payload.recipientEmail,
+        buildDocumentInviteEmail({
+          inviterName: payload.inviterName,
+          inviterAvatarUrl: trustedAvatarUrl(payload.inviterAvatarUrl, supabaseUrl) ?? undefined,
+          documentTitle: payload.documentTitle,
+          role: payload.role,
+          actionUrl,
+          note: payload.note,
+          isDirectGrant: payload.isDirectGrant,
+          appUrl,
+          supabaseUrl,
+          year
+        })
+      )
+    }
+
+    case 'access-request': {
+      const { payload } = data
+      const actionUrl = `${padLink(payload.documentSlug, { kind: 'document' }, appUrl)}?share=requests`
+      return transactionalMessage(
+        payload.recipientEmail,
+        buildAccessRequestEmail({
+          requesterName: payload.requesterName,
+          requesterEmail: payload.requesterEmail,
+          requesterAvatarUrl:
+            trustedAvatarUrl(payload.requesterAvatarUrl, supabaseUrl) ?? undefined,
+          documentTitle: payload.documentTitle,
+          requestedRole: payload.requestedRole,
+          actionUrl,
+          note: payload.note,
+          appUrl,
+          supabaseUrl,
+          year
+        })
+      )
+    }
+
+    case 'access-request-outcome': {
+      const { payload } = data
+      const shared = {
         documentTitle: payload.documentTitle,
-        role: payload.role,
-        actionUrl,
-        note: payload.note,
-        isDirectGrant: payload.isDirectGrant,
+        actionUrl: padLink(payload.documentSlug, { kind: 'document' }, appUrl),
+        responderName: payload.responderName,
+        responderAvatarUrl: trustedAvatarUrl(payload.responderAvatarUrl, supabaseUrl) ?? undefined,
         appUrl,
         supabaseUrl,
         year
-      })
-
-      return {
-        from,
-        to: [payload.recipientEmail],
-        ...(defaultReplyTo ? { replyTo: defaultReplyTo } : {}),
-        subject: cleanSubject(rendered.subject),
-        html: rendered.html,
-        text: rendered.text,
-        headers: { 'Auto-Submitted': 'auto-generated' },
-        tags
       }
+      const rendered =
+        payload.outcome === 'approved'
+          ? buildAccessRequestOutcomeEmail({
+              ...shared,
+              outcome: 'approved',
+              grantedRole: payload.grantedRole ?? 'view'
+            })
+          : buildAccessRequestOutcomeEmail({
+              ...shared,
+              outcome: 'declined',
+              cooldownDays: payload.cooldownDays ?? 7
+            })
+      return transactionalMessage(payload.recipientEmail, rendered)
+    }
+
+    case 'ownership-transfer': {
+      const { payload } = data
+      const actionUrl = buildSignedInviteUrl(
+        payload.transferId,
+        'ownership transfer emails',
+        signOwnershipTransferToken
+      )
+      return transactionalMessage(
+        payload.recipientEmail,
+        buildOwnershipTransferEmail({
+          fromOwnerName: payload.fromOwnerName,
+          fromOwnerAvatarUrl:
+            trustedAvatarUrl(payload.fromOwnerAvatarUrl, supabaseUrl) ?? undefined,
+          documentTitle: payload.documentTitle,
+          actionUrl,
+          recipientEmail: payload.recipientEmail,
+          expiresDays: payload.expiresDays ?? 7,
+          appUrl,
+          supabaseUrl,
+          year
+        })
+      )
+    }
+
+    case 'ownership-transfer-status': {
+      const { payload } = data
+      return transactionalMessage(
+        payload.recipientEmail,
+        buildOwnershipTransferStatusEmail({
+          status: payload.status,
+          actorName: payload.actorName,
+          actorAvatarUrl: trustedAvatarUrl(payload.actorAvatarUrl, supabaseUrl) ?? undefined,
+          documentTitle: payload.documentTitle,
+          actionUrl: padLink(payload.documentSlug, { kind: 'document' }, appUrl),
+          appUrl,
+          supabaseUrl,
+          year
+        })
+      )
     }
 
     default: {
@@ -534,7 +642,9 @@ export async function updateSupabaseEmailStatuses(
     return
   }
 
-  const updateData: Record<string, unknown> = { status: update.status }
+  const updateData: Database['public']['Tables']['email_queue']['Update'] = {
+    status: update.status
+  }
   if (update.sent_at) updateData.sent_at = update.sent_at
   if (update.status === 'sent') updateData.error_message = null
   else if (update.error_message) updateData.error_message = maskEmailsIn(update.error_message)
@@ -585,8 +695,8 @@ export async function recordEmailBounce({
   const { data, error } = await client.rpc('record_email_bounce', {
     p_email: email,
     p_bounce_type: bounce_type,
-    p_provider: provider || null,
-    p_reason: reason ? maskEmailsIn(reason) : null
+    p_provider: provider || undefined,
+    p_reason: reason ? maskEmailsIn(reason) : undefined
   })
   if (error) throw new Error('record_email_bounce failed', { cause: error })
 

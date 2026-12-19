@@ -13,7 +13,7 @@ RUN rm -rf /var/lib/apt/lists/* && \
   apt-get update && apt-get install -y --no-install-recommends \
   ca-certificates openssl && rm -rf /var/lib/apt/lists/*
 
-# Backend closure: root + email-templates + pad-url + doc-diff + hocuspocus.server. Stub package.json for
+# Backend closure: root + email-templates + pad-url + app-trust + doc-diff + hocuspocus.server. Stub package.json for
 # other workspaces so lockfile resolution succeeds without copying their source.
 COPY package.json bun.lock* bunfig.toml ./
 # bun patch files: the install applies them through patchedDependencies.
@@ -25,6 +25,7 @@ COPY patches ./patches
 COPY tsconfig.base.json tsup.base.ts ./
 COPY packages/email-templates ./packages/email-templates
 COPY packages/pad-url ./packages/pad-url
+COPY packages/app-trust ./packages/app-trust
 COPY packages/doc-diff ./packages/doc-diff
 # floating-popover/floating-tooltip are bundled into hypermultimedia's dist (not external) — need source + build before line below.
 COPY packages/floating-popover ./packages/floating-popover
@@ -49,6 +50,7 @@ COPY extensions/extension-inline-code ./extensions/extension-inline-code/
 COPY extensions/extension-mermaid/package.json ./extensions/extension-mermaid/
 COPY extensions/extension-placeholder/package.json ./extensions/extension-placeholder/
 COPY packages/supabase/package.json ./packages/supabase/
+COPY packages/supabase/types ./packages/supabase/types
 COPY apps/webapp/package.json ./apps/webapp/
 
 # Dev install + build dist/, then prune — production-only install cannot run tsup.

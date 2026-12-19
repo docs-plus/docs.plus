@@ -38,6 +38,7 @@ interface TimelineRowFixture {
   commitMessage?: string | null
   trigger?: VersionTrigger | null
   triggeredBy?: string | null
+  viaApp?: string | null
   contributors?: string[]
   /** Supports valid `SectionPrints`, `null`, or arbitrary malformed JSONB for guard tests. */
   sectionPrints: unknown
@@ -240,6 +241,7 @@ const makeTimelinePrisma = (
             commitMessage: r.commitMessage ?? null,
             trigger: r.trigger ?? 'websocket',
             triggeredBy: r.triggeredBy ?? null,
+            viaApp: r.viaApp ?? null,
             contributors: r.contributors ?? [],
             hasPrints: extracted.hasPrints,
             printVersion: extracted.printVersion,
@@ -272,6 +274,7 @@ const makeTimelinePrisma = (
           commitMessage: r.commitMessage ?? null,
           trigger: r.trigger ?? 'websocket',
           triggeredBy: r.triggeredBy ?? null,
+          viaApp: r.viaApp ?? null,
           contributors: r.contributors ?? [],
           hasPrints: extracted.hasPrints,
           printVersion: extracted.printVersion,
@@ -1683,5 +1686,156 @@ describe('dispatchHistorySectionStateless (eviction, visitor access, cooldown, e
       response: null,
       error: HISTORY_FAILED
     })
+  })
+})
+
+describe('section-timeline post-cache viewer AI provenance masking (#899)', () => {
+  test('projects viaApp post-cache on BOTH page 1 and page 2 without cross-viewer brand leaks or redundant Supabase calls', async () => {
+    const authorA = 'author-a'
+    const viewerB = 'viewer-b'
+    const rows: TimelineRowFixture[] = [
+      {
+        documentId: 'doc-mask',
+        version: 4,
+        createdAt: atSec(40),
+        trigger: 'mcp',
+        triggeredBy: authorA,
+        viaApp: 'Claude',
+        contributors: [authorA],
+        sectionPrints: prints({ h1: 'p4' })
+      },
+      {
+        documentId: 'doc-mask',
+        version: 3,
+        createdAt: atSec(30),
+        trigger: 'websocket',
+        triggeredBy: viewerB,
+        viaApp: null,
+        contributors: [viewerB],
+        sectionPrints: prints({ h1: 'p3' })
+      },
+      {
+        documentId: 'doc-mask',
+        version: 2,
+        createdAt: atSec(20),
+        trigger: 'mcp',
+        triggeredBy: authorA,
+        viaApp: 'ChatGPT',
+        contributors: [authorA],
+        sectionPrints: prints({ h1: 'p2' })
+      },
+      {
+        documentId: 'doc-mask',
+        version: 1,
+        createdAt: atSec(10),
+        trigger: 'websocket',
+        triggeredBy: authorA,
+        viaApp: null,
+        contributors: [authorA],
+        sectionPrints: prints({ h1: 'p1' })
+      }
+    ]
+
+    const { prisma, stats, sqls } = makeTimelinePrisma(rows)
+    const maskLookups: string[][] = []
+    const reader = createHistorySectionReader({
+      prisma,
+      timelineCache: createSectionTimelineCache(),
+      loadMaskedAiAuthorIds: async (userIds) => {
+        maskLookups.push([...userIds])
+        return new Set([authorA])
+      }
+    })
+
+    // 1. Author A warms page 1 cache: sees own verified brands with ZERO mask preference queries.
+    const authorP1 = (await reader.handle(
+      { mode: 'section-timeline', documentId: 'doc-mask', tocId: 'h1' },
+      { connection: {}, userId: authorA, arrivedAt: null, enabled: true }
+    )) as HistorySectionTimelineReply
+    expect(sqls[0]).toContain('d."viaApp"')
+    expect(authorP1.entries.map((e) => [e.version, e.viaApp])).toEqual([
+      [4, 'Claude'],
+      [3, null],
+      [2, 'ChatGPT']
+    ])
+    expect(maskLookups).toEqual([])
+    expect(stats.timelineQueries).toBe(1)
+
+    // 2. Viewer B hits the exact same page 1 cache entry: masked to 'AI', zero extra SQL query.
+    const viewerP1 = (await reader.handle(
+      { mode: 'section-timeline', documentId: 'doc-mask', tocId: 'h1' },
+      { connection: {}, userId: viewerB, arrivedAt: null, enabled: true }
+    )) as HistorySectionTimelineReply
+    expect(viewerP1.entries.map((e) => [e.version, e.viaApp])).toEqual([
+      [4, 'AI'],
+      [3, null],
+      [2, 'AI']
+    ])
+    expect(stats.timelineQueries).toBe(1)
+    expect(maskLookups).toEqual([[authorA]])
+
+    // 3. Viewer B warms page 2 cache (`beforeVersion: 3`): sees 'AI', SQL selects `d."viaApp"`.
+    const viewerP2 = (await reader.handle(
+      { mode: 'section-timeline', documentId: 'doc-mask', tocId: 'h1', beforeVersion: 3 },
+      { connection: {}, userId: viewerB, arrivedAt: null, enabled: true }
+    )) as HistorySectionTimelineReply
+    expect(sqls[1]).toContain('d."viaApp"')
+    expect(viewerP2.entries.map((e) => [e.version, e.viaApp])).toEqual([[2, 'AI']])
+    expect(stats.timelineQueries).toBe(2)
+
+    // 4. Author A hits the exact same page 2 cache entry: STILL sees own 'ChatGPT' brand!
+    const authorP2 = (await reader.handle(
+      { mode: 'section-timeline', documentId: 'doc-mask', tocId: 'h1', beforeVersion: 3 },
+      { connection: {}, userId: authorA, arrivedAt: null, enabled: true }
+    )) as HistorySectionTimelineReply
+    expect(authorP2.entries.map((e) => [e.version, e.viaApp])).toEqual([[2, 'ChatGPT']])
+    expect(stats.timelineQueries).toBe(2)
+  })
+
+  test('fails closed to AI for non-author viewers when mask preference lookup throws', async () => {
+    const rows: TimelineRowFixture[] = [
+      {
+        documentId: 'doc-fail-closed',
+        version: 2,
+        createdAt: atSec(20),
+        trigger: 'mcp',
+        triggeredBy: 'author-x',
+        viaApp: 'Claude',
+        contributors: ['author-x'],
+        sectionPrints: prints({ h1: 'p2' })
+      },
+      {
+        documentId: 'doc-fail-closed',
+        version: 1,
+        createdAt: atSec(10),
+        trigger: 'websocket',
+        triggeredBy: 'author-x',
+        viaApp: null,
+        contributors: ['author-x'],
+        sectionPrints: prints({ h1: 'p1' })
+      }
+    ]
+
+    const { prisma } = makeTimelinePrisma(rows)
+    const reader = createHistorySectionReader({
+      prisma,
+      timelineCache: createSectionTimelineCache(),
+      loadMaskedAiAuthorIds: async () => {
+        throw new Error('supabase timeout')
+      }
+    })
+
+    const anonReply = (await reader.handle(
+      { mode: 'section-timeline', documentId: 'doc-fail-closed', tocId: 'h1' },
+      { connection: {}, userId: null, arrivedAt: null, enabled: true }
+    )) as HistorySectionTimelineReply
+    expect(anonReply.entries.map((e) => [e.version, e.viaApp])).toEqual([[2, 'AI']])
+
+    // Author still sees their own brand even while Supabase mask lookup is down.
+    const authorReply = (await reader.handle(
+      { mode: 'section-timeline', documentId: 'doc-fail-closed', tocId: 'h1' },
+      { connection: {}, userId: 'author-x', arrivedAt: null, enabled: true }
+    )) as HistorySectionTimelineReply
+    expect(authorReply.entries.map((e) => [e.version, e.viaApp])).toEqual([[2, 'Claude']])
   })
 })

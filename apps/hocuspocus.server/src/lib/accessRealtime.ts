@@ -1,6 +1,6 @@
 import type { Document } from '@hocuspocus/server'
 
-import type { GeneralAccess } from './documentAccess'
+import type { AgentAccessPolicy, GeneralAccess } from './documentAccess'
 import { redisLogger } from './logger'
 import { getRedisPublisher } from './redis'
 
@@ -15,7 +15,15 @@ export type DocumentAccessEvent = {
   // Set only by purgeDocumentFootprint so soft-delete rooms still flush edits on close.
   purged?: boolean
   ownerId: string | null
-  action?: 'access-changed' | 'access-removed' | 'invite-only'
+  action?:
+    | 'access-changed'
+    | 'access-removed'
+    | 'invite-only'
+    | 'settings-changed'
+    | 'ownership-transferred'
+  agentAccessPolicy?: AgentAccessPolicy
+  disableViewerExport?: boolean
+  allowVisitorCopy?: boolean
   userIds?: string[]
   keptUserIds?: string[]
   changedUserIds?: string[]
@@ -131,6 +139,12 @@ const evictConnection = (conn: RoomConnection): void => {
   tryCloseSocket(conn, ACCESS_REMOVED_CLOSE_CODE, ACCESS_REMOVED_CLOSE_REASON)
 }
 
+const reconnectConnection = (conn: RoomConnection, readOnly?: boolean): void => {
+  evictedConnections.add(conn)
+  if (typeof readOnly === 'boolean') conn.readOnly = readOnly
+  tryCloseSocket(conn, ACCESS_CHANGED_CLOSE_CODE, ACCESS_CHANGED_CLOSE_REASON)
+}
+
 /** Applies access updates, targeted 4410 reconnects, or 4409 evictions on local sockets. */
 export function handleDocumentAccessEvent(
   document: Document,
@@ -155,42 +169,83 @@ export function handleDocumentAccessEvent(
     return
   }
 
-  if (data.action === 'access-removed') {
-    const targets = data.userIds ? new Set(data.userIds) : null
-    forEachNonOwnerTarget(document, data.ownerId, targets, evictConnection)
-    redisLogger.info({ documentId, targeted: Boolean(targets) }, 'Evicted removed document sockets')
-    return
-  }
-
-  if (data.action === 'invite-only') {
-    const kept = new Set<string>(data.keptUserIds ?? [])
-    if (data.ownerId) kept.add(data.ownerId)
-    const changed = data.changedUserIds ? new Set<string>(data.changedUserIds) : null
-
-    forEachNonOwnerTarget(document, data.ownerId, null, (conn, sub) => {
-      if (typeof sub !== 'string' || !kept.has(sub)) {
-        evictConnection(conn)
+  if (data.action !== undefined) {
+    switch (data.action) {
+      case 'settings-changed': {
+        const frame: Record<string, unknown> = { type: 'settings' }
+        if (data.agentAccessPolicy !== undefined) frame.agentAccessPolicy = data.agentAccessPolicy
+        if (typeof data.disableViewerExport === 'boolean') {
+          frame.disableViewerExport = data.disableViewerExport
+        }
+        if (typeof data.allowVisitorCopy === 'boolean') {
+          frame.allowVisitorCopy = data.allowVisitorCopy
+        }
+        sendToLocalConnections(document, frame)
+        redisLogger.info({ documentId }, 'Broadcast document settings update')
         return
       }
-      if (!changed || changed.has(sub)) {
-        evictedConnections.add(conn)
-        conn.readOnly = true
-        tryCloseSocket(conn, ACCESS_CHANGED_CLOSE_CODE, ACCESS_CHANGED_CLOSE_REASON)
-      }
-    })
-    redisLogger.info({ documentId, keptCount: kept.size }, 'Applied invite-only transition')
-    return
-  }
 
-  if (data.action === 'access-changed') {
-    const targets = data.userIds ? new Set(data.userIds) : null
-    forEachNonOwnerTarget(document, data.ownerId, targets, (conn) => {
-      evictedConnections.add(conn)
-      if (typeof data.readOnly === 'boolean') conn.readOnly = data.readOnly
-      tryCloseSocket(conn, ACCESS_CHANGED_CLOSE_CODE, ACCESS_CHANGED_CLOSE_REASON)
-    })
-    redisLogger.info({ documentId, targeted: Boolean(targets) }, 'Closed sockets for access change')
-    return
+      case 'access-removed': {
+        const targets = data.userIds ? new Set(data.userIds) : null
+        forEachNonOwnerTarget(document, data.ownerId, targets, evictConnection)
+        redisLogger.info(
+          { documentId, targeted: Boolean(targets) },
+          'Evicted removed document sockets'
+        )
+        return
+      }
+
+      case 'invite-only': {
+        const kept = new Set<string>(data.keptUserIds ?? [])
+        if (data.ownerId) kept.add(data.ownerId)
+        const changed = data.changedUserIds ? new Set<string>(data.changedUserIds) : null
+
+        forEachNonOwnerTarget(document, data.ownerId, null, (conn, sub) => {
+          if (typeof sub !== 'string' || !kept.has(sub)) {
+            evictConnection(conn)
+            return
+          }
+          if (!changed || changed.has(sub)) reconnectConnection(conn, true)
+        })
+        redisLogger.info({ documentId, keptCount: kept.size }, 'Applied invite-only transition')
+        return
+      }
+
+      case 'ownership-transferred': {
+        // Targets both former and new owners so open tabs re-authenticate with updated ownership.
+        const targets = new Set<string>(data.userIds ?? [])
+        if (data.ownerId) targets.add(data.ownerId)
+        if (targets.size === 0) return
+
+        for (const conn of document.getConnections()) {
+          const sub = conn.context?.user?.sub
+          if (typeof sub !== 'string' || !targets.has(sub)) continue
+          reconnectConnection(conn)
+        }
+        redisLogger.info(
+          { documentId, targetCount: targets.size },
+          'Closed sockets for ownership transfer'
+        )
+        return
+      }
+
+      case 'access-changed': {
+        const targets = data.userIds ? new Set(data.userIds) : null
+        forEachNonOwnerTarget(document, data.ownerId, targets, (conn) =>
+          reconnectConnection(conn, data.readOnly)
+        )
+        redisLogger.info(
+          { documentId, targeted: Boolean(targets) },
+          'Closed sockets for access change'
+        )
+        return
+      }
+
+      default: {
+        const _exhaustive: never = data.action
+        return _exhaustive
+      }
+    }
   }
 
   if (typeof data.readOnly === 'boolean') {
@@ -199,10 +254,7 @@ export function handleDocumentAccessEvent(
     for (const conn of document.getConnections()) {
       const isAffected = data.ownerId == null || conn.context?.user?.sub !== data.ownerId
       conn.readOnly = readOnly && isAffected
-      if (isAffected && data.isPrivate !== true) {
-        evictedConnections.add(conn)
-        tryCloseSocket(conn, ACCESS_CHANGED_CLOSE_CODE, ACCESS_CHANGED_CLOSE_REASON)
-      }
+      if (isAffected && data.isPrivate !== true) reconnectConnection(conn)
     }
   }
 

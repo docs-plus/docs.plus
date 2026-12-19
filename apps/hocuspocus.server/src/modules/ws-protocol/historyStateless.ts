@@ -440,13 +440,15 @@ export async function handleHistoryStateless(
       return
     }
 
+    const viewerUserId = signedInUserId(connection)
     await runGuardedAsync({
       isEvicted,
       work: () =>
         ports.historyRead.listVersions({
           documentId: canonicalId,
           beforeVersion: echo.beforeVersion,
-          since: echo.since
+          since: echo.since,
+          ...(viewerUserId ? { viewerUserId } : {})
         }),
       onEvicted: sendUnauthorized,
       onError: onReadError,

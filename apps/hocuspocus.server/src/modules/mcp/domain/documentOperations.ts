@@ -12,6 +12,7 @@ import {
 } from '../../document-content/domain/sections'
 import { findUniqueText, jsonTextRuns } from '../../document-content/domain/textRuns'
 import {
+  type ApplyActor,
   MAX_CONTENT_DEPTH,
   MAX_CONTENT_NODES,
   type TiptapDocJson,
@@ -263,7 +264,12 @@ const mapWriteOutcome = (
  */
 export const createDocumentOperations = (ports: DocumentOperationsPorts): DocumentOperations => {
   const { caller, requestId } = ports
-  const actor = { sub: caller.sub, email: caller.email }
+  const baseActor: ApplyActor = { sub: caller.sub, email: caller.email }
+  const resolveActor = async (): Promise<ApplyActor> => {
+    if (!ports.resolveViaApp) return baseActor
+    const viaApp = await ports.resolveViaApp()
+    return { ...baseActor, viaApp }
+  }
 
   // Checked before the write too: a refusal inside the applier has already
   // loaded a cold collab room, and its unload stores an unnamed version row.
@@ -333,7 +339,7 @@ export const createDocumentOperations = (ports: DocumentOperationsPorts): Docume
             type: 'doc',
             content: [titleHeading(name), ...(fragment?.doc.content ?? [])]
           },
-          actor,
+          actor: await resolveActor(),
           isPrivate
         })
       } catch (error) {
@@ -499,7 +505,7 @@ export const createDocumentOperations = (ports: DocumentOperationsPorts): Docume
         documentId: doc.documentId,
         mode: 'append',
         content: parsed.value.doc,
-        actor,
+        actor: await resolveActor(),
         requestId
       })
       return mapWriteOutcome(outcome, doc, 'Appended to', { downgraded: parsed.value.downgraded })
@@ -561,7 +567,7 @@ export const createDocumentOperations = (ports: DocumentOperationsPorts): Docume
         from,
         to,
         content: fragment.doc,
-        actor,
+        actor: await resolveActor(),
         requestId
       })
       return mapWriteOutcome(outcome, doc, 'Edited blocks in', {
@@ -602,7 +608,7 @@ export const createDocumentOperations = (ports: DocumentOperationsPorts): Docume
         rev,
         oldText,
         newText,
-        actor,
+        actor: await resolveActor(),
         requestId
       })
       return mapWriteOutcome(outcome, doc, 'Replaced text in', { field: 'old_text' })
@@ -627,7 +633,7 @@ export const createDocumentOperations = (ports: DocumentOperationsPorts): Docume
         rev,
         from: from - 1,
         to: after,
-        actor,
+        actor: await resolveActor(),
         requestId
       })
       return mapWriteOutcome(outcome, doc, 'Moved a block in', { field: 'from', reread: true })
@@ -651,7 +657,7 @@ export const createDocumentOperations = (ports: DocumentOperationsPorts): Docume
         rev,
         keep: plan.keep,
         content: { type: 'doc', content: plan.content },
-        actor,
+        actor: await resolveActor(),
         requestId
       })
       return mapWriteOutcome(outcome, doc, 'Rewrote a section in', {

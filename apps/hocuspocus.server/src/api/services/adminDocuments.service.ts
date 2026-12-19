@@ -7,8 +7,8 @@ import {
 import { transitionDocumentAccess } from '../../lib/documentAccessTransactions'
 import { isServiceUnavailableError } from '../../lib/errors'
 import { adminLogger } from '../../lib/logger'
+import type { AppSupabaseClient } from '../../lib/supabase'
 import { parseSupabaseArray, supabaseUsersArraySchema } from '../../schemas/supabase.schema'
-import type { AdminSupabaseClient } from '../utils/supabase'
 import { LARGE_HEAD_BYTES } from './adminStats.service'
 import { purgeDocumentFootprint } from './documentPurge.service'
 
@@ -33,7 +33,7 @@ function sanitizeSearch(input: string): string {
 }
 
 async function resolveOwnerIdsForSearch(
-  supabase: AdminSupabaseClient | null,
+  supabase: AppSupabaseClient | null,
   search: string
 ): Promise<string[]> {
   if (!supabase || !search.trim()) return []
@@ -55,7 +55,7 @@ async function resolveOwnerIdsForSearch(
 
 export async function listDocuments(
   prisma: PrismaClient,
-  supabase: AdminSupabaseClient | null,
+  supabase: AppSupabaseClient | null,
   params: ListDocumentsParams
 ) {
   const { page, limit, sortBy, sortDir, search, status, ownerId } = params
@@ -193,12 +193,7 @@ export async function listDocuments(
     if (memberError) {
       adminLogger.error({ err: memberError }, 'RPC admin_get_document_member_counts failed')
     } else if (Array.isArray(memberData)) {
-      const memberMap = new Map(
-        memberData.map((row: { document_id: string; member_count: number }) => [
-          row.document_id,
-          row.member_count
-        ])
-      )
+      const memberMap = new Map(memberData.map((row) => [row.document_id, row.member_count]))
       docsWithDefaults.forEach((doc) => {
         const count = memberMap.get(doc.documentId)
         if (count !== undefined) doc.memberCount = count
@@ -214,13 +209,10 @@ export async function listDocuments(
       adminLogger.error({ err: viewError }, 'RPC get_document_view_stats_batch failed')
     } else if (Array.isArray(viewData)) {
       const statsMap = new Map(
-        (
-          viewData as {
-            document_slug: string
-            views_7d: number
-            unique_users_7d: number
-          }[]
-        ).map((s) => [s.document_slug, { views7d: s.views_7d, uniqueUsers7d: s.unique_users_7d }])
+        viewData.map((s) => [
+          s.document_slug,
+          { views7d: s.views_7d, uniqueUsers7d: s.unique_users_7d }
+        ])
       )
       docsWithDefaults.forEach((doc) => {
         const stats = statsMap.get(doc.documentId.toLowerCase())
@@ -242,7 +234,7 @@ export async function listDocuments(
 
 export async function getDocumentDetail(
   prisma: PrismaClient,
-  supabase: AdminSupabaseClient | null,
+  supabase: AppSupabaseClient | null,
   slug: string
 ) {
   const doc = await prisma.documentMetadata.findUnique({
@@ -510,7 +502,7 @@ export async function updateDocumentFlags(
 
 export async function getDocumentDeletionImpact(
   prisma: PrismaClient,
-  supabase: AdminSupabaseClient | null,
+  supabase: AppSupabaseClient | null,
   id: number
 ) {
   const document = await prisma.documentMetadata.findUnique({
@@ -595,7 +587,7 @@ export async function getDocumentDeletionImpact(
 
 export async function deleteDocument(
   prisma: PrismaClient,
-  supabase: AdminSupabaseClient | null,
+  supabase: AppSupabaseClient | null,
   id: number,
   confirmSlug: unknown
 ) {
