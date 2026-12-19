@@ -21,12 +21,13 @@ import { PUBLISHABLE_EXTENSION_DIRS } from './publishable-extensions'
 const ROOT = resolve(import.meta.dir, '..')
 const STAMP = resolve(ROOT, 'node_modules/.docsplus-install-stamp')
 
-const enginesBun = (
+const engines = (
   JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8')) as {
-    engines?: { bun?: string }
+    engines?: { bun?: string; node?: string }
   }
-).engines?.bun
-const REQUIRED_BUN = (enginesBun?.replace(/^[^0-9]*/, '') || '1.3.7') as string
+).engines
+const REQUIRED_BUN = engines?.bun?.replace(/^[^0-9]*/, '') || '1.4.0'
+const REQUIRED_NODE = engines?.node?.replace(/^[^0-9]*/, '') || '24.11.0'
 
 function fail(msg: string, hint?: string): never {
   console.error(`✗ ${msg}`)
@@ -38,13 +39,51 @@ function note(msg: string) {
   console.log(`• ${msg}`)
 }
 
-function bunTooOld(current: string, required: string): boolean {
+function versionTooOld(current: string, required: string): boolean {
   const a = current.split('.').map(Number)
   const b = required.split('.').map(Number)
   for (let i = 0; i < 3; i++) {
     if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) < (b[i] ?? 0)
   }
   return false
+}
+
+function readNodeVersion(): string | null {
+  try {
+    const proc = Bun.spawnSync(['node', '--version'], {
+      cwd: ROOT,
+      stdout: 'pipe',
+      stderr: 'pipe'
+    })
+    if (proc.exitCode !== 0) return null
+    return (
+      proc.stdout
+        .toString()
+        .trim()
+        .match(/v?(\d+\.\d+\.\d+)/)?.[1] ?? null
+    )
+  } catch {
+    return null
+  }
+}
+
+function ensureRuntimes(): void {
+  if (versionTooOld(Bun.version, REQUIRED_BUN)) {
+    fail(`Bun v${Bun.version} < v${REQUIRED_BUN}`, 'curl -fsSL https://bun.sh/install | bash')
+  }
+  const nodeVersion = readNodeVersion()
+  if (!nodeVersion) {
+    fail(
+      `Node.js not found (required: >=${REQUIRED_NODE})`,
+      'Install Node.js from https://nodejs.org/ (Next.js and tooling binaries run on Node)'
+    )
+  }
+  if (versionTooOld(nodeVersion, REQUIRED_NODE)) {
+    fail(
+      `Node.js v${nodeVersion} < v${REQUIRED_NODE}`,
+      `Upgrade Node.js to >=${REQUIRED_NODE}: https://nodejs.org/`
+    )
+  }
 }
 
 async function portOpen(port: number, ms = 400): Promise<boolean> {
@@ -181,9 +220,6 @@ async function ensureEnv(): Promise<void> {
 }
 
 async function ensureInstall(): Promise<void> {
-  if (bunTooOld(Bun.version, REQUIRED_BUN)) {
-    fail(`Bun v${Bun.version} < v${REQUIRED_BUN}`, 'curl -fsSL https://bun.sh/install | bash')
-  }
   if (!needsInstall()) return
   note('bun install…')
   if ((await sh(['bun', 'install'])) !== 0) fail('bun install failed')
@@ -299,6 +335,7 @@ async function main() {
   const t0 = performance.now()
   console.log('docs.plus preflight')
 
+  ensureRuntimes()
   await ensureEnv()
   await ensureInstall()
   await ensureInfra()

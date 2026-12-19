@@ -14,7 +14,7 @@ const engines = (
     engines?: { bun?: string; node?: string }
   }
 ).engines
-const REQUIRED_BUN_VERSION = engines?.bun?.replace(/^[^0-9]*/, '') || '1.3.7'
+const REQUIRED_BUN_VERSION = engines?.bun?.replace(/^[^0-9]*/, '') || '1.4.0'
 const REQUIRED_NODE_VERSION = engines?.node?.replace(/^[^0-9]*/, '') || '24.11.0'
 
 const REQUIRED_PORTS = [
@@ -139,26 +139,36 @@ async function checkNodeVersion(): Promise<CheckResult> {
   if (!result.success) {
     return {
       name: 'Node.js Version',
-      status: 'warn',
-      message: 'Not installed (optional, Bun is primary runtime)'
+      status: 'fail',
+      message: `Not installed (required: >=${REQUIRED_NODE_VERSION})`,
+      details: 'Install Node.js from https://nodejs.org/ (Next.js and tooling binaries run on Node)'
     }
   }
 
-  const version = result.output.replace('v', '')
+  const version = result.output.match(/v?(\d+\.\d+\.\d+)/)?.[1]
+
+  if (!version) {
+    return {
+      name: 'Node.js Version',
+      status: 'fail',
+      message: `Could not parse version (${result.output || 'empty output'})`,
+      details: `Install Node.js >=${REQUIRED_NODE_VERSION}: https://nodejs.org/`
+    }
+  }
 
   if (compareVersions(version, REQUIRED_NODE_VERSION) >= 0) {
     return {
       name: 'Node.js Version',
       status: 'pass',
-      message: `v${version} (fallback runtime)`
+      message: `v${version} (required: >=${REQUIRED_NODE_VERSION})`
     }
   }
 
   return {
     name: 'Node.js Version',
-    status: 'warn',
-    message: `v${version} is below v${REQUIRED_NODE_VERSION}`,
-    details: 'Some tools may require newer Node.js'
+    status: 'fail',
+    message: `v${version} is below required v${REQUIRED_NODE_VERSION}`,
+    details: `Upgrade Node.js to >=${REQUIRED_NODE_VERSION}: https://nodejs.org/`
   }
 }
 
