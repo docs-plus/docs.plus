@@ -44,7 +44,7 @@ Apply the SQL by hand in the Supabase SQL editor. There is no deploy pipeline fo
 
 - Run `packages/supabase/scripts/00-bootstrap.sql` first.
 - Then run the remaining numbered files in name order.
-- **Skip three files. They are not schema:** `idea.sql`, `cleanup-orphan-chat-media.sql`, and `30-seed-car-conversation.sql`.
+- **Skip four files. They are not schema:** `idea.sql`, `cleanup-orphan-chat-media.sql`, `check-grants.sql` (a read-only grant guard), and `30-seed-car-conversation.sql`.
 
 Next step: keep a note of which file you reached. A partial apply leaves features silently missing rather than failing loudly.
 
@@ -111,20 +111,21 @@ You need three hosts. The editor host is `<APP_HOST>`. The backend host is `<API
 
 Traefik answers the HTTP challenge, so ports 80 and 443 must be reachable from the internet before you start.
 
-Then edit the hard-coded hostname lines in `docker-compose.prod.yml`. Search for `Host(`. There are eight in the compose file:
+Then edit the hard-coded hostname lines in `docker-compose.prod.yml`. Search for `Host(`. There are nine router rules in the compose file:
 
-| Line | Currently                                                        | Serves                   | Replace with   |
-| ---- | ---------------------------------------------------------------- | ------------------------ | -------------- |
-| 228  | `prodback.docs.plus` and `/api`                                  | The REST API             | `<API_HOST>`   |
-| 235  | `prodback.docs.plus` and `/api/admin`                            | The admin API            | `<API_HOST>`   |
-| 241  | `prodback.docs.plus` and `/health`                               | Health checks            | `<API_HOST>`   |
-| 247  | `prodback.docs.plus` and `/.well-known/oauth-protected-resource` | MCP sign-in metadata     | `<API_HOST>`   |
-| 254  | `prodback.docs.plus` and `/api/mcp`                              | The MCP server           | `<API_HOST>`   |
-| 363  | `prodback.docs.plus` and `/websocket`                            | The collaboration socket | `<API_HOST>`   |
-| 570  | `docs.plus` and one alias                                        | The editor               | `<APP_HOST>`   |
-| 652  | `admin.docs.plus`                                                | The admin dashboard      | `<ADMIN_HOST>` |
+| Line | Currently                                                        | Serves                    | Replace with   |
+| ---- | ---------------------------------------------------------------- | ------------------------- | -------------- |
+| 228  | `prodback.docs.plus` and `/api`                                  | The REST API              | `<API_HOST>`   |
+| 235  | `prodback.docs.plus` and `/api/admin`                            | The admin API             | `<API_HOST>`   |
+| 243  | `admin.docs.plus` and `/api/admin`                               | The same-origin admin API | `<ADMIN_HOST>` |
+| 249  | `prodback.docs.plus` and `/health`                               | Health checks             | `<API_HOST>`   |
+| 255  | `prodback.docs.plus` and `/.well-known/oauth-protected-resource` | MCP sign-in metadata      | `<API_HOST>`   |
+| 262  | `prodback.docs.plus` and `/api/mcp`                              | The MCP server            | `<API_HOST>`   |
+| 371  | `prodback.docs.plus` and `/websocket`                            | The collaboration socket  | `<API_HOST>`   |
+| 578  | `docs.plus` and one alias                                        | The editor                | `<APP_HOST>`   |
+| 660  | `admin.docs.plus`                                                | The admin dashboard       | `<ADMIN_HOST>` |
 
-On line 570, replace the whole rule with one ``Host(`<APP_HOST>`)``, and delete the `new.docs.plus` alias. Traefik asks for one certificate that covers every host in a rule, so a host you do not own makes that request fail.
+On line 578, replace the whole rule with one ``Host(`<APP_HOST>`)``, and delete the `new.docs.plus` alias. Traefik asks for one certificate that covers every host in a rule, so a host you do not own makes that request fail.
 
 No environment variable covers these, so skipping this step means nothing routes.
 

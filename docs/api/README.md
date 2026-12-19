@@ -35,7 +35,7 @@ docker compose -f docker-compose.prod.yml --env-file .env.production exec -T res
   bun -e "fetch('http://localhost:4000/openapi.json').then(r => r.text()).then(console.log)" > openapi.json
 ```
 
-Your public API host does not serve the spec. The shipped Traefik rules route only `/api` and `/health` there. Publishing `/openapi.json` or `/docs` is a proxy routing change, not a code change.
+Your public API host does not serve `/openapi.json` or `/docs`, and both stay local and internal only ([#168](https://github.com/docs-plus/docs.plus/issues/168)). The OpenAPI document currently bundles `/api/admin/*` and `GET /metrics`, so public exposure requires a separate public-only spec build.
 
 Use the spec for request and response shapes. Use these pages for behaviour: what a status code guarantees, whether a call is safe to retry, and what one write costs.
 

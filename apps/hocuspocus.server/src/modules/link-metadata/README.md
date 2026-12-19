@@ -42,7 +42,7 @@ A docs.plus pad link can be scraped like any page, and its card holds the pad's 
 - **`forgetPad(slugKey)`** sets a new token, in one `SET … EX` with a 48 h TTL. Every entry under the old token is then never read, and expires by its own TTL. A scrape in flight read the old token, so its late write lands where nobody reads. It never rejects: a failure logs the key, and the cards expire by TTL.
 - **The token outlives every entry.** Its 48 h TTL is twice the longest entry TTL. When it lapses back to `0`, the `0` entries written before the first `forgetPad` are long gone.
 - **A redirect into a pad is not cached.** The html stage returns the final URL. When that URL is a pad and the request was not the same pad, the card is answered and not stored.
-- **The host calls it** through `src/lib/padLinkCards.ts`, which normalizes the stored slug, after a write turns a pad Private, moves it to Trash or erases it. No server write renames a slug. The worker binds no forgetter, so a reaper purge changes nothing; the earlier move to Trash already did.
+- **The host calls it** through `src/lib/padLinkCards.ts` (`forgetPadCards` or `forgetPadCardsForSlugs`), which normalizes each slug. Writes call it after narrowing access, moving a pad to Trash, erasing it, or renaming its slug (`renameDocumentSlug`, covering the current slug and all `DocumentSlugAlias` rows). The worker binds no forgetter, so a reaper purge changes nothing; the earlier move to Trash already did.
 
 ## Favicons
 

@@ -5,7 +5,7 @@
 
 The REST API runs from `src/index.ts` on a Hono app. This document covers the HTTP surface only. For the three-process architecture and environment variables, see [Readme.md](./Readme.md) and [ENV.md](./ENV.md). For the WebSocket protocol, see [WebSocket API](#websocket-api).
 
-**Machine-readable spec.** The same surface is published as OpenAPI 3.1 at `GET /openapi.json`, with Swagger UI at `GET /docs` (`src/modules/openapi/`). Request schemas are generated from the live zod schemas, so they cannot drift from validation. Traefik routes only `/api`, `/health` and the MCP resource metadata prefix, so both paths are reachable in local and internal environments but **not** on the public edge. Publishing them is a routing decision, not a code change.
+**Machine-readable spec.** The same surface is published as OpenAPI 3.1 at `GET /openapi.json`, with Swagger UI at `GET /docs` (`src/modules/openapi/`). Request schemas are generated from the live zod schemas, so they cannot drift from validation. Both paths stay local and internal only ([#168](https://github.com/docs-plus/docs.plus/issues/168)). Traefik does not route them to the public edge because the OpenAPI document bundles `/api/admin/*` and `GET /metrics`. Public exposure requires a separate public-only spec build.
 
 ## Contents
 
@@ -31,16 +31,16 @@ The REST API runs from `src/index.ts` on a Hono app. This document covers the HT
 
 Three schemes apply, by route group:
 
-| Scheme                                | Used by                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Header                                                                    |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| None                                  | `/`, `/health/*`, `/openapi.json`, `/docs`, `GET /api/plugins/hypermultimedia/:documentId/:mediaId`, `DELETE /api/plugins/hypermultimedia/session`, `GET /api/documents/:documentId/card.png`, `POST /api/documents/invites/preview`, `POST /api/web-vitals`, `/api/metadata`, `GET /api/metadata/icon`, `GET /api/metadata/image`, `GET /api/metadata/archive`, `GET`/`POST /api/email/unsubscribe`, `GET /api/email/health`, `GET /api/email/status`, `POST /api/email/validate`                                                                                                                                                                                                                                                                                                                                  | —                                                                         |
-| Optional Supabase user JWT            | `GET /api/documents` (list without `ownerId`), `GET /api/documents/:slug`, `GET /api/documents/:slug/markdown` (public docs only; fails closed with `404` on Private), `GET /api/documents/:docName/hovercard`, `PUT /api/documents/:docId`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | `Authorization: Bearer <jwt>` or `token: <jwt>`                           |
-| Required Supabase user JWT            | Owner lists (`GET /api/documents?ownerId=…`, `?deleted=true`, `?scope=…`), `GET /api/documents/titles`, and `POST /api/documents`. Document lifecycle (`DELETE /:id`, `/:id/restore`, `/:id/duplicate`, `/:id/favorite`, `/:id/opened`, `/:id/permanent`, `POST /trash/purge`, `/trash/restore`). Sharing, settings, and invites (`/:documentId/people`, `general-access`, `invite-only`, `grants/*`, `settings`, `invite-links/*`, `invites/email/*`, `invites/redeem`). Connected-app redirects (`GET /api/connected-apps/redirects`, `/clients/:clientId/redirects`) refuse anonymous users with `403`. Media session (`POST /api/plugins/hypermultimedia/session`) and uploads (`POST /api/plugins/hypermultimedia/:documentId`). Uploads refuse the service-role key because `requireUser` needs a user token. | `Authorization: Bearer <jwt>` or `token: <jwt>`                           |
-| Either of the two above               | `GET /api/documents/:documentId/export`, `POST /api/documents/:documentId/import` — the key passes every document, a user token is checked against the document's privacy and lock                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | `Authorization: Bearer <jwt>`, `token: <jwt>`, or the service-role bearer |
-| Supabase service-role key             | `/api/email/bounce`, `/api/email/preview/:type`, `GET`/`PATCH /api/documents/:documentId/content`, every `/api/documents/:documentId/versions` route, `GET /api/documents/:documentId/changes`, and the `content` / `ownerId` fields on `POST /api/documents`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | `Authorization: Bearer <SUPABASE_SERVICE_ROLE_KEY>`                       |
-| Resend webhook signature              | `POST /api/email/webhooks/resend` — mounted only when `RESEND_WEBHOOK_SECRET` is valid                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | `svix-id`, `svix-timestamp`, `svix-signature`                             |
-| Supabase user JWT + `admin_users` row | `/api/admin/*`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `Authorization: Bearer <jwt>`                                             |
-| Supabase OAuth token with `client_id` | `/api/mcp` — see [MCP connector](#mcp-connector); admin routes refuse these tokens                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | `Authorization: Bearer <jwt>`                                             |
+| Scheme                                | Used by                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | Header                                                                    |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| None                                  | `/`, `/health/*`, `/openapi.json`, `/docs`, `GET /api/plugins/hypermultimedia/:documentId/:mediaId`, `DELETE /api/plugins/hypermultimedia/session`, `GET /api/documents/:documentId/card.png`, `POST /api/documents/invites/preview`, `POST /api/web-vitals`, `/api/metadata`, `GET /api/metadata/icon`, `GET /api/metadata/image`, `GET /api/metadata/archive`, `GET`/`POST /api/email/unsubscribe`, `GET /api/email/health`, `GET /api/email/status`, `POST /api/email/validate`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | —                                                                         |
+| Optional Supabase user JWT            | `GET /api/documents` (list without `ownerId`), `GET /api/documents/:slug`, `GET /api/documents/:slug/markdown` (public docs only; fails closed with `404` on Private), `GET /api/documents/:docName/hovercard`, `PUT /api/documents/:docId`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | `Authorization: Bearer <jwt>` or `token: <jwt>`                           |
+| Required Supabase user JWT            | Owner lists (`GET /api/documents?ownerId=…`, `?deleted=true`, `?scope=…`), `GET /api/documents/titles`, and `POST /api/documents`. Document lifecycle (`DELETE /:id`, `/:id/restore`, `/:id/duplicate`, `/:id/slug/check`, `/:id/slug`, `/:id/favorite`, `/:id/opened`, `/:id/permanent`, `POST /trash/purge`, `/trash/restore`). Sharing, settings, moderation, access requests, ownership transfer, and invites (`/:documentId/people`, `general-access`, `invite-only`, `grants/*`, `settings`, `chat-bans`, `chat-bans/:userId`, `access-requests`, `/:documentId/access-requests*`, `/:documentId/ownership-transfer*`, `invite-links/*`, `invites/email/*`, `invites/redeem`, `invites/decline`). Connected-app redirects (`GET /api/connected-apps/redirects`, `/clients/:clientId/redirects`) refuse anonymous users with `403`. Media session (`POST /api/plugins/hypermultimedia/session`) and uploads (`POST /api/plugins/hypermultimedia/:documentId`). Uploads refuse the service-role key because `requireUser` needs a user token. | `Authorization: Bearer <jwt>` or `token: <jwt>`                           |
+| Either of the two above               | `GET /api/documents/:documentId/export`, `POST /api/documents/:documentId/import` — the key passes every document, a user token is checked against the document's privacy and lock                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | `Authorization: Bearer <jwt>`, `token: <jwt>`, or the service-role bearer |
+| Supabase service-role key             | `/api/email/bounce`, `/api/email/preview/:type`, `GET`/`PATCH /api/documents/:documentId/content`, every `/api/documents/:documentId/versions` route, `GET /api/documents/:documentId/changes`, and the `content` / `ownerId` fields on `POST /api/documents`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | `Authorization: Bearer <SUPABASE_SERVICE_ROLE_KEY>`                       |
+| Resend webhook signature              | `POST /api/email/webhooks/resend` — mounted only when `RESEND_WEBHOOK_SECRET` is valid                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | `svix-id`, `svix-timestamp`, `svix-signature`                             |
+| Supabase user JWT + `admin_users` row | `/api/admin/*`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | `Authorization: Bearer <jwt>`                                             |
+| Supabase OAuth token with `client_id` | `/api/mcp` — see [MCP connector](#mcp-connector); admin routes refuse these tokens                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | `Authorization: Bearer <jwt>`                                             |
 
 > **`GET /api/documents/:slug` auth (shipped — owner-scoped private):** `optionalPadReader` attaches the caller. Public docs return full metadata to anyone; private docs are **owner-only** — anonymous or ownerless-private → `403 { access: 'sign-in-required' }`, signed-in non-owner → `403 { access: 'denied' }`. See the slug access matrix below.
 
@@ -195,8 +195,10 @@ Lists access state, active collaborator grants, named editors, and visitors for 
 
 - Missing or soft-deleted documents return `404 NOT_FOUND`.
 - Invite only documents run `resolveDocumentAccess` and return `403` with `access: 'sign-in-required' | 'denied'` for blocked callers.
-- Returns `generalAccess`, `agentAccessPolicy`, `effectiveRole`, and `grants` (capped at `200` active grants). Each grant carries `userId`, `role`, `profile`, `grantedBy`, `createdAt`, `expiresAt`, and `effectiveRole`.
-- Grant `email` fields, active `inviteLinks`, and `pendingEmailInvites` appear only for `owner` and `full` callers.
+- Returns `generalAccess`, `agentAccessPolicy`, `disableViewerExport`, `allowVisitorCopy`, `effectiveRole`, and `grants` (capped at `200` active grants). Each grant carries `userId`, `role`, `profile`, `grantedBy`, `createdAt`, `expiresAt`, and `effectiveRole`.
+- Grant `email` fields, active `inviteLinks`, `pendingEmailInvites`, `accessRequests`, and `chatBans` appear only for `owner` and `full` callers.
+- Grant `expiresAt` is returned only to `owner`/`full` managers and the grant holder (`null` to other peers).
+- `pendingTransfer` appears strictly for the document owner and the named recipient (`isRecipient: true` for the recipient) and never includes raw `dpt_` tokens.
 - `editors` lists the owner first with `isOwner: true`, then other editors by `lastEditAt` descending.
 - `visitors` appears only when the caller owns the document. Non-owners, including `full` access collaborators, receive `visitorCount` without `visitors`.
 - A failed grant lookup returns `503 AUTH_UNAVAILABLE`. A failed Supabase membership read returns `503 SERVICE_UNAVAILABLE`.
@@ -262,10 +264,11 @@ Atomically switches a document to Invite only. Requires a signed-in non-anonymou
 
 ### PATCH /api/documents/:documentId/grants/:userId
 
-Grants or updates one collaborator role (`full`, `edit`, `comment`, or `view`). Requires a signed-in non-anonymous `owner` or `full` access caller.
+Grants or updates one collaborator role (`full`, `edit`, `comment`, or `view`) and optional `expiresAt`. Requires a signed-in non-anonymous `owner` or `full` access caller.
 
+- Body: `{ "role": "full" | "edit" | "comment" | "view", "expiresAt"?: string | null }`. Omitting `expiresAt` preserves an existing active expiry, and `null` clears it. An ISO-8601 timestamp sets a future expiry up to 365 days ahead (past or out-of-range values return `400 VALIDATION_ERROR`).
 - Never modifies the document owner (`400 BAD_REQUEST`) and enforces the `200` active grants cap.
-- Takes advisory locks, mirrors to `document_access_grants` before writing Prisma, and closes target sockets with `4410`.
+- Takes advisory locks, mirrors to `document_access_grants` (including `expires_at`) before writing Prisma, and closes target sockets with `4410`. Returns `{ documentId, userId, role, effectiveRole, grantedBy, createdAt, expiresAt }`.
 
 ### DELETE /api/documents/:documentId/grants/me
 
@@ -283,10 +286,33 @@ Revokes another user's active grant. Requires a signed-in non-anonymous `owner` 
 
 ### PUT /api/documents/:documentId/settings
 
-Updates owner-only document settings. Body: `{ "agentAccessPolicy": "owner_only" | "collaborators_edit" | "read_only" | "disabled" }`.
+Updates one or more owner-only document settings. Body: `{ "agentAccessPolicy"?: "owner_only" | "collaborators_edit" | "read_only" | "disabled", "disableViewerExport"?: boolean, "allowVisitorCopy"?: boolean }` (at least one field required).
 
 - Refuses open documents with `400 BAD_REQUEST` and non-owners (including `full` access) with `403 FORBIDDEN`.
-- Controls connected AI apps on `/api/mcp`. `owner_only` (default) lets only the owner's apps write or post chat. `collaborators_edit` also allows active `full` and `edit` grant holders. `read_only` blocks all AI writes and chat posts. `disabled` blocks all AI access and hides the document from `find_documents`. All MCP refusals return JSON-RPC `isError: true`, never HTTP `403`.
+- Returns `{ agentAccessPolicy, disableViewerExport, allowVisitorCopy }` and broadcasts a non-disconnecting stateless `settings` update to live room peers.
+- `agentAccessPolicy` controls connected AI apps on `/api/mcp`. `owner_only` (default) lets only the owner's apps write or post chat. `collaborators_edit` also allows active `full` and `edit` grant holders. `read_only` blocks all AI writes and chat posts. `disabled` blocks all AI access and hides the document from `find_documents`. All MCP refusals return JSON-RPC `isError: true`, never HTTP `403`.
+- `disableViewerExport` (`false` by default) blocks `GET /api/documents/:documentId/export` for `view` / `comment` callers and `GET /api/documents/:slug/markdown` on public `view` / `comment` docs (`403 FORBIDDEN`). `edit`, `full`, `owner`, and service-role callers remain unaffected.
+- `allowVisitorCopy` (`true` by default) controls whether `view` / `comment` callers can duplicate a public document (effective only while `disableViewerExport` is `false`).
+
+### GET /api/documents/:documentId/chat-bans
+
+Lists users removed from a document's chat. Requires a signed-in non-anonymous `owner` or `full` access caller. Sends `Cache-Control: private, no-store`.
+
+- Refuses open documents with `400 BAD_REQUEST` and non-managers with `403 FORBIDDEN`.
+- Returns `{ chatBans: [{ userId, bannedBy, createdAt, profile }] }`.
+
+### POST /api/documents/:documentId/chat-bans/:userId
+
+Removes a user from a public document's chat. Requires a signed-in non-anonymous `owner` or `full` access caller.
+
+- Refuses open documents, Invite only documents (use `DELETE /grants/:userId` instead), targeting the document owner, and self-banning with `400 BAD_REQUEST`.
+- Upserts `public.document_chat_bans` via service role and stamps `left_at` on `workspace_members` and `channel_members`. Returns `{ documentId, userId, bannedBy, createdAt }`.
+
+### DELETE /api/documents/:documentId/chat-bans/:userId
+
+Restores a banned user to a document's chat. Requires a signed-in non-anonymous `owner` or `full` access caller.
+
+- Deletes `(document_id, user_id)` from `public.document_chat_bans` (idempotent; allowed even if the document later switched to Invite only). Returns `{ documentId, userId, unbanned: true }`.
 
 ### POST /api/documents/:documentId/invite-links
 
@@ -305,15 +331,57 @@ Revokes the current link for `role` and creates a fresh link id (`10/hr/doc` fai
 
 ### POST /api/documents/invites/preview
 
-Public (`optionalUser`), fail-closed `30/min/IP` rate limit, `Cache-Control: no-store`. Body `{ token }`. Verifies `dpi_` and `dpe_` HMAC tokens in constant time. Invalid, expired, revoked, accepted, or trashed tokens all return one uniform `404`.
+Public (`optionalUser`), fail-closed `30/min/IP` rate limit, `Cache-Control: no-store`. Body `{ token }`. Verifies `dpi_`, `dpe_`, and `dpt_` HMAC tokens in constant time. Invalid, expired, revoked, accepted, declined, cancelled, or trashed tokens all return one uniform `404`. Ownership transfer (`dpt_`) previews return `kind: 'transfer'`, `role: 'owner'`, `email`, `emailMismatch`, and `allowMismatchClaim: false`.
 
 ### POST /api/documents/invites/redeem
 
 Requires a signed-in non-anonymous user (`10/min/user` fail-closed rate limit, `Cache-Control: no-store`). Body `{ token, confirmMismatch?: boolean }`.
 
 - Returns `410 DOCUMENT_UNAVAILABLE` if the target document is trashed or purged.
-- Runs atomically under `pg_advisory_xact_lock` on `(documentId, userId)`.
-- Keeps existing higher or equal grants (`status: "already-granted"`). Blocks old `dpi_` links created on or before a user's grant revocation. Enforces an exact verified email match (`403 EMAIL_MISMATCH_FORBIDDEN`) on `dpe_` Full access invites.
+- Runs atomically under `pg_advisory_xact_lock` on `(documentId, userId)` (or sorted owner/recipient locks for `dpt_`).
+- Keeps existing higher or equal grants (`status: "already-granted"`). Blocks old `dpi_` links created on or before a user's grant revocation. Enforces an exact verified email match (`403 EMAIL_MISMATCH_FORBIDDEN`) on `dpe_` Full access invites and `dpt_` ownership transfers. Redeeming `dpt_` atomically swaps ownership, retains the previous owner at `full` access, broadcasts WebSocket `4410 ownership-transferred`, and emails an acceptance receipt to the previous owner.
+
+### POST /api/documents/invites/decline
+
+Requires a signed-in non-anonymous user (`10/min/user` fail-closed rate limit, `Cache-Control: no-store`). Body `{ token }`. Verifies a `dpt_` ownership transfer token, enforces exact verified email match (`403 EMAIL_MISMATCH_FORBIDDEN`), marks the transfer declined, and emails the owner.
+
+### POST /api/documents/access-requests
+
+Requests access to a locked or read-only owned document by canonical slug or old link name (`requireUser`, non-anonymous, fail-closed `10/hr/user` rate limit, `Cache-Control: private, no-store`). Body: `{ "slug": "...", "requestedRole": "edit" | "comment" | "view", "message"?: "..." }`.
+
+- Returns `404` for missing, trashed, or ownerless open documents, and `409 ALREADY_HAS_ACCESS` when the caller already holds that role or higher. Returns `429 COOLDOWN_ACTIVE` (with `Retry-After` and `cooldownUntil`) during a 7-day decline cooldown, or returns an existing pending request idempotently.
+- Notifies the owner and active `full` managers by bell notification (`?share=requests`) and email. Returns `{ id, status: 'pending', requestedRole, createdAt }`.
+
+### GET /api/documents/:documentId/access-requests
+
+Lists pending access requests oldest-first for `owner` and `full` access callers (`Cache-Control: private, no-store`). Returns `{ accessRequests: [{ id, requesterUserId, requestedRole, message, createdAt, profile, email }] }`.
+
+### POST /api/documents/:documentId/access-requests/:requestId/approve
+
+Approves a pending access request (`owner` or `full` access). Body: `{ "role"?: "full" | "edit" | "comment" | "view" }` (defaults to `requestedRole`). Atomically upserts the grant and Supabase mirror, marks the request approved, notifies the requester, and returns `{ id, documentId, requesterUserId, role, status: 'approved' }`. Returns `409 ALREADY_HANDLED` if already resolved.
+
+### POST /api/documents/:documentId/access-requests/:requestId/decline
+
+Declines a pending access request (`owner` or `full` access), sets a 7-day `cooldownUntil`, emails the requester, and returns `{ id, documentId, status: 'declined', cooldownUntil }`. Returns `409 ALREADY_HANDLED` if already resolved.
+
+### POST /api/documents/:documentId/ownership-transfer
+
+Initiates an accept-required 7-day ownership transfer (`owner`-only, fail-closed `5/hr/user` rate limit, `Cache-Control: private, no-store`). Body: `{ "targetUserId"?: "<uuid>", "email"?: "..." }`.
+
+- Refuses open documents (`400`), non-owners (`403`), self-transfers (`400`), invalid or bounced targets (`400`), and duplicate active transfers (`409 TRANSFER_ALREADY_PENDING`).
+- Emails a worker-signed `/invite#dpt_...` link and never stores `dpt_` in bell notifications or BullMQ payloads. Sends an in-app bell notification pointing to `/:slug` if the recipient already has an account. Returns `{ id, documentId, fromOwnerId, toUserId, toEmail, expiresAt, createdAt }`.
+
+### DELETE /api/documents/:documentId/ownership-transfer
+
+Cancels an active ownership transfer (`owner`-only), stamps `cancelledAt`, emails a cancellation notice to the recipient, and returns `{ cancelled: true }`.
+
+### POST /api/documents/:documentId/ownership-transfer/accept
+
+Accepts the active ownership transfer from inside the pad (`requireUser`, non-anonymous recipient). Enforces exact verified email match (`403 EMAIL_MISMATCH_FORBIDDEN`) and a live document (`410 DOCUMENT_UNAVAILABLE`). Swaps ownership atomically and keeps the previous owner at `full` access. Broadcasts WebSocket `4410 ownership-transferred` and returns `{ status: 'accepted', documentId, slug, ownerId }`.
+
+### POST /api/documents/:documentId/ownership-transfer/decline
+
+Declines the active ownership transfer from inside the pad (`requireUser`, non-anonymous recipient). Enforces exact verified email match (`403 EMAIL_MISMATCH_FORBIDDEN`), marks the transfer declined, emails the owner, and returns `{ status: 'declined', documentId }`.
 
 ### POST /api/documents/:documentId/invites/email
 
@@ -355,7 +423,7 @@ Fetch one document by slug. When no row matches, returns a synthesized draft (`c
 | Invite only                      | owner or active grant holder                 | `200` — metadata plus `generalAccess`, `effectiveRole`, `storedGrantRole` |
 | Invite only, `ownerId: null`     | any signed-in user without a grant           | `403` — `{ access: 'sign-in-required' }`                                  |
 
-Allowed responses always include `generalAccess` (`'edit' | 'comment' | 'view' | 'invite'`), `effectiveRole` (`'owner' | 'full' | 'edit' | 'comment' | 'view'`), and `storedGrantRole` (`'full' | 'edit' | 'comment' | 'view' | null`). The `403` body is `{ success: false, error: { code: 'FORBIDDEN', message }, access }`.
+Allowed responses always include `generalAccess` (`'edit' | 'comment' | 'view' | 'invite'`), `effectiveRole` (`'owner' | 'full' | 'edit' | 'comment' | 'view'`), and `storedGrantRole` (`'full' | 'edit' | 'comment' | 'view' | null`). For signed-in non-anonymous `view`/`comment` callers on owned documents, `200` also attaches `myAccessRequest` (`{ status, requestedRole, cooldownUntil } | null`). The `403` body is `{ success: false, error: { code: 'FORBIDDEN', message }, access }`. On `access: 'denied'`, it also adds `hasPendingRequest` and `cooldownUntil` for signed-in callers without leaking document metadata.
 
 **Deadlines ([#596](https://github.com/docs-plus/docs.plus/issues/596)).** `optionalPadReader` is `optionalUser` with a 2 s deadline on the Supabase Auth read of a `GET`. A `HEAD` keeps the shared bound. A late Auth read counts as unreachable, so a Private pad answers the `503` row above. The owner-profile read has its own 2 s deadline. A late one returns the pad with a `null` owner profile.
 
@@ -440,9 +508,24 @@ Soft-delete (owner-only, `requireUser`). Stamps `deletedAt`; the row survives fo
 
 Clear `deletedAt` (owner-only). Idempotent; non-owner → `403`. A Private document first writes its chat access row. A failed write → `503`, and the document stays in Trash.
 
+### GET /api/documents/:documentId/slug/check
+
+Checks availability of a custom link name for a public owned document (`requireUser`, non-anonymous, `60/min/user` rate limit `doc-slug-check`). Query: `?name=<slug>` (3–60 lowercase letters, digits, and single internal hyphens).
+
+- Refuses invalid shapes (`400 VALIDATION_ERROR`), missing or soft-deleted docs (`404 NOT_FOUND`), non-owners (`403 FORBIDDEN`), and Invite only documents (`409 DOCUMENT_PRIVATE`).
+- Sends `Cache-Control: private, no-store` and returns `{ name, status }` where `status` is `free`, `own`, `same`, `taken`, or `reserved`.
+
+### PUT /api/documents/:documentId/slug
+
+Atomically renames a public owned document's link name (`requireUser`, non-anonymous, `10/hr/user` rate limit `doc-slug-rename`). Body: `{ "name": "<slug>" }`.
+
+- Takes `doc-access` then sorted `doc-slug` advisory locks. Same name is a `200` no-op.
+- Refuses Invite only docs (`409 DOCUMENT_PRIVATE`), reserved names (`409 SLUG_RESERVED`), and names held as another document's current or old link name (`409 SLUG_TAKEN`). Refuses documents holding 20 old link names (`409 ALIAS_LIMIT`); reclaiming one of this document's own earlier names is always allowed.
+- Stores the previous slug in `DocumentSlugAlias` so old links resolve (`matchedAlias: true`) with a `307` redirect. Invalidates cached link cards for both names. Returns `{ slug, previousSlug }`.
+
 ### POST /api/documents/:documentId/duplicate
 
-Copy the source's latest Yjs bytes into a fresh copy owned by the caller (`isPrivate: false`, `readOnly: false`, `deletedAt: null`), without modifying or claiming the source row. Requires a non-anonymous signed-in user (`requireUser`; anonymous sessions → `403`). Any signed-in user may duplicate a readable public, public Read-only, or Open document; the owner may also duplicate their own Private document. Missing, soft-deleted, and unreadable Private sources all return `404` so Private existence never leaks. Slug is `<title> (copy)`, uniquified. Media is cloned, not shared: the source's objects are copied under the copy's own storage prefix, and the snapshot's URLs are repointed there. Each document therefore owns its media, and purging one never strips the other. The copy runs inside the request, so a source naming more than 32 readable media objects outside soft-deleted documents is refused up front → `413`. Media whose prefix document is soft-deleted or Private to another user is not copied; that URL becomes a missing image in the copy, the same as for a purged source. Enforces a per-user `10 / 15 min` rate limit (`doc-duplicate`) and gates snapshots of 4 MiB or more behind the process-wide large-decode slot (`503` with `Retry-After: 10` when busy).
+Copy the source's latest Yjs bytes into a fresh copy owned by the caller (`isPrivate: false`, `readOnly: false`, `deletedAt: null`). The source row is never modified or claimed. Reads prefer the live WebSocket room snapshot when loaded and fall back to Postgres `Documents`. Requires a non-anonymous signed-in user (`requireUser`; anonymous sessions → `403`). `owner`, `full`, and `edit` callers can always duplicate. `comment` and `view` callers can duplicate only public docs where `allowVisitorCopy` is `true` and `disableViewerExport` is `false` (otherwise `403 FORBIDDEN`). Missing, soft-deleted, and unreadable Private sources all return `404` so Private existence never leaks. Slug is `<title> (copy)`, uniquified across current and old link names. Media is cloned, not shared: the source's objects are copied under the copy's own storage prefix, and the snapshot's URLs are repointed there. Each document therefore owns its media, and purging one never strips the other. The copy runs inside the request, so a source naming more than 32 readable media objects outside soft-deleted documents is refused up front → `413`. Media whose prefix document is soft-deleted or Private to another user is not copied; that URL becomes a missing image in the copy, the same as for a purged source. Enforces a per-user `10 / 15 min` rate limit (`doc-duplicate`) and gates snapshots of 4 MiB or more behind the process-wide large-decode slot (`503` with `Retry-After: 10` when busy).
 
 ### PUT /api/documents/:documentId/favorite
 
@@ -707,14 +790,15 @@ Metadata for the document's versions, newest first. No snapshot bytes — read t
 
 `total` counts every row for the document. It is read in the same transaction as the page, so it cannot describe a different history than the rows beside it.
 
-| Field          | Meaning                                                                                                                                                   |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `version`      | Monotonic per document, starting at 1. Gaps are normal — retention and `DELETE` both leave them                                                           |
-| `name`         | The row's commit message, or `null` for an unnamed autosave                                                                                               |
-| `trigger`      | What caused the row: `websocket`, `api`, `checkpoint`, `revert`, `revert-backup`, `schema-migration`, or `null` on rows stored before attribution shipped |
-| `triggeredBy`  | Profile of whoever caused the row, or `null`                                                                                                              |
-| `contributors` | Profiles of everyone whose edits landed in this row                                                                                                       |
-| `createdAt`    | Commit time of the row, not of the edits inside it                                                                                                        |
+| Field          | Meaning                                                                                                                                                          |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `version`      | Monotonic per document, starting at 1. Gaps are normal — retention and `DELETE` both leave them                                                                  |
+| `name`         | The row's commit message, or `null` for an unnamed autosave                                                                                                      |
+| `trigger`      | What caused the row: `websocket`, `api`, `mcp`, `checkpoint`, `revert`, `revert-backup`, `schema-migration`, or `null` on rows stored before attribution shipped |
+| `triggeredBy`  | Profile of whoever caused the row, or `null`                                                                                                                     |
+| `viaApp`       | Verified OAuth app brand for `mcp` saves (`Claude`, `ChatGPT`, or `AI`), masked to `AI` when the author enabled `mask_ai_app_name`, or `null` for non-MCP saves  |
+| `contributors` | Profiles of everyone whose edits landed in this row                                                                                                              |
+| `createdAt`    | Commit time of the row, not of the edits inside it                                                                                                               |
 
 Profiles are the `public.users` columns the history sidebar renders, snake_case as that table spells them. Attribution is decoration: when the profile lookup fails, `triggeredBy` falls back to `null` and unresolvable ids drop out of `contributors` rather than failing the request. An id that resolves to no profile disappears the same way.
 
@@ -1603,12 +1687,15 @@ Base path `/api/admin` (`src/api/routers/admin.router.ts`). Every route requires
 
 **Users**
 
-| Method | Path               | Purpose                                             |
-| ------ | ------------------ | --------------------------------------------------- |
-| GET    | `/users`           | Paginated user directory (`list_admin_users` RPC)   |
-| GET    | `/users/:id`       | User detail drawer (profile, owned docs, push subs) |
-| PUT    | `/users/:id/admin` | Set admin role (`{ grant: boolean }`, idempotent)   |
-| DELETE | `/users/:id`       | Soft-delete one account                             |
+| Method | Path                    | Purpose                                             |
+| ------ | ----------------------- | --------------------------------------------------- |
+| GET    | `/users`                | Paginated user directory (`list_admin_users` RPC)   |
+| GET    | `/users/connected-apps` | Live OAuth connected apps per user (house envelope) |
+| GET    | `/users/:id`            | User detail drawer (profile, owned docs, push subs) |
+| PUT    | `/users/:id/admin`      | Set admin role (`{ grant: boolean }`, idempotent)   |
+| DELETE | `/users/:id`            | Soft-delete one account                             |
+
+`GET /users/connected-apps` calls `public.admin_get_user_connected_apps()` and answers `{ available, users }` in the house envelope. When GoTrue's OAuth tables are absent, `available` is `false` with an empty `users` map. Failures return `500` `CONNECTED_APPS_FAILED`.
 
 `PUT /users/:id/admin` grants or revokes admin access idempotently and uses `public.admin_revoke_admin` to keep the last-admin lock atomic.
 
@@ -1724,7 +1811,7 @@ Accepts anonymous Core Web Vitals beacons (`LCP`, `INP`, `CLS`, `FCP`, `TTFB`) f
 
 Seven Redis-backed IP limiters (`src/middleware/index.ts`) cover non-`OPTIONS` requests except `/health`, `/health/*`, and verified `/api/mcp` calls. All seven are keyed on client IP alone, and **when Redis is unavailable, rate limiting is disabled** (requests pass). User-Agent is not part of the key: a client that varied that header earned a fresh budget on every request. Requests with no `x-forwarded-for` and no `x-real-ip` (direct/internal traffic) skip all seven.
 
-The global limit is `RATE_LIMIT_MAX` requests (default `100`) per 15-minute window. Production runs `500`. There is no separate per-role tier in the REST middleware, so a service-role caller shares the same per-IP budget as a browser. Issue #166 tracks whether that should change.
+The global limit is `RATE_LIMIT_MAX` requests (default `100`) per 15-minute window. Production runs `500`. Service-role callers share this per-IP REST rate limiter with browsers, with no separate per-role exemption ([#166](https://github.com/docs-plus/docs.plus/issues/166), ruled no for now). Direct internal calls without `x-forwarded-for` or `x-real-ip` bypass IP limiting as noted above.
 
 **Public media reads have their own, larger budget.** A `GET` under `/api/plugins/hypermultimedia/` is charged to a second limiter, which holds ten times the global points over its own 15-minute window. So a pad holding 20 images does not spend 20 points of the global budget on a cold load. The upload `POST` on that path stays on the global budget, as does every route not named below. The multiplier is a constant in the middleware, not an environment variable.
 
@@ -1738,7 +1825,7 @@ The global limit is `RATE_LIMIT_MAX` requests (default `100`) per 15-minute wind
 
 **A verified `/api/mcp` call skips the global limiter** (#551, #811). It must be a `POST`, `GET` or `DELETE` on `/api/mcp` whose bearer token the MCP transport accepts. Supabase Auth must verify the token. It must carry a `client_id` claim and no past `exp`. It spends `mcp-req` (300 requests a minute per person) once at the transport gate, ahead of `Origin` and body-size checks. Tool calls also spend `mcp-sub` (60 calls a minute per person). A missing, fake, invalid, or browser-session token, and the `.well-known/oauth-protected-resource` routes still spend the global budget. A Supabase Auth outage (`503`) on `/api/mcp` charges a seventh short-window limiter (`mcp-auth-503`, `100` requests per `60` seconds per IP). It never charges the global 15-minute IP budget. A hosted AI app sends many people from one address, so the person is the fair unit. The server checks the token only while the address has global budget left. So a call from a spent address gets a `429` before its token is checked, even a token that would pass. That keeps a spent address from making Supabase Auth calls. A token with no `client_id` claim or a past `exp` is refused before the Auth call.
 
-`GET /api/connected-apps/clients/:clientId/redirects` also applies a per-user `mcp-client-redirects` bucket (`30` requests per `60` seconds per `userId`) after `requireUser`, and `POST /api/documents/:documentId/duplicate` applies a per-user `doc-duplicate` bucket (`10` requests per `15` minutes per `userId`) after `requireUser`.
+Four routes enforce extra per-user buckets (`userId`) after `requireUser`. `GET /api/connected-apps/clients/:clientId/redirects` applies `mcp-client-redirects` (`30` per `60` s), and `POST /api/documents/:documentId/duplicate` applies `doc-duplicate` (`10` per `15` min). `GET /api/documents/:documentId/slug/check` applies `doc-slug-check` (`60` per `60` s), and `PUT /api/documents/:documentId/slug` applies `doc-slug-rename` (`10` per `60` min).
 
 **Admin routes (`/api/admin/*`)** bypass the global IP limiter and enforce per-admin Redis buckets inside `adminAuthMiddleware`: `300` reads per 15 minutes (`rl-admin-read`) and `60` mutations per 15 minutes (`rl-admin-write`, failing closed with `503` when Redis is unavailable in production). `POST /api/admin/audit/ghost-accounts/:id/resend-confirmation` adds a fail-closed `5` requests per 15 minutes per-admin bucket (`rl-admin-resend`).
 
