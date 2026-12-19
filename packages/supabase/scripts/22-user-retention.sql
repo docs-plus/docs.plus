@@ -255,7 +255,7 @@ comment on function public.get_admin_platform_stats() is
 'Single-pass UTC platform counts across users, PUBLIC channels, messages, and notifications.';
 
 -- -----------------------------------------------------------------------------
--- 5. Single-pass Notification Category Stats (all 9 notification_category values)
+-- 5. Single-pass Notification Category Stats (all 10 notification_category values)
 -- -----------------------------------------------------------------------------
 create or replace function public.get_admin_notification_stats()
 returns jsonb

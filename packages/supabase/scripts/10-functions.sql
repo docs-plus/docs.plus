@@ -1,24 +1,6 @@
 -- Test
 -- SELECT * FROM get_channel_aggregate_data('99634205-5238-4ffc-90ec-c64be3ad25cf');
 
--- Helper function to get standardized user details as JSON
-CREATE OR REPLACE FUNCTION user_details_json(u public.users)
-RETURNS JSONB AS $$
-BEGIN
-  RETURN json_build_object(
-    'id', u.id,
-    'username', u.username,
-    'fullname', u.full_name,
-    'avatar_url', u.avatar_url,
-    'avatar_updated_at', u.avatar_updated_at
-  );
-END;
-$$ LANGUAGE plpgsql IMMUTABLE;
-
-COMMENT ON FUNCTION user_details_json(public.users) IS
-'Returns a standardized JSON object with user details. Immutable function
-for consistent user representation across different contexts.';
-
 -- Drop the existing function first to allow changing the return type
 DROP FUNCTION IF EXISTS get_channel_aggregate_data(VARCHAR(36), INT, UUID);
 
@@ -216,16 +198,9 @@ BEGIN
         -- Newest tail: anon, non-member PUBLIC read, no last-read row, or deleted last-read message.
         SELECT COALESCE(json_agg(t), '[]'::json) INTO messages_result
         FROM (
-            SELECT m.*,
-                json_build_object(
-                    'id', u.id,
-                    'username', u.username,
-                    'fullname', u.full_name,
-                    'avatar_url', u.avatar_url,
-                    'avatar_updated_at', u.avatar_updated_at
-                ) AS user_details,
+            SELECT hm.*,
                 CASE
-                    WHEN m.reply_to_message_id IS NOT NULL THEN
+                    WHEN hm.reply_to_message_id IS NOT NULL THEN
                         (SELECT json_build_object(
                                 'message', json_build_object(
                                     'id', rm.id,
@@ -241,18 +216,14 @@ BEGIN
                             )
                          FROM public.messages rm
                          LEFT JOIN public.users ru ON rm.user_id = ru.id
-                         WHERE rm.id = m.reply_to_message_id AND rm.deleted_at IS NULL)
+                         WHERE rm.id = hm.reply_to_message_id AND rm.deleted_at IS NULL)
                     ELSE NULL
-                END AS replied_message_details,
-                (mb.id IS NOT NULL AND mb.archived_at IS NULL AND mb.marked_at IS NULL) AS is_bookmarked,
-                mb.id AS bookmark_id
-            FROM public.messages m
-            LEFT JOIN public.users u ON m.user_id = u.id
-            LEFT JOIN public.message_bookmarks mb ON m.id = mb.message_id AND mb.user_id = auth.uid()
-            WHERE m.channel_id = input_channel_id
-                AND m.deleted_at IS NULL
-                AND NOT (m.type = 'notification' AND m.metadata->>'type' IN ('user_join_channel', 'channel_created'))
-            ORDER BY m.created_at DESC, m.id DESC
+                END AS replied_message_details
+            FROM internal.hydrated_messages hm
+            WHERE hm.channel_id = input_channel_id
+                AND hm.deleted_at IS NULL
+                AND NOT (hm.type = 'notification' AND hm.metadata->>'type' IN ('user_join_channel', 'channel_created'))
+            ORDER BY hm.created_at DESC, hm.id DESC
             LIMIT message_limit
         ) t;
     ELSE
@@ -267,16 +238,9 @@ BEGIN
 
         WITH messages_before AS (
             -- Get messages before or at the anchor
-            SELECT m.*,
-                json_build_object(
-                    'id', u.id,
-                    'username', u.username,
-                    'fullname', u.full_name,
-                    'avatar_url', u.avatar_url,
-                    'avatar_updated_at', u.avatar_updated_at
-                ) AS user_details,
+            SELECT hm.*,
                 CASE
-                    WHEN m.reply_to_message_id IS NOT NULL THEN
+                    WHEN hm.reply_to_message_id IS NOT NULL THEN
                         (SELECT json_build_object(
                                 'message', json_build_object(
                                     'id', rm.id,
@@ -292,34 +256,22 @@ BEGIN
                             )
                          FROM public.messages rm
                          LEFT JOIN public.users ru ON rm.user_id = ru.id
-                         WHERE rm.id = m.reply_to_message_id AND rm.deleted_at IS NULL)
+                         WHERE rm.id = hm.reply_to_message_id AND rm.deleted_at IS NULL)
                     ELSE NULL
-                END AS replied_message_details,
-                -- Bookmark information
-                (mb.id IS NOT NULL AND mb.archived_at IS NULL AND mb.marked_at IS NULL) AS is_bookmarked,
-                mb.id AS bookmark_id
-            FROM public.messages m
-            LEFT JOIN public.users u ON m.user_id = u.id
-            LEFT JOIN public.message_bookmarks mb ON m.id = mb.message_id AND mb.user_id = auth.uid()
-            WHERE m.channel_id = input_channel_id
-                AND m.deleted_at IS NULL
-                AND NOT (m.type = 'notification' AND m.metadata->>'type' IN ('user_join_channel', 'channel_created'))
-                AND m.created_at <= anchor_message_timestamp
-            ORDER BY m.created_at DESC, m.id DESC
+                END AS replied_message_details
+            FROM internal.hydrated_messages hm
+            WHERE hm.channel_id = input_channel_id
+                AND hm.deleted_at IS NULL
+                AND NOT (hm.type = 'notification' AND hm.metadata->>'type' IN ('user_join_channel', 'channel_created'))
+                AND hm.created_at <= anchor_message_timestamp
+            ORDER BY hm.created_at DESC, hm.id DESC
             LIMIT before_n
         ),
         messages_after AS (
             -- Get messages after the anchor
-            SELECT m.*,
-                json_build_object(
-                    'id', u.id,
-                    'username', u.username,
-                    'fullname', u.full_name,
-                    'avatar_url', u.avatar_url,
-                    'avatar_updated_at', u.avatar_updated_at
-                ) AS user_details,
+            SELECT hm.*,
                 CASE
-                    WHEN m.reply_to_message_id IS NOT NULL THEN
+                    WHEN hm.reply_to_message_id IS NOT NULL THEN
                         (SELECT json_build_object(
                                 'message', json_build_object(
                                     'id', rm.id,
@@ -335,20 +287,15 @@ BEGIN
                             )
                          FROM public.messages rm
                          LEFT JOIN public.users ru ON rm.user_id = ru.id
-                         WHERE rm.id = m.reply_to_message_id AND rm.deleted_at IS NULL)
+                         WHERE rm.id = hm.reply_to_message_id AND rm.deleted_at IS NULL)
                     ELSE NULL
-                END AS replied_message_details,
-                -- Bookmark information
-                (mb.id IS NOT NULL AND mb.archived_at IS NULL AND mb.marked_at IS NULL) AS is_bookmarked,
-                mb.id AS bookmark_id
-            FROM public.messages m
-            LEFT JOIN public.users u ON m.user_id = u.id
-            LEFT JOIN public.message_bookmarks mb ON m.id = mb.message_id AND mb.user_id = auth.uid()
-            WHERE m.channel_id = input_channel_id
-                AND m.deleted_at IS NULL
-                AND NOT (m.type = 'notification' AND m.metadata->>'type' IN ('user_join_channel', 'channel_created'))
-                AND m.created_at > anchor_message_timestamp
-            ORDER BY m.created_at ASC, m.id ASC
+                END AS replied_message_details
+            FROM internal.hydrated_messages hm
+            WHERE hm.channel_id = input_channel_id
+                AND hm.deleted_at IS NULL
+                AND NOT (hm.type = 'notification' AND hm.metadata->>'type' IN ('user_join_channel', 'channel_created'))
+                AND hm.created_at > anchor_message_timestamp
+            ORDER BY hm.created_at ASC, hm.id ASC
             LIMIT after_n
         ),
         combined_messages AS (
@@ -808,19 +755,10 @@ begin
         select
             n.channel_id,
             count(*) filter (
-                where n.type in (
-                    'mention'::public.notification_category,
-                    'reply'::public.notification_category,
-                    'channel_event'::public.notification_category,
-                    'system_alert'::public.notification_category
-                )
+                where internal.notification_salience(n.type) = 'direct'
             ) as direct_count,
             count(*) filter (
-                where n.type in (
-                    'content_change'::public.notification_category,
-                    'reaction'::public.notification_category,
-                    'message'::public.notification_category
-                )
+                where internal.notification_salience(n.type) = 'passive'
             ) as passive_count
         from public.notifications as n
         where n.receiver_user_id = v_uid
@@ -845,7 +783,7 @@ end;
 $$;
 
 comment on function public.get_unread_notif_counts(varchar) is
-'Returns direct (mention, reply, channel_event, system_alert) and passive (content_change, reaction, message) unread notification counts for auth.uid(), grouped by channel_id before filtering via internal.accessible_channels. Includes channel_id IS NULL account-wide rows in every workspace.';
+'Returns direct and passive unread notification counts (classified by internal.notification_salience) for auth.uid(), grouped by channel_id before filtering via internal.accessible_channels. Includes channel_id IS NULL account-wide rows in every workspace.';
 
 -----------------------------------
 -- Per-workspace direct/passive unread counts for Home & Settings document rows (#862).
@@ -877,19 +815,10 @@ begin
         select
             n.channel_id,
             count(*) filter (
-                where n.type in (
-                    'mention'::public.notification_category,
-                    'reply'::public.notification_category,
-                    'channel_event'::public.notification_category,
-                    'system_alert'::public.notification_category
-                )
+                where internal.notification_salience(n.type) = 'direct'
             ) as direct_count,
             count(*) filter (
-                where n.type in (
-                    'content_change'::public.notification_category,
-                    'reaction'::public.notification_category,
-                    'message'::public.notification_category
-                )
+                where internal.notification_salience(n.type) = 'passive'
             ) as passive_count
         from public.notifications as n
         where n.receiver_user_id = v_uid
@@ -910,7 +839,7 @@ end;
 $$;
 
 comment on function public.get_unread_counts_by_workspace(text[]) is
-'Returns per-workspace direct and passive unread notification counts for auth.uid() across the requested workspace IDs, grouped by channel_id before filtering via internal.accessible_channels.';
+'Returns per-workspace direct and passive unread notification counts (classified by internal.notification_salience) for auth.uid() across the requested workspace IDs, grouped by channel_id before filtering via internal.accessible_channels.';
 
 -----------------------------------
 CREATE OR REPLACE FUNCTION public.get_channel_notif_state(
@@ -949,20 +878,29 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
-    user_id UUID;
+    v_user_id UUID;
     v_was_left BOOLEAN;
 BEGIN
     -- Get the current user ID
-    user_id := auth.uid();
+    v_user_id := auth.uid();
 
     -- Check if the user ID is valid
-    IF user_id IS NULL THEN
+    IF v_user_id IS NULL THEN
         RAISE EXCEPTION 'Authentication required. User ID is NULL.';
     END IF;
 
     -- Refuse before the lazy workspace row, the joined notice and the channel enrolment.
-    IF NOT internal.can_open_document(_workspace_id, user_id) THEN
+    IF NOT internal.can_open_document(_workspace_id, v_user_id) THEN
         RAISE EXCEPTION 'Access denied' USING ERRCODE = '42501';
+    END IF;
+
+    -- Refuse chat-banned users before creating workspace rows or clearing left_at (#832).
+    IF EXISTS (
+        SELECT 1 FROM public.document_chat_bans b
+        WHERE b.document_id = _workspace_id
+          AND b.user_id = v_user_id
+    ) THEN
+        RAISE EXCEPTION 'Removed from chat' USING ERRCODE = '42501';
     END IF;
 
     -- Check if the workspace exists and is not deleted, create if it doesn't exist
@@ -972,14 +910,14 @@ BEGIN
     ) THEN
         -- Create the workspace with the given ID
         INSERT INTO public.workspaces (id, name, slug, created_by)
-        VALUES (_workspace_id, _workspace_id, lower(_workspace_id), user_id);
+        VALUES (_workspace_id, _workspace_id, lower(_workspace_id), v_user_id);
     END IF;
 
     -- Check if user is already a member of this workspace
     SELECT (wm.left_at IS NOT NULL)
     INTO v_was_left
     FROM public.workspace_members wm
-    WHERE wm.workspace_id = _workspace_id AND wm.member_id = user_id;
+    WHERE wm.workspace_id = _workspace_id AND wm.member_id = v_user_id;
 
     IF FOUND THEN
         -- Refresh "last visit" so the member roster shows a real last-seen time.
@@ -990,7 +928,7 @@ BEGIN
             left_at = NULL,
             follow_state = CASE WHEN left_at IS NOT NULL THEN 'none' ELSE follow_state END,
             content_email_muted_at = CASE WHEN left_at IS NOT NULL THEN NULL ELSE content_email_muted_at END
-        WHERE workspace_id = _workspace_id AND member_id = user_id;
+        WHERE workspace_id = _workspace_id AND member_id = v_user_id;
 
         IF v_was_left THEN
             UPDATE public.channel_members cm
@@ -1001,7 +939,7 @@ BEGIN
               AND c.workspace_id = _workspace_id
               AND c.deleted_at IS NULL
               AND c.type = 'PUBLIC'
-              AND cm.member_id = user_id
+              AND cm.member_id = v_user_id
               AND cm.left_at IS NOT NULL;
         END IF;
 
@@ -1011,7 +949,7 @@ BEGIN
 
     -- Insert new workspace member record in passive 'none' follow state (#863)
     INSERT INTO public.workspace_members (workspace_id, member_id, follow_state)
-    VALUES (_workspace_id, user_id, 'none');
+    VALUES (_workspace_id, v_user_id, 'none');
 
         -- For new workspace members, create channel_members entries for all channels in this workspace
     -- Use a single INSERT with CTEs for optimal performance
@@ -1044,7 +982,7 @@ BEGIN
     )
     SELECT
         cd.channel_id,
-        user_id,
+        v_user_id,
         cd.message_count,
         fm.first_message_id,
         cd.channel_created_at
@@ -1059,7 +997,7 @@ $$;
 COMMENT ON FUNCTION public.join_workspace(VARCHAR(36)) IS
 'Adds the currently authenticated user to the specified workspace.
 Returns TRUE if successful or if user is already a member.
-Raises 42501 when the document is trashed or Invite-only and the caller is neither owner nor active grantee.';
+Raises 42501 when the document is trashed, Invite-only without access, or the caller is chat-banned on the document.';
 
 REVOKE ALL ON FUNCTION public.join_workspace(VARCHAR(36)) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.join_workspace(VARCHAR(36)) TO authenticated, service_role;
@@ -1138,7 +1076,6 @@ Only returns active members (not left) and non-deleted users.';
 -- Hardening: pin search_path = public on functions defined above
 -- (idempotent — safe to re-run)
 -- ============================================================
-ALTER FUNCTION public.user_details_json(u users) SET search_path = public;
 ALTER FUNCTION public.get_channel_aggregate_data(input_channel_id character varying, message_limit integer, anchor_message_id uuid) SET search_path = public;
 ALTER FUNCTION public.notifications_summary(_workspace_id character varying) SET search_path = public;
 ALTER FUNCTION public.get_unread_notifications_paginated(_workspace_id character varying, _type text, _page integer, _page_size integer) SET search_path = public;
@@ -1253,31 +1190,15 @@ begin
   elsif p_anchor_kind = 'before_seq' then
     v_anchor_seq := (p_anchor_value::bigint) - 1;
     v_response_anchor := v_anchor_seq;
-    -- Inline json_build_object instead of public.user_details_json(u): the
-    -- composite-row form requires SELECT on every users column (including
-    -- `email`, which is excluded from anon + authenticated column grants),
-    -- so security-invoker callers get "permission denied for table users".
     select coalesce(jsonb_agg(row_to_json(t) order by t.seq asc), '[]'::jsonb)
       into v_rows
       from (
-        select m.*,
-          json_build_object(
-            'id', u.id,
-            'username', u.username,
-            'fullname', u.full_name,
-            'avatar_url', u.avatar_url,
-            'avatar_updated_at', u.avatar_updated_at
-          ) as user_details,
-          (mb.id is not null and mb.archived_at is null and mb.marked_at is null) as is_bookmarked,
-          mb.id as bookmark_id
-        from public.messages m
-        left join public.users u on u.id = m.user_id
-        left join public.message_bookmarks mb
-          on mb.message_id = m.id and mb.user_id = (select auth.uid())
-        where m.channel_id = p_channel_id
-          and m.deleted_at is null
-          and m.seq < (p_anchor_value::bigint)
-        order by m.seq desc
+        select hm.*
+        from internal.hydrated_messages hm
+        where hm.channel_id = p_channel_id
+          and hm.deleted_at is null
+          and hm.seq < (p_anchor_value::bigint)
+        order by hm.seq desc
         limit p_before_limit
       ) t;
     v_has_more_before := exists (
@@ -1304,41 +1225,17 @@ begin
   into v_rows
   from (
     (
-      select m.*,
-        json_build_object(
-          'id', u.id,
-          'username', u.username,
-          'fullname', u.full_name,
-          'avatar_url', u.avatar_url,
-          'avatar_updated_at', u.avatar_updated_at
-        ) as user_details,
-        (mb.id is not null and mb.archived_at is null and mb.marked_at is null) as is_bookmarked,
-        mb.id as bookmark_id
-      from public.messages m
-      left join public.users u on u.id = m.user_id
-      left join public.message_bookmarks mb
-        on mb.message_id = m.id and mb.user_id = (select auth.uid())
-      where m.channel_id = p_channel_id and m.deleted_at is null and m.seq <= v_anchor_seq
-      order by m.seq desc limit p_before_limit + 1
+      select hm.*
+      from internal.hydrated_messages hm
+      where hm.channel_id = p_channel_id and hm.deleted_at is null and hm.seq <= v_anchor_seq
+      order by hm.seq desc limit p_before_limit + 1
     )
     union all
     (
-      select m.*,
-        json_build_object(
-          'id', u.id,
-          'username', u.username,
-          'fullname', u.full_name,
-          'avatar_url', u.avatar_url,
-          'avatar_updated_at', u.avatar_updated_at
-        ) as user_details,
-        (mb.id is not null and mb.archived_at is null and mb.marked_at is null) as is_bookmarked,
-        mb.id as bookmark_id
-      from public.messages m
-      left join public.users u on u.id = m.user_id
-      left join public.message_bookmarks mb
-        on mb.message_id = m.id and mb.user_id = (select auth.uid())
-      where m.channel_id = p_channel_id and m.deleted_at is null and m.seq > v_anchor_seq
-      order by m.seq asc limit p_after_limit
+      select hm.*
+      from internal.hydrated_messages hm
+      where hm.channel_id = p_channel_id and hm.deleted_at is null and hm.seq > v_anchor_seq
+      order by hm.seq asc limit p_after_limit
     )
   ) t;
 
@@ -1373,10 +1270,9 @@ grant execute on function public.fetch_message_window(varchar, text, text, int, 
   to authenticated, anon;
 
 -- fetch_messages_since: connection-event refetch. Returns a jsonb array of
--- message rows (each row enriched with user_details via user_details_json)
--- with seq > p_since_seq, ordered ascending. Returning jsonb instead of
--- setof public.messages lets us inline user_details for display parity
--- with fetch_message_window without changing the base messages rowtype.
+-- hydrated message rows (via internal.hydrated_messages) with seq > p_since_seq,
+-- ordered ascending. Returning jsonb instead of setof public.messages keeps
+-- display parity with fetch_message_window without changing the base rowtype.
 drop function if exists public.fetch_messages_since(varchar, bigint, int);
 create or replace function public.fetch_messages_since(
   p_channel_id varchar(36),
@@ -1390,24 +1286,12 @@ set search_path = ''
 as $$
   select coalesce(jsonb_agg(row_to_json(t) order by t.seq asc), '[]'::jsonb)
   from (
-    select m.*,
-      json_build_object(
-        'id', u.id,
-        'username', u.username,
-        'fullname', u.full_name,
-        'avatar_url', u.avatar_url,
-        'avatar_updated_at', u.avatar_updated_at
-      ) as user_details,
-      (mb.id is not null and mb.archived_at is null and mb.marked_at is null) as is_bookmarked,
-      mb.id as bookmark_id
-    from public.messages m
-    left join public.users u on u.id = m.user_id
-    left join public.message_bookmarks mb
-      on mb.message_id = m.id and mb.user_id = (select auth.uid())
-    where m.channel_id = p_channel_id
-      and m.seq > p_since_seq
-      and m.deleted_at is null
-    order by m.seq asc
+    select hm.*
+    from internal.hydrated_messages hm
+    where hm.channel_id = p_channel_id
+      and hm.seq > p_since_seq
+      and hm.deleted_at is null
+    order by hm.seq asc
     limit p_limit
   ) t;
 $$;

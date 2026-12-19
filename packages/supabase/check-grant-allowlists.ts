@@ -96,6 +96,13 @@ async function main(): Promise<void> {
     '\n'
   )
   const lint3 = /FROM anon;([\s\S]*?)REVOKE ALL ON public\.admin_users/.exec(lint)?.[1] ?? ''
+  const scriptsInternalAuth = internalGrants('scripts authenticated', scripts, 'authenticated')
+  // `normalize_chat_media_path` (10-3-func-message.sql) is the sole SECURITY INVOKER internal helper
+  // granted to `authenticated`; every other authenticated internal helper is a SECURITY DEFINER
+  // policy primitive whose canonical grant lives in 13-RLS.sql and check-grants.sql.
+  const scriptsInternalAuthDefiner = new Set(
+    [...scriptsInternalAuth].filter((fn) => fn !== 'normalize_chat_media_path')
+  )
 
   const lists = {
     '29 §6 user_facing_names': names('29 §6', lint, arr('user_facing_names')),
@@ -129,11 +136,8 @@ async function main(): Promise<void> {
       /'authenticated_hidden_column', 'users\.' \|\| c\s*from unnest\(array\[([^\]]*)\]\)/
     ),
     'scripts internal anon': internalGrants('scripts anon', scripts, 'anon'),
-    'scripts internal authenticated': internalGrants(
-      'scripts authenticated',
-      scripts,
-      'authenticated'
-    ),
+    'scripts internal authenticated': scriptsInternalAuth,
+    'scripts internal authenticated (definer)': scriptsInternalAuthDefiner,
     'scripts internal service_role': internalGrants(
       'scripts service_role',
       scripts,
@@ -159,18 +163,22 @@ async function main(): Promise<void> {
     // #318 closes only part of §6 on prod; the rest keep their grants.
     ['121100 signed_in', 'a subset of', '29 §6 user_facing_names'],
     ['121100 service_only', 'disjoint from', '29 §6 user_facing_names'],
-    ['29 §3 anon tables', 'equal to', '121200 grant select'],
-    ['29 §3 anon tables', 'equal to', '121200 read_ok'],
+    // #899 added public.message_agent_provenance after applied migration 20261014121200;
+    // keep 121200 immutable and check subset semantics against 29 §3.
+    ['121200 grant select', 'equal to', '121200 read_ok'],
+    ['121200 grant select', 'a subset of', '29 §3 anon tables'],
     ['29 §3 anon tables', 'equal to', 'check-grants anon_read_ok'],
     ['29 §3 users columns', 'equal to', '121200 users columns'],
     ['check-grants anon hidden columns', 'disjoint from', '29 §3 users columns'],
     ['check-grants authenticated hidden columns', 'disjoint from', 'authenticated users columns'],
-    ['scripts internal anon', 'equal to', '121000 anon_ok'],
-    // #826 added internal write-gate helpers after applied migration 20261014121000;
+    // #826 and #899 added internal helpers after applied migration 20261014121000;
     // keep 121000 immutable and check subset semantics against scripts/.
+    ['121000 anon_ok', 'a subset of', 'scripts internal anon'],
+    ['scripts internal anon', 'equal to', '13-RLS internal anon'],
     ['121000 authenticated_ok', 'a subset of', 'scripts internal authenticated'],
     ['121000 service_ok', 'a subset of', 'scripts internal service_role'],
     // check-grants judges definer helpers only, and 13-RLS grants exactly those.
+    ['scripts internal authenticated (definer)', 'equal to', '13-RLS internal authenticated'],
     ['13-RLS internal anon', 'equal to', 'check-grants anon_definer_ok'],
     ['13-RLS internal authenticated', 'equal to', 'check-grants internal definer arm']
   ]

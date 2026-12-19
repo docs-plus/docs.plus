@@ -404,6 +404,107 @@ $$;
 grant execute on function public.remove_reaction(uuid, text) to authenticated;
 revoke execute on function public.remove_reaction(uuid, text) from anon, public;
 
+-- Chat host moderation (#832): Owner and active Full access collaborators can
+-- permanently soft-delete non-owner, non-notification messages. Stamps deleted_at
+-- only so clear_deleted_message_text and handle_message_soft_delete run identically.
+create or replace function public.moderator_hide_message(
+  p_message_id uuid
+) returns boolean
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := (select auth.uid());
+  v_msg_user_id uuid;
+  v_msg_type public.message_type;
+  v_msg_deleted_at timestamp with time zone;
+  v_workspace_id varchar(36);
+  v_owner_id uuid;
+  v_is_deleted boolean;
+  v_is_moderator boolean := false;
+begin
+  if v_uid is null then
+    raise exception 'not authenticated' using errcode = '42501';
+  end if;
+
+  if not exists (
+    select 1
+      from public.users u
+     where u.id = v_uid
+       and u.deleted_at is null
+  ) then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+
+  select
+    m.user_id,
+    m.type,
+    m.deleted_at,
+    c.workspace_id,
+    da.owner_id,
+    coalesce(da.is_deleted, false)
+  into
+    v_msg_user_id,
+    v_msg_type,
+    v_msg_deleted_at,
+    v_workspace_id,
+    v_owner_id,
+    v_is_deleted
+  from public.messages m
+  join public.channels c on c.id = m.channel_id
+  left join public.document_access da on da.document_id = c.workspace_id
+  where m.id = p_message_id
+    and c.deleted_at is null;
+
+  if not found or v_owner_id is null or v_is_deleted then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+
+  v_is_moderator := (
+    v_owner_id = v_uid
+    or exists (
+      select 1
+        from public.document_access_grants g
+       where g.document_id = v_workspace_id
+         and g.user_id = v_uid
+         and g.role = 'full'
+         and (g.expires_at is null or g.expires_at > now())
+    )
+  );
+
+  if not v_is_moderator then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+
+  if v_msg_type = 'notification'::public.message_type then
+    raise exception 'cannot moderate notification message' using errcode = '42501';
+  end if;
+
+  if v_msg_user_id = v_owner_id then
+    raise exception 'cannot moderate owner message' using errcode = '42501';
+  end if;
+
+  if v_msg_deleted_at is not null then
+    return false;
+  end if;
+
+  update public.messages
+     set deleted_at = now()
+   where id = p_message_id
+     and deleted_at is null;
+
+  return found;
+end;
+$$;
+
+comment on function public.moderator_hide_message(uuid) is
+'Soft-deletes a non-owner, non-notification chat message when the caller is the document Owner or holds an active Full access grant. Fires existing clear_deleted_message_text and message_soft_delete cleanup triggers.';
+
+revoke all on function public.moderator_hide_message(uuid) from public, anon;
+grant execute on function public.moderator_hide_message(uuid) to authenticated, service_role;
+
 create or replace function internal.normalize_chat_media_path(p_raw text)
 returns text
 language sql

@@ -1197,7 +1197,8 @@ begin
     delete from public.document_views_daily
     where document_slug in (lower(p_document_id), lower(p_slug));
 
-    -- The access mirror and grant rows store the documentId verbatim, so match without lower() (#396, #826).
+    -- The access mirror, grant, and chat-ban rows store the documentId verbatim, so match without lower() (#396, #826, #832).
+    delete from public.document_chat_bans where document_id = p_document_id;
     delete from public.document_access_grants where document_id = p_document_id;
     delete from public.document_access where document_id = p_document_id;
 

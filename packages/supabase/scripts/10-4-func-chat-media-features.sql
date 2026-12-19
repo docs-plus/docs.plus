@@ -8,7 +8,7 @@ create or replace function public.fetch_media_message_window(
 language plpgsql
 stable
 security invoker
-set search_path = ''
+set search_path = public
 as $$
 declare
   v_rows jsonb;
@@ -18,27 +18,15 @@ begin
   select coalesce(jsonb_agg(row_to_json(t) order by t.seq asc), '[]'::jsonb)
     into v_rows
     from (
-      select m.*,
-        json_build_object(
-          'id', u.id,
-          'username', u.username,
-          'fullname', u.full_name,
-          'avatar_url', u.avatar_url,
-          'avatar_updated_at', u.avatar_updated_at
-        ) as user_details,
-        (mb.id is not null and mb.archived_at is null and mb.marked_at is null) as is_bookmarked,
-        mb.id as bookmark_id
-      from public.messages m
-      left join public.users u on u.id = m.user_id
-      left join public.message_bookmarks mb
-        on mb.message_id = m.id and mb.user_id = (select auth.uid())
-      where m.channel_id = p_channel_id
-        and m.deleted_at is null
-        and m.medias is not null
-        and jsonb_typeof(m.medias) = 'array'
-        and jsonb_array_length(m.medias) > 0
-        and (p_before_seq is null or m.seq < p_before_seq)
-      order by m.seq desc
+      select hm.*
+      from internal.hydrated_messages hm
+      where hm.channel_id = p_channel_id
+        and hm.deleted_at is null
+        and hm.medias is not null
+        and jsonb_typeof(hm.medias) = 'array'
+        and jsonb_array_length(hm.medias) > 0
+        and (p_before_seq is null or hm.seq < p_before_seq)
+      order by hm.seq desc
       limit greatest(p_limit, 1)
     ) t;
 
@@ -88,31 +76,19 @@ create or replace function public.fetch_media_messages_since(
 language sql
 stable
 security invoker
-set search_path = ''
+set search_path = public
 as $$
   select coalesce(jsonb_agg(row_to_json(t) order by t.seq asc), '[]'::jsonb)
   from (
-    select m.*,
-      json_build_object(
-        'id', u.id,
-        'username', u.username,
-        'fullname', u.full_name,
-        'avatar_url', u.avatar_url,
-        'avatar_updated_at', u.avatar_updated_at
-      ) as user_details,
-      (mb.id is not null and mb.archived_at is null and mb.marked_at is null) as is_bookmarked,
-      mb.id as bookmark_id
-    from public.messages m
-    left join public.users u on u.id = m.user_id
-    left join public.message_bookmarks mb
-      on mb.message_id = m.id and mb.user_id = (select auth.uid())
-    where m.channel_id = p_channel_id
-      and m.seq > p_since_seq
-      and m.deleted_at is null
-      and m.medias is not null
-      and jsonb_typeof(m.medias) = 'array'
-      and jsonb_array_length(m.medias) > 0
-    order by m.seq asc
+    select hm.*
+    from internal.hydrated_messages hm
+    where hm.channel_id = p_channel_id
+      and hm.seq > p_since_seq
+      and hm.deleted_at is null
+      and hm.medias is not null
+      and jsonb_typeof(hm.medias) = 'array'
+      and jsonb_array_length(hm.medias) > 0
+    order by hm.seq asc
     limit p_limit
   ) t;
 $$;

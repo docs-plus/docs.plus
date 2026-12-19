@@ -87,7 +87,8 @@ create type notification_category as enum (
     'direct_message',
     'invitation',
     'system_alert',
-    'content_change'
+    'content_change',
+    'access_request'
 );
 
 -- COMMENT ON TYPE notification_category IS 'Enumeration of different types of notifications in the application, categorizing the context and purpose of each notification.';
@@ -460,6 +461,43 @@ grant all on table public.document_access_grants to service_role;
 
 
 -- ============================================================================
+-- File: 03-4-document_chat_bans.sql
+-- ============================================================================
+
+-- Table: public.document_chat_bans
+-- Public-document chat bans managed by Owner / Full access via Hocuspocus REST (#832).
+-- Checked first in all three internal.can_post_* write-gate helpers and public.join_workspace.
+create table if not exists public.document_chat_bans (
+    document_id varchar(36) not null,
+    user_id     uuid not null references auth.users(id) on delete cascade,
+    banned_by   uuid not null,
+    created_at  timestamp with time zone not null default now(),
+    primary key (document_id, user_id)
+);
+
+create index if not exists idx_document_chat_bans_user
+    on public.document_chat_bans (user_id);
+
+comment on table public.document_chat_bans is
+'Per-document chat bans for public documents managed via service_role. Checked before general_access in chat write gates and join_workspace; clients have no direct access.';
+
+comment on column public.document_chat_bans.document_id is
+'Document ID (matches workspaces.id and document_access.document_id verbatim).';
+
+comment on column public.document_chat_bans.user_id is
+'Banned user ID; cascades on auth.users hard delete.';
+
+comment on column public.document_chat_bans.banned_by is
+'Moderator user ID (Owner or Full access) who issued the ban.';
+
+-- RLS with zero browser policies and explicit revokes. Hosted Supabase grants
+-- new public tables to anon and authenticated, so the revoke is load-bearing.
+alter table public.document_chat_bans enable row level security;
+revoke all on table public.document_chat_bans from public, anon, authenticated;
+grant all on table public.document_chat_bans to service_role;
+
+
+-- ============================================================================
 -- File: 04-channels.sql
 -- ============================================================================
 
@@ -668,6 +706,41 @@ comment on column public.messages.readed_at is 'Timestamp when the message was l
 
 
 -- ============================================================================
+-- File: 05-1-message_agent_provenance.sql
+-- ============================================================================
+
+-- Table: public.message_agent_provenance
+-- Non-Realtime server-only brand provenance for MCP-posted chat messages (#899).
+-- Intentionally excluded from the supabase_realtime publication so Realtime
+-- postgres_changes never broadcasts raw brand names past sender masking.
+-- Writes go through service_role (MCP server); browser reads are RLS-gated
+-- via internal.can_read_message_agent_provenance(message_id).
+create table if not exists public.message_agent_provenance (
+    message_id  uuid primary key references public.messages(id) on delete cascade,
+    app_brand   text not null check (app_brand in ('Claude', 'ChatGPT', 'AI')),
+    created_at  timestamp with time zone not null default now()
+);
+
+comment on table public.message_agent_provenance is
+'Non-Realtime server-only brand provenance for MCP-posted chat messages. RLS hides branded rows from non-authors when the sender enables mask_ai_app_name.';
+
+comment on column public.message_agent_provenance.message_id is
+'FK to public.messages(id); cascades on message hard delete.';
+
+comment on column public.message_agent_provenance.app_brand is
+'Allowlisted AI brand label: Claude, ChatGPT, or AI (loopback/unknown/local clients).';
+
+comment on column public.message_agent_provenance.created_at is
+'Timestamp when provenance was recorded.';
+
+-- RLS with explicit revokes. Browser SELECT grants and policies live in 13-RLS.sql
+-- and 29-lint-hardening.sql §3; clients never write directly to this table.
+alter table public.message_agent_provenance enable row level security;
+revoke all on table public.message_agent_provenance from public, anon, authenticated;
+grant all on table public.message_agent_provenance to service_role;
+
+
+-- ============================================================================
 -- File: 06-message-bookmarks.sql
 -- ============================================================================
 
@@ -869,7 +942,8 @@ begin
             'quiet_hours_enabled',
             'email_enabled', 'email_mentions', 'email_replies', 'email_reactions', 'email_content_changes',
             'email_frequency',
-            'quiet_hours_start', 'quiet_hours_end', 'timezone'
+            'quiet_hours_start', 'quiet_hours_end', 'timezone',
+            'show_ai_labels', 'mask_ai_app_name'
         ) then
             raise exception 'invalid_preference_value' using errcode = '22023', detail = v_key;
         end if;
@@ -879,7 +953,8 @@ begin
             when v_key in (
                 'push_enabled', 'push_mentions', 'push_replies', 'push_reactions', 'push_content_changes',
                 'quiet_hours_enabled',
-                'email_enabled', 'email_mentions', 'email_replies', 'email_reactions', 'email_content_changes'
+                'email_enabled', 'email_mentions', 'email_replies', 'email_reactions', 'email_content_changes',
+                'show_ai_labels', 'mask_ai_app_name'
             ) then jsonb_typeof(v_value) = 'boolean'
             when v_key = 'email_frequency' then
                 jsonb_typeof(v_value) = 'string'
@@ -3848,7 +3923,13 @@ begin
         m.user_id as message_user_id,
         m.channel_id as message_channel_id,
         m.type as message_type,
-        user_details_json(u) as user_details,
+        jsonb_build_object(
+            'id', u.id,
+            'username', u.username,
+            'fullname', u.full_name,
+            'avatar_url', u.avatar_url,
+            'avatar_updated_at', u.avatar_updated_at
+        ) as user_details,
         c.name as channel_name,
         c.slug as channel_slug,
         w.id as workspace_id,
@@ -5283,7 +5364,8 @@ begin
     delete from public.document_views_daily
     where document_slug in (lower(p_document_id), lower(p_slug));
 
-    -- The access mirror and grant rows store the documentId verbatim, so match without lower() (#396, #826).
+    -- The access mirror, grant, and chat-ban rows store the documentId verbatim, so match without lower() (#396, #826, #832).
+    delete from public.document_chat_bans where document_id = p_document_id;
     delete from public.document_access_grants where document_id = p_document_id;
     delete from public.document_access where document_id = p_document_id;
 
@@ -5826,7 +5908,8 @@ $$;
 COMMENT ON FUNCTION internal.can_read_channel(varchar) IS
 'PUBLIC bypass + active channel membership; read-eligibility predicate. False on a trashed document or an Invite-only document where the caller is neither owner nor active grantee.';
 
--- Four-tier chat write gates (#826). Keep all three copies of the write-gate predicate identical.
+-- Four-tier chat write gates (#826, #832). Keep all three copies of the write-gate predicate identical.
+-- Check public.document_chat_bans first so banned users on public documents are blocked before general_access.
 CREATE OR REPLACE FUNCTION internal.can_post_in_document(p_document_id varchar, p_user_id uuid)
 RETURNS boolean
 LANGUAGE sql STABLE
@@ -5835,6 +5918,11 @@ SET search_path = public
 AS $$
   SELECT p_document_id IS NOT NULL
     AND p_user_id IS NOT NULL
+    AND NOT EXISTS (
+      SELECT 1 FROM public.document_chat_bans b
+      WHERE b.document_id = p_document_id
+        AND b.user_id = p_user_id
+    )
     AND NOT EXISTS (
       SELECT 1 FROM public.document_access da
       WHERE da.document_id = p_document_id
@@ -5856,7 +5944,7 @@ AS $$
 $$;
 
 COMMENT ON FUNCTION internal.can_post_in_document(varchar, uuid) IS
-'True when the caller is non-null, the document is not soft-deleted, and the caller may post via general_access (edit/comment), ownership, or an active document_access_grants row with can_post = true.';
+'True when the caller is non-null, not chat-banned on the document, the document is not soft-deleted, and the caller may post via general_access (edit/comment), ownership, or an active document_access_grants row with can_post = true.';
 
 CREATE OR REPLACE FUNCTION internal.can_post_in_channel(p_channel_id varchar)
 RETURNS boolean
@@ -5868,6 +5956,11 @@ AS $$
     AND EXISTS (
       SELECT 1 FROM public.channels c
       WHERE c.id = p_channel_id
+        AND NOT EXISTS (
+          SELECT 1 FROM public.document_chat_bans b
+          WHERE b.document_id = c.workspace_id
+            AND b.user_id = auth.uid()
+        )
         AND NOT EXISTS (
           SELECT 1 FROM public.document_access da
           WHERE da.document_id = c.workspace_id
@@ -5899,7 +5992,7 @@ AS $$
 $$;
 
 COMMENT ON FUNCTION internal.can_post_in_channel(varchar) IS
-'Single-hop channel post-eligibility predicate: authenticated caller, readable PUBLIC or active member channel, not soft-deleted, and post access via general_access (edit/comment), ownership, or an active can_post grant.';
+'Single-hop channel post-eligibility predicate: authenticated caller, not chat-banned on the document, readable PUBLIC or active member channel, not soft-deleted, and post access via general_access (edit/comment), ownership, or an active can_post grant.';
 
 CREATE OR REPLACE FUNCTION internal.can_post_as_channel_member(p_channel_id varchar)
 RETURNS boolean
@@ -5914,6 +6007,11 @@ AS $$
       WHERE cm.channel_id = p_channel_id
         AND cm.member_id  = auth.uid()
         AND cm.left_at IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM public.document_chat_bans b
+          WHERE b.document_id = c.workspace_id
+            AND b.user_id = auth.uid()
+        )
         AND NOT EXISTS (
           SELECT 1 FROM public.document_access da
           WHERE da.document_id = c.workspace_id
@@ -5936,7 +6034,70 @@ AS $$
 $$;
 
 COMMENT ON FUNCTION internal.can_post_as_channel_member(varchar) IS
-'Single-hop active channel member + post-eligibility predicate (for chat media uploads): authenticated active channel member (left_at IS NULL), not soft-deleted, and post access via general_access (edit/comment), ownership, or an active can_post grant.';
+'Single-hop active channel member + post-eligibility predicate (for chat media uploads): authenticated active channel member (left_at IS NULL), not chat-banned on the document, not soft-deleted, and post access via general_access (edit/comment), ownership, or an active can_post grant.';
+
+-- Zero-oracle message-scoped AI provenance read gate (#899).
+-- Never expose a user-ID-keyed mask check to anon/authenticated (that would create a
+-- preference privacy oracle). Evaluating on message_id requires an existing live
+-- provenance row in a channel the caller can read, and hides both masked branded rows
+-- and unbranded 'AI' rows from non-authors so masked brands are indistinguishable from
+-- local/unknown AI clients.
+CREATE OR REPLACE FUNCTION internal.can_read_message_agent_provenance(p_message_id uuid)
+RETURNS boolean
+LANGUAGE sql STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.message_agent_provenance mp
+    JOIN public.messages m ON m.id = mp.message_id
+    JOIN public.channels c ON c.id = m.channel_id
+    JOIN public.users u ON u.id = m.user_id
+    WHERE mp.message_id = p_message_id
+      AND m.deleted_at IS NULL
+      AND c.deleted_at IS NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM public.document_access da
+        WHERE da.document_id = c.workspace_id
+          AND (
+            da.is_deleted
+            OR (
+              da.is_private
+              AND coalesce(da.owner_id = (SELECT auth.uid()), false) = false
+              AND NOT EXISTS (
+                SELECT 1 FROM public.document_access_grants g
+                WHERE g.document_id = da.document_id
+                  AND g.user_id = (SELECT auth.uid())
+                  AND (g.expires_at IS NULL OR g.expires_at > now())
+              )
+            )
+          )
+      )
+      AND (
+        c.type = 'PUBLIC'
+        OR (
+          (SELECT auth.uid()) IS NOT NULL
+          AND EXISTS (
+            SELECT 1 FROM public.channel_members cm
+            WHERE cm.channel_id = c.id
+              AND cm.member_id  = (SELECT auth.uid())
+              AND cm.left_at IS NULL
+          )
+        )
+      )
+      AND (
+        ((SELECT auth.uid()) IS NOT NULL AND m.user_id = (SELECT auth.uid()))
+        OR (
+          mp.app_brand <> 'AI'
+          AND NOT coalesce(u.notification_preferences -> 'mask_ai_app_name' = 'true'::jsonb, false)
+        )
+      )
+  );
+$$;
+
+COMMENT ON FUNCTION internal.can_read_message_agent_provenance(uuid) IS
+'Message-scoped zero-oracle RLS predicate for public.message_agent_provenance. Grants read only on live provenance rows in readable channels; authors always see their own brand, while non-authors and anon only see unmasked non-AI brands.';
 
 -- Shared non-hot-path notification access seams. Defined after 08-channel_members.sql
 -- so SQL bodies and views resolve channels, channel_members, and document_access on fresh seeds.
@@ -6034,6 +6195,79 @@ COMMENT ON VIEW internal.accessible_channels IS
 'Channels readable by the authenticated caller (security_invoker). Used by SECURITY DEFINER notification RPCs so document_access, document_access_grants, and channel visibility live in one inlined SQL seam.';
 
 REVOKE ALL ON internal.accessible_channels FROM PUBLIC, anon, authenticated;
+
+-- Shared message-hydration view for SECURITY INVOKER chat read RPCs.
+-- Evaluates RLS on messages, users, message_bookmarks, and message_agent_provenance
+-- as the calling role (anon / authenticated / service_role).
+-- Note: PostgreSQL expands `m.*` at CREATE VIEW time; any future `ALTER TABLE public.messages
+-- ADD COLUMN` that chat read RPCs must return needs a `CREATE OR REPLACE VIEW internal.hydrated_messages`
+-- (one view instead of nine query blocks).
+-- `replied_message_details` stays out of this view because only get_channel_aggregate_data projects it.
+CREATE OR REPLACE VIEW internal.hydrated_messages
+WITH (security_invoker = true) AS
+SELECT
+  m.*,
+  json_build_object(
+    'id', u.id,
+    'username', u.username,
+    'fullname', u.full_name,
+    'avatar_url', u.avatar_url,
+    'avatar_updated_at', u.avatar_updated_at
+  ) AS user_details,
+  (mb.id IS NOT NULL AND mb.archived_at IS NULL AND mb.marked_at IS NULL) AS is_bookmarked,
+  mb.id AS bookmark_id,
+  CASE
+    WHEN mp.app_brand IS NOT NULL THEN mp.app_brand
+    WHEN m.metadata -> 'via_agent' = 'true'::jsonb THEN 'AI'
+    ELSE NULL
+  END AS app_brand
+FROM public.messages AS m
+LEFT JOIN public.users AS u
+  ON u.id = m.user_id
+LEFT JOIN public.message_bookmarks AS mb
+  ON mb.message_id = m.id
+ AND mb.user_id = (SELECT auth.uid())
+LEFT JOIN public.message_agent_provenance AS mp
+  ON mp.message_id = m.id;
+
+COMMENT ON VIEW internal.hydrated_messages IS
+'Message rows hydrated with public user_details, caller bookmark state, and zero-oracle app_brand (security_invoker). Used by all 5 SECURITY INVOKER chat read RPCs so hydration joins live in one inlined SQL seam.';
+
+REVOKE ALL ON internal.hydrated_messages FROM PUBLIC;
+GRANT SELECT ON internal.hydrated_messages TO anon, authenticated, service_role;
+
+-- Single source of truth for direct-vs-passive unread bell salience (#862, #830, #834).
+-- Deliberately returns NULL on unknown categories (no ELSE fallback) so pgTAP fails
+-- loudly if a new public.notification_category value is added without classification.
+CREATE OR REPLACE FUNCTION internal.notification_salience(
+  p_type public.notification_category
+)
+RETURNS text
+LANGUAGE sql
+IMMUTABLE
+PARALLEL SAFE
+SET search_path = ''
+AS $$
+  SELECT CASE p_type
+    WHEN 'mention'::public.notification_category THEN 'direct'
+    WHEN 'reply'::public.notification_category THEN 'direct'
+    WHEN 'channel_event'::public.notification_category THEN 'direct'
+    WHEN 'system_alert'::public.notification_category THEN 'direct'
+    WHEN 'direct_message'::public.notification_category THEN 'direct'
+    WHEN 'invitation'::public.notification_category THEN 'direct'
+    WHEN 'access_request'::public.notification_category THEN 'direct'
+    WHEN 'content_change'::public.notification_category THEN 'passive'
+    WHEN 'reaction'::public.notification_category THEN 'passive'
+    WHEN 'message'::public.notification_category THEN 'passive'
+    ELSE NULL
+  END;
+$$;
+
+COMMENT ON FUNCTION internal.notification_salience(public.notification_category) IS
+'Maps each public.notification_category value to ''direct'' or ''passive'' unread salience (NULL if unclassified so pgTAP catches enum drift).';
+
+REVOKE ALL ON FUNCTION internal.notification_salience(public.notification_category) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION internal.notification_salience(public.notification_category) TO service_role;
 
 
 -- ============================================================================
@@ -7234,6 +7468,107 @@ $$;
 grant execute on function public.remove_reaction(uuid, text) to authenticated;
 revoke execute on function public.remove_reaction(uuid, text) from anon, public;
 
+-- Chat host moderation (#832): Owner and active Full access collaborators can
+-- permanently soft-delete non-owner, non-notification messages. Stamps deleted_at
+-- only so clear_deleted_message_text and handle_message_soft_delete run identically.
+create or replace function public.moderator_hide_message(
+  p_message_id uuid
+) returns boolean
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := (select auth.uid());
+  v_msg_user_id uuid;
+  v_msg_type public.message_type;
+  v_msg_deleted_at timestamp with time zone;
+  v_workspace_id varchar(36);
+  v_owner_id uuid;
+  v_is_deleted boolean;
+  v_is_moderator boolean := false;
+begin
+  if v_uid is null then
+    raise exception 'not authenticated' using errcode = '42501';
+  end if;
+
+  if not exists (
+    select 1
+      from public.users u
+     where u.id = v_uid
+       and u.deleted_at is null
+  ) then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+
+  select
+    m.user_id,
+    m.type,
+    m.deleted_at,
+    c.workspace_id,
+    da.owner_id,
+    coalesce(da.is_deleted, false)
+  into
+    v_msg_user_id,
+    v_msg_type,
+    v_msg_deleted_at,
+    v_workspace_id,
+    v_owner_id,
+    v_is_deleted
+  from public.messages m
+  join public.channels c on c.id = m.channel_id
+  left join public.document_access da on da.document_id = c.workspace_id
+  where m.id = p_message_id
+    and c.deleted_at is null;
+
+  if not found or v_owner_id is null or v_is_deleted then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+
+  v_is_moderator := (
+    v_owner_id = v_uid
+    or exists (
+      select 1
+        from public.document_access_grants g
+       where g.document_id = v_workspace_id
+         and g.user_id = v_uid
+         and g.role = 'full'
+         and (g.expires_at is null or g.expires_at > now())
+    )
+  );
+
+  if not v_is_moderator then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+
+  if v_msg_type = 'notification'::public.message_type then
+    raise exception 'cannot moderate notification message' using errcode = '42501';
+  end if;
+
+  if v_msg_user_id = v_owner_id then
+    raise exception 'cannot moderate owner message' using errcode = '42501';
+  end if;
+
+  if v_msg_deleted_at is not null then
+    return false;
+  end if;
+
+  update public.messages
+     set deleted_at = now()
+   where id = p_message_id
+     and deleted_at is null;
+
+  return found;
+end;
+$$;
+
+comment on function public.moderator_hide_message(uuid) is
+'Soft-deletes a non-owner, non-notification chat message when the caller is the document Owner or holds an active Full access grant. Fires existing clear_deleted_message_text and message_soft_delete cleanup triggers.';
+
+revoke all on function public.moderator_hide_message(uuid) from public, anon;
+grant execute on function public.moderator_hide_message(uuid) to authenticated, service_role;
+
 create or replace function internal.normalize_chat_media_path(p_raw text)
 returns text
 language sql
@@ -7434,7 +7769,7 @@ create or replace function public.fetch_media_message_window(
 language plpgsql
 stable
 security invoker
-set search_path = ''
+set search_path = public
 as $$
 declare
   v_rows jsonb;
@@ -7444,27 +7779,15 @@ begin
   select coalesce(jsonb_agg(row_to_json(t) order by t.seq asc), '[]'::jsonb)
     into v_rows
     from (
-      select m.*,
-        json_build_object(
-          'id', u.id,
-          'username', u.username,
-          'fullname', u.full_name,
-          'avatar_url', u.avatar_url,
-          'avatar_updated_at', u.avatar_updated_at
-        ) as user_details,
-        (mb.id is not null and mb.archived_at is null and mb.marked_at is null) as is_bookmarked,
-        mb.id as bookmark_id
-      from public.messages m
-      left join public.users u on u.id = m.user_id
-      left join public.message_bookmarks mb
-        on mb.message_id = m.id and mb.user_id = (select auth.uid())
-      where m.channel_id = p_channel_id
-        and m.deleted_at is null
-        and m.medias is not null
-        and jsonb_typeof(m.medias) = 'array'
-        and jsonb_array_length(m.medias) > 0
-        and (p_before_seq is null or m.seq < p_before_seq)
-      order by m.seq desc
+      select hm.*
+      from internal.hydrated_messages hm
+      where hm.channel_id = p_channel_id
+        and hm.deleted_at is null
+        and hm.medias is not null
+        and jsonb_typeof(hm.medias) = 'array'
+        and jsonb_array_length(hm.medias) > 0
+        and (p_before_seq is null or hm.seq < p_before_seq)
+      order by hm.seq desc
       limit greatest(p_limit, 1)
     ) t;
 
@@ -7514,31 +7837,19 @@ create or replace function public.fetch_media_messages_since(
 language sql
 stable
 security invoker
-set search_path = ''
+set search_path = public
 as $$
   select coalesce(jsonb_agg(row_to_json(t) order by t.seq asc), '[]'::jsonb)
   from (
-    select m.*,
-      json_build_object(
-        'id', u.id,
-        'username', u.username,
-        'fullname', u.full_name,
-        'avatar_url', u.avatar_url,
-        'avatar_updated_at', u.avatar_updated_at
-      ) as user_details,
-      (mb.id is not null and mb.archived_at is null and mb.marked_at is null) as is_bookmarked,
-      mb.id as bookmark_id
-    from public.messages m
-    left join public.users u on u.id = m.user_id
-    left join public.message_bookmarks mb
-      on mb.message_id = m.id and mb.user_id = (select auth.uid())
-    where m.channel_id = p_channel_id
-      and m.seq > p_since_seq
-      and m.deleted_at is null
-      and m.medias is not null
-      and jsonb_typeof(m.medias) = 'array'
-      and jsonb_array_length(m.medias) > 0
-    order by m.seq asc
+    select hm.*
+    from internal.hydrated_messages hm
+    where hm.channel_id = p_channel_id
+      and hm.seq > p_since_seq
+      and hm.deleted_at is null
+      and hm.medias is not null
+      and jsonb_typeof(hm.medias) = 'array'
+      and jsonb_array_length(hm.medias) > 0
+    order by hm.seq asc
     limit p_limit
   ) t;
 $$;
@@ -9329,24 +9640,6 @@ grant execute on function public.notify_document_title_change(varchar, uuid, tex
 -- Test
 -- SELECT * FROM get_channel_aggregate_data('99634205-5238-4ffc-90ec-c64be3ad25cf');
 
--- Helper function to get standardized user details as JSON
-CREATE OR REPLACE FUNCTION user_details_json(u public.users)
-RETURNS JSONB AS $$
-BEGIN
-  RETURN json_build_object(
-    'id', u.id,
-    'username', u.username,
-    'fullname', u.full_name,
-    'avatar_url', u.avatar_url,
-    'avatar_updated_at', u.avatar_updated_at
-  );
-END;
-$$ LANGUAGE plpgsql IMMUTABLE;
-
-COMMENT ON FUNCTION user_details_json(public.users) IS
-'Returns a standardized JSON object with user details. Immutable function
-for consistent user representation across different contexts.';
-
 -- Drop the existing function first to allow changing the return type
 DROP FUNCTION IF EXISTS get_channel_aggregate_data(VARCHAR(36), INT, UUID);
 
@@ -9544,16 +9837,9 @@ BEGIN
         -- Newest tail: anon, non-member PUBLIC read, no last-read row, or deleted last-read message.
         SELECT COALESCE(json_agg(t), '[]'::json) INTO messages_result
         FROM (
-            SELECT m.*,
-                json_build_object(
-                    'id', u.id,
-                    'username', u.username,
-                    'fullname', u.full_name,
-                    'avatar_url', u.avatar_url,
-                    'avatar_updated_at', u.avatar_updated_at
-                ) AS user_details,
+            SELECT hm.*,
                 CASE
-                    WHEN m.reply_to_message_id IS NOT NULL THEN
+                    WHEN hm.reply_to_message_id IS NOT NULL THEN
                         (SELECT json_build_object(
                                 'message', json_build_object(
                                     'id', rm.id,
@@ -9569,18 +9855,14 @@ BEGIN
                             )
                          FROM public.messages rm
                          LEFT JOIN public.users ru ON rm.user_id = ru.id
-                         WHERE rm.id = m.reply_to_message_id AND rm.deleted_at IS NULL)
+                         WHERE rm.id = hm.reply_to_message_id AND rm.deleted_at IS NULL)
                     ELSE NULL
-                END AS replied_message_details,
-                (mb.id IS NOT NULL AND mb.archived_at IS NULL AND mb.marked_at IS NULL) AS is_bookmarked,
-                mb.id AS bookmark_id
-            FROM public.messages m
-            LEFT JOIN public.users u ON m.user_id = u.id
-            LEFT JOIN public.message_bookmarks mb ON m.id = mb.message_id AND mb.user_id = auth.uid()
-            WHERE m.channel_id = input_channel_id
-                AND m.deleted_at IS NULL
-                AND NOT (m.type = 'notification' AND m.metadata->>'type' IN ('user_join_channel', 'channel_created'))
-            ORDER BY m.created_at DESC, m.id DESC
+                END AS replied_message_details
+            FROM internal.hydrated_messages hm
+            WHERE hm.channel_id = input_channel_id
+                AND hm.deleted_at IS NULL
+                AND NOT (hm.type = 'notification' AND hm.metadata->>'type' IN ('user_join_channel', 'channel_created'))
+            ORDER BY hm.created_at DESC, hm.id DESC
             LIMIT message_limit
         ) t;
     ELSE
@@ -9595,16 +9877,9 @@ BEGIN
 
         WITH messages_before AS (
             -- Get messages before or at the anchor
-            SELECT m.*,
-                json_build_object(
-                    'id', u.id,
-                    'username', u.username,
-                    'fullname', u.full_name,
-                    'avatar_url', u.avatar_url,
-                    'avatar_updated_at', u.avatar_updated_at
-                ) AS user_details,
+            SELECT hm.*,
                 CASE
-                    WHEN m.reply_to_message_id IS NOT NULL THEN
+                    WHEN hm.reply_to_message_id IS NOT NULL THEN
                         (SELECT json_build_object(
                                 'message', json_build_object(
                                     'id', rm.id,
@@ -9620,34 +9895,22 @@ BEGIN
                             )
                          FROM public.messages rm
                          LEFT JOIN public.users ru ON rm.user_id = ru.id
-                         WHERE rm.id = m.reply_to_message_id AND rm.deleted_at IS NULL)
+                         WHERE rm.id = hm.reply_to_message_id AND rm.deleted_at IS NULL)
                     ELSE NULL
-                END AS replied_message_details,
-                -- Bookmark information
-                (mb.id IS NOT NULL AND mb.archived_at IS NULL AND mb.marked_at IS NULL) AS is_bookmarked,
-                mb.id AS bookmark_id
-            FROM public.messages m
-            LEFT JOIN public.users u ON m.user_id = u.id
-            LEFT JOIN public.message_bookmarks mb ON m.id = mb.message_id AND mb.user_id = auth.uid()
-            WHERE m.channel_id = input_channel_id
-                AND m.deleted_at IS NULL
-                AND NOT (m.type = 'notification' AND m.metadata->>'type' IN ('user_join_channel', 'channel_created'))
-                AND m.created_at <= anchor_message_timestamp
-            ORDER BY m.created_at DESC, m.id DESC
+                END AS replied_message_details
+            FROM internal.hydrated_messages hm
+            WHERE hm.channel_id = input_channel_id
+                AND hm.deleted_at IS NULL
+                AND NOT (hm.type = 'notification' AND hm.metadata->>'type' IN ('user_join_channel', 'channel_created'))
+                AND hm.created_at <= anchor_message_timestamp
+            ORDER BY hm.created_at DESC, hm.id DESC
             LIMIT before_n
         ),
         messages_after AS (
             -- Get messages after the anchor
-            SELECT m.*,
-                json_build_object(
-                    'id', u.id,
-                    'username', u.username,
-                    'fullname', u.full_name,
-                    'avatar_url', u.avatar_url,
-                    'avatar_updated_at', u.avatar_updated_at
-                ) AS user_details,
+            SELECT hm.*,
                 CASE
-                    WHEN m.reply_to_message_id IS NOT NULL THEN
+                    WHEN hm.reply_to_message_id IS NOT NULL THEN
                         (SELECT json_build_object(
                                 'message', json_build_object(
                                     'id', rm.id,
@@ -9663,20 +9926,15 @@ BEGIN
                             )
                          FROM public.messages rm
                          LEFT JOIN public.users ru ON rm.user_id = ru.id
-                         WHERE rm.id = m.reply_to_message_id AND rm.deleted_at IS NULL)
+                         WHERE rm.id = hm.reply_to_message_id AND rm.deleted_at IS NULL)
                     ELSE NULL
-                END AS replied_message_details,
-                -- Bookmark information
-                (mb.id IS NOT NULL AND mb.archived_at IS NULL AND mb.marked_at IS NULL) AS is_bookmarked,
-                mb.id AS bookmark_id
-            FROM public.messages m
-            LEFT JOIN public.users u ON m.user_id = u.id
-            LEFT JOIN public.message_bookmarks mb ON m.id = mb.message_id AND mb.user_id = auth.uid()
-            WHERE m.channel_id = input_channel_id
-                AND m.deleted_at IS NULL
-                AND NOT (m.type = 'notification' AND m.metadata->>'type' IN ('user_join_channel', 'channel_created'))
-                AND m.created_at > anchor_message_timestamp
-            ORDER BY m.created_at ASC, m.id ASC
+                END AS replied_message_details
+            FROM internal.hydrated_messages hm
+            WHERE hm.channel_id = input_channel_id
+                AND hm.deleted_at IS NULL
+                AND NOT (hm.type = 'notification' AND hm.metadata->>'type' IN ('user_join_channel', 'channel_created'))
+                AND hm.created_at > anchor_message_timestamp
+            ORDER BY hm.created_at ASC, hm.id ASC
             LIMIT after_n
         ),
         combined_messages AS (
@@ -10136,19 +10394,10 @@ begin
         select
             n.channel_id,
             count(*) filter (
-                where n.type in (
-                    'mention'::public.notification_category,
-                    'reply'::public.notification_category,
-                    'channel_event'::public.notification_category,
-                    'system_alert'::public.notification_category
-                )
+                where internal.notification_salience(n.type) = 'direct'
             ) as direct_count,
             count(*) filter (
-                where n.type in (
-                    'content_change'::public.notification_category,
-                    'reaction'::public.notification_category,
-                    'message'::public.notification_category
-                )
+                where internal.notification_salience(n.type) = 'passive'
             ) as passive_count
         from public.notifications as n
         where n.receiver_user_id = v_uid
@@ -10173,7 +10422,7 @@ end;
 $$;
 
 comment on function public.get_unread_notif_counts(varchar) is
-'Returns direct (mention, reply, channel_event, system_alert) and passive (content_change, reaction, message) unread notification counts for auth.uid(), grouped by channel_id before filtering via internal.accessible_channels. Includes channel_id IS NULL account-wide rows in every workspace.';
+'Returns direct and passive unread notification counts (classified by internal.notification_salience) for auth.uid(), grouped by channel_id before filtering via internal.accessible_channels. Includes channel_id IS NULL account-wide rows in every workspace.';
 
 -----------------------------------
 -- Per-workspace direct/passive unread counts for Home & Settings document rows (#862).
@@ -10205,19 +10454,10 @@ begin
         select
             n.channel_id,
             count(*) filter (
-                where n.type in (
-                    'mention'::public.notification_category,
-                    'reply'::public.notification_category,
-                    'channel_event'::public.notification_category,
-                    'system_alert'::public.notification_category
-                )
+                where internal.notification_salience(n.type) = 'direct'
             ) as direct_count,
             count(*) filter (
-                where n.type in (
-                    'content_change'::public.notification_category,
-                    'reaction'::public.notification_category,
-                    'message'::public.notification_category
-                )
+                where internal.notification_salience(n.type) = 'passive'
             ) as passive_count
         from public.notifications as n
         where n.receiver_user_id = v_uid
@@ -10238,7 +10478,7 @@ end;
 $$;
 
 comment on function public.get_unread_counts_by_workspace(text[]) is
-'Returns per-workspace direct and passive unread notification counts for auth.uid() across the requested workspace IDs, grouped by channel_id before filtering via internal.accessible_channels.';
+'Returns per-workspace direct and passive unread notification counts (classified by internal.notification_salience) for auth.uid() across the requested workspace IDs, grouped by channel_id before filtering via internal.accessible_channels.';
 
 -----------------------------------
 CREATE OR REPLACE FUNCTION public.get_channel_notif_state(
@@ -10277,20 +10517,29 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
-    user_id UUID;
+    v_user_id UUID;
     v_was_left BOOLEAN;
 BEGIN
     -- Get the current user ID
-    user_id := auth.uid();
+    v_user_id := auth.uid();
 
     -- Check if the user ID is valid
-    IF user_id IS NULL THEN
+    IF v_user_id IS NULL THEN
         RAISE EXCEPTION 'Authentication required. User ID is NULL.';
     END IF;
 
     -- Refuse before the lazy workspace row, the joined notice and the channel enrolment.
-    IF NOT internal.can_open_document(_workspace_id, user_id) THEN
+    IF NOT internal.can_open_document(_workspace_id, v_user_id) THEN
         RAISE EXCEPTION 'Access denied' USING ERRCODE = '42501';
+    END IF;
+
+    -- Refuse chat-banned users before creating workspace rows or clearing left_at (#832).
+    IF EXISTS (
+        SELECT 1 FROM public.document_chat_bans b
+        WHERE b.document_id = _workspace_id
+          AND b.user_id = v_user_id
+    ) THEN
+        RAISE EXCEPTION 'Removed from chat' USING ERRCODE = '42501';
     END IF;
 
     -- Check if the workspace exists and is not deleted, create if it doesn't exist
@@ -10300,14 +10549,14 @@ BEGIN
     ) THEN
         -- Create the workspace with the given ID
         INSERT INTO public.workspaces (id, name, slug, created_by)
-        VALUES (_workspace_id, _workspace_id, lower(_workspace_id), user_id);
+        VALUES (_workspace_id, _workspace_id, lower(_workspace_id), v_user_id);
     END IF;
 
     -- Check if user is already a member of this workspace
     SELECT (wm.left_at IS NOT NULL)
     INTO v_was_left
     FROM public.workspace_members wm
-    WHERE wm.workspace_id = _workspace_id AND wm.member_id = user_id;
+    WHERE wm.workspace_id = _workspace_id AND wm.member_id = v_user_id;
 
     IF FOUND THEN
         -- Refresh "last visit" so the member roster shows a real last-seen time.
@@ -10318,7 +10567,7 @@ BEGIN
             left_at = NULL,
             follow_state = CASE WHEN left_at IS NOT NULL THEN 'none' ELSE follow_state END,
             content_email_muted_at = CASE WHEN left_at IS NOT NULL THEN NULL ELSE content_email_muted_at END
-        WHERE workspace_id = _workspace_id AND member_id = user_id;
+        WHERE workspace_id = _workspace_id AND member_id = v_user_id;
 
         IF v_was_left THEN
             UPDATE public.channel_members cm
@@ -10329,7 +10578,7 @@ BEGIN
               AND c.workspace_id = _workspace_id
               AND c.deleted_at IS NULL
               AND c.type = 'PUBLIC'
-              AND cm.member_id = user_id
+              AND cm.member_id = v_user_id
               AND cm.left_at IS NOT NULL;
         END IF;
 
@@ -10339,7 +10588,7 @@ BEGIN
 
     -- Insert new workspace member record in passive 'none' follow state (#863)
     INSERT INTO public.workspace_members (workspace_id, member_id, follow_state)
-    VALUES (_workspace_id, user_id, 'none');
+    VALUES (_workspace_id, v_user_id, 'none');
 
         -- For new workspace members, create channel_members entries for all channels in this workspace
     -- Use a single INSERT with CTEs for optimal performance
@@ -10372,7 +10621,7 @@ BEGIN
     )
     SELECT
         cd.channel_id,
-        user_id,
+        v_user_id,
         cd.message_count,
         fm.first_message_id,
         cd.channel_created_at
@@ -10387,7 +10636,7 @@ $$;
 COMMENT ON FUNCTION public.join_workspace(VARCHAR(36)) IS
 'Adds the currently authenticated user to the specified workspace.
 Returns TRUE if successful or if user is already a member.
-Raises 42501 when the document is trashed or Invite-only and the caller is neither owner nor active grantee.';
+Raises 42501 when the document is trashed, Invite-only without access, or the caller is chat-banned on the document.';
 
 REVOKE ALL ON FUNCTION public.join_workspace(VARCHAR(36)) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.join_workspace(VARCHAR(36)) TO authenticated, service_role;
@@ -10466,7 +10715,6 @@ Only returns active members (not left) and non-deleted users.';
 -- Hardening: pin search_path = public on functions defined above
 -- (idempotent — safe to re-run)
 -- ============================================================
-ALTER FUNCTION public.user_details_json(u users) SET search_path = public;
 ALTER FUNCTION public.get_channel_aggregate_data(input_channel_id character varying, message_limit integer, anchor_message_id uuid) SET search_path = public;
 ALTER FUNCTION public.notifications_summary(_workspace_id character varying) SET search_path = public;
 ALTER FUNCTION public.get_unread_notifications_paginated(_workspace_id character varying, _type text, _page integer, _page_size integer) SET search_path = public;
@@ -10581,31 +10829,15 @@ begin
   elsif p_anchor_kind = 'before_seq' then
     v_anchor_seq := (p_anchor_value::bigint) - 1;
     v_response_anchor := v_anchor_seq;
-    -- Inline json_build_object instead of public.user_details_json(u): the
-    -- composite-row form requires SELECT on every users column (including
-    -- `email`, which is excluded from anon + authenticated column grants),
-    -- so security-invoker callers get "permission denied for table users".
     select coalesce(jsonb_agg(row_to_json(t) order by t.seq asc), '[]'::jsonb)
       into v_rows
       from (
-        select m.*,
-          json_build_object(
-            'id', u.id,
-            'username', u.username,
-            'fullname', u.full_name,
-            'avatar_url', u.avatar_url,
-            'avatar_updated_at', u.avatar_updated_at
-          ) as user_details,
-          (mb.id is not null and mb.archived_at is null and mb.marked_at is null) as is_bookmarked,
-          mb.id as bookmark_id
-        from public.messages m
-        left join public.users u on u.id = m.user_id
-        left join public.message_bookmarks mb
-          on mb.message_id = m.id and mb.user_id = (select auth.uid())
-        where m.channel_id = p_channel_id
-          and m.deleted_at is null
-          and m.seq < (p_anchor_value::bigint)
-        order by m.seq desc
+        select hm.*
+        from internal.hydrated_messages hm
+        where hm.channel_id = p_channel_id
+          and hm.deleted_at is null
+          and hm.seq < (p_anchor_value::bigint)
+        order by hm.seq desc
         limit p_before_limit
       ) t;
     v_has_more_before := exists (
@@ -10632,41 +10864,17 @@ begin
   into v_rows
   from (
     (
-      select m.*,
-        json_build_object(
-          'id', u.id,
-          'username', u.username,
-          'fullname', u.full_name,
-          'avatar_url', u.avatar_url,
-          'avatar_updated_at', u.avatar_updated_at
-        ) as user_details,
-        (mb.id is not null and mb.archived_at is null and mb.marked_at is null) as is_bookmarked,
-        mb.id as bookmark_id
-      from public.messages m
-      left join public.users u on u.id = m.user_id
-      left join public.message_bookmarks mb
-        on mb.message_id = m.id and mb.user_id = (select auth.uid())
-      where m.channel_id = p_channel_id and m.deleted_at is null and m.seq <= v_anchor_seq
-      order by m.seq desc limit p_before_limit + 1
+      select hm.*
+      from internal.hydrated_messages hm
+      where hm.channel_id = p_channel_id and hm.deleted_at is null and hm.seq <= v_anchor_seq
+      order by hm.seq desc limit p_before_limit + 1
     )
     union all
     (
-      select m.*,
-        json_build_object(
-          'id', u.id,
-          'username', u.username,
-          'fullname', u.full_name,
-          'avatar_url', u.avatar_url,
-          'avatar_updated_at', u.avatar_updated_at
-        ) as user_details,
-        (mb.id is not null and mb.archived_at is null and mb.marked_at is null) as is_bookmarked,
-        mb.id as bookmark_id
-      from public.messages m
-      left join public.users u on u.id = m.user_id
-      left join public.message_bookmarks mb
-        on mb.message_id = m.id and mb.user_id = (select auth.uid())
-      where m.channel_id = p_channel_id and m.deleted_at is null and m.seq > v_anchor_seq
-      order by m.seq asc limit p_after_limit
+      select hm.*
+      from internal.hydrated_messages hm
+      where hm.channel_id = p_channel_id and hm.deleted_at is null and hm.seq > v_anchor_seq
+      order by hm.seq asc limit p_after_limit
     )
   ) t;
 
@@ -10701,10 +10909,9 @@ grant execute on function public.fetch_message_window(varchar, text, text, int, 
   to authenticated, anon;
 
 -- fetch_messages_since: connection-event refetch. Returns a jsonb array of
--- message rows (each row enriched with user_details via user_details_json)
--- with seq > p_since_seq, ordered ascending. Returning jsonb instead of
--- setof public.messages lets us inline user_details for display parity
--- with fetch_message_window without changing the base messages rowtype.
+-- hydrated message rows (via internal.hydrated_messages) with seq > p_since_seq,
+-- ordered ascending. Returning jsonb instead of setof public.messages keeps
+-- display parity with fetch_message_window without changing the base rowtype.
 drop function if exists public.fetch_messages_since(varchar, bigint, int);
 create or replace function public.fetch_messages_since(
   p_channel_id varchar(36),
@@ -10718,24 +10925,12 @@ set search_path = ''
 as $$
   select coalesce(jsonb_agg(row_to_json(t) order by t.seq asc), '[]'::jsonb)
   from (
-    select m.*,
-      json_build_object(
-        'id', u.id,
-        'username', u.username,
-        'fullname', u.full_name,
-        'avatar_url', u.avatar_url,
-        'avatar_updated_at', u.avatar_updated_at
-      ) as user_details,
-      (mb.id is not null and mb.archived_at is null and mb.marked_at is null) as is_bookmarked,
-      mb.id as bookmark_id
-    from public.messages m
-    left join public.users u on u.id = m.user_id
-    left join public.message_bookmarks mb
-      on mb.message_id = m.id and mb.user_id = (select auth.uid())
-    where m.channel_id = p_channel_id
-      and m.seq > p_since_seq
-      and m.deleted_at is null
-    order by m.seq asc
+    select hm.*
+    from internal.hydrated_messages hm
+    where hm.channel_id = p_channel_id
+      and hm.seq > p_since_seq
+      and hm.deleted_at is null
+    order by hm.seq asc
     limit p_limit
   ) t;
 $$;
@@ -11423,6 +11618,7 @@ REVOKE ALL ON FUNCTION internal.can_read_channel(varchar)           FROM PUBLIC,
 REVOKE ALL ON FUNCTION internal.can_post_in_document(varchar, uuid)    FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION internal.can_post_in_channel(varchar)           FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION internal.can_post_as_channel_member(varchar)    FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION internal.can_read_message_agent_provenance(uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION internal.can_open_document(varchar, uuid)    TO anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION internal.is_workspace_member(varchar)        TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION internal.is_channel_member(varchar)          TO authenticated, service_role;
@@ -11430,6 +11626,7 @@ GRANT EXECUTE ON FUNCTION internal.can_read_channel(varchar)           TO authen
 GRANT EXECUTE ON FUNCTION internal.can_post_in_document(varchar, uuid) TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION internal.can_post_in_channel(varchar)        TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION internal.can_post_as_channel_member(varchar) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION internal.can_read_message_agent_provenance(uuid) TO anon, authenticated, service_role;
 
 -- Table privileges for authenticated + service_role.
 -- Newer Supabase local stacks no longer auto-GRANT ALL on public tables to
@@ -11457,9 +11654,11 @@ GRANT SELECT ON public.notifications TO authenticated;
 REVOKE UPDATE ON public.notifications FROM authenticated;
 GRANT UPDATE (readed_at) ON public.notifications TO authenticated;
 GRANT SELECT ON public.message_bookmarks TO authenticated;
+GRANT SELECT ON public.message_agent_provenance TO authenticated;
 -- SECURITY DEFINER RPCs are the only writers (join_workspace, the bookmark RPCs).
 REVOKE INSERT, UPDATE ON public.workspaces FROM authenticated;
 REVOKE INSERT, UPDATE, DELETE ON public.message_bookmarks FROM authenticated;
+REVOKE INSERT, UPDATE, DELETE ON public.message_agent_provenance FROM authenticated;
 GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
 
 
@@ -11721,6 +11920,19 @@ CREATE POLICY notifications_self_update ON public.notifications
 ALTER TABLE public.document_views ENABLE ROW LEVEL SECURITY;
 
 
+-- 2k. message_agent_provenance — non-Realtime brand provenance for MCP messages (#899).
+--     Writes are service_role-only. Reads go through the message-scoped zero-oracle
+--     helper internal.can_read_message_agent_provenance(message_id) so callers never
+--     receive a masked brand or probe another user's mask_ai_app_name preference.
+
+ALTER TABLE public.message_agent_provenance ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS message_agent_provenance_select ON public.message_agent_provenance;
+
+CREATE POLICY message_agent_provenance_select ON public.message_agent_provenance
+  FOR SELECT TO authenticated
+  USING (internal.can_read_message_agent_provenance(message_id));
+
+
 -- =====================================================================
 -- 3. Anonymous read access to PUBLIC channels
 -- =====================================================================
@@ -11810,6 +12022,11 @@ CREATE POLICY workspaces_public_anon_select ON public.workspaces
     )
   );
 
+DROP POLICY IF EXISTS message_agent_provenance_public_anon_select ON public.message_agent_provenance;
+CREATE POLICY message_agent_provenance_public_anon_select ON public.message_agent_provenance
+  FOR SELECT TO anon
+  USING (internal.can_read_message_agent_provenance(message_id));
+
 
 -- ============================================================
 -- Hardening: pin search_path = public on functions defined above
@@ -11822,6 +12039,7 @@ ALTER FUNCTION internal.can_open_document(p_document_id character varying, p_use
 ALTER FUNCTION internal.can_post_in_document(p_document_id character varying, p_user_id uuid) SET search_path = public;
 ALTER FUNCTION internal.can_post_in_channel(p_channel_id character varying) SET search_path = public;
 ALTER FUNCTION internal.can_post_as_channel_member(p_channel_id character varying) SET search_path = public;
+ALTER FUNCTION internal.can_read_message_agent_provenance(p_message_id uuid) SET search_path = public;
 
 -- ============================================================
 -- v2 chatroom RPC grants (paired with migrations 20260513140500..20260513141500).
@@ -12414,7 +12632,7 @@ comment on function public.get_admin_platform_stats() is
 'Single-pass UTC platform counts across users, PUBLIC channels, messages, and notifications.';
 
 -- -----------------------------------------------------------------------------
--- 5. Single-pass Notification Category Stats (all 9 notification_category values)
+-- 5. Single-pass Notification Category Stats (all 10 notification_category values)
 -- -----------------------------------------------------------------------------
 create or replace function public.get_admin_notification_stats()
 returns jsonb
@@ -13514,11 +13732,12 @@ REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon;
 
 -- Re-grant SELECT for the chat read path. Row-level filtering happens
 -- through the anon policies; this just lifts the GRANT-layer block.
-GRANT SELECT ON public.channels               TO anon;
-GRANT SELECT ON public.messages               TO anon;
-GRANT SELECT ON public.channel_message_counts TO anon;
-GRANT SELECT ON public.pinned_messages        TO anon;
-GRANT SELECT ON public.workspaces             TO anon;
+GRANT SELECT ON public.channels                 TO anon;
+GRANT SELECT ON public.messages                 TO anon;
+GRANT SELECT ON public.message_agent_provenance TO anon;
+GRANT SELECT ON public.channel_message_counts   TO anon;
+GRANT SELECT ON public.pinned_messages          TO anon;
+GRANT SELECT ON public.workspaces               TO anon;
 
 -- users: column-level only — `email`, `status` and `online_at` stay hidden from anon (#434).
 GRANT SELECT (
@@ -13629,7 +13848,7 @@ DECLARE
         'get_channel_aggregate_data',
         'get_channel_members_by_last_read_update',
         -- Chat writes (each gates on auth.uid + channel access internally)
-        'advance_read_cursor', 'add_reaction', 'remove_reaction',
+        'advance_read_cursor', 'add_reaction', 'remove_reaction', 'moderator_hide_message',
         -- Bookmarks
         'toggle_message_bookmark', 'archive_bookmark', 'mark_bookmark_as_read',
         'get_bookmark_stats', 'get_user_bookmarks',
@@ -13936,4 +14155,53 @@ comment on function public.hook_block_password_tokens(jsonb) is
 grant usage on schema public to supabase_auth_admin;
 grant execute on function public.hook_block_password_tokens(jsonb) to supabase_auth_admin;
 revoke execute on function public.hook_block_password_tokens(jsonb) from authenticated, anon, public;
+
+
+-- ============================================================================
+-- File: 33-admin-connected-apps.sql
+-- ============================================================================
+
+-- ============================================================================
+-- 33 — Admin connected apps RPC (#573)
+-- ============================================================================
+-- Service role only: the admin route checks the admin. Under service_role
+-- auth.uid() is null, so an is_admin(auth.uid()) gate would return zero rows.
+-- One jsonb value, so the PostgREST max_rows cap (1000) cannot cut the map.
+-- deleted_at: GoTrue soft-deletes a client and leaves its consents live.
+
+create or replace function public.admin_get_user_connected_apps()
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  if to_regclass('auth.oauth_consents') is null
+     or to_regclass('auth.oauth_clients') is null then
+    return null;
+  end if;
+  return (
+    select coalesce(jsonb_object_agg(per_user.user_id, per_user.apps), '{}'::jsonb)
+    from (
+      select oc.user_id,
+             jsonb_agg(jsonb_build_object(
+               'name', cl.client_name,
+               'redirectUris', cl.redirect_uris
+             ) order by oc.granted_at desc) as apps
+      from auth.oauth_consents as oc
+      join auth.oauth_clients as cl on cl.id = oc.client_id
+      where oc.revoked_at is null
+        and cl.deleted_at is null
+      group by oc.user_id
+    ) as per_user
+  );
+end;
+$$;
+
+revoke execute on function public.admin_get_user_connected_apps() from public, anon, authenticated;
+grant execute on function public.admin_get_user_connected_apps() to service_role;
+
+comment on function public.admin_get_user_connected_apps() is
+  'Admin Users page: live OAuth grants per user. service_role only.';
 

@@ -123,7 +123,13 @@ begin
         m.user_id as message_user_id,
         m.channel_id as message_channel_id,
         m.type as message_type,
-        user_details_json(u) as user_details,
+        jsonb_build_object(
+            'id', u.id,
+            'username', u.username,
+            'fullname', u.full_name,
+            'avatar_url', u.avatar_url,
+            'avatar_updated_at', u.avatar_updated_at
+        ) as user_details,
         c.name as channel_name,
         c.slug as channel_slug,
         w.id as workspace_id,

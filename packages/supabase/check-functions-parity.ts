@@ -168,64 +168,157 @@ function fingerprint(def: Definition): string {
   return [rest, open?.[0] ?? '', ...sorted.map(([k, v]) => `${k}=${v}`), ...unknown].join('\n')
 }
 
-/**
- * The four copies of the Private `document_access` clause (10-0-func-helpers.sql), with the
- * document and user expressions each copy uses. A drift opens Private chat to non-owners.
- */
-const PRIVATE_COPIES: [string, string, string][] = [
-  ['internal.can_open_document', 'p_document_id', 'p_user_id'],
-  ['internal.is_workspace_member', 'p_workspace_id', 'auth.uid()'],
-  ['internal.is_channel_member', 'c.workspace_id', 'auth.uid()'],
-  ['internal.can_read_channel', 'c.workspace_id', 'auth.uid()']
-]
 const PRIVATE_OPEN = 'not exists(select 1 from public.document_access da where'
 
-/**
- * The three copies of the write-gate `document_access` clause (10-0-func-helpers.sql).
- * A drift opens read-only (`view`) or trashed chat/media uploads to writes.
- */
-const POST_COPIES: [string, string, string][] = [
-  ['internal.can_post_in_document', 'p_document_id', 'p_user_id'],
-  ['internal.can_post_in_channel', 'c.workspace_id', 'auth.uid()'],
-  ['internal.can_post_as_channel_member', 'c.workspace_id', 'auth.uid()']
+/** Copied SQL clauses that must stay identical across helpers (drift opens Private/read-only/banned chat). */
+const CLAUSE_GROUPS: {
+  tag: string
+  label: string
+  passLabel: string
+  hint: string
+  open: string
+  openPrefix: string
+  copies: [string, string, string][]
+}[] = [
+  {
+    tag: 'private-clause',
+    label: 'Private',
+    passLabel: 'Private',
+    hint: 'Keep all 5 Private clauses in 10-0-func-helpers.sql identical.',
+    open: PRIVATE_OPEN,
+    openPrefix: 'not exists',
+    copies: [
+      ['internal.can_open_document', 'p_document_id', 'p_user_id'],
+      ['internal.is_workspace_member', 'p_workspace_id', 'auth.uid()'],
+      ['internal.is_channel_member', 'c.workspace_id', 'auth.uid()'],
+      ['internal.can_read_channel', 'c.workspace_id', 'auth.uid()'],
+      ['internal.can_read_message_agent_provenance', 'c.workspace_id', '(select auth.uid())']
+    ]
+  },
+  {
+    tag: 'post-clause',
+    label: 'post-gate',
+    passLabel: 'write-gate',
+    hint: 'Keep the three write-gate clauses in 10-0-func-helpers.sql identical.',
+    open: PRIVATE_OPEN,
+    openPrefix: 'not exists',
+    copies: [
+      ['internal.can_post_in_document', 'p_document_id', 'p_user_id'],
+      ['internal.can_post_in_channel', 'c.workspace_id', 'auth.uid()'],
+      ['internal.can_post_as_channel_member', 'c.workspace_id', 'auth.uid()']
+    ]
+  },
+  {
+    tag: 'ban-clause',
+    label: 'chat-ban',
+    passLabel: 'chat-ban',
+    hint: 'Keep all four chat-ban clauses (10-0-func-helpers.sql + join_workspace) identical.',
+    open: 'exists(select 1 from public.document_chat_bans b where',
+    openPrefix: 'exists',
+    copies: [
+      ['internal.can_post_in_document', 'p_document_id', 'p_user_id'],
+      ['internal.can_post_in_channel', 'c.workspace_id', 'auth.uid()'],
+      ['internal.can_post_as_channel_member', 'c.workspace_id', 'auth.uid()'],
+      ['public.join_workspace', '_workspace_id', 'v_user_id']
+    ]
+  }
 ]
 
-/**
- * All 6 SECURITY DEFINER notification RPCs that must filter channel access through the
- * single `internal.accessible_channels` view (never duplicating `public.document_access`).
- */
-const NOTIF_VIEW_CALLERS: [string, number][] = [
-  ['public.notifications_summary', 3],
-  ['public.get_unread_notifications_paginated', 1],
-  ['public.get_unread_notif_counts', 1],
-  ['public.get_unread_counts_by_workspace', 1],
-  ['public.get_workspace_notifications', 1],
-  ['public.mark_workspace_notifications_as_read', 1]
+/** Required security-invoker views and the normalized SQL fragments each must retain. */
+const REQUIRED_VIEWS: [string, [string, string][]][] = [
+  [
+    'internal.accessible_channels',
+    [
+      ['security_invoker=true', 'must declare with (security_invoker = true)'],
+      ['(select auth.uid())is not null', 'must require (select auth.uid()) is not null'],
+      ['public.document_access_grants', 'is missing public.document_access_grants'],
+      ['dag.expires_at', 'is missing dag.expires_at'],
+      ['not da.is_deleted', 'is missing not da.is_deleted']
+    ]
+  ],
+  [
+    'internal.hydrated_messages',
+    [
+      ['security_invoker=true', 'must declare with (security_invoker = true)'],
+      ['public.message_agent_provenance', 'is missing public.message_agent_provenance'],
+      ['(select auth.uid())', 'must initplan-wrap (select auth.uid())']
+    ]
+  ]
 ]
 
-/**
- * The 3 email-queue & trigger callers consolidated onto `internal.can_access_notification_target`.
- */
-const NOTIF_TARGET_CALLERS: [string, number][] = [
-  ['public.process_email_queue', 1],
-  ['public.compile_digest_emails', 1],
-  ['internal.skip_unopenable_notification', 1]
+/** Consolidated SQL seams: expected reference counts per caller and forbidden inline fallbacks. */
+const SEAM_REF_CHECKS: {
+  needle: string
+  summary: string
+  callers: [string, number][]
+  forbidden?: [string, string]
+}[] = [
+  {
+    needle: 'internal.accessible_channels',
+    summary: 'notification view refs',
+    callers: [
+      ['public.notifications_summary', 3],
+      ['public.get_unread_notifications_paginated', 1],
+      ['public.get_unread_notif_counts', 1],
+      ['public.get_unread_counts_by_workspace', 1],
+      ['public.get_workspace_notifications', 1],
+      ['public.mark_workspace_notifications_as_read', 1]
+    ],
+    forbidden: ['public.document_access', 'inline public.document_access']
+  },
+  {
+    needle: 'internal.hydrated_messages',
+    summary: 'hydrated_messages refs',
+    callers: [
+      ['public.get_channel_aggregate_data', 3],
+      ['public.fetch_message_window', 3],
+      ['public.fetch_messages_since', 1],
+      ['public.fetch_media_message_window', 1],
+      ['public.fetch_media_messages_since', 1]
+    ],
+    forbidden: ['public.message_agent_provenance', 'inline public.message_agent_provenance']
+  },
+  {
+    needle: 'internal.notification_salience(',
+    summary: 'salience refs',
+    callers: [
+      ['public.get_unread_notif_counts', 2],
+      ['public.get_unread_counts_by_workspace', 2]
+    ],
+    forbidden: ["'content_change'", 'inline salience category list']
+  },
+  {
+    needle: 'internal.can_access_notification_target(',
+    summary: 'target checks',
+    callers: [
+      ['public.process_email_queue', 1],
+      ['public.compile_digest_emails', 1],
+      ['internal.skip_unopenable_notification', 1]
+    ]
+  },
+  {
+    needle: 'internal.is_email_category_enabled(',
+    summary: 'email category checks',
+    callers: [
+      ['public.queue_email_notification', 1],
+      ['public.process_email_queue', 1],
+      ['public.compile_digest_emails', 1]
+    ],
+    forbidden: ['email_content_changes', 'inline category CASE']
+  }
 ]
 
-/**
- * The 3 email pipeline functions consolidated onto `internal.is_email_category_enabled`.
- */
-const EMAIL_CATEGORY_CALLERS: [string, number][] = [
-  ['public.queue_email_notification', 1],
-  ['public.process_email_queue', 1],
-  ['public.compile_digest_emails', 1]
-]
-
-/** Every Private/write-gate clause in a normalized body, with its document and user expressions masked. */
-function privateClauses(sql: string, doc: string, user: string): string[] {
+/** Every matching clause in a normalized body, with its document and user expressions masked. */
+function extractClauses(
+  sql: string,
+  doc: string,
+  user: string,
+  open: string,
+  openPrefix: string
+): string[] {
   const out: string[] = []
-  for (let i = sql.indexOf(PRIVATE_OPEN); i !== -1; i = sql.indexOf(PRIVATE_OPEN, i + 1)) {
-    const close = closeParen(sql, i + 'not exists'.length)
+  for (let i = sql.indexOf(open); i !== -1; i = sql.indexOf(open, i + 1)) {
+    const close = closeParen(sql, i + openPrefix.length)
     const block = close === -1 ? sql.slice(i) : sql.slice(i, close + 1)
     // `statements()` keeps a space after an identifier (`p_user_id and`) but not after `)` (`auth.uid()and`).
     out.push(
@@ -247,11 +340,13 @@ function countOccurrences(haystack: string, needle: string): number {
   return count
 }
 
-/** Failure lines when copied `document_access` clauses are not identical. */
+/** Failure lines when copied clauses are not identical. */
 function clauseGroupDrift(
   scripts: Tree,
   copies: [string, string, string][],
-  label: string
+  label: string,
+  open: string,
+  openPrefix: string
 ): string[] {
   const failures: string[] = []
   const [reference] = copies[0]
@@ -262,7 +357,7 @@ function clauseGroupDrift(
       failures.push(`${key} is missing from scripts/`)
       continue
     }
-    const blocks = privateClauses(def.sql, doc, user)
+    const blocks = extractClauses(def.sql, doc, user, open, openPrefix)
     if (blocks.length !== 1) failures.push(`${key} has ${blocks.length} ${label} clauses, not 1`)
     else if (key === reference) expected = blocks[0]
     else if (expected !== undefined && blocks[0] !== expected)
@@ -271,29 +366,26 @@ function clauseGroupDrift(
   return failures
 }
 
-/** Failure lines when `internal.accessible_channels` or notification/email seam callers drift. */
+/** Failure lines when shared SQL views or notification/hydration/salience seams drift. */
 function notifSeamDrift(scripts: Tree, views: Tree): string[] {
   const failures: string[] = []
-  const view = views.get('internal.accessible_channels')
-  if (!view) {
-    failures.push('internal.accessible_channels view is missing from scripts/')
-  } else {
-    if (!view.sql.includes('security_invoker=true'))
-      failures.push('internal.accessible_channels must declare with (security_invoker = true)')
-    if (!view.sql.includes('(select auth.uid())is not null'))
-      failures.push('internal.accessible_channels must require (select auth.uid()) is not null')
-    if (!view.sql.includes('public.document_access_grants'))
-      failures.push('internal.accessible_channels is missing public.document_access_grants')
-    if (!view.sql.includes('not da.is_deleted'))
-      failures.push('internal.accessible_channels is missing not da.is_deleted')
+  for (const [name, clauses] of REQUIRED_VIEWS) {
+    const view = views.get(name)
+    if (!view) {
+      failures.push(`${name} view is missing from scripts/`)
+      continue
+    }
+    for (const [needle, detail] of clauses) {
+      if (!view.sql.includes(needle)) failures.push(`${name} ${detail}`)
+    }
   }
 
-  const checkRefs = (
-    callers: [string, number][],
-    needle: string,
-    label: string,
-    forbidden?: [string, string]
-  ) => {
+  if (!scripts.get('internal.notification_salience')) {
+    failures.push('internal.notification_salience is missing from scripts/')
+  }
+
+  for (const { callers, needle, forbidden } of SEAM_REF_CHECKS) {
+    const label = needle.replace(/\($/, '')
     for (const [key, count] of callers) {
       const def = scripts.get(key)
       if (!def) {
@@ -306,22 +398,6 @@ function notifSeamDrift(scripts: Tree, views: Tree): string[] {
         failures.push(`${key} must use ${label} instead of ${forbidden[1]}`)
     }
   }
-
-  checkRefs(NOTIF_VIEW_CALLERS, 'internal.accessible_channels', 'internal.accessible_channels', [
-    'public.document_access',
-    'inline public.document_access'
-  ])
-  checkRefs(
-    NOTIF_TARGET_CALLERS,
-    'internal.can_access_notification_target(',
-    'internal.can_access_notification_target'
-  )
-  checkRefs(
-    EMAIL_CATEGORY_CALLERS,
-    'internal.is_email_category_enabled(',
-    'internal.is_email_category_enabled',
-    ['email_content_changes', 'inline category CASE']
-  )
 
   return failures
 }
@@ -348,70 +424,66 @@ async function main(): Promise<void> {
 
   const drift: string[] = []
   const migrationOnly: string[] = []
-  for (const [key, mig] of migrations) {
-    const script = scripts.get(key)
-    if (!mig) continue
-    if (!script) {
-      const label = script === null ? 'dropped-in-scripts' : 'migration-only'
-      migrationOnly.push(`${label}  ${key}  (${mig.file})`)
-      continue
-    }
-    if (fingerprint(script) !== fingerprint(mig)) {
-      drift.push(`${key}\n    script     ${script.file}\n    migration  ${mig.file}`)
+  const collectParity = (
+    scriptTree: Tree,
+    migTree: Tree,
+    prefix: string,
+    same: (a: Definition, b: Definition) => boolean
+  ) => {
+    for (const [key, mig] of migTree) {
+      const script = scriptTree.get(key)
+      if (!mig) continue
+      if (!script) {
+        const label = script === null ? 'dropped-in-scripts' : 'migration-only'
+        migrationOnly.push(`${label}  ${prefix}${key}  (${mig.file})`)
+        continue
+      }
+      if (!same(script, mig)) {
+        drift.push(`${prefix}${key}\n    script     ${script.file}\n    migration  ${mig.file}`)
+      }
     }
   }
+  collectParity(scripts, migrations, '', (a, b) => fingerprint(a) === fingerprint(b))
+  collectParity(scriptViews, migrationViews, 'view ', (a, b) => a.sql === b.sql)
 
-  for (const [key, mig] of migrationViews) {
-    const script = scriptViews.get(key)
-    if (!mig) continue
-    if (!script) {
-      const label = script === null ? 'dropped-in-scripts' : 'migration-only'
-      migrationOnly.push(`${label}  view ${key}  (${mig.file})`)
-      continue
-    }
-    if (script.sql !== mig.sql) {
-      drift.push(`view ${key}\n    script     ${script.file}\n    migration  ${mig.file}`)
-    }
-  }
-
-  const privateDrift = clauseGroupDrift(scripts, PRIVATE_COPIES, 'Private')
-  const postDrift = clauseGroupDrift(scripts, POST_COPIES, 'post-gate')
-  const notifDrift = notifSeamDrift(scripts, scriptViews)
-
-  for (const line of migrationOnly.sort()) console.log(`info  ${line}`)
-  if (drift.length > 0) {
-    for (const line of drift.sort()) console.error(`FAIL  drift  ${line}`)
-    console.error(`\n${drift.length} object(s) differ. Mirror the newest migration in scripts/.`)
-  }
-  if (privateDrift.length > 0) {
-    for (const line of privateDrift) console.error(`FAIL  private-clause  ${line}`)
-    console.error('\nKeep the four Private clauses in 10-0-func-helpers.sql identical.')
-  }
-  if (postDrift.length > 0) {
-    for (const line of postDrift) console.error(`FAIL  post-clause  ${line}`)
-    console.error('\nKeep the three write-gate clauses in 10-0-func-helpers.sql identical.')
-  }
-  if (notifDrift.length > 0) {
-    for (const line of notifDrift) console.error(`FAIL  notif-seam  ${line}`)
-    console.error(
-      '\nKeep internal.accessible_channels, internal.can_access_notification_target, and internal.is_email_category_enabled seams intact.'
-    )
-  }
-  if (drift.length > 0 || privateDrift.length > 0 || postDrift.length > 0 || notifDrift.length > 0)
-    process.exit(1)
   const shared = [...migrations].filter(([key, mig]) => mig && scripts.get(key)).length
   const sharedViews = [...migrationViews].filter(([key, mig]) => mig && scriptViews.get(key)).length
-  const totalNotifRefs = NOTIF_VIEW_CALLERS.reduce((sum, [, n]) => sum + n, 0)
-  const totalTargetRefs = NOTIF_TARGET_CALLERS.reduce((sum, [, n]) => sum + n, 0)
-  const totalCategoryRefs = EMAIL_CATEGORY_CALLERS.reduce((sum, [, n]) => sum + n, 0)
-  console.log(
-    `PASS  ${shared} shared functions and ${sharedViews} shared view(s) match their newest migration.`
+  const seamCounts = SEAM_REF_CHECKS.map(
+    ({ callers, summary }) => `${callers.reduce((sum, [, n]) => sum + n, 0)} ${summary}`
   )
-  console.log(`PASS  ${PRIVATE_COPIES.length} Private clauses match.`)
-  console.log(`PASS  ${POST_COPIES.length} write-gate clauses match.`)
-  console.log(
-    `PASS  ${totalNotifRefs} notification view refs, ${totalTargetRefs} target checks, and ${totalCategoryRefs} email category checks verified.`
-  )
+  const seamSummary = `${seamCounts.slice(0, -1).join(', ')}, and ${seamCounts.at(-1)}`
+
+  const checkGroups = [
+    {
+      tag: 'drift',
+      failures: drift.sort(),
+      hint: `${drift.length} object(s) differ. Mirror the newest migration in scripts/.`,
+      pass: `${shared} shared functions and ${sharedViews} shared view(s) match their newest migration.`
+    },
+    ...CLAUSE_GROUPS.map((g) => ({
+      tag: g.tag,
+      failures: clauseGroupDrift(scripts, g.copies, g.label, g.open, g.openPrefix),
+      hint: g.hint,
+      pass: `${g.copies.length} ${g.passLabel} clauses match.`
+    })),
+    {
+      tag: 'notif-seam',
+      failures: notifSeamDrift(scripts, scriptViews),
+      hint: 'Keep internal.accessible_channels, internal.hydrated_messages, internal.notification_salience, internal.can_access_notification_target, and internal.is_email_category_enabled seams intact.',
+      pass: `${seamSummary} verified.`
+    }
+  ]
+
+  for (const line of migrationOnly.sort()) console.log(`info  ${line}`)
+  let failed = false
+  for (const { tag, failures, hint } of checkGroups) {
+    if (failures.length === 0) continue
+    failed = true
+    for (const line of failures) console.error(`FAIL  ${tag}  ${line}`)
+    console.error(`\n${hint}`)
+  }
+  if (failed) process.exit(1)
+  for (const { pass } of checkGroups) console.log(`PASS  ${pass}`)
 }
 
 if (import.meta.main) await main()

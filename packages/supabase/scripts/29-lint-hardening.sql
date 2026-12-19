@@ -81,11 +81,12 @@ REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon;
 
 -- Re-grant SELECT for the chat read path. Row-level filtering happens
 -- through the anon policies; this just lifts the GRANT-layer block.
-GRANT SELECT ON public.channels               TO anon;
-GRANT SELECT ON public.messages               TO anon;
-GRANT SELECT ON public.channel_message_counts TO anon;
-GRANT SELECT ON public.pinned_messages        TO anon;
-GRANT SELECT ON public.workspaces             TO anon;
+GRANT SELECT ON public.channels                 TO anon;
+GRANT SELECT ON public.messages                 TO anon;
+GRANT SELECT ON public.message_agent_provenance TO anon;
+GRANT SELECT ON public.channel_message_counts   TO anon;
+GRANT SELECT ON public.pinned_messages          TO anon;
+GRANT SELECT ON public.workspaces               TO anon;
 
 -- users: column-level only — `email`, `status` and `online_at` stay hidden from anon (#434).
 GRANT SELECT (
@@ -196,7 +197,7 @@ DECLARE
         'get_channel_aggregate_data',
         'get_channel_members_by_last_read_update',
         -- Chat writes (each gates on auth.uid + channel access internally)
-        'advance_read_cursor', 'add_reaction', 'remove_reaction',
+        'advance_read_cursor', 'add_reaction', 'remove_reaction', 'moderator_hide_message',
         -- Bookmarks
         'toggle_message_bookmark', 'archive_bookmark', 'mark_bookmark_as_read',
         'get_bookmark_stats', 'get_user_bookmarks',

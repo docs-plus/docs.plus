@@ -3,15 +3,17 @@
 -- Each allowlist here copies a script list (29-lint-hardening.sql §3 and §6, 13-RLS.sql grants).
 -- check-grant-allowlists.ts fails when a copy drifts, so this file stays pasteable.
 with anon_read_ok(t) as (values
-    ('channels'), ('messages'), ('channel_message_counts'), ('pinned_messages'),
+    ('channels'), ('messages'), ('message_agent_provenance'),
+    ('channel_message_counts'), ('pinned_messages'),
     ('workspaces'), ('channel_members'), ('message_bookmarks'),
     ('users')), -- column grant; anon_hidden_column checks the hidden columns
 anon_definer_ok(schema_name, fn) as (values
-    ('internal', 'can_open_document')),
+    ('internal', 'can_open_document'),
+    ('internal', 'can_read_message_agent_provenance')),
 authenticated_definer_ok(schema_name, fn) as (
   select 'public', unnest(array[
     'get_channel_aggregate_data', 'get_channel_members_by_last_read_update',
-    'advance_read_cursor', 'add_reaction', 'remove_reaction',
+    'advance_read_cursor', 'add_reaction', 'remove_reaction', 'moderator_hide_message',
     'toggle_message_bookmark', 'archive_bookmark', 'mark_bookmark_as_read',
     'get_bookmark_stats', 'get_user_bookmarks',
     'notifications_summary', 'get_unread_notif_count',
@@ -28,7 +30,7 @@ authenticated_definer_ok(schema_name, fn) as (
     'admin_get_failed_push_subs', 'admin_get_recent_push_activity',
     'is_admin'])
   union all
-  select 'internal', unnest(array['can_open_document', 'is_workspace_member', 'is_channel_member', 'can_read_channel', 'can_post_in_document', 'can_post_in_channel', 'can_post_as_channel_member'])),
+  select 'internal', unnest(array['can_open_document', 'is_workspace_member', 'is_channel_member', 'can_read_channel', 'can_post_in_document', 'can_post_in_channel', 'can_post_as_channel_member', 'can_read_message_agent_provenance'])),
 rels as (
   select c.oid, c.relname::text as relname, c.relkind, c.relrowsecurity
   from pg_class c join pg_namespace n on n.oid = c.relnamespace

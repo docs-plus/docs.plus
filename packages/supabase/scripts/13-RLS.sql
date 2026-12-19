@@ -26,6 +26,7 @@ REVOKE ALL ON FUNCTION internal.can_read_channel(varchar)           FROM PUBLIC,
 REVOKE ALL ON FUNCTION internal.can_post_in_document(varchar, uuid)    FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION internal.can_post_in_channel(varchar)           FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION internal.can_post_as_channel_member(varchar)    FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION internal.can_read_message_agent_provenance(uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION internal.can_open_document(varchar, uuid)    TO anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION internal.is_workspace_member(varchar)        TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION internal.is_channel_member(varchar)          TO authenticated, service_role;
@@ -33,6 +34,7 @@ GRANT EXECUTE ON FUNCTION internal.can_read_channel(varchar)           TO authen
 GRANT EXECUTE ON FUNCTION internal.can_post_in_document(varchar, uuid) TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION internal.can_post_in_channel(varchar)        TO authenticated, service_role;
 GRANT EXECUTE ON FUNCTION internal.can_post_as_channel_member(varchar) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION internal.can_read_message_agent_provenance(uuid) TO anon, authenticated, service_role;
 
 -- Table privileges for authenticated + service_role.
 -- Newer Supabase local stacks no longer auto-GRANT ALL on public tables to
@@ -60,9 +62,11 @@ GRANT SELECT ON public.notifications TO authenticated;
 REVOKE UPDATE ON public.notifications FROM authenticated;
 GRANT UPDATE (readed_at) ON public.notifications TO authenticated;
 GRANT SELECT ON public.message_bookmarks TO authenticated;
+GRANT SELECT ON public.message_agent_provenance TO authenticated;
 -- SECURITY DEFINER RPCs are the only writers (join_workspace, the bookmark RPCs).
 REVOKE INSERT, UPDATE ON public.workspaces FROM authenticated;
 REVOKE INSERT, UPDATE, DELETE ON public.message_bookmarks FROM authenticated;
+REVOKE INSERT, UPDATE, DELETE ON public.message_agent_provenance FROM authenticated;
 GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
 
 
@@ -324,6 +328,19 @@ CREATE POLICY notifications_self_update ON public.notifications
 ALTER TABLE public.document_views ENABLE ROW LEVEL SECURITY;
 
 
+-- 2k. message_agent_provenance — non-Realtime brand provenance for MCP messages (#899).
+--     Writes are service_role-only. Reads go through the message-scoped zero-oracle
+--     helper internal.can_read_message_agent_provenance(message_id) so callers never
+--     receive a masked brand or probe another user's mask_ai_app_name preference.
+
+ALTER TABLE public.message_agent_provenance ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS message_agent_provenance_select ON public.message_agent_provenance;
+
+CREATE POLICY message_agent_provenance_select ON public.message_agent_provenance
+  FOR SELECT TO authenticated
+  USING (internal.can_read_message_agent_provenance(message_id));
+
+
 -- =====================================================================
 -- 3. Anonymous read access to PUBLIC channels
 -- =====================================================================
@@ -413,6 +430,11 @@ CREATE POLICY workspaces_public_anon_select ON public.workspaces
     )
   );
 
+DROP POLICY IF EXISTS message_agent_provenance_public_anon_select ON public.message_agent_provenance;
+CREATE POLICY message_agent_provenance_public_anon_select ON public.message_agent_provenance
+  FOR SELECT TO anon
+  USING (internal.can_read_message_agent_provenance(message_id));
+
 
 -- ============================================================
 -- Hardening: pin search_path = public on functions defined above
@@ -425,6 +447,7 @@ ALTER FUNCTION internal.can_open_document(p_document_id character varying, p_use
 ALTER FUNCTION internal.can_post_in_document(p_document_id character varying, p_user_id uuid) SET search_path = public;
 ALTER FUNCTION internal.can_post_in_channel(p_channel_id character varying) SET search_path = public;
 ALTER FUNCTION internal.can_post_as_channel_member(p_channel_id character varying) SET search_path = public;
+ALTER FUNCTION internal.can_read_message_agent_provenance(p_message_id uuid) SET search_path = public;
 
 -- ============================================================
 -- v2 chatroom RPC grants (paired with migrations 20260513140500..20260513141500).

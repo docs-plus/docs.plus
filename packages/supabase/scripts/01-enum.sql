@@ -77,7 +77,8 @@ create type notification_category as enum (
     'direct_message',
     'invitation',
     'system_alert',
-    'content_change'
+    'content_change',
+    'access_request'
 );
 
 -- COMMENT ON TYPE notification_category IS 'Enumeration of different types of notifications in the application, categorizing the context and purpose of each notification.';

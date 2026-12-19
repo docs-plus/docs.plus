@@ -79,7 +79,8 @@ begin
             'quiet_hours_enabled',
             'email_enabled', 'email_mentions', 'email_replies', 'email_reactions', 'email_content_changes',
             'email_frequency',
-            'quiet_hours_start', 'quiet_hours_end', 'timezone'
+            'quiet_hours_start', 'quiet_hours_end', 'timezone',
+            'show_ai_labels', 'mask_ai_app_name'
         ) then
             raise exception 'invalid_preference_value' using errcode = '22023', detail = v_key;
         end if;
@@ -89,7 +90,8 @@ begin
             when v_key in (
                 'push_enabled', 'push_mentions', 'push_replies', 'push_reactions', 'push_content_changes',
                 'quiet_hours_enabled',
-                'email_enabled', 'email_mentions', 'email_replies', 'email_reactions', 'email_content_changes'
+                'email_enabled', 'email_mentions', 'email_replies', 'email_reactions', 'email_content_changes',
+                'show_ai_labels', 'mask_ai_app_name'
             ) then jsonb_typeof(v_value) = 'boolean'
             when v_key = 'email_frequency' then
                 jsonb_typeof(v_value) = 'string'

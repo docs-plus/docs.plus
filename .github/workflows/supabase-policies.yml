@@ -55,3 +55,13 @@ jobs:
       - name: Run the pgTAP tests
         working-directory: packages/supabase
         run: bunx supabase test db
+      - name: Verify live grant and RLS guard
+        working-directory: packages/supabase
+        run: |
+          violations=$(docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on' supabase_db_docsplus_supabase \
+            psql -U postgres -d postgres -v ON_ERROR_STOP=1 -tA < scripts/check-grants.sql)
+          if [ -n "$violations" ]; then
+            echo "FAIL: scripts/check-grants.sql reported unexpected grants or RLS gaps:"
+            echo "$violations"
+            exit 1
+          fi
