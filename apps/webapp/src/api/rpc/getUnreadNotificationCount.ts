@@ -5,7 +5,7 @@ export const getUnreadNotificationCount = async (arg: {
   workspace_id: string | null
 }): Promise<number | null> => {
   const response = await supabaseClient.rpc('get_unread_notif_count', {
-    _workspace_id: arg.workspace_id || null
+    _workspace_id: arg.workspace_id || undefined
   })
 
   if (response.error) {

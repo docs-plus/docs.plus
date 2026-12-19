@@ -1,7 +1,10 @@
 import type {
+  DocumentAccessRequest,
+  DocumentChatBan,
   DocumentEditorPerson,
   DocumentInviteLink,
   DocumentInviteLinkRole,
+  DocumentOwnershipTransfer,
   DocumentPeopleData,
   DocumentPersonProfile,
   DocumentSharingGrant,
@@ -12,18 +15,45 @@ import type { DocumentGeneralAccess, DocumentGrantRole } from '@utils/documentAc
 import type { DocumentAgentAccessPolicy } from '@utils/fetchDocument'
 import type { IconType } from 'react-icons'
 
-export type { DocumentInviteLink, DocumentPersonProfile, DocumentSharingGrant, PendingEmailInvite }
+export type {
+  DocumentAccessRequest,
+  DocumentChatBan,
+  DocumentInviteLink,
+  DocumentOwnershipTransfer,
+  DocumentPersonProfile,
+  DocumentSharingGrant,
+  PendingEmailInvite
+}
 export type DocumentSharingData = DocumentPeopleData
 export type InviteLinkRole = DocumentInviteLinkRole
 
+export type SlugAvailabilityStatus = 'free' | 'own' | 'same' | 'taken' | 'reserved'
+
+export interface SlugAvailabilityResult {
+  name: string
+  status: SlugAvailabilityStatus
+}
+
+export interface RenameSlugResult {
+  slug: string
+  previousSlug: string
+}
+
+export interface DocumentSettingsPatch {
+  agentAccessPolicy?: DocumentAgentAccessPolicy
+  disableViewerExport?: boolean
+  allowVisitorCopy?: boolean
+}
+
 export type ShareTab = 'Share' | 'Publish'
 
-export type SharePopoverView = 'overview' | 'sharingSettings' | 'compose'
+export type SharePopoverView = 'overview' | 'sharingSettings' | 'compose' | 'accessRequests'
 
 export type ShareSheetView =
   | { kind: 'overview' }
   | { kind: 'personAccess'; userId: string }
   | { kind: 'pendingDetail'; inviteId: string }
+  | { kind: 'accessRequests' }
   | { kind: 'inviteLink' }
   | { kind: 'addPeople' }
   | { kind: 'generalAccess' }
@@ -31,6 +61,12 @@ export type ShareSheetView =
   | { kind: 'sharingSettings' }
 
 export type InviteLinkExpiryDays = 1 | 7 | 30
+export type GrantExpiryPresetDays = 7 | 30 | 90
+
+export interface InitiateOwnershipTransferInput {
+  targetUserId?: string
+  email?: string
+}
 
 type EmailInviteItemStatus =
   | 'granted'
@@ -130,8 +166,16 @@ export interface SendEmailInvitesInput {
 
 export type PendingInviteAction = 'role' | 'resend' | 'cancel' | null
 
+export type ShareFooterPrimaryAction = 'invite-link' | 'copy-link'
+
+export interface ShareFooterAction {
+  primaryAction: ShareFooterPrimaryAction
+  copyLinkVariant: 'success' | 'cancel' | 'primary'
+}
+
 export interface ShareDocumentState {
   id: string | undefined
+  slug: string
   title: string
   shareUrl: string
   isOpenDocument: boolean
@@ -140,6 +184,7 @@ export interface ShareDocumentState {
   setActiveTab: (tab: ShareTab) => void
   linkCopied: boolean
   copyLinkVariant: 'success' | 'cancel' | 'primary'
+  footerPrimaryAction: ShareFooterPrimaryAction
   canNativeShare: boolean
   copyLink: () => void
   nativeShare: () => void
@@ -160,16 +205,34 @@ export interface SharePeopleState {
   count: number
   grants: readonly DocumentSharingGrant[]
   pendingInvites: readonly PendingEmailInvite[]
+  chatBans: readonly DocumentChatBan[]
+  accessRequests: readonly DocumentAccessRequest[]
+  pendingTransfer: DocumentOwnershipTransfer | null
   hasCollaboratorEmails: boolean
   hasActiveSelfGrant: boolean
   grantBusy: boolean
+  isUnbanningChatUser: boolean
+  isHandlingAccessRequest: boolean
+  isUpdatingTransfer: boolean
   pendingAction: PendingInviteAction
   isSendingInvites: boolean
   copyEmails: () => void
   leaveDocument: () => void
   sendInvites: (input: SendEmailInvitesInput) => Promise<boolean>
-  updateGrantRole: (grant: DocumentSharingGrant, role: DocumentGrantRole) => Promise<boolean>
+  updateGrantRole: (
+    grant: DocumentSharingGrant,
+    role: DocumentGrantRole,
+    expiresAt?: string | null
+  ) => Promise<boolean>
+  updateGrantExpiry: (grant: DocumentSharingGrant, expiresAt: string | null) => Promise<boolean>
   removeGrant: (grant: DocumentSharingGrant, onRemoved?: () => void) => void
+  unbanFromChat: (ban: DocumentChatBan) => Promise<boolean>
+  approveAccessRequest: (requestId: string, role: DocumentGrantRole) => Promise<boolean>
+  declineAccessRequest: (requestId: string) => Promise<boolean>
+  initiateOwnershipTransfer: (input: InitiateOwnershipTransferInput) => Promise<boolean>
+  cancelOwnershipTransfer: () => Promise<boolean>
+  acceptOwnershipTransfer: () => Promise<boolean>
+  declineOwnershipTransfer: () => Promise<boolean>
   updatePendingRole: (inviteId: string, role: DocumentGrantRole) => Promise<boolean>
   resendPending: (inviteId: string) => Promise<void>
   cancelPending: (inviteId: string) => Promise<boolean>
@@ -194,8 +257,15 @@ export interface ShareAccessState {
     visitorChoice: RecentVisitorChoice
   ) => Promise<boolean>
   agentPolicy: DocumentAgentAccessPolicy
+  disableViewerExport: boolean
+  allowVisitorCopy: boolean
   isUpdatingAgentPolicy: boolean
+  isUpdatingSettings: boolean
   updateAgentPolicy: (next: DocumentAgentAccessPolicy) => void
+  updateSettings: (patch: DocumentSettingsPatch) => void
+  checkSlugAvailability: (name: string, signal?: AbortSignal) => Promise<SlugAvailabilityResult>
+  renameSlug: (name: string) => Promise<RenameSlugResult | null>
+  isRenamingSlug: boolean
 }
 
 export interface ShareInviteLinkState {

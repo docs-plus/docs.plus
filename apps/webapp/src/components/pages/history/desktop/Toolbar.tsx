@@ -1,7 +1,8 @@
 import ToolbarButton from '@components/TipTap/toolbar/ToolbarButton'
 import Button from '@components/ui/Button'
 import { Icons } from '@icons'
-import { useHistoryStore } from '@stores'
+import { useAuthStore, useHistoryStore, useStore } from '@stores'
+import { selectCallerUserId, selectExportBlocked } from '@utils/documentAccessPolicy'
 import { printPadDocument } from '@utils/printDocument'
 import { useShallow } from 'zustand/react/shallow'
 
@@ -37,6 +38,8 @@ function CopySectionToolbarButton() {
 }
 
 const Toolbar = () => {
+  const callerUserId = useAuthStore(selectCallerUserId)
+  const exportBlocked = useStore((state) => selectExportBlocked(state.settings, callerUserId))
   const { activeHistory, compareMode, compareBaseItem, pendingCompareVersion, hasSectionScope } =
     useHistoryStore(
       useShallow((s) => ({
@@ -96,13 +99,15 @@ const Toolbar = () => {
 
       <div className="tiptap__toolbar border-base-300 bg-base-100 flex min-w-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 lg:flex-nowrap">
         <div className="flex shrink-0 items-center gap-0.5">
-          <ToolbarButton
-            onClick={() => void printPadDocument()}
-            tooltip="Print"
-            shortcut="Mod+P"
-            aria-label="Print">
-            <Icons.print size={ICON_SIZE} aria-hidden />
-          </ToolbarButton>
+          {!exportBlocked && (
+            <ToolbarButton
+              onClick={() => void printPadDocument()}
+              tooltip="Print"
+              shortcut="Mod+P"
+              aria-label="Print">
+              <Icons.print size={ICON_SIZE} aria-hidden />
+            </ToolbarButton>
+          )}
           {/* Always mounted, so Changes does not move when the list lands. */}
           <ToolbarButton
             onClick={() => void copyVersionLink()}
@@ -117,7 +122,7 @@ const Toolbar = () => {
               <Icons.link size={ICON_SIZE} className="swap-off stroke-[1.75]" />
             </span>
           </ToolbarButton>
-          {hasSectionScope && <CopySectionToolbarButton />}
+          {hasSectionScope && !exportBlocked && <CopySectionToolbarButton />}
           <ToolbarButton
             shape={null}
             className="gap-1 px-2"

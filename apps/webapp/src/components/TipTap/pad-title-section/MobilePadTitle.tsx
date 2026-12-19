@@ -12,6 +12,7 @@ import { Avatar } from '@components/ui/Avatar'
 import Button from '@components/ui/Button'
 import { RenameDialog } from '@components/ui/dialogs/RenameDialog'
 import { ModalDrawerOpener } from '@components/ui/ModalDrawer'
+import { useShareQueryArrival } from '@hooks/useShareQueryArrival'
 import useUpdateDocMetadata from '@hooks/useUpdateDocMetadata'
 import { Icons } from '@icons'
 import { useNotificationCounts } from '@services/notifications'
@@ -32,6 +33,7 @@ import {
   canEditDocumentMetadata,
   formatGeneralAccessShortLabel,
   isDocumentOwner,
+  resolveEffectiveRole,
   resolveGeneralAccess,
   selectCallerUserId
 } from '@utils/documentAccessPolicy'
@@ -41,6 +43,10 @@ import { plainTitle } from '@utils/titleWrite'
 import { twMerge } from '@utils/twMerge'
 import React, { useCallback, useRef, useState, useSyncExternalStore } from 'react'
 
+import {
+  openRequestAccessDialog,
+  resolveInPadAccessRequestState
+} from './components/RequestAccessDialog'
 import FilterBar from './FilterBar'
 import ProviderSyncStatus from './ProviderSyncStatus'
 import { getGeneralAccessIcon } from './utils/shareConfig'
@@ -251,7 +257,16 @@ const MobilePadTitle = () => {
   )
   const isOwner = useStore((state) => isDocumentOwner(state.settings.metadata, profileId))
   const generalAccess = useStore((state) => resolveGeneralAccess(state.settings.metadata))
+  const effectiveRole = useStore((state) =>
+    resolveEffectiveRole(state.settings.metadata, profileId)
+  )
   const isSignedIn = useAuthStore(selectIsSignedIn)
+  const editRequestState = resolveInPadAccessRequestState({
+    metadata,
+    isSignedIn,
+    effectiveRole,
+    targetRole: 'edit'
+  })
   const isAuthServiceAvailable = useStore((state) => state.settings.isAuthServiceAvailable)
   const [fadeIn] = useFadeAfterFirstSync()
   // The read↔edit crossfade plays from the first mode swap on, never on mount. At the
@@ -288,6 +303,8 @@ const MobilePadTitle = () => {
     dropKeyboard()
     useSheetStore.getState().openSheet('share')
   }, [dropKeyboard])
+
+  useShareQueryArrival(handleOpenShare)
 
   const accessSubstrip =
     generalAccess !== 'edit'
@@ -379,9 +396,31 @@ const MobilePadTitle = () => {
                 <span className="font-semibold text-[var(--primary-ink)]">Manage</span>
               </button>
             ) : (
-              <div className="text-base-content/70 flex items-center gap-1.5 text-xs font-medium">
-                <accessSubstrip.icon size={14} aria-hidden />
-                <span>{accessSubstrip.label}</span>
+              <div className="flex h-full w-full items-center justify-between gap-2 text-xs font-medium">
+                <span className="text-base-content/70 flex items-center gap-1.5">
+                  <accessSubstrip.icon size={14} aria-hidden />
+                  <span>{accessSubstrip.label}</span>
+                </span>
+                {editRequestState === 'available' ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openRequestAccessDialog({
+                        slug: metadata.slug,
+                        documentId: metadata.documentId,
+                        requestedRole: 'edit'
+                      })
+                    }
+                    className="focus-visible:ring-primary rounded-field shrink-0 font-semibold text-[var(--primary-ink)] focus-visible:ring-2 focus-visible:outline-none">
+                    Request edit access
+                  </button>
+                ) : editRequestState === 'pending' ? (
+                  <span className="text-base-content/60 shrink-0">Request sent</span>
+                ) : editRequestState === 'cooldown' ? (
+                  <span className="text-base-content/50 shrink-0 font-normal">
+                    Request declined
+                  </span>
+                ) : null}
               </div>
             )}
           </div>

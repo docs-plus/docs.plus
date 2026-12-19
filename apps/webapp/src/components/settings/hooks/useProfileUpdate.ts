@@ -1,7 +1,7 @@
 import { type ProfileChange, updateProfile } from '@api'
 import * as toast from '@components/toast'
 import { useAuthStore } from '@stores'
-import type { Profile, ProfileData } from '@types'
+import type { Json, Profile, ProfileData } from '@types'
 import { useCallback, useState } from 'react'
 
 import { useUsernameValidation } from './useUsernameValidation'
@@ -52,7 +52,8 @@ export const useProfileUpdate = () => {
         }
 
         const { data, error } = await updateProfile(change)
-        if (error || !data) {
+        const saved = error ? null : parseSavedFields(data, previous)
+        if (error || !saved) {
           apply(previous)
           if (error) console.error(error)
           // No row: a stale session for a user that no longer exists (e.g. after a local reset).
@@ -61,7 +62,7 @@ export const useProfileUpdate = () => {
           )
           return false
         }
-        apply(data as SavedFields)
+        apply(saved)
         if (successToast) toast.Success(successToast)
         return true
       } catch (error) {
@@ -77,6 +78,21 @@ export const useProfileUpdate = () => {
   )
 
   return { loading, handleSave }
+}
+
+const parseSavedFields = (raw: Json | null, fallback: SavedFields): SavedFields | null => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  return {
+    username: typeof raw.username === 'string' ? raw.username : fallback.username,
+    full_name:
+      typeof raw.full_name === 'string' || raw.full_name === null
+        ? raw.full_name
+        : fallback.full_name,
+    profile_data:
+      raw.profile_data && typeof raw.profile_data === 'object' && !Array.isArray(raw.profile_data)
+        ? (raw.profile_data as ProfileData)
+        : fallback.profile_data
+  }
 }
 
 const pickKeys = (from: ProfileData | undefined, keysOf: Partial<ProfileData> | undefined) =>

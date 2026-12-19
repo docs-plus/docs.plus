@@ -1,8 +1,10 @@
 import * as toast from '@components/toast'
+import { padUrl } from '@services/padUrl'
 import { documentRestPath, restApiRequest } from '@services/restApi'
 import { useStore } from '@stores'
 import { onlineManager, useMutation } from '@tanstack/react-query'
-import { adoptOwner } from '@utils/documentAccessLifecycle'
+import type { DocumentMetadata } from '@utils/fetchDocument'
+import { adoptDocumentSlug, adoptOwner, patchOpenPadMetadata } from '@utils/openPadMetadata'
 import { plainTitle, sendDocTitleStateless } from '@utils/titleWrite'
 
 export interface UpdateDocMetadataParams {
@@ -17,6 +19,7 @@ export interface UpdateDocMetadataParams {
 
 export interface UpdateDocMetadataResponse {
   documentId: string
+  slug?: string | null
   ownerId?: string | null
   title?: string | null
   description?: string | null
@@ -85,25 +88,28 @@ const useUpdateDocMetadata = (options: UseUpdateDocMetadataOptions = {}) => {
         // A PUT that creates a draft's row makes a signed-in caller its owner. The
         // first edit then cedes and broadcasts nothing, so the pad learns it here.
         if (responseData.ownerId) adoptOwner(documentId, responseData.ownerId)
+        if (
+          typeof responseData.slug === 'string' &&
+          adoptDocumentSlug(documentId, responseData.slug)
+        ) {
+          void padUrl.go({ kind: 'slugRenamed', slug: responseData.slug })
+        }
 
         if (title === undefined && description === undefined && keywords === undefined) return
-        const { settings, setWorkspaceSetting } = useStore.getState()
-        if (settings.metadata?.documentId !== documentId) return
-
-        const nextMetadata = { ...settings.metadata }
+        const patch: Partial<DocumentMetadata> = {}
         if (title !== undefined) {
-          nextMetadata.title = plainTitle(responseData.title ?? '')
+          patch.title = plainTitle(responseData.title ?? '')
         }
         if (description !== undefined) {
-          nextMetadata.description = responseData.description ?? ''
+          patch.description = responseData.description ?? ''
         }
         if (keywords !== undefined) {
-          nextMetadata.keywords = normalizeKeywords(responseData.keywords, keywords)
+          patch.keywords = normalizeKeywords(responseData.keywords, keywords)
         }
-        setWorkspaceSetting('metadata', nextMetadata)
+        if (!patchOpenPadMetadata(documentId, patch)) return
 
         if (title !== undefined) {
-          sendDocTitleStateless(settings.hocuspocusProvider)
+          sendDocTitleStateless(useStore.getState().settings.hocuspocusProvider)
         }
       }
     })

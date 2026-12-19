@@ -24,6 +24,8 @@ export const pinMessage = async (channelId: string, messageId: string, actionTyp
     .from('pinned_messages')
     .insert({
       channel_id: channelId,
+      // Populated by the BEFORE INSERT trigger `update_message_on_pin` from `messages.content`.
+      content: '',
       pinned_by: user.id,
       message_id: messageId,
       pinned_at: new Date().toISOString()

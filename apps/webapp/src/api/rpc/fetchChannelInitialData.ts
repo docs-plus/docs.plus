@@ -23,7 +23,7 @@ export const fetchChannelInitialData = (arg: TAggregateChannelArg) =>
     .rpc('get_channel_aggregate_data', {
       input_channel_id: arg.input_channel_id,
       message_limit: arg.message_limit ?? 20,
-      anchor_message_id: arg.anchor_message_id ?? null
+      anchor_message_id: arg.anchor_message_id ?? undefined
     })
     .single()
     .then((res) => ({

@@ -10,7 +10,8 @@ import {
   isDocumentOwner,
   selectCallerUserId,
   selectCanDuplicate,
-  selectDocumentEditingLocked
+  selectDocumentEditingLocked,
+  selectExportBlocked
 } from '@utils/documentAccessPolicy'
 import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
 import { printPadDocument } from '@utils/printDocument'
@@ -43,6 +44,7 @@ const DocumentSettingsPanel = ({ variant = 'popover' }: DocumentSettingsPanelPro
   )
   const isOwner = useStore((state) => isDocumentOwner(state.settings.metadata, callerUserId))
   const canDuplicate = useStore((state) => selectCanDuplicate(state.settings, callerUserId))
+  const exportBlocked = useStore((state) => selectExportBlocked(state.settings, callerUserId))
 
   const rows = documentSettingsRows({
     userId: callerUserId,
@@ -60,6 +62,7 @@ const DocumentSettingsPanel = ({ variant = 'popover' }: DocumentSettingsPanelPro
   // Print snapshots the DOM the moment it is called, so let the surface finish closing first —
   // the sheet's spring runs longer than the popover's fade.
   const handlePrint = () => {
+    if (exportBlocked) return
     dismissPanel()
     setTimeout(() => void printPadDocument(), isSheet ? 320 : 100)
   }
@@ -128,6 +131,7 @@ const DocumentSettingsPanel = ({ variant = 'popover' }: DocumentSettingsPanelPro
                 editingLocked={editingLocked}
                 isOwner={isOwner}
                 canDuplicate={canDuplicate}
+                exportBlocked={exportBlocked}
                 userId={callerUserId}
                 isSheet={isSheet}
                 onPrint={handlePrint}

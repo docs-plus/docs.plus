@@ -8,7 +8,9 @@ import { resolveDisplayName } from '@utils/avatarFace'
 import { twMerge } from '@utils/twMerge'
 import { useCallback, useEffect, useId, useState } from 'react'
 
+import { AccessRequestsListView } from './components/AccessRequestsSection'
 import { AddPeopleComposeView } from './components/AddPeopleComposeView'
+import { MobileGrantExpirySection } from './components/CustomGrantExpiryDialog'
 import { InviteLinkSheetView } from './components/InviteLinkSection'
 import { PendingInviteDetailView } from './components/PendingInviteRow'
 import { SwitchToInviteOnlyFields } from './components/shareConfirmDialogs'
@@ -112,6 +114,20 @@ export function ShareSheet() {
     )
   }
 
+  if (view.kind === 'accessRequests') {
+    return (
+      <AccessRequestsListView
+        variant="sheet"
+        requests={people.accessRequests}
+        busy={people.isHandlingAccessRequest}
+        leading={backButton}
+        onClose={closeSheet}
+        onApprove={people.approveAccessRequest}
+        onDecline={people.declineAccessRequest}
+      />
+    )
+  }
+
   if (view.kind === 'inviteLink') {
     return <InviteLinkSheetView inviteLink={inviteLink} leading={backButton} onClose={closeSheet} />
   }
@@ -154,8 +170,20 @@ export function ShareSheet() {
         body="stack">
         <ShareSettingsView
           policy={access.agentPolicy}
-          disabled={access.isUpdatingAgentPolicy}
+          disableViewerExport={access.disableViewerExport}
+          disabled={access.isUpdatingSettings}
           onChange={access.updateAgentPolicy}
+          onToggleDisableViewerExport={(disableViewerExport) =>
+            access.updateSettings({ disableViewerExport })
+          }
+          transfer={{
+            variant: 'sheet',
+            grants: people.grants,
+            pendingTransfer: people.pendingTransfer,
+            busy: people.isUpdatingTransfer,
+            onInitiate: people.initiateOwnershipTransfer,
+            onCancel: people.cancelOwnershipTransfer
+          }}
         />
       </SheetLayout>
     )
@@ -266,6 +294,12 @@ export function ShareSheet() {
           options={COLLABORATOR_ROLE_OPTIONS}
         />
 
+        <MobileGrantExpirySection
+          currentExpiresAt={grant.expiresAt}
+          disabled={people.grantBusy}
+          onUpdateExpiry={(expiresAt) => people.updateGrantExpiry(grant, expiresAt)}
+        />
+
         <div className="border-base-300 border-t pt-3">
           <Button
             variant="ghost"
@@ -279,7 +313,7 @@ export function ShareSheet() {
     )
   }
 
-  const useInviteLinkPrimaryCta = access.general === 'invite' && access.canManage
+  const useInviteLinkPrimaryCta = doc.footerPrimaryAction === 'invite-link'
 
   return (
     <>
@@ -372,6 +406,7 @@ export function ShareSheet() {
                 variant="sheet"
                 state={state}
                 onOpenAddPeople={() => setView({ kind: 'addPeople' })}
+                onOpenAccessRequests={() => setView({ kind: 'accessRequests' })}
                 onOpenInviteLink={() => setView({ kind: 'inviteLink' })}
                 onOpenGeneralAccess={() => setView({ kind: 'generalAccess' })}
                 onSelectGrant={(userId) => setView({ kind: 'personAccess', userId })}

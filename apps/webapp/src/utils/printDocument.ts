@@ -1,3 +1,7 @@
+import * as toast from '@components/toast'
+import { useStore } from '@stores'
+import { getCallerUserId, selectExportBlocked } from '@utils/documentAccessPolicy'
+
 import { matchesShortcut, SHORTCUTS } from './shortcuts'
 
 const PRINT_MEDIA_TIMEOUT_MS = 2500
@@ -50,9 +54,12 @@ export async function eagerLoadPadMedia(
   }
 }
 
+const isPrintBlocked = (): boolean =>
+  selectExportBlocked(useStore.getState().settings, getCallerUserId())
+
 /** Eager-loads pad media and opens the browser print dialog once images decode. */
 export async function printPadDocument(): Promise<void> {
-  if (printInFlight) return
+  if (printInFlight || isPrintBlocked()) return
   printInFlight = true
   try {
     await eagerLoadPadMedia()
@@ -68,11 +75,16 @@ export async function printPadDocument(): Promise<void> {
  */
 export function registerPadPrintListeners(): () => void {
   const onBeforePrint = () => {
+    if (isPrintBlocked()) return
     void eagerLoadPadMedia()
   }
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.defaultPrevented || !matchesShortcut(event, SHORTCUTS.print)) return
     event.preventDefault()
+    if (isPrintBlocked()) {
+      toast.Info('Printing is disabled for this document.')
+      return
+    }
     void printPadDocument()
   }
   window.addEventListener('beforeprint', onBeforePrint)

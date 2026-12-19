@@ -5,22 +5,22 @@ import { isMessageActionable } from '@components/chatroom/utils/messageActions'
 import { DropdownMenu } from '@components/ui/DropdownMenu'
 import { Icons } from '@icons'
 import type { TGroupedMsgRow } from '@types'
-import { useCallback } from 'react'
+import { memo, useCallback } from 'react'
 
 import { MessageHoverMenu } from './MessageHoverMenu'
-import { isViaAgent, ViaAiBadge } from './ViaAiBadge'
+import { MessageViaAiBadge } from './MessageViaAiBadge'
 
 type Props = {
   index: number
   grouped: TGroupedMsgRow
 }
 
-function DesktopMessageFooter({ compact, viaAgent }: { compact: boolean; viaAgent: boolean }) {
+function DesktopMessageFooter({ compact, message }: { compact: boolean; message: TGroupedMsgRow }) {
   const indicators = (
     <MessageCard.Footer.Indicators>
       <MessageCard.Footer.Indicators.ReplyCount />
       <MessageCard.Footer.Indicators.EditedBadge />
-      {compact && viaAgent ? <ViaAiBadge /> : null}
+      {compact ? <MessageViaAiBadge message={message} /> : null}
     </MessageCard.Footer.Indicators>
   )
   const reactions = (
@@ -83,9 +83,8 @@ function TouchDesktopActionTrigger({ message }: { message: TGroupedMsgRow }) {
   )
 }
 
-export const DesktopMessageBody = ({ index, grouped }: Props) => {
+export const DesktopMessageBody = memo(({ index, grouped }: Props) => {
   const compact = !grouped.isGroupStart
-  const viaAgent = isViaAgent(grouped.metadata)
   const isActionDisabled = !isMessageActionable(grouped)
   return (
     <MessageCard index={index} message={grouped}>
@@ -109,7 +108,7 @@ export const DesktopMessageBody = ({ index, grouped }: Props) => {
                 <MessageCard.Header className="flex min-w-0 flex-1 items-center">
                   <MessageCard.Header.Username className="text-sm" />
                   <MessageCard.Header.Timestamp className="ml-1" />
-                  {viaAgent ? <ViaAiBadge className="ml-1.5" /> : null}
+                  <MessageViaAiBadge message={grouped} className="ml-1.5" />
                 </MessageCard.Header>
               )}
               {/* Touch-desktop fallback (Windows/ChromeOS 2-in-1): invisible on hover-capable mice. */}
@@ -125,11 +124,13 @@ export const DesktopMessageBody = ({ index, grouped }: Props) => {
                 <MessageCard.Content.MessageBody />
               </MessageCard.Content>
               <MessageCard.FailedRow />
-              <DesktopMessageFooter compact={compact} viaAgent={viaAgent} />
+              <DesktopMessageFooter compact={compact} message={grouped} />
             </div>
           </div>
         </div>
       </MessageHoverMenu>
     </MessageCard>
   )
-}
+})
+
+DesktopMessageBody.displayName = 'DesktopMessageBody'

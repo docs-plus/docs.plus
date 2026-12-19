@@ -25,7 +25,7 @@ export async function fetchMessageWindow(
   params: FetchMessageWindowParams
 ): Promise<{ win: MessageWindow; items: ReturnType<typeof buildItemsFromWindow> } | null> {
   const feedMode = params.feedMode ?? 'all'
-  const { rpc, body } =
+  const request =
     params.anchorKind === 'before_seq'
       ? feedWindowRpcBody(feedMode, {
           kind: 'older',
@@ -44,9 +44,12 @@ export async function fetchMessageWindow(
         })
 
   try {
-    const { data, error } = await supabaseClient.rpc(rpc, body)
+    const { data, error } =
+      request.rpc === 'fetch_media_message_window'
+        ? await supabaseClient.rpc('fetch_media_message_window', request.body)
+        : await supabaseClient.rpc('fetch_message_window', request.body)
     if (error) {
-      console.warn(`[chatroom] ${rpc} error:`, error)
+      console.warn(`[chatroom] ${request.rpc} error:`, error)
     }
     if (error || !data) return null
     const win = parseWindow(data)
@@ -57,7 +60,7 @@ export async function fetchMessageWindow(
     const items = buildItemsFromWindow(win, params.channelId, buildAnchor)
     return { win, items }
   } catch (error) {
-    console.warn(`[chatroom] ${rpc} error:`, error)
+    console.warn(`[chatroom] ${request.rpc} error:`, error)
     return null
   }
 }

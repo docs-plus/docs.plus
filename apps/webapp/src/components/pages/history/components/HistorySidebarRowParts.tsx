@@ -1,9 +1,12 @@
 import { Avatar } from '@components/ui/Avatar'
 import { AvatarStack } from '@components/ui/AvatarStack'
 import Button from '@components/ui/Button'
+import { type AiAppProvenanceLabel, isAiAppProvenanceLabel } from '@docs.plus/app-trust'
+import { useShowAiLabels } from '@hooks/useNotificationPreferences'
 import { Icons } from '@icons'
 import { useHistoryStore } from '@stores'
 import type { HistoryItem, HistoryProfile, HistoryProfileMap, VersionTrigger } from '@types'
+import { aiAppBrandForLabel } from '@utils/aiAppBrands'
 import { resolveDisplayName } from '@utils/avatarFace'
 import { formatRelativeTime } from '@utils/formatTime'
 import { twMerge } from '@utils/twMerge'
@@ -133,7 +136,6 @@ const MAX_ATTRIBUTION_FACES = 3
  */
 const VERSION_TRIGGER_LABELS: Partial<Record<VersionTrigger, string>> = {
   api: 'API',
-  mcp: 'Connected app',
   checkpoint: 'Checkpoint',
   revert: 'Restored',
   'revert-backup': 'Pre-restore',
@@ -174,7 +176,35 @@ export function CompareVersionMarker({
   return null
 }
 
-export function VersionTriggerBadge({ trigger }: { trigger?: VersionTrigger | null }) {
+export function VersionTriggerBadge({
+  trigger,
+  viaApp
+}: {
+  trigger?: VersionTrigger | null
+  viaApp?: AiAppProvenanceLabel | null
+}) {
+  const showAiLabels = useShowAiLabels()
+
+  if (trigger === 'mcp') {
+    if (!showAiLabels) return null
+    const appLabel: AiAppProvenanceLabel = isAiAppProvenanceLabel(viaApp) ? viaApp : 'AI'
+    const brand = aiAppBrandForLabel(appLabel)
+    const BrandIcon = brand?.component
+    return (
+      <span className="badge badge-ghost badge-xs inline-flex shrink-0 items-center gap-1">
+        {BrandIcon ? (
+          <BrandIcon
+            size={11}
+            aria-hidden="true"
+            className="shrink-0"
+            style={brand?.color ? { color: brand.color } : undefined}
+          />
+        ) : null}
+        <span>via {appLabel}</span>
+      </span>
+    )
+  }
+
   const label = trigger ? VERSION_TRIGGER_LABELS[trigger] : undefined
   if (!label) return null
   return <span className="badge badge-ghost badge-xs shrink-0">{label}</span>
@@ -285,7 +315,7 @@ export function VersionSummary({
           {formatTime(version.createdAt)}
         </span>
         {showLatest && <HistoryLatestBadge />}
-        <VersionTriggerBadge trigger={version.trigger} />
+        <VersionTriggerBadge trigger={version.trigger} viaApp={version.viaApp} />
         {!hideCompareMarker && <CompareVersionMarker version={version.version} isActive={active} />}
       </div>
       <p className="text-base-content/60 mt-0.5 text-xs">{formatRelativeTime(version.createdAt)}</p>

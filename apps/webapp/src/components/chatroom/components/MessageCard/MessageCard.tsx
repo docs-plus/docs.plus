@@ -1,6 +1,5 @@
 import { useIsMessageHighlighted } from '@components/chatroom/hooks/useMessageHighlight'
 import { TGroupedMsgRow } from '@types'
-import { memo } from 'react'
 
 import MessageActions from './components/MessageActions'
 import MessageContent from './components/MessageContent'
@@ -19,9 +18,9 @@ type Props = {
   mode?: 'inline' | 'highlighted'
 }
 
-// Memoized so realtime UPDATEs flipping list context identity don't
-// cascade across every virtualized row. Highlight uses per-id
-// useSyncExternalStore so only the flashed card re-renders.
+// Row-level memoization lives on `DesktopMessageBody` and `MobileMessageBody`
+// so Virtuoso context flips bail out before building children or running mobile
+// long-press subscriptions. Highlight uses per-id `useSyncExternalStore`.
 const MessageCardComponent = ({ children, index, message, className, mode = 'inline' }: Props) => {
   const isFlash = useIsMessageHighlighted(message.id)
   return (
@@ -35,21 +34,11 @@ const MessageCardComponent = ({ children, index, message, className, mode = 'inl
   )
 }
 
-export const MessageCard = memo(
-  MessageCardComponent,
-  (a, b) => a.index === b.index && a.message === b.message && a.mode === b.mode
-) as unknown as typeof MessageCardComponent & {
-  Actions: typeof MessageActions
-  Header: typeof MessageHeader
-  Content: typeof MessageContent
-  Footer: typeof MessageFooter
-  LongPressMenu: typeof MessageLongPressMenu
-  FailedRow: typeof MessageFailedRow
-}
-
-MessageCard.Actions = MessageActions
-MessageCard.Header = MessageHeader
-MessageCard.Content = MessageContent
-MessageCard.Footer = MessageFooter
-MessageCard.LongPressMenu = MessageLongPressMenu
-MessageCard.FailedRow = MessageFailedRow
+export const MessageCard = Object.assign(MessageCardComponent, {
+  Actions: MessageActions,
+  Header: MessageHeader,
+  Content: MessageContent,
+  Footer: MessageFooter,
+  LongPressMenu: MessageLongPressMenu,
+  FailedRow: MessageFailedRow
+})

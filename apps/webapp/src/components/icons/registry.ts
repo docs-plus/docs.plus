@@ -121,6 +121,7 @@ import {
   LuUser,
   LuUserPlus,
   LuUsers,
+  LuUserX,
   LuVideo,
   LuWifi,
   LuWifiOff,
@@ -302,6 +303,7 @@ export const Icons = {
   alert: LuTriangleAlert,
   shareNative: LuShare2,
   userPlus: LuUserPlus,
+  userX: LuUserX,
 
   discord: FaDiscord,
   github: FaGithub

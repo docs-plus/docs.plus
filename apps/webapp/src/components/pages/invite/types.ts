@@ -1,13 +1,13 @@
-import type { DocumentEffectiveRole, DocumentGrantRole } from '@utils/documentAccessPolicy'
+import type { DocumentEffectiveRole } from '@utils/documentAccessPolicy'
 
-export type InviteKind = 'link' | 'email'
+export type InviteKind = 'link' | 'email' | 'transfer'
 
 export interface InvitePreviewData {
   kind: InviteKind
   documentId: string
   slug: string
   title: string
-  role: DocumentGrantRole
+  role: DocumentEffectiveRole
   inviterName: string
   expiresAt: string
   email?: string
@@ -17,7 +17,7 @@ export interface InvitePreviewData {
 }
 
 export interface InviteRedeemData {
-  status: 'granted' | 'already-granted' | 'email-mismatch'
+  status: 'granted' | 'already-granted' | 'email-mismatch' | 'transferred'
   documentId: string
   slug: string
   role: DocumentEffectiveRole
@@ -40,9 +40,17 @@ export type InviteRedeemOutcome =
   | { kind: 'unauthorized' }
   | { kind: 'error'; message: string }
 
+export type InviteDeclineOutcome =
+  | { kind: 'ok' }
+  | { kind: 'invalid' }
+  | { kind: 'document-unavailable' }
+  | { kind: 'unauthorized' }
+  | { kind: 'error'; message: string }
+
 export type InviteView =
   | { kind: 'loading' }
   | { kind: 'ready'; preview: InvitePreviewData }
+  | { kind: 'declined'; title?: string }
   | { kind: 'invalid' }
   | { kind: 'document-unavailable' }
   | { kind: 'unavailable'; rateLimited?: boolean }

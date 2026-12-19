@@ -1,4 +1,5 @@
-import type { Redirects } from './appTrust'
+import type { Redirects } from '@docs.plus/app-trust'
+
 import { supabaseClient } from './supabase'
 
 const CONNECTED_APPS_TIMEOUT_MS = 8_000

@@ -29,20 +29,25 @@ const captureRealtimeIssueOnce = (topic: string, status: string, channelId: stri
     tags: { surface: 'realtime', status, channelId }
   })
 
+type RowSource = 'rpc' | 'realtime'
+type BufferedArrivalEntry = { item: MessageItem; source: RowSource }
+
 // postgres_changes payloads omit RPC-computed columns (user_details,
-// is_bookmarked, bookmark_id). Use `user_details` presence as the
-// discriminator: hydrated → authoritative; raw → graft existing. Both
-// merge sites call this so the chatroom CLAUDE.md §Chatroom Realtime lockstep rule is enforced.
+// is_bookmarked, bookmark_id, app_brand). Discriminate explicitly by row source:
+// RPC catch-up rows are authoritative (even when user_details is null for deleted
+// authors or system rows); raw realtime rows graft computed columns from existing.
 const mergeRowPreservingComputedColumns = (
   incoming: MessageRow,
-  existing: MessageRow
+  existing: MessageRow,
+  source: RowSource
 ): MessageRow => {
-  if (incoming.user_details != null) return incoming
+  if (source === 'rpc') return incoming
   return {
     ...incoming,
     user_details: existing.user_details ?? null,
     is_bookmarked: existing.is_bookmarked,
-    bookmark_id: existing.bookmark_id
+    bookmark_id: existing.bookmark_id,
+    app_brand: existing.app_brand
   }
 }
 
@@ -91,7 +96,7 @@ export const useChannelRealtime = ({
   onTailAppendRef.current = onTailAppend
   const currentUsernameRef = useRef(currentUsername)
   currentUsernameRef.current = currentUsername
-  const arrivalBufferRef = useRef<Map<string, MessageItem>>(new Map())
+  const arrivalBufferRef = useRef<Map<string, BufferedArrivalEntry>>(new Map())
   const updateBufferRef = useRef<Map<string, MessageItem>>(new Map())
   const deleteBufferRef = useRef<Set<string>>(new Set())
   const detachedBufferRef = useRef<MessageItem[]>([])
@@ -170,14 +175,15 @@ export const useChannelRealtime = ({
 
       const sorted = arrivals
         .filter(
-          (item) => !idsToDelete.has(item.id) && messageItemVisibleInFeed(item, feedModeRef.current)
+          ({ item }) =>
+            !idsToDelete.has(item.id) && messageItemVisibleInFeed(item, feedModeRef.current)
         )
-        .sort((a, b) => (a.seq ?? Infinity) - (b.seq ?? Infinity))
+        .sort((a, b) => (a.item.seq ?? Infinity) - (b.item.seq ?? Infinity))
 
       const includeTail = dataIncludesTailRef.current
-      const arrivalsById = new Map<string, MessageItem>()
+      const arrivalsById = new Map<string, BufferedArrivalEntry>()
       if (includeTail) {
-        for (const item of sorted) arrivalsById.set(item.id, item)
+        for (const entry of sorted) arrivalsById.set(entry.item.id, entry)
       }
 
       const mergedArrivalIds = new Set<string>()
@@ -187,19 +193,27 @@ export const useChannelRealtime = ({
           let next = i
           const update = updatesById.get(i.id)
           if (update) {
-            next = { ...update, row: mergeRowPreservingComputedColumns(update.row, next.row) }
+            next = {
+              ...update,
+              row: mergeRowPreservingComputedColumns(update.row, next.row, 'realtime')
+            }
           }
           const arrival = arrivalsById.get(i.id)
           if (arrival) {
             mergedArrivalIds.add(i.id)
-            next = { ...arrival, row: mergeRowPreservingComputedColumns(arrival.row, next.row) }
+            next = {
+              ...arrival.item,
+              row: mergeRowPreservingComputedColumns(arrival.item.row, next.row, arrival.source)
+            }
           }
           return next
         })
       }
 
       if (includeTail) {
-        const unmerged = sorted.filter((item) => !mergedArrivalIds.has(item.id))
+        const unmerged = sorted
+          .filter(({ item }) => !mergedArrivalIds.has(item.id))
+          .map(({ item }) => item)
         if (unmerged.length > 0) {
           // Pending-block fence: own optimistic sends sit at the tail as `pending`
           // until their echo merges in place. Insert peer arrivals before the first pending item.
@@ -217,7 +231,7 @@ export const useChannelRealtime = ({
         }
 
         let maxAppendedSentSeq = 0
-        for (const item of sorted) {
+        for (const { item } of sorted) {
           if (typeof item.seq === 'number') {
             newestSeqRef.current = Math.max(newestSeqRef.current ?? 0, item.seq)
             maxAppendedSentSeq = Math.max(maxAppendedSentSeq, item.seq)
@@ -297,11 +311,11 @@ export const useChannelRealtime = ({
           p_since_seq: sinceLocal,
           p_limit: CATCHUP_PAGE
         })
-        if (!active || error || !data || !Array.isArray(data) || data.length === 0) return
-        for (const row of data) {
+        if (!active || error || !Array.isArray(data) || data.length === 0) return
+        for (const row of data as unknown as MessageRow[]) {
           if (!shouldIncludeMessageInFeed(row, feedModeRef.current)) continue
           const item = toSentMessageItem(row)
-          arrivalBufferRef.current.set(row.id, item)
+          arrivalBufferRef.current.set(row.id, { item, source: 'rpc' })
           // Intentionally NOT pushed to detachedBufferRef: these rows are
           // paginated out, not session arrivals, and counting them inflates
           // the JumpToPresent chip with phantom unreads. Genuine "new while
@@ -336,7 +350,10 @@ export const useChannelRealtime = ({
         const row = raw as unknown as MessageRow
         if (!shouldIncludeMessageInFeed(row, feedModeRef.current)) return
         const item = toSentMessageItem(row)
-        arrivalBufferRef.current.set(row.id, item)
+        const existingBuffered = arrivalBufferRef.current.get(row.id)
+        if (existingBuffered?.source !== 'rpc') {
+          arrivalBufferRef.current.set(row.id, { item, source: 'realtime' })
+        }
         if (!dataIncludesTailRef.current) detachedBufferRef.current.push(item)
         scheduleFlush()
       },

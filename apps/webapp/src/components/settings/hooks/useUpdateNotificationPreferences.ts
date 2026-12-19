@@ -29,7 +29,9 @@ const DEFAULT_NOTIFICATION_PREFERENCES = {
   email_replies: true,
   email_reactions: false,
   email_content_changes: true,
-  email_frequency: 'daily'
+  email_frequency: 'daily',
+  show_ai_labels: true,
+  mask_ai_app_name: false
 } satisfies NotificationPreferences
 
 type ActiveQueue = {

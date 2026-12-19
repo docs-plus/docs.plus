@@ -259,4 +259,86 @@ describe('buildDocumentActions', () => {
     expect(inviteJump.map((a) => a.id)).toContain('details')
     expect(inviteJump.map((a) => a.id)).not.toContain('show-qr-code')
   })
+
+  it('enforces #832 disableViewerExport and allowVisitorCopy across Title menu and CommandJump', () => {
+    const blockedViewerSettings = makeSettings({
+      metadata: {
+        ...makeSettings().metadata,
+        generalAccess: 'view',
+        effectiveRole: 'view',
+        storedGrantRole: null,
+        disableViewerExport: true,
+        allowVisitorCopy: true
+      }
+    })
+    const blockedMenuIds = buildDocumentActions({
+      surface: 'titleMenu',
+      settings: blockedViewerSettings,
+      callerUserId: GRANTEE_ID,
+      isMobile: false
+    }).map((item) => item.id)
+    expect(blockedMenuIds).not.toContain('make-a-copy')
+    expect(blockedMenuIds).not.toContain('download')
+    expect(blockedMenuIds).not.toContain('copy-rich-text')
+    expect(blockedMenuIds).not.toContain('print')
+
+    const blockedJumpIds = flattenDocumentActions(
+      buildDocumentActions({
+        surface: 'commandJump',
+        settings: blockedViewerSettings,
+        callerUserId: GRANTEE_ID,
+        isMobile: false
+      })
+    ).map((item) => item.id)
+    expect(blockedJumpIds).not.toContain('make-a-copy')
+    expect(blockedJumpIds).not.toContain('download-docx')
+    expect(blockedJumpIds).not.toContain('download-md')
+    expect(blockedJumpIds).not.toContain('download-odt')
+    expect(blockedJumpIds).not.toContain('copy-rich-text')
+    expect(blockedJumpIds).not.toContain('print')
+
+    // Elevated Can edit grantee on the same public view doc is never blocked.
+    const elevatedSettings = makeSettings({
+      metadata: {
+        ...makeSettings().metadata,
+        generalAccess: 'view',
+        effectiveRole: 'edit',
+        storedGrantRole: 'edit',
+        disableViewerExport: true,
+        allowVisitorCopy: false
+      }
+    })
+    const elevatedMenuIds = buildDocumentActions({
+      surface: 'titleMenu',
+      settings: elevatedSettings,
+      callerUserId: GRANTEE_ID,
+      isMobile: false
+    }).map((item) => item.id)
+    expect(elevatedMenuIds).toContain('make-a-copy')
+    expect(elevatedMenuIds).toContain('download')
+    expect(elevatedMenuIds).toContain('copy-rich-text')
+    expect(elevatedMenuIds).toContain('print')
+
+    // allowVisitorCopy=false alone hides Make a copy for Can view while keeping Download/Print.
+    const noVisitorCopySettings = makeSettings({
+      metadata: {
+        ...makeSettings().metadata,
+        generalAccess: 'view',
+        effectiveRole: 'view',
+        storedGrantRole: null,
+        disableViewerExport: false,
+        allowVisitorCopy: false
+      }
+    })
+    const noCopyIds = buildDocumentActions({
+      surface: 'titleMenu',
+      settings: noVisitorCopySettings,
+      callerUserId: GRANTEE_ID,
+      isMobile: false
+    }).map((item) => item.id)
+    expect(noCopyIds).not.toContain('make-a-copy')
+    expect(noCopyIds).toContain('download')
+    expect(noCopyIds).toContain('copy-rich-text')
+    expect(noCopyIds).toContain('print')
+  })
 })

@@ -1,5 +1,6 @@
 import Button from '@components/ui/Button'
 import TextInput from '@components/ui/TextInput'
+import { MAX_SLUG_LENGTH, MIN_SLUG_LENGTH } from '@utils/sanitizeDocumentSlug'
 import { twMerge } from '@utils/twMerge'
 import { FormEvent, useEffect, useState } from 'react'
 
@@ -74,8 +75,8 @@ export function HomeActionCard({
           labelClassName="max-w-[45%] shrink-0 truncate"
           aria-label="Document name to open"
           type="text"
-          minLength={3}
-          maxLength={30}
+          minLength={MIN_SLUG_LENGTH}
+          maxLength={MAX_SLUG_LENGTH}
           value={documentName}
           inputMode="text"
           enterKeyHint="go"

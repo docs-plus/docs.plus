@@ -4,6 +4,7 @@ import {
   type HocuspocusProviderWebsocketConfiguration
 } from '@hocuspocus/provider'
 import { headingChat } from '@services/headingChat'
+import { padUrl } from '@services/padUrl'
 import { useStore } from '@stores'
 import { createOpenDocumentAccessLifecycle } from '@utils/documentAccessLifecycle'
 import { getCallerUserId, isDocumentAccessReadOnly } from '@utils/documentAccessPolicy'
@@ -63,7 +64,17 @@ const useYdocAndProvider = ({
   deviceType = 'desktop'
 }: UseYdocAndProviderProps): void => {
   const slugRef = useRef(slug)
-  slugRef.current = slug
+  const lastSlugInputRef = useRef({ documentId, slug })
+  const lastStoreSlugRef = useRef<string | undefined>(undefined)
+  if (
+    lastSlugInputRef.current.documentId !== documentId ||
+    lastSlugInputRef.current.slug !== slug
+  ) {
+    lastSlugInputRef.current = { documentId, slug }
+    slugRef.current = slug
+    const meta = useStore.getState().settings.metadata
+    lastStoreSlugRef.current = meta?.documentId === documentId ? meta.slug : undefined
+  }
   const deviceTypeRef = useRef(deviceType)
   deviceTypeRef.current = deviceType
   const setWorkspaceEditorSetting = useStore((state) => state.setWorkspaceEditorSetting)
@@ -150,6 +161,19 @@ const useYdocAndProvider = ({
       provider?.authorizedScope === 'readonly' ||
       isDocumentAccessReadOnly(useStore.getState().settings, getCallerUserId())
 
+    const initialMeta = useStore.getState().settings.metadata
+    lastStoreSlugRef.current = initialMeta?.documentId === documentId ? initialMeta.slug : undefined
+
+    const getLiveSlug = () => {
+      const meta = useStore.getState().settings.metadata
+      const storeSlug = meta?.documentId === documentId && meta.slug ? meta.slug : undefined
+      if (storeSlug && storeSlug !== lastStoreSlugRef.current) {
+        lastStoreSlugRef.current = storeSlug
+        slugRef.current = storeSlug
+      }
+      return slugRef.current
+    }
+
     const session = new CollabSession({
       getStatus: () => useStore.getState().settings.providerStatus,
       onStatusChange: (status) => {
@@ -174,17 +198,20 @@ const useYdocAndProvider = ({
       hasUnpushedLocalState: (serverSV, serverUpdate) =>
         hasUnpushedLocalState(ydoc, serverSV, serverUpdate),
       onReportIssue: (kind, extra, level) =>
-        captureCollabIssueOnce(collabReported, documentId, slugRef.current, kind, extra, level)
+        captureCollabIssueOnce(collabReported, documentId, getLiveSlug(), kind, extra, level)
     })
 
     const accessLifecycle = createOpenDocumentAccessLifecycle({
       documentId,
-      getSlug: () => slugRef.current,
+      getSlug: getLiveSlug,
       persistence,
       stopReconnect: () => session.stopReconnect(),
       destroyProvider: destroyProviderNow,
       getAuthorizedScope: () => provider?.authorizedScope,
-      closeChat: () => headingChat.close('access-revoked')
+      closeChat: () => headingChat.close('access-revoked'),
+      onSlugChanged: (nextSlug) => {
+        void padUrl.go({ kind: 'slugRenamed', slug: nextSlug })
+      }
     })
 
     // StrictMode's dev double-mount auto-opens the socket then closes it mid-handshake
@@ -208,7 +235,7 @@ const useYdocAndProvider = ({
         session.onTokenResolved(Boolean(data.session?.user))
         return JSON.stringify({
           accessToken: data.session?.access_token ?? '',
-          slug: slugRef.current,
+          slug: getLiveSlug(),
           deviceType: deviceTypeRef.current
         })
       },

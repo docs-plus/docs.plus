@@ -456,4 +456,83 @@ describe('useChannelRealtime', () => {
     expect(newestSeqRef.current).toBe(10)
     unmount()
   })
+
+  it('treats rpc catch-up rows with user_details: null as authoritative while preserving computed columns on realtime updates', async () => {
+    const existingRow = makeRow('m-1', 2, {
+      user_details: {
+        id: 'u-deleted',
+        username: 'ghost',
+        fullname: 'Ghost',
+        avatar_url: null,
+        avatar_updated_at: null
+      },
+      is_bookmarked: true,
+      bookmark_id: 42,
+      app_brand: 'Claude'
+    })
+    const list = makeListHandle([
+      { kind: 'message', id: 'm-1', seq: 2, status: 'sent', row: existingRow }
+    ])
+    const listRef = { current: list.handle }
+    const newestSeqRef = { current: 1 as number | null }
+    const dataIncludesTailRef = { current: true }
+
+    // Catch-up RPC returns authoritative row whose author was deleted (user_details: null)
+    // and whose bookmark was removed (is_bookmarked: false, bookmark_id: null).
+    mockRpc.mockResolvedValueOnce({
+      data: [
+        makeRow('m-1', 2, {
+          content: 'from-rpc',
+          user_details: null,
+          is_bookmarked: false,
+          bookmark_id: null,
+          app_brand: 'AI'
+        })
+      ],
+      error: null
+    })
+
+    const { unmount } = renderHook(() =>
+      useChannelRealtime({
+        channelId: 'ch-a',
+        listRef,
+        newestSeqRef,
+        dataIncludesTailRef,
+        currentUserId: 'u-1',
+        currentUsername: 'alice',
+        onBufferedArrival: jest.fn()
+      })
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    const chA = channelsByTopic.get('chatroom:ch-a')!
+    chA.subscribeCb?.('SUBSCRIBED')
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+      flushRaf()
+    })
+
+    const afterRpc = list.getItems()[0]
+    expect(afterRpc.kind === 'message' && afterRpc.row.content).toBe('from-rpc')
+    expect(afterRpc.kind === 'message' && afterRpc.row.user_details).toBeNull()
+    expect(afterRpc.kind === 'message' && afterRpc.row.is_bookmarked).toBe(false)
+    expect(afterRpc.kind === 'message' && afterRpc.row.bookmark_id).toBeNull()
+    expect(afterRpc.kind === 'message' && afterRpc.row.app_brand).toBe('AI')
+
+    // Subsequent raw Realtime UPDATE omits computed columns -> must preserve app_brand & bookmark fields.
+    chA.updateCb?.({ new: makeRow('m-1', 2, { content: 'from-realtime' }) })
+    act(() => {
+      flushRaf()
+    })
+
+    const afterRealtime = list.getItems()[0]
+    expect(afterRealtime.kind === 'message' && afterRealtime.row.content).toBe('from-realtime')
+    expect(afterRealtime.kind === 'message' && afterRealtime.row.is_bookmarked).toBe(false)
+    expect(afterRealtime.kind === 'message' && afterRealtime.row.app_brand).toBe('AI')
+    unmount()
+  })
 })

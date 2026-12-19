@@ -4,6 +4,7 @@
  * List and watch replies echo the request's `since`, `version` and `beforeVersion`.
  * List is one page of rows (legacy: plain array).
  */
+import { isAiAppProvenanceLabel } from '@docs.plus/app-trust'
 import { HISTORY_ERROR, HISTORY_RESPONSE, HISTORY_SECTION_MSG } from '@services/sectionChanges'
 import type {
   ClientAuthorBinding,
@@ -356,6 +357,7 @@ function parseSectionTimelineEntry(raw: unknown): SectionTimelineEntry | null {
     createdAt: raw.createdAt,
     commitMessage: typeof raw.commitMessage === 'string' ? raw.commitMessage : null,
     trigger: parseEnum(VERSION_TRIGGERS, raw.trigger) ?? null,
+    viaApp: isAiAppProvenanceLabel(raw.viaApp) ? raw.viaApp : null,
     triggeredBy: typeof raw.triggeredBy === 'string' ? raw.triggeredBy : null,
     contributors: Array.isArray(raw.contributors)
       ? raw.contributors.filter((id): id is string => typeof id === 'string')

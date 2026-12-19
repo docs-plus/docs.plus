@@ -1,7 +1,9 @@
+import type { AiAppProvenanceLabel } from '@docs.plus/app-trust'
+
 // One source: the backend union. Type-only, so no backend code reaches the bundle.
 import type { VersionTrigger } from '../../../hocuspocus.server/src/types/versionTrigger'
 
-export type { VersionTrigger }
+export type { AiAppProvenanceLabel, VersionTrigger }
 
 /** Why the server refused a version op. Drives the toast copy. */
 export type VersionFailureReason =
@@ -45,6 +47,8 @@ export interface HistoryItem {
   /** Base64 Yjs update from `history.watch`. */
   data?: string
   trigger?: VersionTrigger | null
+  /** Server-masked provenance brand for MCP edits (`Claude` | `ChatGPT` | `AI`). */
+  viaApp?: AiAppProvenanceLabel | null
   /** Uid credited with the save; resolve through the response's profile map. */
   triggeredBy?: string | null
   contributors?: string[]

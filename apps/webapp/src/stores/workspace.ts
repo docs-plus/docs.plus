@@ -45,8 +45,8 @@ export type Workspace = {
   authorizedScope?: string | null
   deviceDetect?: any
   isAuthServiceAvailable?: boolean
-  /** The workspace join RPC for this user and document. `joined` means it succeeded. */
-  workspaceJoin: 'pending' | 'joined' | 'failed'
+  /** The workspace join RPC for this user and document. `joined` means it succeeded; `banned` means removed from chat. */
+  workspaceJoin: 'pending' | 'joined' | 'failed' | 'banned'
 }
 
 export interface IWorkspaceStore {

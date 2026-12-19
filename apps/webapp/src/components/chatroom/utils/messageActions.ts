@@ -3,6 +3,7 @@ import type { MessageActionMenuItemId } from '@components/chatroom/components/Me
 import type { ChatroomSurface } from '@components/chatroom/types/chatroom.types'
 import { parseCommentAnchor } from '@services/commentAnchor'
 import type { MessageStatus, TMsgRow } from '@types'
+import type { DocumentGeneralAccess } from '@utils/documentAccessPolicy'
 import { isOnlyEmoji } from '@utils/emojis'
 import { getMetadataProperty } from '@utils/metadata'
 
@@ -21,6 +22,12 @@ export type MessageActionViewer = {
   isChannelMember: boolean
   canComment: boolean
   editingLocked: boolean
+  /** True for Owner or Full access managers on an owned document. */
+  canModerate?: boolean
+  /** Document owner user id — moderation actions never target the owner. */
+  documentOwnerId?: string | null
+  /** Document generalAccess — chat bans apply to public documents (`Invite only` removes grants). */
+  generalAccess?: DocumentGeneralAccess
 }
 
 export type MessageActionSurfaceEnv = {
@@ -38,7 +45,10 @@ export type MessageCapabilities = {
   isOwner: boolean
   isChannelMember: boolean
   canEngage: boolean
-  canEditOrDelete: boolean
+  canEdit: boolean
+  canDelete: boolean
+  canModerateDelete: boolean
+  canBanFromChat: boolean
   canBookmark: boolean
   canDownload: boolean
   canCopyToDoc: boolean
@@ -130,7 +140,21 @@ export function resolveMessageCapabilities(
   const isSignedIn = Boolean(viewer.userId)
   const isOwner = Boolean(viewer.userId && message.user_id === viewer.userId)
   const canEngage = actionable && isSignedIn && viewer.isChannelMember && viewer.canComment
-  const canEditOrDelete = canEngage && isOwner
+  const canEdit = canEngage && isOwner
+  const isTargetOwner = Boolean(
+    viewer.documentOwnerId && message.user_id === viewer.documentOwnerId
+  )
+  const canModerateOther = Boolean(
+    canEngage &&
+    !isOwner &&
+    viewer.canModerate &&
+    viewer.documentOwnerId &&
+    !isTargetOwner &&
+    message.type !== 'notification' &&
+    message.user_id
+  )
+  const canDelete = canEdit || canModerateOther
+  const canBanFromChat = canModerateOther && viewer.generalAccess !== 'invite'
   const attachmentCount = parseMessageMedias(message.medias).length
   const commentAnchor = getMessageCommentAnchor(message)
   const hasTextContent = Boolean(message.content?.trim())
@@ -142,7 +166,10 @@ export function resolveMessageCapabilities(
     isOwner,
     isChannelMember: viewer.isChannelMember,
     canEngage,
-    canEditOrDelete,
+    canEdit,
+    canDelete,
+    canModerateDelete: canModerateOther,
+    canBanFromChat,
     canBookmark: actionable && isSignedIn,
     canDownload: actionable && attachmentCount > 0,
     canCopyToDoc: actionable && env.canCopyToDoc,
@@ -169,10 +196,9 @@ export function resolveMessageMenuIds(
   if (caps.canBookmark) ids.push('bookmark')
   if (caps.canCopyToDoc) ids.push('copy-to-doc')
   if (caps.canReplyInThread) ids.push('reply-in-thread')
-  if (caps.canEditOrDelete) {
-    ids.push('edit')
-    ids.push('delete')
-  }
+  if (caps.canEdit) ids.push('edit')
+  if (caps.canDelete) ids.push('delete')
+  if (caps.canBanFromChat) ids.push('remove-from-chat')
   return ids
 }
 
@@ -229,7 +255,7 @@ export function resolveMessageActions(
   }
 
   if (capabilities.canEngage) {
-    if (capabilities.canEditOrDelete && isRecentForEdit) {
+    if (capabilities.canEdit && isRecentForEdit) {
       pushContextual('edit')
     }
     if (capabilities.canDownload) {

@@ -231,6 +231,26 @@ function SwitchToInviteOnlyGlobalBody({
   )
 }
 
+/** Confirms initiating an accept-required ownership transfer (`GlobalDialog`). */
+export function openTransferOwnershipConfirm(args: {
+  recipientLabel: string
+  onConfirm: () => Promise<unknown> | void
+}): void {
+  openConfirmDialog({
+    title: 'Transfer ownership?',
+    body: (
+      <>
+        Offer ownership of this document to <bdi>{args.recipientLabel}</bdi>? You stay owner until
+        they accept, then keep Full access.
+      </>
+    ),
+    confirmLabel: 'Send transfer request',
+    tone: 'default',
+    waitForConfirm: true,
+    onConfirm: args.onConfirm
+  })
+}
+
 /** Opens Switch to Invite only? in GlobalDialog so closing SharePopover never unmounts it. */
 export function openSwitchToInviteOnlyDialog(args: {
   groups: RecentSwitchGroups

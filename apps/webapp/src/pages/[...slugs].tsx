@@ -59,7 +59,9 @@ const Document = ({
   gateVariant,
   documentUnavailable,
   slug,
-  gateTitle
+  gateTitle,
+  gateHasPendingRequest,
+  gateCooldownUntil
 }: any) => {
   // iPadOS sends a Macintosh user-agent, so the server prop reads desktop. The store
   // write is an effect; `isIPadDevice` covers the first client paint so the html
@@ -104,6 +106,8 @@ const Document = ({
           variant={gateVariant as PrivateGateVariant}
           slug={slug}
           title={gateTitle}
+          hasPendingRequest={Boolean(gateHasPendingRequest)}
+          cooldownUntil={gateCooldownUntil ?? null}
         />
       </>
     )

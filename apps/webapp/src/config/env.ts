@@ -1,10 +1,7 @@
 import { logger } from '@utils/logger'
+import { getSupabasePublishableKey } from '@utils/supabase/key'
 
-const requiredEnvVars = [
-  'NEXT_PUBLIC_SUPABASE_URL',
-  'NEXT_PUBLIC_SUPABASE_ANON_KEY',
-  'NEXT_PUBLIC_PROVIDER_URL'
-] as const
+const requiredEnvVars = ['NEXT_PUBLIC_SUPABASE_URL', 'NEXT_PUBLIC_PROVIDER_URL'] as const
 
 const optionalEnvVars = ['NEXT_PUBLIC_RESTAPI_URL', 'NEXT_PUBLIC_GA_ID'] as const
 
@@ -30,6 +27,10 @@ export function validateEnv() {
       missing.push(key)
     }
   })
+
+  if (!getSupabasePublishableKey()) {
+    missing.push('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY (or NEXT_PUBLIC_SUPABASE_ANON_KEY)')
+  }
 
   optionalEnvVars.forEach((key) => {
     if (!process.env[key]) {

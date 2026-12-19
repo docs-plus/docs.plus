@@ -5,11 +5,6 @@ export type UnreadNotificationCounts = {
   passive: number
 }
 
-type RawUnreadCountsRow = {
-  direct_unread_count: number | string | null
-  passive_unread_count: number | string | null
-}
-
 /**
  * Fetches `{ direct, passive }` unread counts for the signed-in caller, optionally
  * scoped to one workspace. Returns `null` on error so callers never zero a live badge.
@@ -18,7 +13,7 @@ export const getUnreadNotificationCounts = async (
   arg: { workspaceId?: string | null } = {}
 ): Promise<UnreadNotificationCounts | null> => {
   const response = await supabaseClient.rpc('get_unread_notif_counts', {
-    p_workspace_id: arg.workspaceId || null
+    p_workspace_id: arg.workspaceId || undefined
   })
 
   if (response.error) {
@@ -26,8 +21,7 @@ export const getUnreadNotificationCounts = async (
     return null
   }
 
-  const row = (Array.isArray(response.data) ? response.data[0] : response.data) as
-    RawUnreadCountsRow | null | undefined
+  const row = Array.isArray(response.data) ? response.data[0] : response.data
 
   return {
     direct: Number(row?.direct_unread_count ?? 0),

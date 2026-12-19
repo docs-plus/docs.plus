@@ -12,6 +12,7 @@ import {
 
 const VALID_LINK_TOKEN = 'dpi_550e8400-e29b-41d4-a716-446655440000.sig_ABC-123'
 const VALID_EMAIL_TOKEN = 'dpe_550e8400-e29b-41d4-a716-446655440001.sig_XYZ-789'
+const VALID_TRANSFER_TOKEN = 'dpt_550e8400-e29b-41d4-a716-446655440002.sig_OWN-456'
 
 describe('inviteTokenStorage', () => {
   beforeEach(() => {
@@ -19,20 +20,32 @@ describe('inviteTokenStorage', () => {
     window.localStorage.clear()
   })
 
-  it('validates dpi_ and dpe_ tokens and rejects malformed values', () => {
+  it('validates dpi_, dpe_, and dpt_ tokens and rejects malformed values', () => {
     expect(isValidInviteToken(VALID_LINK_TOKEN)).toBe(true)
     expect(isValidInviteToken(VALID_EMAIL_TOKEN)).toBe(true)
+    expect(isValidInviteToken(VALID_TRANSFER_TOKEN)).toBe(true)
     expect(extractInviteTokenFromHash(`#${VALID_LINK_TOKEN}`)).toBe(VALID_LINK_TOKEN)
+    expect(extractInviteTokenFromHash(`#${VALID_TRANSFER_TOKEN}`)).toBe(VALID_TRANSFER_TOKEN)
 
     expect(isValidInviteToken('')).toBe(false)
     expect(isValidInviteToken('dpi_missing_signature')).toBe(false)
     expect(isValidInviteToken('dpi_a.b.c')).toBe(false)
-    expect(isValidInviteToken('dpt_transfer.sig')).toBe(false)
+    expect(isValidInviteToken('dpx_unknown.sig')).toBe(false)
     expect(isValidInviteToken('token_hash=abc&type=email')).toBe(false)
     expect(isValidInviteToken('dpi_bad spaces.sig')).toBe(false)
     expect(extractInviteTokenFromHash('#token_hash=abc')).toBeNull()
     expect(hasInviteFragmentPrefix('#dpt_transfer.sig')).toBe(true)
     expect(hasInviteFragmentPrefix('#token_hash=abc')).toBe(false)
+  })
+
+  it('stashes and recovers dpt_ ownership transfer tokens across sign-in redirects', () => {
+    const now = 1_700_000_000_000
+    expect(stashInviteToken(VALID_TRANSFER_TOKEN, now)).toBe(true)
+    expect(readStashedInviteToken(now + 1000)).toBe(VALID_TRANSFER_TOKEN)
+    expect(mirrorInviteTokenForEmailSignIn(VALID_TRANSFER_TOKEN, now + 2000)).toBe(true)
+    window.sessionStorage.clear()
+    expect(readStashedInviteToken(now + 3000)).toBe(VALID_TRANSFER_TOKEN)
+    expect(window.localStorage.getItem(INVITE_TOKEN_STORAGE_KEY)).toBeNull()
   })
 
   it('stashes in sessionStorage only without writing to localStorage', () => {

@@ -34,9 +34,37 @@ const headerValue = (value: string | string[] | undefined): string | undefined =
 }
 
 const MARKDOWN_ERROR_BODY: Record<number, string> = {
+  403: 'Export is disabled for this document',
   404: 'Document not found',
   413: 'Document too large to export as Markdown',
   429: 'Too many requests'
+}
+
+/** Rewrites only the first path segment of `resolvedUrl` to `canonicalSlug`, keeping filters and query. */
+export function buildAliasRedirectDestination(
+  resolvedUrl: string,
+  canonicalSlug: string
+): string | null {
+  const nextSlug = canonicalSlug.trim()
+  if (!nextSlug || nextSlug.includes('/')) return null
+  try {
+    const url = new URL(resolvedUrl, 'http://pad.invalid')
+    const segments = url.pathname.split('/').filter(Boolean)
+    const currentSlug = segments[0]
+    if (!currentSlug) return null
+    let decodedCurrent = currentSlug
+    try {
+      decodedCurrent = decodeURIComponent(currentSlug)
+    } catch {
+      // Keep raw segment if percent-encoding is malformed.
+    }
+    if (decodedCurrent === nextSlug) return null
+    const rest = segments.slice(1)
+    const pathname = `/${[encodeURIComponent(nextSlug), ...rest].join('/')}`
+    return `${pathname}${url.search}`
+  } catch {
+    return null
+  }
 }
 
 const sendMarkdownTextResponse = (
@@ -201,6 +229,19 @@ export const documentServerSideProps = async (context: GetServerSidePropsContext
 
     const docMetadata = await fetchDocument(documentSlug, session, cardQueryOf(context))
 
+    // An old link name redirects temporarily (307) so Undo never hits a cached 301/308 loop.
+    if (docMetadata?.matchedAlias && docMetadata.slug) {
+      const destination = buildAliasRedirectDestination(context.resolvedUrl, docMetadata.slug)
+      if (destination) {
+        return {
+          redirect: {
+            destination,
+            statusCode: 307 as const
+          }
+        }
+      }
+    }
+
     // Page props carry no token. The service worker caches the HTML and the
     // `/_next/data` response, and its header rule cannot see a token in a body.
     // The client reads the session from the same auth cookies.
@@ -253,6 +294,8 @@ export const documentServerSideProps = async (context: GetServerSidePropsContext
           }),
           slug: documentSlug ?? null,
           gateTitle: null,
+          gateHasPendingRequest: Boolean(fetchError?.hasPendingRequest),
+          gateCooldownUntil: fetchError?.cooldownUntil ?? null,
           docMetadata: null,
           isMobile,
           deviceType,

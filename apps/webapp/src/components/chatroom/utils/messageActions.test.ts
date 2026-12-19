@@ -123,7 +123,8 @@ describe('resolveMessageActions', () => {
       makeEnv({ canCopyToDoc: false })
     )
     expect(nonMember.capabilities.canEngage).toBe(false)
-    expect(nonMember.capabilities.canEditOrDelete).toBe(false)
+    expect(nonMember.capabilities.canEdit).toBe(false)
+    expect(nonMember.capabilities.canDelete).toBe(false)
     expect(nonMember.menuIds).toEqual(['copy-link', 'download', 'bookmark'])
   })
 
@@ -275,5 +276,68 @@ describe('resolveMessageActions', () => {
     expect(overlap).toEqual([])
     expect(ownerMediaBookmarked.contextualActions).not.toContain('delete')
     expect(ownerMediaBookmarked.overflowIds).toContain('delete')
+  })
+
+  it('enforces #832 chat host moderation permissions for Owner and Full access without targeting the Owner', () => {
+    const publicModerator = makeViewer({
+      userId: 'mod-1',
+      canModerate: true,
+      documentOwnerId: 'doc-owner',
+      generalAccess: 'edit'
+    })
+
+    // Non-owner message on public doc -> Delete message + Remove from chat in menu (never promoted to hover bar).
+    const peerResult = resolveMessageActions(
+      makeMessage({ user_id: 'chatter-1' }),
+      publicModerator,
+      makeEnv()
+    )
+    expect(peerResult.capabilities.canEdit).toBe(false)
+    expect(peerResult.capabilities.canDelete).toBe(true)
+    expect(peerResult.capabilities.canModerateDelete).toBe(true)
+    expect(peerResult.capabilities.canBanFromChat).toBe(true)
+    expect(peerResult.menuIds).toContain('delete')
+    expect(peerResult.menuIds).toContain('remove-from-chat')
+    expect(peerResult.hoverPlan.contextualActions).not.toContain('delete')
+    expect(peerResult.hoverPlan.overflowIds).toContain('delete')
+    expect(peerResult.hoverPlan.overflowIds).toContain('remove-from-chat')
+
+    // On Invite only doc, moderator can delete message but ban-from-chat is omitted (grant removal is used).
+    const inviteMod = resolveMessageActions(
+      makeMessage({ user_id: 'chatter-1' }),
+      { ...publicModerator, generalAccess: 'invite' },
+      makeEnv()
+    )
+    expect(inviteMod.capabilities.canDelete).toBe(true)
+    expect(inviteMod.capabilities.canBanFromChat).toBe(false)
+    expect(inviteMod.menuIds).toContain('delete')
+    expect(inviteMod.menuIds).not.toContain('remove-from-chat')
+
+    // Full access cannot moderate the document Owner's messages.
+    const ownerMsg = resolveMessageActions(
+      makeMessage({ user_id: 'doc-owner' }),
+      publicModerator,
+      makeEnv()
+    )
+    expect(ownerMsg.capabilities.canDelete).toBe(false)
+    expect(ownerMsg.capabilities.canModerateDelete).toBe(false)
+    expect(ownerMsg.capabilities.canBanFromChat).toBe(false)
+
+    // Notification rows and ownerless Open documents never expose host moderation.
+    const notifMsg = resolveMessageActions(
+      makeMessage({ user_id: 'chatter-1', type: 'notification' }),
+      publicModerator,
+      makeEnv()
+    )
+    expect(notifMsg.capabilities.canModerateDelete).toBe(false)
+    expect(notifMsg.capabilities.canBanFromChat).toBe(false)
+
+    const openDocMod = resolveMessageActions(
+      makeMessage({ user_id: 'chatter-1' }),
+      { ...publicModerator, documentOwnerId: null },
+      makeEnv()
+    )
+    expect(openDocMod.capabilities.canModerateDelete).toBe(false)
+    expect(openDocMod.capabilities.canBanFromChat).toBe(false)
   })
 })

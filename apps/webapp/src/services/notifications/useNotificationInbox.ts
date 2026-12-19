@@ -148,14 +148,19 @@ export function useNotificationInbox({
 
   // Precedence: (1) live openMetadata -> (2) cached ownerDocumentsPrefix(userId) -> (3) per-ID delta cache.
   const cachedDocs = useMemo(() => {
-    const map = new Map<string, DocumentTitleEntry>()
+    const byId = new Map<string, DocumentTitleEntry>()
+    const bySlug = new Map<string, DocumentTitleEntry>()
+    const record = (documentId: string, entry: DocumentTitleEntry) => {
+      if (!byId.has(documentId)) byId.set(documentId, entry)
+      if (entry.slug && !bySlug.has(entry.slug)) bySlug.set(entry.slug, entry)
+    }
     if (openMetadata?.documentId) {
-      map.set(openMetadata.documentId, {
+      record(openMetadata.documentId, {
         title: openMetadata.title?.trim() || null,
         slug: openMetadata.slug || ''
       })
     }
-    if (!userId) return map
+    if (!userId) return { byId, bySlug }
     const queries = queryClient.getQueriesData<InfiniteData<DocumentsPage>>({
       queryKey: ownerDocumentsPrefix(userId)
     })
@@ -163,23 +168,21 @@ export function useNotificationInbox({
       if (!data?.pages) continue
       for (const page of data.pages) {
         for (const doc of page.docs) {
-          if (!map.has(doc.documentId)) {
-            map.set(doc.documentId, {
-              title: doc.title?.trim() || null,
-              slug: doc.slug
-            })
-          }
+          record(doc.documentId, {
+            title: doc.title?.trim() || null,
+            slug: doc.slug
+          })
         }
       }
     }
-    return map
+    return { byId, bySlug }
   }, [openMetadata?.documentId, openMetadata?.title, openMetadata?.slug, userId, queryClient])
 
   const missingWorkspaceIds = useMemo(() => {
     const missing = new Set<string>()
     for (const item of items) {
       const wsId = resolveNotificationWorkspaceId(item)
-      if (typeof wsId === 'string' && !cachedDocs.has(wsId)) missing.add(wsId)
+      if (typeof wsId === 'string' && !cachedDocs.byId.has(wsId)) missing.add(wsId)
     }
     return Array.from(missing).sort()
   }, [items, cachedDocs])
@@ -224,7 +227,7 @@ export function useNotificationInbox({
       let padTitle: string | null = null
       let padSlug: string | null = null
       if (typeof wsId === 'string') {
-        const fromCache = cachedDocs.get(wsId)
+        const fromCache = cachedDocs.byId.get(wsId)
         if (fromCache) {
           padTitle = fromCache.title
           padSlug = fromCache.slug || null
@@ -238,6 +241,19 @@ export function useNotificationInbox({
       }
 
       const resolvedSlug = padSlug || actionUrlSlug(notification.action_url) || null
+      if (!padTitle && resolvedSlug) {
+        const bySlug = cachedDocs.bySlug.get(resolvedSlug)
+        if (bySlug?.title) {
+          padTitle = bySlug.title
+        } else {
+          for (const entry of fetchedTitles.values()) {
+            if (entry?.slug === resolvedSlug && entry.title?.trim()) {
+              padTitle = entry.title.trim()
+              break
+            }
+          }
+        }
+      }
 
       let headingTitle: string | null = null
       const rawWs = notification.workspace_id

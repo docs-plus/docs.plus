@@ -10,12 +10,22 @@ import {
 } from './notifications/keys'
 import {
   getNotificationKindSpec,
+  isAccessRequestReviewUrl,
   isDirectNotificationType,
+  isKnownNotificationType,
+  type KnownNotificationType,
   NOTIFICATION_KIND_SPEC,
-  type NotificationKindSpec
+  type NotificationKindSpec,
+  type NotificationPresentation,
+  resolveNotificationPresentation
 } from './notifications/kinds'
 import { markNotificationReadById } from './notifications/mutations'
-import { openNotificationFromPush, type PushClickPayload } from './notifications/navigation'
+import {
+  actionUrlSlug,
+  openNotificationFromPush,
+  openNotificationTarget,
+  type PushClickPayload
+} from './notifications/navigation'
 import { useNotificationCounts, useWorkspaceNotificationCounts } from './notifications/queries'
 import { teardownAllNotificationSync } from './notifications/realtime'
 import {
@@ -30,10 +40,14 @@ import {
 } from './notifications/useNotificationInbox'
 
 export {
+  actionUrlSlug,
   type DocumentTitleFetcher,
   documentTitleKeys,
   getNotificationKindSpec,
+  isAccessRequestReviewUrl,
   isDirectNotificationType,
+  isKnownNotificationType,
+  type KnownNotificationType,
   NOTIFICATION_KIND_SPEC,
   type NotificationCountsBucket,
   type NotificationCountsMode,
@@ -41,9 +55,12 @@ export {
   type NotificationInboxAction,
   notificationKeys,
   type NotificationKindSpec,
+  type NotificationPresentation,
+  openNotificationTarget,
   type PushClickPayload,
   resetDocumentTitleBatcher,
   type ResolvedNotificationContext,
+  resolveNotificationPresentation,
   useNotificationCounts,
   useNotificationInbox,
   useWorkspaceNotificationCounts

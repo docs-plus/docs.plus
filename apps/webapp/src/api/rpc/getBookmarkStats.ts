@@ -1,4 +1,4 @@
-import { PostgrestResponse } from '@supabase/supabase-js'
+import type { PostgrestSingleResponse } from '@supabase/supabase-js'
 import { supabaseClient } from '@utils/supabase'
 
 type TGetBookmarkStats = {
@@ -14,9 +14,11 @@ type TBookmarkStats = {
 }
 
 export const getBookmarkStats = async ({ workspaceId }: TGetBookmarkStats = {}): Promise<
-  PostgrestResponse<TBookmarkStats>
+  PostgrestSingleResponse<TBookmarkStats>
 > => {
-  return supabaseClient.rpc('get_bookmark_stats', {
-    p_workspace_id: workspaceId || null
+  const res = await supabaseClient.rpc('get_bookmark_stats', {
+    p_workspace_id: workspaceId || undefined
   })
+  if (res.error) return res
+  return { ...res, data: res.data as TBookmarkStats }
 }

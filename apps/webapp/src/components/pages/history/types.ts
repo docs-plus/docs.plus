@@ -1,5 +1,5 @@
 import type { Decoration } from '@tiptap/pm/view'
-import type { HistoryItem, VersionTrigger } from '@types'
+import type { AiAppProvenanceLabel, HistoryItem, VersionTrigger } from '@types'
 
 export const HISTORY_SIDEBAR_VIRTUALIZE_THRESHOLD = 80
 
@@ -50,6 +50,7 @@ export interface SectionTimelineEntry {
   readonly createdAt: string
   readonly commitMessage?: string | null
   readonly trigger?: VersionTrigger | null
+  readonly viaApp?: AiAppProvenanceLabel | null
   readonly triggeredBy?: string | null
   readonly contributors?: string[]
   readonly changeKind: SectionTimelineChangeKind

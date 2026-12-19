@@ -88,7 +88,13 @@ describe('fetchDocumentMarkdown', () => {
     )
   })
 
-  it('maps 404, 413, and 429 with Retry-After, and throws DocumentFetchError on 500 or network failure', async () => {
+  it('maps 403, 404, 413, and 429 with Retry-After, and throws DocumentFetchError on 500 or network failure', async () => {
+    global.fetch = jest.fn(
+      async () =>
+        ({ status: 403, body: { cancel: jest.fn(async () => {}) } }) as unknown as Response
+    ) as unknown as typeof fetch
+    expect(await fetchDocumentMarkdown('locked')).toEqual({ status: 403, body: '' })
+
     global.fetch = jest.fn(
       async () =>
         ({ status: 404, body: { cancel: jest.fn(async () => {}) } }) as unknown as Response

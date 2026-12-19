@@ -167,7 +167,7 @@ export const HistorySessionRow = memo(function HistorySessionRow({
                               isActive={isCurrentActive}
                             />
                           )}
-                          <VersionTriggerBadge trigger={version.trigger} />
+                          <VersionTriggerBadge trigger={version.trigger} viaApp={version.viaApp} />
                           <VersionAttribution item={version} inline />
                         </span>
                       </span>

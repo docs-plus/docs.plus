@@ -1,4 +1,6 @@
 import {
+  canRoleDuplicateDocument,
+  type DocumentEffectiveRole,
   type DocumentGeneralAccess,
   type DocumentGrantRole,
   formatAccessRoleLabel,
@@ -61,6 +63,24 @@ export function projectDocumentRow(
   const isShared = !isOwner && (Boolean(doc.myRole) || options?.scope === 'shared')
   const generalAccess = resolveGeneralAccess(doc)
   const isInviteOnly = generalAccess === 'invite'
+  const hasRowAccess = isOwner || Boolean(doc.myRole) || !isInviteOnly
+  const effectiveRole: DocumentEffectiveRole | 'none' = isOwner
+    ? 'owner'
+    : !hasRowAccess
+      ? 'none'
+      : doc.myRole === 'full'
+        ? 'full'
+        : doc.myRole === 'edit' || generalAccess === 'edit'
+          ? 'edit'
+          : doc.myRole === 'comment' || generalAccess === 'comment'
+            ? 'comment'
+            : 'view'
+  const canDuplicate = canRoleDuplicateDocument({
+    role: effectiveRole,
+    isInviteOnly,
+    allowVisitorCopy: doc.allowVisitorCopy,
+    disableViewerExport: doc.disableViewerExport
+  })
 
   return {
     displayName: documentDisplayName(doc),
@@ -75,7 +95,7 @@ export function projectDocumentRow(
     canRename: isOwner,
     canDelete: isOwner,
     canFavorite: isOwner || isShared,
-    canDuplicate: isOwner || isShared || !isInviteOnly,
+    canDuplicate,
     canLeave: isShared
   }
 }

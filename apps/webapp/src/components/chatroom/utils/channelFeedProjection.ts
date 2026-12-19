@@ -1,4 +1,5 @@
 import type { MessageRow } from '@components/chatroom/types/chat-items'
+import type { Database } from '@types'
 
 import { parseMessageMedias } from './messageMediaPaths'
 
@@ -50,12 +51,21 @@ export type FeedWindowScenario =
     }
   | { kind: 'older'; channelId: string; beforeSeq: number; pageLimit: number }
 
+export type FeedWindowRpcRequest =
+  | {
+      rpc: 'fetch_media_message_window'
+      body: Database['public']['Functions']['fetch_media_message_window']['Args']
+    }
+  | {
+      rpc: 'fetch_message_window'
+      body: Database['public']['Functions']['fetch_message_window']['Args']
+    }
+
 /** RPC name + body for fetch_message_window / fetch_media_message_window. */
 export const feedWindowRpcBody = (
   mode: ChannelFeedMode,
   scenario: FeedWindowScenario
-): { rpc: FeedWindowRpc; body: Record<string, unknown> } => {
-  const rpc = feedWindowRpc(mode)
+): FeedWindowRpcRequest => {
   if (isMediaOnlyFeedMode(mode)) {
     const beforeSeq = scenario.kind === 'older' ? scenario.beforeSeq : undefined
     const limit =
@@ -63,7 +73,7 @@ export const feedWindowRpcBody = (
         ? (scenario.beforeLimit ?? scenario.pageLimit)
         : scenario.pageLimit
     return {
-      rpc,
+      rpc: 'fetch_media_message_window',
       body: {
         p_channel_id: scenario.channelId,
         p_before_seq: beforeSeq,
@@ -73,7 +83,7 @@ export const feedWindowRpcBody = (
   }
   if (scenario.kind === 'initial') {
     return {
-      rpc,
+      rpc: 'fetch_message_window',
       body: {
         p_channel_id: scenario.channelId,
         p_anchor_kind: scenario.anchorKind,
@@ -84,7 +94,7 @@ export const feedWindowRpcBody = (
     }
   }
   return {
-    rpc,
+    rpc: 'fetch_message_window',
     body: {
       p_channel_id: scenario.channelId,
       p_anchor_kind: 'before_seq',

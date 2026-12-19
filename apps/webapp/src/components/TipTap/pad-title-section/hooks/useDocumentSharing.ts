@@ -1,27 +1,42 @@
+import { ownerDocumentsPrefix } from '@components/settings/documentsQueryKey'
 import * as toast from '@components/toast'
 import {
   documentPeopleKey,
   refuseOfflineShareMutation,
-  requestDocumentAccessApi
+  requestDocumentAccessApi,
+  unbanDocumentChatUser
 } from '@hooks/useDocumentPeople'
-import { useStore } from '@stores'
+import { padUrl } from '@services/padUrl'
+import { documentRestPath, RestApiError } from '@services/restApi'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import type { DocumentGeneralAccess, DocumentGrantRole } from '@utils/documentAccessPolicy'
+import {
+  type DocumentGeneralAccess,
+  type DocumentGrantRole,
+  getCallerUserId
+} from '@utils/documentAccessPolicy'
 import type { DocumentAgentAccessPolicy, DocumentMetadata } from '@utils/fetchDocument'
+import { adoptDocumentSlug, adoptOwner, patchOpenPadMetadata } from '@utils/openPadMetadata'
+import { useCallback } from 'react'
 
-import type { DocumentSharingData, SwitchInviteOnlyKeepEntry } from '../types'
+import type {
+  DocumentSettingsPatch,
+  DocumentSharingData,
+  InitiateOwnershipTransferInput,
+  RenameSlugResult,
+  SlugAvailabilityResult,
+  SwitchInviteOnlyKeepEntry
+} from '../types'
 
-function patchOpenDocumentMetadata(documentId: string, patch: Partial<DocumentMetadata>): void {
-  const { settings, setWorkspaceSetting } = useStore.getState()
-  if (settings.metadata?.documentId !== documentId) return
-  setWorkspaceSetting('metadata', { ...settings.metadata, ...patch })
-}
+type AccessRequestAction =
+  | { action: 'approve'; requestId: string; role: DocumentGrantRole }
+  | { action: 'decline'; requestId: string }
 
 /** Shared offline-guarded TanStack mutation helper for sharing and invite writes. */
 export function useShareMutation<TData, TVariables>(options: {
   mutationKey: readonly unknown[]
   mutationFn: (variables: TVariables) => Promise<TData>
   fallbackError: string
+  toastOnError?: boolean
   onSuccess?: (data: TData, variables: TVariables) => void
 }) {
   const mutation = useMutation({
@@ -30,6 +45,7 @@ export function useShareMutation<TData, TVariables>(options: {
     mutationFn: options.mutationFn,
     onSuccess: options.onSuccess,
     onError: (error) => {
+      if (options.toastOnError === false) return
       toast.Error(error instanceof Error ? error.message : options.fallbackError)
     }
   })
@@ -54,27 +70,45 @@ export function useDocumentSharingMutations(documentId: string | undefined, slug
 
   const requireDocumentId = () => {
     if (!documentId) throw new Error('Missing document ID')
-    return encodeURIComponent(documentId)
+    return documentId
   }
 
-  const generalAccess = useShareMutation({
-    mutationKey: ['documentSharing', 'generalAccess', documentId],
+  const docApi = <T = unknown>(
+    suffix: string,
+    opts: Omit<Parameters<typeof requestDocumentAccessApi>[1], 'requireOnline'>
+  ) =>
+    requestDocumentAccessApi<T>(documentRestPath(requireDocumentId(), suffix), {
+      requireOnline: true,
+      requireEnvelopeData: false,
+      ...opts
+    })
+
+  const docMutation = <TData, TVariables>(opts: {
+    key: string
+    fallbackError: string
+    toastOnError?: boolean
+    mutationFn: (variables: TVariables, fallbackError: string) => Promise<TData>
+    onSuccess?: (data: TData, variables: TVariables) => void
+  }) =>
+    useShareMutation<TData, TVariables>({
+      mutationKey: ['documentSharing', opts.key, documentId],
+      fallbackError: opts.fallbackError,
+      toastOnError: opts.toastOnError,
+      mutationFn: (variables) => opts.mutationFn(variables, opts.fallbackError),
+      onSuccess: opts.onSuccess
+    })
+
+  const generalAccess = docMutation({
+    key: 'generalAccess',
     fallbackError: 'Couldn’t update General access',
-    mutationFn: async (nextAccess: DocumentGeneralAccess) => {
-      const encodedId = requireDocumentId()
+    mutationFn: async (nextAccess: DocumentGeneralAccess, fallbackError) => {
       const body: Record<string, unknown> = { generalAccess: nextAccess }
       if (slug) body.slug = slug
-      const data = await requestDocumentAccessApi<{
+      const data = await docApi<{
         generalAccess?: DocumentGeneralAccess
         isPrivate?: boolean
         readOnly?: boolean
-      }>(`/documents/${encodedId}/general-access`, {
-        method: 'PUT',
-        body,
-        requireOnline: true,
-        requireEnvelopeData: false,
-        fallbackError: 'Couldn’t update General access'
-      })
+      }>('/general-access', { method: 'PUT', body, fallbackError })
       return {
         generalAccess: data?.generalAccess ?? nextAccess,
         isPrivate: data?.isPrivate ?? nextAccess === 'invite',
@@ -83,7 +117,7 @@ export function useDocumentSharingMutations(documentId: string | undefined, slug
     },
     onSuccess: (data) => {
       if (documentId) {
-        patchOpenDocumentMetadata(documentId, {
+        patchOpenPadMetadata(documentId, {
           generalAccess: data.generalAccess,
           isPrivate: data.isPrivate,
           readOnly: data.readOnly
@@ -94,24 +128,17 @@ export function useDocumentSharingMutations(documentId: string | undefined, slug
     }
   })
 
-  const switchToInviteOnly = useShareMutation({
-    mutationKey: ['documentSharing', 'inviteOnly', documentId],
+  const switchToInviteOnly = docMutation({
+    key: 'inviteOnly',
     fallbackError: 'Couldn’t switch to Invite only',
-    mutationFn: async (keep: SwitchInviteOnlyKeepEntry[]) => {
-      const encodedId = requireDocumentId()
+    mutationFn: (keep: SwitchInviteOnlyKeepEntry[], fallbackError) => {
       const body: Record<string, unknown> = { keep }
       if (slug) body.slug = slug
-      return requestDocumentAccessApi(`/documents/${encodedId}/invite-only`, {
-        method: 'POST',
-        body,
-        requireOnline: true,
-        requireEnvelopeData: false,
-        fallbackError: 'Couldn’t switch to Invite only'
-      })
+      return docApi('/invite-only', { method: 'POST', body, fallbackError })
     },
     onSuccess: () => {
       if (documentId) {
-        patchOpenDocumentMetadata(documentId, {
+        patchOpenPadMetadata(documentId, {
           generalAccess: 'invite',
           isPrivate: true,
           readOnly: false
@@ -122,85 +149,265 @@ export function useDocumentSharingMutations(documentId: string | undefined, slug
     }
   })
 
-  const updateGrant = useShareMutation({
-    mutationKey: ['documentSharing', 'updateGrant', documentId],
+  const updateGrant = docMutation({
+    key: 'updateGrant',
     fallbackError: 'Couldn’t update access',
-    mutationFn: async ({ userId, role }: { userId: string; role: DocumentGrantRole }) => {
-      const encodedId = requireDocumentId()
-      return requestDocumentAccessApi(
-        `/documents/${encodedId}/grants/${encodeURIComponent(userId)}`,
-        {
-          method: 'PATCH',
-          body: { role },
-          requireOnline: true,
-          requireEnvelopeData: false,
-          fallbackError: 'Couldn’t update access'
-        }
-      )
+    mutationFn: (
+      {
+        userId,
+        role,
+        expiresAt
+      }: { userId: string; role: DocumentGrantRole; expiresAt?: string | null },
+      fallbackError
+    ) => {
+      const body: Record<string, unknown> = { role }
+      if (expiresAt !== undefined) body.expiresAt = expiresAt
+      return docApi(`/grants/${encodeURIComponent(userId)}`, {
+        method: 'PATCH',
+        body,
+        fallbackError
+      })
     },
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
       invalidatePeople()
-      toast.Success('Access updated')
+      if (variables.expiresAt === null) {
+        toast.Success('Expiration removed')
+      } else if (variables.expiresAt !== undefined) {
+        toast.Success('Access expiration updated')
+      } else {
+        toast.Success('Access updated')
+      }
     }
   })
 
-  const removeGrant = useShareMutation({
-    mutationKey: ['documentSharing', 'removeGrant', documentId],
+  const removeGrant = docMutation({
+    key: 'removeGrant',
     fallbackError: 'Couldn’t remove access',
-    mutationFn: async (userId: string) => {
-      const encodedId = requireDocumentId()
-      return requestDocumentAccessApi(
-        `/documents/${encodedId}/grants/${encodeURIComponent(userId)}`,
-        {
-          method: 'DELETE',
-          requireOnline: true,
-          requireEnvelopeData: false,
-          fallbackError: 'Couldn’t remove access'
-        }
-      )
-    },
+    mutationFn: (userId: string, fallbackError) =>
+      docApi(`/grants/${encodeURIComponent(userId)}`, { method: 'DELETE', fallbackError }),
     onSuccess: () => {
       invalidatePeople()
       toast.Success('Access removed')
     }
   })
 
-  const agentPolicy = useShareMutation({
-    mutationKey: ['documentSharing', 'agentAccessPolicy', documentId],
-    fallbackError: 'Couldn’t update Connected AI apps',
-    mutationFn: async (agentAccessPolicy: DocumentAgentAccessPolicy) => {
-      const encodedId = requireDocumentId()
-      await requestDocumentAccessApi(`/documents/${encodedId}/settings`, {
+  const documentSettings = docMutation({
+    key: 'settings',
+    fallbackError: 'Couldn’t update sharing settings',
+    mutationFn: async (patch: DocumentSettingsPatch, fallbackError) => {
+      const data = await docApi<DocumentSettingsPatch | undefined>('/settings', {
         method: 'PUT',
-        body: { agentAccessPolicy },
-        requireOnline: true,
-        requireEnvelopeData: false,
-        fallbackError: 'Couldn’t update Connected AI apps'
+        body: patch,
+        fallbackError
       })
-      return agentAccessPolicy
+      return { ...patch, ...(data && typeof data === 'object' ? data : {}) }
     },
-    onSuccess: (agentAccessPolicy) => {
-      if (documentId) {
-        patchOpenDocumentMetadata(documentId, { agentAccessPolicy })
+    onSuccess: (resolved, patch) => {
+      const metadataPatch: Partial<DocumentMetadata> = {}
+      if (resolved.agentAccessPolicy !== undefined) {
+        metadataPatch.agentAccessPolicy = resolved.agentAccessPolicy
+      }
+      if (resolved.disableViewerExport !== undefined) {
+        metadataPatch.disableViewerExport = resolved.disableViewerExport
+      }
+      if (resolved.allowVisitorCopy !== undefined) {
+        metadataPatch.allowVisitorCopy = resolved.allowVisitorCopy
+      }
+      if (documentId && Object.keys(metadataPatch).length > 0) {
+        patchOpenPadMetadata(documentId, metadataPatch)
         queryClient.setQueryData<DocumentSharingData | undefined>(
           documentPeopleKey(documentId),
-          (prev) => (prev ? { ...prev, agentAccessPolicy } : prev)
+          (prev) => (prev ? { ...prev, ...metadataPatch } : prev)
         )
       }
-      toast.Success('Connected AI apps setting updated')
+      if (
+        patch.agentAccessPolicy !== undefined &&
+        patch.disableViewerExport === undefined &&
+        patch.allowVisitorCopy === undefined
+      ) {
+        toast.Success('Connected AI apps setting updated')
+      } else {
+        toast.Success('Sharing settings updated')
+      }
     }
   })
+
+  const unbanChat = docMutation({
+    key: 'unbanChatUser',
+    fallbackError: 'Couldn’t restore user to chat',
+    mutationFn: async (userId: string) => {
+      await unbanDocumentChatUser(requireDocumentId(), userId)
+      return userId
+    },
+    onSuccess: () => {
+      invalidatePeople()
+      toast.Success('Restored to chat')
+    }
+  })
+
+  const handleAccessRequest = docMutation<
+    { handled: 'approved' | 'declined' | 'already-handled' },
+    AccessRequestAction
+  >({
+    key: 'handleAccessRequest',
+    fallbackError: 'Couldn’t update access request',
+    mutationFn: async (input) => {
+      const isApprove = input.action === 'approve'
+      try {
+        await docApi(`/access-requests/${encodeURIComponent(input.requestId)}/${input.action}`, {
+          method: 'POST',
+          body: isApprove ? { role: input.role } : {},
+          fallbackError: isApprove
+            ? 'Couldn’t approve access request'
+            : 'Couldn’t decline access request'
+        })
+        return { handled: isApprove ? 'approved' : 'declined' }
+      } catch (error) {
+        if (error instanceof RestApiError && error.status === 409) {
+          return { handled: 'already-handled' }
+        }
+        throw error
+      }
+    },
+    onSuccess: (result) => {
+      invalidatePeople()
+      if (result.handled === 'already-handled') toast.Info('Already handled')
+      else if (result.handled === 'approved') toast.Success('Access request approved')
+      else toast.Success('Access request declined')
+    }
+  })
+
+  const initiateTransfer = docMutation({
+    key: 'initiateTransfer',
+    fallbackError: 'Couldn’t send ownership transfer',
+    mutationFn: (input: InitiateOwnershipTransferInput, fallbackError) => {
+      const body: Record<string, unknown> = {}
+      if (input.targetUserId) body.targetUserId = input.targetUserId
+      if (input.email) body.email = input.email.trim().toLowerCase()
+      return docApi('/ownership-transfer', { method: 'POST', body, fallbackError })
+    },
+    onSuccess: () => {
+      invalidatePeople()
+      toast.Success('Ownership transfer sent')
+    }
+  })
+
+  const cancelTransfer = docMutation({
+    key: 'cancelTransfer',
+    fallbackError: 'Couldn’t cancel ownership transfer',
+    mutationFn: (_: undefined, fallbackError) =>
+      docApi('/ownership-transfer', { method: 'DELETE', fallbackError }),
+    onSuccess: () => {
+      invalidatePeople()
+      toast.Success('Ownership transfer cancelled')
+    }
+  })
+
+  const acceptTransfer = docMutation({
+    key: 'acceptTransfer',
+    fallbackError: 'Couldn’t accept ownership transfer',
+    mutationFn: (_: undefined, fallbackError) =>
+      docApi<{ ownerId?: string }>('/ownership-transfer/accept', {
+        method: 'POST',
+        body: {},
+        fallbackError
+      }),
+    onSuccess: (data) => {
+      const callerId = getCallerUserId()
+      const nextOwnerId = data?.ownerId ?? callerId
+      if (documentId && nextOwnerId) adoptOwner(documentId, nextOwnerId)
+      invalidatePeople()
+      if (callerId) {
+        void queryClient.invalidateQueries({ queryKey: ownerDocumentsPrefix(callerId) })
+      }
+      toast.Success('You are now the owner of this document')
+    }
+  })
+
+  const declineTransfer = docMutation({
+    key: 'declineTransfer',
+    fallbackError: 'Couldn’t decline ownership transfer',
+    mutationFn: (_: undefined, fallbackError) =>
+      docApi('/ownership-transfer/decline', { method: 'POST', body: {}, fallbackError }),
+    onSuccess: () => {
+      invalidatePeople()
+      toast.Success('Ownership transfer declined')
+    }
+  })
+
+  const renameSlugMutation = docMutation<RenameSlugResult, string>({
+    key: 'renameSlug',
+    fallbackError: 'Couldn’t rename link',
+    toastOnError: false,
+    mutationFn: (name, fallbackError) =>
+      docApi<RenameSlugResult>('/slug', {
+        method: 'PUT',
+        body: { name },
+        requireEnvelopeData: true,
+        fallbackError,
+        invalidResponseError: 'Invalid rename response'
+      }),
+    onSuccess: (result) => {
+      if (documentId) adoptDocumentSlug(documentId, result.slug)
+      void padUrl.go?.({ kind: 'slugRenamed', slug: result.slug })
+      invalidatePeople()
+      const callerId = getCallerUserId()
+      if (callerId) {
+        void queryClient.invalidateQueries({ queryKey: ownerDocumentsPrefix(callerId) })
+      }
+    }
+  })
+
+  const checkSlugAvailability = useCallback(
+    async (name: string, signal?: AbortSignal): Promise<SlugAvailabilityResult> => {
+      if (!documentId) throw new Error('Missing document ID')
+      return requestDocumentAccessApi<SlugAvailabilityResult>(
+        documentRestPath(documentId, `/slug/check?name=${encodeURIComponent(name)}`),
+        {
+          method: 'GET',
+          signal,
+          requireOnline: true,
+          fallbackError: 'Couldn’t check this name right now.',
+          invalidResponseError: 'Couldn’t check this name right now.'
+        }
+      )
+    },
+    [documentId]
+  )
 
   return {
     updateGeneralAccess: generalAccess.run,
     switchToInviteOnly: switchToInviteOnly.run,
-    updateGrantRole: (userId: string, role: DocumentGrantRole) => updateGrant.run({ userId, role }),
+    updateGrantRole: (userId: string, role: DocumentGrantRole, expiresAt?: string | null) =>
+      updateGrant.run({ userId, role, expiresAt }),
     removeGrant: removeGrant.run,
-    updateAgentAccessPolicy: agentPolicy.run,
+    updateAgentAccessPolicy: (agentAccessPolicy: DocumentAgentAccessPolicy) =>
+      documentSettings.run({ agentAccessPolicy }),
+    updateSettings: documentSettings.run,
+    unbanChatUser: unbanChat.run,
+    approveAccessRequest: (requestId: string, role: DocumentGrantRole) =>
+      handleAccessRequest.run({ action: 'approve', requestId, role }),
+    declineAccessRequest: (requestId: string) =>
+      handleAccessRequest.run({ action: 'decline', requestId }),
+    initiateOwnershipTransfer: initiateTransfer.run,
+    cancelOwnershipTransfer: () => cancelTransfer.run(undefined),
+    acceptOwnershipTransfer: () => acceptTransfer.run(undefined),
+    declineOwnershipTransfer: () => declineTransfer.run(undefined),
+    checkSlugAvailability,
+    renameSlug: renameSlugMutation.run,
     isUpdatingGeneralAccess: generalAccess.isPending,
     isSwitchingToInviteOnly: switchToInviteOnly.isPending,
     isUpdatingGrant: updateGrant.isPending,
     isRemovingGrant: removeGrant.isPending,
-    isUpdatingAgentPolicy: agentPolicy.isPending
+    isUpdatingAgentPolicy: documentSettings.isPending,
+    isUpdatingSettings: documentSettings.isPending,
+    isUnbanningChatUser: unbanChat.isPending,
+    isHandlingAccessRequest: handleAccessRequest.isPending,
+    isUpdatingTransfer:
+      initiateTransfer.isPending ||
+      cancelTransfer.isPending ||
+      acceptTransfer.isPending ||
+      declineTransfer.isPending,
+    isRenamingSlug: renameSlugMutation.isPending
   }
 }

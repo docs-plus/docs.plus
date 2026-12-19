@@ -1,5 +1,3 @@
-import type { OAuthGrant } from '@supabase/supabase-js'
-
 import {
   appTrust,
   clientTrust,
@@ -8,7 +6,8 @@ import {
   parseSafeRedirectUrl,
   resolveAutoRedirect,
   resolveConsentTrust
-} from './appTrust'
+} from '@docs.plus/app-trust'
+import type { OAuthGrant } from '@supabase/supabase-js'
 
 const CLAUDE = 'https://claude.ai/api/mcp/auth_callback'
 const CHATGPT = 'https://chatgpt.com/connector/oauth/abc-123'

@@ -18,6 +18,8 @@ export type DocumentAccessFields = DocumentOwnerFields & {
   generalAccess?: DocumentGeneralAccess | null
   effectiveRole?: DocumentEffectiveRole | null
   storedGrantRole?: DocumentGrantRole | null
+  disableViewerExport?: boolean | null
+  allowVisitorCopy?: boolean | null
 }
 
 const VALID_GENERAL_ACCESS = new Set<DocumentGeneralAccess>(['edit', 'comment', 'view', 'invite'])
@@ -112,8 +114,42 @@ export const formatGeneralAccessShortLabel = <T extends DocumentGeneralAccess>(
 ): (typeof GENERAL_ACCESS_SHORT_LABELS)[T] => GENERAL_ACCESS_SHORT_LABELS[generalAccess]
 
 /**
- * Duplicate is allowed for any readable document: owners, public/open pads, and
- * granted collaborators on `Invite only` pads (matching `documentDuplicate.service.ts`).
+ * True when the owner disabled viewer export and the caller's role is `Can view` or
+ * `Can comment`. `Owner`, `Full access`, `Can edit`, and Open documents are never blocked.
+ */
+export const isViewerExportBlocked = (
+  metadata: DocumentAccessFields | undefined | null,
+  userId?: string | null
+): boolean => {
+  if (!metadata?.documentId || !metadata.ownerId || !metadata.disableViewerExport) return false
+  return !canEditDocument(resolveEffectiveRole(metadata, userId))
+}
+
+/**
+ * Pure duplicate-precedence policy shared by open-pad `canDuplicateDocument` and
+ * Settings/Home row `projectDocumentRow`: editors and owners always copy; commenters and
+ * viewers copy only on public documents when both `allowVisitorCopy` and viewer export allow it.
+ */
+export const canRoleDuplicateDocument = ({
+  role,
+  isInviteOnly,
+  allowVisitorCopy,
+  disableViewerExport
+}: {
+  role: DocumentEffectiveRole | 'none'
+  isInviteOnly: boolean
+  allowVisitorCopy?: boolean | null
+  disableViewerExport?: boolean | null
+}): boolean => {
+  if (role === 'none') return false
+  if (canEditDocument(role)) return true
+  return !isInviteOnly && allowVisitorCopy !== false && !disableViewerExport
+}
+
+/**
+ * Unified duplicate precedence: `Owner`, `Full access`, `Can edit`, and Open docs
+ * always copy; `Can view`, `Can comment`, and visitors copy only on public docs where
+ * `allowVisitorCopy !== false` and `!disableViewerExport`.
  */
 export const canDuplicateDocument = (
   metadata: DocumentAccessFields | undefined | null,
@@ -121,11 +157,21 @@ export const canDuplicateDocument = (
 ): boolean => {
   if (metadata?.documentId == null) return false
   if (isDocumentOwner(metadata, userId)) return true
-  if (resolveGeneralAccess(metadata) !== 'invite') return true
-  return Boolean(
-    (metadata.storedGrantRole && VALID_GRANT_ROLES.has(metadata.storedGrantRole)) ||
-    (metadata.effectiveRole && VALID_EFFECTIVE_ROLES.has(metadata.effectiveRole))
-  )
+  if (!metadata.ownerId) return true
+  const generalAccess = resolveGeneralAccess(metadata)
+  const isInviteOnly = generalAccess === 'invite'
+  const hasAccess =
+    !isInviteOnly ||
+    Boolean(
+      (metadata.storedGrantRole && VALID_GRANT_ROLES.has(metadata.storedGrantRole)) ||
+      (metadata.effectiveRole && VALID_EFFECTIVE_ROLES.has(metadata.effectiveRole))
+    )
+  return canRoleDuplicateDocument({
+    role: hasAccess ? resolveEffectiveRole(metadata, userId) : 'none',
+    isInviteOnly,
+    allowVisitorCopy: metadata.allowVisitorCopy,
+    disableViewerExport: metadata.disableViewerExport
+  })
 }
 
 /** Resolve the active access role, falling back cleanly when legacy fixtures omit `effectiveRole`. */
@@ -186,16 +232,27 @@ export const isDocumentEditingLocked = (): boolean =>
 
 /**
  * Whether the current user can post comments or chat messages on the open document.
- * False for `Can view`, during an unrecoverable provider error, or after access removal.
+ * False for `Can view`, chat-banned users, during a provider error, or after access removal.
  */
 export const selectCanComment = (settings: Workspace, userId?: string | null): boolean => {
-  if (settings.providerStatus === 'error' || settings.accessRemoved) return false
+  if (
+    settings.providerStatus === 'error' ||
+    settings.accessRemoved ||
+    settings.workspaceJoin === 'banned'
+  ) {
+    return false
+  }
   return canRoleComment(selectDocumentEffectiveRole(settings, userId))
 }
 
 /** Live workspace comment gate — the sole `canCommentInDocument` across the client. */
 export const canCommentInDocument = (): boolean =>
   selectCanComment(useStore.getState().settings, getCallerUserId())
+
+export const selectExportBlocked = (
+  settings: Pick<Workspace, 'metadata' | 'accessRemoved'>,
+  userId?: string | null
+): boolean => Boolean(settings.accessRemoved) || isViewerExportBlocked(settings.metadata, userId)
 
 export const selectCanDuplicate = (settings: Workspace, userId?: string | null): boolean =>
   !settings.accessRemoved && canDuplicateDocument(settings.metadata, userId)

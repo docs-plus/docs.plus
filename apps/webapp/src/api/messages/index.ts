@@ -1,5 +1,6 @@
 export * from './deleteMessage'
 export * from './emojiReaction'
+export * from './moderatorHideMessage'
 export * from './pinMessage'
 export * from './sendCommentMessage'
 export * from './sendMessage'

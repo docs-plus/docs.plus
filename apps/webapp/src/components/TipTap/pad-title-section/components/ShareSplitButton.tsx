@@ -7,6 +7,7 @@ import {
   PopoverTrigger
 } from '@components/ui/Popover'
 import useCopyToClipboard from '@hooks/useCopyToClipboard'
+import { useShareQueryArrival } from '@hooks/useShareQueryArrival'
 import { Icons } from '@icons'
 import { canOpenPadSurface, openPadSurface, usePadSurfaceHost } from '@services/padSurfaceOpener'
 import { padUrl } from '@services/padUrl'
@@ -46,6 +47,7 @@ export function ShareSplitButton() {
 
   const handleOpenShare = useCallback(() => setShareOpen(true), [])
   usePadSurfaceHost('share', handleOpenShare)
+  useShareQueryArrival(handleOpenShare)
 
   const canManageAccess = Boolean(documentId && hasOwner) && canManageDocumentAccess(effectiveRole)
   const canPresentQr = canOpenPadSurface('presentQr')

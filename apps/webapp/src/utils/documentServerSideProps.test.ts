@@ -3,7 +3,7 @@ import { captureGsspDocumentError } from '@utils/observability'
 import { createClient } from '@utils/supabase/server-props'
 import type { GetServerSidePropsContext } from 'next'
 
-import { documentServerSideProps } from './documentServerSideProps'
+import { buildAliasRedirectDestination, documentServerSideProps } from './documentServerSideProps'
 
 const mockGetUser = jest.fn(async () => ({ data: { user: null }, error: null }))
 const mockGetSession = jest.fn(async () => ({ data: { session: null } }))
@@ -183,7 +183,18 @@ describe('documentServerSideProps markdown negotiation', () => {
     expect(result).toEqual({ props: {} })
   })
 
-  it('forwards 404, 413, and 429 (with Retry-After) fail-closed', async () => {
+  it('forwards 403, 404, 413, and 429 (with Retry-After) fail-closed', async () => {
+    global.fetch = jest.fn(
+      async () =>
+        ({ status: 403, body: { cancel: jest.fn(async () => {}) } }) as unknown as Response
+    ) as unknown as typeof fetch
+    const r403 = createMockContext({ slugs: ['no-export'], headers: { accept: 'text/markdown' } })
+    expect(await documentServerSideProps(r403.context)).toEqual({ props: {} })
+    expect(r403.res.statusCode).toBe(403)
+    expect(r403.getHeader('cache-control')).toBe('no-store')
+    expect(r403.getEndedBody()).toBe('Export is disabled for this document')
+    expect(captureGsspDocumentError).not.toHaveBeenCalled()
+
     global.fetch = jest.fn(
       async () =>
         ({ status: 404, body: { cancel: jest.fn(async () => {}) } }) as unknown as Response
@@ -280,6 +291,75 @@ describe('documentServerSideProps unavailable status handling', () => {
       redirect: {
         destination: '/500?error=Server%20failed',
         permanent: false
+      }
+    })
+  })
+
+  it('forwards 403 access-request pending and cooldown state to PrivateDocumentGate without docMetadata (#830)', async () => {
+    ;(fetchDocument as jest.Mock).mockRejectedValueOnce(
+      new DocumentFetchError('Document is private', {
+        status: 403,
+        access: 'denied',
+        hasPendingRequest: true,
+        cooldownUntil: '2026-12-26T00:00:00.000Z'
+      })
+    )
+
+    const { context } = createMockContext({ slugs: ['locked-doc'] })
+    const result = await documentServerSideProps(context)
+
+    expect(captureGsspDocumentError).not.toHaveBeenCalled()
+    expect(result).toEqual({
+      props: {
+        gateVariant: 'access-denied',
+        slug: 'locked-doc',
+        gateTitle: null,
+        gateHasPendingRequest: true,
+        gateCooldownUntil: '2026-12-26T00:00:00.000Z',
+        docMetadata: null,
+        isMobile: false,
+        deviceType: 'desktop',
+        os: null
+      }
+    })
+  })
+})
+
+describe('documentServerSideProps custom link name alias redirects (#619)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks()
+  })
+
+  it('rewrites only the first path segment and preserves filter segments and query params', () => {
+    expect(
+      buildAliasRedirectDestination(
+        '/old-name/term-1/Draw%20a%20diagram?h=a&id=h1&mode=and',
+        'team-handbook'
+      )
+    ).toBe('/team-handbook/term-1/Draw%20a%20diagram?h=a&id=h1&mode=and')
+    expect(buildAliasRedirectDestination('/old-name', 'team-handbook')).toBe('/team-handbook')
+    expect(buildAliasRedirectDestination('/team-handbook', 'team-handbook')).toBeNull()
+  })
+
+  it('returns a 307 redirect when fetchDocument reports matchedAlias', async () => {
+    ;(fetchDocument as jest.Mock).mockResolvedValueOnce({
+      documentId: 'doc-1',
+      slug: 'team-handbook',
+      matchedAlias: true,
+      title: 'Team Handbook',
+      isPrivate: false,
+      keywords: [],
+      docClientId: 'public.doc-1'
+    })
+
+    const { context } = createMockContext({ slugs: ['old-name', 'intro'] })
+    context.resolvedUrl = '/old-name/intro?h=sec&id=h1'
+    const result = await documentServerSideProps(context)
+
+    expect(result).toEqual({
+      redirect: {
+        destination: '/team-handbook/intro?h=sec&id=h1',
+        statusCode: 307
       }
     })
   })

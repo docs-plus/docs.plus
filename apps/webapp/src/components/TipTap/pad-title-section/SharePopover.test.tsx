@@ -40,6 +40,7 @@ jest.mock('@utils/supabase', () => ({
 }))
 
 jest.mock('@components/toast', () => ({
+  Info: jest.fn(),
   Warning: jest.fn(),
   Success: jest.fn(),
   Error: jest.fn(),
@@ -52,7 +53,7 @@ jest.mock('@utils/clipboard', () => ({
 
 jest.mock('@services/padUrl', () => ({
   padUrl: {
-    link: jest.fn(() => 'https://docs.plus/test-doc')
+    link: jest.fn((target?: { slug?: string }) => `https://docs.plus/${target?.slug ?? 'test-doc'}`)
   }
 }))
 

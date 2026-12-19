@@ -14,6 +14,13 @@ import {
   resolveMessageActions
 } from '@components/chatroom/utils/messageActions'
 import { openMessageReactionAt } from '@components/chatroom/utils/messageReaction'
+import * as toast from '@components/toast'
+import { openConfirmDialog } from '@components/ui/dialogs/ConfirmDialog'
+import {
+  banDocumentChatUser,
+  documentPeopleKey,
+  refuseOfflineShareMutation
+} from '@hooks/useDocumentPeople'
 import { Icons } from '@icons'
 import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
@@ -26,14 +33,19 @@ import {
   useChatWindowsStore,
   useStore
 } from '@stores'
+import { QueryClientContext } from '@tanstack/react-query'
 import { TMsgRow } from '@types'
+import { resolveDisplayName } from '@utils/avatarFace'
 import {
+  canManageDocumentAccess,
+  resolveGeneralAccess,
   selectCallerUserId,
   selectCanComment,
-  selectDocumentEditingLocked
+  selectDocumentEditingLocked,
+  selectDocumentEffectiveRole
 } from '@utils/documentAccessPolicy'
 import { scrollToCommentAnchor } from '@utils/scrollToCommentAnchor'
-import { useMemo } from 'react'
+import { useContext, useMemo } from 'react'
 
 import {
   MESSAGE_MENU_ICON_SIZE,
@@ -60,6 +72,7 @@ export const useMessageActionMenuItems = (
   { includeReaction = false, hoverSnapshot }: Options = {}
 ): UseMessageActionMenuItemsResult => {
   const chatroomCtx = useOptionalChatroomContext()
+  const queryClient = useContext(QueryClientContext)
   const openDialog = useStore((s) => s.openDialog)
   const profile = useAuthStore((state) => state.profile)
   const callerUserId = useAuthStore(selectCallerUserId)
@@ -67,6 +80,12 @@ export const useMessageActionMenuItems = (
     selectDocumentEditingLocked(state.settings, callerUserId)
   )
   const canComment = useStore((state) => selectCanComment(state.settings, callerUserId))
+  const effectiveRole = useStore((state) =>
+    selectDocumentEffectiveRole(state.settings, callerUserId)
+  )
+  const documentOwnerId = useStore((state) => state.settings.metadata?.ownerId)
+  const generalAccess = useStore((state) => resolveGeneralAccess(state.settings.metadata))
+  const canModerate = Boolean(documentOwnerId) && canManageDocumentAccess(effectiveRole)
   const workspaceId = useStore(selectDocumentId)
   const windowId = chatroomCtx?.windowId ?? DOCKED_WINDOW_ID
   const editor = useStore((state) => state.settings.editor.instance)
@@ -115,7 +134,10 @@ export const useMessageActionMenuItems = (
           userId: callerUserId,
           isChannelMember,
           canComment,
-          editingLocked
+          editingLocked,
+          canModerate,
+          documentOwnerId,
+          generalAccess
         },
         {
           surface: chatroomCtx?.surface ?? 'docked',
@@ -131,8 +153,11 @@ export const useMessageActionMenuItems = (
       callerUserId,
       canComment,
       canCopyToDoc,
+      canModerate,
       chatroomCtx?.surface,
+      documentOwnerId,
       editingLocked,
+      generalAccess,
       hoverSnapshot?.feedWidthPx,
       hoverSnapshot?.nowMs,
       includeReaction,
@@ -255,12 +280,54 @@ export const useMessageActionMenuItems = (
         'delete',
         {
           id: 'delete',
-          title: 'Delete',
+          title: capabilities.canModerateDelete ? 'Delete message' : 'Delete',
           icon: <Icons.trash size={MESSAGE_MENU_ICON_SIZE} aria-hidden />,
           onClickFn: () => {
             openDialog(<DeleteMessageConfirmationDialog message={message} />, { size: 'sm' })
           },
           display: visibleIds.has('delete'),
+          group: 'owner',
+          variant: 'danger'
+        }
+      ],
+      [
+        'remove-from-chat',
+        {
+          id: 'remove-from-chat',
+          title: 'Remove from chat',
+          icon: <Icons.userX size={MESSAGE_MENU_ICON_SIZE} aria-hidden />,
+          onClickFn: () => {
+            if (!workspaceId || !message.user_id || refuseOfflineShareMutation()) return
+            const targetUserId = message.user_id
+            const targetName = resolveDisplayName(message.user_details) ?? 'this person'
+            openConfirmDialog({
+              title: 'Remove from chat?',
+              body: (
+                <>
+                  Remove <bdi>{targetName}</bdi> from this document’s chat? They can still read the
+                  document, but they won’t be able to post messages or react until restored.
+                </>
+              ),
+              confirmLabel: 'Remove from chat',
+              tone: 'danger',
+              waitForConfirm: true,
+              onConfirm: async () => {
+                try {
+                  await banDocumentChatUser(workspaceId, targetUserId)
+                  if (queryClient) {
+                    void queryClient.invalidateQueries({ queryKey: documentPeopleKey(workspaceId) })
+                  }
+                  toast.Success('Removed from chat')
+                } catch (error) {
+                  toast.Error(
+                    error instanceof Error ? error.message : 'Couldn’t remove user from chat'
+                  )
+                  throw error
+                }
+              }
+            })
+          },
+          display: visibleIds.has('remove-from-chat'),
           group: 'owner',
           variant: 'danger'
         }
@@ -299,7 +366,9 @@ export const useMessageActionMenuItems = (
     menuIds,
     message,
     openDialog,
-    replyInThreadHandler
+    queryClient,
+    replyInThreadHandler,
+    workspaceId
   ])
 
   return { items, itemById, capabilities, hoverPlan, linkCopied, bookmarkLoading }

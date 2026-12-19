@@ -1,5 +1,5 @@
-import { PostgrestResponse } from '@supabase/supabase-js'
-import { type TBookmarkWithMessage } from '@types'
+import type { PostgrestResponse } from '@supabase/supabase-js'
+import type { TBookmarkWithMessage } from '@types'
 import { supabaseClient } from '@utils/supabase'
 
 type TGetUserBookmarks = {
@@ -17,11 +17,13 @@ export const getUserBookmarks = async ({
   limit = 50,
   offset = 0
 }: TGetUserBookmarks): Promise<PostgrestResponse<TBookmarkWithMessage>> => {
-  return supabaseClient.rpc('get_user_bookmarks', {
-    p_workspace_id: workspaceId || null,
-    p_archived: archived,
-    p_limit: limit,
-    p_offset: offset,
-    p_marked_as_read: markedAsRead
-  })
+  return supabaseClient
+    .rpc('get_user_bookmarks', {
+      p_workspace_id: workspaceId || undefined,
+      p_archived: archived,
+      p_limit: limit,
+      p_offset: offset,
+      p_marked_as_read: markedAsRead ?? undefined
+    })
+    .overrideTypes<TBookmarkWithMessage[], { merge: false }>()
 }

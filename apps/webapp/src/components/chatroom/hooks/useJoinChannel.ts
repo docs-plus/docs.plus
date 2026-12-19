@@ -15,7 +15,10 @@ export function useJoinChannel(channelId: string) {
       console.error(error)
       return
     }
-    channelUnread.syncServer({ kind: 'upsert-channel', channel: data.channel })
+    const joined = Array.isArray(data) ? data[0] : data
+    if (joined?.channel) {
+      channelUnread.syncServer({ kind: 'upsert-channel', channel: joined.channel })
+    }
     setWorkspaceChannelSetting(channelId, 'isUserChannelMember', true)
   }, [channelId, user, request, setWorkspaceChannelSetting])
 

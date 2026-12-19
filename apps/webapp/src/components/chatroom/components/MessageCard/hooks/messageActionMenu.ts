@@ -12,6 +12,7 @@ export type MessageActionMenuItemId =
   | 'reply-in-thread'
   | 'edit'
   | 'delete'
+  | 'remove-from-chat'
 
 /** Every message menu, the long press included, draws 16px icons. */
 export const MESSAGE_MENU_ICON_SIZE = 16

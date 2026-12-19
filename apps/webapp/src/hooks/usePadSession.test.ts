@@ -136,4 +136,18 @@ describe('usePadSession', () => {
     expect(followHook.current.isMember).toBe(true)
     expect(mockGetDocumentFollowState).not.toHaveBeenCalled()
   })
+
+  it('marks workspaceJoin as banned when join_workspace raises 42501 Removed from chat (#832)', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    renderHook(() => usePadSession(pad('A')), { wrapper: createWrapper(queryClient) })
+
+    await act(async () => lastFor(mockChannelCalls, 'A').answer.resolve({ data: [] }))
+    await act(async () =>
+      lastFor(mockJoinCalls, 'A').answer.resolve({
+        error: { code: '42501', message: 'Removed from chat' }
+      })
+    )
+
+    expect(useStore.getState().settings.workspaceJoin).toBe('banned')
+  })
 })

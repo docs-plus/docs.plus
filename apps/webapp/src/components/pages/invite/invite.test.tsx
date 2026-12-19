@@ -704,4 +704,143 @@ describe('InvitePage', () => {
     const emailInput = await screen.findByLabelText('Email')
     expect(emailInput).toHaveFocus()
   })
+
+  it('handles #dpt_ ownership transfer: exact-email mismatch blocks Continue as, Accept redirects, and Decline shows declined state', async () => {
+    const TRANSFER_TOKEN = 'dpt_550e8400-e29b-41d4-a716-446655440099.sig_TRANSFER'
+
+    // 1. Mismatch account must NEVER get Continue as
+    setAuthState({ loading: false, user: { id: 'user-wrong', email: 'wrong@example.com' } })
+    getSession.mockResolvedValue({ data: { session: { access_token: 'bearer-wrong' } } })
+    window.history.replaceState(null, '', `/invite#${TRANSFER_TOKEN}`)
+
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        success: true,
+        data: {
+          kind: 'transfer',
+          documentId: 'doc-own-1',
+          slug: 'company-handbook',
+          title: 'Company Handbook',
+          role: 'owner',
+          inviterName: 'Alice',
+          email: 'bob@example.com',
+          emailMismatch: true,
+          allowMismatchClaim: false,
+          expiresAt: '2026-12-27T00:00:00.000Z'
+        }
+      })
+    })) as unknown as typeof fetch
+
+    const first = render(<InvitePage />)
+    expect(window.location.hash).toBe('')
+    expect(
+      await screen.findByRole('heading', { name: 'Sign in with the recipient email' })
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Switch account' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Continue as/i })).not.toBeInTheDocument()
+    first.unmount()
+
+    // 2. Matching recipient accepts ownership
+    setAuthState({ loading: false, user: { id: 'user-bob', email: 'bob@example.com' } })
+    getSession.mockResolvedValue({ data: { session: { access_token: 'bearer-bob' } } })
+    window.history.replaceState(null, '', `/invite#${TRANSFER_TOKEN}`)
+
+    const acceptFetch = jest.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/documents/invites/preview')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            data: {
+              kind: 'transfer',
+              documentId: 'doc-own-1',
+              slug: 'company-handbook',
+              title: 'Company Handbook',
+              role: 'owner',
+              inviterName: 'Alice',
+              email: 'bob@example.com',
+              emailMismatch: false,
+              allowMismatchClaim: false,
+              expiresAt: '2026-12-27T00:00:00.000Z'
+            }
+          })
+        }
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          success: true,
+          data: {
+            status: 'granted',
+            documentId: 'doc-own-1',
+            slug: 'company-handbook',
+            role: 'owner'
+          }
+        })
+      }
+    })
+    global.fetch = acceptFetch as unknown as typeof fetch
+
+    const second = render(<InvitePage />)
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Alice wants to transfer ownership of Company Handbook to you'
+      })
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Accept ownership' }))
+    await waitFor(() => expect(routerReplace).toHaveBeenCalledWith('/company-handbook'))
+    expect(window.sessionStorage.getItem(INVITE_TOKEN_STORAGE_KEY)).toBeNull()
+    second.unmount()
+
+    // 3. Matching recipient declines ownership
+    window.history.replaceState(null, '', `/invite#${TRANSFER_TOKEN}`)
+    const declineFetch = jest.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/documents/invites/preview')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            data: {
+              kind: 'transfer',
+              documentId: 'doc-own-1',
+              slug: 'company-handbook',
+              title: 'Company Handbook',
+              role: 'owner',
+              inviterName: 'Alice',
+              email: 'bob@example.com',
+              emailMismatch: false,
+              allowMismatchClaim: false,
+              expiresAt: '2026-12-27T00:00:00.000Z'
+            }
+          })
+        }
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ success: true, data: { status: 'declined', documentId: 'doc-own-1' } })
+      }
+    })
+    global.fetch = declineFetch as unknown as typeof fetch
+
+    render(<InvitePage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Decline' }))
+    expect(
+      await screen.findByRole('heading', { name: 'Ownership transfer declined.' })
+    ).toBeInTheDocument()
+    expect(declineFetch).toHaveBeenCalledWith(
+      `${API_BASE}/documents/invites/decline`,
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ Authorization: 'Bearer bearer-bob' }),
+        body: JSON.stringify({ token: TRANSFER_TOKEN })
+      })
+    )
+    expect(window.sessionStorage.getItem(INVITE_TOKEN_STORAGE_KEY)).toBeNull()
+  })
 })

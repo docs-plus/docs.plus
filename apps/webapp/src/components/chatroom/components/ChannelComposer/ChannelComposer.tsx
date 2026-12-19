@@ -1,8 +1,12 @@
 import { useChatroomContext } from '@components/chatroom/ChatroomContext'
+import {
+  openRequestAccessDialog,
+  resolveInPadAccessRequestState
+} from '@components/TipTap/pad-title-section/components/RequestAccessDialog'
 import { Icons } from '@icons'
 import { useDesktopPadGeometry } from '@services/desktopPadGeometry'
 import { headingChat } from '@services/headingChat'
-import { useAuthStore, useChatStore, useStore } from '@stores'
+import { selectIsSignedIn, useAuthStore, useChatStore, useStore } from '@stores'
 import {
   canRoleComment,
   selectCallerUserId,
@@ -34,13 +38,17 @@ const AccessControl = () => {
   const { channelId, headingId, surface, error, isChannelDataLoaded, isFeedReady, variant } =
     useChatroomContext()
   const user = useAuthStore((state) => state.profile)
+  const isSignedIn = useAuthStore(selectIsSignedIn)
   const callerUserId = useAuthStore(selectCallerUserId)
+  const metadata = useStore((state) => state.settings.metadata)
   const effectiveRole = useStore((state) =>
     selectDocumentEffectiveRole(state.settings, callerUserId)
   )
   const canComment = useStore((state) => selectCanComment(state.settings, callerUserId))
   const isViewOnly = !canRoleComment(effectiveRole)
-  const joinPending = useStore((state) => state.settings.workspaceJoin === 'pending')
+  const workspaceJoin = useStore((state) => state.settings.workspaceJoin)
+  const joinPending = workspaceJoin === 'pending'
+  const isBannedFromChat = workspaceJoin === 'banned'
   const effectiveLayout = useDesktopPadGeometry((g) => g.effectiveLayout)
   const inspectorMode = useDesktopPadGeometry((g) => g.inspectorMode)
   const inspectorTab = useDesktopPadGeometry((g) => g.inspectorTab)
@@ -53,6 +61,14 @@ const AccessControl = () => {
 
     const skeleton = <ChatroomComposerSkeleton variant={variant} />
     if (!isChannelDataLoaded) return skeleton
+    if (isBannedFromChat) {
+      return (
+        <ChannelInfoSurface
+          icon={Icons.lock}
+          message="Removed from chat. You can still read this document."
+        />
+      )
+    }
     if (!canComment) {
       const sectionDetailsOpen =
         effectiveLayout === 'full' && inspectorMode !== 'closed' && inspectorTab === 'section'
@@ -63,25 +79,66 @@ const AccessControl = () => {
         Boolean(headingId) &&
         !sectionDetailsOpen
 
+      const commentRequestState = resolveInPadAccessRequestState({
+        metadata,
+        isSignedIn,
+        effectiveRole,
+        targetRole: 'comment'
+      })
+      const viewInDocAction =
+        showViewInDoc && headingId ? (
+          <button
+            type="button"
+            onClick={() =>
+              headingChat.setLayout('reveal-document', {
+                focusMain: 'always',
+                afterReveal: () => arriveAtHeading(headingId)
+              })
+            }
+            className="font-medium whitespace-nowrap text-[var(--primary-ink)] hover:underline">
+            View in doc
+          </button>
+        ) : null
+      const commentRequestAction =
+        commentRequestState === 'available' ? (
+          <button
+            type="button"
+            onClick={() =>
+              openRequestAccessDialog({
+                slug: metadata.slug,
+                documentId: metadata.documentId,
+                requestedRole: 'comment'
+              })
+            }
+            className="font-medium whitespace-nowrap text-[var(--primary-ink)] hover:underline">
+            Ask to comment
+          </button>
+        ) : commentRequestState === 'pending' ? (
+          <span className="text-base-content/60 font-medium whitespace-nowrap">Request sent</span>
+        ) : null
+
+      const viewOnlyAction =
+        commentRequestAction && viewInDocAction ? (
+          <span className="ml-1 inline-flex items-center gap-2 whitespace-nowrap">
+            {commentRequestAction}
+            <span aria-hidden className="text-base-content/30">
+              ·
+            </span>
+            {viewInDocAction}
+          </span>
+        ) : commentRequestAction ? (
+          <span className="ml-1 inline-flex items-center whitespace-nowrap">
+            {commentRequestAction}
+          </span>
+        ) : viewInDocAction ? (
+          <span className="ml-1 inline-flex items-center whitespace-nowrap">{viewInDocAction}</span>
+        ) : undefined
+
       return isViewOnly ? (
         <ChannelInfoSurface
           icon={Icons.eye}
           message="You have view-only access to this document."
-          action={
-            showViewInDoc && headingId ? (
-              <button
-                type="button"
-                onClick={() =>
-                  headingChat.setLayout('reveal-document', {
-                    focusMain: 'always',
-                    afterReveal: () => arriveAtHeading(headingId)
-                  })
-                }
-                className="ml-1 font-medium whitespace-nowrap text-[var(--primary-ink)] hover:underline">
-                View in doc
-              </button>
-            ) : undefined
-          }
+          action={viewOnlyAction}
         />
       ) : (
         <ChannelInfoSurface

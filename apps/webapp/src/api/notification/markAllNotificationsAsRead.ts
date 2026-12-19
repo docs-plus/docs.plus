@@ -7,7 +7,7 @@ import { supabaseClient } from '@utils/supabase'
 export const markAllNotificationsAsRead = async (workspaceId: string | null = null) => {
   return supabaseClient
     .rpc('mark_workspace_notifications_as_read', {
-      p_workspace_id: workspaceId || null
+      p_workspace_id: workspaceId || undefined
     })
     .throwOnError()
 }

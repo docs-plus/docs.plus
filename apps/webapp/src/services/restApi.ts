@@ -44,16 +44,23 @@ export class RestApiError extends Error {
   readonly status: number
   readonly code?: string
   readonly retryAfter: string | null
+  readonly details?: Record<string, unknown>
 
   constructor(
     message: string,
-    options: { status: number; code?: string; retryAfter?: string | null }
+    options: {
+      status: number
+      code?: string
+      retryAfter?: string | null
+      details?: Record<string, unknown>
+    }
   ) {
     super(message)
     this.name = 'RestApiError'
     this.status = options.status
     this.code = options.code
     this.retryAfter = options.retryAfter ?? null
+    this.details = options.details
   }
 }
 
@@ -149,7 +156,12 @@ export function createRestApiClient(adapter: Partial<RestApiAdapter> = {}): Rest
           ? serverMsg
           : fallback
       const retryAfter = response.headers?.get?.('Retry-After') ?? null
-      throw new RestApiError(message, { status: response.status, code, retryAfter })
+      throw new RestApiError(message, {
+        status: response.status,
+        code,
+        retryAfter,
+        details: errObj ?? errBody ?? undefined
+      })
     }
 
     const envelope = options.envelope ?? 'strict'

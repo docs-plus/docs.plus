@@ -1,3 +1,5 @@
+import type { AiAppProvenanceLabel } from '@docs.plus/app-trust'
+
 import type { CommentAnchorV1 } from './comment'
 import { Profile } from './domain'
 import type { MessageMediaItem, MessageStatus } from './message'
@@ -25,6 +27,8 @@ export type TMsgRow = Omit<Database['public']['Tables']['messages']['Row'], 'met
   status?: MessageStatus
   /** Human-readable error from the last failed send attempt. */
   statusError?: string
+  /** Server-masked AI provenance brand projected by the 5 chat read RPCs. */
+  app_brand?: AiAppProvenanceLabel | null
 }
 
 /**
@@ -70,25 +74,16 @@ type TUserDetails = {
   avatar_updated_at: string | null
 }
 
-export type TBookmarkWithMessage = {
-  bookmark_id: number
-  bookmark_created_at: string
-  bookmark_updated_at: string
+type DbUserBookmarkRow = Database['public']['Functions']['get_user_bookmarks']['Returns'][number]
+
+export type TBookmarkWithMessage = Omit<
+  DbUserBookmarkRow,
+  'bookmark_archived_at' | 'bookmark_marked_at' | 'bookmark_metadata' | 'user_details'
+> & {
   bookmark_archived_at: string | null
   bookmark_marked_at: string | null
-  bookmark_metadata: Record<string, any>
-  message_id: string
-  message_content: string
-  message_html: string
-  message_created_at: string
-  message_user_id: string
-  message_channel_id: string
-  message_type: string
-  message_medias: MessageMediaItem[] | null
+  bookmark_metadata: Record<string, unknown> | null
+  /** Optional: `get_user_bookmarks` SQL does not project `m.medias` today. */
+  message_medias?: MessageMediaItem[] | null
   user_details: TUserDetails
-  channel_name: string
-  channel_slug: string
-  workspace_id: string
-  workspace_name: string
-  workspace_slug: string
 }

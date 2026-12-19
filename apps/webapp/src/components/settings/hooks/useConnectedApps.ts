@@ -1,6 +1,6 @@
+import { groupApps } from '@docs.plus/app-trust'
 import type { OAuthGrant } from '@supabase/supabase-js'
 import { useQuery } from '@tanstack/react-query'
-import { groupApps } from '@utils/appTrust'
 import { fetchGrantRedirects } from '@utils/connectedApps'
 import { supabaseClient } from '@utils/supabase'
 

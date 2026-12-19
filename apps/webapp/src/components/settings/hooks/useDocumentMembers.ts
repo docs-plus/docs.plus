@@ -27,15 +27,22 @@ export function useDocumentMembers(documentIds: string[], enabled: boolean) {
     placeholderData: keepPreviousData,
     // await dispatches the lazy PostgrestBuilder (packages/supabase/CLAUDE.md §Supabase — lazy rpc).
     queryFn: async () => {
-      const res = await supabaseClient.rpc('get_document_member_previews', {
-        p_document_ids: documentIds
-      })
+      const res = await supabaseClient
+        .rpc('get_document_member_previews', { p_document_ids: documentIds })
+        .overrideTypes<
+          Array<{
+            document_id: string
+            member_count: number
+            previews: DocumentMemberPreview[] | null
+          }>,
+          { merge: false }
+        >()
       if (res.error) throw res.error
       const map = new Map<string, DocumentMembersEntry>()
       for (const row of res.data ?? []) {
         map.set(row.document_id, {
           member_count: Number(row.member_count),
-          previews: row.previews ?? []
+          previews: Array.isArray(row.previews) ? row.previews : []
         })
       }
       return map

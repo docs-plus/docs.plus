@@ -1,8 +1,13 @@
 import { useChatMediaGalleryStore } from '@components/chatroom/stores/chatMediaGalleryStore'
 import * as toast from '@components/toast'
 import { padUrlCore } from '@docs.plus/pad-url'
-import { authStore, useSheetStore, useStore } from '@stores'
-import { DocumentFetchError, fetchDocument } from '@utils/fetchDocument'
+import { useSheetStore, useStore } from '@stores'
+import {
+  type DocumentAgentAccessPolicy,
+  DocumentFetchError,
+  type DocumentMetadata,
+  fetchDocument
+} from '@utils/fetchDocument'
 import { supabaseClient } from '@utils/supabase'
 import { leaveDocumentRealtimeChannels } from '@utils/supabase/subscribePrivateTopic'
 
@@ -15,6 +20,9 @@ import {
   resolveEffectiveRole,
   resolveGeneralAccess
 } from './documentAccessPolicy'
+import { adoptDocumentSlug, adoptOwner, patchOpenPadMetadata } from './openPadMetadata'
+
+export { adoptDocumentSlug, adoptOwner }
 
 export const SEALED_IDB_WIPE_TIMEOUT_MS = 500
 export const ACCESS_REFRESH_RETRY_DELAY_MS = 1_500
@@ -24,11 +32,22 @@ export interface ClearableMirror {
   clearData: () => Promise<unknown>
 }
 
+const VALID_AGENT_ACCESS_POLICIES = new Set<DocumentAgentAccessPolicy>([
+  'owner_only',
+  'collaborators_edit',
+  'read_only',
+  'disabled'
+])
+
 export type AccessStatelessPayload = {
   type?: string
   state?: boolean
   ownerId?: string | null
   keptUserIds?: string[]
+  slug?: string
+  disableViewerExport?: boolean
+  allowVisitorCopy?: boolean
+  agentAccessPolicy?: DocumentAgentAccessPolicy
 }
 
 export interface OpenDocumentAccessLifecycleConfig {
@@ -41,6 +60,7 @@ export interface OpenDocumentAccessLifecycleConfig {
   closeChat?: () => void
   leaveRealtime?: (documentId?: string) => Promise<void>
   navigate?: (to: string) => void
+  onSlugChanged?: (nextSlug: string) => void
   timeoutMs?: number
 }
 
@@ -130,27 +150,6 @@ export async function wipeSealedMirror(
   } finally {
     if (timer !== null) clearTimeout(timer)
   }
-}
-
-/**
- * Make `ownerId` the open pad's owner, so owner controls show without a reload. Only
- * the viewer's own profile is known here, so a peer's "Owned by" fills on reload.
- */
-export function adoptOwner(documentId: string, ownerId: string): void {
-  const { settings, setWorkspaceSetting } = useStore.getState()
-  const metadata = settings.metadata
-  if (metadata?.documentId !== documentId || metadata.ownerId === ownerId) return
-
-  const callerId = getCallerUserId()
-  const profile = authStore.getState().profile
-  const isSelf = callerId === ownerId
-  const ownerProfile = profile?.id === ownerId ? profile : metadata.ownerProfile
-  setWorkspaceSetting('metadata', {
-    ...metadata,
-    ownerId,
-    ownerProfile,
-    ...(isSelf ? { effectiveRole: 'owner' as const } : {})
-  })
 }
 
 /** Owns live access transitions, `4410` refresh, legacy stateless frames, and terminal teardown. */
@@ -340,6 +339,35 @@ export function createOpenDocumentAccessLifecycle(
       return { readOnlyChanged: false }
     }
 
+    if (data.type === 'draftSlug' || data.type === 'slugRenamed') {
+      if (typeof data.slug === 'string' && data.slug.trim()) {
+        const nextSlug = data.slug.trim()
+        adoptDocumentSlug(config.documentId, nextSlug)
+        config.onSlugChanged?.(nextSlug)
+      }
+      return { readOnlyChanged: false }
+    }
+
+    if (data.type === 'settings') {
+      const patch: Partial<DocumentMetadata> = {}
+      if (typeof data.disableViewerExport === 'boolean') {
+        patch.disableViewerExport = data.disableViewerExport
+      }
+      if (typeof data.allowVisitorCopy === 'boolean') {
+        patch.allowVisitorCopy = data.allowVisitorCopy
+      }
+      if (
+        typeof data.agentAccessPolicy === 'string' &&
+        VALID_AGENT_ACCESS_POLICIES.has(data.agentAccessPolicy)
+      ) {
+        patch.agentAccessPolicy = data.agentAccessPolicy
+      }
+      if (Object.keys(patch).length > 0) {
+        patchOpenPadMetadata(config.documentId, patch)
+      }
+      return { readOnlyChanged: false }
+    }
+
     if (data.type !== 'readOnly' && data.type !== 'private') {
       return { readOnlyChanged: false }
     }
@@ -439,10 +467,7 @@ export function createOpenDocumentAccessLifecycle(
     evictedWhileSelfLeaving = false
 
     if (liveMetadata?.documentId === config.documentId && liveMetadata.storedGrantRole != null) {
-      useStore.getState().setWorkspaceSetting('metadata', {
-        ...liveMetadata,
-        storedGrantRole: null
-      })
+      patchOpenPadMetadata(config.documentId, { storedGrantRole: null })
     }
     void refreshAccessAfterShift({ silent: true })
     return { wasOpen: true, lostOpenAccess: false }

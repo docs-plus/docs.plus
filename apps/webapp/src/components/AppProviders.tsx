@@ -15,6 +15,7 @@ import useServiceWorker from '@hooks/useServiceWorker'
 import { useVisualViewportCssSync } from '@hooks/useVisualViewportCssSync'
 import { selectIsSignedIn, useAuthStore, useStore } from '@stores'
 import { getRoutePolicy } from '@utils/routePolicy'
+import { getSupabasePublishableKey } from '@utils/supabase/key'
 import dynamic from 'next/dynamic'
 import { useRouter } from 'next/router'
 import { useEffect, useLayoutEffect } from 'react'
@@ -39,7 +40,7 @@ export default function AppProviders({
   const isSignedIn = useAuthStore(selectIsSignedIn)
 
   useLayoutEffect(() => {
-    const available = isAuthServiceAvailable ?? Boolean(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)
+    const available = isAuthServiceAvailable ?? Boolean(getSupabasePublishableKey())
     useStore.getState().setWorkspaceSetting('isAuthServiceAvailable', available)
   }, [isAuthServiceAvailable])
 

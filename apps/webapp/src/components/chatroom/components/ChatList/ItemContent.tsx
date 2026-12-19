@@ -32,26 +32,21 @@ export const ItemContent = ({ index, data, prevData, context }: ItemContentProps
     isMessage(data) &&
     !!prevData &&
     isMessage(prevData) &&
-    (prevData.row as any).type !== 'notification' &&
-    (prevData.row as any).user_id === (data.row as any).user_id
+    prevData.row.type !== 'notification' &&
+    prevData.row.user_id === data.row.user_id
   const compact = Boolean(samePrev)
   const currentUserId = context?.currentUserId ?? null
   const variant = context?.variant ?? 'desktop'
   const row = data && isMessage(data) ? data.row : null
   const status = data && isMessage(data) ? data.status : undefined
   const clientId = data && isMessage(data) ? (data.client_id ?? null) : null
-  const rowId = (row as any)?.id
-  const rowReactions = (row as any)?.reactions
-  const rowHtml = (row as any)?.html
-  const rowDeletedAt = (row as any)?.deleted_at
-  const rowEditedAt = (row as any)?.edited_at
-  // Memo keeps `grouped` referentially stable across parent re-renders so
-  // MessageCard.memo can short-circuit. `status`/`client_id` are folded
+  // Memo keeps `grouped` referentially stable across Virtuoso context flips so
+  // memoized message body rows short-circuit. `status`/`client_id` are folded
   // in so MessageFailedRow + Timestamp status icons read off `message`.
   const grouped = useMemo<TGroupedMsgRow | null>(() => {
     if (!row) return null
     return {
-      ...(row as any),
+      ...row,
       status,
       client_id: clientId,
       isGroupStart: !compact,
@@ -59,26 +54,11 @@ export const ItemContent = ({ index, data, prevData, context }: ItemContentProps
       isNewGroupById: false,
       isOwner: row.user_id != null && row.user_id === currentUserId
     } as TGroupedMsgRow
-    // Sub-field deps invalidate the memo when realtime mutates fields on a
-    // stable `row` reference (reactions arrays, soft-delete, edit). Linter
-    // sees them as "unused" because the spread reads them via `...row`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    row,
-    rowId,
-    rowReactions,
-    rowHtml,
-    rowDeletedAt,
-    rowEditedAt,
-    compact,
-    currentUserId,
-    status,
-    clientId
-  ])
+  }, [row, compact, currentUserId, status, clientId])
   if (!data) return null
   if (isDay(data)) return <FeedSeparator variant="day" date={data.date} />
   if (isUnread(data)) return <FeedSeparator variant="unread" />
-  if (isMessage(data) && (data.row as any).type === 'notification') {
+  if (isMessage(data) && data.row.type === 'notification') {
     return <SystemNotifyChip message={data.row} variant={variant} />
   }
   if (isMessage(data) && grouped) {

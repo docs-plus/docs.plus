@@ -19,6 +19,7 @@ interface ImportExportSectionProps {
   /** Picks the cap copy only. The server decides who owns the document. */
   isOwner: boolean
   canDuplicate: boolean
+  exportBlocked?: boolean
   userId?: string
   isSheet: boolean
   onPrint: () => void
@@ -80,6 +81,7 @@ const ImportExportSection = ({
   editingLocked,
   isOwner,
   canDuplicate,
+  exportBlocked = false,
   userId,
   isSheet,
   onPrint
@@ -164,34 +166,37 @@ const ImportExportSection = ({
         </div>
       ) : null}
 
-      <div className={allowDuplicate ? 'border-base-300 border-t pt-4' : undefined}>
-        <p className="text-base-content/70 text-meta font-semibold">Export a copy</p>
-        <div className="rounded-field border-base-300 divide-base-300 mt-2 divide-y overflow-hidden border">
-          {EXPORT_ROWS.map((row) => (
-            <ActionRow
-              key={row.id}
-              icon={row.icon}
-              title={row.name}
-              hint={row.hint}
-              disabled={row.id === 'print' ? !editor : !canExport || busyFormat !== null}
-              onClick={() => (row.id === 'print' ? onPrint() : void runExport(row.id))}
-              trailing={rowTrailing(row.id)}
-            />
-          ))}
+      {!exportBlocked ? (
+        <div className={allowDuplicate ? 'border-base-300 border-t pt-4' : undefined}>
+          <p className="text-base-content/70 text-meta font-semibold">Export a copy</p>
+          <div className="rounded-field border-base-300 divide-base-300 mt-2 divide-y overflow-hidden border">
+            {EXPORT_ROWS.map((row) => (
+              <ActionRow
+                key={row.id}
+                icon={row.icon}
+                title={row.name}
+                hint={row.hint}
+                disabled={row.id === 'print' ? !editor : !canExport || busyFormat !== null}
+                onClick={() => (row.id === 'print' ? onPrint() : void runExport(row.id))}
+                trailing={rowTrailing(row.id)}
+              />
+            ))}
+          </div>
+          <p className="text-base-content/60 text-meta mt-2">
+            {canExport
+              ? 'Exports use the last saved version, so something you typed a moment ago may not be in the file yet.'
+              : 'Nothing to export yet — write something first and it’ll save on its own.'}
+          </p>
+          {exportError ? (
+            <Banner tone="error" className="mt-2">
+              {exportError}
+            </Banner>
+          ) : null}
         </div>
-        <p className="text-base-content/60 text-meta mt-2">
-          {canExport
-            ? 'Exports use the last saved version, so something you typed a moment ago may not be in the file yet.'
-            : 'Nothing to export yet — write something first and it’ll save on its own.'}
-        </p>
-        {exportError ? (
-          <Banner tone="error" className="mt-2">
-            {exportError}
-          </Banner>
-        ) : null}
-      </div>
+      ) : null}
 
-      <div className="border-base-300 border-t pt-4">
+      <div
+        className={allowDuplicate || !exportBlocked ? 'border-base-300 border-t pt-4' : undefined}>
         <p className="text-base-content/70 text-meta font-semibold">Replace with a file</p>
         <ReplaceDocumentFlow
           editor={editor}

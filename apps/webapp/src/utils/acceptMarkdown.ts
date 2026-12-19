@@ -118,7 +118,7 @@ export async function fetchDocumentMarkdown(
 
     await response.body?.cancel?.().catch(() => {})
 
-    if (response.status === 404 || response.status === 413) {
+    if (response.status === 403 || response.status === 404 || response.status === 413) {
       return { status: response.status, body: '' }
     }
 

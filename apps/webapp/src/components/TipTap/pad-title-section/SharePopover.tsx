@@ -4,6 +4,7 @@ import { PanelTabBar } from '@components/ui/PanelTabBar'
 import { Icons } from '@icons'
 import { useId, useState } from 'react'
 
+import { AccessRequestsListView } from './components/AccessRequestsSection'
 import { AddPeopleComposeView } from './components/AddPeopleComposeView'
 import { ShareOverviewSections } from './components/ShareOverviewSections'
 import { SharePublishTab } from './components/SharePublishTab'
@@ -50,6 +51,20 @@ export function SharePopover({ onClose, onPresentQr }: SharePopoverProps) {
         onClose={onClose}
         onSend={people.sendInvites}
         isSending={people.isSendingInvites}
+      />
+    )
+  }
+
+  if (view === 'accessRequests') {
+    return (
+      <AccessRequestsListView
+        variant="popover"
+        requests={people.accessRequests}
+        busy={people.isHandlingAccessRequest}
+        leading={backToShareButton}
+        onClose={onClose}
+        onApprove={people.approveAccessRequest}
+        onDecline={people.declineAccessRequest}
       />
     )
   }
@@ -118,8 +133,20 @@ export function SharePopover({ onClose, onPresentQr }: SharePopoverProps) {
         <div className="min-h-0 overflow-y-auto p-4">
           <ShareSettingsView
             policy={access.agentPolicy}
-            disabled={access.isUpdatingAgentPolicy}
+            disableViewerExport={access.disableViewerExport}
+            disabled={access.isUpdatingSettings}
             onChange={access.updateAgentPolicy}
+            onToggleDisableViewerExport={(disableViewerExport) =>
+              access.updateSettings({ disableViewerExport })
+            }
+            transfer={{
+              variant: 'popover',
+              grants: people.grants,
+              pendingTransfer: people.pendingTransfer,
+              busy: people.isUpdatingTransfer,
+              onInitiate: people.initiateOwnershipTransfer,
+              onCancel: people.cancelOwnershipTransfer
+            }}
           />
         </div>
       ) : (
@@ -151,6 +178,7 @@ export function SharePopover({ onClose, onPresentQr }: SharePopoverProps) {
                 variant="popover"
                 state={state}
                 onOpenAddPeople={() => setView('compose')}
+                onOpenAccessRequests={() => setView('accessRequests')}
               />
             )}
           </div>

@@ -5,17 +5,17 @@ import Button, { quietActionClassName } from '@components/ui/Button'
 import { DialogActions } from '@components/ui/Dialog'
 import { GlobalDialog } from '@components/ui/GlobalDialog'
 import { Loading } from '@components/ui/Loading'
-import { Icons } from '@icons'
-import { useAuthStore } from '@stores'
-import type { AuthError, OAuthAuthorizationDetails, OAuthRedirect } from '@supabase/supabase-js'
 import {
   type AppTrust,
+  displayClientName,
   parseSafeRedirectUrl,
   resolveAutoRedirect,
   resolveConsentTrust
-} from '@utils/appTrust'
+} from '@docs.plus/app-trust'
+import { Icons } from '@icons'
+import { useAuthStore } from '@stores'
+import type { AuthError, OAuthAuthorizationDetails, OAuthRedirect } from '@supabase/supabase-js'
 import { fetchClientRedirects } from '@utils/connectedApps'
-import { displayClientName } from '@utils/displayClientName'
 import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
 import { supabaseClient } from '@utils/supabase'
 import Head from 'next/head'

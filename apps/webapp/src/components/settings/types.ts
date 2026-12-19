@@ -38,6 +38,8 @@ export interface OwnedDocument {
   isPrivate: boolean
   generalAccess?: DocumentGeneralAccess
   myRole?: DocumentGrantRole
+  disableViewerExport?: boolean
+  allowVisitorCopy?: boolean
   updatedAt: string
   createdAt: string
   // Owned rows in an owner list only. Non-owned rows omit or null it.
@@ -100,7 +102,9 @@ export type DocumentRowSource = Pick<
   | 'myRole'
   | 'isOwner'
 > &
-  Partial<Pick<OwnedDocument, 'owner' | 'ownerDisplay'>>
+  Partial<
+    Pick<OwnedDocument, 'owner' | 'ownerDisplay' | 'disableViewerExport' | 'allowVisitorCopy'>
+  >
 
 export interface DocumentRowProjection {
   displayName: string

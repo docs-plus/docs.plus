@@ -34,12 +34,13 @@ export type TypingIndicatorPayload = {
   user: { id: string }
 }
 
-// No client can read notification_preferences, status or online_at (#434).
+// No client can read email, email_reenabled_at, notification_preferences, status or online_at (#434).
 // `status` stays in the type because the client sets it locally.
 export type Profile = Omit<
   Database['public']['Tables']['users']['Row'],
-  'profile_data' | 'notification_preferences' | 'online_at'
+  'email' | 'email_reenabled_at' | 'profile_data' | 'notification_preferences' | 'online_at'
 > & {
+  email?: string | null
   profile_data?: ProfileData
   channelId?: string | null
   /** Client-only, like `channelId`. Never put it in `status`: that is the Postgres enum `user_status`. */
@@ -128,4 +129,6 @@ export interface NotificationPreferences {
   // `null` is the "clear-on-re-enable" wire sentinel; the FE truthy-check
   // at the banner site hides JSON-null.
   email_bounce_info?: EmailBounceInfo | null
+  show_ai_labels?: boolean
+  mask_ai_app_name?: boolean
 }

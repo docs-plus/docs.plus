@@ -59,6 +59,16 @@ async function applyFollowIntent(
   }
 }
 
+const isChatBanError = (error: unknown): boolean => {
+  if (!error || typeof error !== 'object') return false
+  const record = error as { code?: unknown; message?: unknown }
+  return (
+    record.code === '42501' &&
+    typeof record.message === 'string' &&
+    /removed from chat/i.test(record.message)
+  )
+}
+
 /**
  * The Pad session. It seeds the store, loads channels and joins the workspace.
  * The pad page stays mounted across a document switch, so all three reset for a new one.
@@ -142,8 +152,13 @@ export default function usePadSession(doc: DocumentMetadata): void {
         if (consumeFollowIntent()) return applyFollowIntent(queryClient, documentId, userId)
       })
       .catch((error) => {
+        if (joinKeyRef.current !== sessionKey) return
+        if (isChatBanError(error)) {
+          setWorkspaceSetting('workspaceJoin', 'banned')
+          return
+        }
         console.error('[workspace], joinWorkspaceRequest!', error)
-        if (joinKeyRef.current === sessionKey) setWorkspaceSetting('workspaceJoin', 'failed')
+        setWorkspaceSetting('workspaceJoin', 'failed')
       })
   }, [userId, documentId, channelsLoading, sessionKey, queryClient])
 

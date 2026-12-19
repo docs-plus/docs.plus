@@ -212,8 +212,15 @@ jest.mock('@stores', () => {
   return { authStore, useAuthStore: authStore, useStore, useSheetStore }
 })
 
+const mockPadUrlGo = jest.fn()
+
 jest.mock('@services/headingChat', () => ({
   headingChat: { close: jest.fn() }
+}))
+jest.mock('@services/padUrl', () => ({
+  padUrl: {
+    go: (...args: unknown[]) => mockPadUrlGo(...args)
+  }
 }))
 jest.mock('@components/chatroom/stores/chatMediaGalleryStore', () => ({
   useChatMediaGalleryStore: { getState: () => ({ closeGallery: jest.fn() }) }
@@ -265,8 +272,7 @@ const makeProfile = (id: string): Profile => ({
   avatar_updated_at: null,
   display_name: null,
   full_name: null,
-  status: 'ONLINE',
-  user_details_json: null
+  status: 'ONLINE'
 })
 
 const makeMetadata = (overrides?: Partial<DocumentMetadata>): DocumentMetadata => ({
@@ -820,6 +826,44 @@ describe('useYdocAndProvider lifecycle and wiring', () => {
     // No auth-rearm reconnect timer should run after eviction.
     act(() => jest.advanceTimersByTime(AUTH_REARM_DELAY_MS * 2))
     expect(provider.connect).not.toHaveBeenCalled()
+    unmount()
+  })
+
+  it('handles draftSlug / slugRenamed and settings stateless frames in place without reconnecting, and keeps live slug across stale-prop re-renders', async () => {
+    const { rerender, unmount } = renderHook(
+      ({ slug }: { slug: string }) => useYdocAndProvider({ documentId: 'doc-1', slug }),
+      { initialProps: { slug: 'pad' } }
+    )
+    const provider = latestProvider!
+
+    act(() => {
+      provider.emitSynced(true)
+      provider.emitStateless({ type: 'draftSlug', slug: 'pad-a1b2' })
+      provider.emitStateless({
+        type: 'settings',
+        disableViewerExport: true,
+        allowVisitorCopy: false
+      })
+    })
+
+    expect(useStore.getState().settings.metadata.slug).toBe('pad-a1b2')
+    expect(useStore.getState().settings.metadata.disableViewerExport).toBe(true)
+    expect(useStore.getState().settings.metadata.allowVisitorCopy).toBe(false)
+    expect(mockPadUrlGo).toHaveBeenCalledWith({ kind: 'slugRenamed', slug: 'pad-a1b2' })
+
+    // Re-rendering with the unchanged SSR slug prop must not clobber the adopted live slug.
+    rerender({ slug: 'pad' })
+    const tokenPayload = JSON.parse(await provider.configuration.token!()) as { slug: string }
+    expect(tokenPayload.slug).toBe('pad-a1b2')
+
+    // Subsequent in-place Share rename + another stale-prop re-render also keeps the latest slug.
+    act(() => {
+      provider.emitStateless({ type: 'slugRenamed', slug: 'roadmap-q4' })
+    })
+    rerender({ slug: 'pad' })
+    const renamedPayload = JSON.parse(await provider.configuration.token!()) as { slug: string }
+    expect(renamedPayload.slug).toBe('roadmap-q4')
+    expect(provider.destroy).not.toHaveBeenCalled()
     unmount()
   })
 })

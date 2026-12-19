@@ -1,11 +1,11 @@
+import type { AiAppProvenanceLabel } from '@docs.plus/app-trust'
 import type { Database } from '@types'
 
 import type { MessageStatus } from '../../../types/message'
 
 /**
- * Author profile inlined by fetch_message_window / fetch_messages_since via
- * user_details_json(u). Optional because base-table inserts and realtime
- * `postgres_changes` payloads do not carry it. For those rows,
+ * Author profile joined by chat read RPCs via `internal.hydrated_messages`.
+ * Absent on base-table inserts and `postgres_changes` payloads, where
  * `useMessageAuthorDetails` loads the author's public profile.
  */
 export type MessageRowUserDetails = {
@@ -24,6 +24,8 @@ export type MessageRow = Database['public']['Tables']['messages']['Row'] & {
    *  state. `useBookmarkMessageHandler` patches these fields on toggle. */
   is_bookmarked?: boolean | null
   bookmark_id?: number | null
+  /** Projected by the 5 chat read RPCs via `message_agent_provenance`; omitted on `postgres_changes`. */
+  app_brand?: AiAppProvenanceLabel | null
 }
 
 export type MessageItem = {

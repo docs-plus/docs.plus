@@ -1,6 +1,7 @@
 import { updateUser } from '@api'
 import { useAuthStore } from '@stores'
 import { supabaseClient } from '@utils/supabase'
+import { getSupabasePublishableKey } from '@utils/supabase/key'
 import debounce from 'lodash/debounce'
 import { useEffect } from 'react'
 
@@ -52,12 +53,13 @@ export const useHandleUserStatus = (enabled = true) => {
       showWrite.cancel()
       hideWrite.cancel()
 
-      if (!accessToken) return
+      const apiKey = getSupabasePublishableKey()
+      if (!accessToken || !apiKey) return
 
       void fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL!}/rest/v1/users?id=eq.${userId}`, {
         method: 'PATCH',
         headers: {
-          apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+          apikey: apiKey,
           Authorization: `Bearer ${accessToken}`,
           'Content-Type': 'application/json',
           Prefer: 'return=minimal'

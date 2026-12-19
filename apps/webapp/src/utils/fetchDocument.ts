@@ -9,6 +9,14 @@ import type {
 export type DocumentAgentAccessPolicy =
   'owner_only' | 'collaborators_edit' | 'read_only' | 'disabled'
 
+export type DocumentAccessRequestRole = 'edit' | 'comment' | 'view'
+
+export interface MyDocumentAccessRequest {
+  status: 'pending' | 'declined'
+  requestedRole: DocumentAccessRequestRole
+  cooldownUntil?: string | null
+}
+
 /** The fields the client reads from the slug read. An ownerless document has a null
  *  owner profile. A draft has no row yet, so it sends keywords as `''`. */
 type DocumentData = DocumentOwnerFields & {
@@ -24,6 +32,12 @@ type DocumentData = DocumentOwnerFields & {
   effectiveRole?: DocumentEffectiveRole
   storedGrantRole?: DocumentGrantRole | null
   agentAccessPolicy?: DocumentAgentAccessPolicy
+  disableViewerExport?: boolean
+  allowVisitorCopy?: boolean
+  /** True when the requested slug matched an old link name (`DocumentSlugAlias`). */
+  matchedAlias?: boolean
+  /** Caller's own pending or declined access request on this document (reload survival). */
+  myAccessRequest?: MyDocumentAccessRequest | null
   ownerProfile?: (FaceSource & { default_avatar_url?: string | null }) | null
   /** Present only when the pad has a social preview card. */
   card?: DocumentCard
@@ -63,6 +77,8 @@ interface DocumentFetchErrorOptions {
   originalError?: Error
   access?: string
   code?: string
+  hasPendingRequest?: boolean
+  cooldownUntil?: string | null
 }
 
 export class DocumentFetchError extends Error {
@@ -70,6 +86,8 @@ export class DocumentFetchError extends Error {
   originalError?: Error
   access?: string
   code?: string
+  hasPendingRequest?: boolean
+  cooldownUntil?: string | null
 
   constructor(message: string, options: DocumentFetchErrorOptions = {}) {
     super(message)
@@ -78,6 +96,8 @@ export class DocumentFetchError extends Error {
     this.originalError = options.originalError
     this.access = options.access
     this.code = options.code
+    this.hasPendingRequest = options.hasPendingRequest
+    this.cooldownUntil = options.cooldownUntil
   }
 }
 
@@ -130,7 +150,9 @@ export async function fetchDocument(
         throw new DocumentFetchError('Document is private', {
           status: 403,
           access: body?.access,
-          code
+          code,
+          hasPendingRequest: body?.hasPendingRequest === true,
+          cooldownUntil: typeof body?.cooldownUntil === 'string' ? body.cooldownUntil : null
         })
       }
       throw new DocumentFetchError(`Failed to fetch document: ${response.statusText}`, {

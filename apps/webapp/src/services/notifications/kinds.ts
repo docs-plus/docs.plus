@@ -19,6 +19,7 @@ export const KNOWN_NOTIFICATION_TYPES = [
   'channel_event',
   'direct_message',
   'invitation',
+  'access_request',
   'system_alert',
   'content_change',
   'reaction',
@@ -68,6 +69,13 @@ export const NOTIFICATION_KIND_SPEC: Record<KnownNotificationType, NotificationK
     ctaLabel: 'View',
     allowCopyLink: true
   },
+  access_request: {
+    salience: 'direct',
+    scope: 'document',
+    navigation: 'action-url',
+    ctaLabel: 'Review',
+    allowCopyLink: true
+  },
   system_alert: {
     salience: 'direct',
     scope: 'account',
@@ -113,8 +121,74 @@ export const FALLBACK_NOTIFICATION_KIND: NotificationKindSpec = {
   allowCopyLink: true
 }
 
-function isKnownNotificationType(type: string): type is KnownNotificationType {
+export interface NotificationPresentation {
+  readonly verb: string
+  readonly ctaLabel: string
+}
+
+export function isKnownNotificationType(type: string): type is KnownNotificationType {
   return Object.hasOwn(NOTIFICATION_KIND_SPEC, type)
+}
+
+/** True when an `action_url` points to the Share access-requests review flow (`?share=requests`). */
+export function isAccessRequestReviewUrl(actionUrl: string | null | undefined): boolean {
+  if (!actionUrl) return false
+  try {
+    const parsed = new URL(actionUrl, 'http://pad.invalid')
+    return parsed.searchParams.get('share') === 'requests'
+  } catch {
+    return false
+  }
+}
+
+type PresentationContext = {
+  hasContext: boolean
+  isAccessRequestApproval: boolean
+}
+
+const NOTIFICATION_PRESENTATION: Record<
+  KnownNotificationType,
+  (ctx: PresentationContext) => { verb: string; ctaLabel?: string }
+> = {
+  mention: ({ hasContext }) => ({
+    verb: hasContext ? 'mentioned you in' : 'mentioned you'
+  }),
+  reply: ({ hasContext }) => ({
+    verb: hasContext ? 'replied in' : 'replied'
+  }),
+  channel_event: ({ hasContext }) => ({
+    verb: hasContext ? 'posted in' : 'posted an update'
+  }),
+  direct_message: ({ hasContext }) => ({
+    verb: hasContext ? 'commented in' : 'commented'
+  }),
+  invitation: () => ({
+    verb: 'invited you'
+  }),
+  access_request: ({ hasContext, isAccessRequestApproval }) =>
+    isAccessRequestApproval
+      ? {
+          verb: hasContext ? 'approved your access to' : 'approved your access',
+          ctaLabel: 'Open'
+        }
+      : {
+          verb: hasContext ? 'requested access to' : 'requested access'
+        },
+  system_alert: () => ({
+    verb: ''
+  }),
+  content_change: () => ({
+    verb: 'changed since you left'
+  }),
+  reaction: ({ hasContext }) => ({
+    verb: hasContext ? 'reacted in' : 'reacted'
+  }),
+  message: ({ hasContext }) => ({
+    verb: hasContext ? 'commented in' : 'commented'
+  }),
+  thread_message: ({ hasContext }) => ({
+    verb: hasContext ? 'commented in' : 'commented'
+  })
 }
 
 export function getNotificationKindSpec(type: string | null | undefined): NotificationKindSpec {
@@ -135,4 +209,24 @@ export function resolveNotificationKind(
     return NOTIFICATION_KIND_SPEC.system_alert
   }
   return base
+}
+
+/** Exhaustive notification copy & CTA resolver (zero JSX/icon imports; shared by inbox rows). */
+export function resolveNotificationPresentation(
+  notification: Pick<TNotification, 'type' | 'sender' | 'channel_id' | 'action_url'>,
+  hasContext: boolean
+): NotificationPresentation {
+  const kind = resolveNotificationKind(notification)
+  const isAccessRequestApproval =
+    notification.type === 'access_request' && !isAccessRequestReviewUrl(notification.action_url)
+  const resolver = isKnownNotificationType(notification.type)
+    ? NOTIFICATION_PRESENTATION[notification.type]
+    : null
+  const resolved = resolver
+    ? resolver({ hasContext, isAccessRequestApproval })
+    : { verb: hasContext ? 'commented in' : 'commented' }
+  return {
+    verb: resolved.verb,
+    ctaLabel: resolved.ctaLabel ?? kind.ctaLabel
+  }
 }

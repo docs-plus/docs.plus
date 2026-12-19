@@ -24,3 +24,16 @@ export function useNotificationPreferences() {
     retry: 1
   })
 }
+
+/** Whether AI provenance badges (`via Claude`, `via AI`) show in Chat and History. Defaults on. */
+export function useShowAiLabels(): boolean {
+  const userId = useAuthStore((state) => state.profile?.id)
+  const { data } = useQuery({
+    queryKey: notificationPreferencesKey(userId),
+    queryFn: fetchNotificationPreferences,
+    enabled: !!userId,
+    retry: 1,
+    select: (prefs) => prefs.show_ai_labels !== false
+  })
+  return data ?? true
+}

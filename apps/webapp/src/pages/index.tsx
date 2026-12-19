@@ -10,6 +10,7 @@ import {
   HOME_TITLE
 } from '@components/pages/home/homeMetadata'
 import HomePage from '@components/pages/home/HomePage'
+import { getSupabasePublishableKey } from '@utils/supabase/key'
 import { GetStaticProps } from 'next'
 import Head from 'next/head'
 
@@ -83,7 +84,7 @@ export const getStaticProps: GetStaticProps<HomeProps> = async () => {
     props: {
       hostname,
       isMobile: false,
-      isAuthServiceAvailable: Boolean(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)
+      isAuthServiceAvailable: Boolean(getSupabasePublishableKey())
     }
   }
 }

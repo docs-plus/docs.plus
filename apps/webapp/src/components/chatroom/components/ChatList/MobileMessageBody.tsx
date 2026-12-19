@@ -3,9 +3,9 @@ import { useMessageCardContext } from '@components/chatroom/components/MessageCa
 import { FEED_COLUMN_BUBBLE_FILL_CLASS } from '@components/chatroom/utils/feedAlbumLayout'
 import type { TGroupedMsgRow } from '@types'
 import { twMerge } from '@utils/twMerge'
-import type { ReactNode } from 'react'
+import { memo, type ReactNode } from 'react'
 
-import { isViaAgent, ViaAiBadge } from './ViaAiBadge'
+import { MessageViaAiBadge } from './MessageViaAiBadge'
 
 type Props = {
   index: number
@@ -48,8 +48,7 @@ function MobileMessageFooter({ children }: { children: ReactNode }) {
 }
 
 /** Mobile chat-bubble shell; owner alignment comes from `MessageCardContext`. */
-export const MobileMessageBody = ({ index, message }: Props) => {
-  const viaAgent = isViaAgent(message.metadata)
+export const MobileMessageBody = memo(({ index, message }: Props) => {
   return (
     <MessageCard.LongPressMenu message={message}>
       <MessageCard message={message} index={index}>
@@ -78,7 +77,7 @@ export const MobileMessageBody = ({ index, message }: Props) => {
             </MessageCard.Footer.Reactions>
             <MessageCard.Footer.Indicators className="pr-0">
               <MessageCard.Footer.Indicators.EditedBadge />
-              {viaAgent ? <ViaAiBadge /> : null}
+              <MessageViaAiBadge message={message} />
               <MessageCard.Footer.Indicators.ReplyCount />
               <MessageCard.Header.Timestamp />
               <MessageCard.Footer.Indicators.MessageSeen />
@@ -89,4 +88,6 @@ export const MobileMessageBody = ({ index, message }: Props) => {
       </MessageCard>
     </MessageCard.LongPressMenu>
   )
-}
+})
+
+MobileMessageBody.displayName = 'MobileMessageBody'

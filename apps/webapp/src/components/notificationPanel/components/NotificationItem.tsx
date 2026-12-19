@@ -10,7 +10,10 @@ import {
 import { DropdownMenu } from '@components/ui/DropdownMenu'
 import useCopyToClipboard from '@hooks/useCopyToClipboard'
 import { Icons } from '@icons'
-import type { ResolvedNotificationContext } from '@services/notifications'
+import {
+  type ResolvedNotificationContext,
+  resolveNotificationPresentation
+} from '@services/notifications'
 import type { PanelSurfaceVariant, TNotification } from '@types'
 import { formatTimeAgo } from '@utils/formatTime'
 import { twMerge } from '@utils/twMerge'
@@ -32,25 +35,6 @@ export interface NotificationItemProps {
   onMarkAsUnread: (notification: TNotification) => void
   onMuteHeading?: (notification: TNotification) => void
   onUnfollowDocument?: (notification: TNotification) => void
-}
-
-function actionVerbFor(type: string, hasContext: boolean): string {
-  switch (type) {
-    case 'mention':
-      return hasContext ? 'mentioned you in' : 'mentioned you'
-    case 'reply':
-      return hasContext ? 'replied in' : 'replied'
-    case 'reaction':
-      return hasContext ? 'reacted in' : 'reacted'
-    case 'channel_event':
-      return hasContext ? 'posted in' : 'posted an update'
-    case 'invitation':
-      return 'invited you'
-    case 'content_change':
-      return 'changed since you left'
-    default:
-      return hasContext ? 'commented in' : 'commented'
-  }
 }
 
 interface OverflowItemsProps {
@@ -174,6 +158,7 @@ function NotificationItemComponent({
   if (context.headingTitle) contextParts.push(context.headingTitle)
   if (showPadContext && context.padTitle) contextParts.push(context.padTitle)
   const hasContext = contextParts.length > 0
+  const { verb, ctaLabel } = resolveNotificationPresentation(notification, hasContext)
 
   return (
     <PanelFeedItem
@@ -232,14 +217,14 @@ function NotificationItemComponent({
                 <bdi className="text-base-content max-w-full truncate font-semibold">
                   {resolvedPadName}
                 </bdi>
-                <span>{actionVerbFor('content_change', false)}</span>
+                <span>{verb}</span>
               </>
             ) : (
               <>
                 <bdi className="text-base-content max-w-[12rem] truncate font-semibold">
                   {senderName}
                 </bdi>
-                <span>{actionVerbFor(notification.type, hasContext)}</span>
+                <span>{verb}</span>
                 {hasContext && (
                   <span className="text-base-content min-w-0 truncate font-medium">
                     {contextParts.map((part, idx) => (
@@ -292,7 +277,7 @@ function NotificationItemComponent({
             className={twMerge('ml-auto', isSheet && 'min-h-11 px-2')}
             onClick={() => onView(notification, resolvedSlug)}
             disabled={exiting}>
-            {context.kind.ctaLabel}
+            {ctaLabel}
           </Button>
 
           <DropdownMenu

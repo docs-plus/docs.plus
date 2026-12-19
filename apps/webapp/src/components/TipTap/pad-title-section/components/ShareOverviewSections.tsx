@@ -10,29 +10,50 @@ import { formatAccessRoleLabel } from '@utils/documentAccessPolicy'
 
 import type { ShareAccessState, SharePeopleState, ShareSurfaceState } from '../types'
 import {
+  buildPresetExpiryIso,
   COLLABORATOR_ROLE_OPTIONS,
+  formatGrantExpiryCountdown,
   formatShortExpiryDate,
   GENERAL_ACCESS_OPTIONS,
   getGeneralAccessIcon,
   getGeneralAccessOption,
+  GRANT_EXPIRY_PRESETS,
   hasLinkFloorOverride
 } from '../utils/shareConfig'
+import { AccessRequestsBanner } from './AccessRequestsSection'
 import { AddPeopleTrigger } from './AddPeopleComposeView'
+import { openCustomGrantExpiryDialog } from './CustomGrantExpiryDialog'
 import { InviteLinkSection, InviteLinkSheetTrigger } from './InviteLinkSection'
 import { OpenDocumentNotice } from './OpenDocumentNotice'
+import { PendingTransferBanner } from './OwnershipTransferSection'
 import { PendingInviteDesktopRow, PendingInviteSheetRow } from './PendingInviteRow'
 
+const EXPIRY_PRESET_PREFIX = '__expiry_preset_'
+const EXPIRY_CUSTOM_VALUE = '__expiry_custom__'
+const EXPIRY_CLEAR_VALUE = '__expiry_clear__'
 const REMOVE_ACCESS_OPTION_VALUE = '__remove__'
 
-const ROLE_SELECT_OPTIONS: SelectOption[] = [
-  ...COLLABORATOR_ROLE_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label })),
-  {
+function buildRoleSelectOptions(hasExpiry: boolean): SelectOption[] {
+  const options: SelectOption[] = [
+    ...COLLABORATOR_ROLE_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label })),
+    ...GRANT_EXPIRY_PRESETS.map((preset, index) => ({
+      value: `${EXPIRY_PRESET_PREFIX}${preset.days}`,
+      label: `Expires in ${preset.label}`,
+      ...(index === 0 ? { dividerBefore: true } : {})
+    })),
+    { value: EXPIRY_CUSTOM_VALUE, label: 'Custom expiration…' }
+  ]
+  if (hasExpiry) {
+    options.push({ value: EXPIRY_CLEAR_VALUE, label: 'Remove expiration' })
+  }
+  options.push({
     value: REMOVE_ACCESS_OPTION_VALUE,
     label: 'Remove access…',
     dividerBefore: true,
     danger: true
-  }
-]
+  })
+  return options
+}
 
 const GENERAL_ACCESS_SELECT_OPTIONS: SelectOption[] = GENERAL_ACCESS_OPTIONS.map((opt) => ({
   value: opt.value,
@@ -150,8 +171,10 @@ function SharePeopleSection(props: SharePeopleSectionProps) {
                     </span>
                     {isSelf ? <span className="text-base-content/60 shrink-0">(you)</span> : null}
                     {grant.expiresAt ? (
-                      <span className="badge badge-xs badge-soft shrink-0">
-                        Expires {formatShortExpiryDate(grant.expiresAt)}
+                      <span
+                        title={`Expires ${formatShortExpiryDate(grant.expiresAt)}`}
+                        className="badge badge-xs badge-soft shrink-0">
+                        {formatGrantExpiryCountdown(grant.expiresAt)}
                       </span>
                     ) : null}
                   </span>
@@ -211,6 +234,26 @@ function SharePeopleSection(props: SharePeopleSectionProps) {
                         people.removeGrant(grant)
                         return
                       }
+                      if (nextVal.startsWith(EXPIRY_PRESET_PREFIX)) {
+                        const days = Number(nextVal.slice(EXPIRY_PRESET_PREFIX.length))
+                        const preset = GRANT_EXPIRY_PRESETS.find((item) => item.days === days)
+                        if (preset) {
+                          void people.updateGrantExpiry(grant, buildPresetExpiryIso(preset.days))
+                        }
+                        return
+                      }
+                      if (nextVal === EXPIRY_CUSTOM_VALUE) {
+                        openCustomGrantExpiryDialog({
+                          personName,
+                          currentExpiresAt: grant.expiresAt,
+                          onSave: (expiresAt) => people.updateGrantExpiry(grant, expiresAt)
+                        })
+                        return
+                      }
+                      if (nextVal === EXPIRY_CLEAR_VALUE) {
+                        void people.updateGrantExpiry(grant, null)
+                        return
+                      }
                       const roleOption = COLLABORATOR_ROLE_OPTIONS.find(
                         (opt) => opt.value === nextVal
                       )
@@ -218,7 +261,7 @@ function SharePeopleSection(props: SharePeopleSectionProps) {
                         void people.updateGrantRole(grant, roleOption.value)
                       }
                     }}
-                    options={ROLE_SELECT_OPTIONS}
+                    options={buildRoleSelectOptions(Boolean(grant.expiresAt))}
                   />
                 ) : (
                   <span className="text-meta text-base-content/70 shrink-0">
@@ -354,11 +397,13 @@ type ShareOverviewSectionsProps =
       variant: 'popover'
       state: ShareSurfaceState
       onOpenAddPeople: () => void
+      onOpenAccessRequests: () => void
     }
   | {
       variant: 'sheet'
       state: ShareSurfaceState
       onOpenAddPeople: () => void
+      onOpenAccessRequests: () => void
       onOpenInviteLink: () => void
       onOpenGeneralAccess: () => void
       onSelectGrant: (userId: string) => void
@@ -376,6 +421,30 @@ export function ShareOverviewSections(props: ShareOverviewSectionsProps) {
           documentId={document.id}
           title={document.title}
           onSignIn={document.signIn}
+        />
+      ) : null}
+
+      {!document.isOpenDocument ? (
+        <PendingTransferBanner
+          variant={props.variant}
+          pendingTransfer={people.pendingTransfer}
+          isOwner={access.isOwner}
+          viewerId={people.viewerId}
+          busy={people.isUpdatingTransfer}
+          onCancel={people.cancelOwnershipTransfer}
+          onAccept={people.acceptOwnershipTransfer}
+          onDecline={people.declineOwnershipTransfer}
+        />
+      ) : null}
+
+      {!document.isOpenDocument && access.canManage ? (
+        <AccessRequestsBanner
+          variant={props.variant}
+          requests={people.accessRequests}
+          busy={people.isHandlingAccessRequest}
+          onApprove={people.approveAccessRequest}
+          onDecline={people.declineAccessRequest}
+          onOpenReview={props.onOpenAccessRequests}
         />
       ) : null}
 
@@ -430,6 +499,49 @@ export function ShareOverviewSections(props: ShareOverviewSectionsProps) {
             ownerName={people.ownerName}
           />
         )
+      ) : null}
+
+      {!document.isOpenDocument && access.canManage && people.chatBans.length > 0 ? (
+        <section className="border-base-300 flex flex-col gap-2 border-t pt-3">
+          <ListGroupLabel as="h3" className="tabular-nums">
+            Removed from chat · {people.chatBans.length}
+          </ListGroupLabel>
+          <ul role="list" className="flex flex-col gap-1">
+            {people.chatBans.map((ban) => {
+              const name = resolveDisplayName(ban.profile) ?? 'Unknown'
+              return (
+                <li
+                  key={ban.userId}
+                  className={
+                    props.variant === 'sheet'
+                      ? 'flex min-h-11 items-center justify-between gap-2.5 py-1'
+                      : 'flex items-center justify-between gap-2.5 py-1'
+                  }>
+                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                    <Avatar
+                      size="sm"
+                      clickable={false}
+                      face={ban.profile}
+                      alt={name}
+                      className="shrink-0"
+                    />
+                    <span className="text-base-content truncate text-sm font-medium">
+                      <bdi>{name}</bdi>
+                    </span>
+                  </div>
+                  <Button
+                    variant="quiet"
+                    size="sm"
+                    disabled={people.isUnbanningChatUser}
+                    className={props.variant === 'sheet' ? 'min-h-11 shrink-0' : 'shrink-0'}
+                    onClick={() => void people.unbanFromChat(ban)}>
+                    Restore
+                  </Button>
+                </li>
+              )
+            })}
+          </ul>
+        </section>
       ) : null}
     </>
   )

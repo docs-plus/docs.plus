@@ -1,16 +1,32 @@
 import Button from '@components/ui/Button'
 import { EmptyState } from '@components/ui/EmptyState'
+import { ToggleRow } from '@components/ui/ToggleRow'
 import { Icons } from '@icons'
 import { twMerge } from '@utils/twMerge'
 
 import { InlineQrPreview } from '../PresentQrCode'
 import type { ShareAccessState, ShareDocumentState, ShareSurfaceVariant } from '../types'
 import { SHARE_TARGETS } from '../utils/shareConfig'
+import { LinkNameEditorRow } from './LinkNameEditorRow'
 
 interface SharePublishTabProps {
   variant: ShareSurfaceVariant
-  document: Pick<ShareDocumentState, 'shareUrl' | 'title' | 'canNativeShare' | 'nativeShare'>
-  access: Pick<ShareAccessState, 'general' | 'isOwner'>
+  document: Pick<
+    ShareDocumentState,
+    'slug' | 'shareUrl' | 'title' | 'isOpenDocument' | 'canNativeShare' | 'nativeShare'
+  >
+  access: Pick<
+    ShareAccessState,
+    | 'general'
+    | 'isOwner'
+    | 'disableViewerExport'
+    | 'allowVisitorCopy'
+    | 'isUpdatingSettings'
+    | 'updateSettings'
+    | 'checkSlugAvailability'
+    | 'renameSlug'
+    | 'isRenamingSlug'
+  >
   onPresentQr: () => void
   onChangeGeneralAccess: () => void
 }
@@ -41,6 +57,8 @@ export function SharePublishTab({
       />
     )
   }
+
+  const showOwnerPublishControls = access.isOwner && !document.isOpenDocument
 
   return (
     <div className="flex flex-col gap-4">
@@ -107,6 +125,33 @@ export function SharePublishTab({
           ))}
         </div>
       </div>
+
+      {showOwnerPublishControls ? (
+        <>
+          <LinkNameEditorRow
+            variant={variant}
+            currentSlug={document.slug}
+            isRenaming={access.isRenamingSlug}
+            checkAvailability={access.checkSlugAvailability}
+            onRename={access.renameSlug}
+          />
+
+          <div className="border-base-300 border-t pt-1">
+            <ToggleRow
+              label="Allow visitors to make a copy"
+              description={
+                access.disableViewerExport
+                  ? 'Turned off while export, print, and copy are blocked in Sharing settings.'
+                  : 'Copies only the document text. Chats and people are not copied.'
+              }
+              checked={!access.disableViewerExport && access.allowVisitorCopy}
+              disabled={access.isUpdatingSettings || access.disableViewerExport}
+              onChange={(checked) => access.updateSettings({ allowVisitorCopy: checked })}
+              className="py-2"
+            />
+          </div>
+        </>
+      ) : null}
     </div>
   )
 }

@@ -12,12 +12,14 @@ import {
   formatGeneralAccessLabel,
   getCallerUserId,
   isDocumentOwner,
+  isViewerExportBlocked,
   resolveEffectiveRole,
   resolveGeneralAccess,
   selectCallerUserId,
   selectCanComment,
   selectCanDuplicate,
   selectDocumentEditingLocked,
+  selectExportBlocked,
   subscribeCanCommentChange
 } from './documentAccessPolicy'
 
@@ -121,8 +123,24 @@ describe('canDuplicateDocument and selectCanDuplicate', () => {
       canDuplicateDocument({ documentId: 'd', ownerId: ME, generalAccess: 'invite' }, ME)
     ).toBe(true)
 
-    // Granted collaborators on Invite only (all grant tiers including view)
-    for (const role of ['full', 'edit', 'comment', 'view'] as const) {
+    // Granted collaborators on Invite only: Full access and Can edit can copy; Can comment and Can view cannot (#832)
+    for (const role of ['full', 'edit'] as const) {
+      expect(
+        canDuplicateDocument(
+          {
+            documentId: 'd',
+            ownerId: ME,
+            generalAccess: 'invite',
+            storedGrantRole: role,
+            effectiveRole: role,
+            disableViewerExport: true,
+            allowVisitorCopy: false
+          },
+          OTHER
+        )
+      ).toBe(true)
+    }
+    for (const role of ['comment', 'view'] as const) {
       expect(
         canDuplicateDocument(
           {
@@ -134,8 +152,62 @@ describe('canDuplicateDocument and selectCanDuplicate', () => {
           },
           OTHER
         )
-      ).toBe(true)
+      ).toBe(false)
     }
+
+    // Public read-only/comment docs obey allowVisitorCopy and disableViewerExport for view/comment/visitors,
+    // while Owner, Full access, and elevated Can edit grantees are never blocked.
+    expect(
+      canDuplicateDocument(
+        {
+          documentId: 'd',
+          ownerId: ME,
+          generalAccess: 'view',
+          effectiveRole: 'view',
+          allowVisitorCopy: false
+        },
+        OTHER
+      )
+    ).toBe(false)
+    expect(
+      canDuplicateDocument(
+        {
+          documentId: 'd',
+          ownerId: ME,
+          generalAccess: 'comment',
+          effectiveRole: 'comment',
+          disableViewerExport: true,
+          allowVisitorCopy: true
+        },
+        OTHER
+      )
+    ).toBe(false)
+    expect(
+      canDuplicateDocument(
+        {
+          documentId: 'd',
+          ownerId: ME,
+          generalAccess: 'view',
+          storedGrantRole: 'edit',
+          effectiveRole: 'edit',
+          disableViewerExport: true,
+          allowVisitorCopy: false
+        },
+        OTHER
+      )
+    ).toBe(true)
+    expect(
+      canDuplicateDocument(
+        {
+          documentId: 'd',
+          ownerId: ME,
+          generalAccess: 'view',
+          disableViewerExport: true,
+          allowVisitorCopy: false
+        },
+        ME
+      )
+    ).toBe(true)
 
     // Non-owner on Invite only without any grant or effective role
     expect(
@@ -163,6 +235,42 @@ describe('canDuplicateDocument and selectCanDuplicate', () => {
         OTHER
       )
     ).toBe(false)
+  })
+})
+
+describe('isViewerExportBlocked and selectExportBlocked (#832)', () => {
+  it('blocks only Can view and Can comment when disableViewerExport is enabled on owned docs', () => {
+    const blockedMeta = {
+      documentId: 'd',
+      ownerId: ME,
+      generalAccess: 'view' as const,
+      disableViewerExport: true
+    }
+
+    expect(isViewerExportBlocked({ ...blockedMeta, effectiveRole: 'owner' }, ME)).toBe(false)
+    expect(isViewerExportBlocked({ ...blockedMeta, effectiveRole: 'full' }, OTHER)).toBe(false)
+    // Elevated Can edit grant on a public Can view doc is never blocked.
+    expect(
+      isViewerExportBlocked(
+        { ...blockedMeta, storedGrantRole: 'edit', effectiveRole: 'edit' },
+        OTHER
+      )
+    ).toBe(false)
+    expect(isViewerExportBlocked({ ...blockedMeta, effectiveRole: 'comment' }, OTHER)).toBe(true)
+    expect(isViewerExportBlocked({ ...blockedMeta, effectiveRole: 'view' }, OTHER)).toBe(true)
+    expect(isViewerExportBlocked(blockedMeta, undefined)).toBe(true)
+    expect(isViewerExportBlocked({ ...blockedMeta, disableViewerExport: false }, OTHER)).toBe(false)
+    expect(isViewerExportBlocked({ ...blockedMeta, ownerId: null }, OTHER)).toBe(false)
+
+    expect(
+      selectExportBlocked(
+        {
+          metadata: { ...blockedMeta, effectiveRole: 'owner' } as Workspace['metadata'],
+          accessRemoved: true
+        },
+        ME
+      )
+    ).toBe(true)
   })
 })
 
@@ -196,6 +304,22 @@ describe('selectCanComment', () => {
     expect(lockFor(editableMeta as Workspace['metadata'], OTHER, { accessRemoved: true })).toBe(
       true
     )
+  })
+
+  it('blocks commenting when user is banned from chat', () => {
+    const editableMeta = { documentId: 'd', ownerId: ME, effectiveRole: 'edit' as const }
+    expect(
+      selectCanComment(
+        {
+          metadata: editableMeta as Workspace['metadata'],
+          providerStatus: 'saved',
+          authorizedScope: null,
+          accessRemoved: false,
+          workspaceJoin: 'banned'
+        } as Workspace,
+        OTHER
+      )
+    ).toBe(false)
   })
 })
 

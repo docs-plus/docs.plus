@@ -6,8 +6,14 @@ import type { TNotification } from '@types'
 import Router from 'next/router'
 
 import { resolveNotificationWorkspaceId } from './keys'
-import { type NotificationKindSpec, resolveNotificationKind } from './kinds'
+import {
+  isAccessRequestReviewUrl,
+  type NotificationKindSpec,
+  resolveNotificationKind
+} from './kinds'
 import { markNotificationReadById } from './mutations'
+
+export { isAccessRequestReviewUrl }
 
 export interface PushClickPayload {
   type?: string
@@ -16,9 +22,11 @@ export interface PushClickPayload {
   channel_id?: string
 }
 
-/** `action_url` is absolute, so it parses against itself and stays stable across hydration. */
+/** `action_url` is usually absolute; pass a synthetic base so relative paths still parse cleanly. */
 export function actionUrlSlug(actionUrl: string | null | undefined): string {
-  return (actionUrl && padUrlCore.parse(actionUrl, actionUrl)?.slug) || ''
+  if (!actionUrl) return ''
+  const base = actionUrl.startsWith('/') ? 'http://pad.invalid' : actionUrl
+  return padUrlCore.parse(actionUrl, base)?.slug || ''
 }
 
 function parseSameOriginUrl(url: string): URL | null {
@@ -77,7 +85,10 @@ export function buildNotificationCopyUrl(
       })
     )
   }
-  return notification.action_url || null
+  if (notification.action_url) {
+    return parseSameOriginUrl(notification.action_url)?.href ?? notification.action_url
+  }
+  return null
 }
 
 export async function openNotificationTarget(params: {
@@ -137,13 +148,26 @@ export async function openNotificationTarget(params: {
   await beforeNavigate?.()
 
   if (kind.navigation === 'action-url') {
+    const sameOrigin = notification.action_url ? parseSameOriginUrl(notification.action_url) : null
+    if (
+      notification.type === 'access_request' &&
+      sameOrigin?.searchParams.has('share') &&
+      slug &&
+      slug === padUrl.read()?.slug
+    ) {
+      const { openPadSurface } = await import('@services/padSurfaceOpener')
+      if (openPadSurface('share')) return
+    }
     if (notification.action_url) {
+      if (sameOrigin?.searchParams.has('share')) {
+        push(`${sameOrigin.pathname}${sameOrigin.search}${sameOrigin.hash}`)
+        return
+      }
       const parsed = padUrl.read(notification.action_url)
       if (parsed?.path) {
         push(parsed.path)
         return
       }
-      const sameOrigin = parseSameOriginUrl(notification.action_url)
       if (sameOrigin) {
         push(`${sameOrigin.pathname}${sameOrigin.search}${sameOrigin.hash}`)
         return
@@ -223,7 +247,13 @@ export async function openNotificationFromPush(
       await openHeadingChatLink(pad.chat.linkId, pad.chat.messageId)
       return
     }
-    navigateIfChanged(`${pad.path}${target.hash}`)
+    if (target.searchParams.has('share') && pad.slug === padUrl.read()?.slug && !target.hash) {
+      const { openPadSurface } = await import('@services/padSurfaceOpener')
+      if (openPadSurface('share')) return
+    }
+    navigateIfChanged(
+      pad.chat ? `${pad.path}${target.hash}` : `${target.pathname}${target.search}${target.hash}`
+    )
     return
   }
 

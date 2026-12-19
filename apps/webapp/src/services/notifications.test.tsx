@@ -7,6 +7,7 @@ import type {
   PrivateTopicSubscriber,
   PrivateTopicSubscriptionOptions
 } from '@utils/supabase/subscribePrivateTopic'
+import Router from 'next/router'
 import type { ReactNode } from 'react'
 
 const mockGetUnreadCounts = jest.fn()
@@ -40,16 +41,21 @@ jest.mock('@components/toast', () => ({
 }))
 
 import {
+  actionUrlSlug,
   type DocumentTitleFetcher,
   documentTitleKeys,
   getNotificationKindSpec,
+  isAccessRequestReviewUrl,
   isDirectNotificationType,
   NOTIFICATION_KIND_SPEC,
   notificationKeys,
   notifications,
+  openNotificationTarget,
   useNotificationCounts,
   useNotificationInbox
 } from './notifications'
+import { buildNotificationCopyUrl } from './notifications/navigation'
+import { registerPadSurfaceHost } from './padSurfaceOpener'
 import { fetchSummaryOrThrow } from './notifications/queries'
 
 function createFakeTopicHub() {
@@ -606,6 +612,159 @@ describe('notifications service', () => {
     deferredStaleResolve!({ 'ws-stale': { title: 'Leaked Title', slug: 'leaked' } })
     expect(await stalePromise).toBe('aborted')
     expect(queryClient.getQueryData(documentTitleKeys.byId('user-1', 'ws-stale'))).toBeUndefined()
+
+    unmount()
+  })
+
+  it('classifies access_request as direct with Review CTA and action-url navigation (#830)', async () => {
+    const spec = getNotificationKindSpec('access_request')
+    expect(spec).toEqual({
+      salience: 'direct',
+      scope: 'document',
+      navigation: 'action-url',
+      ctaLabel: 'Review',
+      allowCopyLink: true
+    })
+    expect(isDirectNotificationType('access_request')).toBe(true)
+    expect(NOTIFICATION_KIND_SPEC.access_request).toEqual(spec)
+
+    // Relative and absolute action URLs both extract slug cleanly and distinguish review vs approval
+    expect(actionUrlSlug('/roadmap?share=requests')).toBe('roadmap')
+    expect(actionUrlSlug('/roadmap')).toBe('roadmap')
+    expect(actionUrlSlug('https://docs.plus/roadmap?share=requests')).toBe('roadmap')
+    expect(isAccessRequestReviewUrl('/roadmap?share=requests')).toBe(true)
+    expect(isAccessRequestReviewUrl('https://docs.plus/roadmap?share=requests')).toBe(true)
+    expect(isAccessRequestReviewUrl('https://docs.plus/roadmap')).toBe(false)
+    expect(isAccessRequestReviewUrl('/roadmap')).toBe(false)
+
+    // Same-pad navigation: incoming request (?share=requests) opens Share; approval does not
+    const prevHref = window.location.href
+    window.history.replaceState(null, '', '/roadmap')
+    const shareHost = jest.fn()
+    const unregister = registerPadSurfaceHost('share', shareHost)
+    const push = jest.fn()
+
+    try {
+      const incoming = makeNotif({
+        id: 'n-req-in',
+        type: 'access_request',
+        channel_id: null,
+        message_id: null,
+        action_url: '/roadmap?share=requests'
+      })
+      expect(buildNotificationCopyUrl(incoming, 'roadmap', spec)).toBe(
+        `${window.location.origin}/roadmap?share=requests`
+      )
+
+      await openNotificationTarget({ notification: incoming, push })
+      expect(shareHost).toHaveBeenCalledTimes(1)
+      expect(push).not.toHaveBeenCalled()
+
+      // Approved notice on the same pad (no ?share=) does NOT open Share
+      const approved = makeNotif({
+        id: 'n-req-ok',
+        type: 'access_request',
+        channel_id: null,
+        message_id: null,
+        action_url: `${window.location.origin}/roadmap`
+      })
+      await openNotificationTarget({ notification: approved, push })
+      expect(shareHost).toHaveBeenCalledTimes(1)
+      expect(push).toHaveBeenCalledWith('/roadmap')
+
+      // Cross-pad incoming request navigates with ?share=requests intact
+      const otherPad = makeNotif({
+        id: 'n-req-other',
+        type: 'access_request',
+        channel_id: null,
+        message_id: null,
+        action_url: `${window.location.origin}/other-doc?share=requests`
+      })
+      await openNotificationTarget({ notification: otherPad, push })
+      expect(push).toHaveBeenCalledWith('/other-doc?share=requests')
+    } finally {
+      unregister()
+      window.history.replaceState(null, '', prevHref)
+    }
+  })
+
+  it('preserves ?share=requests cross-pad and opens Share on same-pad push clicks without duplicating chatroom queries', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const prevHref = window.location.href
+    window.history.replaceState(null, '', '/roadmap')
+    const shareHost = jest.fn()
+    const unregister = registerPadSurfaceHost('share', shareHost)
+    const routerPushSpy = jest.spyOn(Router, 'push').mockResolvedValue(true)
+
+    try {
+      // Same-pad ?share=requests push opens Share in-place without navigating
+      await notifications.openFromPush(queryClient, {
+        type: 'NOTIFICATION_CLICK',
+        url: `${window.location.origin}/roadmap?share=requests`
+      })
+      expect(shareHost).toHaveBeenCalledTimes(1)
+      expect(routerPushSpy).not.toHaveBeenCalled()
+
+      // Cross-pad ?share=requests push preserves the query string intact
+      await notifications.openFromPush(queryClient, {
+        type: 'NOTIFICATION_CLICK',
+        url: `${window.location.origin}/other-doc?share=requests`
+      })
+      expect(routerPushSpy).toHaveBeenLastCalledWith('/other-doc?share=requests')
+
+      // Cross-pad chat push keeps canonical pad.path without duplicating ?chatroom=
+      await notifications.openFromPush(queryClient, {
+        type: 'NOTIFICATION_CLICK',
+        url: `${window.location.origin}/other-doc?chatroom=ch-9&msg_id=m-1`
+      })
+      expect(routerPushSpy).toHaveBeenLastCalledWith('/other-doc?chatroom=ch-9&msg_id=m-1')
+    } finally {
+      routerPushSpy.mockRestore()
+      unregister()
+      window.history.replaceState(null, '', prevHref)
+    }
+  })
+
+  it('resolves padTitle from cached slug lookup for workspace-less access_request notifications', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    queryClient.setQueryData([...ownerDocumentsPrefix('user-1'), 'all'], {
+      pages: [
+        {
+          docs: [{ documentId: 'doc-cached', slug: 'cached-spec', title: 'Cached Spec' }],
+          hasMore: false
+        }
+      ],
+      pageParams: [1]
+    })
+
+    mockGetSummary.mockResolvedValue({
+      data: {
+        unread_count: 1,
+        unread_mention_count: 0,
+        last_unread: [
+          makeNotif({
+            id: 'n-slug-only',
+            type: 'access_request',
+            workspace_id: null,
+            channel_id: null,
+            message_id: null,
+            action_url: 'https://docs.plus/cached-spec?share=requests'
+          })
+        ],
+        last_unread_mention: []
+      },
+      error: null
+    })
+
+    const { result, unmount } = renderHook(
+      () => useNotificationInbox({ scope: 'all', tab: 'Unread', titleFetcher: jest.fn() }),
+      { wrapper: createWrapper(queryClient) }
+    )
+
+    await waitFor(() => expect(result.current.items).toHaveLength(1))
+    const ctx = result.current.resolveContext(result.current.items[0])
+    expect(ctx.padSlug).toBe('cached-spec')
+    expect(ctx.padTitle).toBe('Cached Spec')
 
     unmount()
   })

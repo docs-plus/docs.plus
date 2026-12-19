@@ -177,6 +177,7 @@ export function timelineEntryToHistoryItem(entry: SectionTimelineEntry): History
     createdAt: entry.createdAt,
     ...(entry.commitMessage ? { commitMessage: entry.commitMessage } : {}),
     ...(entry.trigger !== undefined ? { trigger: entry.trigger } : {}),
+    ...(entry.viaApp !== undefined ? { viaApp: entry.viaApp } : {}),
     ...(entry.triggeredBy !== undefined ? { triggeredBy: entry.triggeredBy } : {}),
     ...(entry.contributors ? { contributors: entry.contributors } : {})
   }

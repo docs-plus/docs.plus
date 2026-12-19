@@ -1,13 +1,15 @@
+import type { Database } from '@docs.plus/supabase_back/types'
 import { createBrowserClient } from '@supabase/ssr'
 
 import { createSupabaseFetch } from './error-handler'
+import { getSupabasePublishableKey } from './key'
 
 export function createClient() {
   const supabaseFetch = createSupabaseFetch()
 
-  const supabase = createBrowserClient(
+  const supabase = createBrowserClient<Database>(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    getSupabasePublishableKey()!,
     {
       realtime: {
         params: {

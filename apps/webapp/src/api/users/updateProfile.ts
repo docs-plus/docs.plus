@@ -1,4 +1,4 @@
-import type { ProfileData } from '@types'
+import type { Json, ProfileData } from '@types'
 import { supabaseClient } from '@utils/supabase'
 
 /** What a profile save names. An omitted field keeps its column. */
@@ -13,5 +13,5 @@ export const updateProfile = (change: ProfileChange) =>
   supabaseClient.rpc('update_profile', {
     p_username: change.username,
     p_full_name: change.full_name,
-    p_profile_patch: (change.profile_data ?? {}) as Record<string, unknown>
+    p_profile_patch: (change.profile_data ?? {}) as Json
   })

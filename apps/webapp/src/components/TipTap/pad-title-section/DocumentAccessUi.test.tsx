@@ -25,7 +25,8 @@ jest.mock('@utils/openInlineSignInDialog', () => ({
 jest.mock('@utils/supabase', () => ({
   supabaseClient: {
     auth: {
-      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: jest.fn() } } })
+      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: jest.fn() } } }),
+      getSession: async () => ({ data: { session: { access_token: 'tok-gate' } } })
     }
   }
 }))
@@ -35,8 +36,9 @@ import { PadPopoverSurfaceHost } from '@components/TipTap/PadPopoverSurfaceHost'
 import { DocumentAccessWell } from '@components/TipTap/toolbar/desktop/DocumentAccessWell'
 import { documentSettingsRows } from '@components/TipTap/toolbar/desktop/documentSettingsRows'
 import { Popover } from '@components/ui/Popover'
-import { useStore } from '@stores'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { useAuthStore, useStore } from '@stores'
+import { onlineManager } from '@tanstack/react-query'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { DocumentAccessIndicator } from './DocumentAccessIndicator'
 
@@ -188,5 +190,118 @@ describe('DocumentAccessWell, header access chips, and Invite only gate copy', (
     expect(screen.getByText('You don’t have access to this document')).toBeInTheDocument()
     expect(screen.getByText(/This document is Invite only\./)).toBeInTheDocument()
     expect(screen.queryByText(/private/i)).not.toBeInTheDocument()
+  })
+
+  it('submits slug-based access requests from PrivateDocumentGate and survives pending/cooldown SSR states (#830)', async () => {
+    const realFetch = global.fetch
+    const realRestUrl = process.env.NEXT_PUBLIC_RESTAPI_URL
+    process.env.NEXT_PUBLIC_RESTAPI_URL = 'http://rest.test/api'
+    onlineManager.setOnline(true)
+
+    const requests: { url: string; method: string; body?: unknown }[] = []
+    global.fetch = jest.fn(async (input, init) => {
+      requests.push({
+        url: String(input),
+        method: init?.method ?? 'GET',
+        body: init?.body ? JSON.parse(String(init.body)) : undefined
+      })
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          success: true,
+          data: { id: 'req-1', status: 'pending', requestedRole: 'edit' }
+        })
+      } as Response
+    }) as unknown as typeof fetch
+
+    try {
+      const { rerender } = render(<PrivateDocumentGate variant="access-denied" slug="locked-doc" />)
+
+      fireEvent.change(screen.getByLabelText('Message (optional)'), {
+        target: { value: 'Need to update Q4 goals' }
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Request access' }))
+
+      await waitFor(() => expect(screen.getByText(/Request sent\./)).toBeInTheDocument())
+      expect(requests).toContainEqual({
+        url: 'http://rest.test/api/documents/access-requests',
+        method: 'POST',
+        body: {
+          slug: 'locked-doc',
+          requestedRole: 'edit',
+          message: 'Need to update Q4 goals'
+        }
+      })
+
+      // SSR pending state survives reload
+      rerender(<PrivateDocumentGate variant="access-denied" slug="locked-doc" hasPendingRequest />)
+      expect(screen.getByText(/Request sent\./)).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Request access' })).not.toBeInTheDocument()
+
+      // Active 7-day decline cooldown blocks re-requesting
+      const futureCooldown = new Date(Date.now() + 5 * 86_400_000).toISOString()
+      rerender(
+        <PrivateDocumentGate
+          variant="access-denied"
+          slug="locked-doc"
+          hasPendingRequest={false}
+          cooldownUntil={futureCooldown}
+        />
+      )
+      expect(screen.getByText(/Your last request was declined\./)).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Request access' })).not.toBeInTheDocument()
+    } finally {
+      global.fetch = realFetch
+      process.env.NEXT_PUBLIC_RESTAPI_URL = realRestUrl
+    }
+  })
+
+  it('shows Request edit access and Request sent on DocumentAccessIndicator for signed-in Can view readers (#830)', () => {
+    const initialAuth = useAuthStore.getState()
+    try {
+      useAuthStore.setState({
+        loading: false,
+        profile: { id: '22222222-2222-4222-8222-222222222222' } as never,
+        session: { id: '22222222-2222-4222-8222-222222222222', is_anonymous: false } as never
+      })
+      useStore.setState((state) => ({
+        settings: {
+          ...state.settings,
+          metadata: {
+            ...state.settings.metadata,
+            documentId: 'doc-1',
+            slug: 'read-only-doc',
+            ownerId: OWNER_ID,
+            isPrivate: false,
+            readOnly: true,
+            generalAccess: 'view',
+            effectiveRole: 'view',
+            myAccessRequest: null
+          }
+        }
+      }))
+
+      const { rerender } = render(<DocumentAccessIndicator />)
+      expect(screen.getByRole('button', { name: 'Request edit access' })).toBeInTheDocument()
+
+      act(() => {
+        useStore.setState((state) => ({
+          settings: {
+            ...state.settings,
+            metadata: {
+              ...state.settings.metadata,
+              myAccessRequest: { status: 'pending', requestedRole: 'edit', cooldownUntil: null }
+            }
+          }
+        }))
+      })
+      rerender(<DocumentAccessIndicator />)
+      expect(screen.getByText('Request sent')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Request edit access' })).not.toBeInTheDocument()
+    } finally {
+      cleanup()
+      useAuthStore.setState(initialAuth)
+    }
   })
 })

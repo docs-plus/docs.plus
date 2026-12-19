@@ -24,7 +24,8 @@ import {
   resolveEffectiveRole,
   resolveGeneralAccess,
   selectCanDuplicate,
-  selectDocumentEditingLocked
+  selectDocumentEditingLocked,
+  selectExportBlocked
 } from '@utils/documentAccessPolicy'
 import { plainTitle } from '@utils/plainTitle'
 import { printPadDocument } from '@utils/printDocument'
@@ -151,6 +152,7 @@ export function buildDocumentActions(ctx: BuildDocumentActionsContext): Document
   )
   const canFollow = Boolean(isAuthServiceAvailable && callerUserId && documentId)
   const canDuplicate = Boolean(documentId) && selectCanDuplicate(settings, callerUserId)
+  const exportBlocked = selectExportBlocked(settings, callerUserId)
   const editingLocked = selectDocumentEditingLocked(settings, callerUserId)
   const canEditBody = selectDesktopEditorEditable(settings, callerUserId)
   const generalAccess = resolveGeneralAccess(metadata)
@@ -288,7 +290,7 @@ export function buildDocumentActions(ctx: BuildDocumentActionsContext): Document
     })
   }
 
-  if (hasEditor) {
+  if (hasEditor && !exportBlocked) {
     all.push({
       id: 'download',
       group: 3,
@@ -338,7 +340,7 @@ export function buildDocumentActions(ctx: BuildDocumentActionsContext): Document
     })
   }
 
-  if (hasEditor) {
+  if (hasEditor && !exportBlocked) {
     all.push({
       id: 'copy-rich-text',
       group: 3,

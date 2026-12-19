@@ -4,8 +4,8 @@ export const INVITE_TOKEN_STORAGE_KEY = 'docsplus:pending-invite-token'
 export const INVITE_TOKEN_TTL_MS = 30 * 60 * 1000
 
 const MAX_INVITE_TOKEN_LENGTH = 256
-// Redeemable invite tokens are strictly `dpi_` (link) or `dpe_` (email); never accept `dpt_`.
-const INVITE_TOKEN_RE = /^dp[ie]_[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/
+// Redeemable invite/transfer tokens are `dpi_` (link), `dpe_` (email), or `dpt_` (ownership transfer).
+const INVITE_TOKEN_RE = /^dp[iet]_[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/
 const INVITE_FRAGMENT_PREFIX_RE = new RegExp(`^#?${INVITE_SECRET_PREFIX_SOURCE}`, 'i')
 
 interface StoredInviteToken {
@@ -62,7 +62,7 @@ function parseStoredPayload(raw: string | null, now: number): StoredInviteToken 
   }
 }
 
-/** Validates a `dpi_` or `dpe_` invite token shape before stashing or calling the API. */
+/** Validates a `dpi_`, `dpe_`, or `dpt_` token shape before stashing or calling the API. */
 export function isValidInviteToken(value: string | null | undefined): value is string {
   return (
     typeof value === 'string' &&
@@ -76,7 +76,7 @@ export function hasInviteFragmentPrefix(hash: string | null | undefined): boolea
   return typeof hash === 'string' && INVITE_FRAGMENT_PREFIX_RE.test(hash)
 }
 
-/** Extracts a valid `dpi_` or `dpe_` token from a raw `window.location.hash` value. */
+/** Extracts a valid `dpi_`, `dpe_`, or `dpt_` token from a raw `window.location.hash` value. */
 export function extractInviteTokenFromHash(hash: string | null | undefined): string | null {
   if (typeof hash !== 'string' || !hash) return null
   const candidate = hash.startsWith('#') ? hash.slice(1) : hash

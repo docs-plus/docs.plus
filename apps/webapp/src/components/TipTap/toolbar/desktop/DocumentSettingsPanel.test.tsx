@@ -377,8 +377,8 @@ describe('DocumentSettingsPanel About autosave and People', () => {
     seedWorkspace({
       isPrivate: true,
       generalAccess: 'invite',
-      storedGrantRole: 'view',
-      effectiveRole: 'view'
+      storedGrantRole: 'edit',
+      effectiveRole: 'edit'
     })
 
     global.fetch = jest.fn(async () => ({
@@ -395,10 +395,23 @@ describe('DocumentSettingsPanel About autosave and People', () => {
     expect(screen.queryByText('Notify me when this document changes.')).not.toBeInTheDocument()
     desktop.unmount()
 
-    renderPanel('sheet')
+    const sheet = renderPanel('sheet')
     expect(screen.getByText('Details')).toBeInTheDocument()
     expect(screen.getByText('Notify me when this document changes.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Duplicate/ })).toBeEnabled()
+    sheet.unmount()
+
+    // #832: Can view on Invite only with disableViewerExport hides both Duplicate and Export a copy.
+    seedWorkspace({
+      isPrivate: true,
+      generalAccess: 'invite',
+      storedGrantRole: 'view',
+      effectiveRole: 'view',
+      disableViewerExport: true
+    })
+    renderPanel('sheet')
+    expect(screen.queryByRole('button', { name: /Duplicate/ })).not.toBeInTheDocument()
+    expect(screen.queryByText('Export a copy')).not.toBeInTheDocument()
   })
 
   it('preserves failed About field state across sibling success and resyncs read view when not editing', async () => {

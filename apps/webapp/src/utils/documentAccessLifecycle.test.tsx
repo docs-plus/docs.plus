@@ -105,13 +105,51 @@ describe('documentAccessLifecycle', () => {
 
   it('adopts owner using unified caller identity (session before profile)', () => {
     authStore.setState({ profile: null, session: fakeSession('new-owner') })
-    useStore.getState().setWorkspaceSetting('metadata', makeMetadata({ ownerId: null }))
+    useStore
+      .getState()
+      .setWorkspaceSetting('metadata', makeMetadata({ ownerId: null, storedGrantRole: 'edit' }))
 
     adoptOwner('doc-1', 'new-owner')
 
     const next = useStore.getState().settings.metadata
     expect(next.ownerId).toBe('new-owner')
     expect(next.effectiveRole).toBe('owner')
+    expect(next.storedGrantRole).toBeNull()
+    expect(next.ownerProfile).toBeNull()
+  })
+
+  it('replaces stale ownerProfile on self-adoption and clears it to null when a peer takes ownership', () => {
+    const oldOwnerProfile = { id: 'owner-1', display_name: 'Old Owner' } as NonNullable<
+      AuthState['profile']
+    >
+    const selfProfile = { id: 'peer-2', display_name: 'New Owner' } as NonNullable<
+      AuthState['profile']
+    >
+    authStore.setState({ profile: selfProfile, session: fakeSession('peer-2') })
+    useStore.getState().setWorkspaceSetting(
+      'metadata',
+      makeMetadata({
+        ownerId: 'owner-1',
+        ownerProfile: oldOwnerProfile,
+        effectiveRole: 'full',
+        storedGrantRole: 'full'
+      })
+    )
+
+    adoptOwner('doc-1', 'peer-2')
+    expect(useStore.getState().settings.metadata).toMatchObject({
+      ownerId: 'peer-2',
+      ownerProfile: selfProfile,
+      effectiveRole: 'owner',
+      storedGrantRole: null
+    })
+
+    // When a third peer later takes ownership, previous ownerProfile must clear to null.
+    adoptOwner('doc-1', 'peer-3')
+    expect(useStore.getState().settings.metadata).toMatchObject({
+      ownerId: 'peer-3',
+      ownerProfile: null
+    })
   })
 
   it('applies legacy readOnly toggles and keeps owner editable', () => {

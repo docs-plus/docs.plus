@@ -20,6 +20,7 @@ jest.mock('@utils/supabase', () => ({
 }))
 
 jest.mock('@components/toast', () => ({
+  Info: jest.fn(),
   Warning: jest.fn(),
   Success: jest.fn(),
   Error: jest.fn(),
@@ -63,7 +64,7 @@ import {
   seedDoc,
   seedUser
 } from './testUtils/shareFixtures'
-import { formatShortExpiryDate } from './utils/shareConfig'
+import { formatGrantExpiryCountdown, formatShortExpiryDate } from './utils/shareConfig'
 
 installShareTestDomShims()
 
@@ -163,9 +164,12 @@ describe('ShareSheet overview and drill-in subviews', () => {
     const { container } = renderWithProviders(<ShareSheet />)
 
     await waitFor(() => expect(screen.getByText('People with access · 2')).toBeInTheDocument())
-    expect(
-      screen.getByText(`Expires ${formatShortExpiryDate(expiringGrantDate)}`)
-    ).toBeInTheDocument()
+    const expiryBadge = screen.getByText(formatGrantExpiryCountdown(expiringGrantDate))
+    expect(expiryBadge).toBeInTheDocument()
+    expect(expiryBadge).toHaveAttribute(
+      'title',
+      `Expires ${formatShortExpiryDate(expiringGrantDate)}`
+    )
     expect(container.querySelectorAll('.btn-primary')).toHaveLength(1)
     expect(screen.getByRole('button', { name: 'Copy invite link' }).className).toContain(
       'btn-primary'
@@ -269,6 +273,20 @@ describe('ShareSheet overview and drill-in subviews', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Bob Collab/i }))
     expect(screen.getByRole('heading', { name: 'Bob Collab' })).toBeInTheDocument()
+
+    // Mobile personAccess exposes expiration presets cleanly without nested dropdowns (#834)
+    fireEvent.click(screen.getByRole('button', { name: '7 days' }))
+    await waitFor(() =>
+      expect(
+        requests.some(
+          (r) =>
+            r.url === `http://rest.test/api/documents/doc-invite-1/grants/${COLLAB_ID}` &&
+            r.method === 'PATCH' &&
+            typeof (r.body as { expiresAt?: unknown })?.expiresAt === 'string'
+        )
+      ).toBe(true)
+    )
+
     fireEvent.click(screen.getByRole('radio', { name: 'Can edit' }))
     await waitFor(() =>
       expect(requests).toContainEqual({
@@ -316,5 +334,39 @@ describe('ShareSheet overview and drill-in subviews', () => {
     await waitFor(() =>
       expect(screen.getByRole('heading', { name: 'Share “Design Spec”' })).toBeInTheDocument()
     )
+  })
+
+  it('switches mobile ShareSheet footer from Copy invite link to Copy link (btn-primary) on the Publish tab for Invite-only docs', async () => {
+    seedUser(OWNER_ID)
+    seedDoc({
+      generalAccess: 'invite',
+      isPrivate: true,
+      effectiveRole: 'owner',
+      storedGrantRole: null
+    })
+
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        success: true,
+        data: makePeoplePayload({
+          generalAccess: 'invite',
+          effectiveRole: 'owner'
+        })
+      })
+    })) as unknown as typeof fetch
+
+    const { container } = renderWithProviders(<ShareSheet />)
+    await waitFor(() => expect(screen.getByText('People with access · 2')).toBeInTheDocument())
+
+    expect(screen.getByRole('button', { name: 'Copy invite link' }).className).toContain(
+      'btn-primary'
+    )
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Publish' }))
+
+    expect(screen.queryByRole('button', { name: 'Copy invite link' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Copy link' }).className).toContain('btn-primary')
+    expect(container.querySelectorAll('.btn-primary')).toHaveLength(1)
   })
 })

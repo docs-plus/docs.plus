@@ -17,6 +17,7 @@ import type {
   EmailChip,
   EmailInviteItemResult,
   GeneralAccessOption,
+  GrantExpiryPresetDays,
   InviteLinkExpiryDays,
   InviteLinkExpiryOption,
   InviteLinkRole,
@@ -24,13 +25,23 @@ import type {
   RecentEditorChoice,
   RecentSwitchGroups,
   RecentVisitorChoice,
+  ShareFooterAction,
+  ShareSurfaceVariant,
+  ShareTab,
   ShareTarget,
   SwitchInviteOnlyKeepEntry
 } from '../types'
 
 export const MAX_EMAIL_INVITES_PER_REQUEST = 10
+export const MAX_GRANT_EXPIRY_DAYS = 365
 export const DEFAULT_INVITE_LINK_EXPIRY_DAYS: InviteLinkExpiryDays = 7
 export const SHARE_TABS = [{ label: 'Share' }, { label: 'Publish' }] as const
+
+export const GRANT_EXPIRY_PRESETS: readonly { days: GrantExpiryPresetDays; label: string }[] = [
+  { days: 7, label: '7 days' },
+  { days: 30, label: '30 days' },
+  { days: 90, label: '90 days' }
+]
 
 /** Matches the server `HOUSE_EMAIL_REGEX` so client chip checks stay in lockstep with the API. */
 const HOUSE_EMAIL_REGEX = /^[\w-]+(\.[\w-]+)*@([a-z\d-]+(\.[a-z\d-]+)*\.[a-z]{2,7})$/i
@@ -210,25 +221,34 @@ export function triggerNativeShare(args: { title: string; text?: string; url: st
 }
 
 /**
- * Keeps at most one `btn-primary` per Share view: footer Copy link steps down to `'cancel'`
- * only when the active view renders an inline primary CTA (`OpenDocumentNotice` or `InviteLinkSection`).
+ * Single CTA policy for both desktop `SharePopover` and mobile `ShareSheet`:
+ * - Only the Invite-only `Share` tab for access managers promotes `Copy invite link`.
+ * - On desktop the inline `InviteLinkSection` holds `btn-primary`, so footer `Copy link`
+ *   steps down to `'cancel'`; on mobile the footer itself renders `Copy invite link`.
+ * - Open documents render an inline primary CTA on `Share`, so footer `Copy link` steps down.
+ * - All other states (including the `Publish` tab on Invite-only docs) promote `Copy link`.
  */
-export function resolveShareCopyLinkVariant(args: {
+export function resolveShareFooterAction(args: {
   copied: boolean
-  surface: 'popover' | 'sheet'
-  visibleTab: 'Share' | 'Publish'
+  surface: ShareSurfaceVariant
+  visibleTab: ShareTab
   isOpenDocument: boolean
   generalAccess: DocumentGeneralAccess
   canManageAccess: boolean
-}): 'success' | 'cancel' | 'primary' {
-  if (args.copied) return 'success'
+}): ShareFooterAction {
+  const isInviteShareManage =
+    args.visibleTab === 'Share' && args.generalAccess === 'invite' && args.canManageAccess
+  const primaryAction = isInviteShareManage ? 'invite-link' : 'copy-link'
+
+  if (args.copied) {
+    return { primaryAction, copyLinkVariant: 'success' }
+  }
   const hasInlineOpenNoticePrimary = args.visibleTab === 'Share' && args.isOpenDocument
-  const hasInlineInviteLinkPrimary =
-    args.surface === 'popover' &&
-    args.visibleTab === 'Share' &&
-    args.generalAccess === 'invite' &&
-    args.canManageAccess
-  return hasInlineOpenNoticePrimary || hasInlineInviteLinkPrimary ? 'cancel' : 'primary'
+  const hasInlineInviteLinkPrimary = args.surface === 'popover' && isInviteShareManage
+  return {
+    primaryAction,
+    copyLinkVariant: hasInlineOpenNoticePrimary || hasInlineInviteLinkPrimary ? 'cancel' : 'primary'
+  }
 }
 
 /** True when public General access grants a higher effective role than the stored grant. */
@@ -305,7 +325,70 @@ export function formatShortExpiryDate(iso: string): string {
   return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
-function isValidInviteEmail(email: string): boolean {
+/** Formats a grant or transfer expiry timestamp as `Expires in Nd` (or `Expires today`). */
+export function formatGrantExpiryCountdown(iso: string, now: Date = new Date()): string {
+  const targetMs = Date.parse(iso)
+  if (Number.isNaN(targetMs)) return `Expires ${formatShortExpiryDate(iso)}`
+  const remainingMs = targetMs - now.getTime()
+  if (remainingMs <= 0) return 'Expires today'
+  const days = Math.ceil(remainingMs / DAY_MS)
+  if (days <= 0) return 'Expires today'
+  return `Expires in ${days}d`
+}
+
+/** Formats a Date as local `YYYY-MM-DD` for `<input type="date" />`. */
+export function formatLocalDateInputValue(date: Date): string {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+/** Valid custom grant expiration bounds (`tomorrow` through `+365 days` in local time). */
+export function getGrantExpiryDateBounds(now: Date = new Date()): { min: string; max: string } {
+  const minDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+  const maxDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + MAX_GRANT_EXPIRY_DAYS)
+  return {
+    min: formatLocalDateInputValue(minDate),
+    max: formatLocalDateInputValue(maxDate)
+  }
+}
+
+/** Builds a UTC ISO timestamp for local end-of-day (`23:59`) `days` ahead. */
+export function buildPresetExpiryIso(days: GrantExpiryPresetDays, now: Date = new Date()): string {
+  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, 23, 59, 0, 0)
+  return target.toISOString()
+}
+
+/**
+ * Parses a `YYYY-MM-DD` date input at local `23:59:00` and validates it falls within 1..365 days.
+ * Returns null when invalid or outside allowed bounds.
+ */
+export function buildLocalEndOfDayExpiryIso(
+  dateValue: string,
+  now: Date = new Date()
+): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateValue.trim())
+  if (!match) return null
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const target = new Date(year, month - 1, day, 23, 59, 0, 0)
+  if (
+    target.getFullYear() !== year ||
+    target.getMonth() !== month - 1 ||
+    target.getDate() !== day
+  ) {
+    return null
+  }
+  const { min, max } = getGrantExpiryDateBounds(now)
+  const normalized = formatLocalDateInputValue(target)
+  if (normalized < min || normalized > max) return null
+  if (target.getTime() <= now.getTime()) return null
+  return target.toISOString()
+}
+
+export function isValidInviteEmail(email: string): boolean {
   return HOUSE_EMAIL_REGEX.test(email.trim())
 }
 

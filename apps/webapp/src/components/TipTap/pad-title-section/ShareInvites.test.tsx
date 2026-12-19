@@ -1,8 +1,10 @@
+let mockRouterAsPath = '/test-doc'
+
 jest.mock('next/router', () => ({
   useRouter: () => ({
     push: jest.fn(),
     replace: jest.fn(),
-    asPath: '/test-doc',
+    asPath: mockRouterAsPath,
     pathname: '/[...slugs]'
   })
 }))
@@ -50,6 +52,8 @@ import { useAuthStore, useStore } from '@stores'
 import { onlineManager } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { copyToClipboard } from '@utils/clipboard'
+import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
+import { useState } from 'react'
 
 import { ShareSplitButton } from './components/ShareSplitButton'
 import SharePopover from './SharePopover'
@@ -77,6 +81,7 @@ describe('Share invites and chip composer', () => {
   const initialWorkspace = useStore.getState().settings
 
   beforeEach(() => {
+    mockRouterAsPath = '/test-doc'
     process.env.NEXT_PUBLIC_RESTAPI_URL = 'http://rest.test/api'
     onlineManager.setOnline(true)
     jest.clearAllMocks()
@@ -664,6 +669,87 @@ describe('Share invites and chip composer', () => {
       expect(screen.queryByRole('button', { name: /Add people by email/i })).not.toBeInTheDocument()
       expect(screen.queryByText('carol@example.com')).not.toBeInTheDocument()
       expect(screen.queryByRole('button', { name: 'Copy invite link' })).not.toBeInTheDocument()
+    })
+
+    it('opens Share and strips ?share=requests when navigating cross-pad onto a mounted ShareSplitButton', async () => {
+      const prevHref = window.location.href
+      window.history.replaceState(null, '', '/pad-a')
+      mockRouterAsPath = '/pad-a'
+
+      global.fetch = jest.fn(async () => ({
+        ok: true,
+        json: async () => ({ success: true, data: makePeoplePayload() })
+      })) as unknown as typeof fetch
+
+      let triggerUpdate: (() => void) | null = null
+      const Harness = () => {
+        const [, setTick] = useState(0)
+        triggerUpdate = () => setTick((n) => n + 1)
+        return <ShareSplitButton />
+      }
+
+      try {
+        renderWithProviders(<Harness />)
+        const trigger = screen.getByRole('button', { name: 'Share' })
+        expect(trigger).toHaveAttribute('aria-expanded', 'false')
+
+        // Cross-pad Router.push('/pad-b?share=requests') keeps ShareSplitButton mounted while updating asPath
+        window.history.replaceState(null, '', '/pad-b?share=requests')
+        mockRouterAsPath = '/pad-b?share=requests'
+        act(() => {
+          triggerUpdate?.()
+        })
+
+        await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'true'))
+        expect(window.location.search).toBe('')
+        expect(window.location.pathname).toBe('/pad-b')
+      } finally {
+        window.history.replaceState(null, '', prevHref)
+      }
+    })
+
+    it('holds ?share=requests across auth hydration, prompts sign-in when signed out, and opens Share once signed in', async () => {
+      const prevHref = window.location.href
+      window.history.replaceState(null, '', '/pad-b?share=requests')
+      mockRouterAsPath = '/pad-b?share=requests'
+      useAuthStore.setState({ loading: true, profile: null, session: null, profileError: false })
+
+      global.fetch = jest.fn(async () => ({
+        ok: true,
+        json: async () => ({ success: true, data: makePeoplePayload() })
+      })) as unknown as typeof fetch
+
+      try {
+        renderWithProviders(<ShareSplitButton />)
+        const trigger = screen.getByRole('button', { name: 'Share' })
+
+        // While auth is still loading, hold ?share=requests intact and do not open Share or sign-in.
+        expect(trigger).toHaveAttribute('aria-expanded', 'false')
+        expect(window.location.search).toBe('?share=requests')
+        expect(openInlineSignInDialog).not.toHaveBeenCalled()
+
+        // Once auth resolves signed out, prompt sign-in with returnTo while preserving ?share=requests.
+        act(() => {
+          useAuthStore.setState({ loading: false, profile: null, session: null })
+        })
+        await waitFor(() =>
+          expect(openInlineSignInDialog).toHaveBeenCalledWith({
+            returnTo: '/pad-b?share=requests'
+          })
+        )
+        expect(trigger).toHaveAttribute('aria-expanded', 'false')
+        expect(window.location.search).toBe('?share=requests')
+
+        // Once the viewer signs in, open Share immediately and strip ?share=requests.
+        act(() => {
+          seedUser(OWNER_ID)
+        })
+        await waitFor(() => expect(trigger).toHaveAttribute('aria-expanded', 'true'))
+        expect(window.location.search).toBe('')
+        expect(window.location.pathname).toBe('/pad-b')
+      } finally {
+        window.history.replaceState(null, '', prevHref)
+      }
     })
   })
 })

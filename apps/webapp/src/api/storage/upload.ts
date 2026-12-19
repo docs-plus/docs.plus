@@ -1,4 +1,5 @@
 import { supabaseClient } from '@utils/supabase'
+import { getSupabasePublishableKey } from '@utils/supabase/key'
 
 export type StorageUploadProgress = {
   onProgress?: (percent: number) => void
@@ -41,8 +42,8 @@ export const uploadFileToStorageWithProgress = async (
   } = await supabaseClient.auth.getSession()
 
   const accessToken = session?.access_token
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-  if (!accessToken || !anonKey) {
+  const apiKey = getSupabasePublishableKey()
+  if (!accessToken || !apiKey) {
     return { data: null, error: new Error('Not authenticated') }
   }
 
@@ -52,7 +53,7 @@ export const uploadFileToStorageWithProgress = async (
     const xhr = new XMLHttpRequest()
     xhr.open('POST', url)
     xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`)
-    xhr.setRequestHeader('apikey', anonKey)
+    xhr.setRequestHeader('apikey', apiKey)
     xhr.setRequestHeader('x-upsert', 'true')
     if (contentType) {
       xhr.setRequestHeader('Content-Type', contentType)

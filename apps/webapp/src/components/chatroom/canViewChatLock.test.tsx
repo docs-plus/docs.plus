@@ -85,8 +85,7 @@ const makeProfile = (id: string): Profile => ({
   avatar_updated_at: null,
   display_name: null,
   full_name: null,
-  status: 'ONLINE',
-  user_details_json: null
+  status: 'ONLINE'
 })
 
 const makeMessage = (overrides: Partial<TMsgRow> = {}): TMsgRow =>

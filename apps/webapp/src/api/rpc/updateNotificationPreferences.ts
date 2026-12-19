@@ -1,3 +1,4 @@
+import type { Json } from '@types'
 import { supabaseClient } from '@utils/supabase'
 
 /**
@@ -6,4 +7,4 @@ import { supabaseClient } from '@utils/supabase'
  * does not depend on `@components/settings` types.
  */
 export const updateNotificationPreferences = (patch: Record<string, unknown>) =>
-  supabaseClient.rpc('update_notification_preferences', { p_patch: patch })
+  supabaseClient.rpc('update_notification_preferences', { p_patch: patch as Json })

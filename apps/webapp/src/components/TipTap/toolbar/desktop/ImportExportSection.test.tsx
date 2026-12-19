@@ -82,6 +82,14 @@ describe('ImportExportSection Duplicate action', () => {
     expect(screen.queryByRole('button', { name: /Duplicate/ })).not.toBeInTheDocument()
   })
 
+  it('hides Export a copy controls including Print when exportBlocked is true (#832)', () => {
+    renderSection({ isOwner: false, canDuplicate: false, exportBlocked: true })
+
+    expect(screen.queryByText('Export a copy')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Print \/ Save as PDF/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Markdown/ })).not.toBeInTheDocument()
+  })
+
   it('prompts visitor sign-in without sending fetch', async () => {
     useAuthStore.setState({ loading: false, profile: null, session: null })
     const fetchSpy = jest.fn()

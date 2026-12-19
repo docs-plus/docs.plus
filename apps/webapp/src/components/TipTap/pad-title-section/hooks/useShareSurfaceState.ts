@@ -29,7 +29,11 @@ import {
   openSwitchToInviteOnlyDialog
 } from '../components/shareConfirmDialogs'
 import type {
+  DocumentAccessRequest,
+  DocumentChatBan,
+  DocumentSettingsPatch,
   DocumentSharingGrant,
+  InitiateOwnershipTransferInput,
   InviteLinkExpiryDays,
   InviteLinkRole,
   PendingEmailInvite,
@@ -55,7 +59,7 @@ import {
   getAllowedInviteLinkRoles,
   inferInviteLinkExpiryDays,
   pickPrimaryInviteLink,
-  resolveShareCopyLinkVariant,
+  resolveShareFooterAction,
   triggerNativeShare
 } from '../utils/shareConfig'
 import { useDocumentInvites } from './useDocumentInvites'
@@ -120,7 +124,7 @@ export function useShareSurfaceState({
   const slug = metadata?.slug || ''
   const title = plainTitle(metadata?.title || '') || 'Untitled'
   const description = metadata?.description
-  const shareUrl = padUrl.link({ kind: 'document' })
+  const shareUrl = padUrl.link({ kind: 'document', slug: slug || undefined })
 
   const peopleQuery = useDocumentPeople(documentId, isSignedIn)
   const mutations = useDocumentSharingMutations(documentId, slug)
@@ -142,6 +146,18 @@ export function useShareSurfaceState({
     () => (canManageAccess ? (peopleQuery.data?.pendingEmailInvites ?? []) : []),
     [canManageAccess, peopleQuery.data?.pendingEmailInvites]
   )
+
+  const chatBans = useMemo<DocumentChatBan[]>(
+    () => (canManageAccess ? (peopleQuery.data?.chatBans ?? []) : []),
+    [canManageAccess, peopleQuery.data?.chatBans]
+  )
+
+  const accessRequests = useMemo<DocumentAccessRequest[]>(
+    () => (canManageAccess ? (peopleQuery.data?.accessRequests ?? []) : []),
+    [canManageAccess, peopleQuery.data?.accessRequests]
+  )
+
+  const pendingTransfer = peopleQuery.data?.pendingTransfer ?? null
 
   const ownerProfile = useMemo(() => {
     if (!metadata?.ownerId) return null
@@ -170,6 +186,10 @@ export function useShareSurfaceState({
     peopleQuery.data?.agentAccessPolicy ??
     metadata?.agentAccessPolicy ??
     DEFAULT_AGENT_ACCESS_POLICY
+  const disableViewerExport =
+    peopleQuery.data?.disableViewerExport ?? Boolean(metadata?.disableViewerExport)
+  const allowVisitorCopy =
+    peopleQuery.data?.allowVisitorCopy ?? metadata?.allowVisitorCopy !== false
 
   const showTabs = isOwner || generalAccess !== 'invite'
   const visibleTab: ShareTab = showTabs ? activeTab : 'Share'
@@ -253,7 +273,7 @@ export function useShareSurfaceState({
     }
   }
 
-  const copyLinkVariant = resolveShareCopyLinkVariant({
+  const footerAction = resolveShareFooterAction({
     copied: docLinkCopied,
     surface,
     visibleTab,
@@ -264,6 +284,7 @@ export function useShareSurfaceState({
 
   const document: ShareDocumentState = {
     id: documentId,
+    slug,
     title,
     shareUrl,
     isOpenDocument,
@@ -271,7 +292,8 @@ export function useShareSurfaceState({
     visibleTab,
     setActiveTab,
     linkCopied: docLinkCopied,
-    copyLinkVariant,
+    copyLinkVariant: footerAction.copyLinkVariant,
+    footerPrimaryAction: footerAction.primaryAction,
     canNativeShare: canUseWebShare(),
     copyLink: () => {
       void copyDocLink(shareUrl)
@@ -301,9 +323,15 @@ export function useShareSurfaceState({
     count: peopleCount,
     grants: activeGrants,
     pendingInvites,
+    chatBans,
+    accessRequests,
+    pendingTransfer,
     hasCollaboratorEmails: collaboratorEmails.length > 0,
     hasActiveSelfGrant,
     grantBusy,
+    isUnbanningChatUser: mutations.isUnbanningChatUser,
+    isHandlingAccessRequest: mutations.isHandlingAccessRequest,
+    isUpdatingTransfer: mutations.isUpdatingTransfer,
     pendingAction,
     isSendingInvites: invites.isSendingEmailInvites,
     copyEmails: () => {
@@ -330,10 +358,12 @@ export function useShareSurfaceState({
       })
     },
     sendInvites: (input: SendEmailInvitesInput) => runBoolean(invites.sendEmailInvites(input)),
-    updateGrantRole: (grant, nextRole) => {
-      if (nextRole === grant.role) return Promise.resolve(true)
-      return runBoolean(mutations.updateGrantRole(grant.userId, nextRole))
+    updateGrantRole: (grant, nextRole, expiresAt) => {
+      if (nextRole === grant.role && expiresAt === undefined) return Promise.resolve(true)
+      return runBoolean(mutations.updateGrantRole(grant.userId, nextRole, expiresAt))
     },
+    updateGrantExpiry: (grant, expiresAt) =>
+      runBoolean(mutations.updateGrantRole(grant.userId, grant.role, expiresAt)),
     removeGrant: (grant, onRemoved) => {
       if (refuseOfflineShareMutation()) return
       const personName = resolveDisplayName(grant.profile) ?? grant.email ?? 'this person'
@@ -346,6 +376,15 @@ export function useShareSurfaceState({
         }
       })
     },
+    unbanFromChat: (ban: DocumentChatBan) => runBoolean(mutations.unbanChatUser(ban.userId)),
+    approveAccessRequest: (requestId, role) =>
+      runBoolean(mutations.approveAccessRequest(requestId, role)),
+    declineAccessRequest: (requestId) => runBoolean(mutations.declineAccessRequest(requestId)),
+    initiateOwnershipTransfer: (input: InitiateOwnershipTransferInput) =>
+      runBoolean(mutations.initiateOwnershipTransfer(input)),
+    cancelOwnershipTransfer: () => runBoolean(mutations.cancelOwnershipTransfer()),
+    acceptOwnershipTransfer: () => runBoolean(mutations.acceptOwnershipTransfer()),
+    declineOwnershipTransfer: () => runBoolean(mutations.declineOwnershipTransfer()),
     updatePendingRole: (inviteId, role) =>
       runBoolean(invites.updatePendingEmailInviteRole(inviteId, role)),
     resendPending: async (inviteId) => {
@@ -406,10 +445,19 @@ export function useShareSurfaceState({
       return runBoolean(mutations.switchToInviteOnly(keep))
     },
     agentPolicy: agentAccessPolicy,
+    disableViewerExport,
+    allowVisitorCopy,
     isUpdatingAgentPolicy: mutations.isUpdatingAgentPolicy,
+    isUpdatingSettings: mutations.isUpdatingSettings,
     updateAgentPolicy: (next: DocumentAgentAccessPolicy) => {
       void mutations.updateAgentAccessPolicy(next).catch(() => {})
-    }
+    },
+    updateSettings: (patch: DocumentSettingsPatch) => {
+      void mutations.updateSettings(patch).catch(() => {})
+    },
+    checkSlugAvailability: mutations.checkSlugAvailability,
+    renameSlug: mutations.renameSlug,
+    isRenamingSlug: mutations.isRenamingSlug
   }
 
   return {
