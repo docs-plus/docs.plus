@@ -21,11 +21,15 @@ export {
 export type { EmailFooter } from './src/helpers'
 export type { BuildDigestParams, DigestEmail } from './src/templates'
 export {
+  buildAccessRequestEmail,
+  buildAccessRequestOutcomeEmail,
   buildDigestEmail,
   buildDigestSubject,
   buildDocumentInviteEmail,
   buildNewDocumentEmailText,
   buildNotificationEmailText,
+  buildOwnershipTransferEmail,
+  buildOwnershipTransferStatusEmail,
   fitDigestDocuments
 } from './src/templates'
 export {
@@ -40,6 +44,10 @@ export {
   RADIUS
 } from './src/tokens'
 export type {
+  AccessRequestEmailParams,
+  AccessRequestEmailRole,
+  AccessRequestOutcome,
+  AccessRequestOutcomeEmailParams,
   DigestChangedSection,
   DigestChangeRun,
   DigestChannel,
@@ -51,5 +59,9 @@ export type {
   DocumentInviteEmail,
   DocumentInviteEmailParams,
   InviteEmailRole,
-  NotificationType
+  NotificationType,
+  OwnershipTransferEmailParams,
+  OwnershipTransferStatus,
+  OwnershipTransferStatusEmailParams,
+  RenderedEmail
 } from './src/types'

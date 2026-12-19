@@ -17,11 +17,19 @@ import {
 } from './helpers'
 import { APP_NAME, COLORS, LEGAL_REASON, resolveAppUrl } from './tokens'
 import type {
+  AccessRequestEmailParams,
+  AccessRequestOutcomeEmailParams,
   DigestDocument,
   DocumentInviteEmailParams,
   InviteEmailRole,
+  NormalizedAccessRequestOutcomeView,
+  NormalizedAccessRequestView,
   NormalizedDocumentInviteView,
-  NotificationType
+  NormalizedOwnershipTransferStatusView,
+  NormalizedOwnershipTransferView,
+  NotificationType,
+  OwnershipTransferEmailParams,
+  OwnershipTransferStatusEmailParams
 } from './types'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -273,13 +281,36 @@ export function resolveDocumentInviteView(
   }
 }
 
+function renderTransactionalCard(
+  template: string,
+  bodyData: Record<string, unknown>,
+  params: { supabaseUrl?: string; year?: number },
+  meta: {
+    baseUrl: string
+    subject: string
+    preheader: string
+    headerMeta: string
+    footerReason: string
+  }
+): string {
+  return renderWithLayout(template, bodyData, adminFooterHtml(meta.baseUrl), {
+    frame: 'card',
+    appUrl: meta.baseUrl,
+    supabaseUrl: params.supabaseUrl,
+    year: params.year,
+    title: meta.subject,
+    preheader: meta.preheader,
+    headerMeta: meta.headerMeta,
+    footerReason: meta.footerReason
+  })
+}
+
 export function renderDocumentInviteHtml(
   params: DocumentInviteEmailParams,
   view: NormalizedDocumentInviteView = resolveDocumentInviteView(params)
 ): string {
   const { appUrl: _appUrl, supabaseUrl, year, ...rest } = params
-
-  return renderWithLayout(
+  return renderTransactionalCard(
     'document-invite',
     {
       ...rest,
@@ -292,17 +323,278 @@ export function renderDocumentInviteHtml(
       ctaLabel: view.ctaLabel,
       expiresDays: view.expiresDays
     },
-    adminFooterHtml(view.baseUrl),
+    { supabaseUrl, year },
+    { ...view, headerMeta: params.isDirectGrant ? 'Document shared' : 'Invitation' }
+  )
+}
+
+/** Normalizes access-request manager email fields once for HTML and plain text. */
+export function resolveAccessRequestView(
+  params: AccessRequestEmailParams
+): NormalizedAccessRequestView {
+  const requester = params.requesterName.trim() || 'Someone'
+  const requesterEmail = params.requesterEmail?.trim() || undefined
+  const title = params.documentTitle.trim() || 'Untitled document'
+  const roleLabel = INVITE_ROLE_LABELS[params.requestedRole]
+  const subject = `${requester} requested ${params.requestedRole} access to "${title}"`
+  const cleanNote = (params.note || '').trim()
+  const baseUrl = resolveAppUrl(params.appUrl)
+  const safeActionUrl = safeHttpUrl(params.actionUrl) ?? baseUrl
+  const preheader = cleanNote
+    ? `${roleLabel} — "${truncate(cleanNote, 100)}"`
+    : `${requester} asked for ${roleLabel} on ${title}`
+  const footerReason = `You received this email because you manage access to "${title}" on ${APP_NAME}.`
+
+  return {
+    requester,
+    requesterEmail,
+    title,
+    roleLabel,
+    subject,
+    headline: subject,
+    ctaLabel: 'Review request',
+    cleanNote,
+    baseUrl,
+    safeActionUrl,
+    preheader,
+    footerReason
+  }
+}
+
+export function renderAccessRequestHtml(
+  params: AccessRequestEmailParams,
+  view: NormalizedAccessRequestView = resolveAccessRequestView(params)
+): string {
+  return renderTransactionalCard(
+    'access-request',
     {
-      frame: 'card',
-      appUrl: view.baseUrl,
-      supabaseUrl,
-      year,
-      title: view.subject,
-      preheader: view.preheader,
-      headerMeta: params.isDirectGrant ? 'Document shared' : 'Invitation',
-      footerReason: view.footerReason
+      requesterName: view.requester,
+      requesterEmail: view.requesterEmail,
+      requesterAvatarUrl: params.requesterAvatarUrl,
+      documentTitle: view.title,
+      actionUrl: view.safeActionUrl,
+      note: view.cleanNote || undefined,
+      roleLabel: view.roleLabel,
+      headline: view.headline,
+      ctaLabel: view.ctaLabel
+    },
+    params,
+    { ...view, headerMeta: 'Access request' }
+  )
+}
+
+/** Normalizes access-request approved or declined email fields once for HTML and plain text. */
+export function resolveAccessRequestOutcomeView(
+  params: AccessRequestOutcomeEmailParams
+): NormalizedAccessRequestOutcomeView {
+  const responder = params.responderName?.trim() || undefined
+  const title = params.documentTitle.trim() || 'Untitled document'
+  const baseUrl = resolveAppUrl(params.appUrl)
+
+  if (params.outcome === 'approved') {
+    const roleLabel = INVITE_ROLE_LABELS[params.grantedRole]
+    const subject = responder
+      ? `${responder} approved your access to "${title}"`
+      : `Your access to "${title}" was approved`
+    const safeActionUrl = safeHttpUrl(params.actionUrl) ?? baseUrl
+    return {
+      outcome: 'approved',
+      responder,
+      title,
+      roleLabel,
+      subject,
+      headline: subject,
+      detail: undefined,
+      ctaLabel: 'Open document',
+      safeActionUrl,
+      baseUrl,
+      preheader: `${roleLabel} on ${title}`,
+      headerMeta: 'Access approved',
+      footerReason: `You received this email because your access request for "${title}" was approved on ${APP_NAME}.`
     }
+  }
+
+  const subject = `Your access request for "${title}" was declined`
+  const days =
+    typeof params.cooldownDays === 'number' && params.cooldownDays > 0
+      ? Math.round(params.cooldownDays)
+      : undefined
+  const detail = days
+    ? `You can request access again in ${days} ${days === 1 ? 'day' : 'days'}.`
+    : 'A document manager declined your request.'
+  const safeActionUrl = safeHttpUrl(params.actionUrl)
+
+  return {
+    outcome: 'declined',
+    responder,
+    title,
+    roleLabel: undefined,
+    subject,
+    headline: subject,
+    detail,
+    ctaLabel: safeActionUrl ? 'Open document' : undefined,
+    safeActionUrl,
+    baseUrl,
+    preheader: detail,
+    headerMeta: 'Access request',
+    footerReason: `You received this email because you requested access to "${title}" on ${APP_NAME}.`
+  }
+}
+
+export function renderAccessRequestOutcomeHtml(
+  params: AccessRequestOutcomeEmailParams,
+  view: NormalizedAccessRequestOutcomeView = resolveAccessRequestOutcomeView(params)
+): string {
+  return renderTransactionalCard(
+    'access-request-outcome',
+    {
+      responderName: view.responder,
+      responderAvatarUrl: params.responderAvatarUrl,
+      headline: view.headline,
+      roleLabel: view.roleLabel,
+      detail: view.detail,
+      ctaLabel: view.ctaLabel,
+      actionUrl: view.safeActionUrl
+    },
+    params,
+    view
+  )
+}
+
+/** Normalizes ownership-transfer request email fields once for HTML and plain text. */
+export function resolveOwnershipTransferView(
+  params: OwnershipTransferEmailParams
+): NormalizedOwnershipTransferView {
+  const fromOwner = params.fromOwnerName.trim() || 'Someone'
+  const title = params.documentTitle.trim() || 'Untitled document'
+  const subject = `${fromOwner} wants to transfer ownership of "${title}" to you`
+  const detail = `${fromOwner} stays the owner until you accept, then keeps Full access.`
+  const recipientEmail = params.recipientEmail?.trim() || undefined
+  const expiresDays =
+    typeof params.expiresDays === 'number' && params.expiresDays > 0
+      ? Math.round(params.expiresDays)
+      : 7
+  const baseUrl = resolveAppUrl(params.appUrl)
+  const safeActionUrl = safeHttpUrl(params.actionUrl) ?? baseUrl
+
+  return {
+    fromOwner,
+    title,
+    subject,
+    headline: subject,
+    detail,
+    recipientEmail,
+    ctaLabel: 'Review transfer',
+    expiresDays,
+    baseUrl,
+    safeActionUrl,
+    preheader: detail,
+    footerReason: `You received this email because ${fromOwner} offered to transfer ownership of "${title}" to you on ${APP_NAME}.`
+  }
+}
+
+export function renderOwnershipTransferHtml(
+  params: OwnershipTransferEmailParams,
+  view: NormalizedOwnershipTransferView = resolveOwnershipTransferView(params)
+): string {
+  return renderTransactionalCard(
+    'ownership-transfer',
+    {
+      fromOwnerName: view.fromOwner,
+      fromOwnerAvatarUrl: params.fromOwnerAvatarUrl,
+      headline: view.headline,
+      detail: view.detail,
+      recipientEmail: view.recipientEmail,
+      ctaLabel: view.ctaLabel,
+      actionUrl: view.safeActionUrl,
+      expiresDays: view.expiresDays
+    },
+    params,
+    { ...view, headerMeta: 'Ownership transfer' }
+  )
+}
+
+/** Normalizes ownership-transfer status (accepted, declined, cancelled) fields for HTML and text. */
+export function resolveOwnershipTransferStatusView(
+  params: OwnershipTransferStatusEmailParams
+): NormalizedOwnershipTransferStatusView {
+  const actor = params.actorName.trim() || 'Someone'
+  const title = params.documentTitle.trim() || 'Untitled document'
+  const baseUrl = resolveAppUrl(params.appUrl)
+  const safeActionUrl = safeHttpUrl(params.actionUrl)
+
+  if (params.status === 'accepted') {
+    const subject = `${actor} accepted ownership of "${title}"`
+    const detail = `You now have Full access to "${title}".`
+    return {
+      status: 'accepted',
+      actor,
+      title,
+      subject,
+      headline: subject,
+      detail,
+      ctaLabel: safeActionUrl ? 'Open document' : undefined,
+      safeActionUrl,
+      baseUrl,
+      preheader: detail,
+      headerMeta: 'Ownership transferred',
+      footerReason: `You received this email because you transferred ownership of "${title}" on ${APP_NAME}.`
+    }
+  }
+
+  if (params.status === 'declined') {
+    const subject = `${actor} declined ownership of "${title}"`
+    const detail = `You remain the owner of "${title}".`
+    return {
+      status: 'declined',
+      actor,
+      title,
+      subject,
+      headline: subject,
+      detail,
+      ctaLabel: safeActionUrl ? 'Open document' : undefined,
+      safeActionUrl,
+      baseUrl,
+      preheader: detail,
+      headerMeta: 'Ownership transfer',
+      footerReason: `You received this email because you offered to transfer ownership of "${title}" on ${APP_NAME}.`
+    }
+  }
+
+  const subject = `${actor} cancelled the ownership transfer for "${title}"`
+  const detail = 'This transfer offer is no longer active. No action is needed.'
+  return {
+    status: 'cancelled',
+    actor,
+    title,
+    subject,
+    headline: subject,
+    detail,
+    ctaLabel: safeActionUrl ? 'Open document' : undefined,
+    safeActionUrl,
+    baseUrl,
+    preheader: detail,
+    headerMeta: 'Ownership transfer',
+    footerReason: `You received this email because an ownership transfer for "${title}" was cancelled on ${APP_NAME}.`
+  }
+}
+
+export function renderOwnershipTransferStatusHtml(
+  params: OwnershipTransferStatusEmailParams,
+  view: NormalizedOwnershipTransferStatusView = resolveOwnershipTransferStatusView(params)
+): string {
+  return renderTransactionalCard(
+    'ownership-transfer-status',
+    {
+      actorName: view.actor,
+      actorAvatarUrl: params.actorAvatarUrl,
+      headline: view.headline,
+      detail: view.detail,
+      ctaLabel: view.ctaLabel,
+      actionUrl: view.safeActionUrl
+    },
+    params,
+    view
   )
 }
 

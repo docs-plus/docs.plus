@@ -8,9 +8,17 @@ import { type DigestFitParams, fitDigestDocumentsCore } from './digestFit'
 import { type DigestBlock, walkDigest } from './digestWalk'
 import {
   getEmailSubject,
+  renderAccessRequestHtml,
+  renderAccessRequestOutcomeHtml,
   renderDigestEmail,
   renderDocumentInviteHtml,
-  resolveDocumentInviteView
+  renderOwnershipTransferHtml,
+  renderOwnershipTransferStatusHtml,
+  resolveAccessRequestOutcomeView,
+  resolveAccessRequestView,
+  resolveDocumentInviteView,
+  resolveOwnershipTransferStatusView,
+  resolveOwnershipTransferView
 } from './engine'
 import {
   DIGEST_PREVIEW_CHARS,
@@ -23,12 +31,17 @@ import {
 } from './helpers'
 import { LEGAL_OPERATOR, LEGAL_POSTAL_ADDRESS, LEGAL_REASON, resolveAppUrl } from './tokens'
 import type {
+  AccessRequestEmailParams,
+  AccessRequestOutcomeEmailParams,
   DigestChangeRun,
   DigestDocument,
   DigestFrequency,
   DocumentInviteEmail,
   DocumentInviteEmailParams,
-  NotificationType
+  NotificationType,
+  OwnershipTransferEmailParams,
+  OwnershipTransferStatusEmailParams,
+  RenderedEmail
 } from './types'
 
 // Plain text has no colour, so markers keep removed and added words apart.
@@ -102,32 +115,127 @@ Privacy: ${baseUrl}/privacy
 `.trim()
 }
 
-/** Builds HTML, plain text, and subject for a document invitation or instant share email. */
-export function buildDocumentInviteEmail(params: DocumentInviteEmailParams): DocumentInviteEmail {
-  const view = resolveDocumentInviteView(params)
-  const html = renderDocumentInviteHtml(params, view)
-
-  const lines = [
-    view.subject,
-    '',
-    `Access level: ${view.roleLabel}`,
-    ...(view.cleanNote ? ['', `"${truncate(view.cleanNote, 500)}"`] : []),
-    '',
-    `${view.ctaLabel}: ${view.safeActionUrl}`,
-    ...(view.expiresDays
-      ? [
-          '',
-          `This invitation expires in ${view.expiresDays} ${view.expiresDays === 1 ? 'day' : 'days'}.`
-        ]
-      : []),
+function withTransactionalFooter(
+  lines: string[],
+  view: { footerReason: string; baseUrl: string }
+): string {
+  return [
+    ...lines,
     '',
     '---',
     view.footerReason,
     `${LEGAL_OPERATOR}, ${LEGAL_POSTAL_ADDRESS}`,
     `Privacy: ${view.baseUrl}/privacy`
-  ]
+  ].join('\n')
+}
 
-  return { subject: view.subject, html, text: lines.join('\n') }
+/** Builds HTML, plain text, and subject for a document invitation or instant share email. */
+export function buildDocumentInviteEmail(params: DocumentInviteEmailParams): DocumentInviteEmail {
+  const view = resolveDocumentInviteView(params)
+  const html = renderDocumentInviteHtml(params, view)
+  const text = withTransactionalFooter(
+    [
+      view.subject,
+      '',
+      `Access level: ${view.roleLabel}`,
+      ...(view.cleanNote ? ['', `"${truncate(view.cleanNote, 500)}"`] : []),
+      '',
+      `${view.ctaLabel}: ${view.safeActionUrl}`,
+      ...(view.expiresDays
+        ? [
+            '',
+            `This invitation expires in ${view.expiresDays} ${view.expiresDays === 1 ? 'day' : 'days'}.`
+          ]
+        : [])
+    ],
+    view
+  )
+
+  return { subject: view.subject, html, text }
+}
+
+/** Builds HTML, plain text, and subject for a manager access-request email. */
+export function buildAccessRequestEmail(params: AccessRequestEmailParams): RenderedEmail {
+  const view = resolveAccessRequestView(params)
+  const html = renderAccessRequestHtml(params, view)
+  const text = withTransactionalFooter(
+    [
+      view.subject,
+      ...(view.requesterEmail ? [`From: ${view.requester} (${view.requesterEmail})`] : []),
+      '',
+      `Requested access: ${view.roleLabel}`,
+      ...(view.cleanNote ? ['', `"${truncate(view.cleanNote, 500)}"`] : []),
+      '',
+      `${view.ctaLabel}: ${view.safeActionUrl}`
+    ],
+    view
+  )
+
+  return { subject: view.subject, html, text }
+}
+
+/** Builds HTML, plain text, and subject for an approved or declined access request. */
+export function buildAccessRequestOutcomeEmail(
+  params: AccessRequestOutcomeEmailParams
+): RenderedEmail {
+  const view = resolveAccessRequestOutcomeView(params)
+  const html = renderAccessRequestOutcomeHtml(params, view)
+  const text = withTransactionalFooter(
+    [
+      view.subject,
+      '',
+      ...(view.roleLabel ? [`Access level: ${view.roleLabel}`] : []),
+      ...(view.detail ? [view.detail] : []),
+      ...(view.ctaLabel && view.safeActionUrl
+        ? ['', `${view.ctaLabel}: ${view.safeActionUrl}`]
+        : [])
+    ],
+    view
+  )
+
+  return { subject: view.subject, html, text }
+}
+
+/** Builds HTML, plain text, and subject for an ownership-transfer offer email. */
+export function buildOwnershipTransferEmail(params: OwnershipTransferEmailParams): RenderedEmail {
+  const view = resolveOwnershipTransferView(params)
+  const html = renderOwnershipTransferHtml(params, view)
+  const text = withTransactionalFooter(
+    [
+      view.subject,
+      '',
+      view.detail,
+      ...(view.recipientEmail ? [`Sign in with ${view.recipientEmail} to accept or decline.`] : []),
+      '',
+      `${view.ctaLabel}: ${view.safeActionUrl}`,
+      '',
+      `This transfer offer expires in ${view.expiresDays} ${view.expiresDays === 1 ? 'day' : 'days'}.`
+    ],
+    view
+  )
+
+  return { subject: view.subject, html, text }
+}
+
+/** Builds HTML, plain text, and subject for accepted, declined, or cancelled transfer emails. */
+export function buildOwnershipTransferStatusEmail(
+  params: OwnershipTransferStatusEmailParams
+): RenderedEmail {
+  const view = resolveOwnershipTransferStatusView(params)
+  const html = renderOwnershipTransferStatusHtml(params, view)
+  const text = withTransactionalFooter(
+    [
+      view.subject,
+      '',
+      view.detail,
+      ...(view.ctaLabel && view.safeActionUrl
+        ? ['', `${view.ctaLabel}: ${view.safeActionUrl}`]
+        : [])
+    ],
+    view
+  )
+
+  return { subject: view.subject, html, text }
 }
 
 export function buildNewDocumentEmailText(params: {

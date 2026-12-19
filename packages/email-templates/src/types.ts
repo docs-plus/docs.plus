@@ -122,11 +122,13 @@ export interface DocumentInviteEmailParams {
   year?: number
 }
 
-export interface DocumentInviteEmail {
+export interface RenderedEmail {
   subject: string
   html: string
   text: string
 }
+
+export type DocumentInviteEmail = RenderedEmail
 
 export interface NormalizedDocumentInviteView {
   inviter: string
@@ -140,5 +142,133 @@ export interface NormalizedDocumentInviteView {
   baseUrl: string
   safeActionUrl: string
   preheader: string
+  footerReason: string
+}
+
+export type AccessRequestEmailRole = 'edit' | 'comment' | 'view'
+
+export interface AccessRequestEmailParams {
+  requesterName: string
+  requesterEmail?: string
+  requesterAvatarUrl?: string
+  documentTitle: string
+  requestedRole: AccessRequestEmailRole
+  actionUrl: string
+  note?: string
+  appUrl?: string
+  supabaseUrl?: string
+  year?: number
+}
+
+export interface NormalizedAccessRequestView {
+  requester: string
+  requesterEmail: string | undefined
+  title: string
+  roleLabel: string
+  subject: string
+  headline: string
+  ctaLabel: string
+  cleanNote: string
+  baseUrl: string
+  safeActionUrl: string
+  preheader: string
+  footerReason: string
+}
+
+export type AccessRequestOutcome = 'approved' | 'declined'
+
+export type AccessRequestOutcomeEmailParams =
+  | {
+      outcome: 'approved'
+      documentTitle: string
+      grantedRole: InviteEmailRole
+      actionUrl: string
+      responderName?: string
+      responderAvatarUrl?: string
+      appUrl?: string
+      supabaseUrl?: string
+      year?: number
+    }
+  | {
+      outcome: 'declined'
+      documentTitle: string
+      cooldownDays?: number
+      actionUrl?: string
+      responderName?: string
+      responderAvatarUrl?: string
+      appUrl?: string
+      supabaseUrl?: string
+      year?: number
+    }
+
+export interface NormalizedAccessRequestOutcomeView {
+  outcome: AccessRequestOutcome
+  responder: string | undefined
+  title: string
+  roleLabel: string | undefined
+  subject: string
+  headline: string
+  detail: string | undefined
+  ctaLabel: string | undefined
+  safeActionUrl: string | undefined
+  baseUrl: string
+  preheader: string
+  headerMeta: string
+  footerReason: string
+}
+
+export interface OwnershipTransferEmailParams {
+  fromOwnerName: string
+  fromOwnerAvatarUrl?: string
+  documentTitle: string
+  /** Transfer invite URL carrying the `/invite#dpt_...` fragment (email-only). */
+  actionUrl: string
+  recipientEmail?: string
+  expiresDays?: number
+  appUrl?: string
+  supabaseUrl?: string
+  year?: number
+}
+
+export interface NormalizedOwnershipTransferView {
+  fromOwner: string
+  title: string
+  subject: string
+  headline: string
+  detail: string
+  recipientEmail: string | undefined
+  ctaLabel: string
+  expiresDays: number
+  baseUrl: string
+  safeActionUrl: string
+  preheader: string
+  footerReason: string
+}
+
+export type OwnershipTransferStatus = 'accepted' | 'declined' | 'cancelled'
+
+export interface OwnershipTransferStatusEmailParams {
+  status: OwnershipTransferStatus
+  actorName: string
+  actorAvatarUrl?: string
+  documentTitle: string
+  actionUrl?: string
+  appUrl?: string
+  supabaseUrl?: string
+  year?: number
+}
+
+export interface NormalizedOwnershipTransferStatusView {
+  status: OwnershipTransferStatus
+  actor: string
+  title: string
+  subject: string
+  headline: string
+  detail: string
+  ctaLabel: string | undefined
+  safeActionUrl: string | undefined
+  baseUrl: string
+  preheader: string
+  headerMeta: string
   footerReason: string
 }
