@@ -10,6 +10,10 @@ This package is private and ships inside docs.plus, so each heading names the do
 
 ## [Unreleased]
 
+### Added
+
+- Adds four sharing email templates and builders (`buildAccessRequestEmail`, `buildAccessRequestOutcomeEmail`, `buildOwnershipTransferEmail`, and `buildOwnershipTransferStatusEmail`) matching `document-invite.eta` legal footer tokens and safe URL rules. Preserves `/invite#dpt_…` fragments verbatim in HTML and plain text ([#830](https://github.com/docs-plus/docs.plus/issues/830), [#834](https://github.com/docs-plus/docs.plus/issues/834)).
+
 ## [2.4.0] — 2026-12-11
 
 ### Added

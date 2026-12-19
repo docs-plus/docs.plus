@@ -10,6 +10,10 @@ This app is private and ships inside docs.plus, so each heading names the docs.p
 
 ## [Unreleased]
 
+### Added
+
+- Adds the **Connected apps** column to `UserDirectoryTab` and section to `UserDrawer`, backed by `GET /api/admin/users/connected-apps` ([#573](https://github.com/docs-plus/docs.plus/issues/573)). Reuses `lib/adminConnectedApps.ts`, `ConnectedAppsBadges` (`badges` and `list` variants), and `afterUserErased` cache invalidation.
+
 ### Changed
 
 - Switches `API_URL` in `constants/config.ts` to default to `''` outside development and trims trailing slashes so same-origin `/api/admin` paths work without CORS preflights. Moves `NEXT_PUBLIC_API_URL` below dependency install in `docker/Dockerfile.bun` to preserve build cache ([#889](https://github.com/docs-plus/docs.plus/issues/889)).
@@ -31,6 +35,7 @@ This app is private and ships inside docs.plus, so each heading names the docs.p
 - Centralizes cross-domain React Query invalidation in `services/adminCache.ts`, closing stale-cache gaps across Documents, Users, Delivery, and Overview mutations.
 - Replaces `stores/uiStore.ts` with zero-Zustand `lib/adminTheme.ts` (`THEME_BOOT_SCRIPT`, `useAdminTheme` via `useSyncExternalStore`, cross-tab storage sync) and removes theme logic from `AuthGuard`.
 - Consolidates document lock rules, refusal copy, and `isPrivate` dialog notices into pure `lib/adminDocumentAccess.ts` (`projectAdminPadAccess`, `projectAdminFlagDialog`), and adds `"bun-types"` to `tsconfig.json` for `bun test src/`.
+- Parameterizes `lib/supabase.ts` with `Database` from `@docs.plus/supabase_back/types` and copies `packages/supabase/types` in `docker/Dockerfile.bun`.
 
 ## [2.4.0] — 2026-12-11
 

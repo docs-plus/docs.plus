@@ -10,14 +10,31 @@ This package is private and ships inside docs.plus, so each heading names the do
 
 ## [Unreleased]
 
+### Added
+
+- `20261219100000_admin_user_connected_apps.sql` adds `service_role`-only `public.admin_get_user_connected_apps()` (`scripts/33-admin-connected-apps.sql`) returning active OAuth grants per user or `NULL` when OAuth tables are absent ([#573](https://github.com/docs-plus/docs.plus/issues/573)).
+- `20261219110000_message_agent_provenance.sql` adds `public.message_agent_provenance` (`scripts/05-1-message_agent_provenance.sql`), zero-oracle RLS helper `internal.can_read_message_agent_provenance`, `show_ai_labels`/`mask_ai_app_name` preference keys, and `app_brand` projection across all five chat read RPCs ([#899](https://github.com/docs-plus/docs.plus/issues/899)).
+- `20261219120000_document_chat_moderation.sql` adds `public.document_chat_bans` (`scripts/03-4-document_chat_bans.sql`), `public.moderator_hide_message` (listed in `29-lint-hardening.sql` §6 and `check-grants.sql`), ban checks in all three write-gate helpers plus `join_workspace`, and `purge_document_footprint` cleanup ([#832](https://github.com/docs-plus/docs.plus/issues/832)).
+- `20261219130000_add_access_request_enum_value.sql` and `20261219130100_access_request_and_invitation_unread_counts.sql` add `'access_request'` to `public.notification_category` and count `'access_request'` and `'invitation'` in `direct_unread_count` across `get_unread_notif_counts` and `get_unread_counts_by_workspace`. Paired with `scripts/`, regenerated `seed.sql` and `apps/webapp/src/types/supabase.ts`, and three new pgTAP suites ([#830](https://github.com/docs-plus/docs.plus/issues/830), [#834](https://github.com/docs-plus/docs.plus/issues/834)).
+
 ### Fixed
 
 - `20261218075000_content_change_carrier_rearm.sql` updates `notify_document_content_change` (`scripts/10-func-notifications.sql`) to ignore unread `content_change` carriers whose `email_queue` row has left `pending`, enforces a 2-hour per-document floor in `queue_email_notification` (`scripts/07-5-email-notifications-pgmq.sql`), and regenerates `seed.sql` ([#451](https://github.com/docs-plus/docs.plus/issues/451)).
 - `20261218100000_admin_user_list_and_anon_preview_fixes.sql` updates `public.list_admin_users` (`scripts/22-user-retention.sql`) to escape `\`, `%`, and `_` in search queries and match `email_bounces` with `eb.email = lower(u.email)`. Preserves deterministic outer `order by p.rn asc` after `left join push_flags`. Updates `public.list_ghost_accounts` (`scripts/28-ghost-accounts-audit.sql`) to support `p_ghost_type = 'all_anonymous'` covering both `anonymous_session` and `stale_anonymous` rows. Keeps `service_role`-only grants and regenerates `seed.sql` ([#894](https://github.com/docs-plus/docs.plus/issues/894)).
+- `20261219150000_consolidate_hydrated_messages_and_salience.sql` adds `internal.hydrated_messages` (`security_invoker = true`, initplan `(select auth.uid())`) across all five chat read RPCs. Drops `public.user_details_json(public.users)` after inlining `get_user_bookmarks` (removing the PostgREST `ComputedFields` `42501` leak), and adds `internal.notification_salience()` mapping all 10 `notification_category` values (fixing `'direct_message'` unread counts).
 
 ### Migration
 
 - Push `20261218075000_content_change_carrier_rearm.sql` and `20261218100000_admin_user_list_and_anon_preview_fixes.sql` (`bunx supabase db push --linked`) and verify `packages/supabase/scripts/check-grants.sql` returns `0` rows before deploying the `@docs.plus/admin-dashboard` build that sends `ghostType: 'all_anonymous'` ([#451](https://github.com/docs-plus/docs.plus/issues/451), [#894](https://github.com/docs-plus/docs.plus/issues/894)).
+- Push `20261219100000` through `20261219150000` in timestamp order (`20261219130000` ahead of `20261219130100`). Verify `packages/supabase/scripts/check-grants.sql` returns `0` rows ([#573](https://github.com/docs-plus/docs.plus/issues/573), [#830](https://github.com/docs-plus/docs.plus/issues/830), [#832](https://github.com/docs-plus/docs.plus/issues/832), [#834](https://github.com/docs-plus/docs.plus/issues/834), [#899](https://github.com/docs-plus/docs.plus/issues/899)).
+
+### Documentation
+
+- Codifies the four parked Supabase query optimizations (`cron-2`, `cron-4`, `RT-2`, `P2`) and measured do-not-repropose traps (`RT-4`, `P3`, `Q-1`) in `packages/supabase/CLAUDE.md` ([#326](https://github.com/docs-plus/docs.plus/issues/326)).
+
+### Internal
+
+- Moves generated `Database` types to `packages/supabase/types/database.ts` (`@docs.plus/supabase_back/types`) and adds a read-only `check-grants.sql` 0-row gate to `.github/workflows/supabase-policies.yml`. Widens `check-functions-parity.ts` and `check-grant-allowlists.ts` (five Private clauses, four chat-ban clauses, `hydrated_messages`, and `notification_salience`).
 
 ## [2.4.0] — 2026-12-11
 

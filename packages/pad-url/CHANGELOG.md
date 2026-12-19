@@ -10,6 +10,10 @@ This package is private and ships inside docs.plus, so each heading names the do
 
 ## [Unreleased]
 
+### Added
+
+- Adds the `{ kind: 'slugRenamed', slug }` navigation target in `padUrlCore` (`routerReplace`, preserving filter segments, query, and hash). Keeps server-only rename reservations (`admin`, `settings`, `notifications`) outside `RESERVED_SLUGS` ([#619](https://github.com/docs-plus/docs.plus/issues/619)).
+
 ## [2.4.0] — 2026-12-11
 
 ### Added
