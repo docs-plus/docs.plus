@@ -671,6 +671,16 @@ export interface GhostCleanupResult {
   remaining: number
 }
 
+export interface UserConnectedApp {
+  name: string
+  origins: string[]
+}
+
+export interface UserConnectedApps {
+  available: boolean
+  users: Record<string, UserConnectedApp[]>
+}
+
 export interface McpUsage {
   available: boolean
   totalCalls: number

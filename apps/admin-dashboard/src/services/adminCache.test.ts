@@ -22,6 +22,7 @@ const SEEDED_KEYS: Record<string, QueryKey> = {
   staleList: ['admin', 'documents', 'stale-list', { page: 1 }],
   mediaStorage: ['admin', 'documents', 'media-storage', { page: 1 }],
   usersDirectory: ['admin', 'users', 'directory', { page: 1 }],
+  connectedApps: ['admin', 'users', 'connected-apps'],
   userDetail1: ['admin', 'users', 'detail', 'user-1'],
   userDetail2: ['admin', 'users', 'detail', 'user-2'],
   ghostSummary: ['admin', 'users', 'ghost-summary', 7],
@@ -150,6 +151,7 @@ describe('adminCache domain invalidations', () => {
       invalidated: [
         'userDetail1',
         'usersDirectory',
+        'connectedApps',
         'ghostSummary',
         'ghostAccounts',
         'deliverySummary',
@@ -169,6 +171,7 @@ describe('adminCache domain invalidations', () => {
         'userDetail1',
         'userDetail2',
         'usersDirectory',
+        'connectedApps',
         'ghostSummary',
         'ghostAccounts',
         'deliverySummary',

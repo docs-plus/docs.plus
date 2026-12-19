@@ -6,11 +6,13 @@ import { LuShield, LuShieldOff, LuTrash2 } from 'react-icons/lu'
 
 import { Avatar } from '@/components/ui/Avatar'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
+import { ConnectedAppsBadges } from '@/components/ui/ConnectedAppsBadges'
 import { CopyButton } from '@/components/ui/CopyButton'
 import { Drawer } from '@/components/ui/Drawer'
 import { ErrorBanner } from '@/components/ui/ErrorBanner'
 import { Loading } from '@/components/ui/Loading'
 import { useAdminAuth } from '@/contexts/AdminAuthContext'
+import { resolveUserConnectedApps, useUserConnectedApps } from '@/lib/adminConnectedApps'
 import { afterAdminRoleChanged, afterUserErased } from '@/services/adminCache'
 import { deleteUserAccount, fetchUserDetail, setAdminRole } from '@/services/api'
 import { formatBytes, formatDateTime, formatRelative, userLabel } from '@/utils/format'
@@ -31,6 +33,9 @@ export function UserDrawer({ userId, onClose }: UserDrawerProps) {
     queryFn: () => fetchUserDetail(userId as string),
     enabled: Boolean(userId)
   })
+
+  const connectedAppsState = useUserConnectedApps({ enabled: Boolean(userId) })
+  const connectedAppsView = resolveUserConnectedApps(connectedAppsState, userId)
 
   const roleMutation = useMutation({
     mutationFn: ({
@@ -293,6 +298,14 @@ export function UserDrawer({ userId, onClose }: UserDrawerProps) {
                   </ul>
                 </div>
               )}
+            </div>
+
+            <div className="space-y-2">
+              <h3 className="text-sm font-semibold">
+                Connected apps
+                {connectedAppsView.kind === 'apps' ? ` (${connectedAppsView.apps.length})` : ''}
+              </h3>
+              <ConnectedAppsBadges view={connectedAppsView} variant="list" />
             </div>
 
             <div className="border-error/30 bg-error/5 rounded-field space-y-2 border p-3.5">

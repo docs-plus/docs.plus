@@ -29,6 +29,7 @@ import type {
   TestSendResult,
   UnsuppressUserEmailResult,
   User,
+  UserConnectedApps,
   UserDetail
 } from '@/types'
 
@@ -79,6 +80,11 @@ export async function fetchUsers(options: {
 
 export async function fetchUserDetail(userId: string): Promise<UserDetail> {
   return fetchApi(`/api/admin/users/${encodeURIComponent(userId)}`)
+}
+
+export async function fetchUserConnectedApps(): Promise<UserConnectedApps> {
+  const body = await fetchApi<{ data: UserConnectedApps }>('/api/admin/users/connected-apps')
+  return body.data
 }
 
 export async function setAdminRole(

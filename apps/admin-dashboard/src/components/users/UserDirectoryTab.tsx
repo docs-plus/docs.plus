@@ -5,10 +5,13 @@ import { useMemo } from 'react'
 import { SectionCard } from '@/components/cards/SectionCard'
 import { type Column, DataTable } from '@/components/tables/DataTable'
 import { Avatar } from '@/components/ui/Avatar'
+import { ConnectedAppsBadges } from '@/components/ui/ConnectedAppsBadges'
 import { ErrorBanner } from '@/components/ui/ErrorBanner'
 import { NotificationBadges } from '@/components/ui/NotificationBadges'
 import { SearchInput } from '@/components/ui/SearchInput'
+import { Tooltip } from '@/components/ui/Tooltip'
 import { useTableParams } from '@/hooks/useTableParams'
+import { resolveUserConnectedApps, useUserConnectedApps } from '@/lib/adminConnectedApps'
 import { fetchUsers } from '@/services/api'
 import type { User } from '@/types'
 import { formatDate, formatRelative, userLabel } from '@/utils/format'
@@ -57,6 +60,8 @@ export function UserDirectoryTab() {
       }),
     placeholderData: keepPreviousData
   })
+
+  const connectedAppsState = useUserConnectedApps()
 
   const columns: Column<User>[] = useMemo(
     () => [
@@ -142,6 +147,21 @@ export function UserDirectoryTab() {
         )
       },
       {
+        key: 'connected_apps',
+        header: (
+          <Tooltip title="Apps with access: granted and not revoked" placement="bottom">
+            <span
+              tabIndex={0}
+              className="rounded-field focus-visible:ring-primary inline-block outline-none focus-visible:ring-2">
+              Connected apps
+            </span>
+          </Tooltip>
+        ),
+        render: (u) => (
+          <ConnectedAppsBadges view={resolveUserConnectedApps(connectedAppsState, u.id)} />
+        )
+      },
+      {
         key: 'created_at',
         header: 'Joined',
         sortable: true,
@@ -149,7 +169,7 @@ export function UserDirectoryTab() {
         render: (u) => formatDate(u.created_at)
       }
     ],
-    []
+    [connectedAppsState]
   )
 
   return (

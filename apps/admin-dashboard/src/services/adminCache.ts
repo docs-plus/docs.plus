@@ -59,6 +59,7 @@ export function afterUserErased(qc: QueryClient, userId?: string): void {
   invalidateAll(qc, [
     userId ? ['admin', 'users', 'detail', userId] : ['admin', 'users', 'detail'],
     ['admin', 'users', 'directory'],
+    ['admin', 'users', 'connected-apps'],
     ['admin', 'users', 'ghost-summary'],
     ['admin', 'users', 'ghost-accounts'],
     ['admin', 'delivery', 'summary'],
