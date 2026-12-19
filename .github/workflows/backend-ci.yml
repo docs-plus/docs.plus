@@ -96,7 +96,7 @@ jobs:
 
       - name: 🗄️ Apply migrations to the E2E database
         working-directory: apps/hocuspocus.server
-        run: bunx prisma migrate deploy --schema ./prisma/schema.prisma
+        run: bunx prisma@7.10.1 migrate deploy --schema ./prisma/schema.prisma
 
       # The signed-in E2E steps below (document versions, change attribution,
       # document changes, first-edit owner) use this stub. It serves Auth user
