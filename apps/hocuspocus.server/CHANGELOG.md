@@ -60,6 +60,7 @@ This file is the operator and API changelog. The pad product lives in the [root 
 ### Security
 
 - Refactors `api/middleware/adminAuth.ts` into `createAdminAuthMiddleware` with a strict 11-step gate order. Adds per-IP failed-auth pre-checks (`rl-admin-auth-fail`, `60 / 900s`) and pre-upstream JWT `sub`/`exp` and connected-app (`403 CONNECTED_APP_FORBIDDEN`) gates. Runs token verification and `admin_users` lookups in parallel with `GET`/`HEAD` single-flight coalescing (`0 ms` TTL) and outcome-first error evaluation. Recovers from cold Redis and fails closed (`503`) on production mutations when rate limiters are unavailable ([#888](https://github.com/docs-plus/docs.plus/issues/888)).
+- Skips `sendNewDocumentNotification` in `createOwnedDocument` (`modules/mcp/infra/documentStore.ts`) when `isPrivate` is true so Invite only titles and slugs stay out of operator emails.
 
 ### Removed
 

@@ -54,6 +54,7 @@ plus the house order in [`RELEASE_POLICY.md`](../../RELEASE_POLICY.md).
 - Preserves live custom slug renames across SSR prop re-renders (`useYdocAndProvider.ts`) and syncs `ownerProfile` and `storedGrantRole` on ownership adoption (`utils/openPadMetadata.ts`). Aligns the mobile Invite-only Share Publish primary footer CTA (`resolveShareFooterAction`) and unifies duplicate checks (`canRoleDuplicateDocument`).
 - Fixes `?share=requests` arrival during auth hydration and signed-out sign-in handoff (`hooks/useShareQueryArrival.ts`), and preserves query and hash params on push navigation (`services/notifications/navigation.ts`). Adds slug-cache title fallback for workspace-less sharing notifications and batches live `message_agent_provenance` reads in 50-id `.in()` chunks (`MessageViaAiBadge.tsx`).
 - Replaces `user_details != null` inference in `useChannelRealtime` with explicit `source: 'rpc' | 'realtime'` arrival tagging. Simplifies `ItemContent` memo dependencies and wraps `DesktopMessageBody` and `MobileMessageBody` in `React.memo`.
+- Escapes backslashes before pipes in copied Markdown table cells (`copySectionSlice.ts`, CodeQL alert 77).
 
 ### Security
 
