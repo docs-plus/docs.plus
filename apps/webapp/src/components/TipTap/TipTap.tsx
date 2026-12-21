@@ -10,8 +10,6 @@ import { authStore } from '@stores'
 import { Collaboration, isChangeOrigin } from '@tiptap/extension-collaboration'
 import { CollaborationCaret } from '@tiptap/extension-collaboration-caret'
 import { TaskItem, TaskList } from '@tiptap/extension-list'
-import { Subscript } from '@tiptap/extension-subscript'
-import { Superscript } from '@tiptap/extension-superscript'
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table'
 import { Typography } from '@tiptap/extension-typography'
 import { UndoRedo } from '@tiptap/extensions'
@@ -33,7 +31,6 @@ import ts from 'highlight.js/lib/languages/typescript'
 import html from 'highlight.js/lib/languages/xml'
 import yaml from 'highlight.js/lib/languages/yaml'
 import { createLowlight } from 'lowlight'
-import { Marked, type marked } from 'marked'
 import ShortUniqueId from 'short-unique-id'
 import * as Y from 'yjs'
 
@@ -46,10 +43,15 @@ import { HeadingIdRepair } from './extensions/heading-id-repair'
 import { HeadingScale } from './extensions/heading-scale'
 import { HeadingActionsExtension } from './extensions/HeadingActions'
 import { Highlight } from './extensions/highlight'
+import { InlineMarkExit } from './extensions/inline-mark-exit'
 import { MarkdownPaste } from './extensions/markdown-paste'
+import { createSafeMarked } from './extensions/markdown-paste/createSafeMarked'
 import { PadUniqueID } from './extensions/pad-unique-id'
 import { ParagraphStyle } from './extensions/paragraph-style'
 import { SlashMenu } from './extensions/slash-menu'
+import { Subscript } from './extensions/subscript'
+import { Superscript } from './extensions/superscript'
+import { TextColor } from './extensions/text-color'
 import { TitleDocument } from './extensions/title-document'
 import { getHyperlinkPopoverConfig } from './hyperlinkPopovers/getHyperlinkPopoverConfig'
 import { padNavigate } from './hyperlinkPopovers/hrefEventHandler'
@@ -157,10 +159,9 @@ const Editor = ({
       nested: true
     }),
 
-    // One Marked per editor: the shared `marked` keeps every editor's tokenizers,
-    // so each closed pad's Doc and provider stay live (#781). The option is typed
-    // as the callable module export; the manager uses only methods a Marked has.
-    Markdown.configure({ marked: new Marked() as unknown as typeof marked }),
+    // One Marked per editor (#781) with raw block/inline HTML suppressed so browser
+    // Markdown paste matches server allowlist parity.
+    Markdown.configure({ marked: createSafeMarked() }),
 
     TitleDocument.configure({ editable }),
 
@@ -247,7 +248,13 @@ const Editor = ({
     MarkdownPaste,
     // Pad only. The chat composer builds its own extension list and must never gain `/`.
     SlashMenu,
+    // Keep TextColor before Highlight (matching server conversionSchema) so nested
+    // text color + highlight serializes `<span><mark>...</mark></span>` in lockstep.
+    TextColor,
     Highlight,
+    // Priority 105: below SlashMenu (200), above TextColor (104), Highlight (103),
+    // Superscript/Subscript (102), InlineCode (101), and StarterKit (100).
+    InlineMarkExit,
     Typography,
     Table.configure({
       resizable: true

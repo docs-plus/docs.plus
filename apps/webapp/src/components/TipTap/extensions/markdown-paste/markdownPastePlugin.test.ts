@@ -1,15 +1,22 @@
+import { SEMANTIC_HIGHLIGHT_HEX, SEMANTIC_TEXT_COLOR_HEX } from '@docs.plus/doc-diff/semanticColors'
 import { HyperlinkBase } from '@docs.plus/extension-hyperlink'
 import { HyperMultimediaKit } from '@docs.plus/extension-hypermultimedia'
+import { InlineCode } from '@docs.plus/extension-inline-code'
 import { Editor } from '@tiptap/core'
 import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table'
 import { Markdown } from '@tiptap/markdown'
+import { Slice } from '@tiptap/pm/model'
 import StarterKit from '@tiptap/starter-kit'
 import { sanitizeJsonContent } from '@utils/sanitizeContent'
-import { Marked } from 'marked'
 
 import { LegacyLink } from '../../legacyLink'
+import { Highlight } from '../highlight'
+import { Subscript } from '../subscript'
+import { Superscript } from '../superscript'
+import { TextColor } from '../text-color'
 import { TitleDocument } from '../title-document'
+import { createSafeMarked } from './createSafeMarked'
 import { MarkdownPaste } from './index'
 import {
   looksLikeMarkdown,
@@ -43,8 +50,13 @@ const createTestEditor = (options?: { content?: string | object; onContentError?
       TableCell,
       TaskList,
       TaskItem.configure({ nested: true }),
+      InlineCode.extend({ excludes: 'inlineCode code' }),
+      Superscript,
+      Subscript,
+      TextColor,
+      Highlight,
       TitleDocument,
-      Markdown.configure({ marked: new Marked() as never }),
+      Markdown.configure({ marked: createSafeMarked() }),
       MarkdownPaste
     ]
   })
@@ -59,7 +71,7 @@ const dispatchPlainPaste = (editor: Editor, text: string) => {
   const event = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent
   Object.defineProperty(event, 'clipboardData', { value: clipboardData })
 
-  editor.view.someProp('handlePaste', (fn) => fn(editor.view, event, undefined as never))
+  editor.view.someProp('handlePaste', (fn) => fn(editor.view, event, Slice.empty))
   return event
 }
 
@@ -93,7 +105,10 @@ describe('looksLikeMarkdown', () => {
       '![a](b'.repeat(83_000),
       '![](b'.repeat(99_000),
       '[a](https://x'.repeat(38_000),
-      '[a](https://en.wikipedia.org/wiki/Foo_('.repeat(10_000)
+      '[a](https://en.wikipedia.org/wiki/Foo_('.repeat(10_000),
+      '==' + 'a'.repeat(100_000),
+      '==a\n'.repeat(30_000),
+      '<mark data-color="unknown">'.repeat(2_500)
     ]
 
     for (const sample of samples) {
@@ -133,6 +148,31 @@ describe('looksLikeMarkdown', () => {
     expect(looksLikeMarkdown('- name: web\n- name: db\n\n---\n\n- name: cache').score).toBeLessThan(
       6
     )
+  })
+
+  it('detects allowlisted semantic color tags immediately and ==highlight== at weight 2 without tripping on ===', () => {
+    const tag = looksLikeMarkdown('<mark data-color="red">Blocked</mark>')
+    expect(tag.matches).toContain('semanticColorTag')
+    expect(tag.score).toBeGreaterThanOrEqual(6)
+
+    const textTag = looksLikeMarkdown('<span data-text-color="blue">Info</span>')
+    expect(textTag.matches).toContain('semanticColorTag')
+    expect(textTag.score).toBeGreaterThanOrEqual(6)
+
+    expect(looksLikeMarkdown('<span style="color:red">bad</span>').matches).not.toContain(
+      'semanticColorTag'
+    )
+    expect(looksLikeMarkdown('<mark data-color="bad">x</mark>').matches).not.toContain(
+      'semanticColorTag'
+    )
+    expect(looksLikeMarkdown('<mark data-color="red\'>x</mark>').matches).not.toContain(
+      'semanticColorTag'
+    )
+
+    expect(looksLikeMarkdown('==important==').matches).toContain('highlight')
+    expect(looksLikeMarkdown('==important==').score).toBe(2)
+    expect(looksLikeMarkdown('a === b').matches).not.toContain('highlight')
+    expect(looksLikeMarkdown('a == b').matches).not.toContain('highlight')
   })
 })
 
@@ -324,5 +364,151 @@ describe('MarkdownPaste integration with enableContentCheck and LegacyLink', () 
     expect(() => editor.state.doc.check()).not.toThrow()
 
     editor.destroy()
+  })
+
+  it('parses semantic colors, highlights, sup/sub, nested combos, and standalone colored tags while failing closed on hostile HTML', () => {
+    const onContentError = jest.fn()
+    const editor = createTestEditor({ onContentError })
+
+    const collectTextMarks = () => {
+      const spans: Array<{ text: string; marks: Array<{ type: string; color?: unknown }> }> = []
+      editor.state.doc.descendants((node) => {
+        if (node.isText) {
+          spans.push({
+            text: node.text ?? '',
+            marks: node.marks.map((m) =>
+              m.attrs?.color !== undefined
+                ? { type: m.type.name, color: m.attrs.color }
+                : { type: m.type.name }
+            )
+          })
+        }
+      })
+      return spans
+    }
+
+    try {
+      // 1. Rich Markdown block with ==default==, <mark data-color>, <span data-text-color>, <sub>, <sup>, and nested combo
+      editor.commands.selectAll()
+      dispatchPlainPaste(
+        editor,
+        [
+          '# Status',
+          '',
+          '==default== <mark data-color="red">red</mark> <span data-text-color="blue">blue</span> H<sub>2</sub>O x<sup>2</sup> <sup>`x`</sup> <sub>`y`</sub> <https://docs.plus> <span data-text-color="purple"><mark data-color="yellow">**combo**</mark></span>'
+        ].join('\n')
+      )
+
+      expect(onContentError).not.toHaveBeenCalled()
+      expect(() => editor.state.doc.check()).not.toThrow()
+
+      const spans = collectTextMarks()
+      expect(spans).toContainEqual({
+        text: 'default',
+        marks: [{ type: 'highlight', color: null }]
+      })
+      expect(spans).toContainEqual({
+        text: 'red',
+        marks: [{ type: 'highlight', color: 'red' }]
+      })
+      expect(spans).toContainEqual({
+        text: 'blue',
+        marks: [{ type: 'textStyle', color: 'blue' }]
+      })
+      expect(spans).toContainEqual({
+        text: '2',
+        marks: [{ type: 'subscript' }]
+      })
+      expect(spans).toContainEqual({
+        text: '2',
+        marks: [{ type: 'superscript' }]
+      })
+      expect(spans.find((s) => s.text === 'https://docs.plus')?.marks).toContainEqual({
+        type: 'hyperlink'
+      })
+
+      const comboSpan = spans.find((s) => s.text === 'combo')
+      expect(comboSpan?.marks).toEqual(
+        expect.arrayContaining([
+          { type: 'textStyle', color: 'purple' },
+          { type: 'highlight', color: 'yellow' },
+          { type: 'bold' }
+        ])
+      )
+
+      // Client `getMarkdown()` round-trips in lockstep with server `markdownExport.ts`
+      // including `sup`/`sub` strictly nesting outside `InlineCode`.
+      const exported = editor.getMarkdown()
+      expect(exported).toContain('==default==')
+      expect(exported).toContain('<mark data-color="red">red</mark>')
+      expect(exported).toContain('<span data-text-color="blue">blue</span>')
+      expect(exported).toContain('H<sub>2</sub>O')
+      expect(exported).toContain('x<sup>2</sup>')
+      expect(exported).toContain('<sup>`x`</sup>')
+      expect(exported).toContain('<sub>`y`</sub>')
+      expect(exported).toContain(
+        '<span data-text-color="purple"><mark data-color="yellow">**combo**</mark></span>'
+      )
+
+      // 2. Single standalone semantic color line pastes directly into real highlight mark
+      editor.commands.setContent('<h1>Title</h1><p></p>')
+      const paraPos = editor.state.doc.child(0).nodeSize + 1
+      editor.commands.setTextSelection(paraPos)
+      const standaloneEvent = dispatchPlainPaste(editor, '<mark data-color="red">Blocked</mark>')
+      expect(standaloneEvent.defaultPrevented).toBe(true)
+      expect(onContentError).not.toHaveBeenCalled()
+      expect(collectTextMarks()).toContainEqual({
+        text: 'Blocked',
+        marks: [{ type: 'highlight', color: 'red' }]
+      })
+
+      // 3. Adversarial inline HTML and CommonMark Type 6 & 7 HTML blocks fail closed with zero marks
+      //    (including real semantic palette hexes, uppercase tags, quoted `<`, and extra attributes).
+      editor.commands.selectAll()
+      const unsafeEvent = dispatchPlainPaste(
+        editor,
+        [
+          '# Safe',
+          '',
+          '## Details',
+          '',
+          `<span style="color:red">bad</span> <span style="color:${SEMANTIC_TEXT_COLOR_HEX.red}">hex</span> <mark data-color="bad">x</mark> <MARK data-color="red">upper</MARK> <mark data-color="red" onclick="alert(1)">y</mark> <mark data-color="red" title="a<b">q</mark> <sup onclick="alert(1)">z</sup>`,
+          '',
+          `<span style="color:${SEMANTIC_TEXT_COLOR_HEX.red}">\ninjected\n</span>`,
+          '',
+          `<div><mark style="background-color:${SEMANTIC_HIGHLIGHT_HEX.red}">x</mark></div>`,
+          '',
+          '<mark data-color="red" onclick="alert(1)">\ninjected\n</mark>',
+          '',
+          '<sup onclick="alert(1)">\nx\n</sup>'
+        ].join('\n')
+      )
+      expect(unsafeEvent.defaultPrevented).toBe(true)
+      expect(onContentError).not.toHaveBeenCalled()
+      expect(() => editor.state.doc.check()).not.toThrow()
+      expect(editor.state.doc.firstChild?.textContent).toBe('Safe')
+
+      const unsafeMarks = collectTextMarks().flatMap((s) => s.marks.map((m) => m.type))
+      expect(unsafeMarks).not.toContain('textStyle')
+      expect(unsafeMarks).not.toContain('highlight')
+      expect(unsafeMarks).not.toContain('superscript')
+      expect(unsafeMarks).not.toContain('subscript')
+
+      // 4. Unclosed tails, 12,000-tag floods, and deep alternating <sup><sub> stay fast & linear
+      const t0 = performance.now()
+      const tailMark = editor.markdown?.parse(`# T\n\n## S\n\n<mark ${'a'.repeat(60)}`)
+      const tailSpan = editor.markdown?.parse(`# T\n\n## S\n\n<span ${'a'.repeat(60)}`)
+      const supFlood = editor.markdown?.parse('<sup>'.repeat(12_000))
+      const deepJson = editor.markdown?.parse(
+        `${'<sup><sub>'.repeat(200)}deep${'</sub></sup>'.repeat(200)}`
+      )
+      expect(performance.now() - t0).toBeLessThan(150)
+      expect(tailMark).toBeDefined()
+      expect(tailSpan).toBeDefined()
+      expect(supFlood).toBeDefined()
+      expect(deepJson).toBeDefined()
+    } finally {
+      editor.destroy()
+    }
   })
 })

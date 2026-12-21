@@ -2,14 +2,28 @@
 @use './chat-editor';
 @use './components/document-shell';
 
+$semantic-prose-colors: 'gray', 'red', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink';
+
 .ProseMirror {
-  /* TipTap Highlight — inline `background-color` on <mark> would ignore theme; force accent tint */
+  /* TipTap Highlight — semantic `data-color` keys resolve to `--prose-bg-*`; untyped or unknown
+     legacy `<mark>` falls back to the default warm accent tint. No `!important` so nested
+     `[data-text-color]` wins in both `<mark><span data-text-color>` and `<span data-text-color><mark>`. */
   mark {
-    background-color: color-mix(in oklch, var(--color-accent) 40%, transparent) !important;
-    color: inherit !important;
+    background-color: color-mix(in oklch, var(--color-accent) 40%, transparent);
+    color: inherit;
     border-radius: 0.2em;
     box-decoration-break: clone;
     padding: 0.05em 0;
+  }
+
+  @each $hue in $semantic-prose-colors {
+    mark[data-color='#{$hue}'] {
+      background-color: var(--prose-bg-#{$hue});
+    }
+
+    [data-text-color='#{$hue}'] {
+      color: var(--prose-fg-#{$hue});
+    }
   }
 
   .mention,

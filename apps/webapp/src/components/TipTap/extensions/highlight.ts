@@ -1,24 +1,29 @@
-import type {
-  JSONContent,
-  MarkdownLexerConfiguration,
-  MarkdownParseHelpers,
-  MarkdownRendererHelpers,
-  MarkdownToken,
-  RenderContext
-} from '@tiptap/core'
+import { createSemanticMarkdownHooks } from '@docs.plus/doc-diff/inlineMarkdownTags'
+import { hexToSemanticHighlight, isSemanticDocColor } from '@docs.plus/doc-diff/semanticColors'
 import { Highlight as BaseHighlight } from '@tiptap/extension-highlight'
 
 // Hex or a numeric rgb()/rgba(), as `style.backgroundColor` serializes it.
-// Anything else could smuggle extra declarations into `style`.
+// Kept for backwards compatibility with legacy stored hex/rgb values; semantic keys
+// render via `[data-color="<hue>"]` with zero inline `style`.
 const SAFE_COLOR = /^(#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|rgba?\([\d\s.,]+\))$/i
 
-const safeColor = (value: unknown): string | null =>
-  typeof value === 'string' && SAFE_COLOR.test(value.trim()) ? value.trim() : null
+const parseHighlightColor = (value: unknown): string | null => {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  if (isSemanticDocColor(trimmed)) return trimmed
+  const semantic = hexToSemanticHighlight(trimmed)
+  if (semantic) return semantic
+  return SAFE_COLOR.test(trimmed) ? trimmed : null
+}
 
 /**
- * docs.plus Highlight: the upstream mark plus `==text==` markdown import/export.
- * `@tiptap/extension-highlight` is third-party, so its markdown can't live in the
- * package source — it belongs here with the extension, not in a shared markdown file.
+ * docs.plus Highlight: semantic multi-color highlights plus `==text==` and
+ * `<mark data-color="<hue>">text</mark>` markdown import/export (shared with server
+ * `markdownExport.ts` via `createSemanticMarkdownHooks`). Semantic keys render as
+ * `<mark data-color="<hue>">` with zero inline `style` so theme tokens (`--prose-bg-<hue>`)
+ * adapt across all themes and print; `null` and unknown legacy values render bare `<mark>`
+ * (default warm accent tint) and fail closed to `==text==` in Markdown.
  */
 export const Highlight = BaseHighlight.extend({
   // The server stores `color`. Upstream adds it only with multicolor on.
@@ -28,41 +33,14 @@ export const Highlight = BaseHighlight.extend({
       color: {
         default: null,
         parseHTML: (element: HTMLElement) =>
-          safeColor(element.getAttribute('data-color') || element.style.backgroundColor),
+          parseHighlightColor(element.getAttribute('data-color')) ??
+          parseHighlightColor(element.style.backgroundColor),
         // Stored marks and raw Yjs updates skip parseHTML, so render checks too.
-        renderHTML: (attributes: { color?: string | null }) => {
-          const color = safeColor(attributes.color)
-          if (!color) return {}
-          return { 'data-color': color, style: `background-color: ${color}` }
-        }
+        renderHTML: (attributes: { color?: string | null }) =>
+          isSemanticDocColor(attributes.color) ? { 'data-color': attributes.color } : {}
       }
     }
   },
 
-  markdownTokenName: 'highlight',
-
-  markdownTokenizer: {
-    name: 'highlight',
-    level: 'inline' as const,
-    start: (src: string) => {
-      const i = src.indexOf('==')
-      return i >= 0 ? i : -1
-    },
-    tokenize: (src: string, _tokens: MarkdownToken[], lexer: MarkdownLexerConfiguration) => {
-      const match = /^==([^=]+)==/.exec(src)
-      if (!match) return undefined
-      return {
-        type: 'highlight',
-        raw: match[0],
-        text: match[1],
-        tokens: lexer.inlineTokens(match[1])
-      }
-    }
-  },
-
-  parseMarkdown: (token: MarkdownToken, helpers: MarkdownParseHelpers) =>
-    helpers.applyMark('highlight', helpers.parseInline(token.tokens ?? [])),
-
-  renderMarkdown: (node: JSONContent, helpers: MarkdownRendererHelpers, _ctx: RenderContext) =>
-    `==${helpers.renderChildren(node)}==`
+  ...createSemanticMarkdownHooks('highlight')
 })

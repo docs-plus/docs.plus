@@ -386,4 +386,23 @@ describe('buildBreadcrumbPlaceholder', () => {
 
     expect(buildBreadcrumbPlaceholder(props)).toBe('Heading')
   })
+
+  it('adds a quiet slash hint on a fresh document sole body paragraph, never on Title line 1', () => {
+    const titledChildren = [heading(1, 'Project plan'), paragraph()]
+    const titled = makeDoc(titledChildren)
+    expect(
+      buildBreadcrumbPlaceholder(makeProps(titled.doc, titledChildren[0], titled.positions[0]))
+    ).toBe('Enter document name')
+    expect(
+      buildBreadcrumbPlaceholder(makeProps(titled.doc, titledChildren[1], titled.positions[1]))
+    ).toBe('Project plan — type / for commands')
+
+    const untitledChildren = [heading(1, ''), paragraph()]
+    const untitled = makeDoc(untitledChildren)
+    expect(
+      buildBreadcrumbPlaceholder(
+        makeProps(untitled.doc, untitledChildren[1], untitled.positions[1])
+      )
+    ).toBe('Heading 1 — type / for commands')
+  })
 })

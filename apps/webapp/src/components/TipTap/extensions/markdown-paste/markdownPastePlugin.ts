@@ -1,9 +1,12 @@
+import { SEMANTIC_COLOR_OPEN_TAG_RE } from '@docs.plus/doc-diff/inlineMarkdownTags'
 import type { Content, Editor, JSONContent } from '@tiptap/core'
 import type { Schema } from '@tiptap/pm/model'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
 import { logger } from '@utils/logger'
 import { sanitizeJsonContent } from '@utils/sanitizeContent'
+
+import { isInsideCodeBlock } from '../shared/is-inside-code-block'
 
 const MAX_CLIPBOARD_SIZE = 500_000
 
@@ -29,11 +32,17 @@ const SIGNALS: readonly MarkdownSignal[] = [
   { pattern: /!\[([^[\]\r\n]*)\]\([^\s[\])]+\)/, weight: 5, name: 'image' },
   { pattern: /^(?:[-*+]|\d+\.)\s+\S/m, weight: 3, name: 'listItem' },
   { pattern: /^>\s+\S/m, weight: 3, name: 'blockquote' },
+  {
+    pattern: SEMANTIC_COLOR_OPEN_TAG_RE,
+    weight: 6,
+    name: 'semanticColorTag'
+  },
   // A rule is also an email signature, a YAML fence and a note divider.
   // At weight 2 it cannot tip `listItem` or `blockquote` on its own, so it
   // needs a 5-point partner: a heading, a link, an image or a fence.
   { pattern: /^(?:---|\*\*\*|___)[ \t]*$/m, weight: 2, name: 'thematicBreak' },
   { pattern: /\*\*[^*]+\*\*/, weight: 2, name: 'bold' },
+  { pattern: /==(?!\s)[^=\r\n]+(?<!\s)==/, weight: 2, name: 'highlight' },
   { pattern: /`[^`]+`/, weight: 2, name: 'inlineCode' }
 ]
 
@@ -237,14 +246,6 @@ function getMarkdownCandidate(clipboardData: DataTransfer): string | null {
   return null
 }
 
-function isInsideCodeBlock(view: EditorView): boolean {
-  const { $from } = view.state.selection
-  for (let d = $from.depth; d > 0; d--) {
-    if ($from.node(d).type.spec.code) return true
-  }
-  return false
-}
-
 function selectionSpansDocument(view: EditorView): boolean {
   const { from, to } = view.state.selection
   const size = view.state.doc.content.size
@@ -261,7 +262,7 @@ export function createMarkdownPastePlugin(editor: Editor): Plugin {
     key: new PluginKey('markdownPasteHandler'),
     props: {
       handlePaste(view, event) {
-        if (isInsideCodeBlock(view)) return false
+        if (isInsideCodeBlock(view.state.selection.$from)) return false
         if (!event.clipboardData) return false
 
         const text = getMarkdownCandidate(event.clipboardData)

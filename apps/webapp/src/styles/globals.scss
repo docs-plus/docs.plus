@@ -393,6 +393,50 @@
   --code-ink-number: var(--warning-ink);
   --code-ink-variable: var(--error-ink);
   --code-ink-title: color-mix(in oklab, var(--color-accent), var(--color-base-content) 50%);
+  /* Semantic prose text & highlight palette (8 hues × light/dark via per-theme color-scheme;
+     keep hue keys and light hexes in lockstep with `@docs.plus/doc-diff/semanticColors`).
+     Uses oklab (never polar oklch) so neutral gray mixes stay achromatic; `_print.scss`
+     repoints these to opaque light-paper hexes inside `@media print`. */
+  --prose-fg-gray: light-dark(#525866, #a3b1c6);
+  --prose-fg-red: light-dark(#bd2327, #ff7b82);
+  --prose-fg-orange: light-dark(#aa4205, #f59e56);
+  --prose-fg-yellow: light-dark(#8a5a00, #ecc04d);
+  --prose-fg-green: light-dark(#157347, #56cc8c);
+  --prose-fg-blue: light-dark(#145cc2, #79b4ff);
+  --prose-fg-purple: light-dark(#6f3bc7, #be99ff);
+  --prose-fg-pink: light-dark(#b5256a, #f787be);
+  --prose-bg-gray: light-dark(
+    color-mix(in oklab, #64748b 18%, transparent),
+    color-mix(in oklab, #94a3b8 24%, transparent)
+  );
+  --prose-bg-red: light-dark(
+    color-mix(in oklab, #ef4444 18%, transparent),
+    color-mix(in oklab, #f87171 24%, transparent)
+  );
+  --prose-bg-orange: light-dark(
+    color-mix(in oklab, #f97316 20%, transparent),
+    color-mix(in oklab, #fb923c 24%, transparent)
+  );
+  --prose-bg-yellow: light-dark(
+    color-mix(in oklab, #eab308 32%, transparent),
+    color-mix(in oklab, #eab308 26%, transparent)
+  );
+  --prose-bg-green: light-dark(
+    color-mix(in oklab, #22c55e 20%, transparent),
+    color-mix(in oklab, #34d399 22%, transparent)
+  );
+  --prose-bg-blue: light-dark(
+    color-mix(in oklab, #3b82f6 18%, transparent),
+    color-mix(in oklab, #60a5fa 24%, transparent)
+  );
+  --prose-bg-purple: light-dark(
+    color-mix(in oklab, #a855f7 18%, transparent),
+    color-mix(in oklab, #c084fc 24%, transparent)
+  );
+  --prose-bg-pink: light-dark(
+    color-mix(in oklab, #ec4899 18%, transparent),
+    color-mix(in oklab, #f472b6 24%, transparent)
+  );
   /* Peer caret label ink, fixed in every theme: `getCursorUser` builds mid-tone plates, so this
      dark ink holds 4.5:1 on the plate in light and dark alike. */
   --caret-label-ink: #0f172a;

@@ -1,7 +1,8 @@
 import { popoverPanelClassName } from '@components/ui/Popover'
 import { flip, shift, size } from '@floating-ui/dom'
+import { overlayRegistry } from '@services/overlayRegistry'
 import { useSheetStore } from '@stores'
-import { type Editor, Extension } from '@tiptap/core'
+import { type Editor, Extension, type Range } from '@tiptap/core'
 import { PluginKey } from '@tiptap/pm/state'
 import { ReactRenderer } from '@tiptap/react'
 import {
@@ -20,16 +21,23 @@ import {
   isSlashPhone,
   moveSlashSelection,
   pickSlashSelection,
+  readSlashContext,
+  shouldAutoDismissSlashQuery,
   SLASH_LISTBOX_ID,
   type SlashItem,
   syncSlashSession
 } from '../../slash/slashMenuCore'
 import SlashMenuList from '../../slash/SlashMenuList'
 
-const slashMenuPluginKey = new PluginKey('slashMenu')
+type SlashPluginState = {
+  active?: boolean
+  range?: Range
+}
+
+const slashMenuPluginKey = new PluginKey<SlashPluginState>('slashMenu')
 
 const VIEWPORT_PAD = 8
-const MAX_LIST_HEIGHT = 320
+const MAX_LIST_HEIGHT = 360
 
 type SlashSuggestionProps = SuggestionProps<SlashItem, SlashItem>
 
@@ -42,31 +50,47 @@ const visualViewportMiddleware = [
     rootBoundary: 'viewport',
     padding: VIEWPORT_PAD,
     apply({ availableHeight, elements }) {
-      elements.floating.style.maxHeight = `${Math.max(120, Math.min(MAX_LIST_HEIGHT, availableHeight))}px`
+      elements.floating.style.maxHeight = `${Math.max(140, Math.min(MAX_LIST_HEIGHT, availableHeight))}px`
     }
   })
 ]
 
-function createSlashMenuRenderer(pluginKey: PluginKey) {
+function createSlashMenuRenderer(pluginKey: PluginKey<SlashPluginState>) {
   let component: ReactRenderer | null = null
   let unmount: (() => void) | null = null
   let stopSheetSync: (() => void) | null = null
+  let unregisterOverlay: (() => void) | null = null
   let editor: Editor | null = null
 
-  const sync = (props: SlashSuggestionProps) => {
+  const teardownHost = () => {
+    unregisterOverlay?.()
+    unregisterOverlay = null
+    stopSheetSync?.()
+    stopSheetSync = null
+    unmount?.()
+    unmount = null
+    component?.destroy()
+    component = null
+  }
+
+  const syncSession = (props: SlashSuggestionProps) => {
+    if (props.loading) return
     syncSlashSession({
       query: props.query,
       items: props.items,
       pick: (item) => props.command(item),
-      loading: props.loading
+      loading: props.loading,
+      context: readSlashContext(props.editor, props.range)
     })
   }
 
   return {
     onStart: (props: SlashSuggestionProps) => {
+      teardownHost()
       editor = props.editor
+      // Never auto-dismiss in onStart: @tiptap/suggestion fires onStart before items resolve.
+      syncSession(props)
       editor.view.dom.setAttribute('aria-controls', SLASH_LISTBOX_ID)
-      sync(props)
 
       if (isSlashPhone()) {
         useSheetStore.getState().openSheet('slashMenu', { editor: props.editor })
@@ -89,14 +113,33 @@ function createSlashMenuRenderer(pluginKey: PluginKey) {
         props: { editor: props.editor },
         className: twMerge(
           popoverPanelClassName,
-          'w-auto min-w-[11rem] overflow-y-auto overscroll-contain'
+          'w-auto min-w-[16rem] scroll-pb-9 overflow-y-auto overscroll-contain'
         )
       })
       component.element.setAttribute('data-testid', 'slash-menu-popup')
       unmount = props.mount(component.element as HTMLElement)
+
+      unregisterOverlay = overlayRegistry.register({
+        layer: 'menu',
+        dismissOnLayoutSwitch: true,
+        dismiss: () => {
+          if (editor && !editor.isDestroyed) {
+            exitSuggestion(editor.view, pluginKey)
+          }
+        }
+      })
     },
 
-    onUpdate: (props: SlashSuggestionProps) => sync(props),
+    onUpdate: (props: SlashSuggestionProps) => {
+      if (props.loading) return
+      if (shouldAutoDismissSlashQuery(props.query, props.items.length)) {
+        if (!props.editor.isDestroyed) {
+          exitSuggestion(props.editor.view, pluginKey)
+        }
+        return
+      }
+      syncSession(props)
+    },
 
     onKeyDown: ({ event }: SuggestionKeyDownProps) => {
       if (event.key === 'ArrowDown') return moveSlashSelection(1)
@@ -106,14 +149,9 @@ function createSlashMenuRenderer(pluginKey: PluginKey) {
     },
 
     onExit: () => {
-      stopSheetSync?.()
-      stopSheetSync = null
+      teardownHost()
       const sheets = useSheetStore.getState()
       if (sheets.activeSheet === 'slashMenu') sheets.closeSheet()
-      unmount?.()
-      unmount = null
-      component?.destroy()
-      component = null
       clearSlashSession()
       if (editor && !editor.isDestroyed) {
         editor.view.dom.removeAttribute('aria-controls')
@@ -125,9 +163,9 @@ function createSlashMenuRenderer(pluginKey: PluginKey) {
 }
 
 /**
- * Pad-only `/` insert list (issue #251). It opens only when the whole textblock is the
- * `/query`, so a `/` in a URL, a path or after text stays text. Title, code blocks,
- * the Editing lock, desktop Viewing / Read full screen, and a read-only editor never open it.
+ * Pad-only smart `/` command menu. Opens at block start or mid-line after whitespace while
+ * rejecting URLs (`https://`), dates (`12/21`), fractions (`1/2`), formatted-span boundaries
+ * (bold text directly followed by `/`), Title line 1, code blocks, active links, and non-editable states.
  */
 export const SlashMenu = Extension.create({
   name: 'slashMenu',
@@ -140,16 +178,23 @@ export const SlashMenu = Extension.create({
         editor: this.editor,
         pluginKey: slashMenuPluginKey,
         char: '/',
-        // No spaces: a line like `/usr/bin is…` must close the list at the first space.
+        // Cross-mark boundary guard lives in `canOpenSlashMenu`.
+        // `allowSpaces: false` + `allowToIncludeChar: false` dismisses cleanly on space or `/usr/bin`.
         allowedPrefixes: null,
-        startOfLine: true,
+        startOfLine: false,
+        allowSpaces: false,
+        allowToIncludeChar: false,
         decorationClass: 'slash-menu-query',
         // Not the default `is-empty`: the pad placeholder paints `.is-empty::before`.
         decorationEmptyClass: 'slash-menu-query--empty',
         flip: false,
         floatingUi: { strategy: 'fixed', middleware: visualViewportMiddleware },
         allow: ({ editor, state, range }) => canOpenSlashMenu(editor, range, state),
-        items: ({ editor, query }) => filterSlashItems(editor, query),
+        items: ({ editor, query }) => {
+          const pluginState = slashMenuPluginKey.getState(editor.state)
+          const range = pluginState?.active ? pluginState.range : undefined
+          return filterSlashItems(editor, query, range)
+        },
         command: ({ editor, range, props: item }) => {
           if (!executeSlashItem(editor, range, item)) {
             exitSuggestion(editor.view, slashMenuPluginKey)

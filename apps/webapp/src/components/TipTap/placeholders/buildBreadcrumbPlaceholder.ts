@@ -28,6 +28,8 @@ const PARENT_PLACEHOLDER: Record<string, string> = {
 const SEGMENT_MAX_LENGTH = 24
 const SEGMENT_SEPARATOR = ' > '
 const ELLIPSIS = '...'
+const SLASH_HINT_SUFFIX = ' — type / for commands'
+const FRESH_EMPTY_SLASH_HINT = 'Write here, or type / for commands'
 
 /** `max` counts the trailing ellipsis, so the result never exceeds it. */
 export function truncateSegment(text: string, max: number = SEGMENT_MAX_LENGTH): string {
@@ -97,11 +99,8 @@ interface HeadingRef {
 
 function collectPrecedingHeadingRefs(
   doc: PlaceholderRenderProps['doc'],
-  pos: number
+  topIndex: number
 ): HeadingRef[] {
-  // resolve(pos).index(0) gives the index of the top-level child that
-  // CONTAINS pos. We want everything strictly before that index.
-  const topIndex = doc.resolve(pos).index(0)
   const refs: HeadingRef[] = []
   for (let i = 0; i < topIndex; i++) {
     const child = doc.child(i)
@@ -165,7 +164,9 @@ export function buildBreadcrumbPlaceholder(
     nodeName === 'paragraph' &&
     (node.attrs as { paragraphStyle?: string | null }).paragraphStyle === 'subtitle'
 
-  const precedingRefs = collectPrecedingHeadingRefs(doc, pos)
+  // resolve(pos).index(0) gives the index of the top-level child containing `pos`.
+  const topIndex = doc.resolve(pos).index(0)
+  const precedingRefs = collectPrecedingHeadingRefs(doc, topIndex)
   const chainRefs = buildAncestorChain(precedingRefs, isHeading ? (headingLevel ?? null) : null)
   const tail = resolveTailSegment({ nodeName, headingLevel, isSubtitle })
 
@@ -174,5 +175,20 @@ export function buildBreadcrumbPlaceholder(
   )
   if (tail) segments.push(tail)
 
-  return segments.join(SEGMENT_SEPARATOR)
+  const breadcrumb = segments.join(SEGMENT_SEPARATOR)
+
+  // Quiet `/` discovery hint only on a fresh document's sole empty body paragraph
+  // (`[Title H1, empty paragraph]`), never on Title line 1 or across multi-block docs.
+  const isFreshBodyParagraph =
+    nodeName === 'paragraph' &&
+    !isSubtitle &&
+    parentName === 'doc' &&
+    doc.childCount === 2 &&
+    topIndex === 1
+
+  if (isFreshBodyParagraph) {
+    return breadcrumb ? `${breadcrumb}${SLASH_HINT_SUFFIX}` : FRESH_EMPTY_SLASH_HINT
+  }
+
+  return breadcrumb
 }

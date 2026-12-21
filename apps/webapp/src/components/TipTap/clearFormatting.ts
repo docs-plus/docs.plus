@@ -2,6 +2,8 @@ import { Extension } from '@tiptap/core'
 import type { MarkType } from '@tiptap/pm/model'
 import { isApplePlatform } from '@utils/platform'
 
+import { isLinkMarkName, readActiveMarksAt } from './extensions/boundedInlineMarks'
+
 declare module '@tiptap/core' {
   interface Commands<ReturnType> {
     clearFormatting: {
@@ -10,9 +12,7 @@ declare module '@tiptap/core' {
   }
 }
 
-const KEPT_MARKS = new Set(['hyperlink', 'link'])
-
-const isKept = (type: MarkType) => KEPT_MARKS.has(type.name)
+const isKept = (type: MarkType) => isLinkMarkName(type.name)
 
 /**
  * Clears text marks only, like Google Docs and Word (#392). Links are content and stay.
@@ -30,7 +30,7 @@ export const ClearFormatting = Extension.create({
           const { selection, doc, schema } = state
 
           if (selection.empty) {
-            const marks = state.storedMarks ?? selection.$from.marks()
+            const marks = readActiveMarksAt(state)
             if (marks.every((mark) => isKept(mark.type))) return false
             // Never null: null re-inherits the caret's marks. Kept links stay, so typing inside a link does not split it.
             if (dispatch) tr.setStoredMarks(marks.filter((mark) => isKept(mark.type)))

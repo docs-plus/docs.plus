@@ -15,8 +15,31 @@
     --color-base-content: black;
   }
 
+  // Resolve semantic prose colors to crisp light-paper hexes on print regardless of active theme
+  // (keep hue keys and hex values in lockstep with `@docs.plus/doc-diff/semanticColors`).
+  :root,
+  [data-theme] {
+    --prose-fg-gray: #525866;
+    --prose-fg-red: #bd2327;
+    --prose-fg-orange: #aa4205;
+    --prose-fg-yellow: #8a5a00;
+    --prose-fg-green: #157347;
+    --prose-fg-blue: #145cc2;
+    --prose-fg-purple: #6f3bc7;
+    --prose-fg-pink: #b5256a;
+    --prose-bg-gray: #e8ecf0;
+    --prose-bg-red: #fde2e2;
+    --prose-bg-orange: #ffedd5;
+    --prose-bg-yellow: #fef08a;
+    --prose-bg-green: #dcfce7;
+    --prose-bg-blue: #dbeafe;
+    --prose-bg-purple: #ede9fe;
+    --prose-bg-pink: #fce7f3;
+  }
+
   // Chrome drops every background by default; these fills carry meaning.
-  html {
+  html,
+  mark {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
