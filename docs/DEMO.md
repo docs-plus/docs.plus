@@ -101,9 +101,9 @@ Signed in, a face also shows what that person is doing — needs an account.
 ![Table of contents rows carrying a chat count and a stack of faces](/demo-assets/d6-collab.png)
 _A count means messages. A face means someone has that chatroom open._
 
-## 🔓 Read-only locks the text, not the chatroom
+## 🔓 Can comment locks the text, not the chatroom
 
-The lock **stops at the document body**. Every chat control on this page still works:
+On a **Can comment** document like this page, the lock **stops at the document body**. Every chat control here still works, while **Can view** locks chat too:
 
 - [x] The chat button on each table of contents row opens its chatroom.
 - [x] The composer sends once you are signed in.
@@ -547,7 +547,7 @@ Copy a web address and paste it into a document. The link takes **the page's tit
 | A file link                      | Its file name and format, so the sample PDF above reads `dummy.pdf` |
 | A link to another docs.plus page | That page's title                                                   |
 | A heading link                   | Like `Budget · Q3 launch plan`                                      |
-| A link to a Private page         | Its address                                                         |
+| A link to an Invite only page    | Its address                                                         |
 | Any link, in a chatroom          | Its address                                                         |
 
 ==A title can never pose as another site.== A page titled `paypal.com` that lives anywhere else keeps its address.
@@ -586,7 +586,7 @@ Rest on a link to a docs.plus page, and its card comes from the page itself, not
 - **A chatroom.** [The chatroom on Start here](/demo?chatroom=6adb5466z7HG78l0) shows how many messages it holds — try it here. ==A card shows counts and dates only, never a message or a name.==
 - **History.** [This page's history](/demo#history) shows how many versions the page keeps, and the last save.
 - **A version.** [Version 1](/demo#history?version=1) shows when that version was saved — try it here.
-- **A Private page.** Its card shows only **This document is private**. Its title and text stay hidden from everyone but its owner.
+- **An Invite only page.** Without access, its card shows only **This document is private**. Its title and text stay hidden from people without access.
 
 To see a heading link open a fold:
 
@@ -802,23 +802,27 @@ A document can move through these states, from a new draft to Trash.
 
 ```mermaid
 stateDiagram-v2
-  state "Read-only" as ReadOnly
+  state "Can edit" as CanEdit
+  state "Can comment" as CanComment
+  state "Can view" as CanView
+  state "Invite only" as InviteOnly
   [*] --> Draft: open /new
   Draft --> Saved: first edit
   state Saved {
-    Open --> Private: owner turns on Private
-    Private --> Open: owner turns it off
-    Open --> ReadOnly: owner turns on Read-only
-    ReadOnly --> Open: owner turns it off
-    ReadOnly --> Private: Private clears Read-only
+    [*] --> CanEdit
+    CanEdit --> CanComment: owner limits to comment
+    CanComment --> CanView: owner limits to view
+    CanView --> InviteOnly: owner sets Invite only
+    InviteOnly --> CanEdit: owner widens access
+    CanEdit --> InviteOnly: owner sets Invite only
   }
-  Saved --> Trash: owner deletes it
+  Saved --> Trash: owner moves to trash
   Trash --> Saved: restore within 30 days
   Trash --> [*]: purged after 30 days
 ```
 
-- **Private** and **Read-only** belong to the owner.
-- Only one of them is on at a time.
+- Every owned document starts on **Can edit**, and only the owner changes **General access**.
+- One **General access** level is active at a time: **Can edit**, **Can comment**, **Can view**, or **Invite only**.
 - **Trash** keeps a document for 30 days.
 
 ## From Etherpad fork to diagrams
@@ -1030,7 +1034,7 @@ Paste this page's address into a chat app or a social site — try it here. It s
 Our server draws the card from the saved page.
 
 - **A card never shows** a person's name, a face or a chat message.
-- **A Private page** never gets one.
+- **An Invite only page** never gets one.
 - **A link to a heading, a chat, a message, a version or a filter** shows the same card as the page.
 - **A page with no owner** shows the docs.plus home card.
 
