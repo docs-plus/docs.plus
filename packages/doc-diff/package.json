@@ -7,7 +7,9 @@
   "main": "index.ts",
   "exports": {
     ".": "./index.ts",
-    "./headingIds": "./src/headingIds.ts"
+    "./headingIds": "./src/headingIds.ts",
+    "./inlineMarkdownTags": "./src/inlineMarkdownTags.ts",
+    "./semanticColors": "./src/semanticColors.ts"
   },
   "scripts": {
     "test": "bun test",
