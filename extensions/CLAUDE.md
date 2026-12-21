@@ -73,13 +73,15 @@ Extension-internal rules (schema, commands, click handling, safety/normalization
 - Mobile `LinkEditorSheet` dismisses through drag/backdrop and also has no Cancel.
 - Controls use DaisyUI: `input input-sm`, `input-error`, `btn btn-primary btn-sm`, `btn btn-ghost btn-sm btn-square`.
 - Suggestions data:
-  - headings from `doc.descendants` (`collectHeadings.ts`), so a heading inside a blockquote or a table cell counts too;
+  - top-level TOC headings from WeakMap-cached `outlineOf(doc)` (`apps/webapp/src/components/toc/utils/outline.ts`), refreshed only when `transactionRequiresTocRebuild` fires;
+  - workspace documents from the cached `Merged list` (`scope=all`, `updatedAt_desc`, excluding the open pad);
   - current-workspace bookmarks, both active and archived via parallel `getUserBookmarks` calls;
   - active bookmarks sort before archived.
-- Suggestion URLs are absolute and reuse `useTocActions.copyLink` and `BookmarkItem.handleCopyUrl` shapes:
+- Suggestion URLs are absolute and reuse `useTocActions.copyLink`, `padUrl.link`, and `BookmarkItem.handleCopyUrl` shapes:
   - headings: `?h=...&id=<headingId>`;
+  - documents: `padUrl.link({ kind: 'document', slug })`;
   - bookmarks: `?msg_id=...&chatroom=...`.
-- Picker command contract: choosing a heading/bookmark during create applies only `href` when text is selected. During edit, a typed URL and a picked suggestion both change only `href`, unless the user edited the Text field.
+- Picker command contract: choosing a heading/document/bookmark during create applies only `href` when text is selected. During edit, a typed URL and a picked suggestion both change only `href`, unless the user edited the Text field.
 - Suggestion states are collapsed -> browsing -> searching.
 - Desktop default state is `collapsed`; mobile default state is `browsing`.
 - Webapp icon catalog (preview popover and phone sheet; pad link icons follow `padLinkIcon`, whose glyphs are Lucide and whose one image file is the docs.plus logo):

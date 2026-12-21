@@ -225,6 +225,7 @@ You ask in your own words. To point at one document, paste its link or give its 
 - It edits only the spot it names. It reads the section first, then changes words inside one paragraph, adds, replaces or removes whole paragraphs at one numbered position, or moves one block inside the section.
 - It can write the text of a whole section again. Every picture, video and file in that section stays as it is; the AI app only chooses where each one stands.
 - It never changes a heading. So the chat and the links on that heading stay in place.
+- It can use semantic highlights, colored text (8 palette hues), and superscript or subscript in Markdown, and reads them back the same way. Any other HTML tag is treated as plain text.
 - It can add a [diagram](../diagrams.md), such as a flowchart or a timeline. It writes the Mermaid text, and the pad draws it. docs.plus checks each diagram first and refuses one that does not parse or is too large.
 - It never deletes a picture, video or file, including the name of an attached file. An edit that would remove one is refused.
 - If someone changed a section after the AI app read it, the edit is refused. The AI app must read the section again first.
