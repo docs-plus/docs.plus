@@ -121,9 +121,10 @@ export const createOwnedDocument = async (
     uniqueSlug: true,
     writeAccessMirror
   })
-  if (outcome.status === 'created') {
+  if (outcome.status === 'created' && !isPrivate) {
     const { documentId, slug, createdAt } = outcome.document
     // Version 1 already exists, so the worker's first-save notice never fires for it.
+    // Skip Invite only documents so private titles and slugs stay out of operator emails.
     setImmediate(() => {
       sendNewDocumentNotification({
         documentId,
