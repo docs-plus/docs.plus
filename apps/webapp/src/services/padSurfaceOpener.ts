@@ -2,16 +2,18 @@ import { canDesktopEditorBeEditable, exitFullReadMode } from '@services/desktopR
 import { headingChat } from '@services/headingChat'
 import { useSheetStore, useStore } from '@stores'
 import type { Editor } from '@tiptap/core'
-import { resolveGeneralAccess } from '@utils/documentAccessPolicy'
+import { getCallerUserId, resolveGeneralAccess } from '@utils/documentAccessPolicy'
 import { dismissSoftKeyboard } from '@utils/releasePadEditMode'
 import { PAD_MAIN_ID } from '@utils/resolveDesktopPadGeometry'
 import { useEffect, useRef } from 'react'
 
-export type PadSurfaceId = 'insertMedia' | 'filter' | 'documentSettings' | 'share' | 'presentQr'
+export type PadSurfaceId =
+  'insertMedia' | 'filter' | 'bookmarks' | 'documentSettings' | 'share' | 'presentQr'
 
 export interface PadSurfacePayloadMap {
   insertMedia: { editor?: Editor | null } | undefined
   filter: undefined
+  bookmarks: undefined
   documentSettings: undefined
   share: undefined
   presentQr: { returnEl?: HTMLElement | null } | undefined
@@ -39,6 +41,7 @@ export interface PadSurfaceOpener {
 const PAD_SURFACE_IDS: readonly PadSurfaceId[] = [
   'insertMedia',
   'filter',
+  'bookmarks',
   'documentSettings',
   'share',
   'presentQr'
@@ -85,7 +88,7 @@ export function createPadSurfaceOpener(deps: PadSurfaceOpenerDeps = {}): PadSurf
       return false
     }
     if (isMobileViewport()) {
-      return true
+      return surface === 'bookmarks' ? Boolean(getCallerUserId()) : true
     }
     if (surface === 'filter' && useStore.getState().settings.fullRead) {
       return false
@@ -125,12 +128,16 @@ export function createPadSurfaceOpener(deps: PadSurfaceOpenerDeps = {}): PadSurf
         return true
       }
 
+      if (surface === 'bookmarks' && !getCallerUserId()) return false
+
       const sheetName =
         surface === 'filter'
           ? 'filters'
-          : surface === 'documentSettings'
-            ? 'documentSettings'
-            : 'share'
+          : surface === 'bookmarks'
+            ? 'bookmarks'
+            : surface === 'documentSettings'
+              ? 'documentSettings'
+              : 'share'
 
       if (sheetState.activeSheet !== null) {
         sheetState.switchSheet(sheetName)

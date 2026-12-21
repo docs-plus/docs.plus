@@ -531,6 +531,7 @@ const EditorToolbar = ({ qr, isHidden = false }: EditorToolbarProps) => {
               <PopoverContent className={popoverPanelClassName}>
                 <BookmarkPanel />
               </PopoverContent>
+              <PadPopoverSurfaceHost surface="bookmarks" />
             </Popover>
           )}
 

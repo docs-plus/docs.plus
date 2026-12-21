@@ -1,304 +1,242 @@
+import { clearHistoryHash } from '@components/pages/history/historyShareUrl'
+import { DARK_THEMES, LIGHT_THEMES } from '@components/settings/constants'
 import type { TabType } from '@components/settings/types'
 import { NEW_PAD_LINK } from '@components/TipTap/hyperlinkPopovers/internalDocumentLink'
-import { headingLabel } from '@components/TipTap/placeholders'
-import { tocActions } from '@components/toc/hooks/tocActions'
-import { outlineOf } from '@components/toc/utils/outline'
+import { openShortcutsHelpDialog } from '@components/ui/dialogs/ShortcutsHelpDialog'
 import { openOverlayHash } from '@hooks/useHashOverlay'
 import { Icons } from '@icons'
-import { desktopPadGeometryActions, useDesktopPadGeometry } from '@services/desktopPadGeometry'
+import { exitFullReadMode } from '@services/desktopReadingMode'
 import { headingChat } from '@services/headingChat'
 import { canOpenPadSurface, openPadSurface } from '@services/padSurfaceOpener'
 import {
-  selectDockedHeadingId,
+  flipThemeFamily,
+  isLightTheme,
   selectDocumentId,
+  selectInProgressBookmarkCount,
   selectPadOwnsKeyboard,
+  THEME_TO_PREFERENCE,
+  type ThemePreference,
   useChatStore,
   useChatWindowsStore,
-  useStore
+  useStore,
+  useThemeStore
 } from '@stores'
-import type { Editor } from '@tiptap/core'
-import { arriveAtHeading } from '@utils/padHeadingNavigation'
-import { resolveHeadingUnreadCount } from '@utils/unreadDisplay'
+import { SHORTCUTS } from '@utils/shortcuts'
 import type { IconType } from 'react-icons'
 
-export type CommandJumpSurface = 'home' | 'pad'
+import { buildDesktopPadRows, makePlaceRow } from './buildDesktopPadRows'
+import type { PlaceContext, PlaceRow } from './types'
 
-export type PlaceRow = {
-  id: string
-  label: string
-  icon: IconType
-  keywords?: readonly string[]
-  run: () => void
+export type { CommandJumpSurface } from './types'
+
+const THEME_KEYWORDS: Partial<Record<ThemePreference, readonly string[]>> = {
+  light: ['bright', 'day'],
+  dark: ['night'],
+  'dark-hc': ['high contrast', 'hc', 'accessibility', 'projector'],
+  'graphite-light': ['neutral', 'gray'],
+  'graphite-dark': ['neutral', 'gray'],
+  'paper-light': ['warm', 'sepia', 'reading'],
+  'paper-dark': ['warm']
 }
 
-export type HeadingJumpRow = {
-  id: string
-  label: string
-  icon: IconType
-  unreadCount: number
-  keywords?: readonly string[]
-  run: () => void
-}
+const SETTINGS_ROWS: readonly PlaceRow[] = (
+  [
+    [
+      'documents',
+      'Documents',
+      Icons.documents,
+      'documents',
+      ['files', 'my docs', 'pads', 'library']
+    ],
+    ['profile', 'Profile', Icons.user, 'profile', ['account', 'avatar']],
+    ['appearance', 'Appearance', Icons.sun, 'appearance', ['theme', 'colors']],
+    ['security', 'Security', Icons.lock, 'security', ['password', 'sessions', 'auth']],
+    ['settings', 'Settings', Icons.settings, undefined, ['preferences']]
+  ] as readonly [string, string, IconType, TabType | undefined, readonly string[]][]
+).map(([id, label, icon, tab, keywords]) =>
+  makePlaceRow('place', id, label, icon, keywords, () => openOverlayHash('settings', tab))
+)
 
-export type HeadingJumpGroup = {
-  label: 'Channels' | 'Headings'
-  rows: HeadingJumpRow[]
-}
+const THEME_PRESET_ROWS: readonly PlaceRow[] = [
+  ...LIGHT_THEMES.map((t) =>
+    makePlaceRow(
+      'command',
+      `theme-${t.value.replace(/-light$/, '')}`,
+      `Theme: ${t.label}`,
+      Icons.sun,
+      ['theme', 'light', 'appearance', t.label.toLowerCase(), ...(THEME_KEYWORDS[t.value] ?? [])],
+      () => useThemeStore.getState().setPreference(t.value),
+      { searchOnly: true }
+    )
+  ),
+  ...DARK_THEMES.map((t) =>
+    makePlaceRow(
+      'command',
+      `theme-${t.value}`,
+      t.value === 'dark'
+        ? 'Theme: Dark'
+        : t.value === 'dark-hc'
+          ? 'Theme: Dark High Contrast'
+          : `Theme: ${t.label} Dark`,
+      Icons.moon,
+      ['theme', 'dark', 'appearance', t.label.toLowerCase(), ...(THEME_KEYWORDS[t.value] ?? [])],
+      () => useThemeStore.getState().setPreference(t.value),
+      { searchOnly: true }
+    )
+  ),
+  makePlaceRow(
+    'command',
+    'theme-system',
+    'Theme: System',
+    Icons.monitor,
+    ['theme', 'system', 'auto', 'os', 'default'],
+    () => useThemeStore.getState().setPreference('system'),
+    { searchOnly: true }
+  )
+]
 
-type PlaceContext = {
-  surface: CommandJumpSurface
-  signedIn: boolean
-  isHistory: boolean
-  isMobile: boolean
-  editor: Editor | null
-  navigate: (path: string) => void
-}
+const NAV_PLACES: readonly [string, string, IconType, readonly string[], string][] = [
+  ['new', NEW_PAD_LINK.label, NEW_PAD_LINK.icon, ['create', 'new pad', 'new doc', 'blank'], '/new'],
+  ['demo', 'Demo', Icons.fileOpen, ['sandbox', 'example', 'playground'], '/demo'],
+  [
+    'mcp',
+    'Connect AI app (MCP)',
+    Icons.plug,
+    ['claude', 'chatgpt', 'cursor', 'codex', 'agent', 'llm'],
+    '/mcp'
+  ]
+]
 
-const settingsRow = (id: string, label: string, icon: IconType, tab?: TabType): PlaceRow => ({
-  id,
-  label,
-  icon,
-  run: () => openOverlayHash('settings', tab)
-})
+export const canFindInPad = (hasLiveEditor: boolean, isMobile: boolean): boolean =>
+  hasLiveEditor && (!isMobile || selectPadOwnsKeyboard(useChatWindowsStore.getState()))
 
-/**
- * Builds the zero-RPC `Channels` (chat open) or `Headings` (chat closed) group for `CommandJump`
- * from cached `outlineOf(doc)` paired with live unread counts.
- */
-export function buildHeadingRows(ctx: PlaceContext): HeadingJumpGroup {
-  const livePad = ctx.surface === 'pad' && !ctx.isHistory
-  const editor = livePad && ctx.editor && !ctx.editor.isDestroyed ? ctx.editor : null
-  const state = useStore.getState()
-  const isFullRead = !ctx.isMobile && Boolean(state.settings.fullRead)
-  const chat = useChatStore.getState()
-  const isChatOpen = !isFullRead && Boolean(selectDockedHeadingId(useChatWindowsStore.getState()))
-  const label: 'Channels' | 'Headings' = isChatOpen ? 'Channels' : 'Headings'
-
-  if (!editor) return { label, rows: [] }
-
-  const workspaceId = selectDocumentId(state)
-  const docTitle = state.settings.metadata?.title?.trim() || 'Document chat'
-  const isFullChat =
-    !ctx.isMobile && !isFullRead && useDesktopPadGeometry.getState().effectiveLayout === 'full'
-
-  const rows: HeadingJumpRow[] = []
-
-  if (workspaceId) {
-    rows.push({
-      id: workspaceId,
-      label: isChatOpen ? `${docTitle} — Document chat` : docTitle,
-      icon: Icons.messagesSquare,
-      unreadCount: resolveHeadingUnreadCount(workspaceId, chat),
-      keywords: ['document chat', 'general', 'workspace'],
-      run: () => {
-        if (isFullChat) {
-          headingChat.open({
-            kind: 'heading',
-            headingId: workspaceId,
-            focusComposer: true,
-            unfoldAncestors: false,
-            syncUrl: 'replace'
-          })
-          return
-        }
-        tocActions.navigateToDocTitle({ openChat: isChatOpen && !ctx.isMobile })
-      }
-    })
+export function openCaretFind(isMobile: boolean, query?: string): void {
+  const run = () => {
+    const liveEditor = useStore.getState().settings.editor.instance
+    if (!liveEditor || liveEditor.isDestroyed) return
+    liveEditor.commands.openCaretFind()
+    if (query !== undefined) liveEditor.commands.setCaretFindQuery(query)
   }
-
-  for (const node of outlineOf(editor.state.doc)) {
-    if (!node.id || node.id === workspaceId) continue
-    const title = headingLabel({ text: node.text, level: node.level })
-    rows.push({
-      id: node.id,
-      label: title,
-      icon: isChatOpen ? Icons.chatroom : Icons.fileText,
-      unreadCount: resolveHeadingUnreadCount(node.id, chat),
-      run: () => {
-        if (isFullChat) {
-          headingChat.open({
-            kind: 'heading',
-            headingId: node.id,
-            focusComposer: true,
-            unfoldAncestors: true,
-            syncUrl: 'replace'
-          })
-          return
-        }
-        if (isChatOpen && !ctx.isMobile) {
-          tocActions.navigateToHeading(node.id, { openChat: true })
-          return
-        }
-        arriveAtHeading(node.id)
-      }
-    })
-  }
-
-  return { label, rows }
+  if (isMobile) run()
+  else headingChat.setLayout('reveal-document', { afterReveal: run })
 }
 
 /**
- * Place rows for the route, in the #254 order. Read once per open, because the Filter
- * request and the chat pane state are not reactive. The history view mounts no pad
- * title, so no hash reader runs there and only the route rows stay.
+ * Place and command rows for the active surface (`home`, `pad`, `viewing`, `fullRead`,
+ * `full-chat`, `history`, signed-in or signed-out). Never captures a `TipTap` `Editor`
+ * instance inside any `run()` closure (#781).
  */
 export function buildPlaceRows(ctx: PlaceContext): PlaceRow[] {
+  const { surface, signedIn, isHistory, isMobile, editor, navigate } = ctx
   const rows: PlaceRow[] = []
-  const livePad = ctx.surface === 'pad' && !ctx.isHistory
-  const editor = livePad && ctx.editor && !ctx.editor.isDestroyed ? ctx.editor : null
-  const hasSettings = ctx.signedIn && (ctx.surface === 'home' || livePad)
+  const livePad = surface === 'pad' && !isHistory
+  const hasLiveEditor = Boolean(livePad && editor && !editor.isDestroyed)
+  const storeState = useStore.getState()
+  const isFullRead = !isMobile && Boolean(storeState.settings.fullRead)
 
-  const isFullRead = !ctx.isMobile && Boolean(useStore.getState().settings.fullRead)
+  if (surface === 'pad' && isHistory) {
+    rows.push(
+      makePlaceRow(
+        'command',
+        'history-back-to-live',
+        'Back to live document',
+        Icons.back,
+        ['exit', 'history', 'live', 'return', 'back', 'close'],
+        () => clearHistoryHash()
+      )
+    )
+  }
+  if (livePad && !isMobile && !isFullRead) {
+    rows.push(...buildDesktopPadRows(selectDocumentId(storeState)))
+  }
+  if (signedIn && (surface === 'home' || livePad)) rows.push(...SETTINGS_ROWS)
 
-  if (livePad && !ctx.isMobile && !isFullRead) {
-    const { effectiveLayout, canDockRight, inspectorOpen, editorWidth } =
-      useDesktopPadGeometry.getState()
-    const isFullChat = effectiveLayout === 'full'
-    const floatingRooms = useChatWindowsStore.getState().floating
-
-    // Pin active and collapsed floating tray rooms at the top of CommandJump.
-    for (const win of floatingRooms) {
-      const title =
-        win.headingPath.at(-1)?.text?.trim() ||
-        (win.headingId === selectDocumentId(useStore.getState()) ? 'Document chat' : 'Section chat')
-      rows.push({
-        id: `tray-room-${win.headingId}`,
-        label: `Active in tray: ${title} (${win.shaded ? 'Collapsed' : 'Open'})`,
-        icon: Icons.chatroom,
-        keywords: ['tray', 'floating', 'chat', win.shaded ? 'collapsed' : 'open', title],
-        run: () => {
-          useChatWindowsStore.getState().shadeFloating(win.id, false, editorWidth)
-          useChatWindowsStore.getState().focusFloating(win.id)
-        }
-      })
-    }
-
-    if (isFullChat) {
-      rows.push(
-        {
-          id: 'chat-back-to-doc',
-          label: 'Back to document',
-          icon: Icons.minimize2,
-          keywords: ['exit', 'full', 'chat', 'dock', 'doc'],
-          run: () => headingChat.setLayout('reveal-document')
-        },
-        {
-          id: 'chat-pop-out-floating',
-          label: 'Pop out as floating chat',
-          icon: Icons.chatroom,
-          keywords: ['pop out', 'float', 'floating', 'window', 'tray'],
-          run: () => headingChat.popOutToFloating()
-        },
-        {
-          id: 'chat-toggle-details',
-          label: inspectorOpen ? 'Hide channel details' : 'Toggle channel details',
-          icon: Icons.panelRight,
-          keywords: ['details', 'inspector', 'section', 'people', 'media', 'sidebar'],
-          run: () => desktopPadGeometryActions.toggleInspector()
+  if (hasLiveEditor && canOpenPadSurface('filter')) {
+    rows.push(
+      makePlaceRow(
+        'command',
+        'filter',
+        'Filter',
+        Icons.filter,
+        ['filter', 'fold', 'sections', 'toc', 'headings'],
+        () => {
+          openPadSurface('filter')
         }
       )
-    } else {
-      rows.push({
-        id: 'chat-full-mode',
-        label: 'Full chat mode',
-        icon: Icons.maximize2,
-        keywords: ['chat', 'channels', 'expand', 'fullscreen', 'slack'],
-        run: () => headingChat.setLayout('full', { openIfClosed: true })
-      })
-      if (effectiveLayout !== 'closed') {
-        rows.push({
-          id: 'chat-pop-out-floating',
-          label: 'Pop out as floating chat',
-          icon: Icons.chatroom,
-          keywords: ['pop out', 'float', 'floating', 'window', 'tray'],
-          run: () => headingChat.popOutToFloating()
-        })
-      }
-    }
-
-    if (canDockRight && effectiveLayout !== 'right') {
-      rows.push({
-        id: 'chat-dock-right',
-        label: 'Dock chat right',
-        icon: Icons.panelRight,
-        keywords: ['chat', 'side', 'split', 'right'],
-        run: () => headingChat.setLayout('right', { openIfClosed: true })
-      })
-    }
-
-    if (effectiveLayout !== 'bottom') {
-      rows.push({
-        id: 'chat-dock-bottom',
-        label: 'Dock chat bottom',
-        icon: Icons.panelBottom,
-        keywords: ['chat', 'bottom', 'dock'],
-        run: () => headingChat.setLayout('bottom', { openIfClosed: true })
-      })
-    }
+    )
   }
-
-  if (hasSettings) {
+  if (canFindInPad(hasLiveEditor, isMobile)) {
     rows.push(
-      settingsRow('documents', 'Documents', Icons.documents, 'documents'),
-      settingsRow('profile', 'Profile', Icons.user, 'profile'),
-      settingsRow('appearance', 'Appearance', Icons.sun, 'appearance'),
-      settingsRow('security', 'Security', Icons.lock, 'security'),
-      settingsRow('settings', 'Settings', Icons.settings)
+      makePlaceRow(
+        'command',
+        'find',
+        'Find in document',
+        Icons.search,
+        ['find', 'search', 'text', 'match'],
+        () => openCaretFind(isMobile),
+        { shortcut: SHORTCUTS.find }
+      )
+    )
+  }
+  if (livePad && signedIn) {
+    if (canOpenPadSurface('bookmarks')) {
+      const inProgress = selectInProgressBookmarkCount(useChatStore.getState())
+      rows.push(
+        makePlaceRow(
+          'place',
+          'bookmarks',
+          'Message bookmarks',
+          Icons.bookmark,
+          ['bookmarks', 'saved', 'messages', 'chat'],
+          () => {
+            openPadSurface('bookmarks')
+          },
+          { unreadCount: inProgress > 0 ? inProgress : undefined }
+        )
+      )
+    }
+    rows.push(
+      makePlaceRow(
+        'place',
+        'notifications',
+        'Notifications',
+        Icons.notifications,
+        ['notifications', 'inbox', 'bell', 'mentions', 'unread'],
+        () => {
+          if (useStore.getState().settings.fullRead) exitFullReadMode({ announce: false })
+          openOverlayHash('notifications')
+        }
+      )
     )
   }
 
-  if (editor && canOpenPadSurface('filter')) {
-    rows.push({
-      id: 'filter',
-      label: 'Filter',
-      icon: Icons.filter,
-      run: () => {
-        openPadSurface('filter')
-      }
-    })
-  }
-
-  // The phone find bar yields to an open chat pane, so it would close at once.
-  // On desktop, keep "Find in document" available in Full Chat to step down & open Find.
-  if (editor && (!ctx.isMobile || selectPadOwnsKeyboard(useChatWindowsStore.getState()))) {
-    rows.push({
-      id: 'find',
-      label: 'Find in document',
-      icon: Icons.search,
-      run: () => {
-        if (ctx.isMobile) editor.commands.openCaretFind()
-        else
-          headingChat.setLayout('reveal-document', {
-            afterReveal: () => editor.commands.openCaretFind()
-          })
-      }
-    })
-  }
-
-  if (livePad && ctx.signedIn) {
-    rows.push({
-      id: 'notifications',
-      label: 'Notifications',
-      icon: Icons.notifications,
-      run: () => openOverlayHash('notifications')
-    })
-  }
-
+  const resolvedTheme = useThemeStore.getState().resolvedTheme
   rows.push(
-    {
-      id: 'new',
-      label: NEW_PAD_LINK.label,
-      icon: NEW_PAD_LINK.icon,
-      run: () => ctx.navigate('/new')
-    },
-    { id: 'demo', label: 'Demo', icon: Icons.fileOpen, run: () => ctx.navigate('/demo') },
-    {
-      id: 'mcp',
-      label: 'Connect AI app (MCP)',
-      icon: Icons.plug,
-      keywords: ['claude', 'chatgpt', 'cursor', 'codex', 'agent', 'llm'],
-      run: () => ctx.navigate('/mcp')
-    }
+    makePlaceRow(
+      'command',
+      'theme-flip',
+      'Flip light / dark theme',
+      isLightTheme(resolvedTheme) ? Icons.moon : Icons.sun,
+      ['theme', 'dark', 'light', 'appearance', 'toggle', 'mode'],
+      () => {
+        const next = flipThemeFamily(useThemeStore.getState().resolvedTheme)
+        useThemeStore.getState().setPreference(THEME_TO_PREFERENCE[next])
+      },
+      { shortcut: SHORTCUTS.flipTheme }
+    ),
+    ...THEME_PRESET_ROWS,
+    makePlaceRow(
+      'command',
+      'keyboard-shortcuts',
+      'Keyboard shortcuts',
+      Icons.keyboard,
+      ['shortcuts', 'hotkeys', 'keys', 'help', 'guide'],
+      () => openShortcutsHelpDialog(),
+      { shortcut: SHORTCUTS.help }
+    ),
+    ...NAV_PLACES.map(([id, label, icon, keywords, path]) =>
+      makePlaceRow('place', id, label, icon, keywords, () => navigate(path))
+    )
   )
 
   return rows

@@ -19,6 +19,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import { copyToClipboard } from '@utils/clipboard'
 import {
   canEditDocumentMetadata,
+  canFavoriteDocument,
   canManageDocumentAccess,
   isDocumentOwner,
   resolveEffectiveRole,
@@ -144,12 +145,7 @@ export function buildDocumentActions(ctx: BuildDocumentActionsContext): Document
   const isAuthServiceAvailable = Boolean(settings.isAuthServiceAvailable)
   const isOwner = isDocumentOwner(metadata, callerUserId)
   const canRename = canEditDocumentMetadata(metadata, callerUserId)
-  const canFavorite = Boolean(
-    isAuthServiceAvailable &&
-    callerUserId &&
-    documentId &&
-    (isOwner || metadata?.storedGrantRole != null)
-  )
+  const canFavorite = canFavoriteDocument(settings, callerUserId)
   const canFollow = Boolean(isAuthServiceAvailable && callerUserId && documentId)
   const canDuplicate = Boolean(documentId) && selectCanDuplicate(settings, callerUserId)
   const exportBlocked = selectExportBlocked(settings, callerUserId)
@@ -367,7 +363,7 @@ export function buildDocumentActions(ctx: BuildDocumentActionsContext): Document
   }
 
   // Group 4 — Personal reading modes (desktop only)
-  if (!isMobile && hasEditor && !editingLocked && !isFullRead) {
+  if (!isMobile && !editingLocked && !isFullRead && (hasEditor || isViewing)) {
     all.push({
       id: isViewing ? 'pad-mode-editing' : 'pad-mode-viewing',
       group: 4,
@@ -386,7 +382,7 @@ export function buildDocumentActions(ctx: BuildDocumentActionsContext): Document
     })
   }
 
-  if (!isMobile && hasEditor) {
+  if (!isMobile && (hasEditor || isFullRead)) {
     all.push({
       id: isFullRead ? 'exit-full-read' : 'read-full-screen',
       group: 4,

@@ -59,6 +59,8 @@ describe('padSurfaceOpener', () => {
       order.push('dismissKeyboard')
     })
     const sheetStore = useSheetStore.getState()
+    const origOpenSheet = sheetStore.openSheet
+    const origSwitchSheet = sheetStore.switchSheet
     const openSheetSpy = jest.spyOn(sheetStore, 'openSheet')
     const switchSheetSpy = jest
       .spyOn(sheetStore, 'switchSheet')
@@ -95,6 +97,7 @@ describe('padSurfaceOpener', () => {
     } finally {
       openSheetSpy.mockRestore()
       switchSheetSpy.mockRestore()
+      useSheetStore.setState({ openSheet: origOpenSheet, switchSheet: origSwitchSheet })
     }
   })
 
@@ -204,5 +207,38 @@ describe('padSurfaceOpener', () => {
     unregisterSecond()
     expect(opener.canOpen('filter')).toBe(false)
     expect(opener.open('filter')).toBe(false)
+  })
+
+  it('supports bookmarks on desktop (exiting fullRead and revealing document) and mobile (sheet open/switch gated by sign-in)', () => {
+    const order: string[] = []
+    const exitFullRead = jest.fn(() => {
+      order.push('exitFullRead')
+      useStore.getState().setWorkspaceSetting('fullRead', false)
+      return true
+    })
+    const revealDocument = jest.fn((afterReveal: () => void) => {
+      order.push('revealDocument')
+      afterReveal()
+    })
+    const opener = createPadSurfaceOpener({ exitFullRead, revealDocument })
+    const onBookmarks = jest.fn(() => order.push('host:bookmarks'))
+
+    expect(opener.canOpen('bookmarks')).toBe(false)
+    const unregister = opener.registerHost('bookmarks', onBookmarks)
+    useStore.getState().setWorkspaceSetting('fullRead', true)
+    expect(opener.canOpen('bookmarks')).toBe(true)
+    expect(opener.open('bookmarks')).toBe(true)
+    expect(order).toEqual(['exitFullRead', 'revealDocument', 'host:bookmarks'])
+    unregister()
+
+    // Mobile opens bookmarks sheet when signed in and blocks when signed out.
+    useStore.getState().setWorkspaceEditorSetting('isMobile', true)
+    expect(opener.canOpen('bookmarks')).toBe(true)
+    expect(opener.open('bookmarks')).toBe(true)
+    expect(useSheetStore.getState().activeSheet).toBe('bookmarks')
+
+    authStore.setState({ profile: null, session: null })
+    expect(opener.canOpen('bookmarks')).toBe(false)
+    expect(opener.open('bookmarks')).toBe(false)
   })
 })

@@ -258,6 +258,21 @@ export const selectCanDuplicate = (settings: Workspace, userId?: string | null):
   !settings.accessRemoved && canDuplicateDocument(settings.metadata, userId)
 
 /**
+ * Whether the caller can favorite the open document: requires auth service, a signed-in
+ * user, a persisted documentId, and either ownership or a stored grant membership.
+ */
+export const canFavoriteDocument = (
+  settings: Pick<Workspace, 'isAuthServiceAvailable' | 'metadata'>,
+  callerUserId?: string | null
+): boolean =>
+  Boolean(
+    settings.isAuthServiceAvailable &&
+    callerUserId &&
+    settings.metadata?.documentId &&
+    (isDocumentOwner(settings.metadata, callerUserId) || settings.metadata.storedGrantRole != null)
+  )
+
+/**
  * Subscribe to live `canCommentInDocument()` transitions across workspace and auth stores.
  * Returns a single unsubscribe callback for ProseMirror plugin `view().destroy()`.
  */

@@ -1,3 +1,4 @@
+import { useOptionalQueryClient } from '@hooks/useOptionalQueryClient'
 import { restApiRequest } from '@services/restApi'
 import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query'
 
@@ -40,15 +41,20 @@ export function useOwnerDocuments(
     enabled = true
   }: { refetchOnWindowFocus?: boolean | 'always'; keepPrevious?: boolean; enabled?: boolean } = {}
 ) {
-  return useInfiniteQuery({
-    queryKey: makeDocumentsKey(scope),
-    // AND, never override: no caller may fetch without a user.
-    enabled: !!scope.userId && enabled,
-    staleTime: 30_000,
-    ...(refetchOnWindowFocus === undefined ? {} : { refetchOnWindowFocus }),
-    ...(keepPrevious ? { placeholderData: keepPreviousData } : {}),
-    initialPageParam: 0,
-    queryFn: ({ pageParam }) => fetchDocumentsPage(pageParam, scope),
-    getNextPageParam: (lastPage, allPages) => nextDocumentsOffset(allPages, lastPage.total)
-  })
+  const { queryClient, hasProvider } = useOptionalQueryClient()
+
+  return useInfiniteQuery(
+    {
+      queryKey: makeDocumentsKey(scope),
+      // AND, never override: no caller may fetch without a QueryClient or user.
+      enabled: hasProvider && Boolean(scope.userId) && enabled,
+      staleTime: 30_000,
+      ...(refetchOnWindowFocus === undefined ? {} : { refetchOnWindowFocus }),
+      ...(keepPrevious ? { placeholderData: keepPreviousData } : {}),
+      initialPageParam: 0,
+      queryFn: ({ pageParam }) => fetchDocumentsPage(pageParam, scope),
+      getNextPageParam: (lastPage, allPages) => nextDocumentsOffset(allPages, lastPage.total)
+    },
+    queryClient
+  )
 }

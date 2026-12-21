@@ -1,5 +1,4 @@
 import { onlineManager } from '@tanstack/react-query'
-import { supabaseClient } from '@utils/supabase'
 
 export const OFFLINE_ERROR_MESSAGE = 'You are offline. This change was not saved.'
 
@@ -73,6 +72,7 @@ export function documentRestPath(documentId: string, suffix = ''): string {
 }
 
 export async function getRestApiToken(): Promise<string | null> {
+  const { supabaseClient } = await import('@utils/supabase')
   const {
     data: { session }
   } = await supabaseClient.auth.getSession()

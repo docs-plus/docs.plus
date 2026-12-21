@@ -322,6 +322,18 @@ export const desktopPadGeometryActions = {
     applyRaw(patch)
   },
 
+  toggleTocRail(): void {
+    const { effectiveTocIsRail, autoCollapsedTocToRail } = useDesktopPadGeometry.getState()
+    if (effectiveTocIsRail) {
+      applyRaw({
+        tocMode: 'wide',
+        ...(autoCollapsedTocToRail ? { tocPinnedWideInTightBand: true } : {})
+      })
+    } else {
+      applyRaw({ tocMode: 'rail', tocPinnedWideInTightBand: false })
+    }
+  },
+
   setInspectorOpen(open: boolean): boolean {
     const prev = useDesktopPadGeometry.getState()
     const next = applyRaw({ inspectorOpen: open })

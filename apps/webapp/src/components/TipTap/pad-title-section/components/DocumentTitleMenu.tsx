@@ -1,18 +1,12 @@
-import {
-  documentFavoriteKey,
-  readCachedDocumentFavorite
-} from '@components/settings/documentsQueryKey'
-import { useOwnerDocuments } from '@components/settings/hooks/useOwnerDocuments'
 import { ContextMenuDivider, ContextMenuRow, MenuItem } from '@components/ui/ContextMenu'
 import { DropdownMenu, DropdownSubmenu, useDropdownMenuClose } from '@components/ui/DropdownMenu'
 import { Tooltip } from '@components/ui/Tooltip'
+import { useOpenPadMembership } from '@hooks/useOpenPadMembership'
 import { useShortcutPlatform } from '@hooks/useShortcutHint'
 import { Icons } from '@icons'
-import { useDocumentFollow } from '@services/documentFollow'
-import { documentOperations } from '@services/documentOperations'
 import { selectDocumentId, useAuthStore, useStore } from '@stores'
-import { QueryClientContext, useQuery } from '@tanstack/react-query'
-import { isDocumentOwner, selectCallerUserId } from '@utils/documentAccessPolicy'
+import { QueryClientContext } from '@tanstack/react-query'
+import { canFavoriteDocument, selectCallerUserId } from '@utils/documentAccessPolicy'
 import { ariaKeyShortcuts, formatShortcut } from '@utils/shortcuts'
 import { twMerge } from '@utils/twMerge'
 import React, { Fragment, useContext, useState } from 'react'
@@ -25,7 +19,6 @@ function DocumentTitleMenuItems() {
   const closeMenu = useDropdownMenuClose()
   const platform = useShortcutPlatform()
   const queryClient = useContext(QueryClientContext)
-  const [favoritePending, setFavoritePending] = useState(false)
 
   // Leaf selectors only (no `(state) => state.settings`).
   const callerUserId = useAuthStore(selectCallerUserId)
@@ -40,65 +33,22 @@ function DocumentTitleMenuItems() {
   useStore((state) => state.settings.authorizedScope)
   useStore((state) => state.settings.editor.instance)
 
-  const isOwner = isDocumentOwner(metadata, callerUserId)
-  const canFavorite = Boolean(
-    isAuthServiceAvailable &&
-    callerUserId &&
-    documentId &&
-    (isOwner || metadata?.storedGrantRole != null)
-  )
+  const canFavorite = canFavoriteDocument({ isAuthServiceAvailable, metadata }, callerUserId)
   const canFollow = Boolean(isAuthServiceAvailable && callerUserId && documentId)
 
-  // Warm the same owned/shared list query CommandJump uses so Favorite reflects server state
-  // even before Settings → Documents has been opened in this session.
-  const docsList = useOwnerDocuments(
-    {
-      userId: callerUserId ?? '',
-      scope: isOwner ? 'owned' : 'shared',
-      searchQuery: '',
-      sortKey: isOwner ? 'lastOpenedAt_desc' : 'updatedAt_desc'
-    },
-    { enabled: canFavorite && Boolean(queryClient) }
-  )
-
-  const directFavorite = useQuery<boolean | undefined>({
-    queryKey: documentFavoriteKey(callerUserId ?? '', documentId),
-    queryFn: () => readCachedDocumentFavorite(queryClient, callerUserId, documentId),
-    enabled: false
-  })
-
-  const listFavorite = docsList.data?.pages
-    ?.flatMap((page) => page.docs)
-    .find((doc) => doc.documentId === documentId)?.isFavorite
-  const isFavorite =
-    typeof directFavorite.data === 'boolean'
-      ? directFavorite.data
-      : typeof listFavorite === 'boolean'
-        ? listFavorite
-        : Boolean(readCachedDocumentFavorite(queryClient, callerUserId, documentId))
-
   const {
-    following: isFollowing,
-    canToggle: canToggleFollow,
-    toggle: toggleFollow
-  } = useDocumentFollow({
+    isFavorite,
+    favoritePending,
+    toggleFavorite,
+    isFollowing,
+    canToggleFollow,
+    toggleFollow
+  } = useOpenPadMembership({
     documentId,
     userId: callerUserId,
-    enabled: canFollow && workspaceJoin === 'joined'
+    listEnabled: canFavorite && Boolean(queryClient),
+    followEnabled: canFollow && workspaceJoin === 'joined'
   })
-
-  const handleToggleFavorite = () => {
-    if (!callerUserId || !documentId || favoritePending) return
-    setFavoritePending(true)
-    void documentOperations
-      .toggleFavorite({
-        queryClient,
-        userId: callerUserId,
-        documentId,
-        favorite: !isFavorite
-      })
-      .finally(() => setFavoritePending(false))
-  }
 
   const actions = buildDocumentActions({
     surface: 'titleMenu',
@@ -108,7 +58,9 @@ function DocumentTitleMenuItems() {
     queryClient,
     isFavorite,
     favoriteDisabled: favoritePending,
-    onToggleFavorite: handleToggleFavorite,
+    onToggleFavorite: () => {
+      void toggleFavorite()
+    },
     isFollowing,
     canToggleFollow: workspaceJoin === 'joined' && canToggleFollow,
     onToggleFollow: () => {

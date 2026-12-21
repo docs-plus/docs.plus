@@ -5,6 +5,7 @@ import {
   DOCUMENTS_SORT_STORAGE_KEY,
   type DocumentsScope
 } from '../constants'
+import { MERGED_DOCUMENTS_SORT } from '../documentsQueryKey'
 import type { DocumentSortKey } from '../types'
 
 type Option<T extends string> = { value: T; label: string }
@@ -29,7 +30,7 @@ const LIST_SCOPE_OPTIONS: Option<DocumentsScope>[] = [
 const NON_OWNED_SORT_OPTIONS = SORT_OPTIONS.filter((o) => o.value !== 'lastOpenedAt_desc')
 
 const DEFAULT_SCOPE: DocumentsScope = 'all'
-const DEFAULT_SORT: DocumentSortKey = 'updatedAt_desc'
+const DEFAULT_SORT: DocumentSortKey = MERGED_DOCUMENTS_SORT
 
 // sessionStorage fires no `storage` event in its own tab, so each write notifies these.
 const listeners = new Set<() => void>()
