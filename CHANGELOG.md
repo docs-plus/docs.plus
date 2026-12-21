@@ -12,7 +12,7 @@ This file is the product changelog. Every app, package and extension keeps its o
 
 ### Migration
 
-- Apply the six new Prisma migrations (`20261218093000_drop_document_metadata_size_sort_indexes` and `20261219100000_add_documents_via_app` through `20261219140000_add_document_slug_alias`) and eight new Supabase migrations (`20261218075000`, `20261218100000`, and `20261219100000` through `20261219150000`, running `20261219130000` ahead of `20261219130100`, checking `auth.oauth_consents`/`auth.oauth_clients` `SELECT` privilege first, and confirming `check-grants.sql` returns `0` rows). Stop all `3.4.4` `hocuspocus-server` replicas before starting `4.11.0` because mixed Redis sync replies are incompatible. See [`apps/hocuspocus.server/CHANGELOG.md`](apps/hocuspocus.server/CHANGELOG.md#unreleased).
+- Apply the six new Prisma migrations (`20261218093000_drop_document_metadata_size_sort_indexes` and `20261219100000_add_documents_via_app` through `20261219140000_add_document_slug_alias`) and eight new Supabase migrations (`20261218075000`, `20261218100000`, and `20261219100000` through `20261219150000`, running `20261219130000` ahead of `20261219130100`, checking `auth.oauth_consents`/`auth.oauth_clients` `SELECT` privilege first, and confirming `check-grants.sql` returns `0` rows). Stop all `3.4.4` `hocuspocus-server` replicas before starting `4.11.0` because mixed Redis sync replies are incompatible. Deploy `hocuspocus.server` before or alongside `webapp` so stored `textStyle` marks and MCP inline formatting roll out together. See [`apps/hocuspocus.server/CHANGELOG.md`](apps/hocuspocus.server/CHANGELOG.md#unreleased).
 
 ### Added
 
@@ -26,6 +26,9 @@ This file is the product changelog. Every app, package and extension keeps its o
 - Adds access requests from locked document gates and read-only pads with 7-day decline cooldowns, manager approval in Share, `'access_request'` bell alerts, and request/outcome emails. Detail: `apps/webapp/CHANGELOG.md`, `apps/hocuspocus.server/CHANGELOG.md`, `packages/supabase/CHANGELOG.md`, `packages/email-templates/CHANGELOG.md` ([#830](https://github.com/docs-plus/docs.plus/issues/830)).
 - Adds accept-required ownership transfer (`DocumentOwnershipTransfer`, exact-email `/invite#dpt_…` flow, `4410` live sync), custom collaborator grant expirations with a 5-minute worker reaper, and live-Yjs-snapshot Open document copying. Detail: `apps/webapp/CHANGELOG.md`, `apps/hocuspocus.server/CHANGELOG.md`, `packages/email-templates/CHANGELOG.md` ([#834](https://github.com/docs-plus/docs.plus/issues/834)).
 - Adds an opt-in per-connection WebSocket sync byte budget (`WS_SYNC_BUDGET_BYTES`, default `0` measure-only) with first-sync exemption and explicit `1008` refusal. Detail: `apps/hocuspocus.server/CHANGELOG.md` ([#836](https://github.com/docs-plus/docs.plus/issues/836)).
+- Expands the Slash menu (`/`) with mid-line triggers, 6-context commands, 8-hue text and highlight colors, and table actions. Adds `/date`, `/comment`, session recents, and forward-only mark exit (`InlineMarkExit`). Detail: `apps/webapp/CHANGELOG.md`, `packages/doc-diff/CHANGELOG.md`.
+- Upgrades **Command jump** (`Mod+Shift+K` and context-smart `Mod+K` outside text inputs) with fuzzy search, `#`/`@`/`>`/`?` prefixes, mode exits, recents, workspace documents, and dynamic actions. Adds workspace documents and auto-highlighted search to the `Mod+K` hyperlink picker. Detail: `apps/webapp/CHANGELOG.md`.
+- Adds 8-hue semantic text colors, multi-color highlights (`==text==`, `<mark data-color="...">`), `<span data-text-color="...">`, and `<sup>`/`<sub>` across Markdown, DOCX, ODT, print CSS, browser paste, and MCP writing tools. Detail: `apps/hocuspocus.server/CHANGELOG.md`, `apps/webapp/CHANGELOG.md`, `packages/doc-diff/CHANGELOG.md`.
 
 ### Changed
 
@@ -55,11 +58,13 @@ This file is the product changelog. Every app, package and extension keeps its o
 - Fixes live slug-rename preservation across SSR re-renders, `?share=requests` auth-hydration sign-in handoff, and push notification query preservation. Fixes `'direct_message'` unread counts, drops `user_details_json` to remove PostgREST `ComputedFields` leaks, and batches live chat AI provenance reads. Detail: `apps/webapp/CHANGELOG.md`, `packages/supabase/CHANGELOG.md`.
 - Enforces the `Node.js >= 24.11.0` floor in `scripts/dev-local-preflight.ts` and `scripts/doctor.ts`, and pins `prisma@7.10.1` in `.github/workflows/backend-ci.yml` ([#604](https://github.com/docs-plus/docs.plus/issues/604)).
 - Escapes backslashes before pipes in copied Markdown table cells (`copySectionSlice.ts`, CodeQL alert 77). Detail: `apps/webapp/CHANGELOG.md`.
+- Fixes collapsed-caret Slash highlight and text color commands so earlier text on the line stays unstyled. Fixes `Mod+K` link picker error handling and aligns `Title ▾` (`DocumentTitleMenu`) onto the warm `Merged list` cache. Detail: `apps/webapp/CHANGELOG.md`.
 
 ### Security
 
 - Hardens admin authentication with pre-upstream JWT and connected-app gates, per-IP failed-auth rate limits, and single-flight `GET`/`HEAD` verification. Enforces fail-closed production mutation limiters and cold-Redis recovery. Detail: `apps/hocuspocus.server/CHANGELOG.md`, `apps/admin-dashboard/CHANGELOG.md` ([#888](https://github.com/docs-plus/docs.plus/issues/888), [#891](https://github.com/docs-plus/docs.plus/issues/891)).
 - Skips operator new-document notification emails for `Invite only` MCP documents so private titles and slugs stay out of operator mail. Detail: `apps/hocuspocus.server/CHANGELOG.md`.
+- Hardens server and browser Markdown parsing against quadratic unclosed-tag DoS and raw HTML block injection (`applySafeMarked`), failing closed on unknown tags and invalid stored colors. Detail: `apps/hocuspocus.server/CHANGELOG.md`, `apps/webapp/CHANGELOG.md`, `packages/doc-diff/CHANGELOG.md`.
 
 ### Removed
 
@@ -73,6 +78,7 @@ This file is the product changelog. Every app, package and extension keeps its o
 - Updates `docs/self-hosting/install.md` with all nine `docker-compose.prod.yml` Traefik `Host(` rules, including `rest-api-admin-sameorigin` at line 243. Adds `check-grants.sql` to the non-schema Supabase skip list ([#533](https://github.com/docs-plus/docs.plus/issues/533), [#889](https://github.com/docs-plus/docs.plus/issues/889)).
 - Records `#168` and `#166` in `apps/hocuspocus.server/API.md` and `docs/api/README.md`: `/openapi.json` and `/docs` stay internal only, and service-role callers share the REST rate limiter. Codifies parked Supabase query rules in `packages/supabase/CLAUDE.md`. Detail: `apps/hocuspocus.server/CHANGELOG.md`, `packages/supabase/CHANGELOG.md` ([#166](https://github.com/docs-plus/docs.plus/issues/166), [#168](https://github.com/docs-plus/docs.plus/issues/168), [#326](https://github.com/docs-plus/docs.plus/issues/326)).
 - Aligns `README.md`, `docs/DEMO.md` (including its document-lifecycle diagram), and `docs/roadmap/README.md` (`#865` marked `Built`) with four-tier General access and shipped `v2.4.0` behavior, and refreshes `.github/assets/star-demo-{light,dark}.webp` for `100` stars and `19` forks.
+- Documents semantic inline Markdown formatting and fail-closed HTML rules across `apps/hocuspocus.server/API.md`, `docs/mcp/reference.md`, and `docs/mcp/README.md`. Adds **Inline Markdown codec**, **Bounded inline-mark policy**, and **Open-pad membership** to `CONTEXT.md`.
 
 ### Internal
 
@@ -81,6 +87,7 @@ This file is the product changelog. Every app, package and extension keeps its o
 - Adds the shared `@docs.plus/app-trust` workspace package (`packages/app-trust`) and wires it into app Dockerfiles, `apps/webapp/next.config.js`, and `.github/scripts/detect-change-scopes.sh` ([#573](https://github.com/docs-plus/docs.plus/issues/573), [#899](https://github.com/docs-plus/docs.plus/issues/899)).
 - Publishes generated Supabase `<Database>` types from `@docs.plus/supabase_back/types` (`packages/supabase/types/database.ts`) across `webapp`, `admin-dashboard`, and `hocuspocus.server`. Consolidates chat SQL hydration onto `internal.hydrated_messages` and `internal.notification_salience`, and adds a read-only `check-grants.sql` 0-row gate to `.github/workflows/supabase-policies.yml`. Detail: `packages/supabase/CHANGELOG.md`, `apps/hocuspocus.server/CHANGELOG.md`, `apps/webapp/CHANGELOG.md`, `apps/admin-dashboard/CHANGELOG.md`.
 - Builds required extension packages in `.github/workflows/fuzz.yml` before `bun test`, ignores floating semver-major tags for `tecnativa/docker-socket-proxy` in `.github/dependabot.yml`, and updates `extensions/extension-mermaid/scripts/bench/bytes-budget.json` `starterKitAppGz` to `5,346 B` after `#723`. Detail: `extensions/extension-mermaid/CHANGELOG.md`.
+- Consolidates shared inline Markdown parsing, ranked fuzzy search, bounded inline-mark rules, `Mod+K` link suggestions, and self-hosted-safe open-pad membership behind five deepened modules. Detail: `packages/doc-diff/CHANGELOG.md`, `apps/webapp/CHANGELOG.md`, `apps/hocuspocus.server/CHANGELOG.md`.
 
 ## [2.4.0] — 2026-12-11
 

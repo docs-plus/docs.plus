@@ -10,6 +10,11 @@ This package is private and ships inside docs.plus, so each heading names the do
 
 ## [Unreleased]
 
+### Added
+
+- Adds zero-dependency `./semanticColors` (`src/semanticColors.ts`): the 8-hue palette (`SEMANTIC_DOC_COLORS`, `SemanticDocColor`, `isSemanticDocColor`), DOCX/ODT export hex maps (`SEMANTIC_TEXT_COLOR_HEX`, `SEMANTIC_HIGHLIGHT_HEX`), and hex-to-hue converters (`hexToSemanticTextColor`, `hexToSemanticHighlight`).
+- Adds zero-dependency `./inlineMarkdownTags` (`src/inlineMarkdownTags.ts`): shared inline Markdown codec (`INLINE_MARKDOWN_PRIORITIES`, `createSemanticMarkdownHooks`, strictly O(N) backtick-indexed `matchInlineTag`, `WeakMap`-scoped 32-level `withInlineTagDepth`, CommonMark `0–3`-space `isAllowlistedInlineTagLine`, `SEMANTIC_COLOR_OPEN_TAG_RE`, and `applySafeMarked`). Both `@docs.plus/webapp` and `@docs.plus/hocuspocus` share it.
+
 ### Fixed
 
 - Widens `diffDocRanges` spans off split UTF-16 surrogate boundaries on both simplified and raw paths, merges touching spans, and strips lone edge surrogates in `sanitizePlainText` so astral emoji stay whole in Change digest excerpts and History diffs ([#453](https://github.com/docs-plus/docs.plus/issues/453)).
