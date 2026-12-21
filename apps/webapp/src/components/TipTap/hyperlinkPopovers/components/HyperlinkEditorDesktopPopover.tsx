@@ -1,7 +1,7 @@
 import { Icons } from '@components/icons/registry'
 import type { ReactNode } from 'react'
 
-import type { HyperlinkEditorForm } from '../hooks/useHyperlinkEditorForm'
+import type { HyperlinkEditorForm } from '../types'
 import {
   HyperlinkEditorError,
   HyperlinkEditorSuggestionList,

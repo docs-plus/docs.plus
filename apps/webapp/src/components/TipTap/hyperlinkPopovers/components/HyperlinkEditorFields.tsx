@@ -3,7 +3,7 @@ import { FieldHelp, fieldLabelClassName as uiFieldLabelClassName } from '@compon
 import TextInput from '@components/ui/TextInput'
 import type { ReactNode } from 'react'
 
-import type { HyperlinkEditorForm } from '../hooks/useHyperlinkEditorForm'
+import type { HyperlinkEditorForm } from '../types'
 import { HyperlinkSuggestions } from './HyperlinkSuggestions'
 import { HyperlinkUrlTextarea } from './HyperlinkUrlTextarea'
 
@@ -59,6 +59,7 @@ export function HyperlinkEditorUrlField({ form }: FieldProps): ReactNode {
           value={href}
           onCommit={commitHref}
           testId="hyperlink-editor-url"
+          placeholder="Paste link or search headings, docs, bookmarks…"
           className="max-h-24 grow overflow-y-auto outline-none"
           onKeyDown={handleKeyDown}
           aria-invalid={showError || undefined}
@@ -87,10 +88,14 @@ export function HyperlinkEditorSuggestionList({ form }: FieldProps): ReactNode {
   const {
     variant,
     isDesktop,
-    suggestionStateValue,
+    panel,
+    highlightIndex,
     headings,
+    documents,
     bookmarks,
     isLoading,
+    isBookmarksLoading,
+    isDocumentsLoading,
     applyPicked,
     expand,
     back,
@@ -101,15 +106,18 @@ export function HyperlinkEditorSuggestionList({ form }: FieldProps): ReactNode {
   return (
     <HyperlinkSuggestions
       variant={variant}
-      panel={suggestionStateValue.panel}
+      panel={panel}
       headings={headings}
+      documents={documents}
       bookmarks={bookmarks}
-      highlightIndex={suggestionStateValue.highlightIndex}
+      highlightIndex={highlightIndex}
       isLoading={isLoading}
+      isBookmarksLoading={isBookmarksLoading}
+      isDocumentsLoading={isDocumentsLoading}
       onPick={applyPicked}
       onExpand={expand}
       onBack={isDesktop ? back : undefined}
-      onRowHover={(i) => setHighlight(i)}
+      onRowHover={setHighlight}
       rowIdPrefix={rowIdPrefix}
     />
   )

@@ -2,7 +2,7 @@ import { SheetActionFooter } from '@components/SheetActionFooter'
 import { SheetLayout } from '@components/SheetLayout'
 import type { ReactNode } from 'react'
 
-import type { HyperlinkEditorForm } from '../hooks/useHyperlinkEditorForm'
+import type { HyperlinkEditorForm } from '../types'
 import { HyperlinkEditorFields } from './HyperlinkEditorFields'
 
 type Props = {

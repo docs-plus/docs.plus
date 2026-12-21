@@ -1,4 +1,14 @@
 import type { LinkSuggestionAction, LinkSuggestionState, SuggestionPanel } from '../types'
+import { isUrlShaped } from './filterSuggestions'
+
+/** Auto-highlight row 0 while actively searching with a non-URL query and >= 1 match. */
+function shouldAutoHighlightFirst(
+  panel: SuggestionPanel,
+  query: string,
+  totalRows: number
+): boolean {
+  return panel === 'searching' && totalRows > 0 && !isUrlShaped(query)
+}
 
 export function initialLinkSuggestionState(args: {
   defaultPanel: SuggestionPanel
@@ -6,10 +16,27 @@ export function initialLinkSuggestionState(args: {
   return {
     panel: args.defaultPanel,
     query: '',
-    totalRows: 0,
     highlightIndex: null,
     defaultPanel: args.defaultPanel
   }
+}
+
+/**
+ * Synchronously resolves the effective active row index against live `totalRows`
+ * so filtering, async loads, and row shrinkage never suffer a 1-frame `useEffect` lag.
+ */
+export function resolveHighlightIndex(
+  state: LinkSuggestionState,
+  totalRows: number
+): number | null {
+  if (totalRows <= 0) return null
+  if (state.highlightIndex !== null && state.highlightIndex < totalRows) {
+    return state.highlightIndex
+  }
+  return state.highlightIndex !== null &&
+    shouldAutoHighlightFirst(state.panel, state.query, totalRows)
+    ? 0
+    : null
 }
 
 export function linkSuggestionStateReducer(
@@ -27,21 +54,18 @@ export function linkSuggestionStateReducer(
 
     case 'QUERY_CHANGE': {
       // Empty query → 'browsing' (unfiltered list stays visible);
-      // typing → 'searching'. Idempotent: same query+panel returns
-      // the existing state so React skips a render.
+      // typing → 'searching'. Non-URL searches arm highlight preference at row 0,
+      // which `resolveHighlightIndex` activates synchronously whenever `totalRows > 0`.
       const next: SuggestionPanel = action.query.trim() === '' ? 'browsing' : 'searching'
-      if (action.query === state.query && state.panel === next) return state
-      return { ...state, query: action.query, panel: next, highlightIndex: null }
-    }
-
-    case 'SET_TOTAL_ROWS': {
-      if (action.total === state.totalRows) return state
-      const inRange = state.highlightIndex !== null && state.highlightIndex < action.total
-      return {
-        ...state,
-        totalRows: action.total,
-        highlightIndex: inRange ? state.highlightIndex : null
+      const highlightIndex = next === 'searching' && !isUrlShaped(action.query) ? 0 : null
+      if (
+        action.query === state.query &&
+        state.panel === next &&
+        state.highlightIndex === highlightIndex
+      ) {
+        return state
       }
+      return { ...state, query: action.query, panel: next, highlightIndex }
     }
 
     case 'SET_HIGHLIGHT': {
@@ -49,28 +73,36 @@ export function linkSuggestionStateReducer(
       if (action.index === null) {
         return state.highlightIndex === null ? state : { ...state, highlightIndex: null }
       }
-      if (state.totalRows === 0) return state
-      const clamped = Math.max(0, Math.min(action.index, state.totalRows - 1))
+      if (action.totalRows <= 0) return state
+      const clamped = Math.max(0, Math.min(action.index, action.totalRows - 1))
       return clamped === state.highlightIndex ? state : { ...state, highlightIndex: clamped }
     }
 
-    case 'HIGHLIGHT_NEXT':
-      if (state.totalRows === 0) return state
-      if (state.highlightIndex === null) return { ...state, highlightIndex: 0 }
-      return { ...state, highlightIndex: (state.highlightIndex + 1) % state.totalRows }
+    case 'HIGHLIGHT_NEXT': {
+      if (action.totalRows <= 0) return state
+      const current = resolveHighlightIndex(state, action.totalRows)
+      const next = current === null ? 0 : (current + 1) % action.totalRows
+      return next === state.highlightIndex ? state : { ...state, highlightIndex: next }
+    }
 
-    case 'HIGHLIGHT_PREV':
-      if (state.totalRows === 0) return state
-      if (state.highlightIndex === null) return { ...state, highlightIndex: state.totalRows - 1 }
-      return {
-        ...state,
-        highlightIndex: (state.highlightIndex - 1 + state.totalRows) % state.totalRows
-      }
+    case 'HIGHLIGHT_PREV': {
+      if (action.totalRows <= 0) return state
+      const current = resolveHighlightIndex(state, action.totalRows)
+      const next =
+        current === null
+          ? action.totalRows - 1
+          : (current - 1 + action.totalRows) % action.totalRows
+      return next === state.highlightIndex ? state : { ...state, highlightIndex: next }
+    }
 
     case 'HIGHLIGHT_FIRST':
-      return state.totalRows === 0 ? state : { ...state, highlightIndex: 0 }
+      if (action.totalRows <= 0) return state
+      return state.highlightIndex === 0 ? state : { ...state, highlightIndex: 0 }
 
-    case 'HIGHLIGHT_LAST':
-      return state.totalRows === 0 ? state : { ...state, highlightIndex: state.totalRows - 1 }
+    case 'HIGHLIGHT_LAST': {
+      if (action.totalRows <= 0) return state
+      const last = action.totalRows - 1
+      return state.highlightIndex === last ? state : { ...state, highlightIndex: last }
+    }
   }
 }

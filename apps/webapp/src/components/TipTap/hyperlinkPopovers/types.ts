@@ -1,6 +1,10 @@
 import type { Editor } from '@tiptap/core'
 import type { PadFacets, PadPlace } from '@types'
+import type { MatchRange } from '@utils/fuzzySearch'
+import type { FormEvent, KeyboardEvent, RefObject } from 'react'
 import type { IconType } from 'react-icons'
+
+export type { MatchRange } from '@utils/fuzzySearch'
 
 export type HyperlinkSurface = 'pad' | 'composer'
 
@@ -13,6 +17,18 @@ export interface HeadingSuggestion {
   id: string
   title: string
   level: HeadingLevel
+  matchedRanges?: ReadonlyArray<MatchRange>
+}
+
+export type DocumentSuggestionBadge = 'Shared' | 'Joined'
+
+export interface DocumentSuggestion {
+  kind: 'document'
+  id: string
+  slug: string
+  title: string
+  badge?: DocumentSuggestionBadge
+  matchedRanges?: ReadonlyArray<MatchRange>
 }
 
 export interface BookmarkSuggestion {
@@ -23,18 +39,21 @@ export interface BookmarkSuggestion {
   channelId: string
   archived: boolean
   createdAt: string
+  matchedRanges?: ReadonlyArray<MatchRange>
 }
 
-export type Suggestion = HeadingSuggestion | BookmarkSuggestion
+export type Suggestion = HeadingSuggestion | DocumentSuggestion | BookmarkSuggestion
 
 export interface FilterArgs {
   query: string
   headings: HeadingSuggestion[]
+  documents: DocumentSuggestion[]
   bookmarks: BookmarkSuggestion[]
 }
 
 export interface FilterResult {
   headings: HeadingSuggestion[]
+  documents: DocumentSuggestion[]
   bookmarks: BookmarkSuggestion[]
 }
 
@@ -43,7 +62,7 @@ export type SuggestionPanel = 'collapsed' | 'browsing' | 'searching'
 export interface LinkSuggestionState {
   panel: SuggestionPanel
   query: string
-  totalRows: number
+  /** Highlight preference; resolved synchronously against live `totalRows` via `resolveHighlightIndex`. */
   highlightIndex: number | null
   /** No-ops BACK on mobile where the picker is always-on. */
   defaultPanel: SuggestionPanel
@@ -53,12 +72,11 @@ export type LinkSuggestionAction =
   | { type: 'EXPAND' }
   | { type: 'BACK' }
   | { type: 'QUERY_CHANGE'; query: string }
-  | { type: 'SET_TOTAL_ROWS'; total: number }
-  | { type: 'SET_HIGHLIGHT'; index: number | null }
-  | { type: 'HIGHLIGHT_NEXT' }
-  | { type: 'HIGHLIGHT_PREV' }
-  | { type: 'HIGHLIGHT_FIRST' }
-  | { type: 'HIGHLIGHT_LAST' }
+  | { type: 'SET_HIGHLIGHT'; index: number | null; totalRows: number }
+  | { type: 'HIGHLIGHT_NEXT'; totalRows: number }
+  | { type: 'HIGHLIGHT_PREV'; totalRows: number }
+  | { type: 'HIGHLIGHT_FIRST'; totalRows: number }
+  | { type: 'HIGHLIGHT_LAST'; totalRows: number }
 
 export type HyperlinkMode = 'create' | 'edit'
 export type HyperlinkVariant = 'desktop' | 'mobile'
@@ -66,6 +84,16 @@ export type HyperlinkVariant = 'desktop' | 'mobile'
 export interface HyperlinkResult {
   href: string
   text?: string
+}
+
+export interface HyperlinkTargetSnapshot {
+  headings: HeadingSuggestion[]
+  documents: DocumentSuggestion[]
+  bookmarks: BookmarkSuggestion[]
+  isLoading?: boolean
+  isBookmarksLoading?: boolean
+  isDocumentsLoading?: boolean
+  isError?: boolean
 }
 
 export interface HyperlinkEditorProps {
@@ -76,6 +104,8 @@ export interface HyperlinkEditorProps {
   initialText?: string
   validate?: (url: string) => boolean
   defaultSuggestionsState: 'collapsed' | 'browsing'
+  /** Optional in-memory target snapshot (bypasses live store/RPC queries; still runs `filterSuggestions`). */
+  suggestionTargets?: HyperlinkTargetSnapshot
   onApply: (result: HyperlinkResult) => boolean | void
   onBack?: () => void
   onClose: () => void
@@ -84,39 +114,59 @@ export interface HyperlinkEditorProps {
 export interface UseHyperlinkSuggestionsArgs {
   editor: Editor
   query: string
-  /** When true, bookmark RPCs are gated. */
+  /** When true, heading walks and remote RPCs are gated. */
   disabled?: boolean
+  /** Optional in-memory target snapshot (skips live heading walks and remote queries). */
+  targets?: HyperlinkTargetSnapshot
 }
 
 export interface UseHyperlinkSuggestionsResult extends FilterResult {
   isLoading: boolean
+  isBookmarksLoading: boolean
+  isDocumentsLoading: boolean
   isError: boolean
 }
 
-export interface UseLinkSuggestionStateArgs {
-  defaultPanel: SuggestionPanel
-}
-
-export interface UseLinkSuggestionStateResult {
-  state: LinkSuggestionState
-  dispatch: (action: LinkSuggestionAction) => void
+export interface HyperlinkEditorForm {
+  isDesktop: boolean
+  isCreate: boolean
+  sheetTitle: string
+  href: string
+  text: string
+  showError: boolean
+  inputRef: RefObject<HTMLTextAreaElement | null>
+  textInputId: string
+  errorId: string
+  rowIdPrefix: string
+  panel: SuggestionPanel
+  highlightIndex: number | null
+  headings: HeadingSuggestion[]
+  documents: DocumentSuggestion[]
+  bookmarks: BookmarkSuggestion[]
+  isLoading: boolean
+  isBookmarksLoading: boolean
+  isDocumentsLoading: boolean
+  listboxMounted: boolean
+  listboxId: string
+  activeRowId: string | undefined
+  commitHref: (value: string) => void
+  applyPicked: (s: Suggestion) => void
+  handleSubmit: (event: FormEvent) => void
+  handleKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void
+  setText: (value: string) => void
   expand: () => void
   back: () => void
-  setQuery: (q: string) => void
-  setTotalRows: (n: number) => void
   setHighlight: (index: number | null) => void
-  highlightNext: () => void
-  highlightPrev: () => void
-  highlightFirst: () => void
-  highlightLast: () => void
+  variant: HyperlinkVariant
 }
 
 export interface SuggestionRowProps {
   id: string
+  index: number
   suggestion: Suggestion
   selected: boolean
   onPick: (s: Suggestion) => void
-  onMouseEnter?: () => void
+  onHover?: (index: number) => void
   rowPadClass: string
   rowInsetPx: number
 }
@@ -124,9 +174,12 @@ export interface SuggestionRowProps {
 export interface HyperlinkSuggestionsProps {
   panel: SuggestionPanel
   headings: HeadingSuggestion[]
+  documents: DocumentSuggestion[]
   bookmarks: BookmarkSuggestion[]
   highlightIndex: number | null
   isLoading: boolean
+  isBookmarksLoading?: boolean
+  isDocumentsLoading?: boolean
   onPick: (s: Suggestion) => void
   onExpand: () => void
   onBack?: () => void

@@ -7,13 +7,19 @@ import {
   useEffect,
   useId,
   useMemo,
+  useReducer,
   useRef,
   useState
 } from 'react'
 
-import { useHyperlinkSuggestions } from '../hooks/useHyperlinkSuggestions'
-import { useLinkSuggestionState } from '../hooks/useLinkSuggestionState'
-import type { HyperlinkEditorProps, Suggestion } from '../types'
+import type { HyperlinkEditorForm, HyperlinkEditorProps, Suggestion } from '../types'
+import { isUrlShaped } from './filterSuggestions'
+import {
+  initialLinkSuggestionState,
+  linkSuggestionStateReducer,
+  resolveHighlightIndex
+} from './linkSuggestionStateReducer'
+import { useHyperlinkSuggestions } from './useHyperlinkSuggestions'
 
 // About one second at 60 Hz, longer than the sheet's open tween.
 const MOBILE_AUTOFOCUS_MAX_FRAMES = 60
@@ -27,8 +33,9 @@ export function useHyperlinkEditorForm({
   validate,
   onApply,
   onClose,
-  defaultSuggestionsState
-}: HyperlinkEditorProps) {
+  defaultSuggestionsState,
+  suggestionTargets
+}: HyperlinkEditorProps): HyperlinkEditorForm {
   const [href, setHref] = useState(initialHref)
   const [text, setText] = useState(initialText ?? '')
   const [showError, setShowError] = useState(false)
@@ -40,41 +47,44 @@ export function useHyperlinkEditorForm({
   const errorId = useId()
   const rowIdPrefix = useId().replace(/:/g, '_')
 
-  const {
-    state: suggestionStateValue,
-    expand,
-    back,
-    setQuery,
-    setTotalRows,
-    setHighlight,
-    highlightNext,
-    highlightPrev,
-    highlightFirst,
-    highlightLast
-  } = useLinkSuggestionState({ defaultPanel: defaultSuggestionsState })
+  const [suggestionState, dispatch] = useReducer(
+    linkSuggestionStateReducer,
+    { defaultPanel: defaultSuggestionsState },
+    initialLinkSuggestionState
+  )
 
-  const suggestionsHidden = suggestionStateValue.panel === 'collapsed'
+  const suggestionsHidden = suggestionState.panel === 'collapsed'
 
-  const { headings, bookmarks, isLoading } = useHyperlinkSuggestions({
-    editor,
-    query: href,
-    disabled: suggestionsHidden
-  })
+  const { headings, documents, bookmarks, isLoading, isBookmarksLoading, isDocumentsLoading } =
+    useHyperlinkSuggestions({
+      editor,
+      query: href,
+      disabled: suggestionsHidden,
+      targets: suggestionTargets
+    })
 
-  const totalRows = headings.length + bookmarks.length
-  useEffect(() => {
-    setTotalRows(totalRows)
-  }, [totalRows, setTotalRows])
+  const totalRows = headings.length + documents.length + bookmarks.length
+  const highlightIndex = resolveHighlightIndex(suggestionState, totalRows)
 
-  const flat = useMemo<Suggestion[]>(() => [...headings, ...bookmarks], [headings, bookmarks])
+  const flat = useMemo<Suggestion[]>(
+    () => [...headings, ...documents, ...bookmarks],
+    [headings, documents, bookmarks]
+  )
+
+  const expand = useCallback(() => dispatch({ type: 'EXPAND' }), [])
+  const back = useCallback(() => dispatch({ type: 'BACK' }), [])
+  const setHighlight = useCallback(
+    (index: number | null) => dispatch({ type: 'SET_HIGHLIGHT', index, totalRows }),
+    [totalRows]
+  )
 
   const commitHref = useCallback(
     (value: string) => {
       setHref(value)
-      setQuery(value)
+      dispatch({ type: 'QUERY_CHANGE', query: value })
       if (showError) setShowError(false)
     },
-    [setQuery, showError]
+    [showError]
   )
 
   useEffect(() => {
@@ -108,12 +118,10 @@ export function useHyperlinkEditorForm({
       return
     }
     const normalized = normalizeHref(link)
-    let applied: boolean | void
-    if (mode === 'edit') {
-      applied = onApply({ href: normalized, text: editText })
-    } else {
-      applied = onApply({ href: normalized })
-    }
+    const applied =
+      mode === 'edit'
+        ? onApply({ href: normalized, text: editText })
+        : onApply({ href: normalized })
     if (applied === false) setShowError(true)
   }, [href, validate, mode, editText, onApply])
 
@@ -122,26 +130,26 @@ export function useHyperlinkEditorForm({
       const pickedHref = padUrl.link(
         s.kind === 'heading'
           ? { kind: 'heading', headingId: s.id }
-          : { kind: 'chat', linkId: s.channelId, messageId: s.messageId }
+          : s.kind === 'document'
+            ? { kind: 'document', slug: s.slug }
+            : { kind: 'chat', linkId: s.channelId, messageId: s.messageId }
       )
-      const pickedText = s.title
-      let applied: boolean | void
       if (mode === 'edit') {
-        applied = onApply({ href: pickedHref, text: editText })
-        if (applied === false) setShowError(true)
+        if (onApply({ href: pickedHref, text: editText }) === false) setShowError(true)
         return
       }
       const hasSelection = !editor.state.selection.empty
-      applied = onApply({ href: pickedHref, text: hasSelection ? undefined : pickedText })
-      if (applied === false) setShowError(true)
+      if (onApply({ href: pickedHref, text: hasSelection ? undefined : s.title }) === false) {
+        setShowError(true)
+      }
     },
     [editor, mode, onApply, editText]
   )
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault()
-    if (suggestionStateValue.highlightIndex !== null) {
-      const picked = flat[suggestionStateValue.highlightIndex]
+    if (highlightIndex !== null) {
+      const picked = flat[highlightIndex]
       if (picked) {
         applyPicked(picked)
         return
@@ -153,36 +161,35 @@ export function useHyperlinkEditorForm({
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'ArrowDown') {
       event.preventDefault()
-      if (suggestionStateValue.panel === 'collapsed') {
+      if (suggestionState.panel === 'collapsed') {
         expand()
       } else {
-        highlightNext()
+        dispatch({ type: 'HIGHLIGHT_NEXT', totalRows })
       }
     } else if (event.key === 'ArrowUp') {
       event.preventDefault()
-      if (suggestionStateValue.panel !== 'collapsed') highlightPrev()
-    } else if (event.key === 'Home' && suggestionStateValue.panel !== 'collapsed') {
+      if (suggestionState.panel !== 'collapsed') {
+        dispatch({ type: 'HIGHLIGHT_PREV', totalRows })
+      }
+    } else if (event.key === 'Home' && suggestionState.panel !== 'collapsed') {
       event.preventDefault()
-      highlightFirst()
-    } else if (event.key === 'End' && suggestionStateValue.panel !== 'collapsed') {
+      dispatch({ type: 'HIGHLIGHT_FIRST', totalRows })
+    } else if (event.key === 'End' && suggestionState.panel !== 'collapsed') {
       event.preventDefault()
-      highlightLast()
+      dispatch({ type: 'HIGHLIGHT_LAST', totalRows })
     } else if (event.key === 'Enter') {
+      if (event.nativeEvent.isComposing) return
       event.preventDefault()
-      if (href.trim() || suggestionStateValue.highlightIndex !== null) {
+      if (href.trim() || highlightIndex !== null) {
         event.currentTarget.form?.requestSubmit()
       }
     } else if (event.key === 'Escape') {
-      if (suggestionStateValue.highlightIndex !== null) {
-        event.preventDefault()
-        setHighlight(null)
-      } else if (suggestionStateValue.panel === 'searching') {
-        event.preventDefault()
-        setHref('')
-        setQuery('')
-      } else if (suggestionStateValue.panel === 'browsing' && variant === 'desktop') {
-        event.preventDefault()
-        back()
+      event.preventDefault()
+      event.stopPropagation()
+      // Max 2 steps: 1st clears an active non-URL search query & highlight; 2nd closes.
+      // Browsing, collapsed, empty, or typed-URL input closes on the 1st Escape.
+      if (suggestionState.panel === 'searching' && href.trim().length > 0 && !isUrlShaped(href)) {
+        commitHref('')
       } else {
         onClose()
       }
@@ -193,12 +200,10 @@ export function useHyperlinkEditorForm({
   const isCreate = mode === 'create'
   const sheetTitle = isCreate ? 'Add link' : 'Edit link'
 
-  const listboxMounted = suggestionStateValue.panel !== 'collapsed'
+  const listboxMounted = suggestionState.panel !== 'collapsed'
   const listboxId = `${rowIdPrefix}-listbox`
   const activeRowId =
-    listboxMounted && suggestionStateValue.highlightIndex !== null
-      ? `${rowIdPrefix}-row-${suggestionStateValue.highlightIndex}`
-      : undefined
+    listboxMounted && highlightIndex !== null ? `${rowIdPrefix}-row-${highlightIndex}` : undefined
 
   return {
     isDesktop,
@@ -211,10 +216,14 @@ export function useHyperlinkEditorForm({
     textInputId,
     errorId,
     rowIdPrefix,
-    suggestionStateValue,
+    panel: suggestionState.panel,
+    highlightIndex,
     headings,
+    documents,
     bookmarks,
     isLoading,
+    isBookmarksLoading,
+    isDocumentsLoading,
     listboxMounted,
     listboxId,
     activeRowId,
@@ -229,5 +238,3 @@ export function useHyperlinkEditorForm({
     variant
   }
 }
-
-export type HyperlinkEditorForm = ReturnType<typeof useHyperlinkEditorForm>

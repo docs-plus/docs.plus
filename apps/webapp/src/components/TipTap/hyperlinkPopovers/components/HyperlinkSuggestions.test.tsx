@@ -2,12 +2,17 @@ import '@testing-library/jest-dom'
 
 import { fireEvent, render, screen } from '@testing-library/react'
 
-import type { BookmarkSuggestion, HeadingSuggestion } from '../types'
+import type { BookmarkSuggestion, DocumentSuggestion, HeadingSuggestion } from '../types'
 import { HyperlinkSuggestions } from './HyperlinkSuggestions'
 
 const headings: HeadingSuggestion[] = [
   { kind: 'heading', id: 'h1', title: 'Intro', level: 1 },
   { kind: 'heading', id: 'h2', title: 'Setup', level: 2 }
+]
+
+const documents: DocumentSuggestion[] = [
+  { kind: 'document', id: 'd1', slug: 'q3-roadmap', title: 'Q3 Roadmap', badge: 'Shared' },
+  { kind: 'document', id: 'd2', slug: 'team-notes', title: 'Team Notes', badge: 'Joined' }
 ]
 
 const bookmarks: BookmarkSuggestion[] = [
@@ -33,6 +38,7 @@ const bookmarks: BookmarkSuggestion[] = [
 
 const baseProps = {
   headings,
+  documents: [] as DocumentSuggestion[],
   bookmarks,
   highlightIndex: null,
   isLoading: false,
@@ -79,5 +85,71 @@ describe('<HyperlinkSuggestions>', () => {
   it('shows "No matches" when both lists are empty and not loading', () => {
     render(<HyperlinkSuggestions {...baseProps} panel="searching" headings={[]} bookmarks={[]} />)
     expect(screen.getByText(/no matches/i)).toBeInTheDocument()
+  })
+
+  it('renders Documents between Headings and Bookmarks with badges and contiguous flat indices', () => {
+    const onPick = jest.fn()
+    render(
+      <HyperlinkSuggestions
+        {...baseProps}
+        documents={documents}
+        panel="browsing"
+        highlightIndex={2}
+        onPick={onPick}
+      />
+    )
+    const groups = screen.getAllByRole('group')
+    expect(groups.map((g) => g.getAttribute('aria-label'))).toEqual([
+      'Headings',
+      'Documents',
+      'Bookmarks'
+    ])
+    const rows = screen.getAllByRole('option')
+    expect(rows).toHaveLength(6)
+    expect(rows[2]).toHaveAttribute('data-suggestion-kind', 'document')
+    expect(rows[2]).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByText('Shared')).toBeInTheDocument()
+    expect(screen.getByText('Joined')).toBeInTheDocument()
+
+    fireEvent.click(rows[2])
+    expect(onPick).toHaveBeenCalledWith(documents[0])
+  })
+
+  it('highlights matchedRanges with font-semibold spans', () => {
+    render(
+      <HyperlinkSuggestions
+        {...baseProps}
+        headings={[
+          {
+            kind: 'heading',
+            id: 'h1',
+            title: 'Setup Guide',
+            level: 2,
+            matchedRanges: [[0, 5]]
+          }
+        ]}
+        bookmarks={[]}
+        panel="searching"
+      />
+    )
+    const bold = screen.getByText('Setup')
+    expect(bold).toHaveClass('text-base-content', 'font-semibold')
+  })
+
+  it('renders accurate Documents vs Bookmarks skeletons and preserves loaded counts in role=status', () => {
+    render(
+      <HyperlinkSuggestions
+        {...baseProps}
+        documents={[]}
+        bookmarks={[]}
+        isLoading
+        isDocumentsLoading
+        isBookmarksLoading={false}
+        panel="browsing"
+      />
+    )
+    expect(screen.getByTestId('hyperlink-suggestions-skeleton-documents')).toBeInTheDocument()
+    expect(screen.queryByTestId('hyperlink-suggestions-skeleton-bookmarks')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('2 suggestions, loading more')
   })
 })
