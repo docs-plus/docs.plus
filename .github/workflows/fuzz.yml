@@ -30,6 +30,12 @@ jobs:
         with:
           ignore-scripts: 'true'
 
+      # import.fuzz.test.ts imports built extension dist through document-conversion.
+      - name: Build required extensions
+        uses: ./.github/actions/build-extensions
+        with:
+          extensions: extension-hyperlink extension-hypermultimedia extension-inline-code
+
       - name: Run parser fuzz suites
         env:
           FUZZ_RUNS: '5000'
