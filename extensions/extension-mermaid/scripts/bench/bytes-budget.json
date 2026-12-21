@@ -1,5 +1,5 @@
 {
-  "note": "Gzip byte limits for head, set to the measured head on 2026-11-27 (#784). Raise a limit only on purpose, in the same change. helperOnlyGz is null until this package opts into keepPureAnnotations: true, so upstream @tiptap/* and prosemirror-* bumps do not fail PR CI.",
-  "starterKitAppGz": 5330,
+  "note": "Gzip byte limits for head, updated to 5346 B on 2026-12-21 after the #723 @tiptap/core patch shifted the CI StarterKit gzip delta. Raise a limit only on purpose, in the same change. helperOnlyGz is null until this package opts into keepPureAnnotations: true, so upstream @tiptap/* and prosemirror-* bumps do not fail PR CI.",
+  "starterKitAppGz": 5346,
   "helperOnlyGz": null
 }
