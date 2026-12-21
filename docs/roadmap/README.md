@@ -2,7 +2,7 @@
 
 Features that are designed but not built yet. Built behaviour lives in the guides listed in [docs/README.md](../README.md). Settled architecture lives in the [decision records](../adr/).
 
-Nothing on this page exists in docs.plus today. Do not describe a feature here as shipped.
+Only rows marked `Built` exist in docs.plus today. Do not describe any other feature here as shipped.
 
 ## Status
 
