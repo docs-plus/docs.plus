@@ -99,3 +99,6 @@ updates:
         update-types: ['version-update:semver-major']
       - dependency-name: 'redis'
         update-types: ['version-update:semver-major']
+      # Keep v0.x updates; ignore floating branch tags such as 3.4 (PR #878).
+      - dependency-name: 'tecnativa/docker-socket-proxy'
+        update-types: ['version-update:semver-major']
