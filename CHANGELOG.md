@@ -54,10 +54,12 @@ This file is the product changelog. Every app, package and extension keeps its o
 - Hardens multi-replica document writes, sharing lifecycles, and email delivery. Guards backup and migration saves against `DocumentPurgeTombstone` and routes version checkpoints and restores to the live room replica. Masks `section-timeline` AI brands per viewer after cache reads, preserves active timed grants on Invite-only flips, and emails cancelled ownership transfers on delete or revoke. Guards reserved slugs across all seven writers, evicts alias link cards on privacy transitions, and fails closed on email send-time gates. Detail: `apps/hocuspocus.server/CHANGELOG.md`.
 - Fixes live slug-rename preservation across SSR re-renders, `?share=requests` auth-hydration sign-in handoff, and push notification query preservation. Fixes `'direct_message'` unread counts, drops `user_details_json` to remove PostgREST `ComputedFields` leaks, and batches live chat AI provenance reads. Detail: `apps/webapp/CHANGELOG.md`, `packages/supabase/CHANGELOG.md`.
 - Enforces the `Node.js >= 24.11.0` floor in `scripts/dev-local-preflight.ts` and `scripts/doctor.ts`, and pins `prisma@7.10.1` in `.github/workflows/backend-ci.yml` ([#604](https://github.com/docs-plus/docs.plus/issues/604)).
+- Escapes backslashes before pipes in copied Markdown table cells (`copySectionSlice.ts`, CodeQL alert 77). Detail: `apps/webapp/CHANGELOG.md`.
 
 ### Security
 
 - Hardens admin authentication with pre-upstream JWT and connected-app gates, per-IP failed-auth rate limits, and single-flight `GET`/`HEAD` verification. Enforces fail-closed production mutation limiters and cold-Redis recovery. Detail: `apps/hocuspocus.server/CHANGELOG.md`, `apps/admin-dashboard/CHANGELOG.md` ([#888](https://github.com/docs-plus/docs.plus/issues/888), [#891](https://github.com/docs-plus/docs.plus/issues/891)).
+- Skips operator new-document notification emails for `Invite only` MCP documents so private titles and slugs stay out of operator mail. Detail: `apps/hocuspocus.server/CHANGELOG.md`.
 
 ### Removed
 
@@ -70,6 +72,7 @@ This file is the product changelog. Every app, package and extension keeps its o
 - Documents Version History compare rules (`ChangeSet` in read-only editors) and `document-versions` `initWsOps` wiring in area `CLAUDE.md` files ([#209](https://github.com/docs-plus/docs.plus/issues/209)).
 - Updates `docs/self-hosting/install.md` with all nine `docker-compose.prod.yml` Traefik `Host(` rules, including `rest-api-admin-sameorigin` at line 243. Adds `check-grants.sql` to the non-schema Supabase skip list ([#533](https://github.com/docs-plus/docs.plus/issues/533), [#889](https://github.com/docs-plus/docs.plus/issues/889)).
 - Records `#168` and `#166` in `apps/hocuspocus.server/API.md` and `docs/api/README.md`: `/openapi.json` and `/docs` stay internal only, and service-role callers share the REST rate limiter. Codifies parked Supabase query rules in `packages/supabase/CLAUDE.md`. Detail: `apps/hocuspocus.server/CHANGELOG.md`, `packages/supabase/CHANGELOG.md` ([#166](https://github.com/docs-plus/docs.plus/issues/166), [#168](https://github.com/docs-plus/docs.plus/issues/168), [#326](https://github.com/docs-plus/docs.plus/issues/326)).
+- Aligns `README.md`, `docs/DEMO.md` (including its document-lifecycle diagram), and `docs/roadmap/README.md` (`#865` marked `Built`) with four-tier General access and shipped `v2.4.0` behavior, and refreshes `.github/assets/star-demo-{light,dark}.webp` for `100` stars and `19` forks.
 
 ### Internal
 
@@ -77,6 +80,7 @@ This file is the product changelog. Every app, package and extension keeps its o
 - Pins `bunx prisma@7.10.1 migrate deploy` in `.github/workflows/backend-ci.yml` so CI never resolves Prisma 8 prereleases ([#604](https://github.com/docs-plus/docs.plus/issues/604)).
 - Adds the shared `@docs.plus/app-trust` workspace package (`packages/app-trust`) and wires it into app Dockerfiles, `apps/webapp/next.config.js`, and `.github/scripts/detect-change-scopes.sh` ([#573](https://github.com/docs-plus/docs.plus/issues/573), [#899](https://github.com/docs-plus/docs.plus/issues/899)).
 - Publishes generated Supabase `<Database>` types from `@docs.plus/supabase_back/types` (`packages/supabase/types/database.ts`) across `webapp`, `admin-dashboard`, and `hocuspocus.server`. Consolidates chat SQL hydration onto `internal.hydrated_messages` and `internal.notification_salience`, and adds a read-only `check-grants.sql` 0-row gate to `.github/workflows/supabase-policies.yml`. Detail: `packages/supabase/CHANGELOG.md`, `apps/hocuspocus.server/CHANGELOG.md`, `apps/webapp/CHANGELOG.md`, `apps/admin-dashboard/CHANGELOG.md`.
+- Builds required extension packages in `.github/workflows/fuzz.yml` before `bun test`, ignores floating semver-major tags for `tecnativa/docker-socket-proxy` in `.github/dependabot.yml`, and updates `extensions/extension-mermaid/scripts/bench/bytes-budget.json` `starterKitAppGz` to `5,346 B` after `#723`. Detail: `extensions/extension-mermaid/CHANGELOG.md`.
 
 ## [2.4.0] — 2026-12-11
 
