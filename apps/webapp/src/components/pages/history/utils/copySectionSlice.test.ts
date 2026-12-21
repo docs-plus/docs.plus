@@ -425,4 +425,22 @@ describe('copySectionSlice', () => {
       document.execCommand = originalExecCommand
     }
   })
+
+  it('escapes backslashes before pipes in table cells', () => {
+    const doc = schema.node('doc', null, [
+      schema.node('heading', { level: 2, 'toc-id': 'h-esc' }, [schema.text('Escaping')]),
+      schema.node('table', null, [
+        schema.node('tableRow', null, [
+          schema.node('tableCell', null, [schema.node('paragraph', null, [schema.text('a\\b|c')])]),
+          schema.node('tableCell', null, [
+            schema.node('paragraph', null, [schema.text('foo\\|bar')])
+          ])
+        ])
+      ])
+    ])
+
+    const result = serializeSectionSlice(doc, schema, 'h-esc', false)
+    expect(result).not.toBeNull()
+    expect(result!.text).toContain('| a\\\\b\\|c | foo\\\\\\|bar |')
+  })
 })

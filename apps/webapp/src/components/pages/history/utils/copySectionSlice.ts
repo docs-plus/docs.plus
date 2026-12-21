@@ -149,6 +149,7 @@ function serializeTable(node: PMNode): string {
         .join(' ')
         .replace(/\r?\n+/g, ' ')
         .trim()
+        .replace(/\\/g, '\\\\')
         .replace(/\|/g, '\\|')
       cells.push(cellText)
     })
