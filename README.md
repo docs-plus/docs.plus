@@ -57,7 +57,7 @@ Sign in with Google or an email link when you need more. You need an account to 
 
 **Send the exact view you mean.** Filter a document by a word, and it folds to the sections that contain it. The filter is part of the link, so you can send that view to someone. Here is [the demo, filtered to "spotify"](https://docs.plus/demo/spotify).
 
-**Public by default, on purpose.** A new document is public, and anyone with the link can read and edit it. We kept this rule from Etherpad, where docs.plus began. Sign in before you first click into, type in or open chat in a new document, and it becomes yours. As the owner, you can make it Private or Read-only. A document you start signed out has no owner, so nobody can make it Private later.
+**Public by default, on purpose.** A new document is public, and anyone with the link can read and edit it. We kept this rule from Etherpad, where docs.plus began. Sign in before you first click into, type in or open chat in a new document, and it becomes yours. As the owner, you can set general access to Can comment, Can view, or Invite only. You can also invite people and pick a role for each person. A document you start signed out has no owner, so nobody can change its access later.
 
 **Catch up on what changed.** Open a document while signed in, and you follow it. Turn on email in Settings, and a digest shows what others changed, with the added and removed words under each heading. History lets you compare any two versions and restore one. [Compare versions in the demo](https://docs.plus/demo/versions).
 

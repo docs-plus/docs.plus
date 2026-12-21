@@ -986,30 +986,40 @@ Filtered to this section? [Show the whole document](/demo).
 
 # 🔐 Who can open this document
 
-A document carries **two flags: Private and Read-only**. Each flag sets one rule:
+Every owned document has a **General access** level and a list of **People with access**.
 
-- **Private** is owner-only. A signed-out visitor is asked to sign in, and any other signed-in person is refused.
-- **Read-only** stops everyone but the owner from editing. This page is read-only.
-- **Never both.** The two flags are never on together. Turning Private on clears Read-only in the same request.
+| General access                       | Who can open                            | What they can do                                         |
+| ------------------------------------ | --------------------------------------- | -------------------------------------------------------- |
+| **Anyone with the link can edit**    | Public (default for new documents)      | Read, comment, and edit text                             |
+| **Anyone with the link can comment** | Public (read-only text)                 | Read text and post in heading chats. This page uses it   |
+| **Anyone with the link can view**    | Public (read-only text and chat)        | Read text and existing chats only                        |
+| **Invite only**                      | Owner and active **People with access** | Open the document, its chatrooms, and its uploaded files |
+
+Each invited person also holds a personal role: **Full access**, **Can edit**, **Can comment**, or **Can view**.
+
+- **Effective access.** ==You always get the higher of General access and your personal role.== Lower personal roles stay saved if General access widens later.
+- **Full access.** Full access members edit, invite people, review requests, and manage roles up to Full access. They cannot change General access or delete the document.
+- **Timed access.** Managers can set access to expire in 7, 30, or 90 days. They can also pick a custom date up to 365 days ahead — needs an account.
 
 Ownership follows these rules:
 
-- **No owner.** The document is open. Anyone may change its Pad title, signed in or not.
-- **First touch.** A signed-in person who first clicks into, types in or opens chat in a new document **becomes its owner**.
-- **Typing in an existing document** never makes you its owner.
-- **No flags yet.** Private and Read-only do not turn on until the document has an owner.
-- **This page** already has an owner, so only they can rename it.
+- **No owner (Open document).** A document started signed out has no owner. Anyone with the link can edit or rename it. Access controls stay off on an Open document. Use **Make a copy to own** to create an owned copy.
+- **First touch.** A signed-in person who first clicks into, types in, or opens chat in a new document **becomes its owner**. Typing in an existing document never makes you its owner.
+- **Owner-only controls.** Only the owner can change **General access**, open **Sharing settings**, edit the link name, or delete the document. The Visitors list is **owner-only** too.
+- **Transfer ownership.** In **Sharing settings**, the owner can offer ownership to a collaborator or email. The owner keeps ownership until that person accepts, then keeps **Full access** — needs an account.
+- **This page** already has an owner, so only they can rename it or change General access.
 
-The header shows a chip for each flag. Open Document settings from the gear button to see the owner, and the two flags as badges — try it here. Only the owner sees them as switches.
+Restricted documents show one access chip in the header. Open **Details** from the toolbar to see the owner, the General access line, and **Open Share** — try it here.
 
-**Share** sits in the header, signed in or not — try it here.
+**Share** sits in the header, signed in or not — try it here. Its arrow menu offers quick **Copy link** and **Show QR code** — try it here.
 
-- **The whole document.** The Share card shares the whole document, never the heading or filter you are on. To share a filtered view, copy the address bar.
-- **Scan or present.** The Share card also shows a QR code. Scan it with a phone to open this page, or click it for a full-screen Present view — try it here. A button next to Close switches Present to a dark background.
-- **The access line.** Here it reads Anyone with the link can view. Only the owner sees Change beside it.
-- **The QR card.** On desktop, the Document QR code button after Filter shows the code in a QR card at the top right. Drag the QR card's corner to size the code from 128px to 1024px — try it here. A reload hides the QR card.
-
-A share link ==carries no permission==. There is no token, no expiry, and no grant to one person. Who can open a document is decided by the two flags, and by who you are signed in as. On a private document the Share card hides the link and the QR code, and says to turn Private off in Settings.
+- **The whole document.** Share links to the whole document, never the heading or filter you are on. To share a filtered view, copy the address bar.
+- **People and email invites.** Managers click **Add people by email…** to invite up to 10 people at once with a role and note — needs an account.
+- **Expiring invite links.** Managers can copy an **Invite link** (`/invite#…`) for any role above General access. Invite links support `Can edit`, `Can comment`, or `Can view`, never `Full access`. Links expire after 1, 7, or 30 days, and **Reset link** stops the old link right away — needs an account.
+- **Access requests.** On an **Invite only** gate, signed-in visitors can pick a role and request access. On read-only documents, signed-in readers see **Request edit access** beside the header chip. On `Can view` documents, chat also offers **Ask to comment**. Managers approve or decline requests in **Share**, with a 7-day cooldown after a decline — needs an account.
+- **Publish tab and custom link names.** On public documents, **Publish** shows a scannable **QR code** and direct share links. Click the code or **Present full screen** for a full-screen view with a dark background button — try it here. Owners can edit the **Link name** with a 6-second Undo, and old links keep redirecting. Owners can also toggle **Allow visitors to make a copy**. **Invite only** documents turn off QR codes and public sharing.
+- **Sharing settings.** Inside **Share**, the owner's gear button opens **Sharing settings** — needs an account. Owners set **Connected AI apps**, block export, print, and copy for `Can view` and `Can comment`, or start **Transfer ownership**.
+- **The toolbar QR card.** On desktop, the **Document QR code** button after Filter opens a resizable QR card (128px to 1024px) — try it here. A reload hides it.
 
 ## A card when you share this page
 
