@@ -82,6 +82,13 @@ const StoredWebappAttrs = Extension.create({
   }
 })
 
+const TextStyle = Mark.create({
+  name: 'textStyle',
+  addAttributes() {
+    return { color: { default: null } }
+  }
+})
+
 const Highlight = Mark.create({
   name: 'highlight',
   addAttributes() {
@@ -118,6 +125,7 @@ export const migrationExtensions = [
   }),
   MediaUploadPlaceholderNode,
   Hyperlink,
+  TextStyle,
   Highlight,
   StoredWebappAttrs
 ]

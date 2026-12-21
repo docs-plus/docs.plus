@@ -1,7 +1,10 @@
+import {
+  applySafeMarked,
+  createSemanticMarkdownHooks
+} from '@docs.plus/doc-diff/inlineMarkdownTags'
 import { Hyperlink } from '@docs.plus/extension-hyperlink'
 import { InlineCode } from '@docs.plus/extension-inline-code'
-import { type AnyExtension, type Extensions } from '@tiptap/core'
-import Highlight from '@tiptap/extension-highlight'
+import type { AnyExtension, Extensions } from '@tiptap/core'
 import { MarkdownManager } from '@tiptap/markdown'
 
 import { isRecord } from '../../../lib/isRecord'
@@ -10,20 +13,21 @@ import type { TiptapDocJson } from '../types'
 import { type JsonNode, mapNodes } from './mapNodes'
 import { toPortableJson } from './portableJson'
 
-// `@tiptap/markdown` nests a higher-priority mark outside a lower one. At 101,
-// InlineCode would write `**` inside the backticks, so here it drops below the
-// other marks. StarterKit's `code` goes off so `codespan` still imports as
-// `inlineCode`; `foldCodeMark` exports stored `code` marks the same way.
-const MarkdownInlineCode = InlineCode.extend({ priority: 99 })
-
-// The migration set's `hyperlink` and `highlight` are stubs with no serializer, so
-// every link and highlight would export as bare text. `conversionSchema` makes the
-// same mark swap; keep both in step.
+// Mark nesting priority in `@tiptap/markdown` (higher nests outside lower),
+// aligned with client priorities via `INLINE_MARKDOWN_PRIORITIES` (below InlineMarkExit 105):
+// hyperlink (1000) > textStyle (104) > highlight (103) > sup/sub (102) > bold/italic (100) > inlineCode (99).
+// At 101, InlineCode would write `**` inside the backticks, so here it drops below the other marks.
+// StarterKit's `code` goes off so `codespan` still imports as `inlineCode`; `foldCodeMark`
+// exports stored `code` marks the same way.
+// `conversionSchema` swaps the HTML marks separately; keep both sets in step.
 const MARKDOWN_SWAPS: Partial<Record<string, (extension: AnyExtension) => Extensions>> = {
   hyperlink: () => [],
-  highlight: () => [Highlight],
-  [InlineCode.name]: () => [MarkdownInlineCode],
-  starterKit: (extension) => [extension.configure({ code: false })]
+  textStyle: (ext) => [ext.extend(createSemanticMarkdownHooks('textStyle'))],
+  highlight: (ext) => [ext.extend(createSemanticMarkdownHooks('highlight'))],
+  superscript: (ext) => [ext.extend(createSemanticMarkdownHooks('superscript'))],
+  subscript: (ext) => [ext.extend(createSemanticMarkdownHooks('subscript'))],
+  [InlineCode.name]: (ext) => [ext.extend({ priority: 99 })],
+  starterKit: (ext) => [ext.configure({ code: false })]
 }
 
 // `@tiptap/markdown` gives a token to the first extension that claims it. That
@@ -53,8 +57,14 @@ const foldCodeMark = (node: JsonNode): JsonNode | null =>
 // per-call manager leaks unboundedly. Lazy: the module has no side effects.
 let markdownManager: MarkdownManager | null = null
 
+const createServerMarkdownManager = (): MarkdownManager => {
+  const manager = new MarkdownManager({ extensions: markdownExtensions })
+  applySafeMarked(manager.instance, { blockHtmlMode: 'allowlisted-prefixes-only' })
+  return manager
+}
+
 export const getMarkdownManager = (): MarkdownManager =>
-  (markdownManager ??= new MarkdownManager({ extensions: markdownExtensions }))
+  (markdownManager ??= createServerMarkdownManager())
 
 export const exportMarkdown = (doc: TiptapDocJson): string =>
   getMarkdownManager().serialize(mapNodes(toPortableJson(doc, { keepEmbeds: true }), foldCodeMark))

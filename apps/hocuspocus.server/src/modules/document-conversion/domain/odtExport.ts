@@ -1,3 +1,10 @@
+import {
+  isSemanticDocColor,
+  SEMANTIC_DOC_COLORS,
+  SEMANTIC_HIGHLIGHT_HEX,
+  SEMANTIC_TEXT_COLOR_HEX
+} from '@docs.plus/doc-diff/semanticColors'
+
 import { isRecord } from '../../../lib/isRecord'
 import { MAX_TABLE_SPAN, type TiptapDocJson } from '../types'
 import { toPortableJson } from './portableJson'
@@ -56,7 +63,6 @@ const MARK_STYLES: Record<string, string> = {
   inlineCode: 'Source_20_Text',
   strike: 'Strikethrough',
   underline: 'Underline',
-  highlight: 'Highlight',
   superscript: 'Superscript',
   subscript: 'Subscript'
 }
@@ -67,6 +73,19 @@ const LINK_MARKS = new Set(['hyperlink', 'link'])
 
 const anchor = (href: string, body: string): string =>
   `<text:a xlink:type="simple" xlink:href="${escapeXml(href)}" text:style-name="Internet_20_link">${body}</text:a>`
+
+const resolveMarkStyle = (mark: JsonNode): string | null => {
+  const type = mark.type as string
+  if (type === 'highlight') {
+    const color = attrsOf(mark).color
+    return isSemanticDocColor(color) ? `Highlight_${color}` : 'Highlight'
+  }
+  if (type === 'textStyle') {
+    const color = attrsOf(mark).color
+    return isSemanticDocColor(color) ? `TextColor_${color}` : null
+  }
+  return MARK_STYLES[type] ?? null
+}
 
 const renderText = (node: JsonNode): string => {
   let xml = escapeXml(typeof node.text === 'string' ? node.text : '')
@@ -79,7 +98,7 @@ const renderText = (node: JsonNode): string => {
       if (href.length === 0 && typeof target === 'string') href = target
       continue
     }
-    const style = MARK_STYLES[mark.type]
+    const style = resolveMarkStyle(mark)
     if (style) xml = `<text:span text:style-name="${style}">${xml}</text:span>`
   }
 
@@ -326,8 +345,13 @@ const MANIFEST_XML = `${XML_DECLARATION}<manifest:manifest xmlns:manifest="urn:o
 const metaXml = (title: string): string =>
   `${XML_DECLARATION}<office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/" office:version="1.3"><office:meta><meta:generator>docs.plus</meta:generator><dc:title>${escapeXml(title)}</dc:title></office:meta></office:document-meta>`
 
+const AUTOMATIC_COLOR_STYLES = SEMANTIC_DOC_COLORS.flatMap((hue) => [
+  `<style:style style:name="Highlight_${hue}" style:family="text"><style:text-properties fo:background-color="${SEMANTIC_HIGHLIGHT_HEX[hue]}"/></style:style>`,
+  `<style:style style:name="TextColor_${hue}" style:family="text"><style:text-properties fo:color="${SEMANTIC_TEXT_COLOR_HEX[hue]}"/></style:style>`
+]).join('')
+
 const contentXml = (body: string): string =>
-  `${XML_DECLARATION}<office:document-content ${NAMESPACES} office:version="1.3"><office:automatic-styles/><office:body><office:text>${body}</office:text></office:body></office:document-content>`
+  `${XML_DECLARATION}<office:document-content ${NAMESPACES} office:version="1.3"><office:automatic-styles>${AUTOMATIC_COLOR_STYLES}</office:automatic-styles><office:body><office:text>${body}</office:text></office:body></office:document-content>`
 
 /**
  * `title` reaches the file through `dc:title` only — the document's first node

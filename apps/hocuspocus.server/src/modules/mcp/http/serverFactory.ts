@@ -1,3 +1,4 @@
+import { SEMANTIC_DOC_COLORS } from '@docs.plus/doc-diff/semanticColors'
 import type { McpServerFactory } from '@modelcontextprotocol/server'
 import { McpServer } from '@modelcontextprotocol/server'
 import type { Logger } from 'pino'
@@ -26,8 +27,7 @@ export const logTransportError = (logger: Logger, err: unknown, requestId?: stri
 
 // Without it, claude.ai and ChatGPT fell back to a browser, whose session is not the
 // person's, so a document made there had another owner.
-const INSTRUCTIONS =
-  "These tools find, read, create and edit the person's docs.plus documents and their chat, signed in as this person. A browser session is not signed in as them, so a document made there is not theirs. To start a new document, call create_document; the person owns what it makes. To change one, read the section with read_document first, then edit only what must change: replace_text for words inside a paragraph, edit_blocks to insert, replace or remove whole blocks at a numbered position, move_block to move one block, and rewrite_section to write a whole section body again while it keeps its media. When a flow, a sequence, a structure, a plan or a timeline is clearer as a picture, add a diagram. Write it as a ```mermaid fenced code block in the Markdown, and the pad draws it. Before the write, docs.plus refuses a diagram that does not parse or is too large, and gives the reason."
+const INSTRUCTIONS = `These tools find, read, create and edit the person's docs.plus documents and their chat, signed in as this person. A browser session is not signed in as them, so a document made there is not theirs. To start a new document, call create_document; the person owns what it makes. To change one, read the section with read_document first, then edit only what must change: replace_text for words inside a paragraph, edit_blocks to insert, replace or remove whole blocks at a numbered position, move_block to move one block, and rewrite_section to write a whole section body again while it keeps its media. For inline emphasis, use ==text==, <mark data-color="<hue>">text</mark>, <span data-text-color="<hue>">text</span> (${SEMANTIC_DOC_COLORS.join(', ')}), <sup>text</sup>, and <sub>text</sub> sparingly for emphasis or status. When a flow, a sequence, a structure, a plan or a timeline is clearer as a picture, add a diagram. Write it as a \`\`\`mermaid fenced code block in the Markdown, and the pad draws it. Before the write, docs.plus refuses a diagram that does not parse or is too large, and gives the reason.`
 
 /** One fresh server per request, as `createMcpHandler` requires. */
 export const createServerFactory =

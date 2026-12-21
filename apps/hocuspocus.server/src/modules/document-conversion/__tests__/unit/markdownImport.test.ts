@@ -58,6 +58,132 @@ describe('parseMarkdown', () => {
     expect(paragraph.content[0].type).toBe('image')
     expect(paragraph.content[0].attrs.src).toBe('https://example.test/pic.png')
   })
+
+  test('parses and round-trips semantic mark/span tags, ==highlight==, sup/sub, code spans, and links', () => {
+    const md =
+      '<span data-text-color="red">alert</span> ==plain== <mark data-color="green">ok</mark> E=mc<sup>2</sup> H<sub>2</sub>O <mark data-color="blue">code `</mark>`</mark> [<mark data-color="yellow">link</mark>](https://a.test)'
+    const doc = parseMarkdown(md)
+    expect(exportMarkdown(doc)).toBe(md)
+
+    const reversedLink = '<mark data-color="yellow">[link](https://a.test)</mark>'
+    const reversedNode = firstText(reversedLink)
+    expect(reversedNode.marks.map((m: Record<string, unknown>) => m.type).sort()).toEqual([
+      'highlight',
+      'hyperlink'
+    ])
+    expect(exportMarkdown(parseMarkdown(reversedLink))).toBe(
+      '[<mark data-color="yellow">link</mark>](https://a.test)'
+    )
+  })
+
+  test('fails closed on disallowed inline HTML and bounds 64 KiB unclosed floods and deep sup/sub nesting', () => {
+    const unsafe = firstBlock(
+      '<span style="color:red">a</span> <mark data-color="bad">b</mark> <mark data-color="red" onclick="alert(1)">c</mark> <script>x</script>'
+    )
+    for (const child of unsafe.content as Array<Record<string, unknown>>) {
+      expect(child.marks ?? []).toEqual([])
+    }
+
+    const flood = '<mark data-color="red">'.repeat(2800)
+    const t0 = performance.now()
+    const floodDoc = parseMarkdown(flood)
+    expect(performance.now() - t0).toBeLessThan(500)
+    expect(floodDoc.content.length).toBeGreaterThan(0)
+
+    const alternating = `${'<sup><sub>'.repeat(200)}deep${'</sub></sup>'.repeat(200)}`
+    const t1 = performance.now()
+    const altDoc = parseMarkdown(alternating)
+    expect(performance.now() - t1).toBeLessThan(250)
+    expect(altDoc.content.length).toBeGreaterThan(0)
+
+    // 20 alternating pairs = 40 nested tags (same-tag depth 20 <= 32, so only cross-tag
+    // `withInlineTagDepth` stops recursion at 32 and leaves inner 8 tags as literal text).
+    const crossTag40 = `${'<sup><sub>'.repeat(20)}deep${'</sub></sup>'.repeat(20)}`
+    const crossTagPara = firstBlock(crossTag40)
+    const crossTagText = (crossTagPara.content as Array<{ text?: string }>)
+      .map((n) => n.text ?? '')
+      .join('')
+    expect(crossTagText).toContain('<sup><sub>')
+    expect(crossTagText).toContain('deep')
+    expect(crossTagText).toContain('</sub></sup>')
+  })
+
+  test('parses 60 KB unclosed short-tag floods linearly, keeps multi-line/mixed allowlisted marks, and preserves autolinks', () => {
+    // 60 KB unclosed <sup> and <a> floods stay strictly linear (no O(N^2) HTML lookahead)
+    for (const payload of ['<sup>'.repeat(12_000), '<a>'.repeat(20_000)]) {
+      const t0 = performance.now()
+      const doc = parseMarkdown(payload)
+      expect(performance.now() - t0).toBeLessThan(500)
+      const para = doc.content[0] as { content?: Array<{ marks?: unknown[] }> }
+      for (const child of para.content ?? []) {
+        expect(child.marks ?? []).toEqual([])
+      }
+    }
+
+    // Multi-line allowlisted tag parses into a real highlight mark (client/server parity)
+    const multiLine = firstBlock('<mark data-color="red">\nline1\nline2\n</mark>')
+    const multiLineMarks = (
+      multiLine.content as Array<{ marks?: Array<Record<string, unknown>> }>
+    ).flatMap((n) => n.marks ?? [])
+    expect(multiLineMarks).toContainEqual({ type: 'highlight', attrs: { color: 'red' } })
+
+    // Allowlisted mark + Markdown inside disallowed tag survive while disallowed tags stay literal
+    const mixed = firstBlock(
+      '<span style="color:red">bad <mark data-color="yellow">good</mark> **bold**</span>'
+    )
+    const mixedChildren = mixed.content as Array<{
+      text?: string
+      marks?: Array<{ type: string; attrs?: Record<string, unknown> }>
+    }>
+    const combinedText = mixedChildren.map((n) => n.text ?? '').join('')
+    expect(combinedText).toContain('<span style="color:red">')
+    expect(combinedText).toContain('</span>')
+    expect(
+      mixedChildren.some(
+        (n) =>
+          n.text === 'good' &&
+          n.marks?.some((m) => m.type === 'highlight' && m.attrs?.color === 'yellow')
+      )
+    ).toBe(true)
+    expect(
+      mixedChildren.some((n) => n.text === 'bold' && n.marks?.some((m) => m.type === 'bold'))
+    ).toBe(true)
+    expect(mixedChildren.some((n) => n.marks?.some((m) => m.type === 'textStyle'))).toBe(false)
+
+    // Autolinks stay intact via marked's `autolink` tokenizer
+    const autoLink = firstText('<https://docs.plus>')
+    expect(autoLink.marks).toEqual([
+      expect.objectContaining({
+        type: 'hyperlink',
+        attrs: expect.objectContaining({ href: 'https://docs.plus' })
+      })
+    ])
+  })
+
+  test('keeps allowlisted inline-tag lines in fence-parity lockstep with nesting guard', () => {
+    const allowlistedPrefixes = [
+      '<sup>',
+      '<sub>',
+      '<mark data-color="red">',
+      '<span data-text-color="blue">'
+    ]
+
+    for (const tag of allowlistedPrefixes) {
+      // Bypass attempt: allowlisted line does not open a Type 7 HTML block, so the first
+      // fence opens, the second closes, and deep blockquotes after it must throw.
+      expect(() => parseMarkdown(`${tag}\n\`\`\`\n\n\`\`\`\n${'> '.repeat(40)}hi`)).toThrow(
+        MarkdownTooDeepError
+      )
+      expect(() => parseMarkdown(`${tag}\n\`\`\`\n\n\`\`\`\n${'> '.repeat(5000)}hi`)).toThrow(
+        MarkdownTooDeepError
+      )
+
+      // Inverse valid fenced code: deep markers inside the fence after an allowlisted line
+      // stay inside a codeBlock and must not throw.
+      const valid = parseMarkdown(`${tag}\n\`\`\`\n\n${'> '.repeat(40)}hi\n\`\`\``)
+      expect(types(valid.content)).toEqual(['paragraph', 'codeBlock'])
+    }
+  })
 })
 
 describe('importMarkdown', () => {

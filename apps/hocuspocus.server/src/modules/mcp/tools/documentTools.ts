@@ -1,3 +1,4 @@
+import { SEMANTIC_DOC_COLORS } from '@docs.plus/doc-diff/semanticColors'
 import type { CallToolResult, McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 
@@ -17,17 +18,21 @@ import {
 import { refuse, reply, sectionIdField, slugField, toolError } from './toolContext'
 
 // Hosts read input schemas more reliably than server instructions, so the hint lives here too.
+const FORMATTING_HINT = `Inline formatting: ==text== for default highlight; <mark data-color="<hue>">text</mark> for colored highlight; <span data-text-color="<hue>">text</span> for colored text (hue is one of: ${SEMANTIC_DOC_COLORS.join(', ')}); <sup>text</sup> and <sub>text</sub> for superscript and subscript. Use colors sparingly for emphasis or status, not whole paragraphs.`
+
 const DIAGRAM_HINT = `A \`\`\`mermaid fenced code block becomes a diagram in the pad. Start it with one of: ${DIAGRAM_KEYWORDS.join(', ')}. Every type but mindmap and kanban accepts accTitle: and accDescr: lines for screen readers.`
 
 const PICTURE_HINT =
   'Only docs.plus upload URLs embed as a picture, video or audio; outside media URLs are written as plain links. A docs.plus picture keeps its size only when the line carries one: ![alt](url){width=830 height=467}. Without it the pad draws 320×240.'
+
+const MARKDOWN_HINTS = `${FORMATTING_HINT} ${DIAGRAM_HINT} ${PICTURE_HINT}`
 
 const markdownField = z
   .string()
   .min(1)
   .max(MAX_MARKDOWN_CHARS)
   .describe(
-    `Markdown to write. Use ## or deeper headings; # is the document title. ${DIAGRAM_HINT} ${PICTURE_HINT}`
+    `Markdown to write. Use ## or deeper headings; # is the document title. ${MARKDOWN_HINTS}`
   )
 
 // The internal hop 400s any other shape, which would read as "unreachable".
@@ -224,7 +229,7 @@ export const registerDocumentTools = (
           .max(MAX_MARKDOWN_CHARS)
           .default('')
           .describe(
-            `Markdown to insert at the caret; empty only removes. A heading in it must be deeper than the section heading, no shallower than the next heading, and can go only at the end of the section. ${DIAGRAM_HINT} ${PICTURE_HINT}`
+            `Markdown to insert at the caret; empty only removes. A heading in it must be deeper than the section heading, no shallower than the next heading, and can go only at the end of the section. ${MARKDOWN_HINTS}`
           )
       }),
       outputSchema: writeOutputSchema,
@@ -266,7 +271,7 @@ export const registerDocumentTools = (
           .min(1)
           .max(MAX_MARKDOWN_CHARS)
           .describe(
-            'The exact text to change, copied from read_document, without Markdown symbols'
+            'The exact text to change, copied from read_document, without Markdown symbols or inline tags'
           ),
         new_text: z
           .string()
@@ -335,7 +340,7 @@ export const registerDocumentTools = (
         section_id: sectionIdField.describe('From get_outline'),
         rev: revField,
         markdown: markdownField.describe(
-          `The new section body. Name each media block by its number alone on a line, such as [3], with a blank line before and after. A heading in it must be deeper than the section heading, no shallower than the next heading, and come after every media block. ${DIAGRAM_HINT} ${PICTURE_HINT}`
+          `The new section body. Name each media block by its number alone on a line, such as [3], with a blank line before and after. A heading in it must be deeper than the section heading, no shallower than the next heading, and come after every media block. ${MARKDOWN_HINTS}`
         )
       }),
       outputSchema: writeOutputSchema,

@@ -1,11 +1,15 @@
+import { SEMANTIC_DOC_COLORS } from '@docs.plus/doc-diff/semanticColors'
+import { TiptapTransformer } from '@hocuspocus/transformer'
 import { describe, expect, test } from 'bun:test'
 import { createMcpHandler, McpServer } from '@modelcontextprotocol/server'
 import type { Logger } from 'pino'
+import * as Y from 'yjs'
 
 import { createMockPrisma } from '../../../../../tests/helpers/test-server'
 import { AppError } from '../../../../lib/errors'
 import { LARGE_DECODE_BYTES, largeDecodeGate } from '../../../../lib/largeDecodeGate'
 import type { ComputeDocumentChanges, ComputeOutcome } from '../../../document-changes'
+import { encodeContent } from '../../../document-content/domain/encodeContent'
 import type { WriteAccessMirror } from '../../../document-content/infra/contentStore'
 import type {
   ApplyRequest,
@@ -100,6 +104,13 @@ const createToolHarness = (
   const createdMetadata: Array<
     { documentId: string; isPrivate?: boolean } & Record<string, unknown>
   > = []
+  const createdSnapshots: Uint8Array[] = []
+  prisma.documents.create = async (arg: {
+    data: { data?: Uint8Array } & Record<string, unknown>
+  }) => {
+    if (arg.data.data) createdSnapshots.push(new Uint8Array(arg.data.data))
+    return { id: 1, version: 1, ...arg.data }
+  }
   prisma.documentMetadata.findUnique = async (arg?: {
     where?: { documentId?: string; slug?: string }
   }) => {
@@ -247,7 +258,16 @@ const createToolHarness = (
     }>
   }
 
-  return { call, listTools, applied, infos, errors, usageCalls, createdMetadata }
+  return {
+    call,
+    listTools,
+    applied,
+    infos,
+    errors,
+    usageCalls,
+    createdMetadata,
+    createdSnapshots
+  }
 }
 
 const sectionRev = async (
@@ -1198,5 +1218,168 @@ describe('MCP documentTools', () => {
     expect((undecodable.errors[0] as [Record<string, unknown>])[0].requestId).toBe(
       'req-decode-fail'
     )
+  })
+
+  test('advertises semantic inline formatting hints across all 4 Markdown write tools and replace_text', async () => {
+    const { listTools } = createToolHarness(baseDoc)
+    const tools = await listTools()
+    const byName = new Map(tools.map((tool) => [tool.name, tool]))
+
+    for (const name of [
+      'create_document',
+      'append_to_document',
+      'edit_blocks',
+      'rewrite_section'
+    ]) {
+      const desc = byName.get(name)?.inputSchema?.properties?.markdown?.description ?? ''
+      expect(desc).toContain('==text==')
+      expect(desc).toContain('<mark data-color="<hue>">text</mark>')
+      expect(desc).toContain('<span data-text-color="<hue>">text</span>')
+      expect(desc).toContain(SEMANTIC_DOC_COLORS.join(', '))
+      expect(desc).toContain('<sup>text</sup>')
+      expect(desc).toContain('<sub>text</sub>')
+    }
+
+    expect(byName.get('replace_text')?.inputSchema?.properties?.old_text?.description).toContain(
+      'without Markdown symbols or inline tags'
+    )
+  })
+
+  test('create_document, append_to_document, edit_blocks, rewrite_section, read_document, and replace_text handle semantic inline marks end-to-end', async () => {
+    const richMarkdown =
+      'Status <span data-text-color="red">blocked</span> <mark data-color="yellow">review</mark> ==note== E=mc<sup>2</sup> H<sub>2</sub>O'
+
+    const { call, applied, createdSnapshots } = createToolHarness(
+      baseDoc,
+      {},
+      { writeAccessMirror: async () => {} }
+    )
+    const rev = await sectionRev(call, 'sec2')
+
+    // 1. create_document persists real marks through encodeContent into Yjs
+    const created = await call('create_document', {
+      title: 'Inline Colors',
+      markdown: richMarkdown
+    })
+    expect(created.isError).toBeUndefined()
+    expect(createdSnapshots).toHaveLength(1)
+    type JsonMark = { type: string; attrs?: Record<string, unknown> }
+    type JsonText = { marks?: JsonMark[] }
+    type JsonBlock = { content?: JsonText[] }
+    const marksOfBlocks = (blocks: readonly Record<string, unknown>[] | undefined): JsonMark[] =>
+      ((blocks ?? []) as JsonBlock[])
+        .flatMap((block) => block.content ?? [])
+        .flatMap((node) => node.marks ?? [])
+
+    const ydoc = new Y.Doc()
+    Y.applyUpdate(ydoc, createdSnapshots[0])
+    const storedDoc = TiptapTransformer.fromYdoc(ydoc, 'default') as TiptapDocJson
+    const createdMarks = marksOfBlocks(storedDoc.content?.slice(1))
+    expect(createdMarks).toContainEqual({ type: 'textStyle', attrs: { color: 'red' } })
+    expect(createdMarks).toContainEqual({ type: 'highlight', attrs: { color: 'yellow' } })
+    expect(createdMarks).toContainEqual({ type: 'highlight', attrs: { color: null } })
+    expect(createdMarks.some((m) => m.type === 'superscript')).toBe(true)
+    expect(createdMarks.some((m) => m.type === 'subscript')).toBe(true)
+
+    // 2. append_to_document, edit_blocks, rewrite_section all produce valid marks passing encodeContent
+    const appended = await call('append_to_document', { slug: 'garden', markdown: richMarkdown })
+    expect(appended.isError).toBeUndefined()
+    const edited = await call('edit_blocks', {
+      slug: 'garden',
+      section_id: 'sec2',
+      rev,
+      after_block: 0,
+      markdown: richMarkdown
+    })
+    expect(edited.isError).toBeUndefined()
+    const rewritten = await call('rewrite_section', {
+      slug: 'garden',
+      section_id: 'sec2',
+      rev,
+      markdown: richMarkdown
+    })
+    expect(rewritten.isError).toBeUndefined()
+
+    expect(applied).toHaveLength(3)
+    for (const req of applied) {
+      if (req.mode === 'text' || req.mode === 'move') continue
+      const encoded = encodeContent(req.content, { requireTitleHeading: false })
+      expect(encoded.ok).toBe(true)
+      const allMarks = marksOfBlocks(req.content.content)
+      expect(allMarks.some((m) => m.type === 'textStyle' && m.attrs?.color === 'red')).toBe(true)
+      expect(allMarks.some((m) => m.type === 'highlight' && m.attrs?.color === 'yellow')).toBe(true)
+      expect(allMarks.some((m) => m.type === 'highlight' && !m.attrs?.color)).toBe(true)
+      expect(allMarks.some((m) => m.type === 'superscript')).toBe(true)
+      expect(allMarks.some((m) => m.type === 'subscript')).toBe(true)
+    }
+
+    // 3. read_document round-trips all inline tags cleanly and replace_text matches plain text inside them
+    const richDoc: TiptapDocJson = {
+      type: 'doc',
+      content: [
+        {
+          type: 'heading',
+          attrs: { level: 1, 'toc-id': 'title' },
+          content: [{ type: 'text', text: 'Inline Colors' }]
+        },
+        {
+          type: 'heading',
+          attrs: { level: 2, 'toc-id': 'sec2' },
+          content: [{ type: 'text', text: 'Status' }]
+        },
+        ...(storedDoc.content?.slice(1) ?? [])
+      ]
+    }
+    const richHarness = createToolHarness(richDoc)
+    const fullRead = await richHarness.call('read_document', { slug: 'garden' })
+    expect(fullRead.isError).toBeUndefined()
+    expect(fullRead.text).toContain(richMarkdown)
+
+    const richRev = await sectionRev(richHarness.call, 'sec2')
+    const replaced = await richHarness.call('replace_text', {
+      slug: 'garden',
+      section_id: 'sec2',
+      rev: richRev,
+      old_text: 'Status blocked review note E=mc2 H2O',
+      new_text: 'Status cleared review note E=mc2 H2O'
+    })
+    expect(replaced.isError).toBeUndefined()
+    expect(richHarness.applied[0]).toMatchObject({
+      mode: 'text',
+      oldText: 'Status blocked review note E=mc2 H2O',
+      newText: 'Status cleared review note E=mc2 H2O'
+    })
+  })
+
+  test('MCP Markdown writes fail closed on adversarial inline HTML', async () => {
+    const { call, applied } = createToolHarness(baseDoc)
+    const hostile =
+      '<span style="color:red">css</span> <mark data-color="bad">bad</mark> <mark data-color="red" onclick="alert(1)">xss</mark> <script>alert(1)</script>'
+
+    const res = await call('append_to_document', { slug: 'garden', markdown: hostile })
+    expect(res.isError).toBeUndefined()
+    const appendReq = applied[0]
+    expect(appendReq?.mode).toBe('append')
+    if (appendReq && appendReq.mode === 'append') {
+      const blocks = (appendReq.content.content ?? []) as Array<{
+        content?: Array<{ marks?: unknown[] }>
+      }>
+      const marks = blocks
+        .flatMap((block) => block.content ?? [])
+        .flatMap((node) => node.marks ?? [])
+      expect(marks).toEqual([])
+      const encoded = encodeContent(appendReq.content, { requireTitleHeading: false })
+      expect(encoded.ok).toBe(true)
+
+      // Reading back escapes raw HTML tags rather than emitting executable markup
+      const readBackHarness = createToolHarness({
+        type: 'doc',
+        content: [baseDoc.content![0], ...appendReq.content.content!]
+      })
+      const readBack = await readBackHarness.call('read_document', { slug: 'garden' })
+      expect(readBack.text).toContain('&lt;script&gt;')
+      expect(readBack.text).not.toContain('<script>')
+      expect(readBack.text).not.toContain('<mark data-color="red" onclick')
+    }
   })
 })
