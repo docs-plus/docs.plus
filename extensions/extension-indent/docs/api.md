@@ -41,7 +41,7 @@ Indent.configure({
 })
 ```
 
-**List item paragraphs.** Tab in a list item sinks the list item, and Shift-Tab lifts it. `@tiptap/extension-list` binds both keys at the Tiptap default priority `100`, and this extension registers at `25`. A rule here takes effect only where sink and lift do not apply. The first item of any list, nested or not, has nothing to sink into. So Tab falls through to literal indent there. Shift-Tab always lifts, even an item with a literal indent. The indent stays, so call `editor.commands.outdent()` from a toolbar button to remove it. Under the default `nested: false`, `TaskItem` binds no Tab, and `sinkListItem('taskItem')` cannot run. So Tab in a task item always falls through to literal indent. Both `listItem` and `taskItem` hold the paragraph directly, so each needs its own rule:
+**List item paragraphs.** Tab in a list item sinks the list item, and Shift-Tab lifts it. A rule here takes effect only where sink does not apply. The first item of any list, nested or not, has nothing to sink into. So Tab inserts a literal indent there. Shift-Tab always lifts, even an item with a literal indent. The indent stays, so call `editor.commands.outdent()` from a toolbar button to remove it. Under the default `nested: false`, a task item cannot sink. So Tab in a task item always reaches literal indent. Both `listItem` and `taskItem` hold the paragraph directly, so each needs its own rule:
 
 ```ts
 Indent.configure({
@@ -102,34 +102,42 @@ Both commands return `true` only when they change the document. They return `fal
 
 ## Keyboard shortcuts
 
-The extension binds two keys on the editor document.
+The extension binds these keys on the editor document.
 
-| Shortcut    | Context    | Action            |
-| ----------- | ---------- | ----------------- |
-| `Tab`       | `document` | Runs `indent()`.  |
-| `Shift-Tab` | `document` | Runs `outdent()`. |
+| Shortcut    | Context       | Action                                                                                |
+| ----------- | ------------- | ------------------------------------------------------------------------------------- |
+| `Tab`       | List item     | Sinks every selected item by one level.                                               |
+| `Shift-Tab` | List item     | Lifts every selected item by one level. Nested items lift first.                      |
+| `Enter`     | Empty line    | Turns an empty line that ends a nested item into an item of the parent list.          |
+| `Backspace` | Item start    | Lifts a nested item whose parent item has the other type (`listItem` and `taskItem`). |
+| `Tab`       | Anywhere else | Moves to the next table cell, or runs `indent()`.                                     |
+| `Shift-Tab` | Anywhere else | Moves to the previous table cell, or runs `outdent()`.                                |
 
-Two separate orders decide what Tab does, and both matter.
+An item is selected when the selection reaches its first line. An item moves with its sub-lists. A lift out of a parent of the other type gives the item that type, so a task loses its checkbox.
 
-**Between extensions.** The extension registers at priority `25`, below the Tiptap default `100`. Tiptap sorts extensions by descending priority, so `@tiptap/extension-list` and `@tiptap/extension-table` claim Tab first. A handler that returns `false` lets the key fall through. So this extension sees Tab only when list and table return `false`.
+The `Backspace` action also runs for `Mod-Backspace` and `Shift-Backspace`, and on Apple devices for `Ctrl-h` and `Alt-Backspace`.
 
-**Inside this extension's handler.** The handler runs a list sink, then a table move, then `indent()`. In the setup these docs describe, list and table already claimed Tab, so the first two do nothing. They cover a host that removes or overrides those Tab bindings.
+**The list keys** register at priority `101`, above the Tiptap default `100`. So they run before the keys of `@tiptap/extension-list` and `@tiptap/extension-table`. Each one returns `false` when it has nothing to do in a list, and the next keymap gets the key.
 
-When all three return `false`, the handler returns `false`, and the key falls through to other extensions and to the browser default. Tab focus navigation keeps working.
+**The other keys** register at priority `25`. Tiptap sorts extensions by descending priority, so other extensions claim Tab first. A handler that returns `false` lets the key fall through to the browser default. Tab focus navigation keeps working outside a list.
 
 ### Lists and tables
 
-Two optional packages change what Tab does before literal indent. `@tiptap/extension-table` adds cell navigation. `@tiptap/extension-list` binds Tab sink for `listItem`, and for `taskItem` only when `TaskItem` runs `nested: true`. It always binds Shift-Tab lift. `@tiptap/starter-kit` already ships `listItem`.
+A list keeps Tab inside the editor. In a table cell, a first item moves to the next cell, and Shift-Tab on a top-level item moves to the previous cell. To leave the editor from a list, press Escape and then Tab.
+
+`@tiptap/extension-table` adds cell navigation. `@tiptap/extension-list` gives the `listItem` and `taskItem` nodes. `taskItem` can nest only when `TaskItem` runs `nested: true`. `@tiptap/starter-kit` already ships `listItem`.
+
+The `indentListItems()`, `outdentListItems()` and `outdentEmptyListItem()` commands run the Tab, Shift-Tab and Enter list actions, for a toolbar button or a custom Enter handler. `indentListItems()` returns `false` when no selected item can sink.
 
 ## Caveats
 
 Literal indent is text, not a node attribute, and Tab is a shared key. Both facts explain every caveat below.
 
 - Two leading spaces can disappear on screen. The browser paints a whitespace run as one space, unless `white-space` on the editor element keeps the run. `@tiptap/core` injects that rule by default. So the indent collapses only when you pass `injectCSS: false` or override the rule. See [Styling](./guide.md#styling).
-- Headings, code blocks, list items that cannot sink, and every textblock outside the allowlist ignore Tab. The extension leaves the key alone there, so the browser moves focus out of the editor. Shift-Tab with no indent to remove does the same. Add one rule for each textblock and parent you need.
-- In a list item, Tab sinks the item and Shift-Tab lifts it. `@tiptap/extension-list` binds both keys at priority `100`. The first item of any list, nested or not, cannot sink. A `{ textblock: 'paragraph', parent: 'listItem' }` rule makes Tab insert a literal indent there. Items that can sink still sink with the rule present. Shift-Tab still lifts the item and keeps the indent, so call `editor.commands.outdent()` from a toolbar button instead. Task items need their own rule, `{ textblock: 'paragraph', parent: 'taskItem' }`. See [List item paragraphs](#allowedindentcontexts).
+- Headings, code blocks and every textblock outside the allowlist ignore Tab. The extension leaves the key alone there, so the browser moves focus out of the editor. Shift-Tab with no indent to remove does the same. Add one rule for each textblock and parent you need.
+- In a list item, Tab sinks the item and Shift-Tab lifts it. The first item of any list, nested or not, cannot sink, and Tab does nothing there. A `{ textblock: 'paragraph', parent: 'listItem' }` rule makes Tab insert a literal indent there. Items that can sink still sink with the rule present. Shift-Tab still lifts the item and keeps the indent, so call `editor.commands.outdent()` from a toolbar button instead. Task items need their own rule, `{ textblock: 'paragraph', parent: 'taskItem' }`. See [List item paragraphs](#allowedindentcontexts).
 - `configure({ allowedIndentContexts })` replaces the default allowlist instead of merging into it. Passing one rule drops both defaults, so list every rule you keep.
-- Tab in a table cell never inserts an indent, whatever your allowlist holds. `@tiptap/extension-table` binds Tab at priority `100` and claims the key first. It moves to the next cell, and in the last cell it adds a row. Call `editor.commands.indent()` from a toolbar button instead. The command needs a `{ textblock: 'paragraph', parent: 'tableCell' }` rule, and a `tableHeader` rule for header cells. Without them it returns `false`.
+- Tab in a table cell never inserts an indent, whatever your allowlist holds. `@tiptap/extension-table` binds Tab at priority `100` and claims the key. It moves to the next cell, and in the last cell it adds a row. Call `editor.commands.indent()` from a toolbar button instead. The command needs a `{ textblock: 'paragraph', parent: 'tableCell' }` rule, and a `tableHeader` rule for header cells. Without them it returns `false`.
 - `CodeBlock` with `enableTabIndentation: true` inserts its own spaces, not `indentChars`. It binds Tab at priority `100`, and it sizes the indent from its own `tabSize`. To use `indentChars` there, keep the option `false` and add a `codeBlock` rule. For a top-level code block, that rule is `{ textblock: 'codeBlock', parent: 'doc' }`.
 - `indentChars: ''` is not a full off switch. Both commands return `false` on an empty string, but the Tab handler still runs the list sink and the table move. Use `enabled: false` to leave Tab unclaimed.
 - `editor.getHTML()` writes the indent out, and `setContent(savedHtml)` drops it on load. HTML parsing collapses a whitespace run unless you pass `parseOptions`. See [Persistence](./guide.md#persistence).
@@ -137,10 +145,11 @@ Literal indent is text, not a node attribute, and Tab is a shared key. Both fact
 
 ## TypeScript
 
-Three named exports, and nothing else:
+Four named exports, and nothing else:
 
 - **Extension** — `Indent`. Its registered name is `'indent'`. `editor.extensionManager` looks it up under that name, and a preset excludes it by that name.
 - **Types** — `IndentOptions` (the resolved option object) and `IndentContextRule` (`{ textblock: string; parent: string }`).
+- **Function** — `restoreLineSelection(before, tr)`. `before` holds the `doc` and `selection` from before a change. It puts the selection on the same line and offset in `tr`, for a change that keeps every line in order.
 
 `indent` and `outdent` are declared on the Tiptap `Commands` interface. So `editor.commands.indent()` and `editor.chain().indent()` type-check after the import.
 

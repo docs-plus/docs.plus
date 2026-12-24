@@ -1,1 +1,1 @@
-export { Indent, type IndentContextRule, type IndentOptions } from './indent'
+export { Indent, type IndentContextRule, type IndentOptions, restoreLineSelection } from './indent'

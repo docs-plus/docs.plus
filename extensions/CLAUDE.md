@@ -134,6 +134,7 @@ Extension-internal rules (schema, commands, click handling, safety/normalization
 - Keep pad `TipTap.tsx` and chat composer `useTiptapEditor` on the same `Indent.configure({ indentChars: '\t' })`, or widen both together.
 - Literal indent/outdent is gated by `allowedIndentContexts`, an allowlist of `{ textblock, parent }` TipTap type-name pairs.
 - `[]` disables literal indent.
+- List keys (Tab, Shift-Tab, Enter on an empty nested line, mixed-type Backspace) run at priority `101`. A list keeps Tab; Escape then Tab leaves the editor.
 - Tab / Shift-Tab order:
   1. sink/lift list (`listItem` / `taskItem` when schema supports it);
   2. table cell navigation when table extension exists;
