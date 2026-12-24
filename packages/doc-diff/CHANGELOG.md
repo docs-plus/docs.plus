@@ -17,6 +17,7 @@ This package is private and ships inside docs.plus, so each heading names the do
 
 ### Fixed
 
+- Keeps a code fence that is indented by 1 to 3 spaces, and parses a quote after a lettered or far indented list without an error (`inlineMarkdownTags.ts`).
 - Widens `diffDocRanges` spans off split UTF-16 surrogate boundaries on both simplified and raw paths, merges touching spans, and strips lone edge surrogates in `sanitizePlainText` so astral emoji stay whole in Change digest excerpts and History diffs ([#453](https://github.com/docs-plus/docs.plus/issues/453)).
 
 ## [2.4.0] — 2026-12-11

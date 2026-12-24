@@ -48,6 +48,9 @@ This file is the operator and API changelog. The pad product lives in the [root 
 
 ### Fixed
 
+- Restores a version that a merge left with an empty list, quote or table (`document-versions/domain/fillMergeLeftoversJson.ts`). Export drops a table with no row (`portableJson.ts`).
+- Keeps list order, level, kind, start number and check state through Markdown and DOCX import and export, and keeps start number, number format and checkbox in ODT export (`modules/document-conversion/`, `patches/@tiptap%2Fextension-list@3.33.1.patch`). DOCX import warns with `unsupported-element` when it cannot keep a part of a list. Rules: `API.md`.
+- Treats `\=` as an escaped character in the MCP document tools (`modules/mcp/domain/documentOperations.ts`).
 - Excludes reparented body blocks (`reparentedBlocks` in `modules/document-changes/domain/pairSections.ts`, wired through `compareDocs.ts` and `diffSections.ts`) from false deletion/addition excerpts and runs when headings are inserted or deleted, while keeping full section status and magnitude ([#450](https://github.com/docs-plus/docs.plus/issues/450)).
 - Re-arms `content_change` digest fan-out in `notify_document_content_change` once an unread carrier's `email_queue` row leaves `pending`, and adds a 2-hour per-document cadence floor in `queue_email_notification` (Supabase migration `20261218075000_content_change_carrier_rearm.sql`) ([#451](https://github.com/docs-plus/docs.plus/issues/451)).
 - Anchors null-visit Change digests on the carrier's save timestamp (`carrierSince - 60_000` in `lib/email/digestModel.ts` and `lib/email/digest.ts`) so owners who never joined and early-morning edits do not collapse to `same-anchor`, and filters the recipient out of digest `contributorCount` ([#452](https://github.com/docs-plus/docs.plus/issues/452)).

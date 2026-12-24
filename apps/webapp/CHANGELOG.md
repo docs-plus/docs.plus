@@ -18,6 +18,7 @@ plus the house order in [`RELEASE_POLICY.md`](../../RELEASE_POLICY.md).
 
 ### Added
 
+- Adds **Indent** and **Outdent** buttons to the phone format toolbar when the caret is in a list (`FormatSelection.tsx`). A phone keyboard has no `Tab` key.
 - Adds personal desktop **Viewing mode** (`services/desktopReadingMode/`), remembered per document on this device. Adds the right-hand `[Editing ▾]` / `[Viewing ▾]` toolbar switcher, `⌥⇧⌘C` / `⌥⇧⌘Z` shortcuts, and a typing-blocked hint while keeping heading chat and comments open ([#613](https://github.com/docs-plus/docs.plus/issues/613)).
 - Adds session-only **Read full screen** (`FullReadBar`, `_full-read.scss`, top-precedence `'full-read'` `HeadingFold` override) with scaled live prose, section stepping (`←` / `→`), read themes, Present QR layering, and `#pad-main` focus restoration ([#614](https://github.com/docs-plus/docs.plus/issues/614)).
 - Adds the **Pad title** action menu (`DocumentTitleMenu`, `documentActions.ts`) sharing one action catalog with **Command jump** (`This document`), plus `ReplaceDocumentModal` and confirm-gated **Move to trash** ([#621](https://github.com/docs-plus/docs.plus/issues/621)).
@@ -37,6 +38,7 @@ plus the house order in [`RELEASE_POLICY.md`](../../RELEASE_POLICY.md).
 
 ### Changed
 
+- Changes one list item when `[ ] `, `[x] `, `- ` or `1. ` is typed at its start (`listItemRetype.ts`). Makes the list buttons and shortcuts change the selected lines only, and leave headings and code blocks (`listToggleGuard.ts`). The Slash menu hides its list rows in a heading.
 - Bundles self-hosted Inter variable fonts offline (`next/font/local`) and caps the desktop reading column at `--pad-sheet-max-width: 47rem` with a `< 600 px` container fallback ([#623](https://github.com/docs-plus/docs.plus/issues/623), [#624](https://github.com/docs-plus/docs.plus/issues/624)).
 - Adopts three-tier elevation (`--radius-floating: 14px` with dark `12%` inset border and `2px` high-contrast border, `inPageCardFrameClassName`, `10px` compact bars) and scoped `160 ms` placement-aware popover transitions (`--motion-popover-in`, `--motion-ease-spring`) ([#623](https://github.com/docs-plus/docs.plus/issues/623)).
 - Unifies keyboard shortcuts, platform display hints, WAI-ARIA `aria-keyshortcuts`, Windows `AltGr` protection, and QWERTZ `Mod+-` zoom-out guards into `utils/shortcuts.ts` (`SHORTCUTS`) and SSR-safe `useShortcutHint.ts` ([#612](https://github.com/docs-plus/docs.plus/issues/612)).
@@ -50,6 +52,11 @@ plus the house order in [`RELEASE_POLICY.md`](../../RELEASE_POLICY.md).
 
 ### Fixed
 
+- Stops `Delete` and `Backspace` next to a nested list from selecting the whole list, in the pad and the chat composer (`listNodeSelectionGuard.ts`).
+- Keeps nested lists of another kind, with their checkboxes, when a list changes type (`patches/@tiptap%2Fcore@3.33.1.patch`). A bullet or number list under a task keeps its markers (`_task-list-placeholder.scss`).
+- Keeps pasted checklists, Word lists and Markdown as real lists (`extensions/paste-lists/`, `markdownPastePlugin.ts`). Chat messages keep the start number and type of a numbered list (`sanitizeContent.ts`).
+- Marks outdent, list type change, split and join in History compare (`compareDecorations.ts`).
+- Keeps a pad editable when a merge or Undo leaves a list, quote or table empty, and keeps the Undo caret after an appended transaction (`patches/@tiptap%2Fy-tiptap@3.3.0.patch`).
 - Stops `Backspace` and `Delete` from merging a heading with text into the line above (`headingJoinGuard.ts`). The merge turned the heading into that line, so the pad lost its section and its Heading chat.
 - Pins `@tiptap/y-tiptap` to `3.3.0` with a patch (`isSameLiveBlock`) so concurrent remote edits in sibling blocks do not snap the local caret away while preserving TOC moves ([#532](https://github.com/docs-plus/docs.plus/issues/532)).
 - Resolves comment text anchors to the matching ProseMirror block position (`findTextAnchorBlockPos.ts`) instead of stopping at the enclosing heading ([#341](https://github.com/docs-plus/docs.plus/issues/341)).
