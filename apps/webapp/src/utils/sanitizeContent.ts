@@ -21,7 +21,7 @@ const MESSAGE_HTML_PURIFY = {
     'pre',
     'span'
   ],
-  ALLOWED_ATTR: ['href', 'target', 'rel']
+  ALLOWED_ATTR: ['href', 'target', 'rel', 'start', 'type']
 }
 
 const TRAILING_EMPTY_P = /<p><\/p>$|<p\s*\/>$/g

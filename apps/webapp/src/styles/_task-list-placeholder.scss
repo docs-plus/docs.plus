@@ -8,7 +8,8 @@
       position: relative;
     }
 
-    li {
+    // Own rows only: a bullet or number list nested under a task keeps its markers.
+    > li {
       display: flex;
       justify-content: flex-start;
       align-items: flex-start;

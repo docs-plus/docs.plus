@@ -1,11 +1,12 @@
 import { SEMANTIC_COLOR_OPEN_TAG_RE } from '@docs.plus/doc-diff/inlineMarkdownTags'
 import type { Content, Editor, JSONContent } from '@tiptap/core'
-import type { Schema } from '@tiptap/pm/model'
+import { Fragment, type Schema } from '@tiptap/pm/model'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
 import { logger } from '@utils/logger'
 import { sanitizeJsonContent } from '@utils/sanitizeContent'
 
+import { pasteListBlocks } from '../paste-lists/paste-lists'
 import { isInsideCodeBlock } from '../shared/is-inside-code-block'
 
 const MAX_CLIPBOARD_SIZE = 500_000
@@ -290,11 +291,13 @@ export function createMarkdownPastePlugin(editor: Editor): Plugin {
 
           if (normalized.type === 'doc' && Array.isArray(normalized.content)) {
             if (normalized.content.length === 0) return false
-            for (const block of normalized.content) {
-              editor.schema.nodeFromJSON(block).check()
-            }
+            const blocks = normalized.content.map((block) => editor.schema.nodeFromJSON(block))
+            blocks.forEach((block) => block.check())
             event.preventDefault()
-            insertContentSafely(editor, view, normalized.content)
+            // The default fit drops the first item's marker and can leave the caret after the next line.
+            if (!pasteListBlocks(view, Fragment.fromArray(blocks), { markdown: true })) {
+              insertContentSafely(editor, view, normalized.content)
+            }
             return true
           }
 

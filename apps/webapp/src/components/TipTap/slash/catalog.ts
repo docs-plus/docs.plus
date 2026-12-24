@@ -283,7 +283,8 @@ const LIST_ITEMS: SlashCatalogItem[] = (
   markdownHint,
   aliases: words(aliases),
   keywords: words(keywords),
-  can: (_editor, context) => context.nearestListType !== id,
+  // `toggleList` refuses a heading, so a row there would only eat the typed query.
+  can: (_editor, context) => !context.inHeading && context.nearestListType !== id,
   run: (editor) => {
     editor.chain().focus()[TOGGLE_LIST_COMMAND[id]]().run()
   }

@@ -3,6 +3,7 @@ import { getHyperlinkPopoverConfigAtInvoke } from '@components/TipTap/hyperlinkP
 import { padNavigate } from '@components/TipTap/hyperlinkPopovers/hrefEventHandler'
 import { ListGapJoin } from '@components/TipTap/listGapJoin'
 import { ListKeymapWithoutTab } from '@components/TipTap/listKeymapWithoutTab'
+import { ListNodeSelectionGuard } from '@components/TipTap/listNodeSelectionGuard'
 import { HyperlinkBase, linkAtSelection } from '@docs.plus/extension-hyperlink'
 import { Indent } from '@docs.plus/extension-indent'
 import { InlineCode } from '@docs.plus/extension-inline-code'
@@ -90,6 +91,7 @@ export const useTiptapEditor = ({
         }),
         ListKeymapWithoutTab,
         ListGapJoin,
+        ListNodeSelectionGuard,
         ClearFormatting,
         InlineCode,
         Indent.configure({
@@ -181,6 +183,7 @@ export const useTiptapEditor = ({
             ed.chain()
               .first(({ commands }) => [
                 () => commands.newlineInCode(),
+                () => commands.outdentEmptyListItem(),
                 () => commands.splitListItem(TIPTAP_NODES.LISTITEM_TYPE),
                 () => commands.createParagraphNear(),
                 () => commands.liftEmptyBlock(),

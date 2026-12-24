@@ -620,6 +620,7 @@ describe('6-context Smart Slash ranking, execution, and forward-only colors + ex
       const headingItems = filterSlashItems(editor, '')
       expect(headingItems.some((i) => i.id === 'heading2')).toBe(false)
       expect(headingItems.some((i) => i.id === 'heading3')).toBe(true)
+      expect(headingItems.some((i) => i.id === 'bulletList')).toBe(false)
       expect(headingItems.some((i) => i.id === 'normal')).toBe(true)
 
       // 4. Inside Bullet list: hides bulletList + headings, keeps orderedList / taskList / normal

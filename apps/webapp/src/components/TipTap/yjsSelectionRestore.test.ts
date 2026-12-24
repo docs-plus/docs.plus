@@ -4,6 +4,9 @@ import { EditorView } from '@tiptap/pm/view'
 import { prosemirrorJSONToYDoc, ySyncPlugin } from '@tiptap/y-tiptap'
 import * as Y from 'yjs'
 
+import { PadUniqueID } from './extensions/pad-unique-id'
+import * as H from './testUtils/listHarness'
+
 const schema = new Schema({
   nodes: {
     doc: { content: 'block+' },
@@ -243,5 +246,27 @@ describe('y-tiptap selection restore (#532, #510)', () => {
     } finally {
       peers.destroy()
     }
+  })
+})
+
+describe('y-undo selection after an appended transaction', () => {
+  afterEach(H.destroyPeers)
+
+  it('puts the caret back at the split of a heading that gets a new id', () => {
+    let id = 0
+    const ids = PadUniqueID.configure({
+      attributeName: 'toc-id',
+      types: ['heading'],
+      generateID: () => `id-${id++}`,
+      padId: 'undo-caret',
+      updateDocument: true
+    })
+    const { editor } = H.createPeer(undefined, [ids])
+    H.load(editor, H.h(2, 'He|ad'), H.p('x'))
+
+    H.press(editor, 'Enter')
+    expect(H.show(editor)).toBe('h2"He" h2"|ad" "x"')
+
+    H.expectUndoRedo(editor, 'h2"He|ad" "x"', 'h2"He" h2"|ad" "x"')
   })
 })

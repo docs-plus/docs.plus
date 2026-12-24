@@ -48,6 +48,7 @@ import { MarkdownPaste } from './extensions/markdown-paste'
 import { createSafeMarked } from './extensions/markdown-paste/createSafeMarked'
 import { PadUniqueID } from './extensions/pad-unique-id'
 import { ParagraphStyle } from './extensions/paragraph-style'
+import { PasteLists } from './extensions/paste-lists/paste-lists'
 import { SlashMenu } from './extensions/slash-menu'
 import { Subscript } from './extensions/subscript'
 import { Superscript } from './extensions/superscript'
@@ -59,7 +60,10 @@ import { padHovercard } from './hyperlinkPopovers/padHovercard'
 import { padPasteTitle } from './hyperlinkPopovers/padPasteTitle'
 import { LegacyLink } from './legacyLink'
 import { ListGapJoin } from './listGapJoin'
+import { ListItemRetype } from './listItemRetype'
 import { ListKeymapWithoutTab } from './listKeymapWithoutTab'
+import { ListNodeSelectionGuard } from './listNodeSelectionGuard'
+import { ListToggleGuard } from './listToggleGuard'
 import { getMediaToolbarFactory } from './mediaPopovers/getMediaToolbarFactory'
 import { getMediaActionsResolver } from './mediaPopovers/mediaComment'
 import { createLucideToolbarIcons } from './mediaPopovers/mediaToolbarLucide'
@@ -148,6 +152,10 @@ const Editor = ({
     }),
     ListKeymapWithoutTab,
     ListGapJoin,
+    ListNodeSelectionGuard,
+    ListToggleGuard,
+    ListItemRetype,
+    PasteLists,
     ClearFormatting,
     LegacyLink,
 

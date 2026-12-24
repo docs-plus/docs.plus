@@ -1,8 +1,30 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index c21a1a98e10e50dac0d34ac5255d450cdee907b0..f17e3ddf7b44a1fc3a63bcca58d5cdd91805f7d7 100644
+index c21a1a98e10e50dac0d34ac5255d450cdee907b0..4d2487476a2542e4a99086389934d64d228261ab 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
-@@ -4878,45 +4878,66 @@ function parseContinuation(mainContent, nestedContent, lexer) {
+@@ -2998,6 +2998,11 @@ function appendContentNode(node, state, itemType) {
+ //#region src/commands/utils/appendNestedList.ts
+ /** Preserves a nested list when supported or flattens its converted items. */
+ function appendNestedList(sourceList, state, context, convertListItems) {
++	// docs.plus patch: a nested list of another kind keeps its type and its checkboxes.
++	if (context.sourceType && sourceList.type !== context.sourceType && context.itemType.validContent(_tiptap_pm_model.Fragment.from([...state.pendingContent, sourceList]))) {
++		state.pendingContent.push(sourceList);
++		return true;
++	}
+ 	const nestedItems = convertListItems(sourceList, context);
+ 	if (!nestedItems) return false;
+ 	const nestedList = createNode(context.listType, _tiptap_pm_model.Fragment.from(nestedItems), sourceList.attrs);
+@@ -3137,7 +3142,8 @@ const toggleList = (listTypeOrName, itemTypeOrName, keepMarks, attributes = {})
+ 				const convertedItems = convertListItems(currentList.node, {
+ 					listType,
+ 					itemType,
+-					isListNode: (node) => isList(node.type.name, extensions)
++					isListNode: (node) => isList(node.type.name, extensions),
++					sourceType: currentList.node.type
+ 				});
+ 				const convertedContent = convertedItems ? _tiptap_pm_model.Fragment.from(convertedItems) : null;
+ 				if (!convertedContent || !listType.validContent(convertedContent)) return false;
+@@ -4878,45 +4884,66 @@ function parseContinuation(mainContent, nestedContent, lexer) {
  * ```
  */
  function parseIndentedBlocks(src, config, lexer) {
@@ -93,7 +115,7 @@ index c21a1a98e10e50dac0d34ac5255d450cdee907b0..f17e3ddf7b44a1fc3a63bcca58d5cdd9
  			} else break;
  		}
  		let nestedTokens;
-@@ -4936,7 +4957,7 @@ function parseIndentedBlocks(src, config, lexer) {
+@@ -4936,7 +4963,7 @@ function parseIndentedBlocks(src, config, lexer) {
  	if (items.length === 0) return;
  	return {
  		items,
@@ -103,10 +125,32 @@ index c21a1a98e10e50dac0d34ac5255d450cdee907b0..f17e3ddf7b44a1fc3a63bcca58d5cdd9
  }
  //#endregion
 diff --git a/dist/index.js b/dist/index.js
-index 23ffc4b09b793ccda67f38209fe4f00de92ffd41..d008fd42fed7527c320a4c49302bd8b734161259 100644
+index 23ffc4b09b793ccda67f38209fe4f00de92ffd41..3e8efd57b4f42b58f632353e2cf4e2f370eb476a 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -4866,45 +4866,66 @@ function parseContinuation(mainContent, nestedContent, lexer) {
+@@ -2986,6 +2986,11 @@ function appendContentNode(node, state, itemType) {
+ //#region src/commands/utils/appendNestedList.ts
+ /** Preserves a nested list when supported or flattens its converted items. */
+ function appendNestedList(sourceList, state, context, convertListItems) {
++	// docs.plus patch: a nested list of another kind keeps its type and its checkboxes.
++	if (context.sourceType && sourceList.type !== context.sourceType && context.itemType.validContent(Fragment$1.from([...state.pendingContent, sourceList]))) {
++		state.pendingContent.push(sourceList);
++		return true;
++	}
+ 	const nestedItems = convertListItems(sourceList, context);
+ 	if (!nestedItems) return false;
+ 	const nestedList = createNode(context.listType, Fragment$1.from(nestedItems), sourceList.attrs);
+@@ -3125,7 +3130,8 @@ const toggleList = (listTypeOrName, itemTypeOrName, keepMarks, attributes = {})
+ 				const convertedItems = convertListItems(currentList.node, {
+ 					listType,
+ 					itemType,
+-					isListNode: (node) => isList(node.type.name, extensions)
++					isListNode: (node) => isList(node.type.name, extensions),
++					sourceType: currentList.node.type
+ 				});
+ 				const convertedContent = convertedItems ? Fragment$1.from(convertedItems) : null;
+ 				if (!convertedContent || !listType.validContent(convertedContent)) return false;
+@@ -4866,45 +4872,66 @@ function parseContinuation(mainContent, nestedContent, lexer) {
  * ```
  */
  function parseIndentedBlocks(src, config, lexer) {
@@ -197,7 +241,7 @@ index 23ffc4b09b793ccda67f38209fe4f00de92ffd41..d008fd42fed7527c320a4c49302bd8b7
  			} else break;
  		}
  		let nestedTokens;
-@@ -4924,7 +4945,7 @@ function parseIndentedBlocks(src, config, lexer) {
+@@ -4924,7 +4951,7 @@ function parseIndentedBlocks(src, config, lexer) {
  	if (items.length === 0) return;
  	return {
  		items,
