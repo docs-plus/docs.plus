@@ -1,8 +1,106 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index 309e68f..6672bc9 100644
+index 309e68f4a77be4ab8e7b2ca271a6098a9182a245..64708164a3c5c4d4beb5377c0dede66d3ca62682 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
-@@ -575,9 +575,34 @@ const findAbsolutePositionAfterStructuralChange = (oldDoc, newDoc, absPos) => {
+@@ -70,6 +70,58 @@ function getYParent(item) {
+ 	return type;
+ }
+ //#endregion
++// docs.plus patch: a merge or Undo can leave a list, table or item without a required child. The reader draws
++// filler in front instead of freezing. Filler has no Yjs item, so every position conversion must count it.
++const fillMergeLeftovers = (type, children) => {
++	const content = prosemirror_model.Fragment.from(children);
++	if (type === void 0 || type.validContent(content)) return children;
++	const fill = type.contentMatch.fillBefore(content, true);
++	return fill === null ? children : fill.content.map(withFillerCell).concat(children);
++};
++// prosemirror-tables deletes a table with no cell, only in the view, and carets then drift. Keep one cell.
++const withFillerCell = (node) => node.type.spec.tableRole === "row" && node.childCount === 0 ? node.type.create(null, node.type.contentMatch.defaultType.createAndFill()) : node;
++// Filler is the extra leading children of a drawn node, so this stays right after someone writes it.
++const getFillerSize = (yType, node) => {
++	if (!(yType instanceof yjs.XmlElement) || !(node instanceof prosemirror_model.Node) || node.inlineContent) return 0;
++	let size = 0;
++	for (let i = 0; i < node.childCount - yType._length; i++) size += node.child(i).nodeSize;
++	return size;
++};
++// A caret in filler is stored as "start of the element, assoc -1".
++const isFillerCaret = (relPos) => relPos.item === null && relPos.assoc < 0;
++// The line it names, also after someone wrote the filler. Returns a content offset, or null.
++const getFirstTextOffset = (node) => {
++	let offset = null;
++	node.descendants((child, pos) => {
++		if (offset === null && child.isTextblock) offset = pos + 1;
++		return offset === null;
++	});
++	return offset;
++};
++// The reader draws filler only where the Yjs children alone break the schema.
++const isHollow = (yType, type) => {
++	let match = type.contentMatch;
++	for (const child of yType.toArray()) match = match && match.matchType(type.schema.nodes[child.nodeName]);
++	return !match || !match.validEnd;
++};
++// Extra leading children that a reader draws again by itself. They are no edit, so do not write them.
++const countUntouchedFiller = (yType, node) => {
++	if (!(yType instanceof yjs.XmlElement) || node.inlineContent) return 0;
++	const extra = node.childCount - yType._length;
++	if (extra <= 0 || !isHollow(yType, node.type)) return 0;
++	const drawn = fillMergeLeftovers(node.type, node.content.content.slice(extra));
++	return drawn.length === node.childCount && drawn.every((child, i) => child.eq(node.child(i))) ? extra : 0;
++};
++// A real write needs the filler in Yjs first, or the diff pairs the wrong siblings and retypes their lines.
++const writeKeptFiller = (y, yType, drawn, node, meta) => {
++	if (!(yType instanceof yjs.XmlElement) || !(drawn instanceof prosemirror_model.Node) || drawn.inlineContent) return;
++	const size = drawn.childCount - yType._length;
++	if (size <= 0 || countUntouchedFiller(yType, node) > 0) return;
++	const filler = drawn.content.content.slice(0, size);
++	if (!filler.every((child, i) => i < node.childCount && child.eq(node.child(i)))) return;
++	y.transact(() => yType.insert(0, filler.map((child) => createTypeFromElementNode(child, meta))), ySyncPluginKey);
++};
++//#endregion
+ //#region src/lib/utils/positions/createRelativePosition.ts
+ const createRelativePosition = (type, item) => {
+ 	let typeid = null;
+@@ -99,9 +151,11 @@ const absolutePositionToRelativePosition = (pos, type, mapping) => {
+ 		} else {
+ 			const mapped = mapping.get(n);
+ 			const pNodeSize = mapped instanceof prosemirror_model.Node ? mapped.nodeSize : 0;
++			const filler = getFillerSize(n, mapped);
++			if (filler > 0 && pos > 0 && (pos <= filler || n._length === 0 && pos < pNodeSize)) return new yjs.RelativePosition(n._item.id, null, null, -1);
+ 			if (n._first !== null && pos < pNodeSize) {
+ 				n = getYType(n._first);
+-				pos--;
++				pos -= 1 + filler;
+ 			} else {
+ 				if (pos === 1 && n._length === 0 && pNodeSize > 1) return new yjs.RelativePosition(n._item === null ? null : n._item.id, n._item === null ? yjs.findRootTypeKey(n) : null, null);
+ 				pos -= pNodeSize;
+@@ -180,12 +234,13 @@ function getParentOffset(parent, type, mapping) {
+ 		if (size === null) return null;
+ 		offset += size;
+ 	}
+-	return offset;
++	// A deleted first child resolves to the content start, so the caret lands in the filler.
++	return offset === 0 && type._item.deleted ? 0 : offset + getFillerSize(parent, mapping.get(parent));
+ }
+ //#endregion
+ //#region src/lib/utils/positions/getYContentOffset.ts
+ function getYContentOffset(type, index, mapping) {
+-	let offset = 0;
++	let offset = getFillerSize(type, mapping.get(type));
+ 	let childIndex = 0;
+ 	let item = type._first;
+ 	while (childIndex < type._length && childIndex < index && item !== null) {
+@@ -221,7 +276,8 @@ const relativePositionToAbsolutePosition = (y, documentType, relPos, mapping) =>
+ 	let pos = 0;
+ 	if (type.constructor === yjs.XmlText) pos = decodedPos.index;
+ 	else if (!((_type$_item = type._item) === null || _type$_item === void 0 ? void 0 : _type$_item.deleted)) {
+-		const offset = getYContentOffset(type, decodedPos.index, mapping);
++		const filled = isFillerCaret(relPos) && type instanceof yjs.XmlElement ? mapping.get(type) : null;
++		const offset = (filled ? getFirstTextOffset(filled) : null) ?? getYContentOffset(type, decodedPos.index, mapping);
+ 		if (offset === null) return null;
+ 		pos = offset + 1;
+ 	}
+@@ -575,9 +631,36 @@ const findAbsolutePositionAfterStructuralChange = (oldDoc, newDoc, absPos) => {
  };
  //#endregion
  //#region src/lib/utils/positions/isMisresolvedAfterStructuralChange.ts
@@ -12,9 +110,10 @@ index 309e68f..6672bc9 100644
 +	const $old = oldDoc.resolve(oldAbs);
 +	const $new = newDoc.resolve(resolvedAbs);
 +	if (!$old.parent.isTextblock || !$new.parent.isTextblock) return false;
-+	if ($old.parent.type !== $new.parent.type || !attrsEqual($old.parent.attrs, $new.parent.attrs)) return false;
 +	const decoded = yjs.createAbsolutePositionFromRelativePosition(relPos, binding.doc);
 +	if (decoded === null) return false;
++	const isFiller = isFillerCaret(relPos) && decoded.type instanceof yjs.XmlElement;
++	if (!isFiller && ($old.parent.type !== $new.parent.type || !attrsEqual($old.parent.attrs, $new.parent.attrs))) return false;
 +	let blockType = null;
 +	if (decoded.type instanceof yjs.XmlText) {
 +		if (decoded.type._item === null || decoded.type._item.deleted) return false;
@@ -27,6 +126,7 @@ index 309e68f..6672bc9 100644
 +		current = getYParent(current._item);
 +	}
 +	if (current !== binding.type) return false;
++	if (isFiller) return true;
 +	const mapped = binding.mapping.get(blockType);
 +	return mapped === $new.parent || mapped instanceof prosemirror_model.Node && mapped.eq($new.parent);
 +};
@@ -38,7 +138,7 @@ index 309e68f..6672bc9 100644
  	const $old = oldDoc.resolve(oldAbs);
  	const $new = newDoc.resolve(resolvedAbs);
  	if (!$old.parent.isTextblock) return false;
-@@ -594,8 +619,9 @@ const isMisresolvedAfterStructuralChange = (oldDoc, newDoc, oldAbs, resolvedAbs)
+@@ -594,8 +677,9 @@ const isMisresolvedAfterStructuralChange = (oldDoc, newDoc, oldAbs, resolvedAbs)
  };
  //#endregion
  //#region src/lib/utils/positions/restoreRelativeSelection.ts
@@ -49,7 +149,7 @@ index 309e68f..6672bc9 100644
  	if (!(resolved === null || oldAbs > 1 && resolved <= 1 || isMisresolvedAfterStructuralChange(oldDoc, newDoc, oldAbs, resolved))) return resolved;
  	const recovered = findAbsolutePositionAfterStructuralChange(oldDoc, newDoc, oldAbs);
  	return recovered !== null ? recovered : resolved;
-@@ -615,8 +641,8 @@ const restoreRelativeSelection = (tr, relSel, binding, oldDoc) => {
+@@ -615,8 +699,8 @@ const restoreRelativeSelection = (tr, relSel, binding, oldDoc) => {
  			let anchor = relativePositionToAbsolutePosition(binding.doc, binding.type, relSel.anchor, binding.mapping);
  			let head = relativePositionToAbsolutePosition(binding.doc, binding.type, relSel.head, binding.mapping);
  			if (oldDoc != null) {
@@ -60,11 +160,158 @@ index 309e68f..6672bc9 100644
  			}
  			if (anchor === null) anchor = head;
  			if (head === null) head = anchor;
+@@ -773,7 +857,8 @@ const createNodeFromYElement = (el, schema, meta, snapshot, prevSnapshot, comput
+ 		const attrs = el.getAttributes(snapshot);
+ 		const ychange = snapshot ? getYChange(el, snapshot, prevSnapshot, computeYChange) : void 0;
+ 		if (ychange !== void 0) attrs.ychange = ychange;
+-		let node = schema.node(el.nodeName, attrs, children);
++		const drawn = meta.reportInvalidContent && snapshot === void 0 && !hasSkippedChild ? fillMergeLeftovers(schema.nodes[el.nodeName], children) : children;
++		let node = schema.node(el.nodeName, attrs, drawn);
+ 		if (cachedSingleNode === null || cachedSingleNode === void 0 ? void 0 : cachedSingleNode.eq(node)) node = cachedSingleNode;
+ 		if (hasSkippedChild && meta.reportInvalidContent) {
+ 			deleteMapping(meta.mapping, el);
+@@ -892,7 +977,7 @@ const matchNodeName = (yElement, pNode) => !(pNode instanceof Array) && yElement
+ //#region src/lib/utils/reconciliation/equalYTypePNode.ts
+ const equalYTypePNode = (ytype, pnode) => {
+ 	if (ytype instanceof yjs.XmlElement && !(pnode instanceof Array) && matchNodeName(ytype, pnode)) {
+-		const normalizedContent = normalizePNodeContent(pnode);
++		const normalizedContent = normalizePNodeContent(pnode).slice(countUntouchedFiller(ytype, pnode));
+ 		return ytype._length === normalizedContent.length && equalAttrs(ytype.getAttributes(), pnode.attrs) && ytype.toArray().every((ychild, i) => equalYTypePNode(ychild, normalizedContent[i]));
+ 	}
+ 	return ytype instanceof yjs.XmlText && pnode instanceof Array && equalYTextPText(ytype, pnode);
+@@ -1073,6 +1158,7 @@ const computeChildEqualityFactor = (ytype, pnode, meta) => {
+ /** Updates a Yjs XML fragment to match a ProseMirror node while preserving mapped children. */
+ const updateYFragment = (y, yDomFragment, pNode, meta) => {
+ 	if (yDomFragment instanceof yjs.XmlElement && yDomFragment.nodeName !== pNode.type.name) throw new Error("node name mismatch!");
++	writeKeptFiller(y, yDomFragment, meta.mapping.get(yDomFragment), pNode, meta);
+ 	meta.mapping.set(yDomFragment, pNode);
+ 	if (yDomFragment instanceof yjs.XmlElement) {
+ 		const yDomAttrs = yDomFragment.getAttributes();
+@@ -1086,7 +1172,7 @@ const updateYFragment = (y, yDomFragment, pNode, meta) => {
+ 		}
+ 		for (const key in yDomAttrs) if (pAttrs[key] === void 0) yDomFragment.removeAttribute(key);
+ 	}
+-	const pChildren = normalizePNodeContent(pNode);
++	const pChildren = normalizePNodeContent(pNode).slice(countUntouchedFiller(yDomFragment, pNode));
+ 	const pChildCnt = pChildren.length;
+ 	const yChildren = yDomFragment.toArray();
+ 	const yChildCnt = yChildren.length;
+@@ -1619,9 +1705,10 @@ const yUndoPlugin = ({ protectedNodes = defaultProtectedNodes, trackedOrigins =
+ 				destroyListeners
+ 			};
+ 		},
+-		apply: (_, value, oldState, state) => {
++		apply: (tr, value, oldState, state) => {
+ 			const binding = getSyncPluginState(state).binding;
+-			const canMapSelection = binding && binding.invalidContentError === null;
++			// docs.plus patch: an appended transaction starts after the edit, so Undo would take its caret.
++			const canMapSelection = binding && binding.invalidContentError === null && !tr.getMeta("appendedTransaction");
+ 			return {
+ 				...value,
+ 				prevSel: canMapSelection ? getRelativeSelection(binding, oldState) : value.prevSel,
 diff --git a/dist/index.js b/dist/index.js
-index 64482fa..1382a79 100644
+index 64482faff4203574f1326cfab8f847cd00c2d850..05660f2abd784bc8c0ad0520ef33ce385a1220b4 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -542,9 +542,34 @@ const findAbsolutePositionAfterStructuralChange = (oldDoc, newDoc, absPos) => {
+@@ -37,6 +37,58 @@ function getYParent(item) {
+ 	return type;
+ }
+ //#endregion
++// docs.plus patch: a merge or Undo can leave a list, table or item without a required child. The reader draws
++// filler in front instead of freezing. Filler has no Yjs item, so every position conversion must count it.
++const fillMergeLeftovers = (type, children) => {
++	const content = PModel.Fragment.from(children);
++	if (type === void 0 || type.validContent(content)) return children;
++	const fill = type.contentMatch.fillBefore(content, true);
++	return fill === null ? children : fill.content.map(withFillerCell).concat(children);
++};
++// prosemirror-tables deletes a table with no cell, only in the view, and carets then drift. Keep one cell.
++const withFillerCell = (node) => node.type.spec.tableRole === "row" && node.childCount === 0 ? node.type.create(null, node.type.contentMatch.defaultType.createAndFill()) : node;
++// Filler is the extra leading children of a drawn node, so this stays right after someone writes it.
++const getFillerSize = (yType, node) => {
++	if (!(yType instanceof Y.XmlElement) || !(node instanceof Node) || node.inlineContent) return 0;
++	let size = 0;
++	for (let i = 0; i < node.childCount - yType._length; i++) size += node.child(i).nodeSize;
++	return size;
++};
++// A caret in filler is stored as "start of the element, assoc -1".
++const isFillerCaret = (relPos) => relPos.item === null && relPos.assoc < 0;
++// The line it names, also after someone wrote the filler. Returns a content offset, or null.
++const getFirstTextOffset = (node) => {
++	let offset = null;
++	node.descendants((child, pos) => {
++		if (offset === null && child.isTextblock) offset = pos + 1;
++		return offset === null;
++	});
++	return offset;
++};
++// The reader draws filler only where the Yjs children alone break the schema.
++const isHollow = (yType, type) => {
++	let match = type.contentMatch;
++	for (const child of yType.toArray()) match = match && match.matchType(type.schema.nodes[child.nodeName]);
++	return !match || !match.validEnd;
++};
++// Extra leading children that a reader draws again by itself. They are no edit, so do not write them.
++const countUntouchedFiller = (yType, node) => {
++	if (!(yType instanceof Y.XmlElement) || node.inlineContent) return 0;
++	const extra = node.childCount - yType._length;
++	if (extra <= 0 || !isHollow(yType, node.type)) return 0;
++	const drawn = fillMergeLeftovers(node.type, node.content.content.slice(extra));
++	return drawn.length === node.childCount && drawn.every((child, i) => child.eq(node.child(i))) ? extra : 0;
++};
++// A real write needs the filler in Yjs first, or the diff pairs the wrong siblings and retypes their lines.
++const writeKeptFiller = (y, yType, drawn, node, meta) => {
++	if (!(yType instanceof Y.XmlElement) || !(drawn instanceof Node) || drawn.inlineContent) return;
++	const size = drawn.childCount - yType._length;
++	if (size <= 0 || countUntouchedFiller(yType, node) > 0) return;
++	const filler = drawn.content.content.slice(0, size);
++	if (!filler.every((child, i) => i < node.childCount && child.eq(node.child(i)))) return;
++	y.transact(() => yType.insert(0, filler.map((child) => createTypeFromElementNode(child, meta))), ySyncPluginKey);
++};
++//#endregion
+ //#region src/lib/utils/positions/createRelativePosition.ts
+ const createRelativePosition = (type, item) => {
+ 	let typeid = null;
+@@ -66,9 +118,11 @@ const absolutePositionToRelativePosition = (pos, type, mapping) => {
+ 		} else {
+ 			const mapped = mapping.get(n);
+ 			const pNodeSize = mapped instanceof Node ? mapped.nodeSize : 0;
++			const filler = getFillerSize(n, mapped);
++			if (filler > 0 && pos > 0 && (pos <= filler || n._length === 0 && pos < pNodeSize)) return new Y.RelativePosition(n._item.id, null, null, -1);
+ 			if (n._first !== null && pos < pNodeSize) {
+ 				n = getYType(n._first);
+-				pos--;
++				pos -= 1 + filler;
+ 			} else {
+ 				if (pos === 1 && n._length === 0 && pNodeSize > 1) return new Y.RelativePosition(n._item === null ? null : n._item.id, n._item === null ? Y.findRootTypeKey(n) : null, null);
+ 				pos -= pNodeSize;
+@@ -147,12 +201,13 @@ function getParentOffset(parent, type, mapping) {
+ 		if (size === null) return null;
+ 		offset += size;
+ 	}
+-	return offset;
++	// A deleted first child resolves to the content start, so the caret lands in the filler.
++	return offset === 0 && type._item.deleted ? 0 : offset + getFillerSize(parent, mapping.get(parent));
+ }
+ //#endregion
+ //#region src/lib/utils/positions/getYContentOffset.ts
+ function getYContentOffset(type, index, mapping) {
+-	let offset = 0;
++	let offset = getFillerSize(type, mapping.get(type));
+ 	let childIndex = 0;
+ 	let item = type._first;
+ 	while (childIndex < type._length && childIndex < index && item !== null) {
+@@ -188,7 +243,8 @@ const relativePositionToAbsolutePosition = (y, documentType, relPos, mapping) =>
+ 	let pos = 0;
+ 	if (type.constructor === Y.XmlText) pos = decodedPos.index;
+ 	else if (!((_type$_item = type._item) === null || _type$_item === void 0 ? void 0 : _type$_item.deleted)) {
+-		const offset = getYContentOffset(type, decodedPos.index, mapping);
++		const filled = isFillerCaret(relPos) && type instanceof Y.XmlElement ? mapping.get(type) : null;
++		const offset = (filled ? getFirstTextOffset(filled) : null) ?? getYContentOffset(type, decodedPos.index, mapping);
+ 		if (offset === null) return null;
+ 		pos = offset + 1;
+ 	}
+@@ -542,9 +598,36 @@ const findAbsolutePositionAfterStructuralChange = (oldDoc, newDoc, absPos) => {
  };
  //#endregion
  //#region src/lib/utils/positions/isMisresolvedAfterStructuralChange.ts
@@ -74,9 +321,10 @@ index 64482fa..1382a79 100644
 +	const $old = oldDoc.resolve(oldAbs);
 +	const $new = newDoc.resolve(resolvedAbs);
 +	if (!$old.parent.isTextblock || !$new.parent.isTextblock) return false;
-+	if ($old.parent.type !== $new.parent.type || !attrsEqual($old.parent.attrs, $new.parent.attrs)) return false;
 +	const decoded = Y.createAbsolutePositionFromRelativePosition(relPos, binding.doc);
 +	if (decoded === null) return false;
++	const isFiller = isFillerCaret(relPos) && decoded.type instanceof Y.XmlElement;
++	if (!isFiller && ($old.parent.type !== $new.parent.type || !attrsEqual($old.parent.attrs, $new.parent.attrs))) return false;
 +	let blockType = null;
 +	if (decoded.type instanceof Y.XmlText) {
 +		if (decoded.type._item === null || decoded.type._item.deleted) return false;
@@ -89,6 +337,7 @@ index 64482fa..1382a79 100644
 +		current = getYParent(current._item);
 +	}
 +	if (current !== binding.type) return false;
++	if (isFiller) return true;
 +	const mapped = binding.mapping.get(blockType);
 +	return mapped === $new.parent || mapped instanceof Node && mapped.eq($new.parent);
 +};
@@ -100,7 +349,7 @@ index 64482fa..1382a79 100644
  	const $old = oldDoc.resolve(oldAbs);
  	const $new = newDoc.resolve(resolvedAbs);
  	if (!$old.parent.isTextblock) return false;
-@@ -561,8 +586,9 @@ const isMisresolvedAfterStructuralChange = (oldDoc, newDoc, oldAbs, resolvedAbs)
+@@ -561,8 +644,9 @@ const isMisresolvedAfterStructuralChange = (oldDoc, newDoc, oldAbs, resolvedAbs)
  };
  //#endregion
  //#region src/lib/utils/positions/restoreRelativeSelection.ts
@@ -111,7 +360,7 @@ index 64482fa..1382a79 100644
  	if (!(resolved === null || oldAbs > 1 && resolved <= 1 || isMisresolvedAfterStructuralChange(oldDoc, newDoc, oldAbs, resolved))) return resolved;
  	const recovered = findAbsolutePositionAfterStructuralChange(oldDoc, newDoc, oldAbs);
  	return recovered !== null ? recovered : resolved;
-@@ -582,8 +608,8 @@ const restoreRelativeSelection = (tr, relSel, binding, oldDoc) => {
+@@ -582,8 +666,8 @@ const restoreRelativeSelection = (tr, relSel, binding, oldDoc) => {
  			let anchor = relativePositionToAbsolutePosition(binding.doc, binding.type, relSel.anchor, binding.mapping);
  			let head = relativePositionToAbsolutePosition(binding.doc, binding.type, relSel.head, binding.mapping);
  			if (oldDoc != null) {
@@ -122,3 +371,52 @@ index 64482fa..1382a79 100644
  			}
  			if (anchor === null) anchor = head;
  			if (head === null) head = anchor;
+@@ -740,7 +824,8 @@ const createNodeFromYElement = (el, schema, meta, snapshot, prevSnapshot, comput
+ 		const attrs = el.getAttributes(snapshot);
+ 		const ychange = snapshot ? getYChange(el, snapshot, prevSnapshot, computeYChange) : void 0;
+ 		if (ychange !== void 0) attrs.ychange = ychange;
+-		let node = schema.node(el.nodeName, attrs, children);
++		const drawn = meta.reportInvalidContent && snapshot === void 0 && !hasSkippedChild ? fillMergeLeftovers(schema.nodes[el.nodeName], children) : children;
++		let node = schema.node(el.nodeName, attrs, drawn);
+ 		if (cachedSingleNode === null || cachedSingleNode === void 0 ? void 0 : cachedSingleNode.eq(node)) node = cachedSingleNode;
+ 		if (hasSkippedChild && meta.reportInvalidContent) {
+ 			deleteMapping(meta.mapping, el);
+@@ -859,7 +944,7 @@ const matchNodeName = (yElement, pNode) => !(pNode instanceof Array) && yElement
+ //#region src/lib/utils/reconciliation/equalYTypePNode.ts
+ const equalYTypePNode = (ytype, pnode) => {
+ 	if (ytype instanceof Y.XmlElement && !(pnode instanceof Array) && matchNodeName(ytype, pnode)) {
+-		const normalizedContent = normalizePNodeContent(pnode);
++		const normalizedContent = normalizePNodeContent(pnode).slice(countUntouchedFiller(ytype, pnode));
+ 		return ytype._length === normalizedContent.length && equalAttrs(ytype.getAttributes(), pnode.attrs) && ytype.toArray().every((ychild, i) => equalYTypePNode(ychild, normalizedContent[i]));
+ 	}
+ 	return ytype instanceof Y.XmlText && pnode instanceof Array && equalYTextPText(ytype, pnode);
+@@ -1040,6 +1125,7 @@ const computeChildEqualityFactor = (ytype, pnode, meta) => {
+ /** Updates a Yjs XML fragment to match a ProseMirror node while preserving mapped children. */
+ const updateYFragment = (y, yDomFragment, pNode, meta) => {
+ 	if (yDomFragment instanceof Y.XmlElement && yDomFragment.nodeName !== pNode.type.name) throw new Error("node name mismatch!");
++	writeKeptFiller(y, yDomFragment, meta.mapping.get(yDomFragment), pNode, meta);
+ 	meta.mapping.set(yDomFragment, pNode);
+ 	if (yDomFragment instanceof Y.XmlElement) {
+ 		const yDomAttrs = yDomFragment.getAttributes();
+@@ -1053,7 +1139,7 @@ const updateYFragment = (y, yDomFragment, pNode, meta) => {
+ 		}
+ 		for (const key in yDomAttrs) if (pAttrs[key] === void 0) yDomFragment.removeAttribute(key);
+ 	}
+-	const pChildren = normalizePNodeContent(pNode);
++	const pChildren = normalizePNodeContent(pNode).slice(countUntouchedFiller(yDomFragment, pNode));
+ 	const pChildCnt = pChildren.length;
+ 	const yChildren = yDomFragment.toArray();
+ 	const yChildCnt = yChildren.length;
+@@ -1586,9 +1672,10 @@ const yUndoPlugin = ({ protectedNodes = defaultProtectedNodes, trackedOrigins =
+ 				destroyListeners
+ 			};
+ 		},
+-		apply: (_, value, oldState, state) => {
++		apply: (tr, value, oldState, state) => {
+ 			const binding = getSyncPluginState(state).binding;
+-			const canMapSelection = binding && binding.invalidContentError === null;
++			// docs.plus patch: an appended transaction starts after the edit, so Undo would take its caret.
++			const canMapSelection = binding && binding.invalidContentError === null && !tr.getMeta("appendedTransaction");
+ 			return {
+ 				...value,
+ 				prevSel: canMapSelection ? getRelativeSelection(binding, oldState) : value.prevSel,

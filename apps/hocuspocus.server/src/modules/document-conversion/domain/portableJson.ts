@@ -52,6 +52,8 @@ export const toPortableJson = (
 ): TiptapDocJson =>
   mapNodes(doc, (node) => {
     if (node.type === MEDIA_UPLOAD_PLACEHOLDER) return 'drop'
+    // A two-user merge can leave a table with no row, and the table's `toDOM` throws on one.
+    if (node.type === 'table' && !(node.content as unknown[] | undefined)?.length) return 'drop'
     if (!keepEmbeds && typeof node.type === 'string' && EMBED_NODE_TYPES.has(node.type)) {
       return embedToParagraph(node)
     }

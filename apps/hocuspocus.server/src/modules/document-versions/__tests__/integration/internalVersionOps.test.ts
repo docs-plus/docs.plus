@@ -7,7 +7,7 @@ import * as Y from 'yjs'
 
 import { createMockPrisma, TestServer } from '../../../../../tests/helpers/test-server'
 import { REQUIRE_LOADED_HEADER, ROOM_NOT_LOADED_CODE } from '../../../../lib/internalHop'
-import { migrationExtensions } from '../../../../lib/migration-extensions'
+import { getMigrationSchema, migrationExtensions } from '../../../../lib/migration-extensions'
 import { stripSnapshotMetadata } from '../../../../lib/snapshotMetadata'
 import { createApplyContent } from '../../../document-content/infra/hocuspocusApply'
 import { createInternalApp } from '../../http/internalApp'
@@ -426,6 +426,88 @@ describe('Internal version ops — restore', () => {
     const text = decodeText(persisted.get(REVERT_DOC) as Uint8Array)
     expect(text).toContain('Target')
     expect(text).not.toContain('unsaved')
+  })
+
+  // A two-user merge leaves these behind. The pad fills them, so restore must too.
+  const block = (type: string, ...content: Record<string, unknown>[]) => ({ type, content })
+  const hollowShapes: [string, Record<string, unknown>][] = [
+    ['an empty bullet list', block('bulletList')],
+    ['an empty ordered list', block('orderedList')],
+    ['an empty task list', block('taskList')],
+    ['an empty blockquote', block('blockquote')],
+    ['an empty table', block('table')],
+    ['an empty list item', block('bulletList', block('listItem'))],
+    ['an empty task item', block('taskList', block('taskItem'))],
+    ['an empty table cell', block('table', block('tableRow', block('tableCell')))],
+    ['an empty table header', block('table', block('tableRow', block('tableHeader')))],
+    [
+      'an item with only a sub-list',
+      block(
+        'bulletList',
+        block('listItem', block('bulletList', block('listItem', paragraph('kept'))))
+      )
+    ],
+    [
+      'an item with only a quote',
+      block('orderedList', block('listItem', block('blockquote', paragraph('kept'))))
+    ],
+    ['an empty list inside a quote', block('blockquote', block('bulletList'))]
+  ]
+
+  test.each(hollowShapes)('restores a version with %s', async (_shape, hollow) => {
+    versionRows.set(`${REVERT_DOC}:2`, {
+      version: 2,
+      data: snapshotBytes([heading('Target'), hollow, paragraph('after')])
+    })
+
+    const response = await server.post(restorePath(REVERT_DOC, 2), {}, AUTH)
+
+    expect(response.status).toBe(200)
+    const text = decodeText(persisted.get(REVERT_DOC) as Uint8Array)
+    expect(() => getMigrationSchema().nodeFromJSON(JSON.parse(text)).check()).not.toThrow()
+    expect(text).toContain('after')
+    if (JSON.stringify(hollow).includes('kept')) expect(text).toContain('kept')
+  })
+
+  // The table plugin removes a table with no cell from view, so the pad draws one.
+  test('restores an empty table with the one cell the pad draws', async () => {
+    versionRows.set(`${REVERT_DOC}:2`, {
+      version: 2,
+      data: snapshotBytes([heading('Target'), block('table')])
+    })
+
+    await server.post(restorePath(REVERT_DOC, 2), {}, AUTH)
+
+    const restored = getMigrationSchema().nodeFromJSON(
+      JSON.parse(decodeText(persisted.get(REVERT_DOC) as Uint8Array))
+    )
+    const table = restored.child(1)
+    expect([table.childCount, table.child(0).childCount]).toEqual([1, 1])
+    expect(table.child(0).child(0).type.name).toBe('tableCell')
+  })
+
+  test.each([
+    [
+      'a paragraph as a list child',
+      [heading('Target'), block('bulletList', paragraph('stray'))],
+      'Invalid content for node bulletList'
+    ],
+    [
+      'text as a quote child, next to an empty list',
+      [heading('Target'), block('bulletList'), block('blockquote', { type: 'text', text: 'x' })],
+      'Invalid content for node blockquote'
+    ],
+    ['an empty list but no title', [block('bulletList')], 'level-1 heading']
+  ])('still refuses a version with %s', async (_reason, content, detail) => {
+    versionRows.set(`${REVERT_DOC}:2`, { version: 2, data: snapshotBytes(content) })
+
+    const response = await server.post(restorePath(REVERT_DOC, 2), {}, AUTH)
+    const body = await response.json()
+
+    expect(response.status).toBe(422)
+    expect(body.error.message).toContain(detail)
+    expect(events).toHaveLength(0)
+    expect(backupRows).toHaveLength(0)
   })
 
   test('a target the current schema cannot express is a 422 with zero writes', async () => {

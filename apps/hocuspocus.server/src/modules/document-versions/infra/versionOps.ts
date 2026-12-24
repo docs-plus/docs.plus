@@ -8,6 +8,7 @@ import { applyContentToDoc } from '../../document-content/domain/applyContentToD
 import { encodeContent } from '../../document-content/domain/encodeContent'
 import { createLiveWrite } from '../../document-content/infra/liveWrite'
 import type { NamedVersionStamp, TiptapDocJson } from '../../document-content/types'
+import { fillMergeLeftoversJson } from '../domain/fillMergeLeftoversJson'
 import type {
   CheckpointOutcome,
   CheckpointParams,
@@ -91,6 +92,9 @@ export const createVersionOps = (deps: Omit<InitWsOpsDeps, 'verifyServiceRole'>)
             captureUnknown(decoded.error, { extra: { documentId, version: targetVersion } })
             return { status: 'invalid-content', detail: 'stored version could not be decoded' }
           }
+
+          // The pad opens a row with an empty list, quote or table, so restore must too.
+          fillMergeLeftoversJson(decoded.json)
 
           // Caps off: these bytes are our own stored snapshot, and WS editing never
           // enforced them. A document that outgrew the API limit would otherwise have
