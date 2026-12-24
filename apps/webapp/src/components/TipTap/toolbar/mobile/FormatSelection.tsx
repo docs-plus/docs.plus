@@ -21,6 +21,12 @@ const FormatSelection = ({
   /** Parent reads this node's height on demand for the caret-scroll math. */
   rootRef: RefObject<HTMLDivElement | null>
 }) => {
+  const canOutdent = editor.can().outdentListItems()
+  const canIndent = editor.can().indentListItems()
+  // Hidden, not removed, so the other buttons do not move under a finger.
+  const listKeysHidden = !canOutdent && !canIndent
+  const listKeyClass = listKeysHidden ? `${FORMAT_BTN} invisible` : FORMAT_BTN
+
   return (
     <div
       ref={rootRef}
@@ -103,6 +109,23 @@ const FormatSelection = ({
           aria-pressed={editor.isActive('orderedList')}
           className={FORMAT_BTN}>
           <Icons.orderedList size={20} className="stroke-[1.75]" />
+        </ToolbarButton>
+        {/* No divider of their own: six 44px buttons and one divider fit a 320px phone. */}
+        <ToolbarButton
+          onPress={() => editor.chain().focus().outdentListItems().run()}
+          disabled={!canOutdent}
+          aria-label="Outdent list item"
+          aria-hidden={listKeysHidden || undefined}
+          className={listKeyClass}>
+          <Icons.outdent size={20} className="stroke-[1.75]" />
+        </ToolbarButton>
+        <ToolbarButton
+          onPress={() => editor.chain().focus().indentListItems().run()}
+          disabled={!canIndent}
+          aria-label="Indent list item"
+          aria-hidden={listKeysHidden || undefined}
+          className={listKeyClass}>
+          <Icons.indent size={20} className="stroke-[1.75]" />
         </ToolbarButton>
         <ToolbarDivider className="h-6" />
         <ToolbarButton
