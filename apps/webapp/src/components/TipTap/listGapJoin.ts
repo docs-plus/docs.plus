@@ -1,8 +1,10 @@
-import { Extension, isiOS, isList, isMacOS } from '@tiptap/core'
+import { Extension, isList } from '@tiptap/core'
 import { autoJoin } from '@tiptap/pm/commands'
 import type { Node as PMNode, ResolvedPos } from '@tiptap/pm/model'
 import { type Command, Selection } from '@tiptap/pm/state'
 import { TIPTAP_NODES } from '@types'
+
+import { joinKeys } from './joinKeys'
 
 type Direction = -1 | 1
 
@@ -76,24 +78,6 @@ export const ListGapJoin = Extension.create({
     const backward = run(-1)
     const forward = run(1)
 
-    // Same keys that @tiptap/core src/extensions/keymap.ts sends to its Backspace and Delete handlers.
-    const shortcuts: Record<string, () => boolean> = {
-      Backspace: backward,
-      'Mod-Backspace': backward,
-      'Shift-Backspace': backward,
-      Delete: forward,
-      'Mod-Delete': forward
-    }
-    if (isiOS() || isMacOS()) {
-      Object.assign(shortcuts, {
-        'Ctrl-h': backward,
-        'Alt-Backspace': backward,
-        'Ctrl-d': forward,
-        'Ctrl-Alt-Backspace': forward,
-        'Alt-Delete': forward,
-        'Alt-d': forward
-      })
-    }
-    return shortcuts
+    return joinKeys(backward, forward)
   }
 })

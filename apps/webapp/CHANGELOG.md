@@ -50,6 +50,7 @@ plus the house order in [`RELEASE_POLICY.md`](../../RELEASE_POLICY.md).
 
 ### Fixed
 
+- Stops `Backspace` and `Delete` from merging a heading with text into the line above (`headingJoinGuard.ts`). The merge turned the heading into that line, so the pad lost its section and its Heading chat.
 - Pins `@tiptap/y-tiptap` to `3.3.0` with a patch (`isSameLiveBlock`) so concurrent remote edits in sibling blocks do not snap the local caret away while preserving TOC moves ([#532](https://github.com/docs-plus/docs.plus/issues/532)).
 - Resolves comment text anchors to the matching ProseMirror block position (`findTextAnchorBlockPos.ts`) instead of stopping at the enclosing heading ([#341](https://github.com/docs-plus/docs.plus/issues/341)).
 - Adds a `.ProseMirror-selectednode` focus outline to horizontal rule dividers ([#340](https://github.com/docs-plus/docs.plus/issues/340)).

@@ -66,7 +66,8 @@ This file is the product changelog. Every app, package and extension keeps its o
 - Keeps lists when you paste them. Checklists from GitHub, Notion and Google Docs keep their checkboxes. Lists from Word become real lists with levels. Pasted Markdown keeps its nesting.
 - Keeps list levels, numbering and checkboxes through Markdown and DOCX import and export, and ODT export. A DOCX import warns you when it cannot keep a part of a list.
 - Fixes history compare so that it marks outdent, list type change, split and join. Chat messages keep the start number and type of a numbered list.
-- Known limits, not yet fixed: `Backspace` or `Delete` where a list meets a heading can merge the heading into the list, and its section is lost. `Enter` over a selection of whole items does nothing. When two people edit the same list at the same time, a line can still be lost or appear twice.
+- Keeps a heading when you press `Backspace` or `Delete` beside it. A heading with text no longer merges into the line above, so its section and chat stay. `Backspace` at its start moves the caret up.
+- Known limits, not yet fixed: `Enter` over a selection of whole items does nothing. When two people edit the same list at the same time, a line can still be lost or appear twice.
 
 ### Security
 

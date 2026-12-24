@@ -11,6 +11,7 @@ import * as Y from 'yjs'
 
 import { PasteLists } from '../extensions/paste-lists/paste-lists'
 import { TitleDocument } from '../extensions/title-document'
+import { HeadingJoinGuard } from '../headingJoinGuard'
 import { ListGapJoin } from '../listGapJoin'
 import { ListItemRetype } from '../listItemRetype'
 import { ListKeymapWithoutTab } from '../listKeymapWithoutTab'
@@ -120,6 +121,7 @@ export const createPeer = (seed?: Y.Doc, extra: Extensions = []): Peer => {
       }),
       ListKeymapWithoutTab,
       ListGapJoin,
+      HeadingJoinGuard,
       ListNodeSelectionGuard,
       ListToggleGuard,
       ListItemRetype,

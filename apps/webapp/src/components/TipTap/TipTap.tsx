@@ -54,6 +54,7 @@ import { Subscript } from './extensions/subscript'
 import { Superscript } from './extensions/superscript'
 import { TextColor } from './extensions/text-color'
 import { TitleDocument } from './extensions/title-document'
+import { HeadingJoinGuard } from './headingJoinGuard'
 import { getHyperlinkPopoverConfig } from './hyperlinkPopovers/getHyperlinkPopoverConfig'
 import { padNavigate } from './hyperlinkPopovers/hrefEventHandler'
 import { padHovercard } from './hyperlinkPopovers/padHovercard'
@@ -152,6 +153,7 @@ const Editor = ({
     }),
     ListKeymapWithoutTab,
     ListGapJoin,
+    HeadingJoinGuard,
     ListNodeSelectionGuard,
     ListToggleGuard,
     ListItemRetype,
