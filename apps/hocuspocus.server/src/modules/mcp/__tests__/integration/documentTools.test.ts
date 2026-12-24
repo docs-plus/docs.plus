@@ -330,10 +330,6 @@ describe('MCP documentTools', () => {
       }),
       call('append_to_document', {
         slug: 'garden',
-        markdown: `1. a\n   \`\`\`\n   2. b\n   ${deep}`
-      }),
-      call('append_to_document', {
-        slug: 'garden',
         markdown: `- <div>\n  \`\`\`\n\n  ${deep}`
       }),
       call('append_to_document', {

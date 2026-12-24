@@ -2,6 +2,8 @@ import HTMLtoDOCX from '@turbodocx/html-to-docx'
 
 import type { TiptapDocJson } from '../types'
 import { renderDocumentHtml } from './documentHtml'
+import { toDocxListHtml, toDocxLists } from './docxListExport'
+import { toPortableJson } from './portableJson'
 
 // XML 1.0 forbids control characters outright, and not even a numeric entity is
 // legal. `xmlbuilder2` throws on one control character. That throw turned a single
@@ -33,9 +35,10 @@ export const exportDocx = async (
   mediaBaseUrl: string | null,
   mediaCookie: string | null
 ): Promise<Buffer> => {
-  const html = (await renderDocumentHtml(doc, title, mediaBaseUrl, mediaCookie))
-    .replace(DOCTYPE, '')
-    .replace(XML_CONTROL_CHARS, '')
+  // Portable first: the list rewrite reads the paragraphs that embeds turn into.
+  const lists = toDocxLists(toPortableJson(doc))
+  const rendered = await renderDocumentHtml(lists, title, mediaBaseUrl, mediaCookie)
+  const html = toDocxListHtml(rendered).replace(DOCTYPE, '').replace(XML_CONTROL_CHARS, '')
   const output = await HTMLtoDOCX(html, null, { title: toCorePropertyTitle(title) })
   if (Buffer.isBuffer(output)) return output
 

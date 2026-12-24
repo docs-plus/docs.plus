@@ -52,6 +52,43 @@ const foldCodeMark = (node: JsonNode): JsonNode | null =>
       }
     : null
 
+// `@tiptap/markdown` does not escape block markers, so a paragraph "1. w" or "# z" would import as a
+// list or a heading. A sentinel marks the spot: a backslash put in the text would be escaped again.
+// Before the second group: a list marker, a heading, a rule or a setext underline at a line start.
+// Each stays linear: no two repeats that touch can take the same character.
+const BLOCK_MARKERS = [
+  /^( *)([-+](?=\s|$)|#(?=#{0,5}(?:\s|$))|-(?= *-[- ]*$)|=(?==* *$))/,
+  /^( *(?:\d+|[ivxlcdmIVXLCDM]+|[a-zA-Z]{1,2}))([.)](?=\s|$))/
+]
+
+/** A private-use character the document does not hold, so no text of its own turns into a backslash. */
+const unusedCharacter = (doc: unknown): string => {
+  const used = new Set(JSON.stringify(doc).match(/[\uE000-\uF8FF]/g))
+  let code = 0xe000
+  while (used.has(String.fromCharCode(code))) code += 1
+  return String.fromCharCode(code)
+}
+
+const escapeLineStart = (node: JsonNode, sentinel: string): JsonNode => {
+  const { text } = node
+  if (node.type !== 'text' || node.marks || typeof text !== 'string') return node
+  const marker = BLOCK_MARKERS.find((pattern) => pattern.test(text))
+  return marker ? { ...node, text: text.replace(marker, `$1${sentinel}$2`) } : node
+}
+
+const escapeBlockMarkers = (node: JsonNode, sentinel: string): JsonNode | null => {
+  if (node.type !== 'paragraph' || !Array.isArray(node.content)) return null
+  const content = node.content as JsonNode[]
+  return {
+    ...node,
+    content: content.map((child, index) =>
+      index === 0 || content[index - 1].type === 'hardBreak'
+        ? escapeLineStart(child, sentinel)
+        : child
+    )
+  }
+}
+
 // Constructing a manager mutates the global `marked` singleton. Its tokenizers
 // accumulate rather than replace (+12 per construction with this set), so a
 // per-call manager leaks unboundedly. Lazy: the module has no side effects.
@@ -66,5 +103,12 @@ const createServerMarkdownManager = (): MarkdownManager => {
 export const getMarkdownManager = (): MarkdownManager =>
   (markdownManager ??= createServerMarkdownManager())
 
-export const exportMarkdown = (doc: TiptapDocJson): string =>
-  getMarkdownManager().serialize(mapNodes(toPortableJson(doc, { keepEmbeds: true }), foldCodeMark))
+export const exportMarkdown = (doc: TiptapDocJson): string => {
+  const portable = toPortableJson(doc, { keepEmbeds: true })
+  const sentinel = unusedCharacter(portable)
+  const marked = mapNodes(
+    portable,
+    (node) => foldCodeMark(node) ?? escapeBlockMarkers(node, sentinel)
+  )
+  return getMarkdownManager().serialize(marked).replaceAll(sentinel, '\\')
+}

@@ -19,9 +19,15 @@ interface FenceState {
   length: number
   openIndent: number
   inList: boolean
+  /** A non-blank line with less indent than this leaves the list item, and the fence with it. */
+  itemIndent: number
 }
 
 const isSpaceOrTab = (ch: number): boolean => ch === 32 || ch === 9
+
+const isAsciiLetter = (ch: number): boolean => (ch | 32) >= 97 && (ch | 32) <= 122
+
+const isAsciiDigit = (ch: number): boolean => ch >= 48 && ch <= 57
 
 const countFenceRun = (markdown: string, start: number, end: number, char: number): number => {
   let i = start
@@ -78,6 +84,43 @@ const matchListMarkerEnd = (markdown: string, pos: number, end: number): number 
   return -1
 }
 
+/** A lettered or Roman marker as the ordered tokenizer reads it, so `Note.` is not one. */
+const startsLetterMarker = (markdown: string, pos: number, end: number): boolean => {
+  let k = pos
+  let roman = true
+  while (k < end && isAsciiLetter(markdown.charCodeAt(k))) {
+    roman &&= 'ivxlcdm'.includes(markdown[k].toLowerCase())
+    k += 1
+  }
+  if (k === pos || (k - pos > 2 && !roman)) return false
+  if (markdown[k] !== '.' && markdown[k] !== ')') return false
+  return k + 1 === end || isSpaceOrTab(markdown.charCodeAt(k + 1))
+}
+
+/** How many quote and list markers open the line, one inside the other. */
+const countContainerMarkers = (markdown: string, start: number, end: number): number => {
+  let count = 0
+  let pos = start
+  if (pos < end && markdown.charCodeAt(pos) === 60 /* < */) {
+    let close = pos + 1
+    while (close < end && markdown.charCodeAt(close) !== 62 /* > */) close += 1
+    if (close < end) pos = close + 1
+  }
+  // Past the limit the answer does not change, so stop there.
+  while (count <= MAX_MARKDOWN_NESTING) {
+    while (pos < end && isSpaceOrTab(markdown.charCodeAt(pos))) pos += 1
+    if (pos >= end) break
+    if (markdown.charCodeAt(pos) === 62 /* > */) pos += 1
+    else {
+      const markerEnd = matchListMarkerEnd(markdown, pos, end)
+      if (markerEnd === -1) break
+      pos = markerEnd
+    }
+    count += 1
+  }
+  return count
+}
+
 const closingIndentForFence = (
   markdown: string,
   lineStart: number,
@@ -118,6 +161,10 @@ const assertMarkdownNesting = (markdown: string): void => {
   let fence: FenceState | null = null
   let inList = false
   let listContentIndent = 0
+  let markerColumn = 0
+  // Where this scan cannot follow the list tokenizers, a fence no longer hides a marker line. A
+  // line with no marker adds no level, so deep indent in code still passes.
+  let fencesTrusted = true
   let sawBlankSinceList = false
   let prevLineHasPipe = false
   let inTable = false
@@ -143,7 +190,27 @@ const assertMarkdownNesting = (markdown: string): void => {
       contentStart += 1
     }
 
+    if (fence !== null && contentStart !== lineEnd && colIndent < fence.itemIndent) {
+      fence = null
+      fencesTrusted = false
+    }
+
+    if (fence === null) {
+      const farNumber =
+        !inList &&
+        colIndent > 3 &&
+        isAsciiDigit(markdown.charCodeAt(contentStart)) &&
+        matchListMarkerEnd(markdown, contentStart, lineEnd) !== -1
+      if (farNumber || startsLetterMarker(markdown, contentStart, lineEnd)) fencesTrusted = false
+    }
+
+    const markers = countContainerMarkers(markdown, contentStart, lineEnd)
+    const depth = Math.floor(colIndent / 2) + markers
+
     if (fence !== null) {
+      if (!fencesTrusted && markers > 0 && depth > MAX_MARKDOWN_NESTING) {
+        throw new MarkdownTooDeepError(depth)
+      }
       const remIndent = closingIndentForFence(markdown, lineStart, contentStart, colIndent, fence)
       const closeLen = countFenceRun(markdown, contentStart, lineEnd, fence.char)
       if (
@@ -184,7 +251,12 @@ const assertMarkdownNesting = (markdown: string): void => {
           char: firstChar,
           length: fenceLen,
           openIndent: colIndent,
-          inList: listActiveHere
+          inList: listActiveHere,
+          itemIndent: !listActiveHere
+            ? 0
+            : markerColumn <= colIndent
+              ? markerColumn
+              : Math.min(listContentIndent, colIndent)
         }
         inList = listActiveHere
         sawBlankSinceList = false
@@ -196,8 +268,10 @@ const assertMarkdownNesting = (markdown: string): void => {
 
     prevLineHasPipe = hasCharInRange(markdown, 124, contentStart, lineEnd)
 
+    const markerEnd = matchListMarkerEnd(markdown, contentStart, lineEnd)
+    if (markerEnd !== -1) markerColumn = colIndent + (markerEnd - contentStart) + 1
+
     if (colIndent <= 3) {
-      const markerEnd = matchListMarkerEnd(markdown, contentStart, lineEnd)
       if (markerEnd !== -1) {
         inList = true
         listContentIndent = colIndent + (markerEnd - contentStart) + 1
@@ -209,27 +283,6 @@ const assertMarkdownNesting = (markdown: string): void => {
       }
     }
 
-    let depth = Math.floor(colIndent / 2)
-    let pos = contentStart
-    if (pos < lineEnd && markdown.charCodeAt(pos) === 60 /* < */) {
-      let close = pos + 1
-      while (close < lineEnd && markdown.charCodeAt(close) !== 62 /* > */) close += 1
-      if (close < lineEnd) pos = close + 1
-    }
-    while (pos < lineEnd) {
-      while (pos < lineEnd && isSpaceOrTab(markdown.charCodeAt(pos))) pos += 1
-      if (pos >= lineEnd) break
-      if (markdown.charCodeAt(pos) === 62 /* > */) {
-        depth += 1
-        pos += 1
-      } else {
-        const markerEnd = matchListMarkerEnd(markdown, pos, lineEnd)
-        if (markerEnd === -1) break
-        depth += 1
-        pos = markerEnd
-      }
-      if (depth > MAX_MARKDOWN_NESTING) throw new MarkdownTooDeepError(depth)
-    }
     if (depth > MAX_MARKDOWN_NESTING) throw new MarkdownTooDeepError(depth)
 
     lineStart = nextStart

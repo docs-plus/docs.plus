@@ -4,6 +4,7 @@ import mammoth from 'mammoth'
 
 import { type ConversionWarning, type ImportResult, MAX_IMPORT_IMAGES } from '../types'
 import { parseDocumentHtml } from './documentHtml'
+import { createListImport } from './docxListImport'
 import { ensureTitleHeading, titleHeadingText, titleHeadingWarning } from './ensureTitleHeading'
 import { clampColspans } from './portableJson'
 import { WORD_PART } from './zipInflateSize'
@@ -99,15 +100,23 @@ export const importDocx = async (
   })
 
   // Two independent reads of one archive, so the scan need not wait out the image uploads.
+  // `transformDocument` is missing from mammoth's types.
+  const listImport = createListImport()
+  const options = {
+    styleMap: DOCX_STYLE_MAP,
+    convertImage,
+    transformDocument: listImport.mark
+  }
   const [{ value: html, messages }, tracked] = await Promise.all([
-    mammoth.convertToHtml({ buffer }, { styleMap: DOCX_STYLE_MAP, convertImage }),
+    mammoth.convertToHtml({ buffer }, options),
     hasTrackedChanges(buffer)
   ])
   if (position > MAX_IMPORT_IMAGES) throw new TooManyImagesError(position)
 
-  const { doc, branch } = ensureTitleHeading(clampColspans(parseDocumentHtml(html)), fallbackTitle)
+  const lists = listImport.build(parseDocumentHtml(html))
+  const { doc, branch } = ensureTitleHeading(clampColspans(lists.doc), fallbackTitle)
   const title = titleHeadingText(doc) || fallbackTitle.trim()
-  const warnings = messages.map(toWarning)
+  const warnings = [...lists.warnings, ...messages.map(toWarning)]
   // First, because the panel lists only the first few warnings.
   if (tracked) warnings.unshift(TRACKED_CHANGES_WARNING)
   const titled = titleHeadingWarning(branch, title)

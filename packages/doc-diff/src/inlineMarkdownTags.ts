@@ -80,8 +80,24 @@ type MarkedTagContextLike = {
   rules: { inline: { tag: RegExp } }
 }
 
+type MarkedFencesToken = { codeBlockStyle?: string } | undefined
+
+type MarkedListContextLike = {
+  lexer: {
+    options: {
+      extensions?: {
+        block?: ((this: { lexer: unknown }, src: string, tokens: unknown[]) => unknown)[]
+      } | null
+    }
+  }
+}
+
+const NUMBER_OR_LETTER_MARKER_RE = /^[ \t]*(?:\d+|[a-z]+)[.)][ \t\n]/i
+
 type SafeMarkedExtensionLike = {
   tokenizer?: {
+    fences?(this: object, src: string): MarkedFencesToken | false
+    list?(this: object, src: string): unknown
     html?(src: string): unknown
     tag?(this: MarkedTagContextLike, src: string): unknown
   } | null
@@ -465,6 +481,28 @@ export function applySafeMarked<T extends MarkedLike>(
 ): T {
   const extension: SafeMarkedExtensionLike = {
     tokenizer: {
+      // Tiptap's code block drops a token whose raw does not start with the fence, so a fence
+      // indented by 1 to 3 spaces would vanish. The indented style is its other way in.
+      fences(this: object, src: string) {
+        if (src[0] !== ' ') return false
+        const { fences } = Object.getPrototypeOf(this) as { fences(src: string): MarkedFencesToken }
+        const token = fences.call(this, src)
+        if (token) token.codeBlockStyle = 'indented'
+        return token
+      },
+      // A quote lexes the list before it again with `list`, and throws on undefined. The built-in
+      // one does not know lettered or far indented markers, so ask the extension tokenizers too.
+      list(this: object, src: string) {
+        const { list } = Object.getPrototypeOf(this) as { list(src: string): unknown }
+        const token = list.call(this, src)
+        if (token || !NUMBER_OR_LETTER_MARKER_RE.test(src)) return token
+        const { lexer } = this as MarkedListContextLike
+        for (const tokenize of lexer.options.extensions?.block ?? []) {
+          const found = tokenize.call({ lexer }, src, [])
+          if (found) return found
+        }
+        return undefined
+      },
       html:
         blockHtmlMode === 'suppress-all'
           ? () => undefined

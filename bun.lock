@@ -575,6 +575,7 @@
   "patchedDependencies": {
     "@tiptap/core@3.33.1": "patches/@tiptap%2Fcore@3.33.1.patch",
     "@hocuspocus/extension-redis@4.11.0": "patches/@hocuspocus%2Fextension-redis@4.11.0.patch",
+    "@tiptap/extension-list@3.33.1": "patches/@tiptap%2Fextension-list@3.33.1.patch",
     "y-indexeddb@9.0.12": "patches/y-indexeddb@9.0.12.patch",
     "@tiptap/y-tiptap@3.3.0": "patches/@tiptap%2Fy-tiptap@3.3.0.patch",
   },

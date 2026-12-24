@@ -166,7 +166,7 @@ const renderCodeBlock = (node: JsonNode): string => {
 const CHECKED_BOX = '☑ '
 const UNCHECKED_BOX = '☐ '
 
-const renderListItem = (item: JsonNode): string => {
+const renderListItem = (item: JsonNode, start: number | null): string => {
   const prefix =
     item.type === 'taskItem' ? (attrsOf(item).checked === true ? CHECKED_BOX : UNCHECKED_BOX) : ''
   const body = childrenOf(item)
@@ -175,13 +175,28 @@ const renderListItem = (item: JsonNode): string => {
     )
     .join('')
   const fallback = `<text:p text:style-name="Standard">${prefix}</text:p>`
-  return `<text:list-item>${body || fallback}</text:list-item>`
+  const restart = start === null ? '' : ` text:start-value="${start}"`
+  return `<text:list-item${restart}>${body || fallback}</text:list-item>`
+}
+
+const NUMBER_FORMATS = ['1', 'a', 'A', 'i', 'I']
+
+// Style names ignore case in some readers, so the name cannot be the format itself.
+const numberStyleName = (format: unknown): string =>
+  `DocsNumberList${Math.max(NUMBER_FORMATS.indexOf(format as string), 0)}`
+
+// Every numbered list states its start, or a reader carries the last count on.
+const startOf = (node: JsonNode): number => {
+  const start = Number(attrsOf(node).start ?? 1)
+  return Number.isSafeInteger(start) && start >= 0 ? start : 1
 }
 
 const renderList = (node: JsonNode): string => {
-  const style = node.type === 'orderedList' ? 'DocsNumberList' : 'DocsBulletList'
+  const ordered = node.type === 'orderedList'
+  const style = ordered ? numberStyleName(attrsOf(node).type) : 'DocsBulletList'
   const items = childrenOf(node)
-    .map((item) => (isRecord(item) ? renderListItem(item) : ''))
+    .filter(isRecord)
+    .map((item, index) => renderListItem(item, ordered && index === 0 ? startOf(node) : null))
     .join('')
   return items.length > 0 ? `<text:list text:style-name="${style}">${items}</text:list>` : ''
 }
@@ -304,11 +319,13 @@ const LIST_STYLES =
     (depth, indent) =>
       `<text:list-level-style-bullet text:level="${depth}" text:bullet-char="•"><style:list-level-properties text:space-before="${indent}" text:min-label-width="0.635cm"/></text:list-level-style-bullet>`
   ) +
-  listStyle(
-    'DocsNumberList',
-    (depth, indent) =>
-      `<text:list-level-style-number text:level="${depth}" style:num-suffix="." style:num-format="1"><style:list-level-properties text:space-before="${indent}" text:min-label-width="0.635cm"/></text:list-level-style-number>`
-  )
+  NUMBER_FORMATS.map((format) =>
+    listStyle(
+      numberStyleName(format),
+      (depth, indent) =>
+        `<text:list-level-style-number text:level="${depth}" style:num-suffix="." style:num-format="${format}"><style:list-level-properties text:space-before="${indent}" text:min-label-width="0.635cm"/></text:list-level-style-number>`
+    )
+  ).join('')
 
 const MONOSPACE = "'Liberation Mono', monospace"
 

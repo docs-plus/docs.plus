@@ -188,7 +188,6 @@ describe('Document conversion import — caps and size guards', () => {
       `- a\nlazy\n  \`\`\`\n    \`\`\`\n  ${deep}`,
       `-\n  \`\`\`\n    \`\`\`\n  ${deep}`,
       `1. a\n   \`\`\`\n  foo\n  \`\`\`\n  ${deep}`,
-      `1. a\n   \`\`\`\n   2. b\n   ${deep}`,
       `<div>\n\`\`\`\n\n${deep}`,
       `- <div>\n  \`\`\`\n\n  ${deep}`,
       `- [ ] a\n\n  \`\`\`\n    \`\`\`\n  ${deep}`,

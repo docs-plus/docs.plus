@@ -111,7 +111,7 @@ const titleHeading = (title: string): Record<string, unknown> => ({
 })
 
 const unescapeMarkdown = (text: string): string =>
-  text.replace(/\\([\\`*_{}[\]()#+\-.!|~<>])/g, '$1')
+  text.replace(/\\([\\`*_{}[\]()#+\-.!|~<>=])/g, '$1')
 
 const redactedMarkdown = (nodes: JSONContent[]): string =>
   exportMarkdown(redactMedia({ type: 'doc', content: nodes }) as TiptapDocJson)

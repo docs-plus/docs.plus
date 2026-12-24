@@ -73,3 +73,22 @@ describe('exportDocx image origin allowlist', () => {
     expect(Buffer.compare(inlined[0], PNG)).toBe(0)
   })
 })
+
+// A merge can leave a table with no row. Rendering one throws.
+describe('exportDocx with a table that has no row', () => {
+  const table = { type: 'table' }
+
+  test.each([
+    ['at the top level', table],
+    ['inside a quote', { type: 'blockquote', content: [table] }]
+  ])('exports the text around one %s', async (_place, node) => {
+    const doc: TiptapDocJson = {
+      type: 'doc',
+      content: [node, { type: 'paragraph', content: [{ type: 'text', text: 'after' }] }]
+    }
+
+    const docx = await exportDocx(doc, 'T', null, null)
+
+    expect((await mammoth.extractRawText({ buffer: docx })).value).toContain('after')
+  })
+})

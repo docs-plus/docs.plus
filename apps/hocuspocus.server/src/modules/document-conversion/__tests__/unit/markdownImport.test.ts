@@ -496,7 +496,6 @@ describe('parseMarkdown — nesting guard', () => {
       `ca. item\n  \`\`\`\n    \`\`\`\n  ${deep}`,
       `i. item\n  \`\`\`\n    \`\`\`\n  ${deep}`,
       `1. a\n  \`\`\`\n\t\t\`\`\`\n  ${deep}`,
-      `1. a\n   \`\`\`\n   2. b\n   ${deep}`,
       `10. a\n    \`\`\`\n  \`\`\`\n${deep}`,
       `1. a\n\u00A0\u00A0${deep}`,
       `1. a\n\v\v${deep}`,
@@ -514,6 +513,52 @@ describe('parseMarkdown — nesting guard', () => {
     for (const markdown of cases) {
       expect(() => parseMarkdown(markdown)).toThrow(MarkdownTooDeepError)
     }
+  })
+
+  test('counts the lines that leave the list item which holds a fence', () => {
+    const deep = `${'> '.repeat(5000)}hi`
+    const cases = [
+      `1. a\n   1. b\n      \`\`\`\n\n   ${deep}`,
+      ` 1. ---\n       1. ---\n      \`\`\`\n\n   ${deep}\n         a) \`\`\`\n\t1. ~~~`,
+      `1. a\n      1. b\n         \`\`\`\n   ${deep}`,
+      `- a\n\n  1. b\n     \`\`\`\n  ${deep}`,
+      `1. a\n   - b\n     \`\`\`\n   ${deep}`,
+      `- [ ] a\n  1. b\n     \`\`\`\n  ${deep}`,
+      `1. a\n   \`\`\`\n  ${deep}`,
+      // A sloppy closing fence must not open a new one that hides the lines after it.
+      `1. a\n      \`\`\`\n\`\`\`\nx\n\`\`\`\n${deep}`
+    ]
+    for (const markdown of cases) {
+      expect(() => parseMarkdown(markdown)).toThrow(MarkdownTooDeepError)
+    }
+  })
+
+  test('trusts no fence after a list marker that the scan does not follow', () => {
+    // Shallow enough that the parser would not overflow, so only the scan can refuse it.
+    const deep = `${'> '.repeat(100)}hi`
+    const cases = [
+      `   a) \`\`\`\`\n   \`\`\`\n1. x\n${deep}`,
+      `     10. \n   \`\`\`\n    ---\n1.    <pre>\n${deep}`
+    ]
+    for (const markdown of cases) {
+      expect(() => parseMarkdown(markdown)).toThrow(MarkdownTooDeepError)
+    }
+  })
+
+  test('takes no word with a full stop for a list marker', () => {
+    const code = `\`\`\`\nfoo(a,\n${' '.repeat(70)}b)\n\`\`\``
+    for (const line of ['Note. Read this first.', 'Thanks.', 'Done. All good.']) {
+      expect(() => parseMarkdown(`${line}\n\n${code}`)).not.toThrow()
+    }
+    // A marker inside a code block is code, so a later block keeps its indent.
+    expect(() => parseMarkdown(`\`\`\`\na) x\n    1. y\n\`\`\`\n\n${code}`)).not.toThrow()
+  })
+
+  test('reads a numbered line in a fence inside a numbered item as code', () => {
+    const code = `2. b\n${'> '.repeat(5000)}hi`
+    const [list] = parseMarkdown(`1. a\n   \`\`\`\n   ${code.replace('\n', '\n   ')}`).content!
+    expect(JSON.stringify(list)).toContain(JSON.stringify(code))
+    expect(JSON.stringify(list)).not.toContain('"blockquote"')
   })
 
   test('rejects closed-fence, tab-hr list, blockquote code, and table code bypasses without RangeError', () => {
