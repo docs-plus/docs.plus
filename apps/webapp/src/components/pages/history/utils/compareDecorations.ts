@@ -25,6 +25,7 @@ import { Decoration } from '@tiptap/pm/view'
 import { getActiveSectionSpan, lookupUniqueSectionRanges } from './sectionRanges'
 
 const LIST_CONTAINER_NAMES = new Set(['bulletList', 'orderedList', 'taskList'])
+const LIST_ITEM_NAMES = new Set(['listItem', 'taskItem'])
 
 type CompareSuccess = Exclude<CompareDecorationsResult, { error: 'undecodable' }>
 type DiffSpanOptions = Pick<BuildCompareDecorationsOptions, 'maxBlockTokens' | 'maxLcsCells'>
@@ -276,10 +277,181 @@ function decorateRemovedSide(params: {
   }
 }
 
+type Span = { from: number; to: number }
+
+/** One node on the way down to a textblock; `from` and `to` bound its content. */
+type Level = { name: string; from: number; to: number }
+
+/** `levels` runs from the top block down to the textblock itself. */
+type Textblock = { start: number; node: PMNode; levels: readonly Level[] }
+
+/** One walk for all blocks: `resolve` for each block is quadratic in a long list. */
+const textblocksIn = (doc: PMNode, { from, to }: Span): Textblock[] => {
+  const blocks: Textblock[] = []
+  const above = new Map<PMNode, Level[]>()
+  doc.nodesBetween(from, to, (node, pos, parent) => {
+    const level = { name: node.type.name, from: pos + 1, to: pos + node.nodeSize - 1 }
+    const levels = [...(above.get(parent!) ?? []), level]
+    above.set(node, levels)
+    if (!node.isTextblock) return true
+    if (pos >= from && pos < to) blocks.push({ start: level.from, node, levels })
+    return false
+  })
+  return blocks
+}
+
+const isListNode = (name: string) => LIST_CONTAINER_NAMES.has(name) || LIST_ITEM_NAMES.has(name)
+
+const ancestorNames = ({ levels }: Textblock) => levels.slice(0, -1).map(({ name }) => name)
+
+/** How many levels of `block` also hold `pos`. */
+const sharedDepth = ({ levels }: Textblock, pos: number) =>
+  levels.findLastIndex(({ from, to }) => from <= pos && to >= pos) + 1
+
+/** The textblock that holds `pos`, from blocks in document order. */
+const blockAt = (blocks: readonly Textblock[], pos: number): Textblock | null => {
+  let low = 0
+  let high = blocks.length - 1
+  while (low <= high) {
+    const middle = (low + high) >> 1
+    const block = blocks[middle]
+    if (pos < block.start) high = middle - 1
+    else if (pos > block.start + block.node.content.size) low = middle + 1
+    else return block
+  }
+  return null
+}
+
+/** Where the unchanged token at `posB` sits in A, or null when a change holds it. */
+const unchangedPosA = (changes: readonly TextChangeSpan[], shift: number, posB: number) => {
+  let offset = shift
+  for (const { fromB, toA, toB } of changes) {
+    if (posB < fromB) break
+    if (posB < toB) return null
+    offset = toA - toB
+  }
+  return posB + offset
+}
+
+/** Pairs each textblock of B with the textblock of A that it was: by position, then by equal text. */
+const pairTextblocks = (
+  blocksA: readonly Textblock[],
+  blocksB: readonly Textblock[],
+  changes: readonly TextChangeSpan[],
+  shift: number
+): Map<number, Textblock> => {
+  const pairs = new Map<number, Textblock>()
+  const claimed = new Set<number>()
+  const claim = (start: number, blockA: Textblock) => {
+    claimed.add(blockA.start)
+    pairs.set(start, blockA)
+  }
+  const atPosition = (start: number) => {
+    const posA = unchangedPosA(changes, shift, start)
+    const blockA = posA == null ? null : blockAt(blocksA, posA)
+    return blockA && !claimed.has(blockA.start) ? blockA : null
+  }
+
+  // The diff can align two lines that only share their first letters, so equal lines go first.
+  for (const { start, node } of blocksB) {
+    const blockA = node.content.size ? atPosition(start) : null
+    if (blockA && blockA.node.textContent === node.textContent) claim(start, blockA)
+  }
+  const spare = new Map<string, { next: number; blocks: Textblock[] }>()
+  for (const blockA of blocksA) {
+    if (!blockA.node.content.size || claimed.has(blockA.start)) continue
+    const same = spare.get(blockA.node.textContent)
+    if (same) same.blocks.push(blockA)
+    else spare.set(blockA.node.textContent, { next: 0, blocks: [blockA] })
+  }
+  for (const { start, node } of blocksB) {
+    if (!node.content.size || pairs.has(start)) continue
+    const same = spare.get(node.textContent)
+    if (same && same.next < same.blocks.length) claim(start, same.blocks[same.next++])
+  }
+  // Text first: an empty block has only its end token, which the diff may have moved.
+  for (const empty of [false, true]) {
+    for (const { start, node } of blocksB) {
+      if (!node.content.size !== empty || pairs.has(start)) continue
+      const blockA = atPosition(start)
+      if (blockA) claim(start, blockA)
+    }
+  }
+  return pairs
+}
+
+/**
+ * The list blocks of B that an outdent, a split, a join, a type change or an empty new item moved.
+ * Such a change holds no text, so the text marks miss it.
+ */
+function findRestructuredBlocks(
+  docA: PMNode,
+  docB: PMNode,
+  changes: readonly TextChangeSpan[],
+  rangeA: Span,
+  rangeB: Span
+): (Span & { fromA: number })[] {
+  if (!changes.length) return []
+  const blocksA = textblocksIn(docA, rangeA)
+  const blocksB = textblocksIn(docB, rangeB)
+  const pairs = pairTextblocks(blocksA, blocksB, changes, rangeA.from - rangeB.from)
+  const paired = new Set([...pairs.values()].map(({ start }) => start))
+  let spareEmpty = blocksA.filter(
+    ({ start, node }) => !node.content.size && !paired.has(start)
+  ).length
+
+  const moved = new Map<number, { block: Textblock; fromA: number }>()
+  let previous: { a: number; b: number; moved: boolean } | null = null
+  for (const block of blocksB) {
+    const { start, node } = block
+    const namesB = ancestorNames(block)
+    const blockA = pairs.get(start)
+    if (!blockA) {
+      if (node.content.size || !namesB.some(isListNode)) continue
+      if (spareEmpty > 0) spareEmpty -= 1
+      else moved.set(start, { block, fromA: rangeA.from })
+      continue
+    }
+    const namesA = ancestorNames(blockA)
+    const rewrapped = namesA.join() !== namesB.join()
+    // A list that split or joined here shows only in what the two neighbours share.
+    const parted: boolean =
+      !!previous &&
+      !previous.moved &&
+      sharedDepth(blockA, previous.a) !== sharedDepth(block, previous.b)
+    const changed = (rewrapped || parted) && [...namesA, ...namesB].some(isListNode)
+    if (changed) moved.set(start, { block, fromA: blockA.start })
+    previous = { a: blockA.start, b: start, moved: rewrapped }
+  }
+
+  // Nodes that keep a block in place; a mark does not climb into one of them.
+  const kept = new Set<number>()
+  for (const { start, levels } of blocksB) {
+    if (!moved.has(start)) levels.forEach(({ from }) => kept.add(from))
+  }
+
+  const blocks = new Map<number, Span & { fromA: number }>()
+  for (const { block, fromA } of moved.values()) {
+    const { levels } = block
+    let d = levels.length - 1
+    while (d > 0 && isListNode(levels[d - 1].name) && !kept.has(levels[d - 1].from)) d -= 1
+    const from = levels[d].from - 1
+    if (!blocks.has(from)) blocks.set(from, { from, to: levels[d].to + 1, fromA })
+  }
+  return [...blocks.values()]
+}
+
+/** True when a node mark already covers the whole span. */
+const isMarked = (doc: PMNode, decorations: readonly Decoration[], { from, to }: Span) =>
+  decorations.some(
+    (d) => d.from <= from && d.to >= to && d.to === d.from + (doc.nodeAt(d.from)?.nodeSize ?? 0)
+  )
+
 function buildDecorationsForChanges(
   docA: PMNode,
   docB: PMNode,
   changes: readonly TextChangeSpan[],
+  ranges: { a?: Span; b?: Span },
   flatBounds?: { endA: number; endB: number }
 ): { decorations: Decoration[]; steps: CompareChangeStep[]; hasFlatChange: boolean } {
   const decorations: Decoration[] = []
@@ -373,6 +545,20 @@ function buildDecorationsForChanges(
     }
   }
 
+  const restructured = findRestructuredBlocks(
+    docA,
+    docB,
+    changes,
+    ranges.a ?? { from: 0, to: docA.content.size },
+    ranges.b ?? { from: 0, to: docB.content.size }
+  )
+  for (const { from, to, fromA } of restructured) {
+    if (isMarked(docB, decorations, { from, to })) continue
+    decorations.push(Decoration.node(from, to, { class: 'history-diff-attr' }))
+    rawSteps.push({ from, to })
+    if (flatBounds && (fromA < flatBounds.endA || from < flatBounds.endB)) hasFlatChange = true
+  }
+
   return {
     decorations,
     steps: normalizeSteps(rawSteps),
@@ -392,7 +578,7 @@ function diffSpan(
     ...(rangeA ? { rangeA } : {}),
     ...(rangeB ? { rangeB } : {})
   })
-  const built = buildDecorationsForChanges(docA, docB, diff.changes)
+  const built = buildDecorationsForChanges(docA, docB, diff.changes, { a: rangeA, b: rangeB })
   return { decorations: built.decorations, steps: built.steps, coarse: diff.coarse }
 }
 
@@ -408,7 +594,8 @@ function diffCombinedSectionSpan(
   hasFlatChange: boolean
 } {
   const diff = diffDocRanges(docA, docB, { ...diffOpts, rangeA, rangeB })
-  const built = buildDecorationsForChanges(docA, docB, diff.changes, flatBounds)
+  const ranges = { a: rangeA, b: rangeB }
+  const built = buildDecorationsForChanges(docA, docB, diff.changes, ranges, flatBounds)
   return {
     span: { decorations: built.decorations, steps: built.steps, coarse: diff.coarse },
     hasFlatChange: built.hasFlatChange
