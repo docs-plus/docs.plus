@@ -1,6 +1,6 @@
 import { normalizeHref, toStoredLink } from '@docs.plus/extension-hyperlink'
 
-import type { LinkGroup, LinkGroupsArgs, LinkRow, Suggestion } from '../types'
+import type { FilterResult, LinkGroup, LinkGroupsArgs, LinkRow, Suggestion } from '../types'
 import { filterSuggestions, isUrlShaped, rankSuggestions } from './filterSuggestions'
 
 const BROWSE_LIMIT = { headings: 5, documents: 5, bookmarks: 3 }
@@ -12,7 +12,7 @@ export const rowKey = (row: LinkRow): string => `${row.kind}:${row.id}`
 export function addressWords(address: string): string {
   const [host, ...path] = address
     .trim()
-    .replace(/^[a-z][a-z0-9+.-]*:(\/\/)?/i, '')
+    .replace(/^([a-z][a-z0-9+.-]*:\/\/|mailto:|tel:)/i, '')
     .split(/[?#]/)[0]
     .split('/')
   const source = path.filter(Boolean).pop() ?? host.replace(/^www\./i, '').split('.')[0]
@@ -29,7 +29,7 @@ function matchWords(words: string, items: readonly Suggestion[]): Suggestion[] {
 const group = (label: string, rows: LinkRow[]): LinkGroup[] =>
   rows.length > 0 ? [{ label, rows }] : []
 
-const rankedGroups = ({ headings, documents, bookmarks }: Omit<LinkGroupsArgs, 'query'>) => [
+const rankedGroups = ({ headings, documents, bookmarks }: FilterResult) => [
   ...group('Headings', headings),
   ...group('Documents', documents),
   ...group('Bookmarks', bookmarks)
@@ -53,8 +53,7 @@ export function buildLinkGroups(args: LinkGroupsArgs): LinkGroup[] {
   }
 
   if (query.trim()) {
-    const ranked = filterSuggestions({ query, headings, documents: allDocuments, bookmarks })
-    return rankedGroups({ ...args, ...ranked })
+    return rankedGroups(filterSuggestions({ query, headings, documents: allDocuments, bookmarks }))
   }
 
   const matches = matchWords(words, all).slice(0, WORD_MATCH_LIMIT)
@@ -70,7 +69,6 @@ export function buildLinkGroups(args: LinkGroupsArgs): LinkGroup[] {
   const groups = [
     ...group('Matches your words', matches),
     ...rankedGroups({
-      ...args,
       headings: browse(headings, BROWSE_LIMIT.headings),
       documents: browse(documents, BROWSE_LIMIT.documents),
       bookmarks: browse(bookmarks, BROWSE_LIMIT.bookmarks)

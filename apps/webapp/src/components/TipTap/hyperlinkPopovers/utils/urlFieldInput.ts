@@ -41,3 +41,6 @@ export function mergeUrlPaste(
     caret: start + cleaned.length
   }
 }
+
+/** One sentence for a refused address, on the pad and in the chat link box. */
+export const NOT_A_LINK_TEXT = 'Enter a full link, such as https://example.com.'

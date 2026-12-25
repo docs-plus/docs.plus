@@ -2,7 +2,7 @@ import { rankFuzzyItems } from '@utils/fuzzySearch'
 
 import type { FilterArgs, FilterResult, Suggestion } from '../types'
 
-const SCHEME_URL = /^(https?:\/\/|mailto:|ftp:)/i
+const SCHEME_URL = /^([a-z][a-z0-9+.-]*:\/\/|mailto:|tel:|sms:|ftp:)/i
 const LOCALHOST_URL = /^localhost(?::\d+)?(?:[/?#][^\s]*)?$/i
 const BARE_DOMAIN_URL =
   /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}(?::\d+)?(?:[/?#][^\s]*)?$/i

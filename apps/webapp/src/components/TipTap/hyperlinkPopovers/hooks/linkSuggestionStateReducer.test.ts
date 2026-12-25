@@ -7,7 +7,7 @@ import {
 
 const rows = (count: number) => Array.from({ length: count }, (_, i) => `r${i}`)
 
-const opened = (): LinkSuggestionState => initialLinkSuggestionState({})
+const opened = (query?: string): LinkSuggestionState => initialLinkSuggestionState({ query })
 const type = (state: LinkSuggestionState, query: string) =>
   linkSuggestionStateReducer(state, { type: 'QUERY_CHANGE', query })
 
@@ -60,6 +60,10 @@ describe('linkSuggestionStateReducer — keyboard highlight & synchronous row re
 
     const typed = type(opened(), 'example.com')
     expect(linkSuggestionStateReducer(typed, hover)).toBe(typed)
+
+    // An opening link of a scheme that `isUrlShaped` cannot know.
+    const editing = opened('geo:52.5,13.4')
+    expect(linkSuggestionStateReducer(editing, hover)).toBe(editing)
   })
 })
 

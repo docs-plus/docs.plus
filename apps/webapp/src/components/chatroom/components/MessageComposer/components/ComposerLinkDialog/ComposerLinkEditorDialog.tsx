@@ -1,5 +1,6 @@
 import { HyperlinkUrlTextarea } from '@components/TipTap/hyperlinkPopovers/components/HyperlinkUrlTextarea'
 import type { HyperlinkResult } from '@components/TipTap/hyperlinkPopovers/types'
+import { NOT_A_LINK_TEXT } from '@components/TipTap/hyperlinkPopovers/utils/urlFieldInput'
 import Button from '@components/ui/Button'
 import { DialogActions } from '@components/ui/Dialog'
 import { FieldHelp, fieldLabelClassName } from '@components/ui/FieldHelp'
@@ -84,7 +85,7 @@ export function ComposerLinkEditorDialog({
           </label>
           {showError && (
             <FieldHelp id={errorId} role="alert" error>
-              Please enter a valid URL
+              {NOT_A_LINK_TEXT}
             </FieldHelp>
           )}
         </div>

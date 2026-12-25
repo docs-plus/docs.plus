@@ -4,8 +4,6 @@ import type { MatchRange } from '@utils/fuzzySearch'
 import type { FormEvent, KeyboardEvent, MouseEvent, RefObject } from 'react'
 import type { IconType } from 'react-icons'
 
-export type { MatchRange } from '@utils/fuzzySearch'
-
 export type HyperlinkSurface = 'pad' | 'composer'
 
 export type DocSelectionRange = { from: number; to: number }
@@ -111,7 +109,7 @@ export type LinkSuggestionAction =
 export type HyperlinkMode = 'create' | 'edit'
 export type HyperlinkVariant = 'desktop' | 'mobile'
 
-export type LinkApplyError = 'not-a-link' | 'refused'
+export type LinkApplyError = 'not-a-link' | 'refused' | 'remove-refused'
 
 export interface HyperlinkResult {
   href: string

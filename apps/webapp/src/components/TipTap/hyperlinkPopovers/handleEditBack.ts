@@ -1,6 +1,7 @@
 import {
   buildPreviewOptionsFromAnchor,
   type EditHyperlinkOptions,
+  getDefaultController,
   openPreviewHyperlink
 } from '@docs.plus/extension-hyperlink'
 
@@ -13,14 +14,15 @@ export const handleEditBack = (opts: EditHyperlinkOptions): void => {
     opts.onBack()
     return
   }
-  openPreviewHyperlink(
-    buildPreviewOptionsFromAnchor({
-      editor: opts.editor,
-      link: opts.link,
-      nodePos: opts.nodePos,
-      markName: opts.markName,
-      validate: opts.validate,
-      isAllowedUri: opts.isAllowedUri
-    })
-  )
+  const preview = buildPreviewOptionsFromAnchor({
+    editor: opts.editor,
+    link: opts.link,
+    nodePos: opts.nodePos,
+    markName: opts.markName,
+    validate: opts.validate,
+    isAllowedUri: opts.isAllowedUri
+  })
+  // A lost link has nothing to preview.
+  if (preview.nodePos < 0) getDefaultController().close()
+  else openPreviewHyperlink(preview)
 }

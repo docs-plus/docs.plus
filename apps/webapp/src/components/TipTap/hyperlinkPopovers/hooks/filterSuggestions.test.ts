@@ -55,6 +55,8 @@ describe('isUrlShaped', () => {
     ['http://x.y', true],
     ['mailto:a@b.com', true],
     ['ftp://server', true],
+    ['tel:+15551234', true],
+    ['slack://channel?team=x', true],
     ['example.com', true],
     ['docs.plus/roadmap', true],
     ['docs.plus/q3-spec?h=foo#top', true],

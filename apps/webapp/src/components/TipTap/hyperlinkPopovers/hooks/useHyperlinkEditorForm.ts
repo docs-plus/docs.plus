@@ -242,7 +242,7 @@ export function useHyperlinkEditorForm({
 
   const remove = onRemove
     ? () => {
-        if (onRemove() === false) setError('refused')
+        if (onRemove() === false) setError('remove-refused')
       }
     : undefined
 

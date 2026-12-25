@@ -33,9 +33,11 @@ export function linkSuggestionStateReducer(
     case 'QUERY_CHANGE':
       return { query: action.query, typed: true, highlightKey: null }
 
-    case 'POINTER_HIGHLIGHT':
-      // A typed address wins over the pointer; only a key can pick a row against it.
-      return isUrlShaped(state.query) ? state : withHighlight(state, action.key)
+    case 'POINTER_HIGHLIGHT': {
+      // An address, opening or typed, wins over the pointer: only a key can pick a row against it.
+      const holdsAddress = isUrlShaped(state.query) || (!state.typed && state.query !== '')
+      return holdsAddress ? state : withHighlight(state, action.key)
+    }
 
     case 'HIGHLIGHT_KEY':
       return withHighlight(state, action.key)

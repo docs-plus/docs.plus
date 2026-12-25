@@ -4,14 +4,16 @@ import TextInput from '@components/ui/TextInput'
 import type { ReactNode } from 'react'
 
 import type { HyperlinkEditorForm, LinkApplyError } from '../types'
+import { NOT_A_LINK_TEXT } from '../utils/urlFieldInput'
 import { HyperlinkSuggestions } from './HyperlinkSuggestions'
 import { HyperlinkUrlTextarea } from './HyperlinkUrlTextarea'
 
 type FieldProps = { form: HyperlinkEditorForm }
 
 const APPLY_ERROR_TEXT: Record<LinkApplyError, string> = {
-  'not-a-link': 'Enter a full link, such as https://example.com.',
-  refused: 'Could not apply the link here.'
+  'not-a-link': NOT_A_LINK_TEXT,
+  refused: 'Could not apply the link here.',
+  'remove-refused': 'Could not remove the link here.'
 }
 
 // The desktop popover is a compact anchored toolbar, so its labels are visually hidden.
