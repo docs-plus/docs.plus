@@ -27,7 +27,6 @@ const buildCreateProps = (opts: CreateHyperlinkOptions): ActivePopover['props'] 
   editor: opts.editor,
   initialHref: typeof opts.attributes?.href === 'string' ? opts.attributes.href : '',
   validate: opts.validate,
-  defaultSuggestionsState: 'collapsed',
   onApply: ({ href, text }) => {
     const applied = applyCreate(opts, { href, text })
     if (applied) dismiss(opts.editor)
@@ -37,10 +36,14 @@ const buildCreateProps = (opts: CreateHyperlinkOptions): ActivePopover['props'] 
 })
 
 const buildEditProps = (opts: EditHyperlinkOptions): ActivePopover['props'] => {
-  const { apply, ...request } = buildEditRequest(opts)
+  const { apply, remove, ...request } = buildEditRequest(opts)
   return {
     ...request,
-    defaultSuggestionsState: 'collapsed',
+    onRemove: () => {
+      const removed = remove()
+      if (removed) dismiss(opts.editor)
+      return removed
+    },
     onApply: (result) => {
       const applied = apply(result)
       if (applied) dismiss(opts.editor)

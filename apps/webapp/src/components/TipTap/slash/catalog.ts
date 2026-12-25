@@ -5,25 +5,18 @@ import { resolveHeadingIdForDocPos } from '@services/commentAnchor'
 import { headingChat } from '@services/headingChat'
 import { canOpenPadSurface, openPadSurface } from '@services/padSurfaceOpener'
 import type { Editor } from '@tiptap/core'
+import { Selection } from '@tiptap/pm/state'
 import type { IconType } from 'react-icons'
-import {
-  LuBetweenHorizontalEnd,
-  LuBetweenHorizontalStart,
-  LuBetweenVerticalEnd,
-  LuBetweenVerticalStart,
-  LuColumns2,
-  LuPanelTop,
-  LuRows2,
-  LuSubscript,
-  LuSuperscript,
-  LuTable
-} from 'react-icons/lu'
+import { LuSubscript, LuSuperscript } from 'react-icons/lu'
 
 import {
   type BoundedInlineMarkKind,
   clearActiveBoundedMarks,
   isBoundedMarkKindActive
 } from '../extensions/boundedInlineMarks'
+import { isInsideCodeBlock } from '../extensions/shared/is-inside-code-block'
+import { isTitlePos } from '../extensions/title-document/title-document'
+import { readSlashContext } from './context'
 import type { ListNodeName, SlashCatalogItem, SlashContext, SlashGroup, SlashSwatch } from './types'
 
 type TableCmd =
@@ -72,15 +65,6 @@ const TOGGLE_LIST_COMMAND: Record<ListNodeName, ListCmd> = {
   taskList: 'toggleTaskList'
 }
 
-const HEADING_SUBTITLES: Record<1 | 2 | 3 | 4 | 5 | 6, string> = {
-  1: 'Large section heading',
-  2: 'Medium section heading',
-  3: 'Small subsection heading',
-  4: 'Compact heading level 4',
-  5: 'Compact heading level 5',
-  6: 'Compact heading level 6'
-}
-
 const formatTodayDate = (now: Date = new Date()): string =>
   new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' }).format(
     now
@@ -104,6 +88,15 @@ const insertParagraphBelow = (editor: Editor) => {
     .insertContentAt(afterPos, { type: 'paragraph' })
     .setTextSelection(afterPos + 1)
 }
+
+// Table, code block and diagram take the caret's line only when it is empty and not a heading.
+const takesOwnLine = (context: SlashContext): boolean => !context.isEmptyBlock || context.inHeading
+
+const dividerGoesBelow = (context: SlashContext): boolean =>
+  takesOwnLine(context) || context.inList || context.inBlockquote || context.inTable
+
+const notInTableCell = (context: SlashContext): string | null =>
+  context.inTable ? 'Not in a table cell' : null
 
 function insertBlockBelow(
   editor: Editor,
@@ -136,109 +129,115 @@ function insertBlockBelow(
   }
 }
 
-const TABLE_ACTION_ITEMS: SlashCatalogItem[] = (
+const TABLE_ACTION_SPECS = [
   [
-    [
-      'tableAddRowAfter',
-      'Add row below',
-      'Insert a row underneath',
-      LuBetweenHorizontalEnd,
-      'addRowAfter',
-      'row addrow rowbelow insertrow',
-      'table below under append'
-    ],
-    [
-      'tableAddRowBefore',
-      'Add row above',
-      'Insert a row above',
-      LuBetweenHorizontalStart,
-      'addRowBefore',
-      'rowabove addrowabove',
-      'table row before insert'
-    ],
-    [
-      'tableAddColAfter',
-      'Add column right',
-      'Insert a column to the right',
-      LuBetweenVerticalEnd,
-      'addColumnAfter',
-      'col column addcol addcolumn colright',
-      'table insert after'
-    ],
-    [
-      'tableAddColBefore',
-      'Add column left',
-      'Insert a column to the left',
-      LuBetweenVerticalStart,
-      'addColumnBefore',
-      'colleft addcolleft columnleft',
-      'table column before insert'
-    ],
-    [
-      'tableToggleHeaderRow',
-      'Toggle header row',
-      'Switch first row header style',
-      LuPanelTop,
-      'toggleHeaderRow',
-      'header headerrow th toggleheader',
-      'table head column'
-    ],
-    [
-      'tableDeleteRow',
-      'Delete row',
-      'Remove the current row',
-      LuRows2,
-      'deleteRow',
-      'deleterow removerow delrow',
-      'table row remove'
-    ],
-    [
-      'tableDeleteCol',
-      'Delete column',
-      'Remove the current column',
-      LuColumns2,
-      'deleteColumn',
-      'deletecol deletecolumn removecol delcol',
-      'table column remove'
-    ],
-    [
-      'tableDelete',
-      'Delete table',
-      'Remove this entire table',
-      Icons.trash,
-      'deleteTable',
-      'deletetable removetable deltable',
-      'table remove trash'
-    ]
-  ] as const satisfies readonly [string, string, string, IconType, TableCmd, string, string][]
-).map(([id, label, subtitle, icon, command, aliases, keywords]) => ({
-  id,
-  label,
-  subtitle,
-  group: 'table',
-  icon,
-  aliases: words(aliases),
-  keywords: words(keywords),
-  can: (editor, context) => context.inTable && Boolean(editor.can()[command]?.()),
-  run: (editor) => {
-    editor.chain().focus()[command]().run()
-  }
-}))
+    'tableAddRowAfter',
+    'Add row below',
+    Icons.addRowBelow,
+    'addRowAfter',
+    'row addrow rowbelow insertrow',
+    'table below under append'
+  ],
+  [
+    'tableAddRowBefore',
+    'Add row above',
+    Icons.addRowAbove,
+    'addRowBefore',
+    'rowabove addrowabove',
+    'table row before insert'
+  ],
+  [
+    'tableAddColAfter',
+    'Add column right',
+    Icons.addColumnRight,
+    'addColumnAfter',
+    'col column addcol addcolumn colright',
+    'table insert after'
+  ],
+  [
+    'tableAddColBefore',
+    'Add column left',
+    Icons.addColumnLeft,
+    'addColumnBefore',
+    'colleft addcolleft columnleft',
+    'table column before insert'
+  ],
+  [
+    'tableToggleHeaderRow',
+    'Toggle header row',
+    Icons.headerRow,
+    'toggleHeaderRow',
+    'header headerrow th toggleheader',
+    'table head column'
+  ],
+  [
+    'tableDeleteRow',
+    'Delete row',
+    Icons.deleteRow,
+    'deleteRow',
+    'deleterow removerow delrow',
+    'table row remove'
+  ],
+  [
+    'tableDeleteCol',
+    'Delete column',
+    Icons.deleteColumn,
+    'deleteColumn',
+    'deletecol deletecolumn removecol delcol',
+    'table column remove'
+  ],
+  [
+    'tableDelete',
+    'Delete table',
+    Icons.trash,
+    'deleteTable',
+    'deletetable removetable deltable',
+    'table remove trash'
+  ]
+] as const satisfies readonly [string, string, IconType, TableCmd, string, string][]
+
+/** The toolbar Table menu draws these too, so both show one label and icon. */
+export const TABLE_ACTIONS = Object.fromEntries(
+  TABLE_ACTION_SPECS.map(([, label, icon, command]) => [
+    command,
+    { label, icon, danger: command === 'deleteTable' }
+  ])
+) as Record<TableCmd, { label: string; icon: IconType; danger: boolean }>
+
+const TABLE_ACTION_ITEMS: SlashCatalogItem[] = TABLE_ACTION_SPECS.map(
+  ([id, , , command, aliases, keywords]) => ({
+    ...TABLE_ACTIONS[command],
+    id,
+    group: 'table',
+    blockedReason: (context) => (context.inTable ? null : 'Not in a table'),
+    aliases: words(aliases),
+    keywords: words(keywords),
+    can: (editor) => Boolean(editor.can()[command]?.()),
+    run: (editor) => {
+      editor.chain().focus()[command]().run()
+    }
+  })
+)
+
+export const TABLE_ACTION_IDS: readonly string[] = TABLE_ACTION_ITEMS.map((item) => item.id)
 
 const HEADING_ITEMS: SlashCatalogItem[] = ([1, 2, 3, 4, 5, 6] as const).map((level) => ({
   id: `heading${level}`,
   label: `Heading ${level}`,
-  subtitle: HEADING_SUBTITLES[level],
   group: 'blocks',
-  icon: Icons.heading,
-  glyph: `H${level}`,
+  icon: Icons[`heading${level}`],
   markdownHint: '#'.repeat(level),
+  shortcut: `Mod+Alt+${level}`,
   aliases: [`h${level}`, `heading${level}`, ...(level >= 4 ? [String(level)] : [])],
   keywords: ['heading', 'section', 'title', ...(level >= 4 ? ['h'] : [])],
   searchOnly: level >= 4,
+  // A heading in a quote may leave the TOC, so the menu never makes one there.
+  blockedReason: (context) => {
+    if (context.inList) return 'Not in a list'
+    if (context.inBlockquote) return 'Not in a quote'
+    return notInTableCell(context)
+  },
   can: (editor, context) =>
-    !context.inList &&
-    !context.inTable &&
     !(context.inHeading && context.headingLevel === level) &&
     Boolean(editor.can().setHeading({ level })),
   run: (editor) => applyBlockStyle(editor, { kind: 'heading', level })
@@ -249,42 +248,43 @@ const LIST_ITEMS: SlashCatalogItem[] = (
     [
       'bulletList',
       'Bullet list',
-      'Simple bulleted list',
       Icons.bulletList,
       '-',
+      'Mod+Shift+8',
       'ul bullet bullets list',
       'dots items'
     ],
     [
       'orderedList',
-      'Ordered list',
-      'Numbered list of steps',
+      'Numbered list',
       Icons.orderedList,
       '1.',
+      'Mod+Shift+7',
       'ol numbered num ordered',
       'numbers list steps'
     ],
     [
       'taskList',
       'Task list',
-      'Checkable to-do list',
       Icons.taskList,
       '[]',
+      'Mod+Shift+9',
       'todo task check checkbox',
       'checklist tasks done'
     ]
-  ] as const satisfies readonly [ListNodeName, string, string, IconType, string, string, string][]
-).map(([id, label, subtitle, icon, markdownHint, aliases, keywords]) => ({
+  ] as const satisfies readonly [ListNodeName, string, IconType, string, string, string, string][]
+).map(([id, label, icon, markdownHint, shortcut, aliases, keywords]) => ({
   id,
   label,
-  subtitle,
   group: 'blocks',
   icon,
   markdownHint,
+  shortcut,
   aliases: words(aliases),
   keywords: words(keywords),
   // `toggleList` refuses a heading, so a row there would only eat the typed query.
-  can: (_editor, context) => !context.inHeading && context.nearestListType !== id,
+  blockedReason: (context) => (context.inHeading ? 'Not in a heading' : null),
+  can: (_editor, context) => context.nearestListType !== id,
   run: (editor) => {
     editor.chain().focus()[TOGGLE_LIST_COMMAND[id]]().run()
   }
@@ -293,7 +293,6 @@ const LIST_ITEMS: SlashCatalogItem[] = (
 function createBoundedExitItem(spec: {
   id: string
   label: string
-  exitHint: string
   group: SlashGroup
   icon: IconType
   exitKind: BoundedInlineMarkKind
@@ -306,7 +305,6 @@ function createBoundedExitItem(spec: {
   return {
     id: spec.id,
     label: spec.label,
-    subtitle: `${spec.exitHint} · or press Esc / →`,
     group: spec.group,
     icon: spec.icon,
     swatch: spec.swatch,
@@ -327,7 +325,6 @@ export const BOUNDED_EXIT_ITEMS_BY_KIND: Readonly<Record<BoundedInlineMarkKind, 
     highlight: createBoundedExitItem({
       id: 'highlight-none',
       label: 'Stop highlighting',
-      exitHint: 'Exit highlight',
       group: 'highlight',
       icon: Icons.highlight,
       exitKind: 'highlight',
@@ -339,7 +336,6 @@ export const BOUNDED_EXIT_ITEMS_BY_KIND: Readonly<Record<BoundedInlineMarkKind, 
     textColor: createBoundedExitItem({
       id: 'textColor-default',
       label: 'Default text',
-      exitHint: 'Exit text color',
       group: 'textColor',
       icon: Icons.textColor,
       exitKind: 'textColor',
@@ -351,8 +347,7 @@ export const BOUNDED_EXIT_ITEMS_BY_KIND: Readonly<Record<BoundedInlineMarkKind, 
     inlineCode: createBoundedExitItem({
       id: 'exit-inlineCode',
       label: 'Exit inline code',
-      exitHint: 'Exit inline code',
-      group: 'inline',
+      group: 'atCursor',
       icon: Icons.code,
       exitKind: 'inlineCode',
       aliases: 'inline inlinecode code exitcode exitinlinecode',
@@ -362,8 +357,7 @@ export const BOUNDED_EXIT_ITEMS_BY_KIND: Readonly<Record<BoundedInlineMarkKind, 
     superscript: createBoundedExitItem({
       id: 'exit-superscript',
       label: 'Exit superscript',
-      exitHint: 'Exit superscript',
-      group: 'inline',
+      group: 'atCursor',
       icon: LuSuperscript,
       exitKind: 'superscript',
       aliases: 'sup superscript exitsup',
@@ -373,8 +367,7 @@ export const BOUNDED_EXIT_ITEMS_BY_KIND: Readonly<Record<BoundedInlineMarkKind, 
     subscript: createBoundedExitItem({
       id: 'exit-subscript',
       label: 'Exit subscript',
-      exitHint: 'Exit subscript',
-      group: 'inline',
+      group: 'atCursor',
       icon: LuSubscript,
       exitKind: 'subscript',
       aliases: 'sub subscript exitsub',
@@ -383,12 +376,11 @@ export const BOUNDED_EXIT_ITEMS_BY_KIND: Readonly<Record<BoundedInlineMarkKind, 
     })
   }
 
-const TEXT_COLOR_ITEMS: SlashCatalogItem[] = [
+export const TEXT_COLOR_ITEMS: SlashCatalogItem[] = [
   BOUNDED_EXIT_ITEMS_BY_KIND.textColor,
   ...SEMANTIC_DOC_COLORS.map((hue): SlashCatalogItem => ({
     id: `textColor-${hue}`,
     label: `${capitalize(hue)} text`,
-    subtitle: `Start ${hue} text`,
     group: 'textColor',
     icon: Icons.textColor,
     swatch: { kind: 'text', color: hue },
@@ -402,14 +394,13 @@ const TEXT_COLOR_ITEMS: SlashCatalogItem[] = [
   }))
 ]
 
-const HIGHLIGHT_ITEMS: SlashCatalogItem[] = [
+export const HIGHLIGHT_ITEMS: SlashCatalogItem[] = [
   BOUNDED_EXIT_ITEMS_BY_KIND.highlight,
   ...HIGHLIGHT_COLOR_ORDER.map((hue): SlashCatalogItem => {
     const synonyms = COLOR_SYNONYMS[hue]
     return {
       id: `highlight-${hue}`,
       label: `${capitalize(hue)} highlight`,
-      subtitle: `Start ${hue} highlight`,
       group: 'highlight',
       icon: Icons.highlight,
       swatch: { kind: 'highlight', color: hue },
@@ -440,9 +431,9 @@ const INLINE_AND_ACTION_ITEMS: SlashCatalogItem[] = [
   {
     id: 'inlineCode',
     label: 'Inline code',
-    subtitle: 'Monospace code span',
-    group: 'inline',
+    group: 'atCursor',
     icon: Icons.code,
+    searchOnly: true,
     markdownHint: '`',
     shortcut: 'Mod+E',
     aliases: words('inlinecode inline mono backtick code'),
@@ -462,9 +453,9 @@ const INLINE_AND_ACTION_ITEMS: SlashCatalogItem[] = [
   {
     id: 'superscript',
     label: 'Superscript',
-    subtitle: 'Raised text like x²',
-    group: 'inline',
+    group: 'atCursor',
     icon: LuSuperscript,
+    searchOnly: true,
     shortcut: 'Mod+.',
     aliases: words('sup superscript exponent'),
     keywords: words('power footnote'),
@@ -478,9 +469,9 @@ const INLINE_AND_ACTION_ITEMS: SlashCatalogItem[] = [
   {
     id: 'subscript',
     label: 'Subscript',
-    subtitle: 'Lowered text like H₂O',
-    group: 'inline',
+    group: 'atCursor',
     icon: LuSubscript,
+    searchOnly: true,
     shortcut: 'Mod+,',
     aliases: words('sub subscript index'),
     keywords: words('formula chemical'),
@@ -494,8 +485,7 @@ const INLINE_AND_ACTION_ITEMS: SlashCatalogItem[] = [
   {
     id: 'today',
     label: "Today's date",
-    subtitle: 'Insert current date',
-    group: 'inline',
+    group: 'atCursor',
     icon: Icons.calendar,
     aliases: words('today date now'),
     keywords: words('calendar day timestamp'),
@@ -507,14 +497,15 @@ const INLINE_AND_ACTION_ITEMS: SlashCatalogItem[] = [
   },
   {
     id: 'comment',
-    label: 'Comment on section',
-    subtitle: 'Open chat for this section',
-    group: 'inline',
+    label: 'Comment',
+    group: 'atCursor',
     icon: Icons.comment,
     aliases: words('comment chat discuss'),
-    keywords: words('thread message note'),
+    keywords: words('thread message note section'),
     inline: true,
-    can: (_editor, context) => context.canComment,
+    note: 'on section',
+    blockedReason: (context) => (context.canComment ? null : 'Comments are off'),
+    can: () => true,
     run: (editor) => {
       const headingId = resolveHeadingIdForDocPos(editor.state.doc, editor.state.selection.from)
       headingChat.open({
@@ -527,14 +518,15 @@ const INLINE_AND_ACTION_ITEMS: SlashCatalogItem[] = [
   {
     id: 'clearFormatting',
     label: 'Clear formatting',
-    subtitle: 'Remove text marks, keep links',
-    group: 'inline',
+    group: 'atCursor',
     icon: Icons.clearFormatting,
+    searchOnly: true,
     shortcut: 'Mod+\\',
     aliases: words('clear plain reset unformat'),
     keywords: words('strip clean formatting'),
     inline: true,
-    can: (_editor, context) => context.canClearFormatting,
+    blockedReason: (context) => (context.canClearFormatting ? null : 'Nothing to clear'),
+    can: () => true,
     run: (editor) => {
       editor.chain().focus().clearFormatting().run()
     }
@@ -545,15 +537,12 @@ const BLOCK_AND_MEDIA_ITEMS: SlashCatalogItem[] = [
   {
     id: 'subtitle',
     label: 'Subtitle',
-    subtitle: 'Quiet lead-in paragraph',
     group: 'blocks',
-    icon: Icons.textFormat,
-    glyph: 'Aa',
+    icon: Icons.subtitle,
     aliases: words('sub subtitle lead'),
     keywords: words('subheading deck intro'),
+    blockedReason: (context) => (context.inList ? 'Not in a list' : notInTableCell(context)),
     can: (editor, context) =>
-      !context.inList &&
-      !context.inTable &&
       !context.isSubtitle &&
       (editor.isActive('paragraph') || Boolean(editor.can().setParagraph?.())),
     run: (editor) => applyBlockStyle(editor, { kind: 'subtitle' })
@@ -561,10 +550,9 @@ const BLOCK_AND_MEDIA_ITEMS: SlashCatalogItem[] = [
   {
     id: 'normal',
     label: 'Normal text',
-    subtitle: 'Plain body paragraph',
     group: 'blocks',
-    icon: Icons.textFormat,
-    glyph: 'T',
+    icon: Icons.normalText,
+    shortcut: 'Mod+Alt+0',
     aliases: words('p text paragraph normal'),
     keywords: words('body plain'),
     can: (editor, context) =>
@@ -583,13 +571,14 @@ const BLOCK_AND_MEDIA_ITEMS: SlashCatalogItem[] = [
   ...LIST_ITEMS,
   {
     id: 'blockquote',
-    label: 'Blockquote',
-    subtitle: 'Highlight a quote or callout',
+    label: 'Quote',
     group: 'blocks',
     icon: Icons.blockquote,
     markdownHint: '>',
+    shortcut: 'Mod+Shift+B',
     aliases: words('quote blockquote callout'),
     keywords: words('citation excerpt'),
+    blockedReason: (context) => (context.inHeading ? 'Not in a heading' : null),
     can: (_editor, context) => !context.inBlockquote,
     run: (editor) => {
       editor.chain().focus().toggleBlockquote().run()
@@ -598,18 +587,18 @@ const BLOCK_AND_MEDIA_ITEMS: SlashCatalogItem[] = [
   {
     id: 'divider',
     label: 'Divider',
-    subtitle: 'Thin horizontal line',
-    group: 'blocks',
-    icon: Icons.minus,
+    group: 'insert',
+    icon: Icons.divider,
     markdownHint: '---',
     aliases: words('hr divider line rule sep separator'),
     keywords: words('horizontal break section'),
-    can: (editor, context) =>
-      !context.inTable &&
+    placesBelow: dividerGoesBelow,
+    blockedReason: notInTableCell,
+    can: (editor) =>
       Boolean(editor.schema.nodes.horizontalRule && editor.can().setHorizontalRule?.()),
     run: (editor, context) => {
       const { $from } = editor.state.selection
-      if (!context.isEmptyBlock || context.inHeading || context.inList || $from.depth > 1) {
+      if (dividerGoesBelow(context) || $from.depth > 1) {
         insertBlockBelow(editor, 'divider')
         return
       }
@@ -633,43 +622,42 @@ const BLOCK_AND_MEDIA_ITEMS: SlashCatalogItem[] = [
   {
     id: 'table',
     label: 'Table',
-    subtitle: '3×3 table with header row',
-    group: 'blocks',
-    icon: LuTable,
+    group: 'insert',
+    icon: Icons.table,
     aliases: words('table tbl grid matrix'),
     keywords: words('columns rows spreadsheet'),
-    can: (editor, context) =>
-      !context.inTable &&
+    note: '3×3',
+    placesBelow: takesOwnLine,
+    blockedReason: notInTableCell,
+    can: (editor) =>
       Boolean(
         editor.schema.nodes.table &&
         editor.can().insertTable?.({ rows: 3, cols: 3, withHeaderRow: true })
       ),
     run: (editor, context) => {
-      if (!context.isEmptyBlock || context.inHeading) insertBlockBelow(editor, 'table')
+      if (takesOwnLine(context)) insertBlockBelow(editor, 'table')
       else editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
     }
   },
   {
     id: 'picture',
     label: 'Media',
-    subtitle: 'Image, video, audio, or embed',
-    group: 'media',
+    group: 'insert',
     icon: Icons.image,
     aliases: words(
       'image img pic photo picture media video vid audio embed yt youtube vimeo soundcloud spotify loom'
     ),
     keywords: words('upload attachment gif'),
+    placesBelow: (context) => context.inHeading,
     can: () => canOpenPadSurface('insertMedia'),
-    run: (editor, context) => {
-      if (context.inHeading) insertParagraphBelow(editor).run()
+    run: (editor) => {
       openPadSurface('insertMedia', { editor })
     }
   },
   {
     id: 'sectionLink',
-    label: 'Link to a section',
-    subtitle: 'Link to a heading or URL',
-    group: 'media',
+    label: 'Link',
+    group: 'atCursor',
     icon: Icons.link,
     shortcut: 'Mod+K',
     aliases: words('link url section href'),
@@ -683,33 +671,81 @@ const BLOCK_AND_MEDIA_ITEMS: SlashCatalogItem[] = [
   {
     id: 'codeBlock',
     label: 'Code block',
-    subtitle: 'Formatted code snippet',
-    group: 'media',
+    group: 'insert',
     icon: Icons.codeBlock,
     markdownHint: '```',
     aliases: words('code codeblock pre snippet'),
     keywords: words('fence program source'),
+    placesBelow: takesOwnLine,
     can: (editor) => Boolean(editor.schema.nodes.codeBlock),
     run: (editor, context) => {
-      if (!context.isEmptyBlock || context.inHeading) insertBlockBelow(editor, 'codeBlock')
+      if (takesOwnLine(context)) insertBlockBelow(editor, 'codeBlock')
       else editor.chain().focus().toggleCodeBlock().run()
     }
   },
   {
     id: 'diagram',
     label: 'Diagram',
-    subtitle: 'Flowchart or sequence diagram',
-    group: 'media',
+    group: 'insert',
     icon: Icons.diagram,
     aliases: words('diagram mermaid chart flow flowchart sequence gantt mindmap'),
     keywords: words('graph architecture'),
+    placesBelow: takesOwnLine,
     can: (editor) => Boolean(editor.can().insertMermaid?.()),
     run: (editor, context) => {
-      if (!context.isEmptyBlock || context.inHeading) insertBlockBelow(editor, 'diagram')
+      if (takesOwnLine(context)) insertBlockBelow(editor, 'diagram')
       else editor.chain().focus().insertMermaid().run()
     }
   }
 ]
+
+/** The place rules live in `blockedReason`; `can` holds only the rest. */
+export const isSlashItemAvailable = (
+  item: SlashCatalogItem,
+  editor: Editor,
+  context: SlashContext
+): boolean => !item.blockedReason?.(context) && item.can(editor, context)
+
+export type InsertBlockId = 'table' | 'divider' | 'diagram'
+
+/** A range would be replaced, so an inserted block goes to the end of the selection. */
+const insertCaretPos = ({ state: { selection, doc } }: Editor): number =>
+  selection.empty ? selection.from : Selection.near(doc.resolve(selection.to), -1).from
+
+/** The slash menu never opens on the Title or in code, so the Insert menus refuse there. */
+export function canInsertBlock(editor: Editor, id: InsertBlockId): boolean {
+  const pos = insertCaretPos(editor)
+  const $pos = editor.state.doc.resolve(pos)
+  if ($pos.depth === 0 || isTitlePos($pos) || isInsideCodeBlock($pos)) return false
+  const item = SLASH_ITEMS_BY_ID.get(id)
+  const context = readSlashContext(editor, { from: pos, to: pos })
+  return Boolean(item && isSlashItemAvailable(item, editor, context))
+}
+
+/** Runs the slash row, so placement has one home. */
+export function insertBlock(editor: Editor, id: InsertBlockId): void {
+  if (!canInsertBlock(editor, id)) return
+  // The slash menu runs at a caret.
+  if (!editor.state.selection.empty) editor.commands.setTextSelection(insertCaretPos(editor))
+  SLASH_ITEMS_BY_ID.get(id)?.run(editor, readSlashContext(editor))
+}
+
+/** Browse-only rows. A typed query returns the named colors instead. */
+export const SWATCH_MENU_ITEMS: readonly SlashCatalogItem[] = (
+  [
+    ['textColorMenu', 'Text color', Icons.textColor, 'text', 'textStyle'],
+    ['highlightMenu', 'Highlight', Icons.highlight, 'highlight', 'highlight']
+  ] as const
+).map(([id, label, icon, kind, mark]) => ({
+  id,
+  label,
+  group: 'atCursor',
+  icon,
+  aliases: [],
+  opensSwatches: kind,
+  can: (editor) => Boolean(editor.schema.marks[mark]),
+  run: () => {}
+}))
 
 export const SLASH_ITEMS: readonly SlashCatalogItem[] = [
   ...TABLE_ACTION_ITEMS,
@@ -721,5 +757,11 @@ export const SLASH_ITEMS: readonly SlashCatalogItem[] = [
 ]
 
 export const SLASH_ITEMS_BY_ID = new Map<string, SlashCatalogItem>(
-  SLASH_ITEMS.map((item) => [item.id, item])
+  [...SLASH_ITEMS, ...SWATCH_MENU_ITEMS].map((item) => [item.id, item])
 )
+
+/** The rows of the Insert menus, named and drawn like the slash rows. */
+export const INSERT_BLOCKS = (['table', 'divider', 'diagram'] as const).map((id) => {
+  const { label, icon } = SLASH_ITEMS_BY_ID.get(id) as SlashCatalogItem
+  return { id, label, icon }
+})

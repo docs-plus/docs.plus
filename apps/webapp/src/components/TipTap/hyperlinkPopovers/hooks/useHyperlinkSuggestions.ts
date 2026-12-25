@@ -1,6 +1,7 @@
 import { getUserBookmarks } from '@api'
 import { MERGED_DOCUMENTS_SORT } from '@components/settings/documentsQueryKey'
 import { useOwnerDocuments } from '@components/settings/hooks/useOwnerDocuments'
+import type { DocumentsPage } from '@components/settings/types'
 import { projectDocumentRow } from '@components/settings/utils/documentRowState'
 import { transactionRequiresTocRebuild } from '@components/toc/utils/headingTransaction'
 import { outlineOf } from '@components/toc/utils/outline'
@@ -21,26 +22,64 @@ import type {
   UseHyperlinkSuggestionsArgs,
   UseHyperlinkSuggestionsResult
 } from '../types'
-import { filterSuggestions } from './filterSuggestions'
+import { isUrlShaped } from './filterSuggestions'
+import { addressWords, buildLinkGroups } from './linkGroups'
 
 const BOOKMARK_STALE_MS = 60_000
+const SEARCH_DEBOUNCE_MS = 350
 const EMPTY_HEADINGS: HeadingSuggestion[] = []
 const EMPTY_DOCUMENTS: DocumentSuggestion[] = []
 const EMPTY_BOOKMARKS: BookmarkSuggestion[] = []
 
 function readHeadingSuggestions(editor: Editor): HeadingSuggestion[] {
   const out: HeadingSuggestion[] = []
+  const titles = new Map<string, string>()
   for (const entry of outlineOf(editor.state.doc)) {
     const title = entry.text.trim()
     if (!entry.id || !title) continue
+    titles.set(entry.id, title)
     out.push({
       kind: 'heading',
       id: entry.id,
       title,
-      level: entry.level as HeadingLevel
+      level: entry.level as HeadingLevel,
+      parentTitle: entry.parentId ? titles.get(entry.parentId) : undefined
     })
   }
   return out
+}
+
+function toDocumentSuggestions(
+  pages: DocumentsPage[] | undefined,
+  currentDocumentId: string
+): DocumentSuggestion[] {
+  if (!pages) return EMPTY_DOCUMENTS
+  const seen = new Set<string>()
+  const out: DocumentSuggestion[] = []
+  for (const page of pages) {
+    for (const doc of page.docs) {
+      if (!doc.slug || doc.documentId === currentDocumentId || seen.has(doc.documentId)) continue
+      seen.add(doc.documentId)
+      const projected = projectDocumentRow(doc, { scope: 'all' })
+      out.push({
+        kind: 'document',
+        id: doc.documentId,
+        slug: doc.slug,
+        title: projected.displayName,
+        badge: projected.isOwner ? undefined : projected.isShared ? 'Shared' : 'Joined'
+      })
+    }
+  }
+  return out
+}
+
+function useDebouncedTerm(term: string): string {
+  const [debounced, setDebounced] = useState(term)
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(term), SEARCH_DEBOUNCE_MS)
+    return () => clearTimeout(timer)
+  }, [term])
+  return debounced
 }
 
 function bookmarkQueryOptions(
@@ -68,14 +107,15 @@ function bookmarkQueryOptions(
 }
 
 /**
- * Merges live headings (WeakMap-cached `outlineOf(doc)`), workspace documents (shared cache),
- * and bookmarks (cached, gated by `disabled`) through `filterSuggestions`.
- * Passing `targets` bypasses live walks and remote RPCs while exercising the same filter seam.
+ * Merges live headings (WeakMap-cached `outlineOf(doc)`), workspace documents (shared cache plus
+ * a server title search) and cached bookmarks through `buildLinkGroups`.
+ * Passing `targets` bypasses live walks and remote RPCs while exercising the same grouping seam.
  */
 export function useHyperlinkSuggestions({
   editor,
   query,
-  disabled = false,
+  words,
+  showAll,
   targets
 }: UseHyperlinkSuggestionsArgs): UseHyperlinkSuggestionsResult {
   const workspaceId = useStore(selectDocumentId) ?? ''
@@ -89,7 +129,7 @@ export function useHyperlinkSuggestions({
   // Chat composer has `heading: false`, so read the live pad editor when present
   // (falling back to the passed `editor` on standalone surfaces like `/editor`).
   const headingSourceEditor = padEditor && !padEditor.isDestroyed ? padEditor : editor
-  const useLiveSources = !disabled && !targets
+  const useLiveSources = !targets
 
   useEffect(() => {
     if (!useLiveSources) {
@@ -118,6 +158,20 @@ export function useHyperlinkSuggestions({
     { enabled: documentsEnabled, refetchOnWindowFocus: false }
   )
 
+  const isAddress = isUrlShaped(query)
+  const searchTerm = isAddress ? addressWords(query) : query.trim() || words
+  const debouncedTerm = useDebouncedTerm(searchTerm)
+  const searchEnabled = documentsEnabled && Boolean(searchTerm) && Boolean(debouncedTerm)
+  const searchedQuery = useOwnerDocuments(
+    {
+      userId: userId ?? '',
+      scope: 'all',
+      searchQuery: debouncedTerm,
+      sortKey: MERGED_DOCUMENTS_SORT
+    },
+    { enabled: searchEnabled, keepPrevious: true, refetchOnWindowFocus: false }
+  )
+
   const active = useQuery(
     bookmarkQueryOptions(workspaceId, userId, false, queriesEnabled),
     queryClient
@@ -127,27 +181,14 @@ export function useHyperlinkSuggestions({
     queryClient
   )
 
-  const liveDocuments = useMemo<DocumentSuggestion[]>(() => {
-    const pages = documentsQuery.data?.pages
-    if (!pages) return EMPTY_DOCUMENTS
-    const seen = new Set<string>()
-    const out: DocumentSuggestion[] = []
-    for (const page of pages) {
-      for (const doc of page.docs) {
-        if (!doc.slug || doc.documentId === workspaceId || seen.has(doc.documentId)) continue
-        seen.add(doc.documentId)
-        const projected = projectDocumentRow(doc, { scope: 'all' })
-        out.push({
-          kind: 'document',
-          id: doc.documentId,
-          slug: doc.slug,
-          title: projected.displayName,
-          badge: projected.isOwner ? undefined : projected.isShared ? 'Shared' : 'Joined'
-        })
-      }
-    }
-    return out
-  }, [documentsQuery.data?.pages, workspaceId])
+  const liveDocuments = useMemo(
+    () => toDocumentSuggestions(documentsQuery.data?.pages, workspaceId),
+    [documentsQuery.data?.pages, workspaceId]
+  )
+  const searchedDocuments = useMemo(
+    () => toDocumentSuggestions(searchEnabled ? searchedQuery.data?.pages : undefined, workspaceId),
+    [searchEnabled, searchedQuery.data?.pages, workspaceId]
+  )
 
   const liveBookmarks = useMemo<BookmarkSuggestion[]>(() => {
     if (!active.data && !archived.data) return EMPTY_BOOKMARKS
@@ -167,49 +208,53 @@ export function useHyperlinkSuggestions({
     })
   }, [active.data, archived.data])
 
-  const rawHeadings = disabled ? EMPTY_HEADINGS : (targets?.headings ?? liveHeadings)
-  const rawDocuments = disabled ? EMPTY_DOCUMENTS : (targets?.documents ?? liveDocuments)
-  const rawBookmarks = disabled ? EMPTY_BOOKMARKS : (targets?.bookmarks ?? liveBookmarks)
+  const headings = targets?.headings ?? liveHeadings
+  const documents = targets?.documents ?? liveDocuments
+  const bookmarks = targets?.bookmarks ?? liveBookmarks
 
-  const filtered = useMemo(
+  const groups = useMemo(
     () =>
-      disabled
-        ? { headings: EMPTY_HEADINGS, documents: EMPTY_DOCUMENTS, bookmarks: EMPTY_BOOKMARKS }
-        : filterSuggestions({
-            query,
-            headings: rawHeadings,
-            documents: rawDocuments,
-            bookmarks: rawBookmarks
-          }),
-    [disabled, query, rawHeadings, rawDocuments, rawBookmarks]
+      buildLinkGroups({
+        query,
+        words,
+        showAll,
+        headings,
+        documents,
+        bookmarks,
+        searchedDocuments
+      }),
+    [query, words, showAll, headings, documents, bookmarks, searchedDocuments]
   )
 
   const liveBookmarksLoading =
     (active.isLoading || archived.isLoading) && !active.data && !archived.data
-  const liveDocumentsLoading = documentsQuery.isLoading && !documentsQuery.data
-
-  const isBookmarksLoading = disabled
-    ? false
-    : targets
-      ? (targets.isBookmarksLoading ?? Boolean(targets.isLoading))
-      : liveBookmarksLoading
-  const isDocumentsLoading = disabled
-    ? false
-    : targets
-      ? Boolean(targets.isDocumentsLoading)
-      : liveDocumentsLoading
+  // An unsettled search must not read as "no matches".
+  const searchPending =
+    documentsEnabled &&
+    Boolean(searchTerm) &&
+    (searchTerm !== debouncedTerm || searchedQuery.isLoading || searchedQuery.isPlaceholderData)
+  const searchFailed = searchEnabled && searchedQuery.isError && !searchedQuery.data
+  const listFailed = documentsQuery.isError && !documentsQuery.data
 
   return {
-    headings: filtered.headings,
-    documents: filtered.documents,
-    bookmarks: filtered.bookmarks,
-    isLoading: isBookmarksLoading || isDocumentsLoading,
-    isBookmarksLoading,
-    isDocumentsLoading,
-    isError: disabled
-      ? false
-      : targets
-        ? Boolean(targets.isError)
-        : active.isError || archived.isError || documentsQuery.isError
+    groups,
+    isBookmarksLoading: targets ? Boolean(targets.isBookmarksLoading) : liveBookmarksLoading,
+    // A typed address already has its row, so no skeleton waits under it.
+    isDocumentsLoading: targets
+      ? Boolean(targets.isDocumentsLoading)
+      : !isAddress && ((documentsQuery.isLoading && !documentsQuery.data) || searchPending),
+    // Cached rows outlive a failed refresh, so only a load that left nothing is an error.
+    isBookmarksError: targets
+      ? Boolean(targets.isBookmarksError)
+      : (active.isError && !active.data) || (archived.isError && !archived.data),
+    isDocumentsError: targets ? Boolean(targets.isDocumentsError) : listFailed || searchFailed,
+    retryBookmarks: () => {
+      if (active.isError) void active.refetch()
+      if (archived.isError) void archived.refetch()
+    },
+    retryDocuments: () => {
+      if (documentsQuery.isError) void documentsQuery.refetch()
+      if (searchFailed) void searchedQuery.refetch()
+    }
   }
 }

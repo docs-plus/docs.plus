@@ -11,13 +11,7 @@ import {
 } from '../extensions/boundedInlineMarks'
 import { isInsideCodeBlock } from '../extensions/shared/is-inside-code-block'
 import { isTitlePos } from '../extensions/title-document/title-document'
-import type {
-  ListNodeName,
-  SlashBlockKind,
-  SlashCaretPosition,
-  SlashContext,
-  SlashGroup
-} from './types'
+import type { ListNodeName, SlashBlockKind, SlashCaretPosition, SlashContext } from './types'
 
 const SPACE_CHAR_RE = /^[\s\u00A0]$/
 
@@ -177,32 +171,11 @@ export function readSlashContext(
     nearestListType: nearestList,
     inBlockquote,
     inHeading,
+    topBlockName: $from.depth > 0 ? $from.node(1).type.name : '',
     headingLevel,
     isSubtitle,
     activeMarks,
     canComment,
     canClearFormatting
-  }
-}
-
-/** Human-readable group header that adapts between empty-line browse and Turn-into/Insert-below. */
-export function getSlashGroupLabel(group: SlashGroup, context?: SlashContext | null): string {
-  switch (group) {
-    case 'active':
-      return 'Active formatting'
-    case 'recent':
-      return 'Recent'
-    case 'table':
-      return 'Table actions'
-    case 'blocks':
-      return context && !context.isEmptyBlock ? 'Turn into' : 'Basic blocks'
-    case 'media':
-      return context && !context.isEmptyBlock ? 'Insert below' : 'Media & code'
-    case 'inline':
-      return 'Inline & actions'
-    case 'textColor':
-      return 'Text color'
-    case 'highlight':
-      return 'Highlight'
   }
 }

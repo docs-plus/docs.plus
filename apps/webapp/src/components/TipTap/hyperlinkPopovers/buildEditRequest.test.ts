@@ -44,6 +44,24 @@ test('Apply edits the link after text lands above it', () => {
   expect(editor.state.doc.textContent).toBe('a long line from a co-editor topsee docs here')
 })
 
+test('Apply refuses when the opened link is gone, and leaves the link at the caret', () => {
+  editor = new Editor({
+    element: document.body.appendChild(document.createElement('div')),
+    extensions: [Document, Paragraph, Text, Hyperlink],
+    content:
+      '<p><a href="https://first.example">first</a></p><p><a href="https://second.example">second</a></p>'
+  })
+  const link = editor.view.dom.querySelector('a')!
+  const request = buildEditRequest({ editor, link, nodePos: editor.view.posAtDOM(link, 0) })
+
+  // A co-editor removes the opened link's paragraph; the caret is on the other link.
+  editor.view.dispatch(editor.state.tr.delete(0, editor.state.doc.child(0).nodeSize))
+  editor.commands.setTextSelection(3)
+
+  expect(request.apply({ href: 'https://new.example' })).toBe(false)
+  expect(hrefs(editor)).toEqual(['https://second.example'])
+})
+
 // #696: phone Edit finds the shifted link after a co-editor types above it.
 test('phone Edit finds the link after a co-editor types above it (#696)', () => {
   editor = new Editor({

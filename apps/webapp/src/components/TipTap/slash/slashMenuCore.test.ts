@@ -15,34 +15,50 @@ import { TitleDocument } from '@components/TipTap/extensions/title-document'
 import { InlineCode } from '@docs.plus/extension-inline-code'
 import { Icons } from '@icons'
 import { overlayRegistry } from '@services/overlayRegistry'
+import { registerPadSurfaceHost } from '@services/padSurfaceOpener'
 import { useStore } from '@stores'
-import { Editor, Mark } from '@tiptap/core'
+import { fireEvent, render } from '@testing-library/react'
+import { type AnyExtension, Editor, Extension, Mark } from '@tiptap/core'
 import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { Subscript } from '@tiptap/extension-subscript'
 import { Superscript } from '@tiptap/extension-superscript'
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table'
 import { DOMParser, DOMSerializer, Schema } from '@tiptap/pm/model'
-import { EditorState, TextSelection } from '@tiptap/pm/state'
+import { EditorState, Plugin, TextSelection } from '@tiptap/pm/state'
 import { EditorView } from '@tiptap/pm/view'
 import StarterKit from '@tiptap/starter-kit'
-import { prosemirrorJSONToYDoc, undo, ySyncPlugin, yUndoPlugin } from '@tiptap/y-tiptap'
+import {
+  prosemirrorJSONToYDoc,
+  undo,
+  ySyncPlugin,
+  ySyncPluginKey,
+  yUndoPlugin
+} from '@tiptap/y-tiptap'
+import { createElement } from 'react'
+
+import { SlashMenu } from '../extensions/slash-menu/slash-menu'
+import { addLineBelowHeading } from '../mediaPopovers/mediaInsert'
 
 import {
+  canInsertBlock,
   canOpenSlashMenu,
   clearSlashSession,
   evaluateSlashQuery,
   executeSlashItem,
   filterSlashItems,
   getSlashSession,
+  handleSlashKey,
+  insertBlock,
   moveSlashSelection,
+  pickSlashIndex,
   pickSlashSelection,
   readSlashContext,
   resetRecentSlashItems,
-  setSlashCategoryFilter,
   shouldAutoDismissSlashQuery,
   type SlashItem,
   syncSlashSession
 } from './slashMenuCore'
+import SlashMenuList from './SlashMenuList'
 
 // Minimal hyperlink mark matching TipTap's `hyperlink` mark name so tests verify
 // link preservation & active-link guards without loading popovers/DOM deps.
@@ -148,6 +164,7 @@ function makeTestSlashItem(id: string, run: (editor: Editor) => void = () => {})
   return {
     id,
     label: id,
+    group: 'blocks',
     icon: Icons.heading,
     aliases: [],
     can: () => true,
@@ -155,7 +172,7 @@ function makeTestSlashItem(id: string, run: (editor: Editor) => void = () => {})
   }
 }
 
-function createPadTestEditor(content: Record<string, unknown>): Editor {
+function createPadTestEditor(content: Record<string, unknown>, extra: AnyExtension[] = []): Editor {
   const host = document.createElement('div')
   document.body.append(host)
   return new Editor({
@@ -182,7 +199,8 @@ function createPadTestEditor(content: Record<string, unknown>): Editor {
       TestHyperlink,
       TextColor,
       Highlight,
-      InlineMarkExit
+      InlineMarkExit,
+      ...extra
     ],
     content
   })
@@ -594,6 +612,24 @@ describe('6-context Smart Slash ranking, execution, and forward-only colors + ex
       expect(emptyCtx.isEmptyBlock).toBe(true)
       const emptyItems = filterSlashItems(editor, '')
       expect(emptyItems[0]?.group).toBe('blocks')
+      // Blocks, Insert, At cursor. Media and Link need a host that this editor lacks.
+      expect(emptyItems.map((i) => i.id)).toEqual([
+        'heading1',
+        'heading2',
+        'heading3',
+        'bulletList',
+        'orderedList',
+        'taskList',
+        'blockquote',
+        'subtitle',
+        'table',
+        'divider',
+        'codeBlock',
+        'comment',
+        'today',
+        'textColorMenu',
+        'highlightMenu'
+      ])
       expect(emptyItems.some((i) => i.id === 'normal')).toBe(false)
       expect(emptyItems.some((i) => i.id === 'clearFormatting')).toBe(false)
       expect(emptyItems.some((i) => i.id === 'tableAddRowAfter')).toBe(false)
@@ -610,7 +646,7 @@ describe('6-context Smart Slash ranking, execution, and forward-only colors + ex
       expect(midCtx.blockKind).toBe('paragraph')
       expect(midCtx.isEmptyBlock).toBe(false)
       const midItems = filterSlashItems(editor, '')
-      expect(midItems[0]?.group).toBe('inline')
+      expect(midItems[0]?.group).toBe('atCursor')
       // Mid-sentence tie-breakers flip: `/sub` -> Subscript, `/code` -> Inline code
       expect(filterSlashItems(editor, 'sub')[0]?.id).toBe('subscript')
       expect(filterSlashItems(editor, 'code')[0]?.id).toBe('inlineCode')
@@ -622,6 +658,13 @@ describe('6-context Smart Slash ranking, execution, and forward-only colors + ex
       expect(headingItems.some((i) => i.id === 'heading3')).toBe(true)
       expect(headingItems.some((i) => i.id === 'bulletList')).toBe(false)
       expect(headingItems.some((i) => i.id === 'normal')).toBe(true)
+      expect(headingItems.some((i) => i.id === 'blockquote')).toBe(false)
+      expect(headingItems.slice(0, 4).map((i) => i.id)).toEqual([
+        'normal',
+        'subtitle',
+        'heading1',
+        'heading3'
+      ])
 
       // 4. Inside Bullet list: hides bulletList + headings, keeps orderedList / taskList / normal
       editor.commands.setTextSelection(posOfText(editor, 'Item'))
@@ -639,6 +682,17 @@ describe('6-context Smart Slash ranking, execution, and forward-only colors + ex
       expect(tableItems.filter((i) => i.group === 'table').length).toBe(8)
       expect(tableItems.some((i) => i.id === 'table')).toBe(false)
       expect(tableItems.some((i) => i.id === 'divider')).toBe(false)
+      expect(tableItems.slice(8).map((i) => i.id)).toEqual([
+        'comment',
+        'today',
+        'textColorMenu',
+        'highlightMenu',
+        'bulletList',
+        'orderedList',
+        'taskList',
+        'blockquote',
+        'codeBlock'
+      ])
 
       // 6. Inside Blockquote: hides blockquote, keeps normal + lists + headings
       editor.commands.setTextSelection(posOfText(editor, 'Quoted text'))
@@ -646,6 +700,10 @@ describe('6-context Smart Slash ranking, execution, and forward-only colors + ex
       expect(quoteItems.some((i) => i.id === 'blockquote')).toBe(false)
       expect(quoteItems.some((i) => i.id === 'normal')).toBe(true)
       expect(quoteItems.some((i) => i.id === 'bulletList')).toBe(true)
+      expect(quoteItems.some((i) => i.id.startsWith('heading'))).toBe(false)
+      expect(filterSlashItems(editor, 'h2').map((i) => [i.id, i.disabledReason])).toEqual([
+        ['heading2', 'Not in a quote']
+      ])
     } finally {
       destroyPadTestEditor(editor)
     }
@@ -1541,38 +1599,222 @@ describe('slashMenuCore session', () => {
     expect(picked).toEqual(['heading2'])
   })
 
-  it('syncs mobile categoryFilter inside session so keyboard movement and Return pick only visible items', () => {
+  it('opens a swatch grid with keys, moves by row, and goes back from the first swatch', () => {
     const picked: string[] = []
-    const items: SlashItem[] = [
-      { ...makeTestSlashItem('heading1'), group: 'blocks' },
-      { ...makeTestSlashItem('textColor-red'), group: 'textColor' },
-      { ...makeTestSlashItem('highlight-yellow'), group: 'highlight' },
-      { ...makeTestSlashItem('inlineCode'), group: 'inline' }
+    const swatches = Array.from({ length: 7 }, (_, i) => makeTestSlashItem(`textColor-${i}`))
+    const items = [
+      makeTestSlashItem('heading1'),
+      { ...makeTestSlashItem('textColorMenu'), swatches }
     ]
+    const press = (key: string, init: Partial<KeyboardEvent> = {}) =>
+      handleSlashKey({
+        key,
+        shiftKey: false,
+        metaKey: false,
+        ctrlKey: false,
+        altKey: false,
+        ...init
+      })
+    const selected = () => getSlashSession()!.items[getSlashSession()!.selectedIndex]?.id
 
     syncSlashSession({ query: '', items, pick: (item) => picked.push(item.id) })
-    expect(getSlashSession()?.categoryFilter).toBe('all')
-    expect(getSlashSession()?.items.map((i) => i.id)).toEqual([
-      'heading1',
-      'textColor-red',
-      'highlight-yellow',
-      'inlineCode'
+    // → belongs to the caret on a plain row, and Tab keeps its job while nothing is typed.
+    expect(press('ArrowRight')).toBe(false)
+    expect(press('Tab')).toBe(false)
+    press('ArrowDown')
+    expect(press('Enter')).toBe(true)
+    expect(picked).toEqual([])
+    expect(selected()).toBe('textColor-0')
+
+    press('ArrowDown')
+    expect(selected()).toBe('textColor-5')
+    press('ArrowDown')
+    expect(selected()).toBe('textColor-5')
+    press('ArrowUp')
+    press('ArrowRight')
+    expect(selected()).toBe('textColor-1')
+
+    // A remote edit re-syncs the same query: the grid and the picked swatch stay.
+    syncSlashSession({ query: '', items, pick: (item) => picked.push(item.id) })
+    expect(selected()).toBe('textColor-1')
+
+    press('ArrowLeft')
+    expect(press('ArrowLeft')).toBe(true)
+    expect(getSlashSession()?.opened).toBeNull()
+    expect(selected()).toBe('textColorMenu')
+
+    press('ArrowRight')
+    press('Enter')
+    expect(picked).toEqual(['textColor-0'])
+  })
+
+  it('picks a typed match on Tab and never a blocked row', () => {
+    const picked: string[] = []
+    const pick = (item: SlashItem) => picked.push(item.id)
+    const key = (name: string) => ({
+      key: name,
+      shiftKey: false,
+      metaKey: false,
+      ctrlKey: false,
+      altKey: false
+    })
+
+    const blocked = { ...makeTestSlashItem('tableAddRowAfter'), disabledReason: 'Not in a table' }
+    syncSlashSession({ query: 'addrow', items: [blocked], pick })
+    expect(getSlashSession()?.selectedIndex).toBe(-1)
+    for (const name of ['Enter', 'Tab', 'ArrowDown']) {
+      expect(handleSlashKey(key(name))).toBe(false)
+    }
+    expect(pickSlashIndex(0)).toBe(false)
+
+    syncSlashSession({ query: 'h', items: [makeTestSlashItem('heading1')], pick })
+    expect(handleSlashKey({ ...key('Tab'), shiftKey: true })).toBe(false)
+    expect(handleSlashKey(key('Tab'))).toBe(true)
+    expect(picked).toEqual(['heading1'])
+  })
+})
+
+describe('slash menu repairs', () => {
+  const title = { type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: 'Title' }] }
+  let editor: Editor
+
+  beforeEach(() => {
+    setEditableWorkspace()
+    // The sheet host runs the same plugin. The popover host costs seconds in jsdom (floating-ui).
+    useStore.getState().setWorkspaceEditorSetting('isMobile', true)
+    Element.prototype.scrollIntoView = jest.fn()
+  })
+  afterEach(() => {
+    destroyPadTestEditor(editor)
+    useStore.getState().setWorkspaceEditorSetting('isMobile', false)
+  })
+
+  // The pad has appendTransaction plugins, so one keystroke can apply twice.
+  const FollowUp = Extension.create({
+    name: 'followUp',
+    addProseMirrorPlugins: () => [
+      new Plugin({
+        appendTransaction: (transactions, _oldState, state) =>
+          transactions.some((tr) => tr.docChanged) ? state.tr.setMeta('followUp', true) : null
+      })
+    ]
+  })
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+  const isMenuOpen = () => Boolean(editor.view.dom.querySelector('.slash-menu-query'))
+  const press = (key: string, init: KeyboardEventInit = {}) =>
+    editor.view.someProp('handleKeyDown', (handle) =>
+      handle(editor.view, new KeyboardEvent('keydown', { key, ...init }))
+    )
+
+  it('stays closed after Escape when a peer edits the line, then a caret update arrives', () => {
+    editor = createPadTestEditor(
+      { type: 'doc', content: [title, { type: 'heading', attrs: { level: 2 } }] },
+      [SlashMenu, FollowUp]
+    )
+    editor.commands.setTextSelection(editor.state.doc.child(0).nodeSize + 1)
+    editor.commands.insertContent('/')
+    expect(isMenuOpen()).toBe(true)
+    press('Escape')
+    expect(isMenuOpen()).toBe(false)
+
+    // y-tiptap shape: the whole block is replaced and the `/` shifts right.
+    const from = editor.state.doc.child(0).nodeSize
+    const block = editor.state.schema.nodeFromJSON({
+      type: 'heading',
+      attrs: { level: 2 },
+      content: [{ type: 'text', text: 'yes /' }]
+    })
+    const tr = editor.state.tr.replaceWith(from, from + editor.state.doc.child(1).nodeSize, block)
+    tr.setSelection(TextSelection.create(tr.doc, from + 6))
+    editor.view.dispatch(tr.setMeta(ySyncPluginKey, { isChangeOrigin: true }))
+    expect(isMenuOpen()).toBe(false)
+
+    // A peer's caret moving is a local transaction with no y-sync meta.
+    editor.view.dispatch(editor.state.tr.setMeta('cursor', true))
+    expect(isMenuOpen()).toBe(false)
+
+    editor.commands.insertContent(' /')
+    expect(isMenuOpen()).toBe(true)
+  })
+
+  it('does not pick a row on Shift+Enter or Mod+Enter', async () => {
+    editor = createPadTestEditor({ type: 'doc', content: [title, { type: 'paragraph' }] }, [
+      SlashMenu
     ])
+    for (const modifier of [{ shiftKey: true }, { metaKey: true }, { ctrlKey: true }]) {
+      editor.commands.setContent({ type: 'doc', content: [title, { type: 'paragraph' }] })
+      editor.commands.setTextSelection(editor.state.doc.child(0).nodeSize + 1)
+      editor.commands.insertContent('/')
+      await flush()
+      expect(getSlashSession()?.items.length).toBeGreaterThan(0)
+      press('Enter', modifier)
+      expect(editor.getJSON().content?.[1]?.type).toBe('paragraph')
+      press('Escape')
+    }
+  })
 
-    // Filter to `color`: only textColor items stay visible, selectedIndex resets to 0
-    setSlashCategoryFilter('color')
-    expect(getSlashSession()?.categoryFilter).toBe('color')
+  it('picks a row on pointer movement, not when a row appears under a resting pointer', () => {
+    editor = createPadTestEditor({ type: 'doc', content: [title, { type: 'paragraph' }] })
+    syncSlashSession({
+      query: '',
+      items: [makeTestSlashItem('heading1'), makeTestSlashItem('heading2')],
+      pick: () => {}
+    })
+    const view = render(createElement(SlashMenuList, { editor }))
+    const second = view.getAllByRole('option')[1]!
+
+    fireEvent.mouseOver(second)
     expect(getSlashSession()?.selectedIndex).toBe(0)
-    expect(getSlashSession()?.items.map((i) => i.id)).toEqual(['textColor-red'])
-    expect(getSlashSession()?.unfilteredItems).toHaveLength(4)
+    fireEvent.mouseMove(second)
+    expect(getSlashSession()?.selectedIndex).toBe(1)
+    view.unmount()
+    clearSlashSession()
+  })
 
-    // Keyboard Return picks the visible color item, never hidden heading1
-    expect(pickSlashSelection()).toBe(true)
-    expect(picked).toEqual(['textColor-red'])
+  it('adds no line for Media in a heading until media is inserted', () => {
+    editor = createPadTestEditor({
+      type: 'doc',
+      content: [title, { type: 'heading', attrs: { level: 2 } }, { type: 'paragraph' }]
+    })
+    const unregister = registerPadSurfaceHost('insertMedia', () => {})
+    editor.commands.setTextSelection(editor.state.doc.child(0).nodeSize + 1)
+    const before = editor.getJSON()
 
-    // Typing a non-empty query resets categoryFilter back to 'all'
-    syncSlashSession({ query: 'h', items, pick: (item) => picked.push(item.id) })
-    expect(getSlashSession()?.categoryFilter).toBe('all')
-    expect(getSlashSession()?.items).toHaveLength(4)
+    const media = filterSlashItems(editor, 'media').find((item) => item.id === 'picture')!
+    media.run(editor, readSlashContext(editor))
+    expect(editor.getJSON()).toEqual(before)
+
+    addLineBelowHeading(editor)
+    expect(editor.state.doc.child(1).type.name).toBe('heading')
+    expect(editor.state.doc.child(2).type.name).toBe('paragraph')
+    expect(editor.state.doc.childCount).toBe(before.content!.length + 1)
+    expect(editor.state.selection.$from.parent).toBe(editor.state.doc.child(2))
+    unregister()
+  })
+
+  it('refuses an Insert block when the selection ends in a table cell', () => {
+    const cell = (text: string) => ({
+      type: 'tableCell',
+      content: [{ type: 'paragraph', content: [{ type: 'text', text }] }]
+    })
+    editor = createPadTestEditor({
+      type: 'doc',
+      content: [
+        title,
+        { type: 'paragraph', content: [{ type: 'text', text: 'before' }] },
+        { type: 'table', content: [{ type: 'tableRow', content: [cell('first'), cell('next')] }] }
+      ]
+    })
+    editor.commands.setTextSelection({
+      from: posOfText(editor, 'before'),
+      to: posOfText(editor, 'first')
+    })
+    const before = editor.getJSON()
+
+    expect(canInsertBlock(editor, 'table')).toBe(false)
+    expect(canInsertBlock(editor, 'divider')).toBe(false)
+    insertBlock(editor, 'table')
+    expect(editor.getJSON()).toEqual(before)
   })
 })

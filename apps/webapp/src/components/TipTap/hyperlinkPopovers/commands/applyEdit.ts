@@ -1,14 +1,13 @@
 import type { Editor } from '@tiptap/core'
 
 import type { ApplyHyperlinkArgs, ApplyHyperlinkCommandOpts } from '../types'
-import { markRangeAt } from './markRangeAt'
+import { isPadWriteLocked } from './isPadWriteLocked'
+import { type LinkAt, markRangeAt } from './markRangeAt'
 
-interface ApplyEditDeps {
+type ApplyEditDeps = LinkAt & {
   editor: Editor
   /** Schema mark name; locked by every stored Yjs doc. */
   markName?: string
-  /** For surfaces that do not move selection before opening. */
-  nodePos?: number
   /** Guards a stale `nodePos` (see `markRangeAt`). */
   expectedHref: string | undefined
 }
@@ -19,20 +18,13 @@ export function applyEdit(
   { href, text }: ApplyHyperlinkArgs,
   commandOpts?: ApplyHyperlinkCommandOpts
 ): boolean {
-  if (deps.editor.isDestroyed) return false
-  const focus = commandOpts?.focus !== false
+  if (deps.editor.isDestroyed || isPadWriteLocked(deps.editor)) return false
   const markName = deps.markName ?? 'hyperlink'
+  const range = markRangeAt(deps.editor, { ...deps, markName })
+  if (!range) return false
+  const focus = commandOpts?.focus !== false
   const chain = focus ? deps.editor.chain().focus() : deps.editor.chain()
-  if (typeof deps.nodePos === 'number') {
-    const range = markRangeAt(deps.editor, {
-      nodePos: deps.nodePos,
-      markName,
-      expectedHref: deps.expectedHref
-    })
-    if (!range) return false
-    chain.setTextSelection(range)
-  }
-  chain.extendMarkRange(markName)
+  chain.setTextSelection(range).extendMarkRange(markName)
 
   if (typeof text === 'string' && text.length > 0) {
     chain.editHyperlink({ newURL: href, newText: text })

@@ -19,7 +19,7 @@ export default function MediaInsertSheet({ data }: { data: SheetDataMap['mediaIn
     useMediaInsert(data.editor, { onInserted: closeSheet })
 
   return (
-    <SheetLayout title="Insert media" onClose={closeSheet}>
+    <SheetLayout title="Media" onClose={closeSheet}>
       <PanelTabBar tabs={MEDIA_INSERT_TABS} activeTab={tab} onSelect={setTab} />
       <div
         role="tabpanel"

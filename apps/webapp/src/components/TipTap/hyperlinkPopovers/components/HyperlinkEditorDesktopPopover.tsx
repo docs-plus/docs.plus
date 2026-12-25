@@ -16,14 +16,16 @@ type Props = {
 }
 
 export function HyperlinkEditorDesktopPopover({ form, onBack, onSubmit }: Props): ReactNode {
-  const { isCreate, href } = form
+  const { isCreate, href, remove } = form
 
   return (
     <form
       noValidate
       onSubmit={onSubmit}
-      className="hyperlink-link-popover-shell flex w-fit max-w-[min(34rem,calc(100vw-2rem))] min-w-[26rem] flex-col gap-2 p-2">
-      {!isCreate && (
+      className="hyperlink-link-popover-shell flex w-[26rem] max-w-[calc(100vw-2rem)] flex-col gap-2 p-2">
+      {isCreate ? (
+        <HyperlinkEditorTextField form={form} />
+      ) : (
         <div className="grid grid-cols-[minmax(0,1fr)_5rem] items-start gap-2">
           <HyperlinkEditorTextField form={form} />
           {onBack ? (
@@ -53,6 +55,21 @@ export function HyperlinkEditorDesktopPopover({ form, onBack, onSubmit }: Props)
       </div>
       <HyperlinkEditorError form={form} />
       <HyperlinkEditorSuggestionList form={form} />
+      <div className="border-base-300/60 text-base-content/60 -mx-2 -mb-2 flex min-h-8 items-center justify-between gap-3 border-t px-4 py-1 text-xs">
+        {remove ? (
+          <button
+            type="button"
+            onClick={remove}
+            data-testid="hyperlink-editor-remove"
+            className="text-error hover:bg-base-200 rounded-field -ml-1.5 flex cursor-pointer items-center gap-1.5 px-1.5 py-1 font-semibold">
+            <Icons.unlink size={14} aria-hidden />
+            Remove link
+          </button>
+        ) : (
+          <span>↑↓ Move</span>
+        )}
+        <span>↵ Apply · Esc Close</span>
+      </div>
     </form>
   )
 }

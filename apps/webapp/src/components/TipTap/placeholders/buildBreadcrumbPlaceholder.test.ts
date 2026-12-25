@@ -3,6 +3,8 @@ import type { PlaceholderRenderProps } from '@docs.plus/extension-placeholder'
 import {
   buildAncestorChain,
   buildBreadcrumbPlaceholder,
+  resetSlashHint,
+  retireSlashHint,
   formatHeadingSegment,
   resolveTailSegment,
   truncateSegment
@@ -229,6 +231,9 @@ function makeProps(
 }
 
 describe('buildBreadcrumbPlaceholder', () => {
+  // These cases pin the breadcrumb, so they run as after the first slash pick.
+  beforeEach(retireSlashHint)
+
   it('returns "Enter document name" for the first H1 at pos 0', () => {
     const titleH1 = heading(1, '')
     const { doc, positions } = makeDoc([titleH1])
@@ -387,22 +392,23 @@ describe('buildBreadcrumbPlaceholder', () => {
     expect(buildBreadcrumbPlaceholder(props)).toBe('Heading')
   })
 
-  it('adds a quiet slash hint on a fresh document sole body paragraph, never on Title line 1', () => {
-    const titledChildren = [heading(1, 'Project plan'), paragraph()]
-    const titled = makeDoc(titledChildren)
-    expect(
-      buildBreadcrumbPlaceholder(makeProps(titled.doc, titledChildren[0], titled.positions[0]))
-    ).toBe('Enter document name')
-    expect(
-      buildBreadcrumbPlaceholder(makeProps(titled.doc, titledChildren[1], titled.positions[1]))
-    ).toBe('Project plan — type / for commands')
+  it('adds the slash hint to any empty top-level paragraph until the first pick', () => {
+    resetSlashHint()
+    const children = [heading(1, 'Project plan'), heading(2, 'Scope'), paragraph(), paragraph()]
+    const { doc, positions } = makeDoc(children)
+    const at = (index: number) =>
+      buildBreadcrumbPlaceholder(makeProps(doc, children[index], positions[index]))
 
-    const untitledChildren = [heading(1, ''), paragraph()]
-    const untitled = makeDoc(untitledChildren)
-    expect(
-      buildBreadcrumbPlaceholder(
-        makeProps(untitled.doc, untitledChildren[1], untitled.positions[1])
-      )
-    ).toBe('Heading 1 — type / for commands')
+    expect(at(0)).toBe('Enter document name')
+    expect(at(3)).toBe('Project plan > Scope — type / for commands')
+
+    const bare = [paragraph()]
+    const alone = makeDoc(bare)
+    expect(buildBreadcrumbPlaceholder(makeProps(alone.doc, bare[0], alone.positions[0]))).toBe(
+      'Write here, or type / for commands'
+    )
+
+    retireSlashHint()
+    expect(at(3)).toBe('Project plan > Scope')
   })
 })

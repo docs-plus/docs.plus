@@ -79,17 +79,6 @@ describe('filterSuggestions', () => {
     expect(out.bookmarks).toHaveLength(1)
   })
 
-  it('returns everything unfiltered when query is URL-shaped', () => {
-    const out = filterSuggestions({
-      query: 'https://example.com',
-      headings,
-      documents: [],
-      bookmarks
-    })
-    expect(out.headings).toHaveLength(3)
-    expect(out.bookmarks).toHaveLength(1)
-  })
-
   it('filters by case-insensitive substring on title', () => {
     const out = filterSuggestions({ query: 'setup', headings, documents: [], bookmarks })
     expect(out.headings.map((h) => h.id)).toEqual(['h1', 'h2'])

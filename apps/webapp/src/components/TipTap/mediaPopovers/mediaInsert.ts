@@ -1,5 +1,6 @@
 import type { PanelTabOption } from '@components/ui/PanelTabBar'
 import { type MediaNodeType, parseYoutubeVideoId } from '@docs.plus/extension-hypermultimedia'
+import type { Editor } from '@tiptap/core'
 import { FaSoundcloud, FaSpotify, FaVimeo, FaXTwitter, FaYoutube } from 'react-icons/fa6'
 import { FiFilm, FiVideo } from 'react-icons/fi'
 import { MdAudiotrack, MdOutlineImage } from 'react-icons/md'
@@ -10,6 +11,19 @@ export const MEDIA_INSERT_TABS: readonly PanelTabOption<MediaTab>[] = [
   { label: 'Embed URL' },
   { label: 'Upload' }
 ]
+
+// Media inserted at a heading would split or replace it, so it gets its own line below.
+// Call it only at insert time: a closed dialog must leave the document as it was.
+export function addLineBelowHeading(editor: Editor): void {
+  const { $from } = editor.state.selection
+  if ($from.parent.type.name !== 'heading') return
+  const after = $from.after(1)
+  editor
+    .chain()
+    .insertContentAt(after, { type: 'paragraph' })
+    .setTextSelection(after + 1)
+    .run()
+}
 
 export const MEDIA_INSERT_REGISTRY: Record<MediaNodeType, MediaInsertEntry> = {
   image: {

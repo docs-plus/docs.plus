@@ -1,13 +1,12 @@
 import { rankFuzzyItems } from '@utils/fuzzySearch'
 
-import type { DocumentSuggestion, FilterArgs, FilterResult, MatchRange } from '../types'
+import type { FilterArgs, FilterResult, Suggestion } from '../types'
 
 const SCHEME_URL = /^(https?:\/\/|mailto:|ftp:)/i
 const LOCALHOST_URL = /^localhost(?::\d+)?(?:[/?#][^\s]*)?$/i
 const BARE_DOMAIN_URL =
   /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}(?::\d+)?(?:[/?#][^\s]*)?$/i
 
-const STABLE_RANK_OPTIONS = { tieBreak: 'stable' } as const
 const SLUG_FIELD_PENALTY = 30
 
 /** True when input looks like a typed URL (scheme, bare domain, or localhost), not a search query. */
@@ -18,10 +17,28 @@ export function isUrlShaped(input: string): boolean {
 }
 
 /**
- * URL-shaped queries pass through unfiltered; otherwise rank via `@utils/fuzzySearch`
- * (`tieBreak: 'stable'` preserves TOC/input order within equal tiers), attaching
- * primary-title `matchedRanges` (slug-only document hits carry `matchedRanges: []`).
+ * Ranks on the title, then a document's slug. `typed` adds the title highlight and the
+ * subsequence fallback. Ties keep input (TOC) order.
  */
+export function rankSuggestions<T extends Suggestion>(
+  items: readonly T[],
+  query: string,
+  typed: boolean
+) {
+  return rankFuzzyItems(
+    items,
+    query,
+    (item) => [
+      { text: item.title, highlight: typed },
+      ...(item.kind === 'document'
+        ? [{ text: item.slug, penalty: SLUG_FIELD_PENALTY, fuzzy: typed }]
+        : [])
+    ],
+    { tieBreak: 'stable' }
+  )
+}
+
+/** Filters by a typed search, attaching title `matchedRanges` (`[]` for a slug-only hit). */
 export function filterSuggestions({
   query,
   headings,
@@ -29,37 +46,17 @@ export function filterSuggestions({
   bookmarks
 }: FilterArgs): FilterResult {
   const trimmed = query.trim()
-  if (!trimmed || isUrlShaped(trimmed)) {
-    return { headings, documents, bookmarks }
-  }
+  if (!trimmed) return { headings, documents, bookmarks }
+
+  const filter = <T extends Suggestion>(items: readonly T[]): T[] =>
+    rankSuggestions(items, trimmed, true).map(({ item, ranges }) => ({
+      ...item,
+      matchedRanges: ranges
+    }))
 
   return {
-    headings: rankByTitle(headings, trimmed),
-    documents: rankDocuments(documents, trimmed),
-    bookmarks: rankByTitle(bookmarks, trimmed)
+    headings: filter(headings),
+    documents: filter(documents),
+    bookmarks: filter(bookmarks)
   }
-}
-
-function rankByTitle<T extends { title: string; matchedRanges?: ReadonlyArray<MatchRange> }>(
-  items: readonly T[],
-  query: string
-): T[] {
-  return rankFuzzyItems(
-    items,
-    query,
-    (item) => [{ text: item.title, penalty: 0, highlight: true, fuzzy: true }],
-    STABLE_RANK_OPTIONS
-  ).map(({ item, ranges }) => ({ ...item, matchedRanges: ranges }))
-}
-
-function rankDocuments(items: readonly DocumentSuggestion[], query: string): DocumentSuggestion[] {
-  return rankFuzzyItems(
-    items,
-    query,
-    (item) => [
-      { text: item.title, penalty: 0, highlight: true, fuzzy: true },
-      { text: item.slug, penalty: SLUG_FIELD_PENALTY, highlight: false, fuzzy: true }
-    ],
-    STABLE_RANK_OPTIONS
-  ).map(({ item, ranges }) => ({ ...item, matchedRanges: ranges }))
 }

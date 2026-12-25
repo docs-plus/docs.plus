@@ -123,7 +123,7 @@ export const FORMAT_TOOLBAR_GROUPS: ComponentType<FormatButtonProps>[][] = [
     makeFormatToggle({
       name: 'BlockquoteButton',
       Icon: Icons.blockquote,
-      label: 'Blockquote',
+      label: 'Quote',
       shortcut: SHORTCUTS.blockquote,
       type: 'blockquote',
       run: (chain) => chain.toggleBlockquote()

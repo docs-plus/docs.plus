@@ -38,6 +38,8 @@ export interface SheetDataMap {
     onSubmit: (result: { href: string; text?: string }) => boolean | void
     validate?: (url: string) => boolean
     onBack?: () => void
+    /** Edit mode only; `false` means the link could not be removed. */
+    onRemove?: () => boolean
   }
   /**
    * Mobile media-controls sheet. `mediaToolbar` returns null on mobile and

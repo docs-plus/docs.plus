@@ -28,7 +28,7 @@ const MediaInsertPanel = () => {
   }, [tab, disabled])
 
   return (
-    <PanelSurfaceShell variant="popover" title="Insert media">
+    <PanelSurfaceShell variant="popover" title="Media">
       <PanelTabBar tabs={MEDIA_INSERT_TABS} activeTab={tab} onSelect={setTab} />
       <div role="tabpanel" aria-label={tab} className="flex flex-col gap-3 p-3">
         {tab === 'Embed URL' ? (

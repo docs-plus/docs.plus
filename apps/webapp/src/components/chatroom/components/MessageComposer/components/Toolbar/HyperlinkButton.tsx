@@ -18,8 +18,8 @@ export const HyperlinkButton = ({ size, ...props }: FormatButtonProps) => {
       }}
       onPress={() => editor?.commands.openCreateHyperlinkPopover()}
       isActive={active}
-      aria-label="Hyperlink"
-      tooltip="Hyperlink"
+      aria-label="Link"
+      tooltip="Link"
       shortcut={SHORTCUTS.link}
       {...props}>
       <Icons.link size={size} className="pointer-events-none shrink-0 stroke-[1.75]" />

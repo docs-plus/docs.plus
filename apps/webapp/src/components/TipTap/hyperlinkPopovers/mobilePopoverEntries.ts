@@ -22,7 +22,9 @@ export function createHyperlinkMobile(opts: CreateHyperlinkOptions): HTMLElement
 
 /** Mobile adapter for `popovers.editHyperlink`. Returns `null` so the extension skips its DOM popover. */
 export function editHyperlinkMobile(opts: EditHyperlinkOptions): HTMLElement | null {
-  const { apply, ...request } = buildEditRequest(opts)
-  useSheetStore.getState().openSheet('linkEditor', { ...request, onSubmit: apply })
+  const { apply, remove, ...request } = buildEditRequest(opts)
+  useSheetStore
+    .getState()
+    .openSheet('linkEditor', { ...request, onSubmit: apply, onRemove: remove })
   return null
 }

@@ -18,7 +18,7 @@ import { dismissSoftKeyboard } from '@utils/releasePadEditMode'
 import { removeHyperlinkAtPos } from './commands/removeHyperlinkAtPos'
 import { navigateHref } from './hrefEventHandler'
 import { describeDestination, linkDestination } from './internalDocumentLink'
-import { resolveLiveLinkPos, storedHrefOf } from './linkMarkUtils'
+import { storedHrefOf } from './linkMarkUtils'
 import {
   createInternalLinkChip,
   createLinkChip,
@@ -100,14 +100,7 @@ const padEditControls = (options: PreviewHyperlinkOptions): HTMLElement[] => {
 
   removeButton.addEventListener('click', () => {
     getDefaultController().close()
-    const livePos = resolveLiveLinkPos(editor, { link, nodePos })
-    if (livePos === undefined) return
-    removeHyperlinkAtPos({
-      editor,
-      nodePos: livePos,
-      expectedHref,
-      focus: true
-    })
+    removeHyperlinkAtPos({ editor, link, nodePos, expectedHref, focus: true })
   })
 
   return [editButton, removeButton]

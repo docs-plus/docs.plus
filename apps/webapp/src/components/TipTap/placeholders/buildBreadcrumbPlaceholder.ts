@@ -31,6 +31,17 @@ const ELLIPSIS = '...'
 const SLASH_HINT_SUFFIX = ' — type / for commands'
 const FRESH_EMPTY_SLASH_HINT = 'Write here, or type / for commands'
 
+let slashPicked = false
+
+/** The `/` hint teaches the menu, so the first pick ends it until the page reloads. */
+export function retireSlashHint(): void {
+  slashPicked = true
+}
+
+export function resetSlashHint(): void {
+  slashPicked = false
+}
+
 /** `max` counts the trailing ellipsis, so the result never exceeds it. */
 export function truncateSegment(text: string, max: number = SEGMENT_MAX_LENGTH): string {
   if (text.length <= max) return text
@@ -177,16 +188,10 @@ export function buildBreadcrumbPlaceholder(
 
   const breadcrumb = segments.join(SEGMENT_SEPARATOR)
 
-  // Quiet `/` discovery hint only on a fresh document's sole empty body paragraph
-  // (`[Title H1, empty paragraph]`), never on Title line 1 or across multi-block docs.
-  const isFreshBodyParagraph =
-    nodeName === 'paragraph' &&
-    !isSubtitle &&
-    parentName === 'doc' &&
-    doc.childCount === 2 &&
-    topIndex === 1
+  const showSlashHint =
+    !slashPicked && nodeName === 'paragraph' && !isSubtitle && parentName === 'doc'
 
-  if (isFreshBodyParagraph) {
+  if (showSlashHint) {
     return breadcrumb ? `${breadcrumb}${SLASH_HINT_SUFFIX}` : FRESH_EMPTY_SLASH_HINT
   }
 

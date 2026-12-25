@@ -1,22 +1,29 @@
-export { canOpenSlashMenu, getSlashGroupLabel, isSlashPhone, readSlashContext } from './context'
+export {
+  canInsertBlock,
+  INSERT_BLOCKS,
+  insertBlock,
+  type InsertBlockId,
+  TABLE_ACTIONS
+} from './catalog'
+export { canOpenSlashMenu, isSlashPhone, readSlashContext } from './context'
 export { executeSlashItem } from './execute'
 export { evaluateSlashQuery, filterSlashItems, resetRecentSlashItems } from './ranking'
 export {
   clearSlashSession,
+  closeSlashSwatches,
   getSlashSession,
-  matchesSlashCategoryFilter,
+  handleSlashKey,
   moveSlashSelection,
   pickSlashIndex,
   pickSlashSelection,
   selectSlashIndex,
-  setSlashCategoryFilter,
   shouldAutoDismissSlashQuery,
+  SLASH_SWATCH_COLUMNS,
   syncSlashSession,
   useSlashSession
 } from './session'
 export {
   SLASH_LISTBOX_ID,
-  type SlashCategoryFilter,
   type SlashContext,
   type SlashGroup,
   type SlashItem,

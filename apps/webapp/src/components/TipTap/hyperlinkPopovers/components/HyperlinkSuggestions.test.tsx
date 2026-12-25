@@ -2,7 +2,7 @@ import '@testing-library/jest-dom'
 
 import { fireEvent, render, screen } from '@testing-library/react'
 
-import type { BookmarkSuggestion, DocumentSuggestion, HeadingSuggestion } from '../types'
+import type { BookmarkSuggestion, DocumentSuggestion, HeadingSuggestion, LinkGroup } from '../types'
 import { HyperlinkSuggestions } from './HyperlinkSuggestions'
 
 const headings: HeadingSuggestion[] = [
@@ -36,80 +36,79 @@ const bookmarks: BookmarkSuggestion[] = [
   }
 ]
 
+const groups: LinkGroup[] = [
+  { label: 'Headings', rows: headings },
+  { label: 'Bookmarks', rows: bookmarks }
+]
+
 const baseProps = {
-  headings,
-  documents: [] as DocumentSuggestion[],
-  bookmarks,
+  groups,
   highlightIndex: null,
-  isLoading: false,
+  isBookmarksLoading: false,
+  isDocumentsLoading: false,
   onPick: jest.fn(),
-  onExpand: jest.fn(),
-  onBack: jest.fn(),
   onRowHover: jest.fn(),
   rowIdPrefix: 'hl-test'
 }
 
 describe('<HyperlinkSuggestions>', () => {
-  it('renders only the collapsed expander when panel=collapsed', () => {
-    render(<HyperlinkSuggestions {...baseProps} panel="collapsed" />)
-    expect(screen.getByRole('button', { name: /browse headings/i })).toBeInTheDocument()
-    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
-  })
-
-  it('renders both sections when populated and panel=browsing', () => {
-    render(<HyperlinkSuggestions {...baseProps} panel="browsing" />)
+  it('renders each group and its rows', () => {
+    render(<HyperlinkSuggestions {...baseProps} />)
     expect(screen.getByRole('group', { name: 'Headings' })).toBeInTheDocument()
     expect(screen.getByRole('group', { name: 'Bookmarks' })).toBeInTheDocument()
     expect(screen.getAllByRole('option')).toHaveLength(4)
   })
 
   it('marks the highlighted row as aria-selected', () => {
-    render(<HyperlinkSuggestions {...baseProps} panel="browsing" highlightIndex={1} />)
+    render(<HyperlinkSuggestions {...baseProps} highlightIndex={1} />)
     const rows = screen.getAllByRole('option')
     expect(rows[1]).toHaveAttribute('aria-selected', 'true')
     expect(rows[0]).toHaveAttribute('aria-selected', 'false')
   })
 
-  it('renders an Archived badge on archived bookmark rows', () => {
-    render(<HyperlinkSuggestions {...baseProps} panel="browsing" />)
-    expect(screen.getByText(/archived/i)).toBeInTheDocument()
+  it('says Archived on archived bookmark rows', () => {
+    render(<HyperlinkSuggestions {...baseProps} />)
+    expect(screen.getByText('Archived')).toBeInTheDocument()
   })
 
-  it('emits onPick with the row suggestion when clicked', () => {
+  it('emits onPick with the row when clicked', () => {
     const onPick = jest.fn()
-    render(<HyperlinkSuggestions {...baseProps} panel="browsing" onPick={onPick} />)
+    render(<HyperlinkSuggestions {...baseProps} onPick={onPick} />)
     fireEvent.click(screen.getAllByRole('option')[2])
     expect(onPick).toHaveBeenCalledWith(bookmarks[0])
   })
 
-  it('shows "No matches" when both lists are empty and not loading', () => {
-    render(<HyperlinkSuggestions {...baseProps} panel="searching" headings={[]} bookmarks={[]} />)
-    expect(screen.getByText(/no matches/i)).toBeInTheDocument()
+  it('shows "No matches" when there is no row and nothing loads', () => {
+    render(<HyperlinkSuggestions {...baseProps} groups={[]} />)
+    expect(screen.getByText('No matches. Paste a full link.')).toBeInTheDocument()
   })
 
-  it('renders Documents between Headings and Bookmarks with badges and contiguous flat indices', () => {
+  it('numbers rows across groups, names each context, and draws an unlabelled row', () => {
     const onPick = jest.fn()
     render(
       <HyperlinkSuggestions
         {...baseProps}
-        documents={documents}
-        panel="browsing"
+        groups={[
+          { label: 'Headings', rows: headings },
+          { label: 'Documents', rows: documents },
+          { label: null, rows: [{ kind: 'more', id: 'more', title: 'Show all' }] }
+        ]}
         highlightIndex={2}
         onPick={onPick}
       />
     )
-    const groups = screen.getAllByRole('group')
-    expect(groups.map((g) => g.getAttribute('aria-label'))).toEqual([
+    expect(screen.getAllByRole('group').map((g) => g.getAttribute('aria-label'))).toEqual([
       'Headings',
-      'Documents',
-      'Bookmarks'
+      'Documents'
     ])
     const rows = screen.getAllByRole('option')
-    expect(rows).toHaveLength(6)
+    expect(rows).toHaveLength(5)
     expect(rows[2]).toHaveAttribute('data-suggestion-kind', 'document')
     expect(rows[2]).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByText('Shared')).toBeInTheDocument()
     expect(screen.getByText('Joined')).toBeInTheDocument()
+    expect(rows[4]).toHaveAttribute('id', 'hl-test-row-4')
+    expect(screen.getByRole('status')).toHaveTextContent('4 suggestions')
 
     fireEvent.click(rows[2])
     expect(onPick).toHaveBeenCalledWith(documents[0])
@@ -119,37 +118,21 @@ describe('<HyperlinkSuggestions>', () => {
     render(
       <HyperlinkSuggestions
         {...baseProps}
-        headings={[
+        groups={[
           {
-            kind: 'heading',
-            id: 'h1',
-            title: 'Setup Guide',
-            level: 2,
-            matchedRanges: [[0, 5]]
+            label: 'Headings',
+            rows: [{ ...headings[1], title: 'Setup Guide', matchedRanges: [[0, 5]] }]
           }
         ]}
-        bookmarks={[]}
-        panel="searching"
       />
     )
-    const bold = screen.getByText('Setup')
-    expect(bold).toHaveClass('text-base-content', 'font-semibold')
+    expect(screen.getByText('Setup')).toHaveClass('text-base-content', 'font-semibold')
   })
 
-  it('renders accurate Documents vs Bookmarks skeletons and preserves loaded counts in role=status', () => {
-    render(
-      <HyperlinkSuggestions
-        {...baseProps}
-        documents={[]}
-        bookmarks={[]}
-        isLoading
-        isDocumentsLoading
-        isBookmarksLoading={false}
-        panel="browsing"
-      />
-    )
+  it('draws skeletons for a pending group only and keeps the loaded count in role=status', () => {
+    render(<HyperlinkSuggestions {...baseProps} isDocumentsLoading />)
     expect(screen.getByTestId('hyperlink-suggestions-skeleton-documents')).toBeInTheDocument()
     expect(screen.queryByTestId('hyperlink-suggestions-skeleton-bookmarks')).not.toBeInTheDocument()
-    expect(screen.getByRole('status')).toHaveTextContent('2 suggestions, loading more')
+    expect(screen.getByRole('status')).toHaveTextContent('4 suggestions, loading more')
   })
 })

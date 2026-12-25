@@ -1,164 +1,130 @@
 import { Icons } from '@components/icons/registry'
-import { horizontalPadBleedClass, sheetBodyBleedClassName } from '@utils/sheetBodyPadding'
-import type { ReactNode } from 'react'
+import { EmptyState } from '@components/ui/EmptyState'
+import { horizontalPadBleedClass } from '@utils/sheetBodyPadding'
+import { type MouseEvent, type ReactNode, useCallback, useRef } from 'react'
 
-import type { HyperlinkSuggestionsProps, HyperlinkVariant, Suggestion } from '../types'
+import type { HyperlinkSuggestionsProps, LinkRow } from '../types'
 import { SuggestionRow } from './SuggestionRow'
 
-const SHELL_LAYOUT: Record<
-  HyperlinkVariant,
-  {
-    listPad: string
-    sectionPad: string
-    rowPad: string
-    rowInsetPx: number
-    expanderClass: string
-    panelClass: string | undefined
-    /** Full-bleed against parent horizontal pad (see {@link sheetBodyPadClassName} in sheetBodyPadding). */
-    bleedClass: string
-  }
-> = {
-  desktop: {
-    listPad: 'px-2',
-    sectionPad: 'px-2 py-1',
-    rowPad: 'px-2',
-    rowInsetPx: 8,
-    expanderClass:
-      'border-base-300 hover:bg-base-200 text-base-content/70 -mb-2 flex w-full items-center justify-between rounded-b-field border-t px-3 py-2 text-sm transition-colors',
-    panelClass: undefined,
-    bleedClass: horizontalPadBleedClass(2)
-  },
-  mobile: {
-    listPad: 'px-4',
-    sectionPad: 'px-4 py-1',
-    rowPad: 'px-4',
-    rowInsetPx: 16,
-    expanderClass:
-      'border-base-300 hover:bg-base-200 text-base-content/70 flex w-full items-center justify-between border-t px-4 py-2.5 text-sm transition-colors',
-    panelClass: 'border-base-300 border-t pt-2',
-    bleedClass: sheetBodyBleedClassName
-  }
-}
-
 export function HyperlinkSuggestions({
-  panel,
-  headings,
-  documents,
-  bookmarks,
+  groups,
   highlightIndex,
-  isLoading,
   isBookmarksLoading,
   isDocumentsLoading,
+  isBookmarksError,
+  isDocumentsError,
+  onRetryBookmarks,
+  onRetryDocuments,
   onPick,
-  onExpand,
-  onBack,
   onRowHover,
   rowIdPrefix,
   variant = 'desktop'
 }: HyperlinkSuggestionsProps): ReactNode {
-  const layout = SHELL_LAYOUT[variant]
+  const lastPointerRef = useRef('')
 
-  if (panel === 'collapsed') {
+  // A list that appears or scrolls under a resting pointer picks nothing.
+  const handleRowPointerMove = useCallback(
+    (index: number, event: MouseEvent) => {
+      const at = `${event.clientX},${event.clientY}`
+      if (lastPointerRef.current === at) return
+      lastPointerRef.current = at
+      onRowHover(index)
+    },
+    [onRowHover]
+  )
+
+  const rows = groups.flatMap((group) => group.rows)
+  const totalRows = rows.filter((row) => row.kind !== 'more').length
+  const hasKind = (kind: LinkRow['kind']) => rows.some((row) => row.kind === kind)
+  const anyLoading = isBookmarksLoading || isDocumentsLoading
+  const hasLoadError = Boolean(isDocumentsError || isBookmarksError)
+  // With no rows, the error's own alert speaks; "no matches" would be false.
+  const statusMessage =
+    hasLoadError && totalRows === 0 ? '' : suggestionStatusMessage(anyLoading, totalRows)
+
+  let offset = 0
+  const sections = groups.map((group) => {
+    const start = offset
+    offset += group.rows.length
+    const options = group.rows.map((row, i) => (
+      <SuggestionRow
+        key={`${row.kind}-${row.id}`}
+        id={`${rowIdPrefix}-row-${start + i}`}
+        index={start + i}
+        row={row}
+        variant={variant}
+        selected={highlightIndex === start + i}
+        onPick={onPick}
+        onPointerMove={handleRowPointerMove}
+      />
+    ))
+    if (!group.label) return options
     return (
-      <div className={layout.bleedClass}>
-        <button
-          type="button"
-          onClick={onExpand}
-          data-testid="hyperlink-suggestions-expand"
-          className={layout.expanderClass}>
-          <span>Browse headings, docs &amp; bookmarks</span>
-          <Icons.chevronRight size={16} className="opacity-60" aria-hidden />
-        </button>
-      </div>
-    )
-  }
-
-  const bookmarksLoading = isBookmarksLoading ?? isLoading
-  const documentsLoading = isDocumentsLoading ?? false
-  const anyLoading = isLoading || bookmarksLoading || documentsLoading
-  const totalRows = headings.length + documents.length + bookmarks.length
-  const statusMessage = suggestionStatusMessage(anyLoading, totalRows)
-
-  const renderSection = (
-    label: string,
-    items: ReadonlyArray<Suggestion>,
-    indexOffset: number,
-    keyPrefix: string
-  ) => {
-    if (items.length === 0) return null
-    return (
-      <Section label={label} labelClassName={layout.sectionPad}>
-        {items.map((suggestion, i) => {
-          const flatIndex = indexOffset + i
-          return (
-            <SuggestionRow
-              key={`${keyPrefix}-${suggestion.id}`}
-              id={`${rowIdPrefix}-row-${flatIndex}`}
-              index={flatIndex}
-              rowPadClass={layout.rowPad}
-              rowInsetPx={layout.rowInsetPx}
-              suggestion={suggestion}
-              selected={highlightIndex === flatIndex}
-              onPick={onPick}
-              onHover={onRowHover}
-            />
-          )
-        })}
+      <Section key={group.label} label={group.label}>
+        {options}
       </Section>
     )
-  }
+  })
 
   return (
-    <div className={layout.bleedClass}>
-      <div data-testid="hyperlink-suggestions" className={layout.panelClass}>
-        {panel === 'searching' && onBack && (
-          <button
-            type="button"
-            onClick={onBack}
-            data-testid="hyperlink-suggestions-back"
-            className="text-base-content/70 hover:bg-base-200 rounded-field text-meta mb-1 flex items-center gap-1 px-2 py-1.5 transition-colors">
-            <Icons.chevronLeft size={16} aria-hidden />
-            <span>Back</span>
-          </button>
+    <div
+      data-testid="hyperlink-suggestions"
+      className={variant === 'mobile' ? horizontalPadBleedClass(2) : undefined}>
+      <div role="status" aria-live="polite" className="sr-only">
+        {statusMessage}
+      </div>
+
+      {/* The sheet body scrolls on a phone, so only the desktop list caps its height. */}
+      <div className={variant === 'mobile' ? undefined : 'max-h-72 overflow-y-auto'}>
+        <div role="listbox" id={`${rowIdPrefix}-listbox`} aria-label="Link suggestions">
+          {sections}
+
+          {!anyLoading && !hasLoadError && totalRows === 0 && (
+            <div className="text-base-content/60 px-2 py-3 text-sm">
+              No matches. Paste a full link.
+            </div>
+          )}
+        </div>
+
+        {isDocumentsLoading && !hasKind('document') && (
+          <SuggestionsSkeleton
+            label="Documents"
+            icon={<Icons.fileText size={16} className="text-base-content/70 shrink-0" />}
+          />
         )}
 
-        <div role="status" aria-live="polite" className="sr-only">
-          {statusMessage}
-        </div>
-
-        {/* One scroll box for the rows and loading skeletons so loaded rows land smoothly. */}
-        <div className="max-h-72 overflow-y-auto">
-          <div role="listbox" id={`${rowIdPrefix}-listbox`} aria-label="Link suggestions">
-            {renderSection('Headings', headings, 0, 'h')}
-            {renderSection('Documents', documents, headings.length, 'd')}
-            {renderSection('Bookmarks', bookmarks, headings.length + documents.length, 'b')}
-
-            {!anyLoading && totalRows === 0 && (
-              <div className={`text-base-content/60 py-3 text-sm ${layout.listPad}`}>
-                No matches. Try a shorter or different query.
-              </div>
-            )}
-          </div>
-
-          {documentsLoading && documents.length === 0 && (
-            <SuggestionsSkeleton
-              label="Documents"
-              icon={<Icons.fileText size={16} className="text-base-content/70 shrink-0" />}
-              sectionPad={layout.sectionPad}
-              rowPad={layout.rowPad}
-            />
-          )}
-
-          {bookmarksLoading && bookmarks.length === 0 && (
-            <SuggestionsSkeleton
-              label="Bookmarks"
-              icon={<Icons.bookmark size={16} className="text-base-content/70 shrink-0" />}
-              sectionPad={layout.sectionPad}
-              rowPad={layout.rowPad}
-            />
-          )}
-        </div>
+        {isBookmarksLoading && !hasKind('bookmark') && (
+          <SuggestionsSkeleton
+            label="Bookmarks"
+            icon={<Icons.bookmark size={16} className="text-base-content/70 shrink-0" />}
+          />
+        )}
       </div>
+
+      {/* Outside the scroll box, so a failed load is never below the fold. */}
+
+      {isDocumentsError && (
+        <LoadError title="Could not load documents." onRetry={onRetryDocuments} />
+      )}
+
+      {isBookmarksError && (
+        <LoadError title="Could not load bookmarks." onRetry={onRetryBookmarks} />
+      )}
+    </div>
+  )
+}
+
+function LoadError({ title, onRetry }: { title: string; onRetry?: () => void }): ReactNode {
+  return (
+    // Keep focus in the URL field, so Try again does not end the typing session.
+    <div onMouseDown={(event) => event.preventDefault()}>
+      <EmptyState
+        layout="inline"
+        tone="error"
+        title={title}
+        onRetry={onRetry}
+        className="flex-row items-center justify-between px-2 py-1"
+      />
     </div>
   )
 }
@@ -175,22 +141,12 @@ function suggestionStatusMessage(isLoading: boolean, totalRows: number): string 
  * Sits after the listbox, which may own only options and groups. Headings come from the
  * editor at once, while Documents and Bookmarks may still be loading asynchronously.
  */
-function SuggestionsSkeleton({
-  label,
-  icon,
-  sectionPad,
-  rowPad
-}: {
-  label: string
-  icon: ReactNode
-  sectionPad: string
-  rowPad: string
-}): ReactNode {
+function SuggestionsSkeleton({ label, icon }: { label: string; icon: ReactNode }): ReactNode {
   return (
     <div aria-hidden data-testid={`hyperlink-suggestions-skeleton-${label.toLowerCase()}`}>
-      <Section label={label} labelClassName={sectionPad}>
+      <Section label={label}>
         {['w-2/3', 'w-1/2'].map((width) => (
-          <div key={width} className={`flex min-h-11 items-center gap-2 py-2 ${rowPad}`}>
+          <div key={width} className="flex min-h-9 items-center gap-2 px-2">
             {icon}
             <div className="flex h-5 flex-1 items-center">
               <div className={`skeleton h-3.5 ${width}`} />
@@ -202,18 +158,10 @@ function SuggestionsSkeleton({
   )
 }
 
-function Section({
-  label,
-  labelClassName,
-  children
-}: {
-  label: string
-  labelClassName: string
-  children: ReactNode
-}): ReactNode {
+function Section({ label, children }: { label: string; children: ReactNode }): ReactNode {
   return (
-    <div role="group" aria-label={label} className="mb-1">
-      <div className={`text-base-content/70 text-meta font-semibold ${labelClassName}`} aria-hidden>
+    <div role="group" aria-label={label}>
+      <div className="text-base-content/70 text-meta px-2 pt-2 pb-1 font-semibold" aria-hidden>
         {label}
       </div>
       {children}

@@ -13,9 +13,9 @@ export const PICKER_SELECTORS = {
   urlInput: '[data-testid="hyperlink-editor-url"]',
   textInput: '[data-testid="hyperlink-editor-text"]',
   submit: '[data-testid="hyperlink-editor-submit"]',
-  expand: '[data-testid="hyperlink-suggestions-expand"]',
-  suggestionsBack: '[data-testid="hyperlink-suggestions-back"]',
+  remove: '[data-testid="hyperlink-editor-remove"]',
   row: '[data-testid="hyperlink-suggestion-row"]',
+  rowTitle: '[data-testid="hyperlink-suggestion-title"]',
   // Filter rows by kind via the data attribute SuggestionRow stamps.
   headingRow: '[data-testid="hyperlink-suggestion-row"][data-suggestion-kind="heading"]',
   bookmarkRow: '[data-testid="hyperlink-suggestion-row"][data-suggestion-kind="bookmark"]'

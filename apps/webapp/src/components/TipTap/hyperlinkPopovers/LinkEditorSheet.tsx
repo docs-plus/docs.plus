@@ -15,7 +15,6 @@ const LinkEditorSheet = ({ data: payload }: LinkEditorSheetProps) => {
       mode={payload.mode}
       variant="mobile"
       editor={payload.editor}
-      defaultSuggestionsState="browsing"
       initialHref={payload.initialHref}
       initialText={payload.initialText}
       validate={payload.validate}
@@ -24,6 +23,14 @@ const LinkEditorSheet = ({ data: payload }: LinkEditorSheetProps) => {
         if (applied !== false) closeSheet()
         return applied
       }}
+      onRemove={
+        payload.onRemove &&
+        (() => {
+          const removed = payload.onRemove?.()
+          if (removed !== false) closeSheet()
+          return removed
+        })
+      }
       onBack={payload.onBack}
       onClose={closeSheet}
     />

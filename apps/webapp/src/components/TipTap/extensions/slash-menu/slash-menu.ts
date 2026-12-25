@@ -3,7 +3,8 @@ import { flip, shift, size } from '@floating-ui/dom'
 import { overlayRegistry } from '@services/overlayRegistry'
 import { useSheetStore } from '@stores'
 import { type Editor, Extension, type Range } from '@tiptap/core'
-import { PluginKey } from '@tiptap/pm/state'
+import { isChangeOrigin } from '@tiptap/extension-collaboration'
+import { PluginKey, type Transaction } from '@tiptap/pm/state'
 import { ReactRenderer } from '@tiptap/react'
 import {
   exitSuggestion,
@@ -18,9 +19,8 @@ import {
   clearSlashSession,
   executeSlashItem,
   filterSlashItems,
+  handleSlashKey,
   isSlashPhone,
-  moveSlashSelection,
-  pickSlashSelection,
   readSlashContext,
   shouldAutoDismissSlashQuery,
   SLASH_LISTBOX_ID,
@@ -40,6 +40,19 @@ const VIEWPORT_PAD = 8
 const MAX_LIST_HEIGHT = 360
 
 type SlashSuggestionProps = SuggestionProps<SlashItem, SlashItem>
+
+/** True when this local change wrote the `/` at `pos`. Peer edits and Yjs undo never count. */
+function typedTriggerAt(transaction: Transaction, pos: number): boolean {
+  if (!transaction.docChanged || isChangeOrigin(transaction)) return false
+  return transaction.mapping.maps.some((map, index) => {
+    const later = transaction.mapping.slice(index + 1)
+    let typed = false
+    map.forEach((_oldFrom, _oldTo, from, to) => {
+      if (pos >= later.map(from) && pos < later.map(to, -1)) typed = true
+    })
+    return typed
+  })
+}
 
 // Floating UI 1.8 reads the 'viewport' root boundary from window.visualViewport,
 // so pinch zoom and the Safari keyboard size the list, not the layout viewport.
@@ -141,12 +154,7 @@ function createSlashMenuRenderer(pluginKey: PluginKey<SlashPluginState>) {
       syncSession(props)
     },
 
-    onKeyDown: ({ event }: SuggestionKeyDownProps) => {
-      if (event.key === 'ArrowDown') return moveSlashSelection(1)
-      if (event.key === 'ArrowUp') return moveSlashSelection(-1)
-      if (event.key === 'Enter') return pickSlashSelection()
-      return false
-    },
+    onKeyDown: ({ event }: SuggestionKeyDownProps) => handleSlashKey(event),
 
     onExit: () => {
       teardownHost()
@@ -173,6 +181,10 @@ export const SlashMenu = Extension.create({
   priority: 200,
 
   addProseMirrorPlugins() {
+    // Passed from `allow` to `shouldShow` in one apply. `editor.state` is stale there when
+    // another plugin appends a transaction to the keystroke that opened the menu.
+    let wasActive = false
+
     return [
       Suggestion<SlashItem, SlashItem>({
         editor: this.editor,
@@ -189,7 +201,14 @@ export const SlashMenu = Extension.create({
         decorationEmptyClass: 'slash-menu-query--empty',
         flip: false,
         floatingUi: { strategy: 'fixed', middleware: visualViewportMiddleware },
-        allow: ({ editor, state, range }) => canOpenSlashMenu(editor, range, state),
+        allow: ({ editor, state, range, isActive }) => {
+          wasActive = Boolean(isActive)
+          return canOpenSlashMenu(editor, range, state)
+        },
+        // An open menu stays open. A closed one opens only for a `/` typed here, else a
+        // peer's edit or caret move brings a dismissed menu back.
+        shouldShow: ({ range, transaction }) =>
+          wasActive || typedTriggerAt(transaction, range.from),
         items: ({ editor, query }) => {
           const pluginState = slashMenuPluginKey.getState(editor.state)
           const range = pluginState?.active ? pluginState.range : undefined

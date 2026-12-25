@@ -1,7 +1,7 @@
 import type { Editor } from '@tiptap/core'
 import type { PadFacets, PadPlace } from '@types'
 import type { MatchRange } from '@utils/fuzzySearch'
-import type { FormEvent, KeyboardEvent, RefObject } from 'react'
+import type { FormEvent, KeyboardEvent, MouseEvent, RefObject } from 'react'
 import type { IconType } from 'react-icons'
 
 export type { MatchRange } from '@utils/fuzzySearch'
@@ -17,6 +17,7 @@ export interface HeadingSuggestion {
   id: string
   title: string
   level: HeadingLevel
+  parentTitle?: string
   matchedRanges?: ReadonlyArray<MatchRange>
 }
 
@@ -44,6 +45,39 @@ export interface BookmarkSuggestion {
 
 export type Suggestion = HeadingSuggestion | DocumentSuggestion | BookmarkSuggestion
 
+/** The first row under a typed address. */
+export interface AddressRow {
+  kind: 'address'
+  id: 'address'
+  title: string
+  matchedRanges?: ReadonlyArray<MatchRange>
+}
+
+export interface ShowAllRow {
+  kind: 'more'
+  id: 'more'
+  title: string
+  matchedRanges?: ReadonlyArray<MatchRange>
+}
+
+export type LinkRow = Suggestion | AddressRow | ShowAllRow
+
+/** A `null` label draws its rows with no group heading. */
+export interface LinkGroup {
+  label: string | null
+  rows: LinkRow[]
+}
+
+export interface LinkGroupsArgs extends FilterResult {
+  /** What the user typed in the URL field; `''` until they type. */
+  query: string
+  /** The selected words of a new link; `''` otherwise. */
+  words: string
+  showAll: boolean
+  /** Server search hits outside the warm list: they can match, but are not browsed. */
+  searchedDocuments?: DocumentSuggestion[]
+}
+
 export interface FilterArgs {
   query: string
   headings: HeadingSuggestion[]
@@ -57,29 +91,27 @@ export interface FilterResult {
   bookmarks: BookmarkSuggestion[]
 }
 
-export type SuggestionPanel = 'collapsed' | 'browsing' | 'searching'
-
 export interface LinkSuggestionState {
-  panel: SuggestionPanel
   query: string
-  /** Highlight preference; resolved synchronously against live `totalRows` via `resolveHighlightIndex`. */
-  highlightIndex: number | null
-  /** No-ops BACK on mobile where the picker is always-on. */
-  defaultPanel: SuggestionPanel
+  /** False while the URL field still holds its opening value, so no row is picked for it. */
+  typed: boolean
+  /** The picked row's item key, so late results never move the pick (`resolveHighlightIndex`). */
+  highlightKey: string | null
 }
 
 export type LinkSuggestionAction =
-  | { type: 'EXPAND' }
-  | { type: 'BACK' }
   | { type: 'QUERY_CHANGE'; query: string }
-  | { type: 'SET_HIGHLIGHT'; index: number | null; totalRows: number }
-  | { type: 'HIGHLIGHT_NEXT'; totalRows: number }
-  | { type: 'HIGHLIGHT_PREV'; totalRows: number }
-  | { type: 'HIGHLIGHT_FIRST'; totalRows: number }
-  | { type: 'HIGHLIGHT_LAST'; totalRows: number }
+  | { type: 'POINTER_HIGHLIGHT'; key: string }
+  | { type: 'HIGHLIGHT_KEY'; key: string }
+  | { type: 'HIGHLIGHT_NEXT'; keys: readonly string[] }
+  | { type: 'HIGHLIGHT_PREV'; keys: readonly string[] }
+  | { type: 'HIGHLIGHT_FIRST'; keys: readonly string[] }
+  | { type: 'HIGHLIGHT_LAST'; keys: readonly string[] }
 
 export type HyperlinkMode = 'create' | 'edit'
 export type HyperlinkVariant = 'desktop' | 'mobile'
+
+export type LinkApplyError = 'not-a-link' | 'refused'
 
 export interface HyperlinkResult {
   href: string
@@ -90,10 +122,10 @@ export interface HyperlinkTargetSnapshot {
   headings: HeadingSuggestion[]
   documents: DocumentSuggestion[]
   bookmarks: BookmarkSuggestion[]
-  isLoading?: boolean
   isBookmarksLoading?: boolean
   isDocumentsLoading?: boolean
-  isError?: boolean
+  isBookmarksError?: boolean
+  isDocumentsError?: boolean
 }
 
 export interface HyperlinkEditorProps {
@@ -103,10 +135,11 @@ export interface HyperlinkEditorProps {
   initialHref: string
   initialText?: string
   validate?: (url: string) => boolean
-  defaultSuggestionsState: 'collapsed' | 'browsing'
   /** Optional in-memory target snapshot (bypasses live store/RPC queries; still runs `filterSuggestions`). */
   suggestionTargets?: HyperlinkTargetSnapshot
   onApply: (result: HyperlinkResult) => boolean | void
+  /** Edit mode only; `false` means the link could not be removed. */
+  onRemove?: () => boolean | void
   onBack?: () => void
   onClose: () => void
 }
@@ -114,75 +147,65 @@ export interface HyperlinkEditorProps {
 export interface UseHyperlinkSuggestionsArgs {
   editor: Editor
   query: string
-  /** When true, heading walks and remote RPCs are gated. */
-  disabled?: boolean
+  words: string
+  showAll: boolean
   /** Optional in-memory target snapshot (skips live heading walks and remote queries). */
   targets?: HyperlinkTargetSnapshot
 }
 
-export interface UseHyperlinkSuggestionsResult extends FilterResult {
-  isLoading: boolean
+export interface UseHyperlinkSuggestionsResult {
+  groups: LinkGroup[]
   isBookmarksLoading: boolean
   isDocumentsLoading: boolean
-  isError: boolean
+  isBookmarksError: boolean
+  isDocumentsError: boolean
+  retryBookmarks: () => void
+  retryDocuments: () => void
 }
 
-export interface HyperlinkEditorForm {
+export interface HyperlinkEditorForm extends UseHyperlinkSuggestionsResult {
   isDesktop: boolean
   isCreate: boolean
-  sheetTitle: string
   href: string
   text: string
-  showError: boolean
+  error: LinkApplyError | null
   inputRef: RefObject<HTMLTextAreaElement | null>
   textInputId: string
   errorId: string
   rowIdPrefix: string
-  panel: SuggestionPanel
   highlightIndex: number | null
-  headings: HeadingSuggestion[]
-  documents: DocumentSuggestion[]
-  bookmarks: BookmarkSuggestion[]
-  isLoading: boolean
-  isBookmarksLoading: boolean
-  isDocumentsLoading: boolean
-  listboxMounted: boolean
   listboxId: string
   activeRowId: string | undefined
   commitHref: (value: string) => void
-  applyPicked: (s: Suggestion) => void
+  applyRow: (row: LinkRow) => void
+  remove: (() => void) | undefined
   handleSubmit: (event: FormEvent) => void
   handleKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void
   setText: (value: string) => void
-  expand: () => void
-  back: () => void
-  setHighlight: (index: number | null) => void
+  setHighlight: (index: number) => void
   variant: HyperlinkVariant
 }
 
 export interface SuggestionRowProps {
   id: string
   index: number
-  suggestion: Suggestion
+  row: LinkRow
   selected: boolean
-  onPick: (s: Suggestion) => void
-  onHover?: (index: number) => void
-  rowPadClass: string
-  rowInsetPx: number
+  onPick: (row: LinkRow) => void
+  onPointerMove?: (index: number, event: MouseEvent) => void
+  variant: HyperlinkVariant
 }
 
 export interface HyperlinkSuggestionsProps {
-  panel: SuggestionPanel
-  headings: HeadingSuggestion[]
-  documents: DocumentSuggestion[]
-  bookmarks: BookmarkSuggestion[]
+  groups: LinkGroup[]
   highlightIndex: number | null
-  isLoading: boolean
-  isBookmarksLoading?: boolean
-  isDocumentsLoading?: boolean
-  onPick: (s: Suggestion) => void
-  onExpand: () => void
-  onBack?: () => void
+  isBookmarksLoading: boolean
+  isDocumentsLoading: boolean
+  isBookmarksError?: boolean
+  isDocumentsError?: boolean
+  onRetryBookmarks?: () => void
+  onRetryDocuments?: () => void
+  onPick: (row: LinkRow) => void
   onRowHover: (index: number) => void
   rowIdPrefix: string
   variant?: HyperlinkVariant

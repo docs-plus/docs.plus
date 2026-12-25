@@ -3,6 +3,7 @@ import type { EditorState } from '@tiptap/pm/state'
 import { yUndoPluginKey } from '@tiptap/y-tiptap'
 
 import { readActiveMarksAt } from '../extensions/boundedInlineMarks'
+import { retireSlashHint } from '../placeholders/buildBreadcrumbPlaceholder'
 import { isPrecededBySpace, isSlashEditorEditable, readSlashContext } from './context'
 import { recordRecentSlashItem } from './ranking'
 import type { SlashContext, SlashItem } from './types'
@@ -53,6 +54,8 @@ export function executeSlashItem(editor: Editor, range: Range, item: SlashItem):
   // resurrects an exited mark from `nodeBefore`.
   const preservedMarks = item.inline ? readActiveMarksAt(editor.state, validRange.to) : null
 
+  // Before the edit, so the placeholder that this pick draws already drops the hint.
+  retireSlashHint()
   stopUndoCapture(editor)
   try {
     const deleteChain = editor

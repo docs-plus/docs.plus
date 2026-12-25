@@ -148,6 +148,10 @@ describe('Slash menu (desktop)', () => {
     withEditor((editor) => cy.wrap(editor.state.doc.childCount).as('blocks'))
     cy.get(EDITOR).realType('/')
     cy.get('[data-slash-item="heading2"]').should('not.exist')
+    cy.get('[data-slash-item="blockquote"]').should('not.exist')
+    // Turn into: Normal text, Subtitle, Heading 1, Heading 3.
+    cy.realPress('ArrowDown')
+    cy.realPress('ArrowDown')
     cy.realPress('ArrowDown')
     cy.get(`${OPTION}[aria-selected="true"]`).find(OPTION_LABEL).should('have.text', 'Heading 3')
     cy.get(EDITOR).should('have.attr', 'aria-activedescendant', 'slash-menu-option-heading3')
@@ -182,13 +186,12 @@ describe('Slash menu (desktop)', () => {
     caretBlock((block) => expect(block.textContent).to.eq(''))
   })
 
-  it('Link to a section opens hyperlink create with heading suggestions', () => {
+  it('Link opens hyperlink create with heading suggestions', () => {
     startIn('<h1>Doc</h1><h2>Target Heading</h2><p></p>')
     cy.get(EDITOR).realType('/link')
-    cy.get(OPTION).first().find(OPTION_LABEL).should('have.text', 'Link to a section')
+    cy.get(OPTION).first().find(OPTION_LABEL).should('have.text', 'Link')
     cy.realPress('Enter')
     cy.get('[data-testid="hyperlink-create-popover"]').should('be.visible')
-    cy.get('[data-testid="hyperlink-suggestions-expand"]').click()
     cy.get('[data-testid="hyperlink-suggestion-row"][data-suggestion-kind="heading"]').should(
       'contain',
       'Target Heading'
@@ -412,6 +415,53 @@ describe('Slash menu (desktop)', () => {
       expect(block.type.name).to.eq('paragraph')
       expect(block.textContent).to.eq('/h3')
     })
+  })
+
+  it('opens Text color from its row, moves through the swatches, and goes back', () => {
+    startIn('<h1>Doc</h1><p></p>')
+    cy.get(EDITOR).realType('/')
+    cy.get('[data-testid="slash-menu-footer"]').should('contain', 'Type to filter')
+    cy.get('[data-slash-item="textColorMenu"]').click()
+    cy.get('[data-testid="slash-menu-back"]').should('be.visible')
+    cy.get(OPTION).should('have.length', 9)
+
+    // ← on the first swatch goes back, and → opens the grid again.
+    cy.realPress('ArrowLeft')
+    cy.get(`${OPTION}[aria-selected="true"]`).find(OPTION_LABEL).should('have.text', 'Text color')
+    cy.realPress('ArrowRight')
+    cy.realPress('ArrowRight')
+    cy.realPress('ArrowRight')
+    cy.get(EDITOR).should('have.attr', 'aria-activedescendant', 'slash-menu-option-textColor-red')
+    cy.realPress('Enter')
+    cy.get(MENU).should('not.exist')
+    cy.get(EDITOR).realType('warm')
+    cy.get(`${EDITOR} [data-text-color="red"]`).should('have.text', 'warm')
+  })
+
+  it('selects a typed match with Tab, and bolds the matched letters', () => {
+    startIn('<h1>Doc</h1><p></p>')
+    cy.get(EDITOR).realType('/tas')
+    cy.get(OPTION).first().find(`${OPTION_LABEL} .font-bold`).should('have.text', 'Tas')
+    cy.realPress('Tab')
+    cy.get(MENU).should('not.exist')
+    caretBlock((block) => expect(block.textContent).to.eq(''))
+    cy.get(`${EDITOR} ul[data-type="taskList"]`).should('exist')
+  })
+
+  it('shows a blocked command disabled, and No results leaves Enter alone', () => {
+    startIn('<h1>Doc</h1><p></p>')
+    cy.get(EDITOR).realType('/addrow')
+    cy.get(OPTION).first().should('have.attr', 'aria-disabled', 'true')
+    cy.get(OPTION).first().should('contain', 'Not in a table')
+    cy.get('[data-testid="slash-menu-footer"]').should('not.exist')
+    cy.realPress('Escape')
+
+    cy.realPress('Enter')
+    cy.get(EDITOR).realType('/xyz')
+    cy.get(MENU).should('contain', 'No results for "xyz"')
+    cy.realPress('Enter')
+    caretBlock((block) => expect(block.textContent).to.eq(''))
+    cy.get(EDITOR).should('contain', '/xyz')
   })
 
   it('does not open under the Editing lock', () => {

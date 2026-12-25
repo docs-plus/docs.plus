@@ -12,8 +12,15 @@ import {
   useState
 } from 'react'
 
-import type { HyperlinkEditorForm, HyperlinkEditorProps, Suggestion } from '../types'
+import type {
+  HyperlinkEditorForm,
+  HyperlinkEditorProps,
+  LinkApplyError,
+  LinkRow,
+  Suggestion
+} from '../types'
 import { isUrlShaped } from './filterSuggestions'
+import { rowKey } from './linkGroups'
 import {
   initialLinkSuggestionState,
   linkSuggestionStateReducer,
@@ -23,6 +30,17 @@ import { useHyperlinkSuggestions } from './useHyperlinkSuggestions'
 
 // About one second at 60 Hz, longer than the sheet's open tween.
 const MOBILE_AUTOFOCUS_MAX_FRAMES = 60
+// The words become a `?title=` search, so a long passage must not reach a URL or access logs.
+const MAX_SEARCH_WORDS_LENGTH = 80
+
+/** What a new link starts with: a selected address fills URL, selected words fill Link text. */
+function readSelection(editor: HyperlinkEditorProps['editor']) {
+  const { from, to, empty } = editor.state.selection
+  const selected = empty ? '' : editor.state.doc.textBetween(from, to, ' ').trim()
+  const isAddress = isUrlShaped(selected)
+  const searchable = !isAddress && selected.length <= MAX_SEARCH_WORDS_LENGTH
+  return { text: selected, href: isAddress ? selected : '', words: searchable ? selected : '' }
+}
 
 export function useHyperlinkEditorForm({
   mode,
@@ -32,15 +50,27 @@ export function useHyperlinkEditorForm({
   initialText,
   validate,
   onApply,
+  onRemove,
   onClose,
-  defaultSuggestionsState,
   suggestionTargets
 }: HyperlinkEditorProps): HyperlinkEditorForm {
-  const [href, setHref] = useState(initialHref)
-  const [text, setText] = useState(initialText ?? '')
-  const [showError, setShowError] = useState(false)
-  // An unchanged Text field sends nothing, so a co-editor's new link text survives.
-  const editText = text !== (initialText ?? '') ? text : undefined
+  const isCreate = mode === 'create'
+  const [opening] = useState(() => {
+    const selection = isCreate ? readSelection(editor) : null
+    return {
+      href: initialHref || (selection?.href ?? ''),
+      text: selection?.text ?? initialText ?? '',
+      words: selection?.words ?? ''
+    }
+  })
+  const [href, setHref] = useState(opening.href)
+  const [text, setText] = useState(opening.text)
+  const [error, setError] = useState<LinkApplyError | null>(null)
+  const [showAll, setShowAll] = useState(false)
+  // An unchanged Text field sends nothing: a co-editor's new link text, or the selection's
+  // own formatting, survives.
+  const changedText = text !== opening.text ? text : undefined
+  const createText = changedText?.trim() ? changedText : undefined
 
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const textInputId = useId()
@@ -49,48 +79,56 @@ export function useHyperlinkEditorForm({
 
   const [suggestionState, dispatch] = useReducer(
     linkSuggestionStateReducer,
-    { defaultPanel: defaultSuggestionsState },
+    { query: opening.href },
     initialLinkSuggestionState
   )
+  const query = suggestionState.typed ? href : ''
 
-  const suggestionsHidden = suggestionState.panel === 'collapsed'
+  const suggestions = useHyperlinkSuggestions({
+    editor,
+    query,
+    words: opening.words,
+    showAll,
+    targets: suggestionTargets
+  })
 
-  const { headings, documents, bookmarks, isLoading, isBookmarksLoading, isDocumentsLoading } =
-    useHyperlinkSuggestions({
-      editor,
-      query: href,
-      disabled: suggestionsHidden,
-      targets: suggestionTargets
-    })
+  const rows = useMemo(() => suggestions.groups.flatMap((g) => g.rows), [suggestions.groups])
+  const keys = useMemo(() => rows.map(rowKey), [rows])
+  const highlightIndex = resolveHighlightIndex(suggestionState, keys)
+  const pointerPickRef = useRef(false)
+  const keysBeforeShowAllRef = useRef<Set<string> | null>(null)
 
-  const totalRows = headings.length + documents.length + bookmarks.length
-  const highlightIndex = resolveHighlightIndex(suggestionState, totalRows)
-
-  const flat = useMemo<Suggestion[]>(
-    () => [...headings, ...documents, ...bookmarks],
-    [headings, documents, bookmarks]
-  )
-
-  const expand = useCallback(() => dispatch({ type: 'EXPAND' }), [])
-  const back = useCallback(() => dispatch({ type: 'BACK' }), [])
   const setHighlight = useCallback(
-    (index: number | null) => dispatch({ type: 'SET_HIGHLIGHT', index, totalRows }),
-    [totalRows]
+    (index: number) => {
+      pointerPickRef.current = true
+      dispatch({ type: 'POINTER_HIGHLIGHT', key: keys[index] })
+    },
+    [keys]
   )
 
-  const commitHref = useCallback(
-    (value: string) => {
-      setHref(value)
-      dispatch({ type: 'QUERY_CHANGE', query: value })
-      if (showError) setShowError(false)
-    },
-    [showError]
-  )
+  // A keyboard "Show all" moves the pick to the first row it revealed.
+  useEffect(() => {
+    const before = keysBeforeShowAllRef.current
+    if (!before) return
+    keysBeforeShowAllRef.current = null
+    const revealed = keys.find((key) => !before.has(key))
+    if (revealed) dispatch({ type: 'HIGHLIGHT_KEY', key: revealed })
+  }, [keys])
+
+  const commitHref = useCallback((value: string) => {
+    setHref(value)
+    pointerPickRef.current = false
+    dispatch({ type: 'QUERY_CHANGE', query: value })
+    setError(null)
+  }, [])
+
+  // A prefilled address is selected, so typing replaces it.
+  const selectOnOpen = isCreate ? opening.href !== initialHref : Boolean(initialHref)
 
   useEffect(() => {
     if (variant !== 'mobile') {
       inputRef.current?.focus()
-      if (mode === 'edit' && initialHref) inputRef.current?.select()
+      if (selectOnOpen) inputRef.current?.select()
       return
     }
     // The sheet root stays `visibility: hidden` until its open tween moves it, and focus() fails
@@ -102,28 +140,27 @@ export function useHyperlinkEditorForm({
       if (!input) return
       input.focus()
       if (document.activeElement === input) {
-        if (mode === 'edit' && initialHref) input.select()
+        if (selectOnOpen) input.select()
       } else if (++frames < MOBILE_AUTOFOCUS_MAX_FRAMES) {
         rafId = requestAnimationFrame(focusField)
       }
     }
     rafId = requestAnimationFrame(focusField)
     return () => cancelAnimationFrame(rafId)
-  }, [variant, mode, initialHref])
+  }, [variant, selectOnOpen])
 
   const applyTyped = useCallback(() => {
     const link = toStoredLink(href, { customValidator: validate })
     if (!link) {
-      setShowError(true)
+      setError('not-a-link')
       return
     }
-    const normalized = normalizeHref(link)
-    const applied =
-      mode === 'edit'
-        ? onApply({ href: normalized, text: editText })
-        : onApply({ href: normalized })
-    if (applied === false) setShowError(true)
-  }, [href, validate, mode, editText, onApply])
+    const applied = onApply({
+      href: normalizeHref(link),
+      text: isCreate ? createText : changedText
+    })
+    if (applied === false) setError('refused')
+  }, [href, validate, isCreate, createText, changedText, onApply])
 
   const applyPicked = useCallback(
     (s: Suggestion) => {
@@ -134,61 +171,63 @@ export function useHyperlinkEditorForm({
             ? { kind: 'document', slug: s.slug }
             : { kind: 'chat', linkId: s.channelId, messageId: s.messageId }
       )
-      if (mode === 'edit') {
-        if (onApply({ href: pickedHref, text: editText }) === false) setShowError(true)
-        return
-      }
+      // A new link with nothing selected takes the typed Link text, else the target's title.
       const hasSelection = !editor.state.selection.empty
-      if (onApply({ href: pickedHref, text: hasSelection ? undefined : s.title }) === false) {
-        setShowError(true)
-      }
+      const nextText = !isCreate ? changedText : hasSelection ? createText : (createText ?? s.title)
+      if (onApply({ href: pickedHref, text: nextText }) === false) setError('refused')
     },
-    [editor, mode, onApply, editText]
+    [editor, isCreate, onApply, createText, changedText]
   )
+
+  const applyRow = useCallback(
+    (row: LinkRow) => {
+      if (row.kind === 'more') setShowAll(true)
+      else if (row.kind === 'address') applyTyped()
+      else applyPicked(row)
+    },
+    [applyTyped, applyPicked]
+  )
+
+  const highlighted = highlightIndex === null ? undefined : rows[highlightIndex]
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault()
-    if (highlightIndex !== null) {
-      const picked = flat[highlightIndex]
-      if (picked) {
-        applyPicked(picked)
-        return
-      }
-    }
-    applyTyped()
+    // "Show all" is not a target, so Apply ignores it and links the address.
+    if (highlighted && highlighted.kind !== 'more') applyRow(highlighted)
+    else applyTyped()
   }
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    pointerPickRef.current = false
+    // Home and End stay with the caret unless they have a picked row to move.
+    const movesPick = highlightIndex !== null && !isUrlShaped(href)
     if (event.key === 'ArrowDown') {
       event.preventDefault()
-      if (suggestionState.panel === 'collapsed') {
-        expand()
-      } else {
-        dispatch({ type: 'HIGHLIGHT_NEXT', totalRows })
-      }
+      dispatch({ type: 'HIGHLIGHT_NEXT', keys })
     } else if (event.key === 'ArrowUp') {
       event.preventDefault()
-      if (suggestionState.panel !== 'collapsed') {
-        dispatch({ type: 'HIGHLIGHT_PREV', totalRows })
-      }
-    } else if (event.key === 'Home' && suggestionState.panel !== 'collapsed') {
+      dispatch({ type: 'HIGHLIGHT_PREV', keys })
+    } else if (event.key === 'Home' && movesPick) {
       event.preventDefault()
-      dispatch({ type: 'HIGHLIGHT_FIRST', totalRows })
-    } else if (event.key === 'End' && suggestionState.panel !== 'collapsed') {
+      dispatch({ type: 'HIGHLIGHT_FIRST', keys })
+    } else if (event.key === 'End' && movesPick) {
       event.preventDefault()
-      dispatch({ type: 'HIGHLIGHT_LAST', totalRows })
+      dispatch({ type: 'HIGHLIGHT_LAST', keys })
     } else if (event.key === 'Enter') {
       if (event.nativeEvent.isComposing) return
       event.preventDefault()
-      if (href.trim() || highlightIndex !== null) {
+      if (highlighted?.kind === 'more') {
+        keysBeforeShowAllRef.current = new Set(keys)
+        setShowAll(true)
+      } else if (href.trim() || highlighted) {
         event.currentTarget.form?.requestSubmit()
       }
     } else if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
-      // Max 2 steps: 1st clears an active non-URL search query & highlight; 2nd closes.
-      // Browsing, collapsed, empty, or typed-URL input closes on the 1st Escape.
-      if (suggestionState.panel === 'searching' && href.trim().length > 0 && !isUrlShaped(href)) {
+      // Max 2 steps: 1st clears a typed search query and its pick; 2nd closes.
+      // An untouched, empty or typed-address field closes on the 1st Escape.
+      if (query.trim().length > 0 && !isUrlShaped(query)) {
         commitHref('')
       } else {
         onClose()
@@ -196,44 +235,42 @@ export function useHyperlinkEditorForm({
     }
   }
 
-  const isDesktop = variant === 'desktop'
-  const isCreate = mode === 'create'
-  const sheetTitle = isCreate ? 'Add link' : 'Edit link'
+  const remove = onRemove
+    ? () => {
+        if (onRemove() === false) setError('refused')
+      }
+    : undefined
 
-  const listboxMounted = suggestionState.panel !== 'collapsed'
+  const isDesktop = variant === 'desktop'
   const listboxId = `${rowIdPrefix}-listbox`
-  const activeRowId =
-    listboxMounted && highlightIndex !== null ? `${rowIdPrefix}-row-${highlightIndex}` : undefined
+  const activeRowId = highlightIndex !== null ? `${rowIdPrefix}-row-${highlightIndex}` : undefined
+
+  // Not for a pointer pick: scrolling under the pointer would pull the next row beneath it.
+  useEffect(() => {
+    if (!activeRowId || pointerPickRef.current) return
+    document.getElementById(activeRowId)?.scrollIntoView?.({ block: 'nearest' })
+  }, [activeRowId])
 
   return {
+    ...suggestions,
     isDesktop,
     isCreate,
-    sheetTitle,
     href,
     text,
-    showError,
+    error,
     inputRef,
     textInputId,
     errorId,
     rowIdPrefix,
-    panel: suggestionState.panel,
     highlightIndex,
-    headings,
-    documents,
-    bookmarks,
-    isLoading,
-    isBookmarksLoading,
-    isDocumentsLoading,
-    listboxMounted,
     listboxId,
     activeRowId,
     commitHref,
-    applyPicked,
+    applyRow,
+    remove,
     handleSubmit,
     handleKeyDown,
     setText,
-    expand,
-    back,
     setHighlight,
     variant
   }

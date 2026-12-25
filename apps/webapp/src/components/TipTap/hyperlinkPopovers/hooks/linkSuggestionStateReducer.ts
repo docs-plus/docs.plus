@@ -1,108 +1,60 @@
-import type { LinkSuggestionAction, LinkSuggestionState, SuggestionPanel } from '../types'
+import type { LinkSuggestionAction, LinkSuggestionState } from '../types'
 import { isUrlShaped } from './filterSuggestions'
 
-/** Auto-highlight row 0 while actively searching with a non-URL query and >= 1 match. */
-function shouldAutoHighlightFirst(
-  panel: SuggestionPanel,
-  query: string,
-  totalRows: number
-): boolean {
-  return panel === 'searching' && totalRows > 0 && !isUrlShaped(query)
-}
-
 export function initialLinkSuggestionState(args: {
-  defaultPanel: SuggestionPanel
+  /** The URL field's opening value; an address there beats a row under the pointer. */
+  query?: string
 }): LinkSuggestionState {
-  return {
-    panel: args.defaultPanel,
-    query: '',
-    highlightIndex: null,
-    defaultPanel: args.defaultPanel
-  }
+  return { query: args.query ?? '', typed: false, highlightKey: null }
 }
 
 /**
- * Synchronously resolves the effective active row index against live `totalRows`
- * so filtering, async loads, and row shrinkage never suffer a 1-frame `useEffect` lag.
+ * Synchronously resolves the active row index against the live item keys, so filtering,
+ * async loads and row shrinkage never lag a frame or move the pick to another item.
+ * Typed text picks row 0; for a typed address that row is the address itself.
  */
 export function resolveHighlightIndex(
   state: LinkSuggestionState,
-  totalRows: number
+  keys: readonly string[]
 ): number | null {
-  if (totalRows <= 0) return null
-  if (state.highlightIndex !== null && state.highlightIndex < totalRows) {
-    return state.highlightIndex
-  }
-  return state.highlightIndex !== null &&
-    shouldAutoHighlightFirst(state.panel, state.query, totalRows)
-    ? 0
-    : null
+  const picked = state.highlightKey === null ? -1 : keys.indexOf(state.highlightKey)
+  if (picked >= 0) return picked
+  return keys.length > 0 && state.typed && state.query.trim() !== '' ? 0 : null
 }
+
+const withHighlight = (state: LinkSuggestionState, highlightKey: string): LinkSuggestionState =>
+  highlightKey === state.highlightKey ? state : { ...state, highlightKey }
 
 export function linkSuggestionStateReducer(
   state: LinkSuggestionState,
   action: LinkSuggestionAction
 ): LinkSuggestionState {
   switch (action.type) {
-    case 'EXPAND':
-      return state.panel === 'collapsed' ? { ...state, panel: 'browsing' } : state
+    case 'QUERY_CHANGE':
+      return { query: action.query, typed: true, highlightKey: null }
 
-    case 'BACK':
-      // Mobile has no "above" panel; collapsing isn't meaningful.
-      if (state.defaultPanel === 'browsing') return state
-      return { ...state, panel: 'collapsed', highlightIndex: null }
+    case 'POINTER_HIGHLIGHT':
+      // A typed address wins over the pointer; only a key can pick a row against it.
+      return isUrlShaped(state.query) ? state : withHighlight(state, action.key)
 
-    case 'QUERY_CHANGE': {
-      // Empty query → 'browsing' (unfiltered list stays visible);
-      // typing → 'searching'. Non-URL searches arm highlight preference at row 0,
-      // which `resolveHighlightIndex` activates synchronously whenever `totalRows > 0`.
-      const next: SuggestionPanel = action.query.trim() === '' ? 'browsing' : 'searching'
-      const highlightIndex = next === 'searching' && !isUrlShaped(action.query) ? 0 : null
-      if (
-        action.query === state.query &&
-        state.panel === next &&
-        state.highlightIndex === highlightIndex
-      ) {
-        return state
-      }
-      return { ...state, query: action.query, panel: next, highlightIndex }
-    }
+    case 'HIGHLIGHT_KEY':
+      return withHighlight(state, action.key)
 
-    case 'SET_HIGHLIGHT': {
-      // Direct seek used by mouse hover; clamp into [0, totalRows) or null.
-      if (action.index === null) {
-        return state.highlightIndex === null ? state : { ...state, highlightIndex: null }
-      }
-      if (action.totalRows <= 0) return state
-      const clamped = Math.max(0, Math.min(action.index, action.totalRows - 1))
-      return clamped === state.highlightIndex ? state : { ...state, highlightIndex: clamped }
-    }
-
-    case 'HIGHLIGHT_NEXT': {
-      if (action.totalRows <= 0) return state
-      const current = resolveHighlightIndex(state, action.totalRows)
-      const next = current === null ? 0 : (current + 1) % action.totalRows
-      return next === state.highlightIndex ? state : { ...state, highlightIndex: next }
-    }
-
+    case 'HIGHLIGHT_NEXT':
     case 'HIGHLIGHT_PREV': {
-      if (action.totalRows <= 0) return state
-      const current = resolveHighlightIndex(state, action.totalRows)
-      const next =
-        current === null
-          ? action.totalRows - 1
-          : (current - 1 + action.totalRows) % action.totalRows
-      return next === state.highlightIndex ? state : { ...state, highlightIndex: next }
+      const total = action.keys.length
+      if (total === 0) return state
+      const current = resolveHighlightIndex(state, action.keys)
+      const step = action.type === 'HIGHLIGHT_NEXT' ? 1 : -1
+      const from = current ?? (step === 1 ? -1 : total)
+      return withHighlight(state, action.keys[(from + step + total) % total])
     }
 
     case 'HIGHLIGHT_FIRST':
-      if (action.totalRows <= 0) return state
-      return state.highlightIndex === 0 ? state : { ...state, highlightIndex: 0 }
-
     case 'HIGHLIGHT_LAST': {
-      if (action.totalRows <= 0) return state
-      const last = action.totalRows - 1
-      return state.highlightIndex === last ? state : { ...state, highlightIndex: last }
+      if (action.keys.length === 0) return state
+      const index = action.type === 'HIGHLIGHT_FIRST' ? 0 : action.keys.length - 1
+      return withHighlight(state, action.keys[index])
     }
   }
 }

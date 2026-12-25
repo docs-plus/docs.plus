@@ -90,12 +90,8 @@ export function buildLinkPreviewActions({
           editor,
           initialHref: href,
           initialText: getHyperlinkDisplayText(editor, { nodePos: currentPos, link, href }),
-          onSubmit: (result) => {
-            const pos = liveNodePos()
-            return (
-              pos !== undefined && applyEdit({ editor, nodePos: pos, expectedHref: href }, result)
-            )
-          },
+          onSubmit: (result) => applyEdit({ editor, link, nodePos, expectedHref: href }, result),
+          onRemove: () => removeHyperlinkAtPos({ editor, link, nodePos, expectedHref: href }),
           onBack: () =>
             switchSheet('linkPreview', {
               href,
@@ -113,8 +109,7 @@ export function buildLinkPreviewActions({
       icon: <Icons.unlink size={ICON_SIZE} />,
       danger: true,
       onClick: () => {
-        const pos = liveNodePos()
-        if (pos !== undefined) removeHyperlinkAtPos({ editor, nodePos: pos, expectedHref: href })
+        removeHyperlinkAtPos({ editor, link, nodePos, expectedHref: href })
         closeSheet()
       }
     }

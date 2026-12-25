@@ -58,6 +58,7 @@ import { HeadingJoinGuard } from './headingJoinGuard'
 import { getHyperlinkPopoverConfig } from './hyperlinkPopovers/getHyperlinkPopoverConfig'
 import { padNavigate } from './hyperlinkPopovers/hrefEventHandler'
 import { padHovercard } from './hyperlinkPopovers/padHovercard'
+import { PadLinkShortcut } from './hyperlinkPopovers/padLinkShortcut'
 import { padPasteTitle } from './hyperlinkPopovers/padPasteTitle'
 import { LegacyLink } from './legacyLink'
 import { ListGapJoin } from './listGapJoin'
@@ -238,6 +239,7 @@ const Editor = ({
       // Live pad only, so /editor and history never fetch.
       pasteTitle: provider ? padPasteTitle : undefined
     }),
+    PadLinkShortcut,
     HyperMultimediaKit.configure({
       Image: {
         inline: true,

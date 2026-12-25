@@ -37,12 +37,12 @@ const emptyTargets = (): HyperlinkTargetSnapshot => ({
   bookmarks: []
 })
 
-const makeFakeEditor = (selectionEmpty = true): any => {
+const makeFakeEditor = (selectionEmpty = true, selected = 'some words'): any => {
   const editor: any = {
     isDestroyed: false,
     state: {
-      doc: { content: { childCount: 0 } },
-      selection: { empty: selectionEmpty }
+      doc: { content: { childCount: 0 }, textBetween: () => selected },
+      selection: { empty: selectionEmpty, from: 1, to: 1 + selected.length }
     },
     on: () => undefined,
     off: () => undefined,
@@ -90,24 +90,22 @@ const renderWithClient = (ui: React.ReactElement) => {
 }
 
 describe('<HyperlinkEditor>', () => {
-  it('renders the URL input with search-discoverable placeholder in create mode', () => {
+  it('opens the create form with Link text, URL and the list in view', () => {
     renderWithClient(
       <HyperlinkEditor
         mode="create"
         variant="desktop"
         editor={makeFakeEditor()}
         initialHref=""
-        defaultSuggestionsState="collapsed"
         suggestionTargets={emptyTargets()}
         onApply={() => undefined}
         onClose={() => undefined}
       />
     )
     expect(screen.getByRole('button', { name: /^apply$/i })).toBeInTheDocument()
-    expect(screen.queryByLabelText(/^text$/i)).not.toBeInTheDocument()
-    expect(
-      screen.getByPlaceholderText('Paste link or search headings, docs, bookmarks…')
-    ).toBeInTheDocument()
+    expect(screen.getByLabelText('Link text')).toHaveValue('')
+    expect(screen.getByPlaceholderText('Paste a link or search')).toBeInTheDocument()
+    expect(screen.getByRole('listbox')).toBeInTheDocument()
   })
 
   it('renders both URL and Text inputs in edit mode', () => {
@@ -118,7 +116,6 @@ describe('<HyperlinkEditor>', () => {
         editor={makeFakeEditor()}
         initialHref="https://example.com"
         initialText="Example"
-        defaultSuggestionsState="collapsed"
         suggestionTargets={emptyTargets()}
         onApply={() => undefined}
         onClose={() => undefined}
@@ -141,7 +138,6 @@ describe('<HyperlinkEditor>', () => {
         variant="desktop"
         editor={makeFakeEditor(true)}
         initialHref=""
-        defaultSuggestionsState="collapsed"
         suggestionTargets={targets}
         onApply={onApply}
         onClose={() => undefined}
@@ -178,7 +174,6 @@ describe('<HyperlinkEditor>', () => {
         variant="desktop"
         editor={makeFakeEditor(false)}
         initialHref=""
-        defaultSuggestionsState="collapsed"
         suggestionTargets={targets}
         onApply={onApply}
         onClose={() => undefined}
@@ -188,9 +183,11 @@ describe('<HyperlinkEditor>', () => {
     const input = screen.getByTestId('hyperlink-editor-url')
     fireEvent.change(input, { target: { value: 'example.com' } })
 
-    for (const row of screen.getAllByTestId('hyperlink-suggestion-row')) {
-      expect(row).toHaveAttribute('aria-selected', 'false')
-    }
+    const [address, ...matches] = screen.getAllByRole('option')
+    expect(address).toHaveTextContent('Link to https://example.com')
+    expect(address).toHaveAttribute('aria-selected', 'true')
+    expect(matches).toHaveLength(1)
+    expect(matches[0]).toHaveAttribute('aria-selected', 'false')
 
     fireEvent.keyDown(input, { key: 'Enter' })
 
@@ -222,7 +219,6 @@ describe('<HyperlinkEditor>', () => {
         variant="desktop"
         editor={makeFakeEditor(true)}
         initialHref=""
-        defaultSuggestionsState="collapsed"
         suggestionTargets={targets}
         onApply={onApply}
         onClose={() => undefined}
@@ -230,8 +226,7 @@ describe('<HyperlinkEditor>', () => {
     )
 
     const input = screen.getByTestId('hyperlink-editor-url')
-    // 1st ArrowDown expands; 2nd selects heading[0]; 3rd selects document[0].
-    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    // 1st ArrowDown selects heading[0]; 2nd selects document[0].
     fireEvent.keyDown(input, { key: 'ArrowDown' })
     fireEvent.keyDown(input, { key: 'ArrowDown' })
     fireEvent.keyDown(input, { key: 'Enter' })
@@ -257,7 +252,6 @@ describe('<HyperlinkEditor>', () => {
           variant="desktop"
           editor={makeFakeEditor()}
           initialHref=""
-          defaultSuggestionsState="collapsed"
           suggestionTargets={targets}
           onApply={() => undefined}
           onClose={onClose}
@@ -297,7 +291,6 @@ describe('<HyperlinkEditor>', () => {
         variant="desktop"
         editor={makeFakeEditor()}
         initialHref=""
-        defaultSuggestionsState="collapsed"
         suggestionTargets={emptyTargets()}
         onApply={() => undefined}
         onClose={onClose}
@@ -330,7 +323,6 @@ describe('<HyperlinkEditor>', () => {
           variant="desktop"
           editor={makeFakeEditor()}
           initialHref=""
-          defaultSuggestionsState="collapsed"
           suggestionTargets={emptyTargets()}
           onApply={() => undefined}
           onClose={onClose}
@@ -381,7 +373,6 @@ describe('<HyperlinkEditor>', () => {
         variant="desktop"
         editor={editor}
         initialHref=""
-        defaultSuggestionsState="browsing"
         onApply={() => undefined}
         onClose={() => undefined}
       />
@@ -390,7 +381,7 @@ describe('<HyperlinkEditor>', () => {
     const initialLabels = screen
       .getAllByTestId('hyperlink-suggestion-row')
       .map((row) => row.textContent)
-    expect(initialLabels).toEqual(['Doc Title', 'Setup', 'Conclusion'])
+    expect(initialLabels).toEqual(['Doc Title', 'Setupin Doc Title', 'Conclusion'])
 
     // Zero-width text insertion inside an existing heading refreshes via transactionRequiresTocRebuild.
     const setupTextStart =
@@ -407,7 +398,7 @@ describe('<HyperlinkEditor>', () => {
     const updatedLabels = screen
       .getAllByTestId('hyperlink-suggestion-row')
       .map((row) => row.textContent)
-    expect(updatedLabels).toEqual(['Doc Title', 'Setup Guide', 'Conclusion'])
+    expect(updatedLabels).toEqual(['Doc Title', 'Setup Guidein Doc Title', 'Conclusion'])
   })
 
   it('ignores Enter while an IME composition is active', () => {
@@ -418,7 +409,6 @@ describe('<HyperlinkEditor>', () => {
         variant="desktop"
         editor={makeFakeEditor(true)}
         initialHref=""
-        defaultSuggestionsState="collapsed"
         suggestionTargets={{
           ...emptyTargets(),
           documents: [{ kind: 'document', id: 'd1', slug: 'q3-roadmap', title: 'Q3 Roadmap' }]
@@ -431,5 +421,177 @@ describe('<HyperlinkEditor>', () => {
     fireEvent.change(input, { target: { value: 'roadmap' } })
     fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
     expect(onApply).not.toHaveBeenCalled()
+  })
+})
+
+describe('<HyperlinkEditor> picks and messages', () => {
+  const bookmark = {
+    kind: 'bookmark' as const,
+    id: 'b1',
+    title: 'Pinned note',
+    messageId: 'm1',
+    channelId: 'c1',
+    archived: false,
+    createdAt: ''
+  }
+  const editorUi = (targets: HyperlinkTargetSnapshot, onApply = jest.fn()) => (
+    <HyperlinkEditor
+      mode="create"
+      variant="desktop"
+      editor={makeFakeEditor(true)}
+      initialHref=""
+      suggestionTargets={targets}
+      onApply={onApply}
+      onClose={() => undefined}
+    />
+  )
+  const urlField = () => screen.getByTestId('hyperlink-editor-url')
+
+  it('keeps the picked bookmark when documents load late, and scrolls it into view', () => {
+    const scrollIntoView = jest.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
+    const onApply = jest.fn()
+    const client = new QueryClient()
+    const tree = (targets: HyperlinkTargetSnapshot) => (
+      <QueryClientProvider client={client}>{editorUi(targets, onApply)}</QueryClientProvider>
+    )
+    const { rerender } = render(tree({ ...emptyTargets(), bookmarks: [bookmark] }))
+
+    fireEvent.keyDown(urlField(), { key: 'ArrowDown' })
+    expect(scrollIntoView.mock.contexts.at(-1)).toBe(screen.getByRole('option'))
+
+    rerender(
+      tree({
+        ...emptyTargets(),
+        documents: [{ kind: 'document', id: 'd1', slug: 'spec', title: 'Spec Doc' }],
+        bookmarks: [bookmark]
+      })
+    )
+
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent('Pinned note')
+  })
+
+  it('links a typed address on Enter while the pointer is over a row', () => {
+    const onApply = jest.fn()
+    const match = { ...bookmark, title: 'Example note' }
+    renderWithClient(editorUi({ ...emptyTargets(), bookmarks: [match] }, onApply))
+
+    fireEvent.change(urlField(), { target: { value: 'example.com' } })
+    const row = screen.getByRole('option', { name: 'Example note' })
+    fireEvent.mouseMove(row, { clientX: 5, clientY: 5 })
+    fireEvent.keyDown(urlField(), { key: 'Enter' })
+
+    expect(onApply).toHaveBeenCalledWith({ href: 'https://example.com' })
+  })
+
+  it('names a failed load instead of saying there are no matches', () => {
+    renderWithClient(
+      editorUi({ ...emptyTargets(), isDocumentsError: true, isBookmarksError: true })
+    )
+
+    expect(screen.getByText('Could not load documents.')).toBeInTheDocument()
+    expect(screen.getByText('Could not load bookmarks.')).toBeInTheDocument()
+    expect(screen.queryByText(/No matches/)).not.toBeInTheDocument()
+  })
+
+  it('tells a refused apply apart from an address that is not a link', () => {
+    renderWithClient(editorUi(emptyTargets(), jest.fn().mockReturnValue(false)))
+
+    fireEvent.change(urlField(), { target: { value: 'not a link' } })
+    fireEvent.keyDown(urlField(), { key: 'Enter' })
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Enter a full link, such as https://example.com.'
+    )
+
+    fireEvent.change(urlField(), { target: { value: 'example.com' } })
+    fireEvent.keyDown(urlField(), { key: 'Enter' })
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not apply the link here.')
+    expect(urlField()).not.toHaveAttribute('aria-invalid')
+  })
+})
+
+describe('<HyperlinkEditor> link box states', () => {
+  const documents = Array.from({ length: 7 }, (_, i) => ({
+    kind: 'document' as const,
+    id: `d${i}`,
+    slug: `doc-${i}`,
+    title: i === 6 ? 'Spring plan' : `Doc ${i}`
+  }))
+  const targets = { ...emptyTargets(), documents }
+  const box = (props: Partial<React.ComponentProps<typeof HyperlinkEditor>>) => (
+    <HyperlinkEditor
+      mode="create"
+      variant="desktop"
+      editor={makeFakeEditor(true)}
+      initialHref=""
+      suggestionTargets={targets}
+      onApply={() => undefined}
+      onClose={() => undefined}
+      {...props}
+    />
+  )
+  const urlField = () => screen.getByTestId('hyperlink-editor-url')
+  const titles = () => screen.getAllByTestId('hyperlink-suggestion-title').map((n) => n.textContent)
+
+  it('lists matches for the selected words first, picks nothing, and keeps the Link text', () => {
+    const onApply = jest.fn()
+    renderWithClient(box({ editor: makeFakeEditor(false, 'spring plan'), onApply }))
+
+    expect(screen.getByLabelText('Link text')).toHaveValue('spring plan')
+    expect(screen.getByRole('group', { name: 'Matches your words' })).toHaveTextContent(
+      'Spring plan'
+    )
+    expect(titles()).toEqual([
+      'Spring plan',
+      'Doc 0',
+      'Doc 1',
+      'Doc 2',
+      'Doc 3',
+      'Doc 4',
+      'Show all'
+    ])
+    expect(screen.queryByRole('option', { selected: true })).not.toBeInTheDocument()
+
+    // Unchanged Link text sends none, so the selection keeps its own formatting.
+    fireEvent.click(screen.getByRole('option', { name: 'Doc 0' }))
+    expect(onApply).toHaveBeenCalledWith({ href: `${window.location.origin}/doc-0` })
+    expect(onApply.mock.calls[0][0].text).toBeUndefined()
+  })
+
+  it('puts a selected address in the URL field', () => {
+    renderWithClient(box({ editor: makeFakeEditor(false, 'example.com') }))
+
+    expect(urlField()).toHaveValue('example.com')
+  })
+
+  it('opens every group from "Show all" by keyboard and picks the first new row', () => {
+    renderWithClient(box({}))
+
+    fireEvent.keyDown(urlField(), { key: 'ArrowUp' })
+    fireEvent.keyDown(urlField(), { key: 'Enter' })
+
+    expect(titles()).toHaveLength(7)
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent('Doc 5')
+  })
+
+  it('keeps the link on Enter before the user types, and offers Remove link', () => {
+    const onApply = jest.fn()
+    const onRemove = jest.fn()
+    renderWithClient(
+      box({
+        mode: 'edit',
+        initialHref: 'https://old.example',
+        initialText: 'Old',
+        onApply,
+        onRemove
+      })
+    )
+
+    expect(screen.queryByRole('option', { selected: true })).not.toBeInTheDocument()
+    fireEvent.keyDown(urlField(), { key: 'Enter' })
+    expect(onApply).toHaveBeenCalledWith({ href: 'https://old.example' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove link' }))
+    expect(onRemove).toHaveBeenCalledTimes(1)
   })
 })

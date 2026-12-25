@@ -2,6 +2,7 @@ import type { CreateHyperlinkOptions } from '@docs.plus/extension-hyperlink'
 
 import { isValidDocRange } from '../linkMarkUtils'
 import type { ApplyHyperlinkArgs, ApplyHyperlinkCommandOpts, DocSelectionRange } from '../types'
+import { isPadWriteLocked } from './isPadWriteLocked'
 
 type ApplyCreateOpts = CreateHyperlinkOptions & {
   selection?: DocSelectionRange
@@ -16,7 +17,7 @@ export function applyCreate(
   { href, text }: ApplyHyperlinkArgs,
   commandOpts?: ApplyHyperlinkCommandOpts
 ): boolean {
-  if (opts.editor.isDestroyed) return false
+  if (opts.editor.isDestroyed || isPadWriteLocked(opts.editor)) return false
   const focus = commandOpts?.focus !== false
   const { editor, extensionName, attributes } = opts
   const markAttrs = { ...attributes, href }

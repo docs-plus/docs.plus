@@ -6,7 +6,8 @@ import type { Editor } from '@tiptap/core'
 import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
 import { useState } from 'react'
 
-import { MEDIA_INSERT_REGISTRY } from './mediaInsert'
+import { addLineBelowHeading, MEDIA_INSERT_REGISTRY } from './mediaInsert'
+import { MEDIA_MAX_UPLOAD_BYTES } from './mediaUploadLimits'
 import type { MediaTab, UseMediaInsert } from './types'
 import { calculateAdaptiveDimensions, uploadMediaFile } from './uploadMediaFile'
 
@@ -47,6 +48,7 @@ export function useMediaInsert(
           ? { src: url, ...(await preloadImageDimensions(url)) }
           : { src: url }
       if (!canDesktopEditorBeEditable()) return
+      addLineBelowHeading(editor)
       const ok = insert(editor, payload)
       if (ok) onInserted()
     } finally {
@@ -62,6 +64,8 @@ export function useMediaInsert(
       openInlineSignInDialog()
       return
     }
+    // An oversized file is refused, so it must not leave a line behind.
+    if (editor && file.size <= MEDIA_MAX_UPLOAD_BYTES) addLineBelowHeading(editor)
     void uploadMediaFile(editor, file, docMetadata)
     onInserted()
   }
