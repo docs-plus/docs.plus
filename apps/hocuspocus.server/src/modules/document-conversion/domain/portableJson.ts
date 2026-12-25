@@ -1,6 +1,6 @@
 import { isRecord } from '../../../lib/isRecord'
 import { MAX_TABLE_SPAN, type TiptapDocJson } from '../types'
-import { type JsonNode, mapNodes } from './mapNodes'
+import { childrenOf, type JsonNode, mapNodes } from './mapNodes'
 
 // Every embed is an iframe or a player that DOCX and ODT cannot express. The `src`
 // is the only part a reader can still follow there. Markdown keeps embeds, because
@@ -53,7 +53,7 @@ export const toPortableJson = (
   mapNodes(doc, (node) => {
     if (node.type === MEDIA_UPLOAD_PLACEHOLDER) return 'drop'
     // A two-user merge can leave a table with no row, and the table's `toDOM` throws on one.
-    if (node.type === 'table' && !(node.content as unknown[] | undefined)?.length) return 'drop'
+    if (node.type === 'table' && !childrenOf(node).length) return 'drop'
     if (!keepEmbeds && typeof node.type === 'string' && EMBED_NODE_TYPES.has(node.type)) {
       return embedToParagraph(node)
     }

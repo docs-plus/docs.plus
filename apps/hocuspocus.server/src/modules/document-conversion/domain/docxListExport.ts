@@ -1,5 +1,5 @@
 import type { TiptapDocJson } from '../types'
-import type { JsonNode } from './mapNodes'
+import { childrenOf, type JsonNode } from './mapNodes'
 
 /** DOCX has no task list, so the state travels as a glyph that the import reads back. */
 export const CHECKED_BOX = '☑'
@@ -11,8 +11,6 @@ export const TASK_TAG = '\u2060'
 export const EMPTY_ITEM = '\u200b'
 
 const LIST_TYPES = new Set(['bulletList', 'orderedList', 'taskList'])
-
-const childrenOf = (node: JsonNode): JsonNode[] => (node.content as JsonNode[] | undefined) ?? []
 
 const holdsList = (node: JsonNode): boolean =>
   LIST_TYPES.has(node.type as string) || childrenOf(node).some(holdsList)

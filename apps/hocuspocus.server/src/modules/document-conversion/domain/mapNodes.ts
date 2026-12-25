@@ -2,6 +2,15 @@ import { isRecord } from '../../../lib/isRecord'
 
 export type JsonNode = Record<string, unknown>
 
+export const childrenOf = (node: JsonNode): JsonNode[] =>
+  Array.isArray(node.content) ? (node.content as JsonNode[]) : []
+
+/** The number a list counts from: a stored or Word value, or 1 when nothing can count from it. */
+export const toStart = (value: unknown): number => {
+  const start = Number(value ?? 1)
+  return Number.isSafeInteger(start) && start >= 0 ? start : 1
+}
+
 /** A node to put in place of this one, `'drop'` to leave it out, or null to keep it. The result's children are walked too. */
 export type NodeSwap = (node: JsonNode) => JsonNode | 'drop' | null
 

@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 import JSZip from 'jszip'
 import numberingXml from 'mammoth/lib/docx/numbering-xml'
-import xml from 'mammoth/lib/xml'
+import xml, { type XmlElement } from 'mammoth/lib/xml'
 
 import { exportDocx } from '../../domain/docxExport'
 import { importDocx } from '../../domain/docxImport'
+import { withListData } from '../../domain/docxListImport'
 import { exportOdt } from '../../domain/odtExport'
 import { getParseSchema } from '../../domain/conversionSchema'
 import type { TiptapDocJson } from '../../types'
@@ -222,7 +223,7 @@ describe('DOCX round trip of lists', () => {
 })
 
 const run = (value: string) => `<w:r><w:t xml:space="preserve">${value}</w:t></w:r>`
-const item = (value: string, numId: number, level = 0, inner = run(value)) =>
+const item = (value: string, numId: number, level: number | string = 0, inner = run(value)) =>
   `<w:p><w:pPr><w:numPr><w:ilvl w:val="${level}"/><w:numId w:val="${numId}"/></w:numPr></w:pPr>${inner}</w:p>`
 
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
@@ -445,10 +446,61 @@ describe('DOCX import of Word numbering', () => {
     expect(warnings.map((warning) => warning.message).join()).toContain('checkbox')
   })
 
+  test.each(['-5', '-1', '1.5'])('reads a crafted level %s as a whole level', async (level) => {
+    const crafted = `<?xml version="1.0"?><w:numbering xmlns:w="${W}"><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="${level}"><w:numFmt w:val="decimal"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>`
+    const { lines } = await importWord(
+      `<w:p>${run('T')}</w:p>` + item('a', 1, level) + item('b', 1, level),
+      crafted
+    )
+    expect(lines.join('\n')).not.toContain('\ue000')
+    expect(lines.slice(-2).map((line) => line.trim())).toEqual(['- a', '- b'])
+  })
+
   test('bounds a crafted level, and says so', async () => {
     const { lines, warnings } = await importWord(item('deep', 2, 1_000_000))
     expect(lines.length).toBeLessThan(80)
     expect(warnings.map((warning) => warning.message).join()).toContain('level')
+  })
+})
+
+// Counts lookups, not time: each one costs mammoth the length of a link chain.
+describe('the work to read Word numbering', () => {
+  const el = (name: string, attributes: Record<string, string>, children: XmlElement[] = []) =>
+    Object.assign(new xml.Element(name, attributes), { children })
+  const level = (ilvl: string) => el('w:lvl', { 'w:ilvl': ilvl })
+  const numOf = (numId: number, abstractId: number) =>
+    el('w:num', { 'w:numId': `${numId}` }, [el('w:abstractNumId', { 'w:val': `${abstractId}` })])
+
+  const lookups = (parts: XmlElement[]) => {
+    let count = 0
+    withListData(el('w:numbering', {}, parts), {
+      findLevel: (_numId, ilvl) => {
+        count += 1
+        return { isOrdered: true, level: ilvl }
+      },
+      findLevelByParagraphStyleId: () => null
+    })
+    return count
+  }
+  const many = <T>(make: (index: number) => T) => Array.from({ length: 100 }, (_, i) => make(i))
+
+  test('asks for the nine levels of a definition once, for all its lists', () => {
+    const levelsOf = [
+      ...Array.from({ length: 9 }, (_, i) => level(`${i}`)),
+      ...many((i) => level(`0.${i + 1}`))
+    ]
+    const abstract = el('w:abstractNum', { 'w:abstractNumId': '1' }, levelsOf)
+    expect(lookups([abstract, ...many((i) => numOf(i + 1, 1))])).toBe(9)
+  })
+
+  test('asks for no level of a definition that links to a list style', () => {
+    const linked = many((i) =>
+      el('w:abstractNum', { 'w:abstractNumId': `${i}` }, [
+        el('w:numStyleLink', { 'w:val': `S${i + 1}` }),
+        level('0')
+      ])
+    )
+    expect(lookups([...linked, ...many((i) => numOf(i, i))])).toBe(0)
   })
 })
 

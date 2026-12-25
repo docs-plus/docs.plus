@@ -7,6 +7,7 @@ import {
 
 import { isRecord } from '../../../lib/isRecord'
 import { MAX_TABLE_SPAN, type TiptapDocJson } from '../types'
+import { childrenOf, toStart } from './mapNodes'
 import { toPortableJson } from './portableJson'
 import { createZip } from './zipWriter'
 
@@ -50,8 +51,6 @@ const escapeXml = (value: string): string => {
   }
   return xml
 }
-
-const childrenOf = (node: JsonNode): unknown[] => (Array.isArray(node.content) ? node.content : [])
 
 const attrsOf = (node: JsonNode): Record<string, unknown> =>
   isRecord(node.attrs) ? node.attrs : {}
@@ -185,18 +184,15 @@ const NUMBER_FORMATS = ['1', 'a', 'A', 'i', 'I']
 const numberStyleName = (format: unknown): string =>
   `DocsNumberList${Math.max(NUMBER_FORMATS.indexOf(format as string), 0)}`
 
-// Every numbered list states its start, or a reader carries the last count on.
-const startOf = (node: JsonNode): number => {
-  const start = Number(attrsOf(node).start ?? 1)
-  return Number.isSafeInteger(start) && start >= 0 ? start : 1
-}
-
 const renderList = (node: JsonNode): string => {
   const ordered = node.type === 'orderedList'
   const style = ordered ? numberStyleName(attrsOf(node).type) : 'DocsBulletList'
   const items = childrenOf(node)
     .filter(isRecord)
-    .map((item, index) => renderListItem(item, ordered && index === 0 ? startOf(node) : null))
+    // Every numbered list states its start, or a reader carries the last count on.
+    .map((item, index) =>
+      renderListItem(item, ordered && index === 0 ? toStart(attrsOf(node).start) : null)
+    )
     .join('')
   return items.length > 0 ? `<text:list text:style-name="${style}">${items}</text:list>` : ''
 }

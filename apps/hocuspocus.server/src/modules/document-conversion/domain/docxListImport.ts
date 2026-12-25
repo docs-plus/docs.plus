@@ -5,11 +5,12 @@ import type { XmlElement } from 'mammoth/lib/xml'
 
 import type { ConversionWarning, TiptapDocJson } from '../types'
 import { CHECKED_BOX, EMPTY_ITEM, TASK_TAG, UNCHECKED_BOX } from './docxListExport'
-import type { JsonNode } from './mapNodes'
+import { childrenOf, type JsonNode, toStart } from './mapNodes'
 
 // Word stops at 9 levels and our export does not. The cap bounds a crafted level.
 const MAX_LIST_LEVEL = 31
 const WORD_LAST_LEVEL = 8
+const WORD_LEVEL = new RegExp(`^[0-${WORD_LAST_LEVEL}]$`)
 // Empty parent items stand in for a skipped level, up to this many per file.
 const MAX_FILLER_ITEMS = 500
 
@@ -20,11 +21,10 @@ interface LevelData {
   abstractId: string
   start?: string
   numFmt?: string
-  lvlText?: string
 }
 
 /** mammoth keeps only "ordered or not", so this adds the list id, start and glyph. */
-const withListData = (
+export const withListData = (
   root: XmlElement,
   numbering: ReturnType<typeof numberingXmlModule.readNumberingXml>
 ) => {
@@ -32,38 +32,41 @@ const withListData = (
   for (const abstract of root.getElementsByTagName('w:abstractNum')) {
     const abstractId = abstract.attributes['w:abstractNumId'] ?? ''
     const levels = new Map<string, LevelData>()
-    for (const level of abstract.getElementsByTagName('w:lvl')) {
+    // A linked definition has no levels of its own, and each lookup walks its whole link chain.
+    const linked = attr(abstract, 'w:numStyleLink') !== undefined
+    for (const level of linked ? [] : abstract.getElementsByTagName('w:lvl')) {
       const ilvl = level.attributes['w:ilvl'] ?? '0'
-      // Word defines no other level, and this bounds the walk over `w:num` below.
-      if (!(Number(ilvl) >= 0 && Number(ilvl) <= WORD_LAST_LEVEL)) continue
+      // Word defines no other level, so a definition costs at most nine lookups.
+      if (!WORD_LEVEL.test(ilvl)) continue
       levels.set(ilvl, {
         abstractId,
         start: attr(level, 'w:start'),
-        numFmt: attr(level, 'w:numFmt'),
-        lvlText: attr(level, 'w:lvlText')
+        numFmt: attr(level, 'w:numFmt')
       })
     }
     abstracts.set(abstractId, levels)
   }
 
   const restarts = new Map<string, string>()
-  const dataOf = new Map<NumberingLevel, LevelData>()
+  // mammoth keeps the last `w:num` of an id, and so does this map.
+  const abstractOf = new Map<string, string>()
   for (const num of root.getElementsByTagName('w:num')) {
     const numId = num.attributes['w:numId'] ?? ''
     for (const override of num.getElementsByTagName('w:lvlOverride')) {
       const start = attr(override, 'w:startOverride')
       if (start !== undefined) restarts.set(`${numId}:${override.attributes['w:ilvl']}`, start)
     }
-    // A linked style has no levels here, and asking mammoth for one can throw.
-    for (const [ilvl, data] of abstracts.get(attr(num, 'w:abstractNumId') ?? '') ?? []) {
-      // mammoth throws on a link to a missing style, even when no paragraph uses it.
-      try {
-        const level = numbering.findLevel(numId, ilvl)
-        if (level) dataOf.set(level, data)
-      } catch {
-        break
-      }
+    abstractOf.set(numId, attr(num, 'w:abstractNumId') ?? '')
+  }
+
+  const dataOf = new Map<NumberingLevel, LevelData>()
+  for (const [numId, abstractId] of abstractOf) {
+    for (const [ilvl, data] of abstracts.get(abstractId) ?? []) {
+      const level = numbering.findLevel(numId, ilvl)
+      if (level) dataOf.set(level, data)
     }
+    // mammoth gives every list of a definition the same level objects, so one walk is enough.
+    abstracts.delete(abstractId)
   }
 
   const tag = (level: NumberingLevel | null | undefined, numId = '', ilvl = level?.level) =>
@@ -164,6 +167,9 @@ interface Element {
 const OWN_BLOCK_STYLE =
   /^(title|subtitle|quote|intense ?quote|heading ?[1-6]?|(footnote|endnote|annotation) ?(text)?)$/i
 
+const LIST_DATA_LOST =
+  'Word list data could not be read, so start numbers and deep levels may be lost.'
+
 const START = '\ue000'
 const END = '\ue002'
 
@@ -178,11 +184,6 @@ const NUMBER_TYPES: Record<string, string> = {
   upperLetter: 'A',
   lowerRoman: 'i',
   upperRoman: 'I'
-}
-
-const toStart = (value: string | undefined): number => {
-  const start = Number(value ?? 1)
-  return Number.isSafeInteger(start) && start >= 0 ? start : 1
 }
 
 // mammoth drops an empty paragraph, and marking one would bring it back.
@@ -244,11 +245,13 @@ export const createListImport = () => {
     const { numbering } = copy
     if (copy.type !== 'paragraph' || !numbering) return copy
     if (!numbering.list) {
-      lost.add('Word list data could not be read, so start numbers and deep levels may be lost.')
+      lost.add(LIST_DATA_LOST)
       return copy
     }
 
-    const level = Math.min(Number(numbering.level) || 0, MAX_LIST_LEVEL + 1)
+    // A file can hold any string here, and the list code needs a whole level from 0.
+    const written = Math.trunc(Number(numbering.level) || 0)
+    const level = Math.min(Math.max(written, 0), MAX_LIST_LEVEL + 1)
     const number = nextNumber(numbering.list, level, numbering.isOrdered)
     const ownBlock = [copy.styleName, copy.styleId].some((name) => OWN_BLOCK_STYLE.test(name ?? ''))
     // An empty numbered line stays an item, or it would split its list.
@@ -270,9 +273,7 @@ export const createListImport = () => {
   return {
     mark,
     build: (doc: TiptapDocJson) => {
-      if (listIdFailures > failuresBefore) {
-        lost.add('Word list data could not be read, so start numbers and deep levels may be lost.')
-      }
+      if (listIdFailures > failuresBefore) lost.add(LIST_DATA_LOST)
       return buildLists(doc, startMarker, lost)
     }
   }
@@ -283,8 +284,6 @@ interface ListItemData {
   number: number | null
   type: string | null
 }
-
-const childrenOf = (node: JsonNode): JsonNode[] => (node.content as JsonNode[] | undefined) ?? []
 
 const readMarker = (node: JsonNode, startMarker: RegExp): ListItemData | null => {
   const first = childrenOf(node)[0]
@@ -377,7 +376,7 @@ const buildLists = (
     for (const node of nodes) {
       const item = readItem(node, startMarker)
       if (!item) {
-        out.push(dropTaskTags(node))
+        out.push(node)
         open.length = 0
         continue
       }
