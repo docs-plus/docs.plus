@@ -112,7 +112,7 @@
     "@types/google-one-tap": "^1.2.7",
     "@types/lodash": "^4.17.28",
     "@types/node": "^26.6.11",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "babel-loader": "^10.1.1",
     "babel-plugin-istanbul": "^8.0.2",
@@ -124,7 +124,7 @@
     "eslint-plugin-tailwindcss": "^4.4.0",
     "lorem-ipsum": "^3.0.0",
     "nyc": "^18.0.0",
-    "postcss": "^8.5.34",
+    "postcss": "^8.5.35",
     "prettier": "catalog:",
     "prettier-plugin-tailwindcss": "catalog:",
     "sharp": "^0.35.6"
