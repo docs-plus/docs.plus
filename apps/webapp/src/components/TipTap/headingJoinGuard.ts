@@ -1,6 +1,6 @@
-import { Extension } from '@tiptap/core'
+import { type Editor, Extension } from '@tiptap/core'
 import type { Node as PMNode, ResolvedPos } from '@tiptap/pm/model'
-import { type EditorState, TextSelection, type Transaction } from '@tiptap/pm/state'
+import { type EditorState, Plugin, TextSelection, type Transaction } from '@tiptap/pm/state'
 import { TIPTAP_NODES } from '@types'
 
 import { foldedSectionsAt, getFoldedIds } from './extensions/heading-fold'
@@ -52,6 +52,49 @@ function deleteEmptyLine(tr: Transaction, { pos, node }: Line) {
   return tr.delete(from, to)
 }
 
+/** True when the guard took the delete, so the default one must not run. */
+function guardForward({ state, view }: Editor) {
+  const { doc, selection } = state
+  const { $from } = selection
+  const line = $from.parent
+  if (!selection.empty || !line.isTextblock || $from.parentOffset < line.content.size) return false
+
+  const below = lineBeside(doc.resolve($from.after()), 1)
+  if (!below || !isFullHeading(below.node)) return false
+
+  // A hidden line below means this one is a folded heading, so it must stay.
+  if (!line.content.size && $from.before() > 0 && !isHidden(state, below.pos)) {
+    const tr = deleteEmptyLine(state.tr, { pos: $from.before(), node: line })
+    tr.setSelection(TextSelection.create(tr.doc, tr.mapping.map(below.pos) + 1))
+    view.dispatch(tr.scrollIntoView())
+  }
+  return true
+}
+
+/**
+ * A WebKit word delete can take a mark or a space together with the line break. Beside a
+ * heading it then stops at the line edge, as Chromium does.
+ */
+function keepInLine({ state, view }: Editor, range: StaticRange, forward: boolean) {
+  const { $from, empty } = state.selection
+  const edge = forward ? $from.end() : $from.start()
+  // With nothing on this side of the caret, the delete is a plain join.
+  if (!empty || $from.pos === edge) return false
+  const reach = forward
+    ? view.posAtDOM(range.endContainer, range.endOffset)
+    : view.posAtDOM(range.startContainer, range.startOffset)
+  if (forward ? reach <= edge : reach >= edge) return false
+
+  const heading = forward ? lineBeside(state.doc.resolve($from.after()), 1)?.node : $from.parent
+  if (!heading || !isFullHeading(heading)) return false
+
+  const rest = state.tr.delete(Math.min($from.pos, edge), Math.max($from.pos, edge))
+  view.dispatch(rest.scrollIntoView())
+  return true
+}
+
+const NATIVE_DELETE = /^delete(?:Content|Word|SoftLine|HardLine)(Backward|Forward)$/
+
 /**
  * The line above sets the type of a joined block, so a join turns a heading into that line.
  * The heading then loses its section and its chat. Priority 102 runs before the list keys.
@@ -71,8 +114,13 @@ export const HeadingJoinGuard = Extension.create({
       // Backspace right after `## ` must still give the typed text back.
       if (this.editor.can().undoInputRule()) return false
 
-      const above = lineBeside(doc.resolve($from.before()), -1)
-      if (!above) return false
+      const $before = doc.resolve($from.before())
+      const above = lineBeside($before, -1)
+      if (!above) {
+        // A quote or list item that ends in a divider or table would take the heading in.
+        const node = $before.nodeBefore
+        return Boolean(node && !node.isLeaf && node.type.spec.tableRole !== 'table')
+      }
       // Never move the caret into a folded or filtered section.
       if (isHidden(state, above.pos)) return true
 
@@ -85,27 +133,31 @@ export const HeadingJoinGuard = Extension.create({
       return true
     }
 
-    const forward = () => {
-      const { state, view } = this.editor
-      const { doc, selection } = state
-      const { $from } = selection
-      const line = $from.parent
-      if (!selection.empty || !line.isTextblock || $from.parentOffset < line.content.size) {
-        return false
-      }
+    return joinKeys(backward, () => guardForward(this.editor))
+  },
 
-      const below = lineBeside(doc.resolve($from.after()), 1)
-      if (!below || !isFullHeading(below.node)) return false
-
-      // A hidden line below means this one is a folded heading, so it must stay.
-      if (!line.content.size && $from.before() > 0 && !isHidden(state, below.pos)) {
-        const tr = deleteEmptyLine(state.tr, { pos: $from.before(), node: line })
-        tr.setSelection(TextSelection.create(tr.doc, tr.mapping.map(below.pos) + 1))
-        view.dispatch(tr.scrollIntoView())
-      }
-      return true
-    }
-
-    return joinKeys(backward, forward)
+  addProseMirrorPlugins() {
+    const { editor } = this
+    return [
+      new Plugin({
+        props: {
+          handleDOMEvents: {
+            // `Ctrl-k`, `Shift-Delete` and word deletes change the DOM with no key binding.
+            beforeinput: (_view, event) => {
+              const direction = NATIVE_DELETE.exec(event.inputType)?.[1]
+              if (!direction || !event.cancelable) return false
+              const forward = direction === 'Forward'
+              // ProseMirror reads a pure backward join as `Backspace`, so only forward needs it.
+              const [range] = event.getTargetRanges?.() ?? []
+              const taken =
+                (forward && guardForward(editor)) || (range && keepInLine(editor, range, forward))
+              if (!taken) return false
+              event.preventDefault()
+              return true
+            }
+          }
+        }
+      })
+    ]
   }
 })

@@ -176,6 +176,121 @@ describe('Delete at the end of the line above a heading', () => {
   })
 })
 
+describe('a native delete, which no key binding claims', () => {
+  // Control+k and Shift+Delete delete in the browser, which joins the two lines.
+  const beforeInput = (editor: ReturnType<typeof H.open>, inputType: string, cancelable = true) => {
+    const event = new InputEvent('beforeinput', { inputType, cancelable, bubbles: true })
+    editor.view.dom.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+
+  it.each([
+    'deleteContentForward',
+    'deleteWordForward',
+    'deleteSoftLineForward',
+    'deleteHardLineForward'
+  ])('stops %s before it joins the heading', (inputType) => {
+    const editor = H.open(p('prev|'), h(2, 'Sec'))
+
+    expect(beforeInput(editor, inputType)).toBe(true)
+
+    expect(H.show(editor)).toBe('"prev|" h2"Sec"')
+  })
+
+  it('removes an empty line above and keeps the heading', () => {
+    const editor = H.open(p('x'), p('|'), h(2, 'Sec'))
+
+    expect(beforeInput(editor, 'deleteHardLineForward')).toBe(true)
+
+    expect(H.show(editor)).toBe('"x" h2"|Sec"')
+  })
+
+  it.each([
+    ['inside a line', [p('pr|ev'), h(2, 'Sec')]],
+    ['before a paragraph', [p('prev|'), p('body')]],
+    ['over a selection', [p('pr<ev'), h(2, 'Se>c')]]
+  ])('leaves it to the browser %s', (_name, blocks) => {
+    const editor = H.open(...blocks)
+
+    expect(beforeInput(editor, 'deleteContentForward')).toBe(false)
+  })
+
+  it('leaves an event that it cannot cancel', () => {
+    const editor = H.open(p('prev|'), h(2, 'Sec'))
+
+    expect(beforeInput(editor, 'deleteContentForward', false)).toBe(false)
+
+    expect(H.show(editor)).toBe('"prev|" h2"Sec"')
+  })
+})
+
+// WebKit takes a mark or a space together with the line break, so the caret is not at the edge.
+describe('a WebKit word delete that reaches past its line', () => {
+  /** jsdom has no `getTargetRanges`, so the event gets the range WebKit reports. */
+  const wordDelete = (editor: ReturnType<typeof H.open>, inputType: string, to: number) => {
+    const { view, state } = editor
+    const caret = state.selection.from
+    const [start, end] = [Math.min(caret, to), Math.max(caret, to)].map((pos) => view.domAtPos(pos))
+    const event = new InputEvent('beforeinput', { inputType, cancelable: true, bubbles: true })
+    const range = {
+      startContainer: start.node,
+      startOffset: start.offset,
+      endContainer: end.node,
+      endOffset: end.offset
+    } as StaticRange
+    event.getTargetRanges = () => [range]
+    view.dom.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+
+  it('deletes only the rest of the line above a heading', () => {
+    const editor = H.open(p('prev| '), h(2, 'Sec'))
+    const insideHeading = editor.state.selection.$from.after() + 2
+
+    expect(wordDelete(editor, 'deleteWordForward', insideHeading)).toBe(true)
+
+    expect(H.show(editor)).toBe('"prev|" h2"Sec"')
+  })
+
+  it('deletes only the text before the caret in a heading', () => {
+    const editor = H.open(p('alpha'), h(2, '(|Sec'))
+    const insideLineAbove = editor.state.selection.$from.before() - 2
+
+    expect(wordDelete(editor, 'deleteWordBackward', insideLineAbove)).toBe(true)
+
+    expect(H.show(editor)).toBe('"alpha" h2"|Sec"')
+  })
+
+  // ProseMirror then reads the join as `Backspace`, which moves the caret up.
+  it('leaves a pure backward join to the browser', () => {
+    const editor = H.open(p('alpha'), h(2, '|Sec'))
+    const insideLineAbove = editor.state.selection.$from.before() - 1
+
+    expect(wordDelete(editor, 'deleteContentBackward', insideLineAbove)).toBe(false)
+  })
+
+  it('leaves a delete that stays in its line to the browser', () => {
+    const editor = H.open(p('al|pha '), h(2, 'Sec'))
+
+    expect(wordDelete(editor, 'deleteWordForward', editor.state.selection.from + 3)).toBe(false)
+  })
+})
+
+describe('Backspace below a wrapper that has no last line', () => {
+  it.each([
+    ['a quote that ends in a divider', quote(p('x'), hr())],
+    ['a quote that ends in a table', quote(table(tr(cell('x'))))],
+    ['a list item that ends in a divider', ul(li('x', hr()))]
+  ])('keeps the heading outside %s', (_name, wrapper) => {
+    const editor = H.open(wrapper, h(2, '|Sec'))
+    const before = H.show(editor)
+
+    H.press(editor, 'Backspace')
+
+    expect(H.show(editor)).toBe(before)
+  })
+})
+
 describe('a folded section', () => {
   const openFolded = (...blocks: Parameters<typeof H.open>) => {
     let count = 0
