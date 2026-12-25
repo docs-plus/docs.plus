@@ -100,7 +100,7 @@ describe('draft first-edit anchor (full stack)', () => {
 
     // Open the workspace chatroom from the TOC header — no body edit, no message sent.
     // Chat rows key on the documentId (=channel_id), so opening chat must anchor it.
-    cy.get('.tableOfContents [aria-label="Open chat"]', { timeout: 40000 })
+    cy.get('.tableOfContents [aria-label^="Open chat"]', { timeout: 40000 })
       .first()
       .click({ force: true })
 

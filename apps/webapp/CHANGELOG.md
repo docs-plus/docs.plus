@@ -95,6 +95,16 @@ plus the house order in [`RELEASE_POLICY.md`](../../RELEASE_POLICY.md).
 - Stops **Media** from the Slash menu in a heading from adding an empty line before anything is inserted.
 - Reports a failed **Copy as rich text**, and no longer selects the whole document as a fallback.
 - Fixes `DocumentTitleMenu` Favorite and Follow cache misses against legacy `owned`/`shared` query keys and removes per-keystroke cache scans in `useOpenPadMembership`. Guards `documentFollow.toggle()` against concurrent mutations, fixes a 350 ms stale-search flash on query clear in `CommandJumpPanel`, and guards `useOwnerDocuments` and bookmark queries via `useOptionalQueryClient`.
+- Keeps phone sheets above the keyboard, lets them scroll in landscape, and returns to typing after their close button (`BottomSheet.tsx`, `SheetLayout.tsx`).
+- Stops **Version history** from opening again on a phone after it is closed (`historyShareUrl.ts`).
+- Fixes the phone link sheet focus and **Apply** button, the color step of the Slash menu, and the scroll of the TOC drawer.
+- Keeps the typed line above the phone keyboard, with one keyboard height for each screen width (`virtualKeyboardMetrics.ts`).
+- Lets `Mod+K` open the link box from an empty chat composer.
+- Fixes submenu arrow keys and `Escape` focus, and keeps tall menus on the screen (`ui/DropdownMenu.tsx`, `ui/ContextMenu.tsx`).
+- Lets **Details** take keyboard focus the first time it opens (`PanelSurfaceSkeleton.tsx`).
+- Stops **Edit link** and **Remove link** from changing another link with the same address (`@docs.plus/extension-hyperlink`).
+- Hides the typed-address row in the link box until the address is complete.
+- Opens the phone media sheet for an uploaded file, which had no media id (`uploadMediaFile.ts`).
 
 ### Removed
 

@@ -26,6 +26,10 @@ export function installShareTestDomShims() {
     }
   }
 
+  // jsdom has no scrollIntoView. Select calls it one animation frame after a list opens,
+  // so only a slow run reaches the call while the list is still open.
+  Element.prototype.scrollIntoView = () => {}
+
   const realMatches = Element.prototype.matches
   Element.prototype.matches = function patchedMatches(selector: string) {
     if (
