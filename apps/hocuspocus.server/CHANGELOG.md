@@ -48,6 +48,7 @@ This file is the operator and API changelog. The pad product lives in the [root 
 
 ### Fixed
 
+- Markdown import and the MCP write tools refuse more than 32 quote markers chained on one line, also inside a code block (`413 TOO_DEEP` on import).
 - Restores a version that a merge left with an empty list, quote or table (`document-versions/domain/fillMergeLeftoversJson.ts`). Export drops a table with no row (`portableJson.ts`).
 - Keeps list order, level, kind, start number and check state through Markdown and DOCX import and export, and keeps start number, number format and checkbox in ODT export (`modules/document-conversion/`, `patches/@tiptap%2Fextension-list@3.33.1.patch`). DOCX import warns with `unsupported-element` when it cannot keep a part of a list. Rules: `API.md`.
 - Treats `\=` as an escaped character in the MCP document tools (`modules/mcp/domain/documentOperations.ts`).

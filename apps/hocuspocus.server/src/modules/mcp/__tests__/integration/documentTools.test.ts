@@ -479,7 +479,7 @@ describe('MCP documentTools', () => {
     expect(errors).toHaveLength(0)
   })
 
-  test('allows fenced deep quotes and normal MCP writes while largeDecodeGate is held', async () => {
+  test('allows deep indented code and normal MCP writes while largeDecodeGate is held', async () => {
     const { call, applied } = createToolHarness(baseDoc)
     let release!: () => void
     let holdDone!: Promise<unknown>
@@ -499,7 +499,7 @@ describe('MCP documentTools', () => {
     try {
       const res = await call('append_to_document', {
         slug: 'garden',
-        markdown: `\`\`\`\n${'> '.repeat(200)}hi\n\`\`\``
+        markdown: `\`\`\`\n${' '.repeat(80)}> hi\n\`\`\``
       })
       expect(res.isError).toBeUndefined()
       expect(applied).toHaveLength(1)

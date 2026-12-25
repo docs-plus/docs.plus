@@ -14,6 +14,12 @@ export class MarkdownTooDeepError extends Error {
   }
 }
 
+// Too many quote markers in a row on one line, with or without list markers between them.
+// Read from the raw text, so no fence or line prefix can hide the chain from `marked`.
+const DEEP_QUOTE_CHAIN = new RegExp(
+  `(?:>[ \\t]*(?:(?:[-*+]|\\w+[.)])[ \\t]+(?:\\[[ xX]\\][ \\t]+)?)*){${MAX_MARKDOWN_NESTING + 1}}`
+)
+
 interface FenceState {
   char: number
   length: number
@@ -153,11 +159,12 @@ const closingIndentForFence = (
 }
 
 /**
- * Single-pass O(n) fence-aware nesting scanner. Rejects deep blockquotes,
- * lists, and indentation above `MAX_MARKDOWN_NESTING` before `marked` runs,
- * while exempting markers inside fenced code blocks.
+ * Single-pass O(n) fence-aware nesting scanner. Rejects deep blockquotes, lists, and indentation
+ * above `MAX_MARKDOWN_NESTING` before `marked` runs. A fenced code block is exempt, but no text
+ * may hold a longer chain of quote markers.
  */
 const assertMarkdownNesting = (markdown: string): void => {
+  if (DEEP_QUOTE_CHAIN.test(markdown)) throw new MarkdownTooDeepError(MAX_MARKDOWN_NESTING + 1)
   let fence: FenceState | null = null
   let inList = false
   let listContentIndent = 0

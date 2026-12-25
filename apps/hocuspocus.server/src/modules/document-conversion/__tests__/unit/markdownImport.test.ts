@@ -18,6 +18,9 @@ const firstText = (markdown: string) => firstBlock(markdown).content[0] as Recor
 
 // #335: StarterKit's `link` claimed the token while it came first, and the pad
 // cannot preview or edit a `link` mark.
+// Deeper than the limit by indentation, with one marker.
+const DEEP_CODE_LINE = `${' '.repeat(80)}> hi`
+
 describe('parseMarkdown', () => {
   test('puts a Markdown link on the hyperlink mark', () => {
     const text = firstText('[Budget](https://example.test/p?id=a)')
@@ -180,7 +183,7 @@ describe('parseMarkdown', () => {
 
       // Inverse valid fenced code: deep markers inside the fence after an allowlisted line
       // stay inside a codeBlock and must not throw.
-      const valid = parseMarkdown(`${tag}\n\`\`\`\n\n${'> '.repeat(40)}hi\n\`\`\``)
+      const valid = parseMarkdown(`${tag}\n\`\`\`\n\n${DEEP_CODE_LINE}\n\`\`\``)
       expect(types(valid.content)).toEqual(['paragraph', 'codeBlock'])
     }
   })
@@ -274,8 +277,8 @@ describe('parseMarkdown — nesting guard', () => {
     }
   })
 
-  test('exempts deep markers inside backtick and tilde fenced code blocks', () => {
-    const deep = `${'> '.repeat(200)}hi`
+  test('exempts deep indentation inside backtick and tilde fenced code blocks', () => {
+    const deep = DEEP_CODE_LINE
     const fenced = [
       `\`\`\`mermaid\n${deep}\n\`\`\``,
       `~~~\n${'- '.repeat(200)}hi\n~~~`,
@@ -317,6 +320,18 @@ describe('parseMarkdown — nesting guard', () => {
     for (const markdown of fenced) {
       expect(() => parseMarkdown(markdown)).not.toThrow()
     }
+  })
+
+  test('refuses a long chain of quote markers wherever it sits on a line', () => {
+    const over = MAX_MARKDOWN_NESTING + 1
+    const chains = ['> '.repeat(over), '>'.repeat(over), '> - '.repeat(over), '> a. '.repeat(over)]
+    for (const chain of chains) {
+      for (const markdown of [`a. ${chain}hi`, `**${chain}hi`, `\`\`\`\n${chain}hi\n\`\`\``]) {
+        expect(() => parseMarkdown(markdown)).toThrow(MarkdownTooDeepError)
+      }
+    }
+    const atLimit = `\`\`\`\n${'> '.repeat(MAX_MARKDOWN_NESTING)}hi\n\`\`\``
+    expect(() => parseMarkdown(atLimit)).not.toThrow()
   })
 
   test('rejects fence bypasses (4-space indent, backtick info string, > fence, list breakout)', () => {
@@ -555,7 +570,7 @@ describe('parseMarkdown — nesting guard', () => {
   })
 
   test('reads a numbered line in a fence inside a numbered item as code', () => {
-    const code = `2. b\n${'> '.repeat(5000)}hi`
+    const code = `2. b\n${'> '.repeat(MAX_MARKDOWN_NESTING)}hi`
     const [list] = parseMarkdown(`1. a\n   \`\`\`\n   ${code.replace('\n', '\n   ')}`).content!
     expect(JSON.stringify(list)).toContain(JSON.stringify(code))
     expect(JSON.stringify(list)).not.toContain('"blockquote"')

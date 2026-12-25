@@ -179,10 +179,11 @@ describe('Document conversion import — caps and size guards', () => {
     expect(await errorOf(response)).toHaveProperty('code', 'TOO_DEEP')
   })
 
-  test('adversarial 5000-deep Markdown returns 413 TOO_DEEP and fenced deep markers still import as 200', async () => {
+  test('adversarial 5000-deep Markdown returns 413 TOO_DEEP and deep indented code still imports as 200', async () => {
     const deep = `${'> '.repeat(5000)}hi`
     const deepPayloads = [
       `# Garden\n\n${deep}\n`,
+      `\`\`\`\n${'> '.repeat(33)}hi\n\`\`\``,
       `hi\r${deep}`,
       `- a\n  \`\`\`\n     \`\`\`\n  ${deep}`,
       `- a\nlazy\n  \`\`\`\n    \`\`\`\n  ${deep}`,
@@ -231,13 +232,14 @@ describe('Document conversion import — caps and size guards', () => {
       expect(await errorOf(refused)).toHaveProperty('code', 'TOO_DEEP')
     }
 
+    const deepCode = `${' '.repeat(80)}> hi`
     const fencedPayloads = [
-      `# Garden\n\n\`\`\`\n${'> '.repeat(100)}hi\n\`\`\`\n`,
-      `# Garden\n\n> quote\n\`\`\`\n${'> '.repeat(100)}hi\n\`\`\`\n`,
-      `# Garden\n\n<precustom>\n\`\`\`\n${'> '.repeat(100)}hi\n\`\`\`\n`,
-      `# Garden\n\n| \`a|b\` | c |\n| --- | --- |\n| 1 | 2 |\n\n\`\`\`\n${'> '.repeat(100)}hi\n\`\`\`\n`,
-      `# Garden\n\n  x\n2. a\n--- | ---\n  \`\`\`\n  ${'> '.repeat(100)}hi\n  \`\`\`\n`,
-      `# Garden\n\nx- [ ] a\n\n\`\`\`\n${'> '.repeat(100)}hi\n\`\`\`\n`
+      `# Garden\n\n\`\`\`\n${deepCode}\n\`\`\`\n`,
+      `# Garden\n\n> quote\n\`\`\`\n${deepCode}\n\`\`\`\n`,
+      `# Garden\n\n<precustom>\n\`\`\`\n${deepCode}\n\`\`\`\n`,
+      `# Garden\n\n| \`a|b\` | c |\n| --- | --- |\n| 1 | 2 |\n\n\`\`\`\n${deepCode}\n\`\`\`\n`,
+      `# Garden\n\n  x\n2. a\n--- | ---\n  \`\`\`\n  ${deepCode}\n  \`\`\`\n`,
+      `# Garden\n\nx- [ ] a\n\n\`\`\`\n${deepCode}\n\`\`\`\n`
     ]
     for (const fenced of fencedPayloads) {
       const accepted = await importFile(new File([fenced], 'fenced.md'), OWNER)
