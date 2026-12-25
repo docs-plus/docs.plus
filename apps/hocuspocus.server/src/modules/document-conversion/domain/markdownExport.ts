@@ -69,9 +69,14 @@ const unusedCharacter = (doc: unknown): string => {
   return String.fromCharCode(code)
 }
 
+// Code takes a backslash as text. Children are not folded yet, so both names occur.
+const isAnyCodeMark = (mark: unknown): boolean =>
+  isCodeMark(mark) || (isRecord(mark) && mark.type === InlineCode.name)
+
 const escapeLineStart = (node: JsonNode, sentinel: string): JsonNode => {
   const { text } = node
-  if (node.type !== 'text' || node.marks || typeof text !== 'string') return node
+  if (node.type !== 'text' || typeof text !== 'string') return node
+  if (Array.isArray(node.marks) && node.marks.some(isAnyCodeMark)) return node
   const marker = BLOCK_MARKERS.find((pattern) => pattern.test(text))
   return marker ? { ...node, text: text.replace(marker, `$1${sentinel}$2`) } : node
 }

@@ -295,6 +295,34 @@ describe('Markdown lists', () => {
     expect(canon(parseMarkdown('  1. a\n1. b'))).toEqual(canon(doc(ol(li('a'), li('b')))))
   })
 
+  // A mark with no Markdown syntax leaves the text bare at the start of the line.
+  test('a marked paragraph that looks like a list stays a paragraph', () => {
+    const legacy = { type: 'textStyle', attrs: { color: '#ff0000' } }
+    const source = doc(p({ type: 'text', text: '- a', marks: [legacy] }))
+    expect(canon(parseMarkdown(exportMarkdown(source)))).toEqual(canon(doc(p('- a'))))
+  })
+
+  test.each([
+    ['bold', { type: 'bold' }],
+    ['italic', { type: 'italic' }],
+    ['strike', { type: 'strike' }],
+    ['underline', { type: 'underline' }],
+    ['superscript', { type: 'superscript' }],
+    ['subscript', { type: 'subscript' }],
+    ['highlight', { type: 'highlight' }],
+    ['a highlight color', { type: 'highlight', attrs: { color: 'red' } }],
+    ['a text color', { type: 'textStyle', attrs: { color: 'red' } }],
+    ['a link', { type: 'hyperlink', attrs: { href: 'https://example.test' } }]
+  ])('marker text under %s keeps its tree', (_name, mark) => {
+    for (const value of ['- a', '1. w', '# z', '---']) {
+      expectExact(doc(p({ type: 'text', text: value, marks: [mark] })))
+    }
+  })
+
+  test.each(['code', 'inlineCode'])('%s text gets no escape', (type) => {
+    expect(exportMarkdown(doc(p(text('- a', type))))).toBe('`- a`')
+  })
+
   test('text that holds U+E000 keeps it', () => {
     const source = doc(p('- a \uE000'), code('i="\uE000"'), p('1. \uE001'))
     expectExact(source)
