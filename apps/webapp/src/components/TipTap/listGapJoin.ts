@@ -5,14 +5,12 @@ import { type Command, Selection } from '@tiptap/pm/state'
 import { TIPTAP_NODES } from '@types'
 
 import { joinKeys } from './joinKeys'
+import { sameKind } from './listItems'
 
 type Direction = -1 | 1
 
 const isEmptyParagraph = (node: PMNode | null | undefined): node is PMNode =>
   node?.type.name === TIPTAP_NODES.PARAGRAPH_TYPE && node.content.size === 0
-
-// Mirrors the private areListTypesCompatible in @tiptap/core src/commands/toggleList.ts.
-const normalizeListType = (type: unknown) => (!type || type === '1' ? null : type)
 
 /**
  * Backspace or Delete removes an empty paragraph between two lists and joins
@@ -27,10 +25,7 @@ export const ListGapJoin = Extension.create({
     const isListNode = (node: PMNode | null | undefined): node is PMNode =>
       !!node && isList(node.type.name, this.editor.extensionManager.extensions)
 
-    const isCompatibleList = (a: PMNode, b: PMNode) =>
-      a.type === b.type &&
-      isListNode(a) &&
-      normalizeListType(a.attrs.type) === normalizeListType(b.attrs.type)
+    const isCompatibleList = (a: PMNode, b: PMNode) => isListNode(a) && sameKind(a, b)
 
     const gapAfterListEnd = ($from: ResolvedPos) => {
       if (!$from.parent.isTextblock || $from.pos !== $from.end()) return null

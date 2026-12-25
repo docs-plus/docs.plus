@@ -25,6 +25,22 @@ const expectNothing = (blocks: H.Block[], chord: string) => {
 }
 
 describe('a list button changes only the selected lines', () => {
+  // A change inside an item moves the items after it, so each position must be read again.
+  it.each([
+    [
+      'a sub-list',
+      [tl(done('C', tl(done('A'), task('<B'))), task('D>'))],
+      'tl([x]("C" tl([x]("A")) ul(li("<B")))) ul(li("D>"))'
+    ],
+    [
+      'a quote',
+      [tl(done('a', quote(p('<x'))), task('b>'))],
+      'tl([x]("a" quote(ul(li("<x"))))) ul(li("b>"))'
+    ]
+  ])('changes the lines in %s and after it in one press', (_name, blocks, out) => {
+    expectKey(blocks, 'Mod-Shift-8', out)
+  })
+
   it.each([
     ['Mod-Shift-8', '"a" hr'],
     ['Mod-Shift-7', 'ol(li("a" hr))']

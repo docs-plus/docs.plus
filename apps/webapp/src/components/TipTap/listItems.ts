@@ -4,8 +4,10 @@ import type { Transaction } from '@tiptap/pm/state'
 import { canJoin, ReplaceAroundStep } from '@tiptap/pm/transform'
 
 export const ITEMS = ['listItem', 'taskItem']
+export const LISTS = ['bulletList', 'orderedList', 'taskList']
 
-// `type="1"` and no `type` are the same numbering.
+// `type="1"` and no `type` are the same numbering, as in the private areListTypesCompatible
+// in @tiptap/core src/commands/toggleList.ts.
 export const sameKind = (a: PMNode, b: PMNode) =>
   a.type === b.type && (a.attrs.type || '1') === (b.attrs.type || '1')
 

@@ -1,6 +1,6 @@
 import { restoreLineSelection } from '@docs.plus/extension-indent'
 import { type CommandProps, commands, Extension, getNodeType, type RawCommands } from '@tiptap/core'
-import type { Node as PMNode, ResolvedPos } from '@tiptap/pm/model'
+import type { Node as PMNode, NodeType, ResolvedPos } from '@tiptap/pm/model'
 import { wrapRangeInList } from '@tiptap/pm/schema-list'
 import { Selection, TextSelection, type Transaction } from '@tiptap/pm/state'
 
@@ -92,13 +92,17 @@ const caretIn = (props: CommandProps, linePos: number) => {
   void props.state.tr
 }
 
+/** Joins the list at `listPos` with a list of its kind on each side. */
+const joinAround = (tr: Transaction, listPos: number, list: NodeType) => {
+  joinSameKind(tr, listPos + tr.doc.nodeAt(listPos)!.nodeSize, list)
+  joinSameKind(tr, listPos, list)
+}
+
 /** Wraps the selected paragraphs of one parent that follow each other into one list. */
 const wrapParagraphs = (tr: Transaction, first: number, last: number, kind: ListKind) => {
   const range = tr.doc.resolve(first + 1).blockRange(tr.doc.resolve(last + 1))
   if (!range || !wrapRangeInList(tr, range, kind.list, kind.listAttrs)) return
-  const listPos = range.start
-  joinSameKind(tr, listPos + tr.doc.nodeAt(listPos)!.nodeSize, kind.list)
-  joinSameKind(tr, listPos, kind.list)
+  joinAround(tr, range.start, kind.list)
 }
 
 /** Positions of paragraphs, grouped where they are next to each other. */
@@ -114,7 +118,7 @@ const paragraphRuns = (doc: PMNode, paragraphs: number[]) => {
 
 /**
  * A list button changes the selected lines only. An item moves with its sub-lists, which keep
- * their kind (R3). A shape with no safe result, such as a later line of an item, stays as it is.
+ * their kind. A shape with no safe result, such as a later line of an item, stays as it is.
  */
 const toggleListSafely: RawCommands['toggleList'] =
   (listTypeOrName, itemTypeOrName, keepMarks, attributes = {}) =>
@@ -136,7 +140,7 @@ const toggleListSafely: RawCommands['toggleList'] =
     const picked = new Set(selected.map((i) => i.pos))
     const others = items.filter((i) => !picked.has(i.pos))
 
-    // A selected bullet or number sub-line joins the change. A checklist keeps its boxes (R3).
+    // A selected bullet or number sub-line joins the change. A checklist keeps its boxes.
     const plainOdd = selected.filter(
       (i) => !isTarget(i.listPos) && before.doc.nodeAt(i.listPos)!.type.name !== 'taskList'
     )
@@ -157,20 +161,22 @@ const toggleListSafely: RawCommands['toggleList'] =
       const targets = new Map<number, Item[]>()
       for (const item of odd)
         targets.set(item.listPos, [...(targets.get(item.listPos) ?? []), item])
-      // Last first, so the earlier positions stay true.
+      // A change inside an item moves the items after it, so each item position is read again.
+      const collected = tr.steps.length
+      const now = (pos: number) => tr.mapping.slice(collected).map(pos)
+      // Last first, so the earlier list and paragraph positions stay true.
       const changes = [
         ...[...targets].map(([listPos, members]) => ({
           at: listPos,
           run: () => {
-            if (!losesUnselectedCheck(tr.doc.nodeAt(listPos)!, listPos, picked)) {
-              caretIn(props, members[0].pos + 2)
+            const kept = new Set([...picked].map(now))
+            if (!losesUnselectedCheck(tr.doc.nodeAt(listPos)!, listPos, kept)) {
+              caretIn(props, now(members[0].pos) + 2)
               commands.toggleList(listTypeOrName, itemTypeOrName, keepMarks, attributes)(props)
               return
             }
             for (const member of members.sort((a, b) => b.pos - a.pos)) {
-              const at = retypeItem(tr, member.pos, kind)
-              joinSameKind(tr, at + tr.doc.nodeAt(at)!.nodeSize, list)
-              joinSameKind(tr, at, list)
+              joinAround(tr, retypeItem(tr, now(member.pos), kind), list)
             }
           }
         })),

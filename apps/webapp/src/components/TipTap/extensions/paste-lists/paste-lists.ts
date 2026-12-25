@@ -10,10 +10,8 @@ import {
 } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
 
-import { ITEMS, sameKind } from '../../listItems'
+import { ITEMS, LISTS, sameKind } from '../../listItems'
 import { normalizePastedListHtml } from './pasteListHtml'
-
-const LISTS = ['bulletList', 'orderedList', 'taskList']
 
 const isList = (node: PMNode) => LISTS.includes(node.type.name)
 
@@ -44,17 +42,6 @@ const fill = (content: Fragment): Fragment | null => {
     nodes.push(filled)
   }
   return Fragment.fromArray(nodes)
-}
-
-/** Gives `children` to the last item of the list that ends `content`. */
-const adoptChildren = (content: Fragment, children: Fragment): Fragment => {
-  const list = content.lastChild!
-  const item = list.lastChild!
-  const items = list.content.replaceChild(
-    list.childCount - 1,
-    item.copy(item.content.append(children))
-  )
-  return content.replaceChild(content.childCount - 1, list.copy(items))
 }
 
 /** Sends the change, unless it would leave a document the schema refuses. */
@@ -145,7 +132,6 @@ export const pasteListBlocks = (
   const children = bare && inItem ? container.content.cut(line.nodeSize) : Fragment.empty
   const adopts = children.size > 0 && isList(content.lastChild!)
   const empty = bare && (!inItem || !children.size || adopts)
-  if (adopts) content = adoptChildren(content, children)
   let from = $from.before(depth)
   let to = $from.after(depth)
   // Where the rest of the line starts, when pasted text goes in front of it.
@@ -201,12 +187,11 @@ export const pasteListBlocks = (
   }
 
   tr.replaceWith(from, to, pasted)
+  const end = from + pasted.size
   if (tail) tr.setSelection(TextSelection.create(tr.doc, tr.mapping.slice(mapFrom).map(caret)))
-  else {
-    // Adopted sub-lists sit after the pasted text, inside the item and, unmerged, its list.
-    const skip = adopts ? children.size + (merged ? 1 : 2) : 0
-    putCaret(tr, from + pasted.size - skip, pasted.lastChild!)
-  }
+  else putCaret(tr, end, pasted.lastChild!)
+  // The caret is set first, so it stays in the pasted text. Unmerged, the item is one level deeper.
+  if (adopts) tr.insert(end - (merged ? 1 : 2), children)
   return dispatchPaste(view, tr, markdown)
 }
 

@@ -269,6 +269,41 @@ describe('what must not change', () => {
   })
 })
 
+// Web pages put a sub-list, a block or loose text directly in a list.
+describe('a checklist keeps each child that is not an item', () => {
+  const box = (text: string) => `<li><input type="checkbox"> ${text}</li>`
+
+  test.each<[string, string, string]>([
+    [
+      'a sub-list at the start',
+      `<ul><ul><li>deep</li></ul>${box('a')}</ul>`,
+      'ul(li("deep")) tl([ ]("a|"))'
+    ],
+    [
+      'a block between two items',
+      `<ul>${box('a')}<div>KEEPME</div>${box('b')}</ul>`,
+      'tl([ ]("a")) "KEEPME" tl([ ]("b|"))'
+    ],
+    [
+      'loose text between two items',
+      `<ul>${box('a')}KEEPME${box('b')}</ul>`,
+      'tl([ ]("a")) "KEEPME" tl([ ]("b|"))'
+    ],
+    [
+      'a sub-list after a line break',
+      `<ul>${box('a')}<br><ul><li>sub</li></ul>${box('b')}</ul>`,
+      'tl([ ]("a" ul(li("sub"))) [ ]("b|"))'
+    ],
+    [
+      'a block in a numbered list, which counts on',
+      `<ol>${box('a')}<li>two</li><div>mid</div><li>three</li></ol>`,
+      'tl([ ]("a")) ol@2(li("two")) "mid" ol@3(li("three|"))'
+    ]
+  ])('%s', (_name, html, pasted) => {
+    expectPaste(AROUND, html, around(pasted))
+  })
+})
+
 // Partial selections on web pages often end in an empty item.
 describe('a pasted list never leaves an invalid document', () => {
   test.each<[string, string]>([
@@ -332,6 +367,18 @@ describe('the edges of a pasted list', () => {
       [ul(li('|', ul(li('child'))))],
       GITHUB_LOOSE,
       'tl([x]("done") [ ]("open|" ul(li("child"))))'
+    ],
+    [
+      'another kind of list takes the sub-list and splits the old list',
+      [ul(li('|', ul(li('child'))), li('end'))],
+      GITHUB_LOOSE,
+      'tl([x]("done") [ ]("open|" ul(li("child")))) ul(li("end"))'
+    ],
+    [
+      'the caret stays before the adopted sub-list, after the pasted one',
+      [ul(li('|', ul(li('child'))))],
+      '<ul><li>one<ul><li>own</li></ul></li></ul>',
+      'ul(li("one" ul(li("own|")) ul(li("child"))))'
     ],
     [
       'the caret goes after a rule that ends the paste',

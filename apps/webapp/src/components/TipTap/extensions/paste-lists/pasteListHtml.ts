@@ -57,18 +57,16 @@ const childrenOf = (parent: Element): Element[] => {
 /** Groups matching elements that follow each other. */
 const siblingRuns = (all: Element[], matches: (el: Element) => boolean): Element[][] => {
   const seen = new Set<Element>()
-  return all
-    .filter((el) => !seen.has(el))
-    .flatMap((first) => {
-      if (seen.has(first)) return []
-      const run = [first]
-      for (let next = first.nextElementSibling; next && matches(next);) {
-        run.push(next)
-        next = next.nextElementSibling
-      }
-      run.forEach((el) => seen.add(el))
-      return [run]
-    })
+  return all.flatMap((first) => {
+    if (seen.has(first)) return []
+    const run = [first]
+    for (let next = first.nextElementSibling; next && matches(next);) {
+      run.push(next)
+      next = next.nextElementSibling
+    }
+    run.forEach((el) => seen.add(el))
+    return [run]
+  })
 }
 
 const replaceRun = (doc: Document, run: Element[], items: ListItem[]) => {
@@ -83,9 +81,11 @@ const BULLET_FONT = /font-family:\s*["']?(wingdings|symbol)/i
 
 const styleOf = (el: Element) => el.getAttribute('style') ?? ''
 
+const ROMAN: Record<string, number> = { i: 1, v: 5, x: 10, l: 50 }
+
 const romanValue = (text: string) =>
   [...text.toLowerCase()]
-    .map((char) => ({ i: 1, v: 5, x: 10, l: 50 })[char as 'i'])
+    .map((char) => ROMAN[char])
     .reduce((sum, value, i, all) => sum + (value < (all[i + 1] ?? 0) ? -value : value), 0)
 
 type Kind = Pick<ListItem, 'ordered' | 'type' | 'start'>
@@ -127,7 +127,7 @@ const readWordMarker = (el: Element | undefined): Kind | null => {
 }
 
 const readWordItem = (paragraph: Element) => {
-  const level = paragraph.tagName === 'P' && WORD_LEVEL.exec(styleOf(paragraph))
+  const level = WORD_LEVEL.exec(styleOf(paragraph))
   if (!level) return null
   const marker = [...paragraph.querySelectorAll('[style]')].find((el) =>
     WORD_MARKER.test(styleOf(el))
@@ -151,12 +151,15 @@ const readLetterI = (items: ListItem[]) => {
 }
 
 const convertWordParagraphs = (doc: Document): boolean => {
-  const isWordItem = (el: Element) => Boolean(readWordItem(el))
-  const found = [...doc.body.querySelectorAll('p')].filter(isWordItem)
+  const found = new Map<Element, NonNullable<ReturnType<typeof readWordItem>>>()
+  for (const paragraph of doc.body.querySelectorAll('p')) {
+    const item = readWordItem(paragraph)
+    if (item) found.set(paragraph, item)
+  }
 
-  for (const run of siblingRuns(found, isWordItem)) {
+  for (const run of siblingRuns([...found.keys()], (el) => found.has(el))) {
     const items = run.map((paragraph) => {
-      const { marker, ...item } = readWordItem(paragraph)!
+      const { marker, ...item } = found.get(paragraph)!
       marker?.remove()
       const body = doc.createElement('p')
       body.append(...paragraph.childNodes)
@@ -166,7 +169,7 @@ const convertWordParagraphs = (doc: Document): boolean => {
     replaceRun(doc, run, items)
   }
 
-  return found.length > 0
+  return found.size > 0
 }
 
 // Word for the web: every level is a list of its own, side by side in wrapper blocks.
@@ -286,11 +289,12 @@ const toTaskItem = (li: Element, box: Box) => {
  * numbered checklist either: a box wins over its number, and the plain items keep theirs.
  */
 const convertChecklist = (list: Element): boolean => {
-  // Google Docs puts a sub-list beside its item, not inside it.
+  // Google Docs puts a sub-list beside its item, not inside it. A stray `br` must not stop that.
   const nestStrays = () => {
     for (const child of childrenOf(list)) {
       const previous = child.previousElementSibling
-      if (/^[OU]L$/.test(child.tagName) && previous?.tagName === 'LI') previous.append(child)
+      if (child.tagName === 'BR') child.remove()
+      else if (/^[OU]L$/.test(child.tagName) && previous?.tagName === 'LI') previous.append(child)
     }
   }
 
@@ -303,11 +307,22 @@ const convertChecklist = (list: Element): boolean => {
   nestStrays()
   const doc = list.ownerDocument
   const start = Number(list.getAttribute('start') ?? 1)
-  const parts: Element[] = []
+  const parts: ChildNode[] = []
+  let part: Element | null = null
+  let index = 0
 
-  items.forEach((li, index) => {
+  for (let node = list.firstChild, next; node; node = next) {
+    next = node.nextSibling
+    if (node.nodeName !== 'LI') {
+      // Anything else keeps its place, or the paste loses it.
+      if (node.nodeName === '#text' ? node.textContent!.trim() : node.nodeName !== '#comment') {
+        parts.push(node)
+        part = null
+      }
+      continue
+    }
+    const li = node as Element
     const box = boxes[index]
-    let part = parts.at(-1)
     if (!part || (part.getAttribute('data-type') === 'taskList') !== Boolean(box)) {
       part = box ? doc.createElement('ul') : (list.cloneNode(false) as Element)
       if (box) part.setAttribute('data-type', 'taskList')
@@ -318,7 +333,8 @@ const convertChecklist = (list: Element): boolean => {
     }
     if (box) toTaskItem(li, box)
     part.append(li)
-  })
+    index++
+  }
 
   list.replaceWith(...parts)
   return true

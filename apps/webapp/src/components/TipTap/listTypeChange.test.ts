@@ -7,7 +7,7 @@ afterEach(H.destroyPeers)
 const around = (...lists: H.Block[]) => [h(2, 'Above'), p(''), ...lists, hr(), p('below')]
 const wrapped = (lists: string) => `h2"Above" "" ${lists} hr "below"`
 
-describe('a type change keeps nested lists of another kind (R3)', () => {
+describe('a type change keeps nested lists of another kind', () => {
   /** A checklist with a number list, a bullet list and a deeper checklist under it. */
   const start = () =>
     tl(task('pa|rent', ol(li('num', tl(done('deep'))))), done('two', ul(li('dot'))))
