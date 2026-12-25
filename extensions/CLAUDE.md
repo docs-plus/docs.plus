@@ -68,8 +68,8 @@ Extension-internal rules (schema, commands, click handling, safety/normalization
   - One string is both the cache key and the `?url=` value. Non-`http(s)` hrefs resolve to `null` with no request.
   - Callers of one URL share one request. No caller can abort it, so a hover that leaves still fills the cache for the next click. Each caller drops its own late result.
   - Only a 400 or a `success: false` body is cached as `null`. A 429, a 5xx, a timeout or a network error is not cached.
-- Create popover UX is minimal: one inline `[URL input] [Add]` row plus suggestions; no header and no Cancel.
-- Edit popover keeps back arrow, URL/Text labels, and Update.
+- The webapp Create popover shows Link text, URL, Apply and the open suggestion list.
+- The webapp Edit popover also shows Back and Remove link.
 - Mobile `LinkEditorSheet` dismisses through drag/backdrop and also has no Cancel.
 - Controls use DaisyUI: `input input-sm`, `input-error`, `btn btn-primary btn-sm`, `btn btn-ghost btn-sm btn-square`.
 - Suggestions data:
@@ -82,8 +82,6 @@ Extension-internal rules (schema, commands, click handling, safety/normalization
   - documents: `padUrl.link({ kind: 'document', slug })`;
   - bookmarks: `?msg_id=...&chatroom=...`.
 - Picker command contract: choosing a heading/document/bookmark during create applies only `href` when text is selected. During edit, a typed URL and a picked suggestion both change only `href`, unless the user edited the Text field.
-- Suggestion states are collapsed -> browsing -> searching.
-- Desktop default state is `collapsed`; mobile default state is `browsing`.
 - Webapp icon catalog (preview popover and phone sheet; pad link icons follow `padLinkIcon`, whose glyphs are Lucide and whose one image file is the docs.plus logo):
   - `hyperlinkPopovers/iconList.ts` was deleted.
   - `previewShared.ts::TYPE_TO_ICON` maps `SpecialUrlType` to Lucide icons from `Icons` (`@components/icons/registry`), typed `Partial<Record<SpecialUrlType, IconType>>` (`IconType` from `react-icons`).

@@ -63,6 +63,8 @@ plus the house order in [`RELEASE_POLICY.md`](../../RELEASE_POLICY.md).
 - Moves signed-in **Follow** on a phone from **Details** to **Document actions**.
 - Renames **Hyperlink** and **Blockquote** to **Link** and **Quote**, and the **Insert media** panel to **Media**.
 - Draws header, toolbar, and menu line icons at 1.75 (`line-icons`), with one menu arrow (`ui/MenuArrow`).
+- Says under **Download** that the last few seconds of typing may be missing.
+- Shows the pad's link error sentence in the chat link box.
 
 ### Fixed
 
@@ -93,6 +95,8 @@ plus the house order in [`RELEASE_POLICY.md`](../../RELEASE_POLICY.md).
 - Shows **Try again** when Documents or Bookmarks fail to load in the link box, and no longer blames the URL for every refused **Apply**.
 - Stops `Mod+K` at phone width from also running the browser shortcut.
 - Stops **Media** from the Slash menu in a heading from adding an empty line before anything is inserted.
+- Keeps an opening link address in the link box when the pointer rests on a suggestion, including `tel:` and app links. A refused **Remove link** says so.
+- Raises the phone keyboard for **Find in document** from **Command jump**.
 - Reports a failed **Copy as rich text**, and no longer selects the whole document as a fallback.
 - Fixes `DocumentTitleMenu` Favorite and Follow cache misses against legacy `owned`/`shared` query keys and removes per-keystroke cache scans in `useOpenPadMembership`. Guards `documentFollow.toggle()` against concurrent mutations, fixes a 350 ms stale-search flash on query clear in `CommandJumpPanel`, and guards `useOwnerDocuments` and bookmark queries via `useOptionalQueryClient`.
 - Keeps phone sheets above the keyboard, lets them scroll in landscape, and returns to typing after their close button (`BottomSheet.tsx`, `SheetLayout.tsx`).
@@ -100,7 +104,7 @@ plus the house order in [`RELEASE_POLICY.md`](../../RELEASE_POLICY.md).
 - Fixes the phone link sheet focus and **Apply** button, the color step of the Slash menu, and the scroll of the TOC drawer.
 - Keeps the typed line above the phone keyboard, with one keyboard height for each screen width (`virtualKeyboardMetrics.ts`).
 - Lets `Mod+K` open the link box from an empty chat composer.
-- Fixes submenu arrow keys and `Escape` focus, and keeps tall menus on the screen (`ui/DropdownMenu.tsx`, `ui/ContextMenu.tsx`).
+- Fixes submenu arrow keys and `Escape` focus (`ui/ContextMenu.tsx`), and keeps tall dropdown menus on the screen (`ui/DropdownMenu.tsx`).
 - Lets **Details** take keyboard focus the first time it opens (`PanelSurfaceSkeleton.tsx`).
 - Stops **Edit link** and **Remove link** from changing another link with the same address (`@docs.plus/extension-hyperlink`).
 - Hides the typed-address row in the link box until the address is complete.
