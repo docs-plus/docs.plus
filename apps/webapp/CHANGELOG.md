@@ -96,6 +96,8 @@ plus the house order in [`RELEASE_POLICY.md`](../../RELEASE_POLICY.md).
 - Stops `Mod+K` at phone width from also running the browser shortcut.
 - Stops **Media** from the Slash menu in a heading from adding an empty line before anything is inserted.
 - Keeps an opening link address in the link box when the pointer rests on a suggestion, including `tel:` and app links. A refused **Remove link** says so.
+- Keeps `localhost` in the words that the link box reads from an address with a port (`linkGroups.ts`).
+- Closes the link box on **Back** when a co-editor removed its link (`handleEditBack.ts`).
 - Raises the phone keyboard for **Find in document** from **Command jump**.
 - Reports a failed **Copy as rich text**, and no longer selects the whole document as a fallback.
 - Fixes `DocumentTitleMenu` Favorite and Follow cache misses against legacy `owned`/`shared` query keys and removes per-keystroke cache scans in `useOpenPadMembership`. Guards `documentFollow.toggle()` against concurrent mutations, fixes a 350 ms stale-search flash on query clear in `CommandJumpPanel`, and guards `useOwnerDocuments` and bookmark queries via `useOptionalQueryClient`.
