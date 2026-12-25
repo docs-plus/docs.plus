@@ -54,7 +54,8 @@ export function openCreateHyperlink(
           return {
             x: Math.min(start.left, end.left),
             y: start.top,
-            width: Math.abs(end.left - start.left),
+            // A zero-width caret on the edge of a scroll box reads as hidden, so keep 1px.
+            width: Math.max(1, Math.abs(end.left - start.left)),
             height: end.bottom - start.top
           }
         } catch {

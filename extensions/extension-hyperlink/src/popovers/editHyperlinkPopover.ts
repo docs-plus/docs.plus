@@ -2,6 +2,7 @@ import { HYPERLINK_MARK_NAME } from '../constants'
 import { getDefaultController } from '../floating-popover'
 import type { EditHyperlinkOptions } from '../hyperlink'
 import { buildPreviewOptionsFromAnchor } from '../openers/buildPreviewOptionsFromAnchor'
+import { findLiveEquivalentAnchor } from '../openers/liveAnchor'
 import { openPreviewHyperlink } from '../openers/openPreviewHyperlink'
 import { createHTMLElement, toStoredLink } from '../utils'
 import { Link, Title } from '../utils/icons'
@@ -117,6 +118,12 @@ export default function editHyperlinkPopover(options: EditHyperlinkOptions): HTM
       hasErrors = true
     }
     if (hasErrors || !newHref) return
+
+    // The command below writes at the selection, which can be on another link by now.
+    if (!findLiveEquivalentAnchor(editor, link, options.nodePos)) {
+      getDefaultController().close()
+      return
+    }
 
     // `editHyperlink` returns `false` on two paths. First, the URL fails the
     // composed XSS + `isAllowedUri` gate (inline error, popover stays open).

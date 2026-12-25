@@ -16,23 +16,23 @@ export function openEditHyperlink(opts: EditHyperlinkOptions): void {
   const { editor } = opts
   const content = openerFactory(editor, 'editHyperlink', 'openEditHyperlink')?.(opts)
   if (!content) return
-  let referenceLink = findLiveEquivalentAnchor(editor, opts.link, opts.nodePos)
+  let referenceLink = findLiveEquivalentAnchor(editor, opts.link, opts.nodePos) ?? opts.link
+  let lastRect = { x: OFFSCREEN_COORD_PX, y: OFFSCREEN_COORD_PX, width: 0, height: 0 }
   let hideQueued = false
   const popover = createPopover({
     coordinates: {
       getBoundingClientRect: () => {
-        referenceLink = referenceLink
-          ? findLiveEquivalentAnchor(editor, referenceLink, opts.nodePos)
-          : null
-        if (!referenceLink) {
-          if (!hideQueued) {
-            hideQueued = true
-            queueMicrotask(() => popover.hide())
-          }
-          return { x: OFFSCREEN_COORD_PX, y: OFFSCREEN_COORD_PX, width: 0, height: 0 }
+        const live = findLiveEquivalentAnchor(editor, referenceLink, opts.nodePos)
+        if (live) {
+          referenceLink = live
+          const rect = live.getBoundingClientRect()
+          lastRect = { x: rect.left, y: rect.top, width: rect.width, height: rect.height }
+          // A form in use stays, so its submit can say that the link is gone.
+        } else if (!hideQueued && !popover.element.contains(document.activeElement)) {
+          hideQueued = true
+          queueMicrotask(() => popover.hide())
         }
-        const rect = referenceLink.getBoundingClientRect()
-        return { x: rect.left, y: rect.top, width: rect.width, height: rect.height }
+        return lastRect
       },
       contextElement: editor.view.dom
     },

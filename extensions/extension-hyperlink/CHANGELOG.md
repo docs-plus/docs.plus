@@ -13,6 +13,9 @@ The extension's major version tracks the docs.plus product line. `1.x` correspon
 ### Fixed
 
 - Skips bare filename-like tokens (such as `SKILL.md` or `archive.zip`) in both write-time autolink decisions and `detect()`, so editing a scheme away removes the link mark ([#632](https://github.com/docs-plus/docs.plus/issues/632)).
+- A preview or edit popover no longer changes a different link with the same URL after a co-editor removes its link.
+- The edit popover stays open while it holds focus and a co-editor removes its link, so its form can report the refusal.
+- The create popover no longer opens invisible when the caret is at the left edge of a scroll box, such as in an empty composer.
 
 ## [2.4.0] — 2026-12-11
 

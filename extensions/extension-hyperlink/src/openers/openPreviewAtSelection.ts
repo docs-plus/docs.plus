@@ -5,6 +5,7 @@ import { getLinkContext } from '../interactions/openLink'
 import { buildPreviewOptionsFromAnchor } from './buildPreviewOptionsFromAnchor'
 import { focusPreviewFromKeyboard } from './focusPreviewFromKeyboard'
 import { linkAtSelection } from './linkAtSelection'
+import { rememberAnchor } from './liveAnchor'
 import { openPreviewHyperlink } from './openPreviewHyperlink'
 
 function anchorAt(view: EditorView, pos: number): HTMLAnchorElement | null {
@@ -31,6 +32,7 @@ export const openPreviewAtSelection = (editor: Editor): boolean => {
 
   const link = anchorAt(editor.view, range.from + 1)
   if (!link) return true
+  rememberAnchor(editor, link)
   const opts = buildPreviewOptionsFromAnchor({
     editor,
     link,

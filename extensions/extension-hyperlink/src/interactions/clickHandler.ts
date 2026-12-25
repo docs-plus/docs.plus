@@ -5,6 +5,7 @@ import type { EditorView } from '@tiptap/pm/view'
 import { getDefaultController } from '../floating-popover'
 import { buildPreviewOptionsFromAnchor } from '../openers/buildPreviewOptionsFromAnchor'
 import { focusPreviewFromKeyboard } from '../openers/focusPreviewFromKeyboard'
+import { rememberAnchor } from '../openers/liveAnchor'
 import { openPreviewHyperlink } from '../openers/openPreviewHyperlink'
 import { attachModCursor } from './modCursor'
 import { hasMod } from './modKey'
@@ -48,6 +49,7 @@ function openPreviewPopoverFromClick(
   clickPos: number | undefined,
   fromKeyboard = false
 ): boolean {
+  rememberAnchor(ctx.editor, link)
   const opts = buildPreviewOptionsFromAnchor({
     editor: ctx.editor,
     link,
@@ -117,6 +119,7 @@ function openPreviewPopoverFromClick(
 
 // Mod-click and the middle button ask for a new tab, so `newTab` is true.
 function openAnchorInNewTab(ctx: LinkContext, link: HTMLAnchorElement): void {
+  rememberAnchor(ctx.editor, link)
   const { attrs } = buildPreviewOptionsFromAnchor({ editor: ctx.editor, link })
   const href = attrs.href ?? link.getAttribute('href')
   if (href) openLink(ctx, href, { newTab: true })

@@ -31,11 +31,13 @@ export function buildPreviewOptionsFromAnchor({
   markName = HYPERLINK_MARK_NAME
 }: BuildPreviewOptionsFromAnchorArgs): PreviewHyperlinkOptions {
   const view = editor.view
-  const liveLink = findLiveEquivalentAnchor(editor, link, preferredNodePos) ?? link
-  let nodePos = preferredNodePos ?? -1
+  const found = findLiveEquivalentAnchor(editor, link, preferredNodePos)
+  const liveLink = found ?? link
+  // A lost link has no position: a stale one can point at another link with the same URL.
+  let nodePos = -1
   let node: ReturnType<typeof view.state.doc.nodeAt> | null = null
   try {
-    nodePos = view.posAtDOM(liveLink, 0)
+    if (found) nodePos = view.posAtDOM(found, 0)
     if (nodePos >= 0) node = view.state.doc.nodeAt(nodePos)
   } catch {
     node = null
