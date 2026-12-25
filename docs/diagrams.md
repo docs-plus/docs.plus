@@ -11,10 +11,10 @@ Diagrams are drawn by [Pele](https://pele.run), an open-source Mermaid renderer.
 Pick one of these.
 
 - Type `/` on an empty line, then choose **Diagram**. You can also type `/mermaid` or `/flowchart`. You get a small starter flowchart.
-- On a computer, open the **Code** menu in the toolbar and choose **Diagram**. It is the last item. You get the same starter flowchart.
+- On a computer, open the **Insert** menu in the toolbar and choose **Diagram**. On a phone, tap the plus button on the keyboard toolbar. You get the same starter flowchart.
 - Type three backticks, the word `mermaid` and a space. You get an empty diagram block that shows the hint "Write a Mermaid diagram".
 
-The starter flowchart comes only from the slash item and the **Code** menu. In each case the caret is in the text, so you can start editing at once.
+The starter flowchart comes only from the slash item and these **Diagram** menu items. In each case the caret is in the text, so you can start editing at once.
 
 ## Edit a diagram
 

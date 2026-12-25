@@ -18,7 +18,7 @@ plus the house order in [`RELEASE_POLICY.md`](../../RELEASE_POLICY.md).
 
 ### Added
 
-- Adds **Indent** and **Outdent** buttons to the phone format toolbar when the caret is in a list (`FormatSelection.tsx`). A phone keyboard has no `Tab` key.
+- Adds **Indent** and **Outdent** buttons for lists to the phone **Aa** formatting drawer (`FormatSelection.tsx`). A phone keyboard has no `Tab` key.
 - Adds personal desktop **Viewing mode** (`services/desktopReadingMode/`), remembered per document on this device. Adds the right-hand `[Editing ▾]` / `[Viewing ▾]` toolbar switcher, `⌥⇧⌘C` / `⌥⇧⌘Z` shortcuts, and a typing-blocked hint while keeping heading chat and comments open ([#613](https://github.com/docs-plus/docs.plus/issues/613)).
 - Adds session-only **Read full screen** (`FullReadBar`, `_full-read.scss`, top-precedence `'full-read'` `HeadingFold` override) with scaled live prose, section stepping (`←` / `→`), read themes, Present QR layering, and `#pad-main` focus restoration ([#614](https://github.com/docs-plus/docs.plus/issues/614)).
 - Adds the **Pad title** action menu (`DocumentTitleMenu`, `documentActions.ts`) sharing one action catalog with **Command jump** (`This document`), plus `ReplaceDocumentModal` and confirm-gated **Move to trash** ([#621](https://github.com/docs-plus/docs.plus/issues/621)).
@@ -30,15 +30,20 @@ plus the house order in [`RELEASE_POLICY.md`](../../RELEASE_POLICY.md).
 - Adds `disableViewerExport` and `allowVisitorCopy` toggles in Share and enforces export, print, copy, Markdown `403`, and duplicate gates across desktop, mobile, and History. Adds chat host moderation (`moderator_hide_message` delete, **Remove from chat**, **Removed from chat** restore list, and banned composer notice) ([#832](https://github.com/docs-plus/docs.plus/issues/832)).
 - Adds access requests from `PrivateDocumentGate` (`403` pending/cooldown reload survival) and in-pad `Request edit access` / `Ask to comment` flows (`RequestAccessDialog`). Adds Share manager review (`AccessRequestsSection`, `?share=requests`) and `'access_request'` direct notification items ([#830](https://github.com/docs-plus/docs.plus/issues/830)).
 - Adds accept-required ownership transfer (`OwnershipTransferSection`, `PendingTransferBanner`, and `/invite#dpt_…` exact-email accept/decline in `InvitePageContent`, `InviteCards`, and `inviteTokenStorage.ts`). Adds custom collaborator grant expiration controls (`CustomGrantExpiryDialog`, 7/30/90-day presets, and custom date on desktop and `ShareSheet`) ([#834](https://github.com/docs-plus/docs.plus/issues/834)).
-- Expands the Slash menu (`TipTap/slash/slashMenuCore.ts`, `SlashMenuList.tsx`, `SlashMenuSheet.tsx`) with 6-context adaptation, mid-line whitespace triggers, and 8-hue semantic text and highlight swatch grids. Adds contextual 8-action table commands, `/table`, `/date`, `/comment`, `Superscript` and `Subscript`, session recents (max 3), mobile category chips, and `>3`-char unmatched auto-dismiss.
+- Expands the Slash menu (`TipTap/slash/`) with 6-context adaptation, mid-line whitespace triggers, table actions, `/date`, `/comment`, `Superscript`, `Subscript`, session recents (max 3), and `>3`-char unmatched auto-dismiss. Rows are one line. **Text color** and **Highlight** each open a swatch step with 8 hues. A typed query gives one flat list, and a blocked command shows disabled with its reason.
 - Adds unified `InlineMarkExit` (`TipTap/extensions/inline-mark-exit.ts`, priority `105`) and forward-only bounded inline marks (`boundedInlineMarks.ts`). Picking a color, highlight, inline code, superscript, or subscript at a collapsed caret styles only newly typed text. Active marks pin an exit row above `Recent` and exit on `Escape`, boundary `ArrowRight`/`ArrowLeft`, or `Enter` onto an empty block.
-- Upgrades **Command jump** (`CommandJump.tsx` → lazy `CommandJumpPanel.tsx`, `commandJumpSearch.ts`, `buildPlaceRows.ts`) with context-smart `Mod+K` outside editable targets alongside `Mod+Shift+K`. Adds ranked fuzzy search with highlights, `#`/`@`/`>`/`?` prefixes, recents, mode exits, pad commands, and `Merged list` documents. Adds dynamic `Find`, `Filter`, and `New document` rows.
-- Adds workspace `Documents` (`scope=all`, excluding the open pad) between Headings and Bookmarks in the `Mod+K` hyperlink picker (`TipTap/hyperlinkPopovers/`). Adds ranked fuzzy match highlights, synchronous row-`0` auto-highlight during search, and two-step `Escape` dismissal.
+- Upgrades **Command jump** (lazy `CommandJumpPanel.tsx`) with `Mod+K` outside editable targets, ranked fuzzy search, `#`/`@`/`>`/`?` scope chips, recents, mode exits, pad commands, and `Merged list` documents. Rows are one line. An empty query shows a short start, and an **All …** row opens a group. A typed query shows a **Top result**, then each group. On a phone, **Jump to** in the TOC drawer opens it as a full-height sheet.
+- Redesigns the `Mod+K` link box (`TipTap/hyperlinkPopovers/`). The list is always open, with **Headings**, workspace **Documents** (excluding the open pad), **Bookmarks**, and **Show all**. A new link has a **Link text** field. Typed words also search Document titles on the server, and a typed address is the first row. `Escape` takes at most two steps.
+- Adds **Undo** and **Redo** buttons, an **Insert** menu (**Media**, **Table**, **Divider**, **Diagram**), and a **Table** menu inside a table to the desktop toolbar.
+- Adds **More formatting**: the desktop toolbar folds tools into it by row width, so a narrow row no longer clips them (`toolbarStages.ts`).
+- Adds a **View only** or **Comment only** chip in place of the editing tools for those roles.
+- Adds a phone **Document actions** sheet behind the pad title, and **Block style** and **Insert** sheets on the keyboard toolbar.
+- Adds tooltips on keyboard focus (`ui/Tooltip.tsx`).
 - Adds browser Markdown paste support (`markdownPastePlugin.ts`, `createSafeMarked.ts`) for `<span data-text-color="<hue>">`, `<mark data-color="<hue>">`, `==highlight==`, `<sup>`, and `<sub>` with fail-closed HTML suppression. Adds `--prose-fg/bg-<hue>` tokens across all 7 themes (`globals.scss`, `document-styles.scss`, `_print.scss`).
 
 ### Changed
 
-- Changes one list item when `[ ] `, `[x] `, `- ` or `1. ` is typed at its start (`listItemRetype.ts`). Makes the list buttons and shortcuts change the selected lines only, and leave headings and code blocks (`listToggleGuard.ts`). The Slash menu hides its list rows in a heading.
+- Changes one list item when `[ ] `, `[x] `, `- ` or `1. ` is typed at its start (`listItemRetype.ts`). Makes the list buttons and shortcuts change the selected lines only, and leave headings and code blocks (`listToggleGuard.ts`). The Slash menu cannot add a list in a heading.
 - Bundles self-hosted Inter variable fonts offline (`next/font/local`) and caps the desktop reading column at `--pad-sheet-max-width: 47rem` with a `< 600 px` container fallback ([#623](https://github.com/docs-plus/docs.plus/issues/623), [#624](https://github.com/docs-plus/docs.plus/issues/624)).
 - Adopts three-tier elevation (`--radius-floating: 14px` with dark `12%` inset border and `2px` high-contrast border, `inPageCardFrameClassName`, `10px` compact bars) and scoped `160 ms` placement-aware popover transitions (`--motion-popover-in`, `--motion-ease-spring`) ([#623](https://github.com/docs-plus/docs.plus/issues/623)).
 - Unifies keyboard shortcuts, platform display hints, WAI-ARIA `aria-keyshortcuts`, Windows `AltGr` protection, and QWERTZ `Mod+-` zoom-out guards into `utils/shortcuts.ts` (`SHORTCUTS`) and SSR-safe `useShortcutHint.ts` ([#612](https://github.com/docs-plus/docs.plus/issues/612)).
@@ -47,8 +52,17 @@ plus the house order in [`RELEASE_POLICY.md`](../../RELEASE_POLICY.md).
 - Accepts `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` with fallback to `NEXT_PUBLIC_SUPABASE_ANON_KEY` across all eight webapp Supabase call sites (`utils/supabase/key.ts`, `config/env.ts`). Forwards `@supabase/ssr` `setAll(cookies, headers)` cache headers onto server responses in `utils/supabase/server-props.ts` and `utils/supabase/api.ts` ([#172](https://github.com/docs-plus/docs.plus/issues/172)).
 - Updates `/terms` (`pages/terms.tsx`, `legalMetadata.ts`) for four-tier document access and adds `LEGAL_POSTAL_ADDRESS` under Contact. Removes `"classrooms"` from `/` metadata and hero typing copy (`homeMetadata.ts`, `homeTypingTexts.ts`) for `UK00004038871` trademark compliance ([#241](https://github.com/docs-plus/docs.plus/issues/241)).
 - Discloses admin visibility of connected apps (`"Our admins can see which apps you connected."`) under `Connected AI apps` on `/privacy` (`pages/privacy.tsx`) ([#573](https://github.com/docs-plus/docs.plus/issues/573)).
-- Routes `DocumentTitleMenu` (`Title ▾`) and `CommandJumpPanel` through `useOpenPadMembership` onto the warm `Merged list` (`scope=all`, `updatedAt_desc`) cache. Lazily imports `@api` in `services/documentFollow.ts` and `@utils/supabase` in `services/restApi.ts` for self-hosted builds without Supabase env vars.
-- Updates `ClearFormatting` (`TipTap/clearFormatting.ts`) to share bounded-mark and link-preservation helpers from `boundedInlineMarks.ts`. Updates `buildBreadcrumbPlaceholder.ts` for `/` command hints.
+- Routes the Title menu, Command jump, and the phone Document actions sheet through `useDocumentActions`, which reads the warm `Merged list` (`scope=all`, `updatedAt_desc`) cache. Lazily imports `@api` in `services/documentFollow.ts` and `@utils/supabase` in `services/restApi.ts` for self-hosted builds without Supabase env vars.
+- Updates `ClearFormatting` (`TipTap/clearFormatting.ts`) to share bounded-mark and link-preservation helpers from `boundedInlineMarks.ts`.
+- Shows the ` — type / for commands` hint on an empty top-level paragraph until the first Slash pick after a page load (`buildBreadcrumbPlaceholder.ts`).
+- Reorders the desktop header: faces, **Share**, **Version history**, **Details**, bell, avatar, with 32px controls. **Details** moves there from the toolbar. Below `md`, **Version history** and **Details** return to the Title menu.
+- Regroups the desktop toolbar: **Lists** holds **Indent** and **Outdent**, **Diagram** moves from **Code** to **Insert**, and **Block style** names each style with an icon.
+- Rebuilds the phone keyboard toolbar: **Block style**, **Aa**, **Link**, **Comment**, and **Insert**.
+- Changes the phone pad title tap from rename to **Document actions**, where **Rename** now lives. Phone header controls are 32px.
+- Changes the TOC drawer footer to named **Find**, **Filter**, **Bookmarks**, and **Documents** buttons. **Details** and **Version history** move to **Document actions**.
+- Moves signed-in **Follow** on a phone from **Details** to **Document actions**.
+- Renames **Hyperlink** and **Blockquote** to **Link** and **Quote**, and the **Insert media** panel to **Media**.
+- Draws header, toolbar, and menu line icons at 1.75 (`line-icons`), with one menu arrow (`ui/MenuArrow`).
 
 ### Fixed
 
@@ -72,7 +86,20 @@ plus the house order in [`RELEASE_POLICY.md`](../../RELEASE_POLICY.md).
 - Escapes backslashes before pipes in copied Markdown table cells (`copySectionSlice.ts`, CodeQL alert 77).
 - Stops collapsed-caret Slash highlight and text color commands from retroactively recoloring earlier text on the line or the trigger space.
 - Fixes `Mod+K` hyperlink picker `Search + Enter` invalid-URL errors, adds a CJK IME `isComposing` guard on `Enter`, and clears `showError` on Step-1 `Escape` via `commitHref('')`. Fixes `SuggestionRow` `React.memo` invalidation and separates `Documents` vs `Bookmarks` loading states in `HyperlinkSuggestions`.
+- Stops a co-editor's edit or caret move from reopening a dismissed Slash menu, and `Shift+Enter` or `Mod+Enter` from picking a command.
+- Stops **Edit link** from changing the link at the caret when the chosen link is gone, and **Apply** or **Remove link** from writing after the pad locks.
+- Keeps the picked link row when late results arrive or the pointer rests over a typed address, and scrolls the list with the arrow keys.
+- Shows **Try again** when Documents or Bookmarks fail to load in the link box, and no longer blames the URL for every refused **Apply**.
+- Stops `Mod+K` at phone width from also running the browser shortcut.
+- Stops **Media** from the Slash menu in a heading from adding an empty line before anything is inserted.
+- Reports a failed **Copy as rich text**, and no longer selects the whole document as a fallback.
 - Fixes `DocumentTitleMenu` Favorite and Follow cache misses against legacy `owned`/`shared` query keys and removes per-keystroke cache scans in `useOpenPadMembership`. Guards `documentFollow.toggle()` against concurrent mutations, fixes a 350 ms stale-search flash on query clear in `CommandJumpPanel`, and guards `useOwnerDocuments` and bookmark queries via `useOptionalQueryClient`.
+
+### Removed
+
+- Removes **Import & export** from **Details**. **Make a copy**, **Download**, **Replace with a file…**, and **Print** stay in the Title menu and phone **Document actions**.
+- Removes the phone heading stepper. The **Block style** sheet replaces it.
+- Removes the **Editing** and **Viewing** rows from the Title menu. The toolbar switcher and **Command jump** keep them.
 
 ### Security
 
@@ -93,7 +120,9 @@ plus the house order in [`RELEASE_POLICY.md`](../../RELEASE_POLICY.md).
 - Adds zero-import `@utils/fuzzySearch` (Unicode code-point and case-expansion safe ranked matcher with `rankFuzzyItems`), `@utils/sessionRecents`, `components/ui/HighlightedText.tsx`, and `hooks/useOptionalQueryClient.ts`. Adopts them across Command jump, `Mod+K` hyperlink suggestions, and Slash recents.
 - Decomposes `TipTap/slash/` into six acyclic modules (`types`, `context`, `catalog`, `ranking`, `execute`, `session`) behind the `slashMenuCore.ts` facade with pre-indexed ranking and removes factory-scope `evalCache` from `slash-menu.ts`. Adopts `@docs.plus/doc-diff/{semanticColors,inlineMarkdownTags}`, extracts `boundedInlineMarks.ts` and `extensions/shared/is-inside-code-block.ts`, and confines the `marked` cast inside `createSafeMarked.ts`.
 - Decomposes `commandJump/` into `types.ts`, `buildHeadingRows.ts`, `buildDesktopPadRows.ts`, `buildPlaceRows.ts`, `buildCommandJumpSections.ts`, `commandJumpSearch.ts`, `CommandJumpResults.tsx`, and `CommandJumpPanel.tsx`. Routes pad Bookmarks through `padSurfaceOpener('bookmarks')` and TOC rail toggling through `desktopPadGeometryActions.toggleTocRail()`.
-- Deepens `TipTap/hyperlinkPopovers`: switches heading lookup to `transactionRequiresTocRebuild` and cached `outlineOf(doc)`, and clamps rows synchronously via `resolveHighlightIndex`. Drops internal hook mocks in `HyperlinkEditor.test.tsx` and deletes `useLinkSuggestionState.ts`, `collectHeadings.ts`, and `collectHeadings.test.ts`.
+- Deepens `TipTap/hyperlinkPopovers`: switches heading lookup to `transactionRequiresTocRebuild` and cached `outlineOf(doc)`, and resolves the picked row by item key via `resolveHighlightIndex`. Drops internal hook mocks in `HyperlinkEditor.test.tsx` and deletes `useLinkSuggestionState.ts`, `collectHeadings.ts`, and `collectHeadings.test.ts`.
+- Describes each desktop toolbar command once (`toolbarRows.ts`) for the bar and More. Shares marks, block styles, Insert blocks, and table actions with the phone sheets or the Slash menu.
+- Adds `useDocumentActions`, the `documentActions`, `blockStyle`, `insert`, and `commandJump` sheets, and `closeSheetThen`. Deletes `ImportExportSection.tsx`, `HeadingSelection.tsx`, and the inline export feedback mode.
 - Adds `hooks/useOpenPadMembership.ts` with `Set<string>` concurrent favorite tracking, centralizes `MERGED_DOCUMENTS_SORT` and `findFavoriteInPages` in `documentsQueryKey.ts`, extracts `canFavoriteDocument` in `documentAccessPolicy.ts`, and removes unused `readCachedDocumentFollow`.
 
 ## [2.4.0] — 2026-12-11

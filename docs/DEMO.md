@@ -740,7 +740,7 @@ _The text is the diagram. Change a word and the picture follows._
 Start one in either of two ways — needs a document you can edit:
 
 - Type `/diagram` on an empty line.
-- Pick **Diagram** from the Code menu.
+- Pick **Diagram** from the Insert menu in the toolbar.
 
 Either way you get a small example to change. Try it in [/new](/new).
 
@@ -952,13 +952,13 @@ A signed-in rename of the Pad title posts a notice in the document chat. History
 
 Signed in, you **follow** a document when you open it. Turn on email in Settings, and edits by other people arrive as a **change digest** email. It marks added and removed words under each changed heading — needs an account.
 
-Turn Follow off in Document settings to stop that mail. In the alert list, View on a document change opens History with compare already open — needs an account.
+To stop that mail, turn **Follow changes** off in the title menu. On a phone, tap the title. In the alert list, View on a document change opens History with compare already open — needs an account.
 
 Filtered to this section? [Show the whole document](/demo).
 
 # 📤 Import and export
 
-**Take a document out as PDF, Word, Markdown or OpenDocument, duplicate a public copy, and bring Word or Markdown back in.** The gear button opens Document settings. Its Import & export section holds **Duplicate** (for any readable public or open page once you sign in) and four export rows. Import takes two formats. Public page links also answer with raw Markdown when a tool sends `Accept: text/markdown` (up to 1 MiB, 60/min per IP).
+**Take a document out as PDF, Word, Markdown or OpenDocument, duplicate a public copy, and bring Word or Markdown back in.** These actions sit in the title menu beside the title. On a phone, tap the title. **Make a copy** works on any readable public or open page once you sign in. **Download** and **Print** export the page. **Replace with a file…** imports one of two formats. Public page links also answer with raw Markdown when a tool sends `Accept: text/markdown` (up to 1 MiB, 60/min per IP).
 
 | Direction | Formats                                           | Before you start                             |
 | --------- | ------------------------------------------------- | -------------------------------------------- |
@@ -978,7 +978,7 @@ Signed in, an export opens your browser's save picker where it has one, or the s
 
 History keeps the earlier version, so a restore can bring it back.
 
-On this read-only page, Replace with a file says the document cannot be replaced — try it here. A Markdown replace keeps pictures at their natural size, and a lone video, audio, or embed URL becomes a player.
+This page is read-only, so its title menu has no **Replace with a file…** row — try it here. A Markdown replace keeps pictures at their natural size, and a lone video, audio, or embed URL becomes a player.
 
 A Markdown export keeps the **alt text, caption, size and placement** of every picture, video, audio and embed. A Markdown import reads them back, and so does an AI app that writes Markdown — needs an account. The guide is [Media in Markdown](https://github.com/docs-plus/docs.plus/blob/main/docs/media-in-markdown.md).
 
@@ -1013,7 +1013,7 @@ Ownership follows these rules:
 - **Transfer ownership.** In **Sharing settings**, the owner can offer ownership to a collaborator or email. The owner keeps ownership until that person accepts, then keeps **Full access** — needs an account.
 - **This page** already has an owner, so only they can rename it or change General access.
 
-Restricted documents show one access chip in the header. Open **Details** from the toolbar to see the owner, the General access line, and **Open Share** — try it here.
+Restricted documents show one access chip in the header. Open **Details** from the header, or from the title menu on a narrow screen, to see the owner, the General access line, and **Open Share** — try it here.
 
 **Share** sits in the header, signed in or not — try it here. Its arrow menu offers quick **Copy link** and **Show QR code** — try it here.
 
@@ -1023,7 +1023,7 @@ Restricted documents show one access chip in the header. Open **Details** from t
 - **Access requests.** On an **Invite only** gate, signed-in visitors can pick a role and request access. On read-only documents, signed-in readers see **Request edit access** beside the header chip. On `Can view` documents, chat also offers **Ask to comment**. Managers approve or decline requests in **Share**, with a 7-day cooldown after a decline — needs an account.
 - **Publish tab and custom link names.** On public documents, **Publish** shows a scannable **QR code** and direct share links. Click the code or **Present full screen** for a full-screen view with a dark background button — try it here. Owners can edit the **Link name** with a 6-second Undo, and old links keep redirecting. Owners can also toggle **Allow visitors to make a copy**. **Invite only** documents turn off QR codes and public sharing.
 - **Sharing settings.** Inside **Share**, the owner's gear button opens **Sharing settings** — needs an account. Owners set **Connected AI apps**, block export, print, and copy for `Can view` and `Can comment`, or start **Transfer ownership**.
-- **The toolbar QR card.** On desktop, the **Document QR code** button after Filter opens a resizable QR card (128px to 1024px) — try it here. A reload hides it.
+- **The toolbar QR card.** On desktop, the **Document QR code** button in the toolbar opens a resizable QR card (128px to 1024px) — try it here. A reload hides it.
 
 ## A card when you share this page
 

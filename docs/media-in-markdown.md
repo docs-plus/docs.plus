@@ -4,7 +4,7 @@ How to write a picture, a video, an audio file or an embed in Markdown, so docs.
 
 The syntax works wherever docs.plus reads Markdown:
 
-- **Import** a `.md` file from the document settings, or through the [import route](../apps/hocuspocus.server/API.md#fidelity-contract).
+- **Import** a `.md` file with **Replace with a file…** in the title menu, or through the [import route](../apps/hocuspocus.server/API.md#fidelity-contract).
 - **Paste** Markdown into a pad. docs.plus reads it as Markdown only when the text looks like Markdown.
 - **An AI assistant** writes Markdown through the [MCP connector](mcp/reference.md).
 

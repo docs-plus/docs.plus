@@ -120,7 +120,7 @@ export default function PrivacyPage() {
           the site's main domain, so the site sees our server, not you.
         </p>
         <p>
-          A link preview, the hovercard and an embed thumbnail in chat or in Insert media work
+          A link preview, the hovercard and an embed thumbnail in chat or in the Media panel work
           another way. Adding a web link to your profile, or pasting one into a document, works this
           way too. Your browser sends the full link to our server. Our server fetches the page. For
           the hovercard and embed thumbnails, it also fetches the page's picture. So the site sees

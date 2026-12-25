@@ -53,7 +53,7 @@ export interface SheetDataMap {
     keyId: string
     nodeType: string
   }
-  /** Mobile media-insert sheet, opened from the toolbar image button. */
+  /** Mobile media-insert sheet, opened from the Insert sheet or the slash menu. */
   mediaInsert: {
     editor: Editor
   }
