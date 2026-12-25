@@ -138,7 +138,12 @@ export function useHyperlinkEditorForm({
     const focusField = () => {
       const input = inputRef.current
       if (!input) return
-      input.focus()
+      // A reopened sheet reads visible while still below the screen, then hides for a moment,
+      // and iOS drops the focus and the keyboard. So wait until the field is inside the sheet root.
+      const root = input.closest('.react-modal-sheet-root')
+      const onScreen =
+        !root || input.getBoundingClientRect().bottom <= root.getBoundingClientRect().bottom
+      if (onScreen || frames === MOBILE_AUTOFOCUS_MAX_FRAMES - 1) input.focus()
       if (document.activeElement === input) {
         if (selectOnOpen) input.select()
       } else if (++frames < MOBILE_AUTOFOCUS_MAX_FRAMES) {

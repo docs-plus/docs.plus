@@ -195,6 +195,29 @@ describe('<HyperlinkEditor>', () => {
     expect(onApply).toHaveBeenCalledWith({ href: 'https://example.com' })
   })
 
+  it('offers no row for an incomplete address, so Enter reports it', () => {
+    const onApply = jest.fn()
+    renderWithClient(
+      <HyperlinkEditor
+        mode="create"
+        variant="desktop"
+        editor={makeFakeEditor()}
+        initialHref=""
+        suggestionTargets={emptyTargets()}
+        onApply={onApply}
+        onClose={() => undefined}
+      />
+    )
+
+    const input = screen.getByTestId('hyperlink-editor-url')
+    fireEvent.change(input, { target: { value: 'http://' } })
+    expect(screen.queryByRole('option')).not.toBeInTheDocument()
+
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onApply).not.toHaveBeenCalled()
+    expect(screen.getByTestId('hyperlink-editor-error')).toBeInTheDocument()
+  })
+
   it('navigates across Headings → Documents → Bookmarks with ArrowDown and picks a document', () => {
     const targets: HyperlinkTargetSnapshot = {
       headings: [{ kind: 'heading', id: 'h1', title: 'Intro', level: 1 }],

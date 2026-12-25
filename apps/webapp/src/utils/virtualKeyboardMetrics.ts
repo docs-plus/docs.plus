@@ -3,17 +3,16 @@ import { useStore } from '@stores'
 export const VIRTUAL_KEYBOARD_HEIGHT_THRESHOLD_PX = 72
 
 /**
- * Max visual viewport height seen while the keyboard was treated as **closed**.
- * On iOS (especially after double-tap / FAB cycles), `innerHeight` can shrink to match
- * `visualViewport.height` while the keyboard is up, so `innerHeight - vv.height` stays 0.
- * Comparing `vv.height` to this peak still detects the keyboard.
+ * Max visual viewport height seen with the keyboard **closed**. iOS can shrink `innerHeight` with
+ * it, so `innerHeight - vv.height` stays 0 and only this peak detects the keyboard. Keyed by
+ * layout width, or the portrait peak reads landscape as "keyboard up" after a rotation.
  */
-let peakVisualViewportHeightPx = 0
+const peakByWidth = new Map<number, number>()
 
 let lastKeyboardOpen: boolean | null = null
 
 export function resetVirtualKeyboardSessionBaseline(): void {
-  peakVisualViewportHeightPx = 0
+  peakByWidth.clear()
   lastKeyboardOpen = null
 }
 
@@ -28,29 +27,24 @@ export function applyVirtualKeyboardToStore(): void {
   const deltaWin = Math.max(0, winH - vvh)
   const deltaLayout = Math.max(0, layoutH - vvh)
 
-  if (peakVisualViewportHeightPx === 0) {
-    peakVisualViewportHeightPx = Math.max(vvh, winH, layoutH)
-  }
+  let peak = peakByWidth.get(window.innerWidth) ?? Math.max(vvh, winH, layoutH)
 
   // iOS: layout viewport can sit at scrollY > 0 while vv.height is already shrunk. Infer a
   // taller “full” band so peak − vvh still detects the keyboard (matches double-tap → FAB races).
   const scrollY = window.scrollY
   if (scrollY > 8) {
-    peakVisualViewportHeightPx = Math.max(peakVisualViewportHeightPx, vvh + scrollY)
+    peak = Math.max(peak, vvh + scrollY)
   }
 
   const th = VIRTUAL_KEYBOARD_HEIGHT_THRESHOLD_PX
   const openByShrink = deltaWin > th || deltaLayout > th
-  const openByPeak = peakVisualViewportHeightPx - vvh > th
+  const openByPeak = peak - vvh > th
   const isKeyboardOpen = openByShrink || openByPeak
 
-  if (!isKeyboardOpen) {
-    peakVisualViewportHeightPx = Math.max(peakVisualViewportHeightPx, vvh, winH, layoutH)
-  }
+  if (!isKeyboardOpen) peak = Math.max(peak, vvh, winH, layoutH)
+  peakByWidth.set(window.innerWidth, peak)
 
-  const keyboardHeight = isKeyboardOpen
-    ? Math.max(deltaWin, deltaLayout, peakVisualViewportHeightPx - vvh)
-    : 0
+  const keyboardHeight = isKeyboardOpen ? Math.max(deltaWin, deltaLayout, peak - vvh) : 0
 
   const { setKeyboardOpen, setKeyboardHeight, keyboardHeight: prevHeight } = useStore.getState()
 

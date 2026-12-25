@@ -43,7 +43,9 @@ export function buildLinkGroups(args: LinkGroupsArgs): LinkGroup[] {
 
   if (isUrlShaped(query)) {
     const link = toStoredLink(query)
-    const title = `Link to ${link ? normalizeHref(link) : query.trim()}`
+    // No rows for an address Apply refuses: Enter takes row 0, so a match would replace it.
+    if (!link) return []
+    const title = `Link to ${normalizeHref(link)}`
     return [
       { label: null, rows: [{ kind: 'address', id: 'address', title }] },
       ...group('Matches', matchWords(addressWords(query), all))

@@ -1,4 +1,6 @@
-import { type SheetDataMap, useSheetStore } from '@stores'
+import { useResumeEditing } from '@components/TipTap/toolbar/mobile/useResumeEditing'
+import { type SheetDataMap, useSheetStore, useStore } from '@stores'
+import { useState } from 'react'
 
 import { HyperlinkEditor } from './components/HyperlinkEditor'
 
@@ -9,6 +11,9 @@ interface LinkEditorSheetProps {
 /** Mobile bottom-sheet wrapper. Editor is threaded through the sheet payload (set by the create/edit mobile adapters from `opts.editor`); no global reads. */
 const LinkEditorSheet = ({ data: payload }: LinkEditorSheetProps) => {
   const closeSheet = useSheetStore((s) => s.closeSheet)
+  const resumeEditing = useResumeEditing(payload.editor)
+  // Read at open. The link preview reaches this sheet from read mode, where X must not edit.
+  const [wasEditing] = useState(() => useStore.getState().settings.editor.isEditable)
 
   return (
     <HyperlinkEditor
@@ -32,7 +37,10 @@ const LinkEditorSheet = ({ data: payload }: LinkEditorSheetProps) => {
         })
       }
       onBack={payload.onBack}
-      onClose={closeSheet}
+      onClose={() => {
+        closeSheet()
+        if (wasEditing) resumeEditing()
+      }}
     />
   )
 }

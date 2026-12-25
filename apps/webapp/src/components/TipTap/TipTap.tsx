@@ -290,7 +290,12 @@ const Editor = ({
         'aria-label': 'Document editor',
         'aria-multiline': 'true',
         spellcheck: spellcheck.toString()
-      }
+      },
+      // The phone keeps a line between the caret and the keyboard bar, so a wrapped hint shows.
+      ...(isMobile && {
+        scrollThreshold: { top: 0, right: 0, bottom: 40, left: 0 },
+        scrollMargin: { top: 5, right: 5, bottom: 40, left: 5 }
+      })
     },
     immediatelyRender: false,
     // Keep false: true re-renders the whole `useEditor` host (e.g. document layout) every keystroke.

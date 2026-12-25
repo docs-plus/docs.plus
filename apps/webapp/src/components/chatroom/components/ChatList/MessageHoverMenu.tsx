@@ -382,7 +382,7 @@ export const HoverMenuDropdown: FC<HoverMenuDropdownProps> = ({ children, trigge
 
   return (
     <DropdownMenu
-      className="z-[60] max-h-80 overflow-y-auto"
+      className="z-[60] max-h-[min(20rem,var(--menu-room))]"
       offset={{ mainAxis: 10, crossAxis: 5 }}
       onOpenChange={setOpen}
       trigger={({ ref, getProps }) => (

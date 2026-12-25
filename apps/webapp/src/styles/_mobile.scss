@@ -110,6 +110,8 @@ html.m_mobile #__next {
     overflow-x: hidden;
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
+    // iOS drops a smooth scroll while you type, so the caret would stay behind the keyboard bar.
+    scroll-behavior: auto;
     // Do NOT use translateZ(0) / promotion hacks here — iOS Safari often draws the
     // contenteditable caret at the wrong screen position when the scroll container is
     // on its own compositor layer under fixed-position html/body.

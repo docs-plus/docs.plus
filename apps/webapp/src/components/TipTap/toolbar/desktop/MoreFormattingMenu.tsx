@@ -18,7 +18,7 @@ export const MoreFormattingMenu = ({
   <DropdownMenu
     placement="bottom-start"
     // At stage 4 in a table the rows are taller than a small window.
-    className="line-icons scrollbar-custom max-h-[calc(100dvh-7rem)] min-w-58 scrollbar-thin overflow-y-auto overscroll-contain"
+    className="line-icons min-w-58"
     disabled={disabled}
     trigger={({ ref, getProps }) => (
       <AnchorToolbarButton

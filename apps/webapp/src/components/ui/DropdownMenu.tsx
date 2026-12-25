@@ -11,6 +11,7 @@ import {
   type Placement,
   safePolygon,
   shift,
+  size,
   useClick,
   useDismiss,
   useFloating,
@@ -40,6 +41,20 @@ import { useOverlayTransition } from './useOverlayTransition'
 // Non-modal, so excluding the editors costs no a11y. It keeps markOthers from stamping
 // `data-floating-ui-inert` on a ProseMirror root, which recreates its node views.
 const editorRoots = () => Array.from(document.querySelectorAll('.ProseMirror'))
+
+// A menu taller than the room beside its trigger scrolls instead of leaving the window.
+const fitHeight = size({
+  padding: 8,
+  apply({ availableHeight, elements }) {
+    // A variable, not `max-height`, so a menu that wants to be shorter can still say so.
+    const room = `${Math.max(0, Math.floor(availableHeight))}px`
+    elements.floating.style.setProperty('--menu-room', room)
+  }
+})
+const scrollPanelClassName = twMerge(
+  contextMenuPanelClassName,
+  'max-h-(--menu-room) max-w-full scrollbar-custom scrollbar-thin overflow-y-auto overscroll-contain'
+)
 
 export interface DropdownMenuTriggerProps {
   ref: ReturnType<typeof useFloating>['refs']['setReference']
@@ -135,7 +150,7 @@ function DropdownMenuInner({
     whileElementsMounted: autoUpdate,
     // left/top positioning — the overlay transition animates `transform: scale()`.
     transform: false,
-    middleware: [offset(offsetValue), flip({ padding: 8 }), shift({ padding: 8 })]
+    middleware: [offset(offsetValue), flip({ padding: 8 }), shift({ padding: 8 }), fitHeight]
   })
 
   const { isMounted, styles: transitionStyles } = useOverlayTransition(context)
@@ -161,12 +176,7 @@ function DropdownMenuInner({
               ref={refs.setFloating}
               style={{ ...floatingStyles, ...transitionStyles }}
               {...getFloatingProps()}
-              className={twMerge(
-                contextMenuPanelClassName,
-                'max-w-full',
-                isNested ? 'z-[60]' : 'z-50',
-                className
-              )}>
+              className={twMerge(scrollPanelClassName, isNested ? 'z-[60]' : 'z-50', className)}>
               <MenuListProvider {...listProps}>{children}</MenuListProvider>
             </ul>
           </FloatingFocusManager>
@@ -240,8 +250,9 @@ export function DropdownSubmenu({
     nodeId,
     placement: 'right-start',
     open,
-    onOpenChange: (next) => {
-      if (!next) setOpenedByKey(false)
+    // A close keeps `openedByKey`: the focus manager reads it to return focus to this row.
+    onOpenChange: (next, _event, reason) => {
+      if (next && reason === 'hover') setOpenedByKey(false)
       setOpen(next)
     },
     strategy: 'fixed',
@@ -250,7 +261,8 @@ export function DropdownSubmenu({
     middleware: [
       offset({ mainAxis: 4, alignmentAxis: -6 }),
       flip({ fallbackPlacements: ['left-start'], padding: 8 }),
-      shift({ padding: 8 })
+      shift({ padding: 8 }),
+      fitHeight
     ]
   })
 
@@ -267,7 +279,8 @@ export function DropdownSubmenu({
   const { getReferenceProps, getFloatingProps, setActiveIndex, listProps } = useMenuList(
     context,
     setOpen,
-    [hover, click, dismiss]
+    [hover, click, dismiss],
+    true
   )
 
   const mergedRef = useMergeRefs([listItemRef, refs.setReference])
@@ -327,18 +340,9 @@ export function DropdownSubmenu({
             <ul
               ref={refs.setFloating}
               style={{ ...floatingStyles, ...transitionStyles }}
-              {...getFloatingProps({
-                onKeyDown(e: React.KeyboardEvent<HTMLElement>) {
-                  if (e.key === 'ArrowLeft') {
-                    e.preventDefault()
-                    e.stopPropagation()
-                    setOpen(false)
-                  }
-                }
-              })}
+              {...getFloatingProps()}
               className={twMerge(
-                contextMenuPanelClassName,
-                'max-w-full',
+                scrollPanelClassName,
                 parentId != null ? 'z-[60]' : 'z-50',
                 className
               )}>

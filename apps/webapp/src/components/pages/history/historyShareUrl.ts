@@ -183,7 +183,11 @@ function updateAppUrl(method: 'push' | 'replace', url: string): void {
   // instead of routing. A push mints a new entry, and copying the state onto it
   // would give two entries one index, so that arm keeps null.
   if (method === 'push') window.history.pushState(null, '', url)
-  else window.history.replaceState(window.history.state, '', url)
+  else {
+    // Next reopens `as` when a later pop lands here, so it must name the new address.
+    const state = window.history.state
+    window.history.replaceState(state?.__N ? { ...state, as: url } : state, '', url)
+  }
   notifyHashChange(oldURL)
 }
 

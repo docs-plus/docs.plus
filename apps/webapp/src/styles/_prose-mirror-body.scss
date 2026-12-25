@@ -107,7 +107,8 @@
     }
   }
 
-  .is-empty::before {
+  // Empty ancestors carry the class with no text. A box on a `tr` becomes a cell and shifts the row.
+  .is-empty:where([data-placeholder])::before {
     content: attr(data-placeholder);
     float: left;
     color: var(--prose-placeholder-ink);

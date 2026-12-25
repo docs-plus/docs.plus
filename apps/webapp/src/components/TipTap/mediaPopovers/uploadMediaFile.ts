@@ -25,6 +25,7 @@ export interface DocumentMetadata {
 
 interface UploadPlaceholderAttributes {
   src: string
+  keyId: string
   width?: number
   height?: number
 }
@@ -206,7 +207,8 @@ export const uploadMediaFile = async (
     }
 
     const mediaType = FILE_TYPE_MAP[result.fileType as keyof typeof FILE_TYPE_MAP] || 'image'
-    const nodeAttrs: UploadPlaceholderAttributes = { src: mediaURL }
+    // The phone media sheet finds its node by `keyId`; only insert commands mint one.
+    const nodeAttrs: UploadPlaceholderAttributes = { src: mediaURL, keyId: uploadId }
 
     if (mediaType === 'image' && typeof imageData.width === 'number') {
       nodeAttrs.width = imageData.width

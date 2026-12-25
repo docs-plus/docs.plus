@@ -1,4 +1,5 @@
 import { SheetLayout } from '@components/SheetLayout'
+import { useResumeEditing } from '@components/TipTap/toolbar/mobile/useResumeEditing'
 import { PanelTabBar } from '@components/ui/PanelTabBar'
 import { type SheetDataMap, useAuthStore, useSheetStore, useStore } from '@stores'
 import { selectCallerUserId, selectDocumentEditingLocked } from '@utils/documentAccessPolicy'
@@ -11,6 +12,7 @@ import { useMediaInsert } from './useMediaInsert'
 
 export default function MediaInsertSheet({ data }: { data: SheetDataMap['mediaInsert'] }) {
   const closeSheet = useSheetStore((s) => s.closeSheet)
+  const resumeEditing = useResumeEditing(data.editor)
   const callerUserId = useAuthStore(selectCallerUserId)
   const editingLocked = useStore((state) =>
     selectDocumentEditingLocked(state.settings, callerUserId)
@@ -19,7 +21,12 @@ export default function MediaInsertSheet({ data }: { data: SheetDataMap['mediaIn
     useMediaInsert(data.editor, { onInserted: closeSheet })
 
   return (
-    <SheetLayout title="Media" onClose={closeSheet}>
+    <SheetLayout
+      title="Media"
+      onClose={() => {
+        closeSheet()
+        resumeEditing()
+      }}>
       <PanelTabBar tabs={MEDIA_INSERT_TABS} activeTab={tab} onSelect={setTab} />
       <div
         role="tabpanel"

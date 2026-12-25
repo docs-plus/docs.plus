@@ -174,18 +174,23 @@ describe('the hash writers keep the router state and section scope', () => {
   // Next reads `e.state` on popstate. A null there makes Back rewrite the address
   // bar instead of routing, so the page and the URL stop agreeing.
   const routerState = { __N: true, idx: 4, as: '/pad' }
+  // Next reopens `as` on a later Back, so a stale one brought History back.
+  const stateAtAddress = () => {
+    const { pathname, search, hash } = window.location
+    return { ...routerState, as: `${pathname}${search}${hash}` }
+  }
 
   it.each([
     ['replaceHistoryHashVersion', () => replaceHistoryHashVersion(5)],
     ['replaceHistoryHashSection', () => replaceHistoryHashSection('h-1')],
     ['clearHistoryHash', () => clearHistoryHash()],
     ['normalizeToPlainHistoryHash', () => normalizeToPlainHistoryHash()]
-  ])('%s carries it forward', (_name, write) => {
+  ])('%s keeps it and names the new address in it', (_name, write) => {
     window.history.replaceState(routerState, '', '/pad#history?version=9')
 
     write()
 
-    expect(window.history.state).toEqual(routerState)
+    expect(window.history.state).toEqual(stateAtAddress())
   })
 
   it('still writes the URL it was asked for and preserves section across version switches', () => {
@@ -216,16 +221,16 @@ describe('the hash writers keep the router state and section scope', () => {
     )
     normalizeToPlainHistoryHash()
     expect(window.location.hash).toBe('#history')
-    expect(window.history.state).toEqual(routerState)
+    expect(window.history.state).toEqual(stateAtAddress())
 
     window.history.replaceState(routerState, '', '/pad#history?section=h-1&version=9')
     normalizeToPlainHistoryHash()
     expect(window.location.hash).toBe('#history?section=h-1')
-    expect(window.history.state).toEqual(routerState)
+    expect(window.history.state).toEqual(stateAtAddress())
 
     normalizeToPlainHistoryHash({ stripSection: true })
     expect(window.location.hash).toBe('#history')
-    expect(window.history.state).toEqual(routerState)
+    expect(window.history.state).toEqual(stateAtAddress())
   })
 
   it('buildHistoryShareUrl preserves current section by default and respects explicit section overrides', () => {
@@ -264,7 +269,7 @@ describe('the hash writers keep the router state and section scope', () => {
     await act(() => sleep(150))
 
     expect(window.location.hash).toBe('#history?section=h-1&version=7')
-    expect(window.history.state).toEqual(routerState)
+    expect(window.history.state).toEqual(stateAtAddress())
   })
 
   it('replaceHistoryHashVersionAsync bails when superseded by section/normalize writes or failed shouldCommit', async () => {

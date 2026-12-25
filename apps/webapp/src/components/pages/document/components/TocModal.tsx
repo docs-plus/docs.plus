@@ -113,7 +113,8 @@ const TocModal = () => {
 
   return (
     <div className="bg-base-100 z-30 flex h-dvh max-h-dvh w-full max-w-[80%] min-w-[80%] flex-col overflow-hidden">
-      <div className="modalWrapper z-30 flex min-h-0 flex-1 flex-col overflow-hidden">
+      {/* Landscape is too short for the fixed rows, so they scroll and the TOC keeps a height. */}
+      <div className="modalWrapper z-30 flex min-h-0 flex-1 flex-col overflow-y-auto">
         <header className="border-base-300 bg-base-100 z-20 flex shrink-0 items-center justify-between border-b px-4 py-3">
           <Link
             href="/"
@@ -144,7 +145,7 @@ const TocModal = () => {
           />
         </div>
 
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--pad-well)]">
+        <div className="flex min-h-52 flex-1 flex-col overflow-hidden bg-[var(--pad-well)]">
           <TocHeader />
           <ScrollArea className="h-0 min-h-0 flex-1" scrollbarSize="thin" hideScrollbar fade="both">
             {showLoader ? (
@@ -155,7 +156,7 @@ const TocModal = () => {
           </ScrollArea>
         </div>
 
-        <SheetFooter className="px-1 pt-1">
+        <SheetFooter className="sticky bottom-0 z-40 px-1 pt-1">
           <div className="flex w-full">
             {findAllowed && (
               <TocModalTab

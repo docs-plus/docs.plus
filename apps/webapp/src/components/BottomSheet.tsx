@@ -316,10 +316,10 @@ const BottomSheet = () => {
   const isOpen = !!activeSheet
   const activeEntry = isOpen ? SHEETS[activeSheet] : null
   const trapFocus = !!activeEntry && activeEntry.trapFocus !== false
-  // On Chromium (VirtualKeyboard API) avoidance turns on overlay mode, the viewport stops
-  // shrinking, and the pad reads the keyboard as closed and leaves edit mode (#251). A sheet that
-  // keeps the keyboard up for the pad skips avoidance there and is pinned to the visible viewport.
-  const keepsPadKeyboard = activeEntry?.trapFocus === false && 'virtualKeyboard' in navigator
+  // A sheet that keeps the pad's keyboard up is pinned to the visible viewport, with no library
+  // avoidance. On Chromium avoidance leaves edit mode (#251); on iOS its keyboard inset can stay
+  // 0, so the keyboard toolbar covers the last rows and Apply.
+  const keepsPadKeyboard = activeEntry?.trapFocus === false
   const { refs, context } = useFloating({
     open: isOpen,
     onOpenChange: (open) => {
@@ -474,7 +474,11 @@ const BottomSheet = () => {
           className="outline-none">
           {/* Empty Header mounts the library DragIndicator. Do not add a house grabber. */}
           <Sheet.Header />
-          <Sheet.Content disableScroll disableDrag={activeEntry?.contentDrag === false}>
+          {/* A flex scroller lets a tall body shrink and scroll; `100%` max-height never resolves here. */}
+          <Sheet.Content
+            disableScroll
+            disableDrag={activeEntry?.contentDrag === false}
+            scrollClassName="flex min-h-0 flex-col">
             {content}
           </Sheet.Content>
         </Sheet.Container>

@@ -173,7 +173,9 @@ export function MenuListProvider({
 export function useMenuList(
   context: FloatingRootContext,
   setOpen: (open: boolean) => void,
-  hostInteractions: ElementProps[] = []
+  hostInteractions: ElementProps[] = [],
+  /** A submenu row: arrows along the parent list move on, and only the side arrow opens it. */
+  nested = false
 ) {
   const open = context.open
   const [activeIndex, setActiveIndex] = useState<number | null>(null)
@@ -184,7 +186,8 @@ export function useMenuList(
   const listNavigation = useListNavigation(context, {
     listRef: elementsRef,
     activeIndex,
-    onNavigate: setActiveIndex
+    onNavigate: setActiveIndex,
+    nested
   })
   const typeahead = useTypeahead(context, {
     enabled: open,
