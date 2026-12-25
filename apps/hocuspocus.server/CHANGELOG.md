@@ -48,9 +48,9 @@ This file is the operator and API changelog. The pad product lives in the [root 
 
 ### Fixed
 
-- Markdown import and the MCP write tools refuse more than 32 quote markers chained on one line, also inside a code block (`413 TOO_DEEP` on import).
-- Restores a version that a merge left with an empty list, quote or table (`document-versions/domain/fillMergeLeftoversJson.ts`). Export drops a table with no row (`portableJson.ts`).
-- Keeps list order, level, kind, start number and check state through Markdown and DOCX import and export, and keeps start number, number format and checkbox in ODT export (`modules/document-conversion/`, `patches/@tiptap%2Fextension-list@3.33.1.patch`). DOCX import warns with `unsupported-element` when it cannot keep a part of a list. Rules: `API.md`.
+- Markdown import and the MCP write tools refuse more than 32 quote markers chained on one line, also inside a code block (`413 TOO_DEEP` on import) ([#946](https://github.com/docs-plus/docs.plus/issues/946)).
+- Restores a version that a merge left with an empty list, quote or table (`document-versions/domain/fillMergeLeftoversJson.ts`). Export drops a table with no row (`portableJson.ts`) ([#939](https://github.com/docs-plus/docs.plus/issues/939)).
+- Keeps list order, level, kind, start number and check state through Markdown and DOCX import and export, and keeps start number, number format and checkbox in ODT export (`modules/document-conversion/`, `patches/@tiptap%2Fextension-list@3.33.1.patch`). DOCX import warns with `unsupported-element` when it cannot keep a part of a list. Rules: `API.md` ([#941](https://github.com/docs-plus/docs.plus/issues/941)).
 - Treats `\=` as an escaped character in the MCP document tools (`modules/mcp/domain/documentOperations.ts`).
 - Excludes reparented body blocks (`reparentedBlocks` in `modules/document-changes/domain/pairSections.ts`, wired through `compareDocs.ts` and `diffSections.ts`) from false deletion/addition excerpts and runs when headings are inserted or deleted, while keeping full section status and magnitude ([#450](https://github.com/docs-plus/docs.plus/issues/450)).
 - Re-arms `content_change` digest fan-out in `notify_document_content_change` once an unread carrier's `email_queue` row leaves `pending`, and adds a 2-hour per-document cadence floor in `queue_email_notification` (Supabase migration `20261218075000_content_change_carrier_rearm.sql`) ([#451](https://github.com/docs-plus/docs.plus/issues/451)).
@@ -67,7 +67,7 @@ This file is the operator and API changelog. The pad product lives in the [root 
 
 ### Security
 
-- Markdown import and the MCP write tools parse in a separate process, so a slow file no longer blocks the server. A parse past 10 s is stopped (`413 TOO_COMPLEX` on import).
+- Markdown import and the MCP write tools parse in a separate process, so a slow file no longer blocks the server. A parse past 10 s is stopped (`413 TOO_COMPLEX` on import) ([#957](https://github.com/docs-plus/docs.plus/issues/957)).
 - Refactors `api/middleware/adminAuth.ts` into `createAdminAuthMiddleware` with a strict 11-step gate order. Adds per-IP failed-auth pre-checks (`rl-admin-auth-fail`, `60 / 900s`) and pre-upstream JWT `sub`/`exp` and connected-app (`403 CONNECTED_APP_FORBIDDEN`) gates. Runs token verification and `admin_users` lookups in parallel with `GET`/`HEAD` single-flight coalescing (`0 ms` TTL) and outcome-first error evaluation. Recovers from cold Redis and fails closed (`503`) on production mutations when rate limiters are unavailable ([#888](https://github.com/docs-plus/docs.plus/issues/888)).
 - Skips `sendNewDocumentNotification` in `createOwnedDocument` (`modules/mcp/infra/documentStore.ts`) when `isPrivate` is true so Invite only titles and slugs stay out of operator emails.
 - Hardens server Markdown parsing in `markdownExport.ts` through `applySafeMarked` (`blockHtmlMode: 'allowlisted-prefixes-only'`) and O(N) backtick-span indexing in `@docs.plus/doc-diff/inlineMarkdownTags`. Closes quadratic unclosed-tag and distinct-backtick-length DoS vectors and fails closed on unknown HTML tags or invalid stored mark colors.

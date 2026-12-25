@@ -29,7 +29,7 @@ This file is the product changelog. Every app, package and extension keeps its o
 - Expands the Slash menu (`/`) with mid-line triggers, 6-context commands, 8-hue text and highlight colors, and table actions. Adds `/date`, `/comment`, session recents, and forward-only mark exit (`InlineMarkExit`). Detail: `apps/webapp/CHANGELOG.md`, `packages/doc-diff/CHANGELOG.md`.
 - Upgrades **Command jump** (`Mod+Shift+K` and context-smart `Mod+K` outside text inputs) with fuzzy search, `#`/`@`/`>`/`?` prefixes, mode exits, recents, workspace documents, and dynamic actions. Adds workspace documents and auto-highlighted search to the `Mod+K` hyperlink picker. Detail: `apps/webapp/CHANGELOG.md`.
 - Adds 8-hue semantic text colors, multi-color highlights (`==text==`, `<mark data-color="...">`), `<span data-text-color="...">`, and `<sup>`/`<sub>` across Markdown, DOCX, ODT, print CSS, browser paste, and MCP writing tools. Detail: `apps/hocuspocus.server/CHANGELOG.md`, `apps/webapp/CHANGELOG.md`, `packages/doc-diff/CHANGELOG.md`.
-- Adds **Indent** and **Outdent** buttons for lists to the phone formatting drawer.
+- Adds **Indent** and **Outdent** buttons for lists to the phone formatting drawer ([#943](https://github.com/docs-plus/docs.plus/issues/943)).
 
 ### Changed
 
@@ -46,7 +46,7 @@ This file is the product changelog. Every app, package and extension keeps its o
 - Accepts `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (falling back to `NEXT_PUBLIC_SUPABASE_ANON_KEY`) across the webapp and forwards `@supabase/ssr` auth cache headers on server responses. Detail: `apps/webapp/CHANGELOG.md` ([#172](https://github.com/docs-plus/docs.plus/issues/172)).
 - Updates `/terms` for four-tier document access with `LEGAL_POSTAL_ADDRESS`, and removes `"classrooms"` from `/` metadata and hero copy for `UK00004038871` compliance. Detail: `apps/webapp/CHANGELOG.md` ([#241](https://github.com/docs-plus/docs.plus/issues/241)).
 - Ports the collaboration server to bare `@hocuspocus/server@4.11.0` on `Bun.serve` with `Hocuspocus.destroy()`, zero `crossws` in the bundle, native `storeDelay: 0`, and `@hocuspocus/provider@3.4.4` kept wire-compatible. Detail: `apps/hocuspocus.server/CHANGELOG.md` ([#702](https://github.com/docs-plus/docs.plus/issues/702)).
-- Changes how lists respond to edits. `Tab` now stays in the editor, also on a first item. Press Escape and then `Tab` to leave. A list type change keeps nested lists of another kind, with their checkboxes. A list button or shortcut on a heading or code block now does nothing. Typing `[ ] `, `- ` or `1. ` at the start of an item changes the type of that item. Detail: `extensions/extension-indent/CHANGELOG.md`.
+- Changes how lists respond to edits. `Tab` now stays in the editor, also on a first item. Press Escape and then `Tab` to leave. A list type change keeps nested lists of another kind, with their checkboxes. A list button or shortcut on a heading or code block now does nothing. Typing `[ ] `, `- ` or `1. ` at the start of an item changes the type of that item. Detail: `extensions/extension-indent/CHANGELOG.md` ([#940](https://github.com/docs-plus/docs.plus/issues/940)).
 
 ### Fixed
 
@@ -62,12 +62,12 @@ This file is the product changelog. Every app, package and extension keeps its o
 - Enforces the `Node.js >= 24.11.0` floor in `scripts/dev-local-preflight.ts` and `scripts/doctor.ts`, and pins `prisma@7.10.1` in `.github/workflows/backend-ci.yml` ([#604](https://github.com/docs-plus/docs.plus/issues/604)).
 - Escapes backslashes before pipes in copied Markdown table cells (`copySectionSlice.ts`, CodeQL alert 77). Detail: `apps/webapp/CHANGELOG.md`.
 - Fixes collapsed-caret Slash highlight and text color commands so earlier text on the line stays unstyled. Fixes `Mod+K` link picker error handling and aligns `Title ▾` (`DocumentTitleMenu`) onto the warm `Merged list` cache. Detail: `apps/webapp/CHANGELOG.md`.
-- Fixes a pad that froze after two edits or an Undo left a list, quote or table empty. Version restore now accepts such a version.
-- Fixes keys in nested and mixed lists. `Tab`, `Shift-Tab`, `Enter` and `Backspace` now work in nested and mixed lists, and the caret stays with its text. `Delete` and `Backspace` next to a list no longer select the whole list.
-- Keeps lists when you paste them. Checklists from GitHub, Notion and Google Docs keep their checkboxes. Lists from Word become real lists with levels. Pasted Markdown keeps its nesting.
-- Keeps list levels, numbering and checkboxes through Markdown and DOCX import and export, and ODT export. A DOCX import warns you when it cannot keep a part of a list.
-- Fixes history compare so that it marks outdent, list type change, split and join. Chat messages keep the start number and type of a numbered list.
-- Keeps a heading when you press `Backspace` or `Delete` beside it, also with `Control+k` or `Shift+Delete`. A heading with text no longer merges into the line above, so its section and chat stay. `Backspace` at its start moves the caret up.
+- Fixes a pad that froze after two edits or an Undo left a list, quote or table empty. Version restore now accepts such a version ([#939](https://github.com/docs-plus/docs.plus/issues/939)).
+- Fixes keys in nested and mixed lists. `Tab`, `Shift-Tab`, `Enter` and `Backspace` now work in nested and mixed lists, and the caret stays with its text. `Delete` and `Backspace` next to a list no longer select the whole list ([#940](https://github.com/docs-plus/docs.plus/issues/940), [#942](https://github.com/docs-plus/docs.plus/issues/942)).
+- Keeps lists when you paste them. Checklists from GitHub, Notion and Google Docs keep their checkboxes. Lists from Word become real lists with levels. Pasted Markdown keeps its nesting ([#942](https://github.com/docs-plus/docs.plus/issues/942)).
+- Keeps list levels, numbering and checkboxes through Markdown and DOCX import and export, and ODT export. A DOCX import warns you when it cannot keep a part of a list ([#941](https://github.com/docs-plus/docs.plus/issues/941)).
+- Fixes history compare so that it marks outdent, list type change, split and join. Chat messages keep the start number and type of a numbered list ([#944](https://github.com/docs-plus/docs.plus/issues/944)).
+- Keeps a heading when you press `Backspace` or `Delete` beside it, also with `Control+k` or `Shift+Delete`. A heading with text no longer merges into the line above, so its section and chat stay. `Backspace` at its start moves the caret up ([#945](https://github.com/docs-plus/docs.plus/issues/945)).
 - Known limits, not yet fixed: `Enter` over a selection of whole items does nothing. When two people edit the same list at the same time, a line can still be lost or appear twice.
 
 ### Security
@@ -75,6 +75,7 @@ This file is the product changelog. Every app, package and extension keeps its o
 - Hardens admin authentication with pre-upstream JWT and connected-app gates, per-IP failed-auth rate limits, and single-flight `GET`/`HEAD` verification. Enforces fail-closed production mutation limiters and cold-Redis recovery. Detail: `apps/hocuspocus.server/CHANGELOG.md`, `apps/admin-dashboard/CHANGELOG.md` ([#888](https://github.com/docs-plus/docs.plus/issues/888), [#891](https://github.com/docs-plus/docs.plus/issues/891)).
 - Skips operator new-document notification emails for `Invite only` MCP documents so private titles and slugs stay out of operator mail. Detail: `apps/hocuspocus.server/CHANGELOG.md`.
 - Hardens server and browser Markdown parsing against quadratic unclosed-tag DoS and raw HTML block injection (`applySafeMarked`), failing closed on unknown tags and invalid stored colors. Detail: `apps/hocuspocus.server/CHANGELOG.md`, `apps/webapp/CHANGELOG.md`, `packages/doc-diff/CHANGELOG.md`.
+- Reads Markdown for import and connected-app (MCP) writes in a separate process. A file that takes longer than 10 s to read is refused, and so is a very long chain of quote markers on one line. Detail: `apps/hocuspocus.server/CHANGELOG.md` ([#946](https://github.com/docs-plus/docs.plus/issues/946), [#957](https://github.com/docs-plus/docs.plus/issues/957)).
 
 ### Removed
 

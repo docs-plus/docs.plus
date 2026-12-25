@@ -14,6 +14,8 @@ The package ships three independent entry points. Each is its own process and sc
 
 The REST API initializes the email and push gateways in queue-only mode, so it can run as multiple replicas without spawning duplicate workers. The worker process owns job execution, including the store-document persist path. Email and push notifications flow Supabase → pgmq → worker → BullMQ → SMTP / Web Push. There is no `/api/email/send` or `/api/push` HTTP endpoint.
 
+The REST API also starts one child process, which parses Markdown for import and MCP writes and is stopped past 10 s. It counts against the REST container's memory: 74 MB idle and 133 MB after a large file in the production image (2026-12-25).
+
 The WebSocket process also serves an internal HTTP listener on `4003`. It carries `/metrics` and the service-role endpoints that need the live Y.Doc — content apply, version checkpoint, and version restore. It is never Traefik-routed; the REST process reaches it over `HOCUSPOCUS_INTERNAL_URL`.
 
 Ports are configurable via `APP_PORT`, `HOCUSPOCUS_PORT`, `WORKER_HEALTH_PORT`, and `HOCUSPOCUS_INTERNAL_HTTP_PORT` (see [ENV.md](./ENV.md)).
