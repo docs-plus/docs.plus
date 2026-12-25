@@ -66,7 +66,7 @@ This file is the product changelog. Every app, package and extension keeps its o
 - Keeps lists when you paste them. Checklists from GitHub, Notion and Google Docs keep their checkboxes. Lists from Word become real lists with levels. Pasted Markdown keeps its nesting.
 - Keeps list levels, numbering and checkboxes through Markdown and DOCX import and export, and ODT export. A DOCX import warns you when it cannot keep a part of a list.
 - Fixes history compare so that it marks outdent, list type change, split and join. Chat messages keep the start number and type of a numbered list.
-- Keeps a heading when you press `Backspace` or `Delete` beside it. A heading with text no longer merges into the line above, so its section and chat stay. `Backspace` at its start moves the caret up.
+- Keeps a heading when you press `Backspace` or `Delete` beside it, also with `Control+k` or `Shift+Delete`. A heading with text no longer merges into the line above, so its section and chat stay. `Backspace` at its start moves the caret up.
 - Known limits, not yet fixed: `Enter` over a selection of whole items does nothing. When two people edit the same list at the same time, a line can still be lost or appear twice.
 
 ### Security
@@ -91,7 +91,7 @@ This file is the product changelog. Every app, package and extension keeps its o
 
 ### Internal
 
-- Patches `@tiptap/core`, `@tiptap/extension-list` and `@tiptap/y-tiptap` for the list fixes. Sends two of the defects upstream as draft PRs ([tiptap#9124](https://github.com/ueberdosis/tiptap/pull/9124), [tiptap#9125](https://github.com/ueberdosis/tiptap/pull/9125)), with `release/v3` backports ([tiptap#9127](https://github.com/ueberdosis/tiptap/pull/9127), [tiptap#9128](https://github.com/ueberdosis/tiptap/pull/9128)). None is merged.
+- Patches `@tiptap/core`, `@tiptap/extension-list` and `@tiptap/y-tiptap` for the list fixes. Sends two of the defects upstream as pull requests ([tiptap#9124](https://github.com/ueberdosis/tiptap/pull/9124), [tiptap#9125](https://github.com/ueberdosis/tiptap/pull/9125)), with `release/v3` backports ([tiptap#9127](https://github.com/ueberdosis/tiptap/pull/9127), [tiptap#9128](https://github.com/ueberdosis/tiptap/pull/9128)). None is merged.
 - Requires `Node.js >= 24.11.0` in `scripts/doctor.ts` and `scripts/dev-local-preflight.ts`, matching `package.json` `engines` and `CONTRIBUTING.md` ([#149](https://github.com/docs-plus/docs.plus/issues/149)).
 - Pins `bunx prisma@7.10.1 migrate deploy` in `.github/workflows/backend-ci.yml` so CI never resolves Prisma 8 prereleases ([#604](https://github.com/docs-plus/docs.plus/issues/604)).
 - Adds the shared `@docs.plus/app-trust` workspace package (`packages/app-trust`) and wires it into app Dockerfiles, `apps/webapp/next.config.js`, and `.github/scripts/detect-change-scopes.sh` ([#573](https://github.com/docs-plus/docs.plus/issues/573), [#899](https://github.com/docs-plus/docs.plus/issues/899)).

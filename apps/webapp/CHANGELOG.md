@@ -57,7 +57,7 @@ plus the house order in [`RELEASE_POLICY.md`](../../RELEASE_POLICY.md).
 - Keeps pasted checklists, Word lists and Markdown as real lists (`extensions/paste-lists/`, `markdownPastePlugin.ts`). Chat messages keep the start number and type of a numbered list (`sanitizeContent.ts`).
 - Marks outdent, list type change, split and join in History compare (`compareDecorations.ts`).
 - Keeps a pad editable when a merge or Undo leaves a list, quote or table empty, and keeps the Undo caret after an appended transaction (`patches/@tiptap%2Fy-tiptap@3.3.0.patch`).
-- Stops `Backspace` and `Delete` from merging a heading with text into the line above (`headingJoinGuard.ts`). The merge turned the heading into that line, so the pad lost its section and its Heading chat.
+- Stops `Backspace` and `Delete` from merging a heading with text into the line above (`headingJoinGuard.ts`). The merge turned the heading into that line, so the pad lost its section and its Heading chat. `Control+k`, `Shift+Delete` and `Alt+Shift+Delete` are covered too.
 - Pins `@tiptap/y-tiptap` to `3.3.0` with a patch (`isSameLiveBlock`) so concurrent remote edits in sibling blocks do not snap the local caret away while preserving TOC moves ([#532](https://github.com/docs-plus/docs.plus/issues/532)).
 - Resolves comment text anchors to the matching ProseMirror block position (`findTextAnchorBlockPos.ts`) instead of stopping at the enclosing heading ([#341](https://github.com/docs-plus/docs.plus/issues/341)).
 - Adds a `.ProseMirror-selectednode` focus outline to horizontal rule dividers ([#340](https://github.com/docs-plus/docs.plus/issues/340)).
