@@ -20,6 +20,7 @@ All notable changes to `@docs.plus/extension-indent` are documented here. The fo
 - `Backspace` at the start of a nested item of another kind now lifts it into the parent list. It takes the type of the parent item, so a task loses its checkbox.
 - `Shift-Tab` over a selection no longer lifts a parent item whose first line was not selected.
 - A range that reaches several items now keeps its selection after `Tab` and `Shift-Tab`.
+- `Tab` in a task list with `TaskItem` `nested: false` no longer throws `TransformError`.
 
 ## [2.4.0] — 2026-12-11
 

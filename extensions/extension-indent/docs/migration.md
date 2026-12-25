@@ -38,7 +38,7 @@ Full breaking-change list: [CHANGELOG.md](../CHANGELOG.md).
 
 ## Upgrading within 2.x
 
-Options, commands and exports stay unchanged across `2.x`. `2.4.0` fixes `Tab` and `Shift-Tab` inside nested mixed lists so indenting targets the innermost list item first ([#679](https://github.com/docs-plus/docs.plus/issues/679)). Each upgrade needs the Tiptap range below.
+Options, commands and exports from `2.0.0` keep working across `2.x`. `2.4.0` fixes `Tab` and `Shift-Tab` inside nested mixed lists so indenting targets the innermost list item first ([#679](https://github.com/docs-plus/docs.plus/issues/679)). Each upgrade needs the Tiptap range below.
 
 Pick one Tiptap version inside that range. Install every `@tiptap/*` package at exactly that version, `@tiptap/starter-kit` included, in one command. Tiptap packages pin each other exactly. For example, `@tiptap/starter-kit` `3.33.1` depends on `@tiptap/core` `3.33.1`, not on a range.
 

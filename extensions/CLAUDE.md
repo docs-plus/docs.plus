@@ -140,4 +140,5 @@ Extension-internal rules (schema, commands, click handling, safety/normalization
   2. table cell navigation when table extension exists;
   3. literal indent/outdent.
 - Other textblocks need explicit `allowedIndentContexts` rules.
+- `can()` on `indentListItems` / `outdentListItems` moves one item for each run, because a whole move is quadratic. A command that already changed `tr` gets the whole move. Do not copy ProseMirror's `liftListItem` checks to make it exact.
 - Cypress: webapp suite under `apps/webapp/cypress/e2e/editor/indent/` plus the package clean-room suite (see §Test Orchestration And Authoring for ports and the run order); Jest lives under `extensions/extension-indent`.
