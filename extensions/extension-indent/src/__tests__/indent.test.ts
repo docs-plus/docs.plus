@@ -393,6 +393,36 @@ describe('@docs.plus/extension-indent', () => {
     expect(editor.getText()).toBe('A')
   })
 
+  /** A keydown on the DOM, so it passes each handler in browser order. True when consumed. */
+  function keydown(editor: Editor, key: string, keyCode: number, shiftKey = false): boolean {
+    const event = new KeyboardEvent('keydown', { key, keyCode, shiftKey, cancelable: true })
+    editor.view.dom.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+
+  const tab = (editor: Editor, shiftKey = false) => keydown(editor, 'Tab', 9, shiftKey)
+
+  it('Escape then Tab or Shift-Tab leaves the editor', () => {
+    const editor = track(createEditor('<ul><li><p>a</p></li></ul>'))
+    editor.commands.setTextSelection(3)
+    keydown(editor, 'Escape', 27)
+    expect(tab(editor)).toBe(false)
+
+    keydown(editor, 'Escape', 27)
+    keydown(editor, 'Shift', 16, true)
+    expect(tab(editor, true)).toBe(false)
+    expect(editor.state.doc.textContent).toBe('a')
+  })
+
+  it('a key that another keymap takes after Escape keeps the next Tab in the editor', () => {
+    const editor = track(createEditor('<ul><li><p>a</p></li></ul>'))
+    editor.commands.setTextSelection(4)
+    keydown(editor, 'Escape', 27)
+    expect(keydown(editor, 'Enter', 13)).toBe(true)
+    expect(tab(editor)).toBe(true)
+    expect(editor.state.doc.firstChild!.childCount).toBe(1)
+  })
+
   it('enabled: false gates both commands and leaves Tab/Shift-Tab unclaimed', () => {
     const doc: JSONContent = {
       type: 'doc',
@@ -622,4 +652,168 @@ describe('@docs.plus/extension-indent', () => {
     expect(task1.child(1).type.name).toBe('taskList')
     expect(task1.child(1).child(0).textContent).toBe('Task 2')
   })
+
+  /** Lists only as strict as each case needs, so the real command can refuse. */
+  const taskNodes = (itemContent: string) => [
+    Node.create({
+      name: 'taskList',
+      group: 'block list',
+      content: 'taskItem+',
+      renderHTML: () => ['ul', 0]
+    }),
+    Node.create({ name: 'taskItem', content: itemContent, renderHTML: () => ['li', 0] })
+  ]
+  const Box = Node.create({
+    name: 'box',
+    group: 'block',
+    content: '(paragraph | bulletList)+',
+    renderHTML: () => ['div', 0]
+  })
+
+  const para = (text: string): JSONContent => ({
+    type: 'paragraph',
+    content: [{ type: 'text', text }]
+  })
+  const node = (type: string, ...content: JSONContent[]): JSONContent => ({ type, content })
+  const ul = (...items: JSONContent[]) => node('bulletList', ...items)
+  const li = (...content: JSONContent[]) => node('listItem', ...content)
+  const tl = (...items: JSONContent[]) => node('taskList', ...items)
+  const task = (...content: JSONContent[]) => node('taskItem', ...content)
+  const quote = node('blockquote', para('q'))
+  const fence = node('codeBlock', { type: 'text', text: 'c' })
+
+  /** `[from, to]` are the texts where the selection starts and ends. */
+  function listEditor(content: JSONContent[], [from, to = from]: string[], itemContent: string) {
+    const editor = track(
+      new Editor({
+        extensions: [StarterKit, ...taskNodes(itemContent), Box, Indent],
+        content: { type: 'doc', content },
+        element: document.createElement('div')
+      })
+    )
+    const at: Record<string, number> = {}
+    editor.state.doc.descendants((child, pos) => {
+      if (child.isText) at[child.text!] = pos
+    })
+    editor.commands.setTextSelection({ from: at[from], to: at[to] + 1 })
+    return editor
+  }
+
+  type Case = [
+    name: string,
+    command: 'indentListItems' | 'outdentListItems',
+    content: JSONContent[],
+    selected: string[],
+    moves: boolean,
+    itemContent?: string
+  ]
+  const abc = [ul(li(para('a')), li(para('b')), li(para('c')))]
+  const nested = ul(li(para('b')), li(para('c')))
+
+  it.each<Case>([
+    ['sinks the second item', 'indentListItems', abc, ['b'], true],
+    ['cannot sink the first item', 'indentListItems', abc, ['a'], false],
+    ['cannot sink a run from the first item', 'indentListItems', abc, ['a', 'c'], false],
+    [
+      'sinks one run when a later run cannot move',
+      'indentListItems',
+      [ul(li(para('c')), li(para('a'))), ul(li(para('b')))],
+      ['a', 'b'],
+      true
+    ],
+    [
+      'cannot sink into an item that holds no list',
+      'indentListItems',
+      [tl(task(para('a')), task(para('b')))],
+      ['b'],
+      false,
+      'paragraph+'
+    ],
+    ['lifts a top item', 'outdentListItems', abc, ['b'], true],
+    ['lifts all top items', 'outdentListItems', abc, ['a', 'c'], true],
+    ['lifts a nested item', 'outdentListItems', [ul(li(para('a'), nested))], ['b'], true],
+    [
+      'cannot lift past a quote that would start the outer item',
+      'outdentListItems',
+      [ul(li(para('a'), nested, quote))],
+      ['b'],
+      false
+    ],
+    [
+      'lifts the items of a box that hold lines only',
+      'outdentListItems',
+      [node('box', ul(li(para('a')), li(para('b'), fence)))],
+      ['a'],
+      true
+    ],
+    [
+      'lifts a task out of a bullet',
+      'outdentListItems',
+      [ul(li(para('a'), tl(task(para('b')))))],
+      ['b'],
+      true,
+      'paragraph block*'
+    ],
+    [
+      'cannot lift a task that starts with a quote into a bullet',
+      'outdentListItems',
+      [ul(li(para('a'), tl(task(quote, para('b')))))],
+      ['b'],
+      false,
+      'block+'
+    ]
+  ])('can() agrees with the command: %s', (_name, command, content, selected, moves, schema) => {
+    const editor = listEditor(content, selected, schema ?? 'paragraph block*')
+    const before = editor.getJSON()
+    expect(editor.can()[command]()).toBe(moves)
+    expect(editor.commands[command]()).toBe(moves)
+    expect(JSON.stringify(editor.getJSON()) !== JSON.stringify(before)).toBe(moves)
+  })
+
+  // `can()` asks about one item for each run, so it says yes here, as upstream `can()` does.
+  it('moves nothing when a box refuses the code block of a later item', () => {
+    const content = [node('box', ul(li(para('a')), li(para('b'), fence), li(para('d'))))]
+    const editor = listEditor(content, ['a', 'b'], 'paragraph block*')
+    const before = editor.getJSON()
+    expect(editor.commands.outdentListItems()).toBe(false)
+    expect(editor.getJSON()).toEqual(before)
+  })
+
+  it('gives the move to a command that already changed the transaction, also under can()', () => {
+    const editor = listEditor(abc, ['b'], 'paragraph block*')
+    let moved: boolean | undefined
+    editor
+      .can()
+      .chain()
+      .command(({ tr }) => {
+        tr.setSelection(tr.selection)
+        return true
+      })
+      .outdentListItems()
+      .command(({ tr }) => {
+        moved = tr.docChanged
+        return true
+      })
+      .run()
+    expect(moved).toBe(true)
+  })
+
+  it.each(['indentListItems', 'outdentListItems'] as const)(
+    'can() answers %s without the move',
+    (command) => {
+      const editor = listEditor(abc, ['b'], 'paragraph block*')
+      let steps: number | undefined
+      const can = editor
+        .can()
+        .chain()
+        [command]()
+        .command(({ tr }) => {
+          steps = tr.steps.length
+          return true
+        })
+        .run()
+      expect(can).toBe(true)
+      expect(steps).toBe(0)
+    }
+  )
 })

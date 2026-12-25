@@ -3,6 +3,7 @@ import { Fragment, type Node, type ResolvedPos } from '@tiptap/pm/model'
 import { liftListItem, sinkListItem } from '@tiptap/pm/schema-list'
 import type { Transaction } from '@tiptap/pm/state'
 import { EditorState, NodeSelection, Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
+import { Transform } from '@tiptap/pm/transform'
 import type { EditorView } from '@tiptap/pm/view'
 
 /** Table commands come from @tiptap/extension-table when present — not declared on core Editor types. */
@@ -86,8 +87,13 @@ function selectedItems({ doc, selection }: EditorState): SelectedItem[] {
 
   const touched = [...found.values()].sort((a, b) => a.pos - b.pos)
   const whole = touched.filter((item) => item.first)
-  const items = whole.length ? whole : touched
-  return items.filter((item) => !items.some((o) => o.pos < item.pos && item.pos < o.end))
+  // In document order, so an item inside the last root starts before that root ends.
+  let end = 0
+  return (whole.length ? whole : touched).filter((item) => {
+    if (item.pos < end) return false
+    end = item.end
+    return true
+  })
 }
 
 function toRuns(items: SelectedItem[]): ItemRun[] {
@@ -175,23 +181,34 @@ function liftToOuterMixedListItem(state: EditorState): Transaction | null {
   return tr.insert(tr.mapping.map(outerItemEnd), Fragment.from(lifted))
 }
 
+type Direction = 'sink' | 'lift'
+
 /** Runs one ProseMirror list command on a run and adds its steps to `tr`. */
-function applyToRun(tr: Transaction, run: ItemRun, direction: 'sink' | 'lift'): boolean {
-  const temp = EditorState.create({
+function applyToRun(
+  tr: Transform,
+  { first, last, nested }: Pick<ItemRun, 'first' | 'last' | 'nested'>,
+  direction: Direction
+): boolean {
+  const state = EditorState.create({
     doc: tr.doc,
-    selection: TextSelection.create(tr.doc, run.first + 2, run.last + 2)
+    selection: TextSelection.create(tr.doc, first + 2, last + 2)
   })
-  const $item = tr.doc.resolve(run.first + 1)
+  const $item = tr.doc.resolve(first + 1)
   const itemType = $item.parent.type
   let result: Transaction | null = null
   const capture = (next: Transaction) => {
     result = next
   }
 
-  if (direction === 'sink') sinkListItem(itemType)(temp, capture)
-  else if (run.nested && $item.node($item.depth - 2).type !== itemType)
-    result = liftToOuterMixedListItem(temp)
-  else liftListItem(itemType)(temp, capture)
+  if (direction === 'sink') {
+    try {
+      sinkListItem(itemType)(state, capture)
+    } catch {
+      // The sink step throws for an item that takes no sub-list, as a `TaskItem` does by default.
+    }
+  } else if (nested && $item.node($item.depth - 2).type !== itemType)
+    result = liftToOuterMixedListItem(state)
+  else liftListItem(itemType)(state, capture)
 
   const steps = (result as Transaction | null)?.steps ?? []
   for (const step of steps) tr.step(step)
@@ -236,13 +253,20 @@ export function restoreLineSelection(
  * earlier positions stay true.
  */
 function moveItems(
-  state: EditorState,
-  tr: Transaction,
+  { state, tr, dispatch }: CommandProps,
   items: SelectedItem[],
-  direction: 'sink' | 'lift'
+  direction: Direction
 ): boolean {
+  const runs = toRuns(items).reverse()
+  // `can()` passes an untouched `tr`, on every transaction, and a move takes one step per item. So
+  // the first item answers for its run. A command that changed `tr`, as `toggleList` does, moves.
+  if (!dispatch && !tr.docChanged && !tr.selectionSet)
+    return runs.some((run) =>
+      applyToRun(new Transform(tr.doc), { ...run, last: run.first }, direction)
+    )
+
   let moved = false
-  for (const run of toRuns(items).reverse()) {
+  for (const run of runs) {
     if (applyToRun(tr, run, direction)) moved = true
   }
   if (!moved) return false
@@ -251,11 +275,11 @@ function moveItems(
   return true
 }
 
-function outdentItems(state: EditorState, tr: Transaction): boolean {
-  const items = selectedItems(state)
+function outdentItems(props: CommandProps): boolean {
+  const items = selectedItems(props.state)
   // A range that reaches nested items outdents those only, so no unselected parent leaves its list.
   const nested = items.filter((item) => item.nested)
-  return moveItems(state, tr, nested.length ? nested : items, 'lift')
+  return moveItems(props, nested.length ? nested : items, 'lift')
 }
 
 /** An empty line that ends a nested item becomes an item of the parent list. */
@@ -275,7 +299,7 @@ function outdentEmptyItem(state: EditorState, tr: Transaction): boolean {
     itemPos = $from.before() + 1
     work.split($from.before(), 1, [{ type: item.type }])
   }
-  const run = { first: itemPos, last: itemPos, lastIndex: 0, listPos: 0, nested: true }
+  const run = { first: itemPos, last: itemPos, nested: true }
   if (!applyToRun(work, run, 'lift')) return false
   for (const step of work.steps) tr.step(step)
   restoreLineSelection(state, tr)
@@ -320,6 +344,8 @@ function handleMixedBackspace(editor: Editor): boolean {
 // The views where Escape was the last key, so the next Tab leaves the editor.
 const leaving = new WeakSet<EditorView>()
 
+const MODIFIERS = ['Shift', 'Control', 'Alt', 'Meta']
+
 /** Tab stays in the editor inside a list, so keyboard users need this way out. */
 const tabEscapePlugin = () =>
   new Plugin({
@@ -328,12 +354,16 @@ const tabEscapePlugin = () =>
       // Runs last (priority 25), so an Escape that closed a menu never arms this.
       handleKeyDown(view, event) {
         if (event.key === 'Escape') leaving.add(view)
-        else if (!['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) leaving.delete(view)
         return false
       },
       handleDOMEvents: {
-        // True stops every keymap without preventDefault, so the browser moves focus.
-        keydown: (view, event) => event.key === 'Tab' && leaving.delete(view),
+        // Disarms here, ahead of each keymap, because a keymap that takes a key hides it from above.
+        keydown: (view, event) => {
+          // True stops every keymap without preventDefault, so the browser moves focus.
+          if (event.key === 'Tab') return leaving.delete(view)
+          if (event.key !== 'Escape' && !MODIFIERS.includes(event.key)) leaving.delete(view)
+          return false
+        },
         mousedown: (view) => {
           leaving.delete(view)
           return false
@@ -501,15 +531,10 @@ export const Indent = Extension.create<IndentOptions>({
 
   addCommands() {
     return {
-      indentListItems:
-        () =>
-        ({ state, tr }: CommandProps) =>
-          moveItems(state, tr, selectedItems(state), 'sink'),
+      indentListItems: () => (props: CommandProps) =>
+        moveItems(props, selectedItems(props.state), 'sink'),
 
-      outdentListItems:
-        () =>
-        ({ state, tr }: CommandProps) =>
-          outdentItems(state, tr),
+      outdentListItems: () => outdentItems,
 
       outdentEmptyListItem:
         () =>
