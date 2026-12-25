@@ -73,6 +73,7 @@ This file is the product changelog. Every app, package and extension keeps its o
 
 ### Security
 
+- Updates `axios`, `domutils`, `es-toolkit`, `mysql2`, `parse5` and `probe-image-size` past their high-severity advisories.
 - Hardens admin authentication with pre-upstream JWT and connected-app gates, per-IP failed-auth rate limits, and single-flight `GET`/`HEAD` verification. Enforces fail-closed production mutation limiters and cold-Redis recovery. Detail: `apps/hocuspocus.server/CHANGELOG.md`, `apps/admin-dashboard/CHANGELOG.md` ([#888](https://github.com/docs-plus/docs.plus/issues/888), [#891](https://github.com/docs-plus/docs.plus/issues/891)).
 - Skips operator new-document notification emails for `Invite only` MCP documents so private titles and slugs stay out of operator mail. Detail: `apps/hocuspocus.server/CHANGELOG.md`.
 - Hardens server and browser Markdown parsing against quadratic unclosed-tag DoS and raw HTML block injection (`applySafeMarked`), failing closed on unknown tags and invalid stored colors. Detail: `apps/hocuspocus.server/CHANGELOG.md`, `apps/webapp/CHANGELOG.md`, `packages/doc-diff/CHANGELOG.md`.
