@@ -174,7 +174,8 @@ export function buildPlaceRows(ctx: PlaceContext): PlaceRow[] {
         Icons.search,
         ['find', 'search', 'text', 'match'],
         () => openCaretFind(isMobile),
-        { shortcut: SHORTCUTS.find }
+        // iOS raises the keyboard only when the Find field takes focus in the tap.
+        { shortcut: SHORTCUTS.find, needsTap: true }
       )
     )
   }

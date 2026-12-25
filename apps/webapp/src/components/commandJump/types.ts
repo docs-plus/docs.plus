@@ -32,9 +32,11 @@ export interface PlaceRow {
   shortcut?: ShortcutChord
   unreadCount?: number
   keywords?: readonly string[]
-  /** Hidden in empty browse; surfaced as soon as the user types or uses `>` scope. */
+  /** A short list does not open on this row. "All …", typed text and `>` still show it. */
   searchOnly?: boolean
   category?: PlaceCategory
+  /** See `DocumentActionItem.needsTap`. */
+  needsTap?: boolean
   run: () => void
 }
 

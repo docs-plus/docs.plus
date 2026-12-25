@@ -42,6 +42,7 @@ const toPlaceItem = (p: PlaceRow): JumpItem => ({
   unreadCount: p.unreadCount,
   category: p.category,
   searchOnly: p.searchOnly,
+  needsTap: p.needsTap,
   run: p.run
 })
 
@@ -121,6 +122,7 @@ function buildQuickActions(
       icon: Icons.search,
       shortcut: SHORTCUTS.find,
       ephemeral: true,
+      needsTap: true,
       run: () => openCaretFind(input.isMobile, trimmed)
     })
   }
