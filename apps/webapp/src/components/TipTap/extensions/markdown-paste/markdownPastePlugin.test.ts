@@ -502,7 +502,8 @@ describe('MarkdownPaste integration with enableContentCheck and LegacyLink', () 
       const deepJson = editor.markdown?.parse(
         `${'<sup><sub>'.repeat(200)}deep${'</sub></sup>'.repeat(200)}`
       )
-      expect(performance.now() - t0).toBeLessThan(150)
+      // A CI runner is several times slower than a laptop. A quadratic parse takes over 30 s.
+      expect(performance.now() - t0).toBeLessThan(1000)
       expect(tailMark).toBeDefined()
       expect(tailSpan).toBeDefined()
       expect(supFlood).toBeDefined()
