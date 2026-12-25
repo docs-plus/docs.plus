@@ -5,8 +5,9 @@ import {
   TABLE_ACTIONS
 } from '@components/TipTap/slash/slashMenuCore'
 import { Icons } from '@icons'
-import { canDesktopEditorBeEditable } from '@services/desktopReadingMode'
+import { canDesktopEditorBeEditable, setDesktopPadMode } from '@services/desktopReadingMode'
 import { openPadSurface } from '@services/padSurfaceOpener'
+import type { PadMode } from '@stores'
 import type { Editor } from '@tiptap/core'
 import { type ShortcutChord, SHORTCUTS } from '@utils/shortcuts'
 import type { IconType } from 'react-icons'
@@ -19,6 +20,20 @@ export const runEditCommand = (command: () => void) => {
   if (!canDesktopEditorBeEditable()) return
   command()
 }
+
+const PAD_MODES = [
+  { mode: 'editing', label: 'Editing', shortcut: SHORTCUTS.editingMode, icon: Icons.pencil },
+  { mode: 'viewing', label: 'Viewing', shortcut: SHORTCUTS.viewingMode, icon: Icons.bookOpen }
+] as const
+
+export const padModeRows = (padMode: PadMode): ToolbarMenuRow[] =>
+  PAD_MODES.map(({ mode, ...row }) => ({
+    ...row,
+    testId: `pad-mode-${mode}`,
+    role: 'menuitemradio',
+    checked: padMode === mode,
+    action: () => setDesktopPadMode(mode)
+  }))
 
 export const historyRows = (
   editor: Editor,

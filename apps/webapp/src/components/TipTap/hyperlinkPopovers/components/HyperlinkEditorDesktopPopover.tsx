@@ -12,16 +12,15 @@ import {
 type Props = {
   form: HyperlinkEditorForm
   onBack?: () => void
-  onSubmit: (event: React.FormEvent) => void
 }
 
-export function HyperlinkEditorDesktopPopover({ form, onBack, onSubmit }: Props): ReactNode {
+export function HyperlinkEditorDesktopPopover({ form, onBack }: Props): ReactNode {
   const { isCreate, href, remove } = form
 
   return (
     <form
       noValidate
-      onSubmit={onSubmit}
+      onSubmit={form.handleSubmit}
       className="hyperlink-link-popover-shell flex w-[26rem] max-w-[calc(100vw-2rem)] flex-col gap-2 p-2">
       {isCreate ? (
         <HyperlinkEditorTextField form={form} />

@@ -22,11 +22,6 @@ export type SlashGroup =
   | 'textColor'
   | 'highlight'
 
-export type SlashCaretPosition = 'start' | 'middle' | 'end'
-
-export type SlashBlockKind =
-  'paragraph' | 'heading' | 'listItem' | 'taskItem' | 'blockquote' | 'tableCell' | 'other'
-
 export type ListNodeName = 'bulletList' | 'orderedList' | 'taskList'
 
 export type SlashSwatch = {
@@ -35,10 +30,10 @@ export type SlashSwatch = {
 }
 
 export type SlashContext = {
-  blockKind: SlashBlockKind
   isEmptyBlock: boolean
   isTopLevelParagraph: boolean
-  caretPosition: SlashCaretPosition
+  /** Text sits before the caret and none after it. */
+  isAtBlockEnd: boolean
   inTable: boolean
   inList: boolean
   nearestListType: ListNodeName | null

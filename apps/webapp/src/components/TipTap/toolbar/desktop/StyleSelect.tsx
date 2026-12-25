@@ -4,6 +4,7 @@ import {
   blockStyleLabel,
   readBlockStyle
 } from '@components/TipTap/block-style/blockStyle'
+import { menuArrowClassName } from '@components/ui/MenuArrow'
 import Select, { type SelectOption } from '@components/ui/Select'
 import { Tooltip } from '@components/ui/Tooltip'
 import { useShortcutPlatform } from '@hooks/useShortcutHint'
@@ -79,7 +80,7 @@ const StyleSelect = ({ editor, disabled = false, compact = false }: StyleSelectP
             size="sm"
             maxHeight={360}
             // `size-3.5` is the 14px menu arrow; the Select draws 16px.
-            arrowClassName="text-base-content/60 size-3.5 shrink-0 in-disabled:text-inherit"
+            arrowClassName={twMerge(menuArrowClassName, 'size-3.5')}
             // Grows past 200px when a Windows hint would cut the label.
             dropdownClassName="line-icons !min-w-50"
             aria-label="Block style"

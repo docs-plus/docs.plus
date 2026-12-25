@@ -7,7 +7,6 @@ import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
 import { useState } from 'react'
 
 import { addLineBelowHeading, MEDIA_INSERT_REGISTRY } from './mediaInsert'
-import { MEDIA_MAX_UPLOAD_BYTES } from './mediaUploadLimits'
 import type { MediaTab, UseMediaInsert } from './types'
 import { calculateAdaptiveDimensions, uploadMediaFile } from './uploadMediaFile'
 
@@ -64,8 +63,7 @@ export function useMediaInsert(
       openInlineSignInDialog()
       return
     }
-    // An oversized file is refused, so it must not leave a line behind.
-    if (editor && file.size <= MEDIA_MAX_UPLOAD_BYTES) addLineBelowHeading(editor)
+    if (editor) addLineBelowHeading(editor)
     void uploadMediaFile(editor, file, docMetadata)
     onInserted()
   }

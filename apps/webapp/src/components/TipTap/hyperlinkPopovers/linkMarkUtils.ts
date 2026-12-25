@@ -33,9 +33,8 @@ export const storedHrefOf = (opts: EditHyperlinkOptions): string | undefined => 
 }
 
 /**
- * Resolves a link's live document position through its connected (or recreated equivalent) `<a>`,
- * falling back to `nodePos`. The live DOM node moves with a co-editor's edits above it; a stored
- * `nodePos` does not (#643, #696).
+ * A link's live document position, through its `<a>` or that element's replacement. The DOM node
+ * moves with a co-editor's edits above it, and a stored `nodePos` does not (#643, #696).
  */
 export const resolveLiveLinkPos = (
   editor: Editor,

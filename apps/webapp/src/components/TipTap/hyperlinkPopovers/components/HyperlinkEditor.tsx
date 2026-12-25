@@ -9,21 +9,8 @@ export function HyperlinkEditor(props: HyperlinkEditorProps): ReactNode {
   const form = useHyperlinkEditorForm(props)
 
   if (form.isDesktop) {
-    return (
-      <HyperlinkEditorDesktopPopover
-        form={form}
-        onBack={props.onBack}
-        onSubmit={form.handleSubmit}
-      />
-    )
+    return <HyperlinkEditorDesktopPopover form={form} onBack={props.onBack} />
   }
 
-  return (
-    <HyperlinkEditorMobileSheet
-      form={form}
-      onBack={props.onBack}
-      onClose={props.onClose}
-      onSubmit={form.handleSubmit}
-    />
-  )
+  return <HyperlinkEditorMobileSheet form={form} onBack={props.onBack} onClose={props.onClose} />
 }

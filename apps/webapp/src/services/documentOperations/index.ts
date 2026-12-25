@@ -19,7 +19,6 @@ import type {
   DuplicatedDocument,
   DuplicateDocumentInput,
   ExportDocumentInput,
-  ExportOperationOutcome,
   PermanentDeleteDocumentInput,
   PurgeTrashInput,
   RestoreDocumentInput,
@@ -29,7 +28,6 @@ import type {
 } from './types'
 
 export { createOwnerDocumentsCache, createTrashCache } from './cache'
-export { EXPORT_FORMATS } from './exportFormats'
 export { DuplicateError, duplicateErrorMessage, restDocumentTransport } from './transport'
 export type {
   BulkRestoreTrashInput,
@@ -40,8 +38,6 @@ export type {
   DuplicatedDocument,
   DuplicateDocumentInput,
   ExportDocumentInput,
-  ExportFormatDescriptor,
-  ExportOperationOutcome,
   FavoriteToggleResult,
   OwnerDocumentsCache,
   PermanentDeleteDocumentInput,
@@ -283,16 +279,16 @@ export function createDocumentOperations(
       documentId,
       documentTitle,
       format
-    }: ExportDocumentInput): Promise<ExportOperationOutcome> {
+    }: ExportDocumentInput): Promise<void> {
       if (isVisitor()) {
         const { openInlineSignInDialog } = await import('@utils/openInlineSignInDialog')
         openInlineSignInDialog()
-        return { status: 'blocked' }
+        return
       }
 
       // Invoked synchronously before any `await` so Chromium's save picker keeps user activation.
       const target = await pickExportTarget(format, documentTitle)
-      if (!target) return { status: 'cancelled' }
+      if (!target) return
 
       const toastId = toast.Loading(`Exporting ${exportFormatLabel(format)}…`)
 
@@ -300,16 +296,14 @@ export function createDocumentOperations(
         const result = await apiExportDocument(documentId, format, target)
         if (result === 'cancelled') {
           hotToast.dismiss(toastId)
-          return { status: 'cancelled' }
+          return
         }
         toast.Success(result === 'shared' ? 'Shared' : `Downloaded ${target.filename}`, {
           id: toastId
         })
-        return { status: result, filename: target.filename }
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Export failed.'
         toast.Error(message, { id: toastId })
-        return { status: 'error', message }
       }
     }
   }

@@ -1,5 +1,5 @@
 import { SheetLayout } from '@components/SheetLayout'
-import { useResumeEditing } from '@components/TipTap/toolbar/mobile/useResumeEditing'
+import { useResumeEditing } from '@hooks/useResumeEditing'
 import { type SheetDataMap, useSheetStore } from '@stores'
 import { useEffect } from 'react'
 

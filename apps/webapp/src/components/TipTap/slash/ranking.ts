@@ -1,5 +1,5 @@
 import type { Editor, Range } from '@tiptap/core'
-import type { MatchRange } from '@utils/fuzzySearch'
+import { scoreFuzzyText } from '@utils/fuzzySearch'
 import { createSessionRecents } from '@utils/sessionRecents'
 
 import {
@@ -56,7 +56,7 @@ const INDEXED_SLASH_ITEMS: readonly IndexedSlashCatalogItem[] = SLASH_ITEMS.map(
 })
 
 /** Session-scoped recent command memory (in-memory only; zero localStorage writes). */
-export const recentSlashItems = createSessionRecents(MAX_RECENT_SLASH_ITEMS)
+const recentSlashItems = createSessionRecents(MAX_RECENT_SLASH_ITEMS)
 
 export function recordRecentSlashItem(id: string): void {
   if (id.startsWith('active-')) return
@@ -105,7 +105,7 @@ type BrowseSection = readonly [SlashGroup, readonly string[]]
 
 const AT_CURSOR = ['sectionLink', 'comment', 'today', 'textColorMenu', 'highlightMenu']
 const INSERT = ['picture', 'table', 'divider', 'diagram', 'codeBlock']
-// `can` hides the current style and the blocked rows, so each list names every candidate.
+// `isSlashItemAvailable` hides the current style and blocked rows, so each list names every one.
 const LINE_STYLES = ['normal', 'bulletList', 'orderedList', 'taskList', 'blockquote']
 const HEADING_STYLES = ['normal', 'subtitle', 'heading1', 'heading2', 'heading3']
 const BLOCKS = [
@@ -145,22 +145,6 @@ function materializeItem(
       )
     : undefined
   return { ...item, ...(swatches && { swatches }), ...override }
-}
-
-/** Bold letters for a typed query: a word start first, then anywhere, then word initials. */
-function labelMatchRanges(label: string, qSq: string): MatchRange[] {
-  const lower = label.toLowerCase()
-  const positions = [...lower].flatMap((char, i) => (char === ' ' ? [] : [i]))
-  const squashed = squash(lower)
-  const startsWord = (pos: number) => pos === 0 || /[\s-]/.test(lower[pos - 1]!)
-  let at = positions.findIndex((pos, i) => startsWord(pos) && squashed.startsWith(qSq, i))
-  if (at < 0) at = squashed.indexOf(qSq)
-  if (at >= 0) return positions.slice(at, at + qSq.length).map((pos) => [pos, pos + 1])
-  if (!matchesAcronym(qSq, lower.split(/[\s-]+/))) return []
-  return positions
-    .filter(startsWord)
-    .slice(0, qSq.length)
-    .map((pos) => [pos, pos + 1])
 }
 
 function scoreSlashItem(
@@ -236,7 +220,7 @@ function browseSlashItems(editor: Editor, context: SlashContext): SlashItem[] {
   }
 
   const recentIds = new Set<string>()
-  if (context.blockKind === 'paragraph') {
+  if (context.isTopLevelParagraph) {
     for (const id of recentSlashItems.list()) {
       if (suppressedIds.has(id)) continue
       const item = SLASH_ITEMS_BY_ID.get(id)
@@ -284,7 +268,7 @@ function filterSlashItemsWithContext(
     )
   const toRow = (item: SlashCatalogItem, disabledReason?: string) =>
     materializeItem(editor, item, context, {
-      matchRanges: labelMatchRanges(item.label, qSq),
+      matchRanges: scoreFuzzyText(query, item.label)?.ranges,
       ...(disabledReason && { disabledReason })
     })
 

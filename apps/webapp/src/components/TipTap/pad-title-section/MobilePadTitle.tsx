@@ -8,7 +8,6 @@ import { SettingsTakeover } from '@components/settings/SettingsTakeover'
 import { indicatorDotClassName } from '@components/TipTap/toolbar/indicatorDot'
 import ToolbarButton from '@components/TipTap/toolbar/ToolbarButton'
 import { useUndoRedoState } from '@components/TipTap/toolbar/useUndoRedoState'
-import { Avatar } from '@components/ui/Avatar'
 import Button from '@components/ui/Button'
 import { MenuArrow } from '@components/ui/MenuArrow'
 import { ModalDrawerOpener } from '@components/ui/ModalDrawer'
@@ -39,6 +38,7 @@ import { plainTitle } from '@utils/titleWrite'
 import { twMerge } from '@utils/twMerge'
 import React, { useCallback, useRef, useState } from 'react'
 
+import { ProfileButton } from './components/ProfileButton'
 import {
   openRequestAccessDialog,
   resolveInPadAccessRequestState
@@ -98,24 +98,8 @@ const EditableToggle = ({ isEditable, onDone }: { isEditable: boolean; onDone: (
 }
 
 const UserProfileButton = ({ user, isSignedIn, onProfileClick }: UserProfileButtonProps) => {
-  if (user) {
-    return (
-      <Button
-        variant="ghost"
-        shape="circle"
-        size="sm"
-        className="border-0 p-0"
-        onClick={onProfileClick}
-        aria-label="Profile"
-        tooltip="Profile"
-        tooltipPlacement="bottom">
-        <Avatar face={user} clickable={false} size="sm" className="pointer-events-none" />
-      </Button>
-    )
-  }
-
   // The session lands before the profile, so hold the avatar slot rather than show Sign in.
-  if (isSignedIn) return <div className="skeleton size-8 shrink-0 rounded-full" aria-hidden />
+  if (user || isSignedIn) return <ProfileButton user={user} onClick={onProfileClick} />
 
   return (
     <Button variant="neutral" size="sm" onClick={onProfileClick}>

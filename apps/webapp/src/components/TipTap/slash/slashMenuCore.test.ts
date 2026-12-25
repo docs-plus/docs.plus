@@ -608,7 +608,7 @@ describe('6-context Smart Slash ranking, execution, and forward-only colors + ex
       const emptyPos = editor.state.doc.child(0).nodeSize + 1
       editor.commands.setTextSelection(emptyPos)
       const emptyCtx = readSlashContext(editor)
-      expect(emptyCtx.blockKind).toBe('paragraph')
+      expect(emptyCtx.isTopLevelParagraph).toBe(true)
       expect(emptyCtx.isEmptyBlock).toBe(true)
       const emptyItems = filterSlashItems(editor, '')
       expect(emptyItems[0]?.group).toBe('blocks')
@@ -643,7 +643,7 @@ describe('6-context Smart Slash ranking, execution, and forward-only colors + ex
       // 2. Mid-sentence non-empty paragraph
       editor.commands.setTextSelection(posOfText(editor, 'Mid sentence '))
       const midCtx = readSlashContext(editor)
-      expect(midCtx.blockKind).toBe('paragraph')
+      expect(midCtx.isTopLevelParagraph).toBe(true)
       expect(midCtx.isEmptyBlock).toBe(false)
       const midItems = filterSlashItems(editor, '')
       expect(midItems[0]?.group).toBe('atCursor')

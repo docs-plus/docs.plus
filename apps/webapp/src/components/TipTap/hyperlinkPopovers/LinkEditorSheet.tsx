@@ -1,4 +1,4 @@
-import { useResumeEditing } from '@components/TipTap/toolbar/mobile/useResumeEditing'
+import { useResumeEditing } from '@hooks/useResumeEditing'
 import { type SheetDataMap, useSheetStore, useStore } from '@stores'
 import { useState } from 'react'
 

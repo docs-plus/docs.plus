@@ -8,7 +8,6 @@ import { useFadeAfterFirstSync } from '@components/pages/document/hooks/useFadeA
 import { useSettingsOpener } from '@components/settings/hooks/useSettingsOpener'
 import { SettingsTakeover } from '@components/settings/SettingsTakeover'
 import { PadPopoverSurfaceHost } from '@components/TipTap/PadPopoverSurfaceHost'
-import { Avatar } from '@components/ui/Avatar'
 import Button from '@components/ui/Button'
 import { FoldedFocusReturn, FoldedPopoverAnchor } from '@components/ui/FoldedPopover'
 import {
@@ -30,6 +29,7 @@ import React, { useCallback, useState } from 'react'
 import DocTitle from '../DocTitle'
 import { DocumentSettingsSkeleton } from '../toolbar/desktop/DocumentSettingsSkeleton'
 import { DocumentTitleMenu } from './components/DocumentTitleMenu'
+import { ProfileButton } from './components/ProfileButton'
 import { ShareSplitButton } from './components/ShareSplitButton'
 import { DocumentAccessIndicator } from './DocumentAccessIndicator'
 import FilterBar from './FilterBar'
@@ -185,26 +185,7 @@ const PadTitle = () => {
                     open={isNotificationsOpen}
                     onOpenChange={setNotificationsOpen}
                   />
-                  {user ? (
-                    <Button
-                      variant="ghost"
-                      shape="circle"
-                      size="sm"
-                      className="border-0 p-0"
-                      onClick={() => settings.open()}
-                      aria-label="Profile"
-                      tooltip="Profile"
-                      tooltipPlacement="bottom">
-                      <Avatar
-                        face={user}
-                        clickable={false}
-                        size="sm"
-                        className="pointer-events-none"
-                      />
-                    </Button>
-                  ) : (
-                    <div className="skeleton size-8 shrink-0 rounded-full" aria-hidden />
-                  )}
+                  <ProfileButton user={user} onClick={() => settings.open()} />
                 </div>
               ) : (
                 <div className="flex items-center gap-2">

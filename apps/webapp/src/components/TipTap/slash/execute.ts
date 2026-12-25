@@ -14,7 +14,7 @@ function shouldTrimLeadingSpace(
   item: SlashItem,
   context: SlashContext
 ): boolean {
-  if (context.isEmptyBlock || context.caretPosition !== 'end') return false
+  if (!context.isAtBlockEnd) return false
   if (item.inline) return false
   return isPrecededBySpace(state, range.from)
 }

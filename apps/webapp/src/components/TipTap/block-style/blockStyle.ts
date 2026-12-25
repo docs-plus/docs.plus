@@ -13,7 +13,7 @@ export type BlockStyle =
 
 export type BlockStyleApply = Exclude<BlockStyle, { kind: 'title' }>
 
-export const isHeadingLevel = (value: unknown): value is HeadingLevel =>
+const isHeadingLevel = (value: unknown): value is HeadingLevel =>
   value === 1 || value === 2 || value === 3 || value === 4 || value === 5 || value === 6
 
 // The Title row is in the list so that the reader sees why line one has no other style.

@@ -11,14 +11,13 @@ type Props = {
   form: HyperlinkEditorForm
   onBack?: () => void
   onClose?: () => void
-  onSubmit: (event: React.FormEvent) => void
 }
 
-export function HyperlinkEditorMobileSheet({ form, onBack, onClose, onSubmit }: Props): ReactNode {
+export function HyperlinkEditorMobileSheet({ form, onBack, onClose }: Props): ReactNode {
   const { remove } = form
 
   return (
-    <form noValidate onSubmit={onSubmit} className="contents">
+    <form noValidate onSubmit={form.handleSubmit} className="contents">
       <SheetLayout
         title="Link"
         onClose={onClose}

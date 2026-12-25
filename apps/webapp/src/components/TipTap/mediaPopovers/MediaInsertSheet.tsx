@@ -1,6 +1,6 @@
 import { SheetLayout } from '@components/SheetLayout'
-import { useResumeEditing } from '@components/TipTap/toolbar/mobile/useResumeEditing'
 import { PanelTabBar } from '@components/ui/PanelTabBar'
+import { useResumeEditing } from '@hooks/useResumeEditing'
 import { type SheetDataMap, useAuthStore, useSheetStore, useStore } from '@stores'
 import { selectCallerUserId, selectDocumentEditingLocked } from '@utils/documentAccessPolicy'
 import { sheetBodyPadClassName } from '@utils/sheetBodyPadding'

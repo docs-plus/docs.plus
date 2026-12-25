@@ -1,11 +1,10 @@
 import { SheetLayout } from '@components/SheetLayout'
 import { canInsertBlock, INSERT_BLOCKS, insertBlock } from '@components/TipTap/slash/slashMenuCore'
 import { ContextMenuRowButton } from '@components/ui/ContextMenuRowButton'
+import { useResumeEditing } from '@hooks/useResumeEditing'
 import { Icons } from '@icons'
 import { canOpenPadSurface, openPadSurface } from '@services/padSurfaceOpener'
 import { type SheetDataMap, useSheetStore } from '@stores'
-
-import { useResumeEditing } from './useResumeEditing'
 
 export default function InsertSheet({ data }: { data: SheetDataMap['insert'] }) {
   const closeSheet = useSheetStore((s) => s.closeSheet)

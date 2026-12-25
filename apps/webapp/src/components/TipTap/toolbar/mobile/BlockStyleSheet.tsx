@@ -6,10 +6,9 @@ import {
   readBlockStyle
 } from '@components/TipTap/block-style/blockStyle'
 import { ContextMenuRowButton } from '@components/ui/ContextMenuRowButton'
+import { useResumeEditing } from '@hooks/useResumeEditing'
 import { Icons } from '@icons'
 import { type SheetDataMap, useSheetStore } from '@stores'
-
-import { useResumeEditing } from './useResumeEditing'
 
 export default function BlockStyleSheet({ data }: { data: SheetDataMap['blockStyle'] }) {
   const closeSheet = useSheetStore((s) => s.closeSheet)

@@ -11,7 +11,7 @@ import {
 } from '../extensions/boundedInlineMarks'
 import { isInsideCodeBlock } from '../extensions/shared/is-inside-code-block'
 import { isTitlePos } from '../extensions/title-document/title-document'
-import type { ListNodeName, SlashBlockKind, SlashCaretPosition, SlashContext } from './types'
+import type { ListNodeName, SlashContext } from './types'
 
 const SPACE_CHAR_RE = /^[\s\u00A0]$/
 
@@ -132,7 +132,7 @@ export function readSlashContext(
   const isSubtitle = parent.type.name === 'paragraph' && parent.attrs.paragraphStyle === 'subtitle'
 
   let isEmptyBlock = true
-  let caretPosition: SlashCaretPosition = 'start'
+  let isAtBlockEnd = false
   if ($from.depth > 0) {
     const blockStart = $from.start()
     const blockEnd = $from.end()
@@ -141,18 +141,8 @@ export function readSlashContext(
     const hasBefore = textBefore.trim().length > 0
     const hasAfter = textAfter.trim().length > 0
     isEmptyBlock = !hasBefore && !hasAfter
-    if (!hasBefore) caretPosition = 'start'
-    else if (!hasAfter) caretPosition = 'end'
-    else caretPosition = 'middle'
+    isAtBlockEnd = hasBefore && !hasAfter
   }
-
-  let blockKind: SlashBlockKind = 'other'
-  if (inTable) blockKind = 'tableCell'
-  else if (inHeading) blockKind = 'heading'
-  else if (nearestList === 'taskList') blockKind = 'taskItem'
-  else if (nearestList !== null) blockKind = 'listItem'
-  else if (inBlockquote) blockKind = 'blockquote'
-  else if (parent.type.name === 'paragraph') blockKind = 'paragraph'
 
   const canClearFormatting =
     typeof editor.can === 'function' ? Boolean(editor.can().clearFormatting?.()) : false
@@ -162,10 +152,9 @@ export function readSlashContext(
   const activeMarks = readActiveBoundedMarkSummary(state, safeTo)
 
   return {
-    blockKind,
     isEmptyBlock,
     isTopLevelParagraph,
-    caretPosition,
+    isAtBlockEnd,
     inTable,
     inList: nearestList !== null,
     nearestListType: nearestList,

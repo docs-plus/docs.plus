@@ -39,7 +39,7 @@ export function SheetLayout({
     <div
       className={twMerge(
         'bg-base-100 flex min-h-0 flex-col',
-        fillHeight ? 'h-full min-h-0' : 'max-h-[min(85dvh,100%)]',
+        fillHeight ? 'h-full' : 'max-h-[min(85dvh,100%)]',
         className
       )}>
       <SheetHeader className={sheetHeaderClassName} leading={leading} onClose={onClose}>

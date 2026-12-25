@@ -160,13 +160,6 @@ export interface ExportDocumentInput {
   format: ExportFormat
 }
 
-export type ExportOperationOutcome =
-  | { status: 'blocked' }
-  | { status: 'cancelled' }
-  | { status: 'saved'; filename: string }
-  | { status: 'shared'; filename: string }
-  | { status: 'error'; message: string }
-
 export interface DocumentOperations {
   toggleFavorite(input: ToggleFavoriteInput): Promise<boolean>
   duplicate(input: DuplicateDocumentInput): Promise<DuplicatedDocument | null>
@@ -175,5 +168,5 @@ export interface DocumentOperations {
   permanentDelete(input: PermanentDeleteDocumentInput): Promise<boolean>
   purgeTrash(input: PurgeTrashInput): Promise<boolean>
   bulkRestoreTrash(input: BulkRestoreTrashInput): Promise<number | null>
-  exportDocument(input: ExportDocumentInput): Promise<ExportOperationOutcome>
+  exportDocument(input: ExportDocumentInput): Promise<void>
 }

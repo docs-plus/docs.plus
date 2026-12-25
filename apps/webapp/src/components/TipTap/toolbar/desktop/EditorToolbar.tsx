@@ -4,7 +4,6 @@ import { useSettingsOpener } from '@components/settings/hooks/useSettingsOpener'
 import { SettingsTakeover } from '@components/settings/SettingsTakeover'
 import ToolbarSkeleton from '@components/skeleton/ToolbarSkeleton'
 import { PadPopoverSurfaceHost } from '@components/TipTap/PadPopoverSurfaceHost'
-import { ContextMenuRow, MenuItem, useContextMenuContext } from '@components/ui/ContextMenu'
 import { DropdownMenu } from '@components/ui/DropdownMenu'
 import { FoldedFocusReturn, FoldedPopoverAnchor } from '@components/ui/FoldedPopover'
 import { MenuArrow } from '@components/ui/MenuArrow'
@@ -16,7 +15,6 @@ import {
 } from '@components/ui/Popover'
 import useReRenderOnEditorTransaction from '@hooks/useReRenderOnEditorTransaction'
 import { useRovingToolbar } from '@hooks/useRovingToolbar'
-import { useShortcutPlatform } from '@hooks/useShortcutHint'
 import { Icons } from '@icons'
 import { selectIsDesktopViewingMode, setDesktopPadMode } from '@services/desktopReadingMode'
 import { padOverlays } from '@services/padOverlays'
@@ -38,7 +36,7 @@ import {
   selectDocumentEditingLocked,
   selectDocumentEffectiveRole
 } from '@utils/documentAccessPolicy'
-import { ariaKeyShortcuts, formatShortcut, matchesShortcut, SHORTCUTS } from '@utils/shortcuts'
+import { matchesShortcut, SHORTCUTS } from '@utils/shortcuts'
 import { twMerge } from '@utils/twMerge'
 import dynamic from 'next/dynamic'
 import React, { useEffect, useState } from 'react'
@@ -47,7 +45,7 @@ import MediaInsertPanelSkeleton from '../../mediaPopovers/MediaInsertPanelSkelet
 import { indicatorDotClassName } from '../indicatorDot'
 import ToolbarButton from '../ToolbarButton'
 import ToolbarDivider from '../ToolbarDivider'
-import { isRowDisabled, type ToolbarMenuRow } from '../ToolbarMenuRows'
+import { isRowDisabled, type ToolbarMenuRow, ToolbarMenuRows } from '../ToolbarMenuRows'
 import ToolbarSelect from '../ToolbarSelect'
 import { useUndoRedoState } from '../useUndoRedoState'
 import { FilterSkeleton } from './FilterSkeleton'
@@ -61,6 +59,7 @@ import {
   insertRows,
   listRows,
   markRows,
+  padModeRows,
   quoteRow,
   runEditCommand,
   tableGroups
@@ -118,58 +117,6 @@ const RowButton = ({ row, locked }: { row: ToolbarMenuRow; locked: boolean }) =>
   )
 }
 
-const PAD_MODE_OPTIONS = [
-  {
-    mode: 'editing' as const,
-    label: 'Editing',
-    shortcut: SHORTCUTS.editingMode,
-    icon: Icons.pencil,
-    testId: 'pad-mode-editing'
-  },
-  {
-    mode: 'viewing' as const,
-    label: 'Viewing',
-    shortcut: SHORTCUTS.viewingMode,
-    icon: Icons.bookOpen,
-    testId: 'pad-mode-viewing'
-  }
-] as const
-
-const PadModeMenuItems = ({ padMode }: { padMode: PadMode }) => {
-  const { setIsOpen } = useContextMenuContext()
-  const platform = useShortcutPlatform()
-
-  return PAD_MODE_OPTIONS.map((option) => {
-    const active = padMode === option.mode
-    const Icon = option.icon
-    return (
-      <MenuItem
-        key={option.mode}
-        role="menuitemradio"
-        aria-checked={active}
-        aria-keyshortcuts={ariaKeyShortcuts(option.shortcut, platform)}
-        data-testid={option.testId}
-        onClick={() => {
-          setDesktopPadMode(option.mode)
-          setIsOpen(false)
-        }}>
-        <ContextMenuRow
-          icon={<Icon size={ICON_SIZE} className="stroke-currentColor fill-none" />}
-          trailing={
-            <span className="flex items-center gap-2">
-              <kbd aria-hidden="true" className="text-base-content/70 font-mono text-xs">
-                {formatShortcut(option.shortcut, platform)}
-              </kbd>
-              {active && <Icons.check size={ICON_SIZE} className="text-primary" aria-hidden />}
-            </span>
-          }>
-          {option.label}
-        </ContextMenuRow>
-      </MenuItem>
-    )
-  })
-}
-
 const PadModeMenu = ({ padMode, compact }: { padMode: PadMode; compact: boolean }) => {
   const isViewing = padMode === 'viewing'
   const ModeIcon = isViewing ? Icons.bookOpen : Icons.pencil
@@ -196,7 +143,7 @@ const PadModeMenu = ({ padMode, compact }: { padMode: PadMode; compact: boolean 
           <MenuArrow />
         </ToolbarButton>
       )}>
-      <PadModeMenuItems padMode={padMode} />
+      <ToolbarMenuRows groups={[padModeRows(padMode)]} />
     </DropdownMenu>
   )
 }
@@ -385,10 +332,7 @@ const ToolbarRow = ({
       aria-label={label}
       onKeyDown={onKeyDown}
       onFocusCapture={onFocusCapture}
-      className={twMerge(
-        'tiptap__toolbar border-base-300 bg-base-100 flex min-w-0 flex-row items-center justify-between gap-0.5 border-b px-3 py-1.5 sm:justify-start',
-        'line-icons'
-      )}>
+      className="tiptap__toolbar border-base-300 bg-base-100 line-icons flex min-w-0 flex-row items-center justify-between gap-0.5 border-b px-3 py-1.5 sm:justify-start">
       {children(stage)}
     </div>
   )
@@ -504,8 +448,6 @@ const EditorToolbar = ({ qr, isHidden = false }: EditorToolbarProps) => {
                 stage={stage}
               />
             )}
-
-            {/* Right-side actions */}
 
             <div className="!ml-auto flex items-center gap-0.5">
               {showModeSwitch && (

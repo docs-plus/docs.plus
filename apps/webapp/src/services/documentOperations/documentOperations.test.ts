@@ -275,12 +275,11 @@ describe('createDocumentOperations (in-memory port)', () => {
     const ops = createDocumentOperations(createInMemoryPort())
 
     ;(isVisitor as jest.Mock).mockReturnValueOnce(true)
-    const blocked = await ops.exportDocument({
+    await ops.exportDocument({
       documentId: 'd1',
       documentTitle: 'Spec',
       format: 'docx'
     })
-    expect(blocked).toEqual({ status: 'blocked' })
     expect(openInlineSignInDialog).toHaveBeenCalledTimes(1)
     expect(pickExportTarget).not.toHaveBeenCalled()
 
@@ -298,7 +297,8 @@ describe('createDocumentOperations (in-memory port)', () => {
       format: 'docx'
     })
     expect(pickerCalledSynchronously).toBe(true)
-    expect(await promise).toEqual({ status: 'saved', filename: 'spec.docx' })
+    await promise
+    expect(toast.Success).toHaveBeenCalledWith('Downloaded spec.docx', expect.anything())
   })
 
   it('softDelete removes optimistically, resyncs trash, and rolls back with onRollback + error toast on failure', async () => {

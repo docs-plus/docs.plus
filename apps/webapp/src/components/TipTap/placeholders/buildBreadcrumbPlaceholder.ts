@@ -29,7 +29,7 @@ const SEGMENT_MAX_LENGTH = 24
 const SEGMENT_SEPARATOR = ' > '
 const ELLIPSIS = '...'
 const SLASH_HINT_SUFFIX = ' — type / for commands'
-const FRESH_EMPTY_SLASH_HINT = 'Write here, or type / for commands'
+const EMPTY_SLASH_HINT = 'Write here, or type / for commands'
 
 let slashPicked = false
 
@@ -192,7 +192,7 @@ export function buildBreadcrumbPlaceholder(
     !slashPicked && nodeName === 'paragraph' && !isSubtitle && parentName === 'doc'
 
   if (showSlashHint) {
-    return breadcrumb ? `${breadcrumb}${SLASH_HINT_SUFFIX}` : FRESH_EMPTY_SLASH_HINT
+    return breadcrumb ? `${breadcrumb}${SLASH_HINT_SUFFIX}` : EMPTY_SLASH_HINT
   }
 
   return breadcrumb

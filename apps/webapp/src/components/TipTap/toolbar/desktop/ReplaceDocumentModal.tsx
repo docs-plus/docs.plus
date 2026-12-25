@@ -107,22 +107,13 @@ const WarningList = ({
   </Banner>
 )
 
-interface ReplaceDocumentFlowProps {
-  editor: Editor | null | undefined
-  documentId: string
-  editingLocked: boolean
-  isOwner: boolean
-  userId?: string
-}
-
-/** The replace-with-a-file stages inside `ReplaceDocumentModal`. */
-function ReplaceDocumentFlow({
-  editor,
-  documentId,
-  editingLocked,
-  isOwner,
-  userId
-}: ReplaceDocumentFlowProps) {
+export function ReplaceDocumentModal() {
+  const closeDialog = useStore((state) => state.closeDialog)
+  const userId = useAuthStore(selectCallerUserId)
+  const editor = useStore((state) => state.settings.editor.instance)
+  const documentId = useStore((state) => state.settings.metadata?.documentId ?? '')
+  const editingLocked = useStore((state) => selectDocumentEditingLocked(state.settings, userId))
+  const isOwner = useStore((state) => isDocumentOwner(state.settings.metadata, userId))
   const [stage, setStage] = useState<ImportStage>({ step: 'idle' })
   const isViewing = useStore((state) => selectIsDesktopViewingMode(state.settings, userId))
   const canReplace = !editingLocked && !isViewing
@@ -198,7 +189,12 @@ function ReplaceDocumentFlow({
   }
 
   return (
-    <div>
+    <ModalBody>
+      <div className="flex items-center justify-between gap-2">
+        <ModalHeading>Replace with a file</ModalHeading>
+        <CloseButton onClick={closeDialog} size="xs" aria-label="Close" />
+      </div>
+
       {editingLocked ? (
         <p className="text-base-content/60 text-meta mt-2">
           This document is read-only, so it can’t be replaced.
@@ -312,33 +308,6 @@ function ReplaceDocumentFlow({
           {stage.message}
         </Banner>
       ) : null}
-    </div>
-  )
-}
-
-export function ReplaceDocumentModal() {
-  const closeDialog = useStore((state) => state.closeDialog)
-  const callerUserId = useAuthStore(selectCallerUserId)
-  const editor = useStore((state) => state.settings.editor.instance)
-  const documentId = useStore((state) => state.settings.metadata?.documentId ?? '')
-  const editingLocked = useStore((state) =>
-    selectDocumentEditingLocked(state.settings, callerUserId)
-  )
-  const isOwner = useStore((state) => isDocumentOwner(state.settings.metadata, callerUserId))
-
-  return (
-    <ModalBody>
-      <div className="flex items-center justify-between gap-2">
-        <ModalHeading>Replace with a file</ModalHeading>
-        <CloseButton onClick={closeDialog} size="xs" aria-label="Close" />
-      </div>
-      <ReplaceDocumentFlow
-        editor={editor}
-        documentId={documentId}
-        editingLocked={editingLocked}
-        isOwner={isOwner}
-        userId={callerUserId}
-      />
     </ModalBody>
   )
 }

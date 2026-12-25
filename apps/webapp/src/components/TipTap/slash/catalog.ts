@@ -731,7 +731,7 @@ export function insertBlock(editor: Editor, id: InsertBlockId): void {
 }
 
 /** Browse-only rows. A typed query returns the named colors instead. */
-export const SWATCH_MENU_ITEMS: readonly SlashCatalogItem[] = (
+const SWATCH_MENU_ITEMS: readonly SlashCatalogItem[] = (
   [
     ['textColorMenu', 'Text color', Icons.textColor, 'text', 'textStyle'],
     ['highlightMenu', 'Highlight', Icons.highlight, 'highlight', 'highlight']
