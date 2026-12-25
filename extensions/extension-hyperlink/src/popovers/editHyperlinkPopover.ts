@@ -1,8 +1,7 @@
-import { HYPERLINK_MARK_NAME } from '../constants'
 import { getDefaultController } from '../floating-popover'
 import type { EditHyperlinkOptions } from '../hyperlink'
 import { buildPreviewOptionsFromAnchor } from '../openers/buildPreviewOptionsFromAnchor'
-import { findLiveEquivalentAnchor } from '../openers/liveAnchor'
+import { findLiveLinkRange } from '../openers/liveAnchor'
 import { openPreviewHyperlink } from '../openers/openPreviewHyperlink'
 import { createHTMLElement, toStoredLink } from '../utils'
 import { Link, Title } from '../utils/icons'
@@ -92,16 +91,20 @@ export default function editHyperlinkPopover(options: EditHyperlinkOptions): HTM
       options.onBack()
       return
     }
-    openPreviewHyperlink(
-      buildPreviewOptionsFromAnchor({
-        editor,
-        link,
-        validate,
-        isAllowedUri: options.isAllowedUri,
-        nodePos: options.nodePos,
-        markName: options.markName
-      })
-    )
+    const preview = buildPreviewOptionsFromAnchor({
+      editor,
+      link,
+      validate,
+      isAllowedUri: options.isAllowedUri,
+      nodePos: options.nodePos,
+      markName: options.markName
+    })
+    // A lost link has nothing to preview.
+    if (preview.nodePos < 0) {
+      getDefaultController().close()
+      return
+    }
+    openPreviewHyperlink(preview)
   })
 
   form.addEventListener('submit', (e) => {
@@ -119,30 +122,23 @@ export default function editHyperlinkPopover(options: EditHyperlinkOptions): HTM
     }
     if (hasErrors || !newHref) return
 
-    // The command below writes at the selection, which can be on another link by now.
-    if (!findLiveEquivalentAnchor(editor, link, options.nodePos)) {
+    // The caret can sit on another link by now, so the command selects the chosen one.
+    const range = findLiveLinkRange(editor, link, options.nodePos, options.markName)
+    if (!range) {
       getDefaultController().close()
       return
     }
 
-    // `editHyperlink` returns `false` on two paths. First, the URL fails the
-    // composed XSS + `isAllowedUri` gate (inline error, popover stays open).
-    // Second, the mark is gone at the stored selection (e.g. a collab peer removed
-    // the link). Then there is nothing left to edit, so close instead of blaming the URL.
-    const markName = options.markName ?? HYPERLINK_MARK_NAME
     // An unchanged Text field sends nothing, so a co-editor's new link text and its marks survive.
     const editedText = linkTextInput.value !== initialText ? newText : undefined
     const ok = editor
       .chain()
       .focus()
-      .extendMarkRange(markName)
+      .setTextSelection(range)
       .editHyperlink({ newURL: newHref, newText: editedText })
       .run()
+    // The link exists, so the URL gate refused: keep the form open with its error.
     if (!ok) {
-      if (!editor.isActive(markName)) {
-        getDefaultController().close()
-        return
-      }
       showError(hrefWrapper, hrefError)
       return
     }

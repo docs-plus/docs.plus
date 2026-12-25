@@ -51,7 +51,7 @@ Every factory takes one `options` argument. The shape depends on the slot.
 | --------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `editor`        | `Editor`                   | The Tiptap editor instance. Reach the `EditorView` through `editor.view` when you need it.                                                                                  |
 | `link`          | `HTMLAnchorElement`        | The link's `<a>` node: the clicked one, or the one around the caret for `Mod-k`. It anchors the popover, so the popover follows the link on scroll.                         |
-| `nodePos`       | `number`                   | Document position of the link mark. Pair it with `editor.state.doc.nodeAt(nodePos)` to read the mark.                                                                       |
+| `nodePos`       | `number`                   | Document position of the link mark. `-1` when the link is gone. Check that first, then read the mark with `editor.state.doc.nodeAt(nodePos)`.                               |
 | `attrs`         | `HyperlinkAttributes`      | **Required.** The mark's stored attributes. Prefer `attrs.href` over `link.href` (the DOM property resolves against `document.baseURI` and would leak the host origin).     |
 | `validate?`     | `(url: string) => boolean` | The configured `validate` option, forwarded.                                                                                                                                |
 | `isAllowedUri?` | `(uri: string) => boolean` | The read gate: `isSafeHref` plus the editor's `isAllowedUri`. **Your popover must call this before any navigation, including a rendered `<a href>` and any `window.open`.** |
@@ -93,7 +93,7 @@ The three named openers open a popover from outside the click handler. Call them
 
 Each opener reads its slot from `configure({ popovers })` on `Hyperlink` or `HyperlinkBase`. With `Hyperlink`, an opener falls back to the prebuilt factory when the slot is empty. `HyperlinkBase` has no prebuilt factory, so an empty slot opens nothing. `openPreviewHyperlink` and `openCreateHyperlink` then return `false`, and `openEditHyperlink` does nothing. With a factory in place, the opener builds the content and mounts it through the controller. A factory that returns `null` opts out, which is the usual mobile path, and the opener then does nothing. Read the return value when your host routes to a bottom sheet.
 
-`buildPreviewOptionsFromAnchor({ editor, link, nodePos?, validate?, isAllowedUri?, markName? })` rebuilds a full `PreviewHyperlinkOptions` from a live `<a>` node, with no hand-rolled `posAtDOM` → `mark.attrs` lookup. `openPreviewHyperlink(buildPreviewOptionsFromAnchor({ editor, link }))` is the canonical edit-to-preview handoff.
+`buildPreviewOptionsFromAnchor({ editor, link, nodePos?, validate?, isAllowedUri?, markName? })` rebuilds a full `PreviewHyperlinkOptions` from a live `<a>` node, with no hand-rolled `posAtDOM` → `mark.attrs` lookup. `openPreviewHyperlink(buildPreviewOptionsFromAnchor({ editor, link }))` is the canonical edit-to-preview handoff. A lost link gives `nodePos: -1`, so close the popover instead.
 
 ## Bring your own popover
 

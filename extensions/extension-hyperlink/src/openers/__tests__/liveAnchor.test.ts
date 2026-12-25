@@ -1,133 +1,111 @@
-/// <reference types="bun-types" />
+import '../../link-icons/__tests__/setupDom'
 
-import { describe, expect, it } from 'bun:test'
-import type { Editor } from '@tiptap/core'
+import { Editor } from '@tiptap/core'
+import { afterEach, describe, expect, it } from 'bun:test'
 
+import { resetDefaultController } from '../../floating-popover'
+import { Hyperlink } from '../../hyperlink'
+import { Doc, Paragraph, Text } from '../../link-icons/__tests__/minimalSchema'
+import previewHyperlinkPopover from '../../popovers/previewHyperlinkPopover'
 import { findLiveEquivalentAnchor, rememberAnchor } from '../liveAnchor'
 
 const HREF = 'https://example.test/same'
+const a = (text: string) => `<a href="${HREF}">${text}</a>`
 
-type Link = { textContent: string; isConnected: boolean; at: number }
+const editors: Editor[] = []
+afterEach(() => {
+  for (const editor of editors.splice(0)) editor.destroy()
+  document.body.replaceChildren()
+  resetDefaultController()
+})
 
-const link = (textContent: string, at: number): Link & HTMLAnchorElement =>
-  ({
-    textContent,
-    at,
-    isConnected: true,
-    childNodes: [null],
-    getAttribute: () => HREF
-  }) as unknown as Link & HTMLAnchorElement
-
-/** One paragraph; `at` is a link's offset in it. */
-function editorWith(text: () => string, links: () => HTMLAnchorElement[]): Editor {
-  const resolve = (pos: number) => ({
-    parentOffset: pos,
-    parent: {
-      content: { size: text().length },
-      textBetween: (from: number, to: number) => text().slice(from, to)
-    }
-  })
-  return {
-    state: { doc: { resolve } },
-    view: {
-      dom: { querySelectorAll: links },
-      posAtDOM: (node: unknown, offset: number) => {
-        const { at, textContent } = node as Link
-        return offset ? at + textContent.length : at
-      }
-    }
-  } as unknown as Editor
+function makeEditor(content: string): Editor {
+  const element = document.createElement('div')
+  document.body.append(element)
+  const editor = new Editor({ element, content, extensions: [Doc, Paragraph, Text, Hyperlink] })
+  editors.push(editor)
+  return editor
 }
 
-describe('findLiveEquivalentAnchor after a co-editor removes the link', () => {
+const links = (editor: Editor) => Array.from(editor.view.dom.querySelectorAll('a'))
+
+/** The start of the `nth` text node that holds `text`. */
+function posOf(editor: Editor, text: string, nth = 0): number {
+  const found: number[] = []
+  editor.state.doc.descendants((node, pos) => {
+    if (node.isText && node.text === text) found.push(pos)
+  })
+  return found[nth]
+}
+
+const remove = (editor: Editor, from: number, length: number) =>
+  editor.view.dispatch(editor.state.tr.delete(from, from + length))
+
+const type = (editor: Editor, pos: number, text: string) =>
+  editor.view.dispatch(editor.state.tr.insertText(text, pos))
+
+describe('findLiveEquivalentAnchor', () => {
   for (const [name, second] of [
     ['other text', 'there'],
     ['the same text', 'here']
   ]) {
-    it(`refuses a neighbour with ${name} and the same URL`, () => {
-      const text = `start here mid ${second} mid `
-      const removed = link('here', 6)
-      const neighbour = link(second, 15)
-      let links = [removed, neighbour]
-      const editor = editorWith(
-        () => text,
-        () => links
-      )
-      rememberAnchor(editor, removed)
+    it(`refuses a neighbour with ${name} once the chosen link is gone`, () => {
+      const editor = makeEditor(`<p>start ${a('here')} mid ${a(second)} end</p>`)
+      const chosen = links(editor)[0]
+      rememberAnchor(editor, chosen)
 
-      // ProseMirror drops the old node and writes the neighbour's text into it.
-      Object.assign(removed, { isConnected: false, textContent: second })
-      links = [neighbour]
+      remove(editor, posOf(editor, 'here'), 'here'.length)
 
-      expect(findLiveEquivalentAnchor(editor, removed)).toBeNull()
-    })
-
-    it(`refuses its own element reused for a neighbour with ${name}`, () => {
-      const removed = link('here', 6)
-      const editor = editorWith(
-        () => `start here mid ${second} mid `,
-        () => [removed]
-      )
-      rememberAnchor(editor, removed)
-
-      Object.assign(removed, { textContent: second, at: 15 })
-
-      expect(findLiveEquivalentAnchor(editor, removed)).toBeNull()
+      expect(findLiveEquivalentAnchor(editor, chosen)).toBeNull()
     })
   }
 
-  it('follows a redrawn link after a co-editor types before it', () => {
-    let text = 'start here mid '
-    const old = link('here', 6)
-    let links = [old]
-    const editor = editorWith(
-      () => text,
-      () => links
-    )
-    rememberAnchor(editor, old)
+  it('keeps the chosen link when a link with other text and the same URL goes', () => {
+    const editor = makeEditor(`<p>${a('alpha')} one</p><p>${a('beta')} two</p>`)
+    const chosen = links(editor)[0]
+    rememberAnchor(editor, chosen)
 
-    text = 'new start here mid '
-    const redrawn = link('here', 10)
-    Object.assign(old, { isConnected: false })
-    links = [redrawn]
+    remove(editor, posOf(editor, 'beta'), 'beta'.length)
 
-    expect(findLiveEquivalentAnchor(editor, old)).toBe(redrawn)
+    expect(findLiveEquivalentAnchor(editor, chosen)?.textContent).toBe('alpha')
   })
 
-  it('refuses a twin that slid into the place of the removed link', () => {
-    const removed = link('here', 0)
-    const twin = link('here', 5)
-    let links = [removed, twin]
-    const editor = editorWith(
-      () => 'here ',
-      () => links
-    )
-    rememberAnchor(editor, removed)
+  it('follows the link through co-editor changes that it sees one at a time', () => {
+    const editor = makeEditor(`<p>start ${a('here')} end</p>`)
+    const chosen = links(editor)[0]
+    rememberAnchor(editor, chosen)
 
-    Object.assign(removed, { isConnected: false })
-    Object.assign(twin, { at: 0 })
-    links = [twin]
-
-    expect(findLiveEquivalentAnchor(editor, removed)).toBeNull()
+    type(editor, 1, 'new ')
+    expect(findLiveEquivalentAnchor(editor, chosen)?.textContent).toBe('here')
+    type(editor, editor.state.doc.content.size - 1, ' more')
+    expect(findLiveEquivalentAnchor(editor, chosen)?.textContent).toBe('here')
   })
 
-  it('keeps following a redrawn link that the caller still holds by its old element', () => {
-    let text = 'start here mid '
-    const old = link('here', 6)
-    let links = [old]
-    const editor = editorWith(
-      () => text,
-      () => links
-    )
-    rememberAnchor(editor, old)
+  it('uses the position to tell two equal lines apart', () => {
+    const editor = makeEditor(`<p>see ${a('here')}</p><p>see ${a('here')}</p>`)
+    const stale = document.createElement('a')
+    stale.setAttribute('href', HREF)
+    stale.textContent = 'here'
 
-    text = 'new start here mid '
-    const redrawn = link('here', 10)
-    Object.assign(old, { isConnected: false })
-    links = [redrawn]
-    findLiveEquivalentAnchor(editor, old)
-    text = 'new start here end '
+    expect(findLiveEquivalentAnchor(editor, stale, posOf(editor, 'here', 1))).toBe(links(editor)[1])
+  })
+})
 
-    expect(findLiveEquivalentAnchor(editor, old)).toBe(redrawn)
+describe('previewHyperlinkPopover Remove', () => {
+  it('leaves the other link alone when the caret is on it', () => {
+    const editor = makeEditor(`<p>${a('one')} ${a('two')}</p>`)
+    const chosen = links(editor)[0]
+    rememberAnchor(editor, chosen)
+    const popover = previewHyperlinkPopover({
+      editor,
+      link: chosen,
+      nodePos: posOf(editor, 'one'),
+      attrs: { href: HREF } as never
+    })
+    editor.commands.setTextSelection(posOf(editor, 'two') + 1)
+
+    popover.querySelector<HTMLButtonElement>('button.remove')!.click()
+
+    expect(links(editor).map((link) => link.textContent)).toEqual(['two'])
   })
 })

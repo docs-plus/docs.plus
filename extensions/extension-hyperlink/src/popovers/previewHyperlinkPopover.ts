@@ -4,6 +4,7 @@ import { getDefaultController } from '../floating-popover'
 import type { PreviewHyperlinkOptions } from '../hyperlink'
 import { hasMod } from '../interactions/modKey'
 import { getLinkContext, openLink } from '../interactions/openLink'
+import { findLiveLinkRange } from '../openers/liveAnchor'
 import { openEditHyperlink } from '../openers/openEditHyperlink'
 import { Copy, copyToClipboard, createHTMLElement, isSafeHref, LinkOff, Pencil } from '../utils'
 
@@ -69,8 +70,10 @@ export default function previewHyperlinkPopover(options: PreviewHyperlinkOptions
   })
 
   removeButton.addEventListener('click', () => {
+    // The caret can sit on another link by now, so select this one first.
+    const range = findLiveLinkRange(editor, link, options.nodePos)
     getDefaultController().close()
-    editor.chain().focus().unsetHyperlink().run()
+    if (range) editor.chain().focus().setTextSelection(range).unsetHyperlink().run()
   })
 
   editButton.addEventListener('click', () => {
