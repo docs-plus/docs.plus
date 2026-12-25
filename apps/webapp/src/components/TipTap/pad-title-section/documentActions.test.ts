@@ -50,6 +50,14 @@ function makeSettings(overrides: Partial<Workspace> = {}): Workspace {
   }
 }
 
+const membership = {
+  isFavorite: false,
+  onToggleFavorite: jest.fn(),
+  isFollowing: false,
+  canToggleFollow: true,
+  onToggleFollow: jest.fn()
+}
+
 describe('buildDocumentActions', () => {
   const initialWorkspace = useStore.getState().settings
 
@@ -63,6 +71,7 @@ describe('buildDocumentActions', () => {
     const settings = makeSettings()
 
     const menuIds = buildDocumentActions({
+      ...membership,
       surface: 'titleMenu',
       settings,
       callerUserId: OWNER_ID,
@@ -88,6 +97,7 @@ describe('buildDocumentActions', () => {
 
     const jumpActions = flattenDocumentActions(
       buildDocumentActions({
+        ...membership,
         surface: 'commandJump',
         settings,
         callerUserId: OWNER_ID,
@@ -107,6 +117,7 @@ describe('buildDocumentActions', () => {
 
     // The folded header has no buttons for them, so the Title menu takes them back.
     const foldedIds = buildDocumentActions({
+      ...membership,
       surface: 'titleMenu',
       settings,
       callerUserId: OWNER_ID,
@@ -120,9 +131,13 @@ describe('buildDocumentActions', () => {
   it('blocks Replace with a file in Viewing mode while keeping mode switch active', () => {
     const settings = makeSettings({ padMode: 'viewing' })
     const build = (surface: 'titleMenu' | 'commandJump') =>
-      buildDocumentActions({ surface, settings, callerUserId: OWNER_ID, isMobile: false }).map(
-        (item) => item.id
-      )
+      buildDocumentActions({
+        ...membership,
+        surface,
+        settings,
+        callerUserId: OWNER_ID,
+        isMobile: false
+      }).map((item) => item.id)
 
     expect(build('titleMenu')).not.toContain('replace-with-file')
     expect(build('commandJump')).toContain('pad-mode-editing')
@@ -137,6 +152,7 @@ describe('buildDocumentActions', () => {
       }
     })
     const granteeIds = buildDocumentActions({
+      ...membership,
       surface: 'titleMenu',
       settings: granteeSettings,
       callerUserId: GRANTEE_ID,
@@ -156,6 +172,7 @@ describe('buildDocumentActions', () => {
       }
     })
     const joinedIds = buildDocumentActions({
+      ...membership,
       surface: 'titleMenu',
       settings: joinedVisitorSettings,
       callerUserId: GRANTEE_ID,
@@ -178,6 +195,7 @@ describe('buildDocumentActions', () => {
       }
     })
     const openIds = buildDocumentActions({
+      ...membership,
       surface: 'titleMenu',
       settings: openDocSettings,
       callerUserId: undefined,
@@ -198,6 +216,7 @@ describe('buildDocumentActions', () => {
       }
     })
     const viewIds = buildDocumentActions({
+      ...membership,
       surface: 'titleMenu',
       settings: viewOnlySettings,
       callerUserId: GRANTEE_ID,
@@ -206,6 +225,7 @@ describe('buildDocumentActions', () => {
 
     expect(viewIds).not.toContain('replace-with-file')
     const viewJumpIds = buildDocumentActions({
+      ...membership,
       surface: 'commandJump',
       settings: viewOnlySettings,
       callerUserId: GRANTEE_ID,
@@ -218,6 +238,7 @@ describe('buildDocumentActions', () => {
 
     // Mobile omits Read full screen; active fullRead swaps to Exit full screen.
     const mobileIds = buildDocumentActions({
+      ...membership,
       surface: 'commandJump',
       settings: viewOnlySettings,
       callerUserId: GRANTEE_ID,
@@ -226,6 +247,7 @@ describe('buildDocumentActions', () => {
     expect(mobileIds).not.toContain('read-full-screen')
 
     const activeFullReadIds = buildDocumentActions({
+      ...membership,
       surface: 'commandJump',
       settings: makeSettings({ fullRead: true }),
       callerUserId: OWNER_ID,
@@ -241,6 +263,7 @@ describe('buildDocumentActions', () => {
   it('offers Replace on the phone only with body edit permission', () => {
     const phoneIds = (role: 'edit' | 'comment' | 'view') =>
       buildDocumentActions({
+        ...membership,
         surface: 'titleMenu',
         settings: makeSettings({
           metadata: {
@@ -273,6 +296,7 @@ describe('buildDocumentActions', () => {
 
     const publicJump = flattenDocumentActions(
       buildDocumentActions({
+        ...membership,
         surface: 'commandJump',
         settings: publicSettings,
         callerUserId: OWNER_ID,
@@ -292,6 +316,7 @@ describe('buildDocumentActions', () => {
 
     const inviteJump = flattenDocumentActions(
       buildDocumentActions({
+        ...membership,
         surface: 'commandJump',
         settings: inviteSettings,
         callerUserId: OWNER_ID,
@@ -314,6 +339,7 @@ describe('buildDocumentActions', () => {
       }
     })
     const blockedMenuIds = buildDocumentActions({
+      ...membership,
       surface: 'titleMenu',
       settings: blockedViewerSettings,
       callerUserId: GRANTEE_ID,
@@ -326,6 +352,7 @@ describe('buildDocumentActions', () => {
 
     const blockedJumpIds = flattenDocumentActions(
       buildDocumentActions({
+        ...membership,
         surface: 'commandJump',
         settings: blockedViewerSettings,
         callerUserId: GRANTEE_ID,
@@ -351,6 +378,7 @@ describe('buildDocumentActions', () => {
       }
     })
     const elevatedMenuIds = buildDocumentActions({
+      ...membership,
       surface: 'titleMenu',
       settings: elevatedSettings,
       callerUserId: GRANTEE_ID,
@@ -373,6 +401,7 @@ describe('buildDocumentActions', () => {
       }
     })
     const noCopyIds = buildDocumentActions({
+      ...membership,
       surface: 'titleMenu',
       settings: noVisitorCopySettings,
       callerUserId: GRANTEE_ID,

@@ -48,6 +48,8 @@ export interface DocumentActionItem {
   hint?: string
   icon: IconType
   variant?: 'default' | 'danger'
+  /** Extra ink for the icon, such as the filled star of a favorite. */
+  iconClassName?: string
   /** Surfaces where this action appears. Defaults to both `titleMenu` and `commandJump`. */
   surfaces?: readonly DocumentActionSurface[]
   /** When true, included in CommandJump's compact empty-query `This document` preview. */
@@ -59,6 +61,8 @@ export interface DocumentActionItem {
   keywords?: readonly string[]
   /** Nested submenu children (`DropdownSubmenu` in `Title ▾`; flattened in `CommandJump`). */
   children?: readonly DocumentActionItem[]
+  /** A quiet line under the children, in `Title ▾` and the phone sheet. */
+  note?: string
   /** The clipboard and the save picker need the tap itself, so a host cannot delay `run`. */
   needsTap?: boolean
   run?: () => void
@@ -74,19 +78,19 @@ export interface BuildDocumentActionsContext {
   /** The phone renames in a dialog. Without it, Rename focuses the desktop header title. */
   onRename?: () => void
   queryClient?: QueryClient
-  isFavorite?: boolean
+  isFavorite: boolean
   favoriteDisabled?: boolean
-  onToggleFavorite?: () => void
-  isFollowing?: boolean
-  canToggleFollow?: boolean
-  onToggleFollow?: () => void
+  onToggleFavorite: () => void
+  isFollowing: boolean
+  canToggleFollow: boolean
+  onToggleFollow: () => void
 }
 
 /**
  * Opens the house `ConfirmDialog` (`size="sm"`, Cancel left, Move to trash right) and runs
  * immediate server `DELETE /documents/:id` (Approved Decision #5 — no fragile on-pad Undo).
  */
-export function openMoveToTrashConfirm(args: { documentId: string; title?: string }): void {
+function openMoveToTrashConfirm(args: { documentId: string; title?: string }): void {
   const cleanTitle = plainTitle(args.title || '').trim()
   openConfirmDialog({
     title: cleanTitle
@@ -132,14 +136,8 @@ function focusDocTitle(): void {
 }
 
 /**
- * Single source of truth for document actions shared by `DocumentTitleMenu` (`Title ▾`)
- * and `CommandJump` (`This document`). Strictly enforces the Action Ownership Matrix:
- * - Zero Share duplicates in `Title ▾` (`Copy link`, `Copy invite link`, `Show QR code`
- *   belong to `ShareSplitButton ▾`, and remain searchable in `CommandJump`).
- * - Lazy-imports Supabase-backed mutations inside `run()` so `CommandJump` on `/` never
- *   pulls pad mutation or conversion modules into the Home bundle.
- * - Action callbacks read fresh editor state at call time so `CommandJump` never pins a
- *   closed pad's editor instance (#781).
+ * The one list of document actions for the title menu, the phone sheet and Command jump.
+ * Mutations load inside `run()`, so Home stays small. `run` reads the live editor (#781).
  */
 export function buildDocumentActions(ctx: BuildDocumentActionsContext): DocumentActionItem[] {
   const { surface, settings, callerUserId, isMobile, queryClient } = ctx
@@ -165,8 +163,7 @@ export function buildDocumentActions(ctx: BuildDocumentActionsContext): Document
   const canExport = hasEditor && Boolean(rawTitle || !editor?.isEmpty)
   const isViewing = !isMobile && selectIsDesktopViewingMode(settings, callerUserId)
   const isFullRead = !isMobile && Boolean(settings.fullRead)
-  const isFavorite = Boolean(ctx.isFavorite)
-  const isFollowing = Boolean(ctx.isFollowing)
+  const { isFavorite, isFollowing } = ctx
 
   // The header has its own buttons for both, unless it is folded.
   const headerSurfaces: readonly DocumentActionSurface[] | undefined = ctx.headerCollapsed
@@ -200,26 +197,13 @@ export function buildDocumentActions(ctx: BuildDocumentActionsContext): Document
       icon: Icons.star,
       checked: isFavorite,
       disabled: ctx.favoriteDisabled,
+      iconClassName: isFavorite ? 'text-accent fill-accent' : undefined,
       keywords: ['favorite', 'unfavorite', 'star', 'pin'],
-      run: () => {
-        if (ctx.onToggleFavorite) {
-          ctx.onToggleFavorite()
-          return
-        }
-        void import('@services/documentOperations').then(({ documentOperations }) =>
-          documentOperations.toggleFavorite({
-            queryClient,
-            userId: callerUserId,
-            documentId,
-            favorite: !isFavorite
-          })
-        )
-      }
+      run: ctx.onToggleFavorite
     })
   }
 
-  if (canFollow && callerUserId) {
-    const canToggleFollow = ctx.canToggleFollow ?? settings.workspaceJoin === 'joined'
+  if (canFollow) {
     all.push({
       id: 'follow',
       group: 1,
@@ -227,24 +211,9 @@ export function buildDocumentActions(ctx: BuildDocumentActionsContext): Document
       commandLabel: isFollowing ? 'Unfollow changes' : 'Follow changes',
       icon: isFollowing ? Icons.notificationsActive : Icons.notifications,
       checked: isFollowing,
-      disabled: !canToggleFollow,
+      disabled: !ctx.canToggleFollow,
       keywords: ['follow', 'unfollow', 'notify', 'notifications', 'changes', 'digest', 'subscribe'],
-      run: () => {
-        if (ctx.onToggleFollow) {
-          ctx.onToggleFollow()
-          return
-        }
-        if (!queryClient || !canToggleFollow) return
-        void import('@services/documentFollow').then(({ updateDocumentFollow }) =>
-          updateDocumentFollow(queryClient, {
-            documentId,
-            userId: callerUserId,
-            follow: !isFollowing
-          }).catch(() => {
-            toast.Error('Could not change the follow setting')
-          })
-        )
-      }
+      run: ctx.onToggleFollow
     })
   }
 
@@ -309,6 +278,8 @@ export function buildDocumentActions(ctx: BuildDocumentActionsContext): Document
       label: 'Download',
       icon: Icons.download,
       disabled: !canExport,
+      // The export reads the saved row, which trails typing by the server's save delay.
+      note: 'Your last few seconds of typing may be missing.',
       keywords: ['download', 'export', 'word', 'markdown', 'opendocument'],
       children: EXPORT_FORMATS.map((entry) => ({
         id: `download-${entry.format}`,

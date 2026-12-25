@@ -48,15 +48,7 @@ function DocumentTitleMenuItems() {
 
   const renderAction = (action: DocumentActionItem) => {
     const Icon = action.icon
-    const iconEl = (
-      <Icon
-        size={ICON_SIZE}
-        aria-hidden
-        className={
-          action.id === 'favorite' && action.checked ? 'text-accent fill-accent' : undefined
-        }
-      />
-    )
+    const iconEl = <Icon size={ICON_SIZE} aria-hidden className={action.iconClassName} />
 
     if (action.children?.length) {
       return (
@@ -66,25 +58,15 @@ function DocumentTitleMenuItems() {
           icon={iconEl}
           disabled={action.disabled}
           className="line-icons">
-          {action.children.map((child) => {
-            const ChildIcon = child.icon
-            return (
-              <MenuItem
-                key={child.id}
-                disabled={child.disabled}
-                onClick={() => {
-                  closeMenu()
-                  child.run?.()
-                }}>
-                <ContextMenuRow
-                  icon={<ChildIcon size={ICON_SIZE} aria-hidden />}
-                  disabled={child.disabled}
-                  trailing={renderTrailing(child)}>
-                  {child.label}
-                </ContextMenuRow>
-              </MenuItem>
-            )
-          })}
+          {action.children.map(renderAction)}
+          {action.note && (
+            // `w-0 min-w-full` wraps the note at the width of the rows.
+            <li
+              role="presentation"
+              className="text-base-content/60 text-meta w-0 min-w-full px-2.5 py-1.5">
+              {action.note}
+            </li>
+          )}
         </DropdownSubmenu>
       )
     }

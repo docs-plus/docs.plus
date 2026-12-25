@@ -100,18 +100,11 @@ export default function DocumentActionsSheet() {
 
   const renderRow = (action: DocumentActionItem) => {
     const Icon = action.icon
-    const isFavoriteRow = action.id === 'favorite' && action.checked
     return (
       <ContextMenuRowButton
         data-action={action.id}
         aria-pressed={action.checked}
-        icon={
-          <Icon
-            size={16}
-            aria-hidden
-            className={isFavoriteRow ? 'text-accent fill-accent' : undefined}
-          />
-        }
+        icon={<Icon size={16} aria-hidden className={action.iconClassName} />}
         variant={action.variant}
         disabled={action.disabled}
         rowClassName="min-h-12"
@@ -168,6 +161,9 @@ export default function DocumentActionsSheet() {
             )}
           </Fragment>
         ))}
+        {submenu?.note && (
+          <p className="text-base-content/60 text-meta px-3 py-2">{submenu.note}</p>
+        )}
       </div>
     </SheetLayout>
   )
