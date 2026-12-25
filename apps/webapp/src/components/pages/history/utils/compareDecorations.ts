@@ -3,6 +3,7 @@ import type {
   CompareChangeStep,
   CompareDecorationsResult
 } from '@components/pages/history/types'
+import { ITEMS, LISTS } from '@components/TipTap/listItems'
 import {
   collectCompleteMermaidBlocks,
   collectTouchedMermaidBlocks,
@@ -23,9 +24,6 @@ import type { Node as PMNode, ResolvedPos, Schema } from '@tiptap/pm/model'
 import { Decoration } from '@tiptap/pm/view'
 
 import { getActiveSectionSpan, lookupUniqueSectionRanges } from './sectionRanges'
-
-const LIST_CONTAINER_NAMES = new Set(['bulletList', 'orderedList', 'taskList'])
-const LIST_ITEM_NAMES = new Set(['listItem', 'taskItem'])
 
 type CompareSuccess = Exclude<CompareDecorationsResult, { error: 'undecodable' }>
 type DiffSpanOptions = Pick<BuildCompareDecorationsOptions, 'maxBlockTokens' | 'maxLcsCells'>
@@ -113,7 +111,7 @@ function wrapRemovalWidget($pos: ResolvedPos, delEl: HTMLElement): HTMLElement {
     td.appendChild(delEl)
     return td
   }
-  if (LIST_CONTAINER_NAMES.has(parentName)) {
+  if (LISTS.includes(parentName)) {
     const li = document.createElement('li')
     li.className = 'history-diff-removed-item'
     li.appendChild(delEl)
@@ -300,7 +298,7 @@ const textblocksIn = (doc: PMNode, { from, to }: Span): Textblock[] => {
   return blocks
 }
 
-const isListNode = (name: string) => LIST_CONTAINER_NAMES.has(name) || LIST_ITEM_NAMES.has(name)
+const isListNode = (name: string) => LISTS.includes(name) || ITEMS.includes(name)
 
 const ancestorNames = ({ levels }: Textblock) => levels.slice(0, -1).map(({ name }) => name)
 
@@ -339,7 +337,7 @@ const pairTextblocks = (
   blocksB: readonly Textblock[],
   changes: readonly TextChangeSpan[],
   shift: number
-): Map<number, Textblock> => {
+): { pairs: Map<number, Textblock>; claimed: Set<number> } => {
   const pairs = new Map<number, Textblock>()
   const claimed = new Set<number>()
   const claim = (start: number, blockA: Textblock) => {
@@ -377,7 +375,7 @@ const pairTextblocks = (
       if (blockA) claim(start, blockA)
     }
   }
-  return pairs
+  return { pairs, claimed }
 }
 
 /**
@@ -394,10 +392,9 @@ function findRestructuredBlocks(
   if (!changes.length) return []
   const blocksA = textblocksIn(docA, rangeA)
   const blocksB = textblocksIn(docB, rangeB)
-  const pairs = pairTextblocks(blocksA, blocksB, changes, rangeA.from - rangeB.from)
-  const paired = new Set([...pairs.values()].map(({ start }) => start))
+  const { pairs, claimed } = pairTextblocks(blocksA, blocksB, changes, rangeA.from - rangeB.from)
   let spareEmpty = blocksA.filter(
-    ({ start, node }) => !node.content.size && !paired.has(start)
+    ({ start, node }) => !node.content.size && !claimed.has(start)
   ).length
 
   const moved = new Map<number, { block: Textblock; fromA: number }>()
@@ -409,7 +406,8 @@ function findRestructuredBlocks(
     if (!blockA) {
       if (node.content.size || !namesB.some(isListNode)) continue
       if (spareEmpty > 0) spareEmpty -= 1
-      else moved.set(start, { block, fromA: rangeA.from })
+      // A new item has no old place, so only its place in B says which part changed.
+      else moved.set(start, { block, fromA: Infinity })
       continue
     }
     const namesA = ancestorNames(blockA)
