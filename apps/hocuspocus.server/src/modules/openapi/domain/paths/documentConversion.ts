@@ -2,6 +2,7 @@ import { documentIdParamSchema } from '../../../document-content/http/schema'
 import { MAX_CONTENT_DEPTH, MAX_CONTENT_NODES } from '../../../document-content/types'
 import { exportQuerySchema } from '../../../document-conversion/http/schema'
 import {
+  MARKDOWN_PARSE_LIMIT_MS,
   MAX_IMPORT_BYTES,
   MAX_IMPORT_IMAGES,
   MAX_IMPORT_WORD_PARTS_BYTES,
@@ -167,7 +168,7 @@ export const documentConversionPaths: OpenApiPaths = {
           content: { 'application/json': { schema: dataEnvelope(importResult) } }
         },
         '413': envelopeResponse(
-          `\`PAYLOAD_TOO_LARGE\`: the upload exceeds the caller's cap (${MAX_OWNER_IMPORT_BYTES} bytes for the owner, ${MAX_IMPORT_BYTES} for everyone else), unpacks past ${MAX_INFLATED_IMPORT_BYTES} bytes, or is Markdown longer than ${MAX_MARKDOWN_CHARS} characters. Markdown is refused, never truncated. \`WORD_PART_TOO_LARGE\`: the \`word/*.xml\` parts of the \`.docx\` together unpack past ${MAX_IMPORT_WORD_PARTS_BYTES} bytes. \`WORD_TOO_MANY_TAGS\`: those parts together hold more than ${MAX_IMPORT_WORD_TAGS} paragraph and run start tags (local name \`p\` or \`r\`, under any prefix). \`TOO_MANY_NODES\`: the result holds more than ${MAX_CONTENT_NODES} nodes. \`TOO_DEEP\`: the result nests deeper than ${MAX_CONTENT_DEPTH} levels. \`TOO_LARGE_TO_OPEN\`: the result encodes past ${MAX_IMPORT_YJS_BYTES} bytes, so a browser could not load it. \`TOO_MANY_IMAGES\`: the \`.docx\` holds more than ${MAX_IMPORT_IMAGES} images.`
+          `\`PAYLOAD_TOO_LARGE\`: the upload exceeds the caller's cap (${MAX_OWNER_IMPORT_BYTES} bytes for the owner, ${MAX_IMPORT_BYTES} for everyone else), unpacks past ${MAX_INFLATED_IMPORT_BYTES} bytes, or is Markdown longer than ${MAX_MARKDOWN_CHARS} characters. Markdown is refused, never truncated. \`WORD_PART_TOO_LARGE\`: the \`word/*.xml\` parts of the \`.docx\` together unpack past ${MAX_IMPORT_WORD_PARTS_BYTES} bytes. \`WORD_TOO_MANY_TAGS\`: those parts together hold more than ${MAX_IMPORT_WORD_TAGS} paragraph and run start tags (local name \`p\` or \`r\`, under any prefix). \`TOO_MANY_NODES\`: the result holds more than ${MAX_CONTENT_NODES} nodes. \`TOO_DEEP\`: the result nests deeper than ${MAX_CONTENT_DEPTH} levels. \`TOO_COMPLEX\`: the Markdown takes longer than ${MARKDOWN_PARSE_LIMIT_MS / 1000} s to parse. \`TOO_LARGE_TO_OPEN\`: the result encodes past ${MAX_IMPORT_YJS_BYTES} bytes, so a browser could not load it. \`TOO_MANY_IMAGES\`: the \`.docx\` holds more than ${MAX_IMPORT_IMAGES} images.`
         ),
         '415': envelopeResponse('A legacy OLE2 `.doc`. Re-save it as `.docx`.'),
         '422': envelopeResponse(
@@ -175,7 +176,7 @@ export const documentConversionPaths: OpenApiPaths = {
         ),
         ...conversionErrors,
         '503': envelopeResponse(
-          '`IMPORT_BUSY`: this server process is parsing another import. Retry after the `Retry-After` seconds. `AUTH_UNAVAILABLE`: token verification was unreachable.'
+          '`IMPORT_BUSY`: this server process is parsing another import or other Markdown. Retry after the `Retry-After` seconds. `AUTH_UNAVAILABLE`: token verification was unreachable.'
         )
       }
     }

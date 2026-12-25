@@ -65,6 +65,8 @@ export const MAX_IMPORT_WORD_TAGS = 14_500
 // one. Applies to every caller. Bigger hostile Markdown blocks REST for minutes
 // or passes 1 GiB of memory (scripts/bench-import.ts, #722).
 export const MAX_MARKDOWN_CHARS = 64 * 1024
+/** About 2.5 times the slowest valid 64 KiB file seen on one production CPU (3956 ms). */
+export const MARKDOWN_PARSE_LIMIT_MS = 10_000
 
 // A browser applies a replace as one Yjs update, and a larger saved state cannot
 // load. The 4 MiB left under the socket cap covers the replaced document's delete

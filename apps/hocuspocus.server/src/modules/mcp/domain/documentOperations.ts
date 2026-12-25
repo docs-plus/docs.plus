@@ -22,9 +22,13 @@ import { exceedsTreeCaps } from '../../document-conversion/domain/importGuards'
 import { exportMarkdown } from '../../document-conversion/domain/markdownExport'
 import {
   MarkdownTooDeepError,
-  MAX_MARKDOWN_NESTING,
-  parseMarkdown
+  MAX_MARKDOWN_NESTING
 } from '../../document-conversion/domain/markdownImport'
+import {
+  MarkdownParserBusyError,
+  MarkdownTooSlowError,
+  parseMarkdownIsolated
+} from '../../document-conversion/domain/markdownParser'
 import {
   type DocumentListing,
   type DocumentOperationResult,
@@ -172,10 +176,16 @@ const parseFragment = async (
 ): Promise<{ ok: true; value: DowngradeOutsideMediaResult } | OperationFailure> => {
   let parsed: TiptapDocJson
   try {
-    parsed = parseMarkdown(markdown)
+    parsed = await parseMarkdownIsolated(markdown)
   } catch (error) {
     if (error instanceof MarkdownTooDeepError) {
       return fail(refusedText(`it nests deeper than ${MAX_MARKDOWN_NESTING} levels`))
+    }
+    if (error instanceof MarkdownTooSlowError) {
+      return fail(refusedText('it takes too long to parse'))
+    }
+    if (error instanceof MarkdownParserBusyError) {
+      return fail('markdown: the server is busy with other Markdown. Retry in a few seconds.')
     }
     throw error
   }

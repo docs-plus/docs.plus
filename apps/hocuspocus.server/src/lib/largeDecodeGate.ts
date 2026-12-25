@@ -12,6 +12,7 @@ export type LargeDecodeRoute =
   | 'mcp-cold-read'
   | 'export'
   | 'import'
+  | 'markdown-parse'
   | 'duplicate'
   | 'version-read'
   | 'version-diff'

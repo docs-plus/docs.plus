@@ -31,6 +31,7 @@ const SPLIT_IT = 'Split the file and import each part into its own document.'
 const BY_CODE: Record<string, string> = {
   TOO_MANY_NODES: `That file has too much in it for one document. A document holds at most ${formatCount(IMPORT_MAX_NODES)} parts. Each paragraph, heading and list item is a part, and so is each change in formatting. ${SPLIT_IT}`,
   TOO_DEEP: `That file nests too deeply for one document. A document allows at most ${IMPORT_MAX_DEPTH} levels, such as a quote inside a quote. Remove some of the nesting and try again.`,
+  TOO_COMPLEX: `That file takes too long to read. ${SPLIT_IT}`,
   TOO_LARGE_TO_OPEN: `That file would make a document too large to open in a browser. A document can hold about ${IMPORT_CONTENT_MB} MB of content. ${SPLIT_IT}`,
   TOO_MANY_IMAGES: `That Word file has too many pictures. An import can hold at most ${formatCount(IMPORT_MAX_IMAGES)} pictures. ${SPLIT_IT}`,
   WORD_PART_TOO_LARGE: `That Word file has too much text. A Word file can hold at most ${IMPORT_WORD_PARTS_MB} MB of text once unzipped. The main text, footnotes, endnotes and comments count together. ${SPLIT_IT}`,

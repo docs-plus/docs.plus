@@ -30,10 +30,15 @@ import { titleHeadingText } from '../domain/ensureTitleHeading'
 import { checkImportSize, type ImportSizeRefusal } from '../domain/importGuards'
 import { exportMarkdown } from '../domain/markdownExport'
 import {
-  importMarkdown,
   MarkdownTooDeepError,
-  MAX_MARKDOWN_NESTING
+  MAX_MARKDOWN_NESTING,
+  toImportResult
 } from '../domain/markdownImport'
+import {
+  MarkdownParserBusyError,
+  MarkdownTooSlowError,
+  parseMarkdownIsolated
+} from '../domain/markdownParser'
 import { exportOdt } from '../domain/odtExport'
 import {
   ENTRY_COUNT_MISMATCH,
@@ -470,6 +475,7 @@ const SIZE_REFUSALS: Record<ImportSizeRefusal, string> = {
 
 // Matches the large-decode gate's own wait, so a retry lands after one parse.
 const IMPORT_BUSY_RETRY_SECONDS = '10'
+const IMPORT_BUSY_MESSAGE = 'Another import is running on this server. Try again in a few seconds.'
 
 export interface ImportControllerDeps {
   prisma: PrismaClient
@@ -534,12 +540,7 @@ export const createPostImportHandler =
     if (!gated.ok) {
       deps.logger.warn({ code: 'IMPORT_BUSY', uploadBytes: buffer.length }, 'Import refused')
       c.header('Retry-After', IMPORT_BUSY_RETRY_SECONDS)
-      return fail(
-        c,
-        503,
-        'IMPORT_BUSY',
-        'Another import is running on this server. Try again in a few seconds.'
-      )
+      return fail(c, 503, 'IMPORT_BUSY', IMPORT_BUSY_MESSAGE)
     }
     return gated.value
   }
@@ -638,7 +639,7 @@ const convertUpload = async (
             fallbackTitle: slug,
             uploadImage: createImageUpload({ documentId, publicBaseUrl: deps.mediaPublicBaseUrl })
           })
-        : importMarkdown(markdown, slug)
+        : toImportResult(await parseMarkdownIsolated(markdown), slug)
     // Refused here, the replace never reaches the room, so nothing is saved.
     const refusal = checkImportSize(result.content)
     if (refusal) return fail(c, 413, refusal, SIZE_REFUSALS[refusal])
@@ -655,6 +656,20 @@ const convertUpload = async (
         'TOO_DEEP',
         `Markdown nests deeper than ${MAX_MARKDOWN_NESTING} levels, the most one import may nest`
       )
+    }
+    if (error instanceof MarkdownTooSlowError) {
+      deps.logger.warn({ code: 'TOO_COMPLEX', uploadBytes: buffer.length }, 'Import refused')
+      return fail(
+        c,
+        413,
+        'TOO_COMPLEX',
+        'Markdown takes too long to parse. Split the file and import each part.'
+      )
+    }
+    if (error instanceof MarkdownParserBusyError) {
+      deps.logger.warn({ code: 'IMPORT_BUSY', uploadBytes: buffer.length }, 'Import refused')
+      c.header('Retry-After', IMPORT_BUSY_RETRY_SECONDS)
+      return fail(c, 503, 'IMPORT_BUSY', IMPORT_BUSY_MESSAGE)
     }
     if (error instanceof TooManyImagesError) {
       deps.logger.warn(

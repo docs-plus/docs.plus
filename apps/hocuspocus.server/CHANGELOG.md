@@ -67,6 +67,7 @@ This file is the operator and API changelog. The pad product lives in the [root 
 
 ### Security
 
+- Markdown import and the MCP write tools parse in a separate process, so a slow file no longer blocks the server. A parse past 10 s is stopped (`413 TOO_COMPLEX` on import).
 - Refactors `api/middleware/adminAuth.ts` into `createAdminAuthMiddleware` with a strict 11-step gate order. Adds per-IP failed-auth pre-checks (`rl-admin-auth-fail`, `60 / 900s`) and pre-upstream JWT `sub`/`exp` and connected-app (`403 CONNECTED_APP_FORBIDDEN`) gates. Runs token verification and `admin_users` lookups in parallel with `GET`/`HEAD` single-flight coalescing (`0 ms` TTL) and outcome-first error evaluation. Recovers from cold Redis and fails closed (`503`) on production mutations when rate limiters are unavailable ([#888](https://github.com/docs-plus/docs.plus/issues/888)).
 - Skips `sendNewDocumentNotification` in `createOwnedDocument` (`modules/mcp/infra/documentStore.ts`) when `isPrivate` is true so Invite only titles and slugs stay out of operator emails.
 - Hardens server Markdown parsing in `markdownExport.ts` through `applySafeMarked` (`blockHtmlMode: 'allowlisted-prefixes-only'`) and O(N) backtick-span indexing in `@docs.plus/doc-diff/inlineMarkdownTags`. Closes quadratic unclosed-tag and distinct-backtick-length DoS vectors and fails closed on unknown HTML tags or invalid stored mark colors.

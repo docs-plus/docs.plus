@@ -1261,7 +1261,7 @@ The unpacked cap is the same for the owner. The `word/*.xml` parts together may 
 
 **The body limit follows the caller.** The server reads the document's owner before it reads the body, then limits the body to that caller's cap. It reads `Content-Length` when the request has one. A chunked body is counted as it arrives and refused at the cap.
 
-**Eight different `413`s.**
+**Nine different `413`s.**
 
 - `PAYLOAD_TOO_LARGE`: the upload is over the caller's cap. Nobody's body is read past their own cap.
 - `PAYLOAD_TOO_LARGE`: a `.docx` that really unpacks past 40 MiB is refused before the converter opens it. A zip bounds its compressed size, never its inflated one, and 200 KiB of deflated padding reaches 200 MiB.
@@ -1269,7 +1269,8 @@ The unpacked cap is the same for the owner. The `word/*.xml` parts together may 
 - `WORD_PART_TOO_LARGE`: the `word/*.xml` parts of a `.docx`, such as the body text and the footnotes, together unpack past 2.5 MiB (`MAX_IMPORT_WORD_PARTS_BYTES`). It is refused before the converter opens it, because the converter holds each part in memory as one string.
 - `WORD_TOO_MANY_TAGS`: the `word/*.xml` parts of a `.docx` together hold more than 14 500 paragraph and run start tags, local name `p` or `r` under any prefix (`MAX_IMPORT_WORD_TAGS`). It is refused before the converter opens it, because bytes alone do not bound the converter's memory.
 - `TOO_MANY_NODES`: the converted result holds more than 50 000 nodes (`MAX_CONTENT_NODES`), the cap on every content write.
-- `TOO_DEEP`: the converted result nests deeper than 100 levels (`MAX_CONTENT_DEPTH`), or Markdown input syntax nests deeper than 32 levels (`MAX_MARKDOWN_NESTING = 32`, skipping fenced code blocks).
+- `TOO_DEEP`: the converted result nests deeper than 100 levels (`MAX_CONTENT_DEPTH`), or Markdown input syntax nests deeper than 32 levels (`MAX_MARKDOWN_NESTING = 32`). Fenced code blocks are skipped, except for more than 32 quote markers in a row on one line.
+- `TOO_COMPLEX`: the Markdown takes longer than 10 s to parse (`MARKDOWN_PARSE_LIMIT_MS`). The parse runs in a separate process, which is stopped at the limit.
 - `TOO_LARGE_TO_OPEN`: the result encodes to more than 12 MiB of Yjs state. A browser applies the replace as one update, and a socket message over 16 MiB (`MAX_WS_MESSAGE_BYTES`) is refused, so the document could not load. The 4 MiB margin covers the replaced document's delete set.
 - `TOO_MANY_IMAGES`: the `.docx` holds more than 512 images (`MAX_IMPORT_IMAGES`). The server counts each image the converter reads, and uploads none past the cap.
 
@@ -1343,6 +1344,7 @@ An empty `warnings` array does not prove that nothing was lost. The converter dr
 | `413`  | `PAYLOAD_TOO_LARGE`      | Upload over the caller's cap (40 MiB owner, 10 MiB anyone else), a `.docx` that unpacks past 40 MiB, or Markdown over 65 536 characters |
 | `413`  | `TOO_MANY_NODES`         | Import result over 50 000 nodes                                                                                                         |
 | `413`  | `TOO_DEEP`               | Import result nested deeper than 100 levels, or Markdown syntax nested deeper than 32 levels                                            |
+| `413`  | `TOO_COMPLEX`            | Markdown that takes longer than 10 s to parse                                                                                           |
 | `413`  | `TOO_LARGE_TO_OPEN`      | Import result over 12 MiB of encoded Yjs state                                                                                          |
 | `413`  | `WORD_PART_TOO_LARGE`    | A `.docx` whose `word/*.xml` parts together unpack past 2.5 MiB                                                                         |
 | `413`  | `WORD_TOO_MANY_TAGS`     | A `.docx` whose `word/*.xml` parts together hold more than 14 500 paragraph and run tags                                                |
@@ -1354,7 +1356,7 @@ An empty `warnings` array does not prove that nothing was lost. The converter dr
 | `429`  | `RATE_LIMIT_EXCEEDED`    | Global rate limiter. The house envelope; the retry seconds ride the `Retry-After` header — see [Rate limiting](#rate-limiting)          |
 | `500`  | `INTERNAL_SERVER_ERROR`  | Export only: the stored snapshot could not be decoded, or the converter threw                                                           |
 | `503`  | `AUTH_UNAVAILABLE`       | Supabase token verification was unreachable                                                                                             |
-| `503`  | `IMPORT_BUSY`            | Import only: this server process is parsing another import. Retry after the `Retry-After` seconds (10)                                  |
+| `503`  | `IMPORT_BUSY`            | Import only: this server process is parsing another import or other Markdown. Retry after `Retry-After` seconds (10)                    |
 
 ## MCP connector
 

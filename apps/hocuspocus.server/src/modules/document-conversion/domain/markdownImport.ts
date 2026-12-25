@@ -341,10 +341,9 @@ export const wrapStrayInlineNodes = (doc: TiptapDocJson): TiptapDocJson => {
 }
 
 /**
- * Parses through the export path's manager — a second one mutates the global
- * `marked` singleton. Callers gate on `MAX_MARKDOWN_CHARS` first: `marked`
- * parses in quadratic time and blocks the event loop. No title rule: a
- * fragment written into an existing document must not gain a title.
+ * Parses through the export path's manager, because a second one mutates the global `marked`
+ * singleton. `marked` can take seconds, so a request path uses `parseMarkdownIsolated`.
+ * No title rule: a fragment written into an existing document must not gain a title.
  */
 export const parseMarkdown = (markdown: string): TiptapDocJson => {
   assertMarkdownNesting(markdown)
@@ -360,10 +359,14 @@ export const parseMarkdown = (markdown: string): TiptapDocJson => {
   return promoteImportedMedia(wrapStrayInlineNodes(parsed))
 }
 
-export const importMarkdown = (markdown: string, fallbackTitle: string): ImportResult => {
-  const { doc, branch } = ensureTitleHeading(parseMarkdown(markdown), fallbackTitle)
+export const toImportResult = (parsed: TiptapDocJson, fallbackTitle: string): ImportResult => {
+  const { doc, branch } = ensureTitleHeading(parsed, fallbackTitle)
   const title = titleHeadingText(doc) || fallbackTitle.trim()
   const warning = titleHeadingWarning(branch, title)
 
   return { content: doc, title, warnings: warning ? [warning] : [] }
 }
+
+/** Parses in this process. A request path uses `parseMarkdownIsolated` instead. */
+export const importMarkdown = (markdown: string, fallbackTitle: string): ImportResult =>
+  toImportResult(parseMarkdown(markdown), fallbackTitle)
