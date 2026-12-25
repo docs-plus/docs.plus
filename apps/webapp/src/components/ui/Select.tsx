@@ -18,6 +18,7 @@ import { Icons } from '@icons'
 import { usePadOverlay } from '@services/overlayRegistry'
 import { twMerge } from '@utils/twMerge'
 import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react'
+import type { IconType } from 'react-icons'
 
 import { ContextMenuRow } from './ContextMenu'
 import { FieldHelp, fieldLabelClassName } from './FieldHelp'
@@ -31,6 +32,8 @@ export type SelectSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl'
 export interface SelectOption {
   value: string
   label: string
+  /** 16px leading glyph in the list only; the trigger shows the label. */
+  icon?: IconType
   /** Quiet end-of-row note in the list only, such as "Default". */
   hint?: string
   disabled?: boolean
@@ -61,6 +64,8 @@ export interface SelectProps {
   'aria-labelledby'?: string
   wrapperClassName?: string
   className?: string
+  /** Merged onto the trigger's arrow. */
+  arrowClassName?: string
   /** Merged onto the portaled listbox panel, e.g. `z-[60]` when stacked on a floating surface. */
   dropdownClassName?: string
   /** Optional portal target for stacked floating contexts. */
@@ -100,6 +105,7 @@ const Select = ({
   'aria-labelledby': ariaLabelledBy,
   wrapperClassName,
   className,
+  arrowClassName,
   dropdownClassName,
   portalRoot
 }: SelectProps) => {
@@ -310,7 +316,8 @@ const Select = ({
         aria-hidden
         className={twMerge(
           'text-base-content/50 shrink-0 transition-transform duration-200',
-          isOpen && 'rotate-180'
+          isOpen && 'rotate-180',
+          arrowClassName
         )}
       />
     </button>
@@ -353,6 +360,7 @@ const Select = ({
                     role="option"
                     aria-selected={isSelected}>
                     <ContextMenuRow
+                      icon={option.icon && <option.icon size={16} aria-hidden />}
                       active={index === highlightedIndex}
                       disabled={option.disabled}
                       className={

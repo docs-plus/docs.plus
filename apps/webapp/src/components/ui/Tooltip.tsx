@@ -8,6 +8,7 @@ import {
   shift,
   useDismiss,
   useFloating,
+  useFocus,
   useHover,
   useInteractions,
   useMergeRefs,
@@ -19,6 +20,15 @@ import { useOverlayTransition } from './useOverlayTransition'
 
 /** Touch-only devices have no hover — tooltips are irrelevant */
 const canHover = typeof window !== 'undefined' ? window.matchMedia('(hover: hover)').matches : true
+
+// A closing menu or dialog also returns focus. Only these keys mean the user moved it.
+const FOCUS_MOVE_KEYS = ['Tab', 'ArrowLeft', 'ArrowRight', 'Home', 'End']
+let focusMovedByKey = false
+if (typeof window !== 'undefined') {
+  const onKey = (e: KeyboardEvent) => (focusMovedByKey = FOCUS_MOVE_KEYS.includes(e.key))
+  window.addEventListener('keydown', onKey, true)
+  window.addEventListener('pointerdown', () => (focusMovedByKey = false), true)
+}
 
 interface TooltipProps {
   title: ReactNode
@@ -58,7 +68,12 @@ export function Tooltip({
     placement,
     strategy: 'fixed',
     open: isOpen,
-    onOpenChange: (open) => {
+    onOpenChange: (open, event, reason) => {
+      if (open && reason === 'focus') {
+        const target = event?.target as Element | undefined
+        // Never over the menu of a trigger that is still expanded.
+        if (!focusMovedByKey || target?.matches('[aria-haspopup][aria-expanded="true"]')) return
+      }
       setControlledOpen?.(open)
       setUncontrolledOpen(open)
     },
@@ -80,12 +95,28 @@ export function Tooltip({
     delay: { open: showDelay, close: hideDelay },
     move: false
   })
+  const focus = useFocus(context, {
+    enabled: canHover && controlledOpen == null,
+    visibleOnly: true
+  })
+  // A key on the trigger closes it, so it never sits over what that key opens or edits.
+  const keyClose = { reference: { onKeyDown: () => setUncontrolledOpen(false) } }
   // A press closes it, or it stays up over the next toolbar button. It also cancels a
   // pending show, and hover waits for a fresh pointer enter before it opens again.
-  const dismiss = useDismiss(context, { referencePress: controlledOpen == null })
+  // Esc also reaches the dialog or Find bar below, so a focus tooltip costs no extra press.
+  const dismiss = useDismiss(context, {
+    referencePress: controlledOpen == null,
+    bubbles: { escapeKey: true }
+  })
   const role = useRole(context, { role: 'tooltip' })
 
-  const { getReferenceProps, getFloatingProps } = useInteractions([hover, dismiss, role])
+  const { getReferenceProps, getFloatingProps } = useInteractions([
+    hover,
+    focus,
+    dismiss,
+    role,
+    keyClose
+  ])
 
   // Tooltip tier: 100ms opacity-only fade-in, instant dismissal, never scale.
   const { isMounted, styles: transitionStyles } = useOverlayTransition(context, {

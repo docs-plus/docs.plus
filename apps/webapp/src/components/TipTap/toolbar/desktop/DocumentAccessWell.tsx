@@ -1,9 +1,6 @@
 import { Avatar } from '@components/ui/Avatar'
 import Button from '@components/ui/Button'
 import { usePopoverState } from '@components/ui/Popover'
-import { ToggleRow } from '@components/ui/ToggleRow'
-import { ToggleRowSkeleton } from '@components/ui/ToggleRowSkeleton'
-import { openOverlayHash } from '@hooks/useHashOverlay'
 import { openPadSurface } from '@services/padSurfaceOpener'
 import { useSheetStore } from '@stores'
 import { formatGeneralAccessLabel } from '@utils/documentAccessPolicy'
@@ -11,48 +8,12 @@ import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
 
 import { type DocumentSettingsRows, followIntentReturnTo } from './documentSettingsRows'
 
-type SwitchState = { checked: boolean; disabled: boolean; onChange: () => void }
-
-function SwitchRow({
-  label,
-  description,
-  state
-}: {
-  label: string
-  description: string
-  state?: SwitchState
-}) {
-  if (!state) {
-    return (
-      <ToggleRowSkeleton
-        label={label}
-        description={description}
-        className="min-h-11 py-2 sm:min-h-0"
-      />
-    )
-  }
-  return (
-    <ToggleRow
-      label={label}
-      description={description}
-      checked={state.checked}
-      disabled={state.disabled}
-      onChange={state.onChange}
-      className="min-h-11 py-2 sm:min-h-0"
-    />
-  )
-}
-
 interface DocumentAccessWellProps {
   rows: DocumentSettingsRows
-  /** Desktop `Details` hides signed-in Follow (moved to `Title ▾`); mobile sheet keeps it. */
-  showFollow?: boolean
-  /** Absent while the chunk loads or the follow read is in flight. */
-  follow?: SwitchState
 }
 
 /** The soft well of Details. The panel and its chunk loader both draw this one. */
-export function DocumentAccessWell({ rows, showFollow = true, follow }: DocumentAccessWellProps) {
+export function DocumentAccessWell({ rows }: DocumentAccessWellProps) {
   const { identity, generalAccess, isOpenDocument } = rows
   const { close: closePopover } = usePopoverState()
 
@@ -66,11 +27,6 @@ export function DocumentAccessWell({ rows, showFollow = true, follow }: Document
   const handleOpenShare = () => {
     closePopover()
     openPadSurface('share')
-  }
-
-  const handleOpenNotificationSettings = () => {
-    closeSettingsSurface()
-    openOverlayHash('settings', 'notifications')
   }
 
   const handleSignInToFollow = () => {
@@ -113,21 +69,6 @@ export function DocumentAccessWell({ rows, showFollow = true, follow }: Document
           </Button>
         </div>
 
-        {showFollow && rows.showFollow ? (
-          <div className="flex flex-col">
-            <SwitchRow
-              label="Follow"
-              description="Notify me when this document changes."
-              state={follow}
-            />
-            <Button
-              variant="quiet"
-              className="self-start pb-1"
-              onClick={handleOpenNotificationSettings}>
-              Notification settings
-            </Button>
-          </div>
-        ) : null}
         {rows.showVisitorFollow ? (
           <div className="flex min-h-11 items-center justify-between gap-3 py-2 sm:min-h-0">
             <div className="min-w-0">

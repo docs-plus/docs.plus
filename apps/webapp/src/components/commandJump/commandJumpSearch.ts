@@ -41,7 +41,9 @@ export const recordCommandJumpRecent = (key: string): void => recentKeys.record(
 export const getCommandJumpRecents = (): readonly string[] => recentKeys.list()
 export const resetCommandJumpRecents = (): void => recentKeys.reset()
 
-export function resolveCommandJumpRecents(pool: readonly JumpItem[]): JumpItem[] {
+export function resolveCommandJumpRecents(
+  pool: readonly JumpItem[]
+): (JumpItem & { sourceKey: string })[] {
   const recents = recentKeys.list()
   if (recents.length === 0) return []
   const lookup = new Map<string, JumpItem>()
@@ -51,16 +53,14 @@ export function resolveCommandJumpRecents(pool: readonly JumpItem[]): JumpItem[]
   return recents
     .map((key) => lookup.get(key))
     .filter((item): item is JumpItem => Boolean(item))
-    .map((item) => ({ ...item, key: `recent:${item.key}` }))
+    .map((item) => ({ ...item, key: `recent:${item.key}`, sourceKey: item.key }))
 }
 
 export function parseCommandJumpQuery(input: string): ParsedCommandJumpQuery {
   const trimmed = input.trim()
-  if (trimmed.length === 0) return { scope: 'all', raw: '', query: '' }
+  if (trimmed.length === 0) return { scope: 'all', query: '' }
   const scope = SCOPE_PREFIX_MAP[trimmed[0]]
-  return scope
-    ? { scope, raw: trimmed, query: trimmed.slice(1).trim() }
-    : { scope: 'all', raw: trimmed, query: trimmed }
+  return scope ? { scope, query: trimmed.slice(1).trim() } : { scope: 'all', query: trimmed }
 }
 
 export function targetToFuzzyFields(target: CommandJumpSearchTarget): FuzzySearchField[] {

@@ -154,20 +154,10 @@ export interface ExportFormatDescriptor {
   readonly keywords: readonly string[]
 }
 
-export type ExportFeedbackMode = 'toast' | 'inline'
-
 export interface ExportDocumentInput {
   documentId: string
   documentTitle: string
   format: ExportFormat
-  /**
-   * `'toast'` (default): shows Loading/Success/Error toasts (`documentActions` / `Title ▾`).
-   * `'inline'`: lets the caller render inline progress/saved/error state (`ImportExportSection`),
-   * still toasting `'Shared'` on iOS share sheet completion.
-   */
-  feedback?: ExportFeedbackMode
-  /** Fired right after the save target is chosen, before the export fetch starts. */
-  onStart?: () => void
 }
 
 export type ExportOperationOutcome =

@@ -22,6 +22,8 @@ const selectTarget = (text, start, end) =>
 
 describe('Underline Formatting', () => {
   beforeEach(() => {
+    // The toolbar folds tools into More on a narrow window.
+    cy.viewport(1280, 800)
     cy.visitEditor({ persist: false, clearDoc: true, docName: 'underline-formatting' })
     cy.createDocument(DocumentStructure)
     cy.wait(200)

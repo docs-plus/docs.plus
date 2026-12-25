@@ -51,7 +51,7 @@ export function DocumentAccessIndicator({ onClick, className }: Props) {
       <span aria-hidden className="flex">
         <Icon size={13} />
       </span>
-      <span className="ml-2 text-xs font-bold antialiased">{label}</span>
+      <span className="text-xs font-bold antialiased max-md:sr-only md:ml-2">{label}</span>
     </>
   )
 

@@ -7,13 +7,12 @@ import { useSettingsOpener } from '@components/settings/hooks/useSettingsOpener'
 import { SettingsTakeover } from '@components/settings/SettingsTakeover'
 import { indicatorDotClassName } from '@components/TipTap/toolbar/indicatorDot'
 import ToolbarButton from '@components/TipTap/toolbar/ToolbarButton'
-import ToolbarDivider from '@components/TipTap/toolbar/ToolbarDivider'
+import { useUndoRedoState } from '@components/TipTap/toolbar/useUndoRedoState'
 import { Avatar } from '@components/ui/Avatar'
 import Button from '@components/ui/Button'
-import { RenameDialog } from '@components/ui/dialogs/RenameDialog'
+import { MenuArrow } from '@components/ui/MenuArrow'
 import { ModalDrawerOpener } from '@components/ui/ModalDrawer'
 import { useShareQueryArrival } from '@hooks/useShareQueryArrival'
-import useUpdateDocMetadata from '@hooks/useUpdateDocMetadata'
 import { Icons } from '@icons'
 import { useNotificationCounts } from '@services/notifications'
 import {
@@ -26,11 +25,8 @@ import {
   useStore,
   withInProgressBookmarks
 } from '@stores'
-import { onlineManager } from '@tanstack/react-query'
 import type { Editor } from '@tiptap/core'
-import { yUndoPluginKey } from '@tiptap/y-tiptap'
 import {
-  canEditDocumentMetadata,
   formatGeneralAccessShortLabel,
   isDocumentOwner,
   resolveEffectiveRole,
@@ -41,7 +37,7 @@ import { openInlineSignInDialog } from '@utils/openInlineSignInDialog'
 import { releasePadEditMode } from '@utils/releasePadEditMode'
 import { plainTitle } from '@utils/titleWrite'
 import { twMerge } from '@utils/twMerge'
-import React, { useCallback, useRef, useState, useSyncExternalStore } from 'react'
+import React, { useCallback, useRef, useState } from 'react'
 
 import {
   openRequestAccessDialog,
@@ -107,19 +103,19 @@ const UserProfileButton = ({ user, isSignedIn, onProfileClick }: UserProfileButt
       <Button
         variant="ghost"
         shape="circle"
-        size="md"
+        size="sm"
         className="border-0 p-0"
         onClick={onProfileClick}
         aria-label="Profile"
         tooltip="Profile"
         tooltipPlacement="bottom">
-        <Avatar face={user} clickable={false} size="md" className="pointer-events-none" />
+        <Avatar face={user} clickable={false} size="sm" className="pointer-events-none" />
       </Button>
     )
   }
 
   // The session lands before the profile, so hold the avatar slot rather than show Sign in.
-  if (isSignedIn) return <div className="skeleton size-10 shrink-0 rounded-full" aria-hidden />
+  if (isSignedIn) return <div className="skeleton size-8 shrink-0 rounded-full" aria-hidden />
 
   return (
     <Button variant="neutral" size="sm" onClick={onProfileClick}>
@@ -139,7 +135,7 @@ const NotificationButton = () => {
       variant="ghost"
       size="sm"
       shape="square"
-      className="relative min-h-11 min-w-11"
+      className="relative"
       onClick={openNotificationsSheet}
       aria-label={notificationBellAriaLabel(workspace.direct, workspace.passive)}
       tooltip="Notifications"
@@ -153,94 +149,35 @@ const NotificationButton = () => {
         direct={workspace.direct}
         passive={workspace.passive}
         size="xs"
-        badgeClassName="absolute top-1 right-1"
-        dotClassName="absolute top-2 right-2"
+        badgeClassName="absolute -top-0.5 -right-0.5"
+        dotClassName="absolute top-0.5 right-0.5"
       />
     </Button>
   )
 }
 
-const CAN_UNDO = 1
-const CAN_REDO = 2
-
-// The pad editor always has Collaboration, so the Yjs stack events cover every change.
-// Not a transaction selector: redo is pushed after the PM transaction, and clear()
-// dispatches none.
-const useUndoRedoState = (editor: Editor | null): number => {
-  const subscribe = useCallback(
-    (notify: () => void) => {
-      if (!editor) return () => {}
-      const undoManager = yUndoPluginKey.getState(editor.state)?.undoManager
-      const stackEvents = ['stack-item-added', 'stack-item-popped', 'stack-cleared'] as const
-      stackEvents.forEach((name) => undoManager?.on(name, notify))
-      return () => stackEvents.forEach((name) => undoManager?.off(name, notify))
-    },
-    [editor]
-  )
-  const getSnapshot = () => {
-    if (!editor || editor.isDestroyed) return 0
-    const um = yUndoPluginKey.getState(editor.state)?.undoManager
-    return (um?.undoStack.length ? CAN_UNDO : 0) | (um?.redoStack.length ? CAN_REDO : 0)
-  }
-  return useSyncExternalStore(subscribe, getSnapshot, () => 0)
-}
-
 const UndoRedoButtons = ({ editor, className }: UndoRedoButtonsProps) => {
-  const undoRedo = useUndoRedoState(editor)
+  const { canUndo, canRedo } = useUndoRedoState(editor)
 
   return (
-    <div className={`flex items-center ${className}`}>
-      <div className="flex items-center gap-2">
-        <ToolbarButton
-          onPress={() => editor?.commands.undo()}
-          disabled={!(undoRedo & CAN_UNDO)}
-          aria-label="Undo"
-          className="touch-manipulation"
-          size="sm">
-          <Icons.undo size={20} className="stroke-[1.75]" />
-        </ToolbarButton>
-        <ToolbarButton
-          onPress={() => editor?.commands.redo()}
-          disabled={!(undoRedo & CAN_REDO)}
-          aria-label="Redo"
-          className="touch-manipulation"
-          size="sm">
-          <Icons.redo size={20} className="stroke-[1.75]" />
-        </ToolbarButton>
-      </div>
-      <ToolbarDivider />
+    <div className={`flex items-center gap-2 ${className}`}>
+      <ToolbarButton
+        onPress={() => editor?.commands.undo()}
+        disabled={!canUndo}
+        aria-label="Undo"
+        className="touch-manipulation"
+        size="sm">
+        <Icons.undo size={20} className="stroke-[1.75]" />
+      </ToolbarButton>
+      <ToolbarButton
+        onPress={() => editor?.commands.redo()}
+        disabled={!canRedo}
+        aria-label="Redo"
+        className="touch-manipulation"
+        size="sm">
+        <Icons.redo size={20} className="stroke-[1.75]" />
+      </ToolbarButton>
     </div>
-  )
-}
-
-const TitleEditContent = () => {
-  const metadata = useStore((state) => state.settings.metadata)
-  const closeDialog = useStore((state) => state.closeDialog)
-  const { isPending, mutate } = useUpdateDocMetadata()
-
-  const handleSave = (draft: string) => {
-    const trimmed = plainTitle(draft.trim())
-    if (!trimmed || trimmed === plainTitle(metadata?.title ?? '')) {
-      closeDialog()
-      return
-    }
-
-    // The hook updates the header and relays the title, even after this dialog unmounts.
-    mutate(
-      { title: trimmed, documentId: metadata.documentId, slug: metadata.slug },
-      { onSuccess: () => closeDialog() }
-    )
-    // Offline, the save is queued; do not leave the dialog on a busy Rename button.
-    if (!onlineManager.isOnline()) closeDialog()
-  }
-
-  return (
-    <RenameDialog
-      initialValue={plainTitle(metadata?.title || '')}
-      onSave={handleSave}
-      busy={isPending}
-      maxLength={200}
-    />
   )
 }
 
@@ -249,12 +186,8 @@ const MobilePadTitle = () => {
   const isEditable = useStore((state) => state.settings.editor.isEditable)
   const editor = useStore((state) => state.settings.editor.instance)
   const metadata = useStore((state) => state.settings.metadata)
-  const openDialog = useStore((state) => state.openDialog)
   const isKeyboardOpen = useStore((state) => state.isKeyboardOpen)
   const profileId = useAuthStore(selectCallerUserId)
-  const canEditMetadata = useStore((state) =>
-    canEditDocumentMetadata(state.settings.metadata, profileId)
-  )
   const isOwner = useStore((state) => isDocumentOwner(state.settings.metadata, profileId))
   const generalAccess = useStore((state) => resolveGeneralAccess(state.settings.metadata))
   const effectiveRole = useStore((state) =>
@@ -288,8 +221,10 @@ const MobilePadTitle = () => {
   // Set by "Done" so focus lands on the title (not <body>) once the read cluster remounts.
   const focusTitleAfterExitRef = useRef(false)
 
-  const handleTitleClick = () => {
-    openDialog(<TitleEditContent />, { size: 'md', align: 'top', className: 'mt-14' })
+  // iOS never focuses a tapped button, and the sheet returns focus to what holds it now.
+  const handleTitleClick = (button: HTMLButtonElement) => {
+    button.focus({ preventScroll: true })
+    useSheetStore.getState().openSheet('documentActions')
   }
 
   // Unlike the sheet path, "Done" releases edit mode unconditionally (iOS can still have the keyboard
@@ -345,10 +280,14 @@ const MobilePadTitle = () => {
                       el.focus()
                     }
                   }}
-                  className="min-w-0 flex-1 truncate text-left text-lg font-semibold"
-                  aria-disabled={!canEditMetadata}
-                  onClick={canEditMetadata ? handleTitleClick : undefined}>
-                  {plainTitle(metadata?.title || '') || 'Untitled'}
+                  className="focus-visible:ring-primary rounded-field flex h-8 min-w-0 items-center gap-1 px-1 text-lg font-semibold focus-visible:ring-2 focus-visible:outline-none"
+                  aria-haspopup="dialog"
+                  data-testid="mobile-pad-title"
+                  onClick={(event) => handleTitleClick(event.currentTarget)}>
+                  <span className="truncate">
+                    {plainTitle(metadata?.title || '') || 'Untitled'}
+                  </span>
+                  <MenuArrow />
                 </button>
               )}
             </div>

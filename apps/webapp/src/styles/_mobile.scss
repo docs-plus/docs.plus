@@ -303,28 +303,3 @@ html.m_mobile #__next {
   // L1 floating control — same overlay elevation as popovers / media toolbar.
   box-shadow: var(--shadow-overlay);
 }
-
-.headingSelection {
-  color: color-mix(in oklch, var(--color-base-content) 70%, transparent);
-
-  .headingSelection__step {
-    border-left: 1px solid var(--color-base-300);
-  }
-
-  &.is-active {
-    background-color: color-mix(in oklch, var(--color-primary) 10%, transparent);
-    color: var(--primary-ink);
-    // Transparent (not removed) so the ring never shifts the control by 1px.
-    border-color: transparent;
-    box-shadow: 0 0 0 1px color-mix(in oklch, var(--color-primary) 44%, transparent);
-
-    button:not(:disabled),
-    .headingSelection__label:disabled {
-      color: var(--primary-ink);
-    }
-  }
-
-  button:disabled {
-    color: color-mix(in oklch, var(--color-base-content) 40%, transparent);
-  }
-}

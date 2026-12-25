@@ -2,27 +2,12 @@ import { PanelSurfaceSkeleton } from '@components/PanelSurfaceSkeleton'
 import { TextLine } from '@components/ui/TextLine'
 import { Icons } from '@icons'
 import { useAuthStore, useStore } from '@stores'
-import type { PanelSurfaceVariant } from '@types'
 import { selectCallerUserId } from '@utils/documentAccessPolicy'
-import type { IconType } from 'react-icons'
 
 import { DocumentAccessWell } from './DocumentAccessWell'
 import { documentSettingsRows } from './documentSettingsRows'
 
-// The real `collapse` classes keep the title padding and the arrow; the bone sits in a 24px line.
-const AccordionTitleSkeleton = ({ icon: Icon, width }: { icon: IconType; width: string }) => (
-  <div className="collapse-title flex items-center gap-2">
-    <Icon size={16} aria-hidden className="text-base-content/50 shrink-0" />
-    <TextLine box="h-6" bone={`h-4 ${width}`} />
-  </div>
-)
-
-export const DocumentSettingsSkeleton = ({
-  variant = 'popover'
-}: {
-  variant?: PanelSurfaceVariant
-}) => {
-  const isSheet = variant === 'sheet'
+export const DocumentSettingsSkeleton = () => {
   const callerUserId = useAuthStore(selectCallerUserId)
   const isAuthServiceAvailable = useStore((state) => state.settings.isAuthServiceAvailable)
   const metadata = useStore((state) => state.settings.metadata)
@@ -31,7 +16,7 @@ export const DocumentSettingsSkeleton = ({
 
   return (
     <PanelSurfaceSkeleton titleWidthClassName="w-20">
-      <DocumentAccessWell rows={rows} showFollow={isSheet} />
+      <DocumentAccessWell rows={rows} />
 
       <div className="flex flex-col gap-4 p-4">
         <div className="rounded-box border-base-300 bg-base-100 flex flex-col gap-3 border p-4">
@@ -62,12 +47,6 @@ export const DocumentSettingsSkeleton = ({
             ))}
           </div>
         </div>
-
-        {isSheet ? (
-          <div className="collapse-arrow rounded-box border-base-300 bg-base-100 collapse border">
-            <AccordionTitleSkeleton icon={Icons.download} width="w-28" />
-          </div>
-        ) : null}
       </div>
     </PanelSurfaceSkeleton>
   )

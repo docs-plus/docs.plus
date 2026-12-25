@@ -177,10 +177,5 @@ describe('Markdown Export', () => {
       cy.contains('[role="menuitem"]', 'Replace with a file').click()
       cy.contains('button', 'Choose file').should('not.be.disabled')
     })
-
-    it('opens Details from the toolbar info button', () => {
-      cy.get('button[aria-label="Details"]').click()
-      cy.contains('Details').should('be.visible')
-    })
   })
 })

@@ -363,6 +363,13 @@
   --color-google-ink: light-dark(#1f1f1f, #e3e3e3);
 }
 
+/* Line icons of the header, the desktop toolbar and their menus. */
+@utility line-icons {
+  svg[stroke-width='2'] {
+    stroke-width: 1.75;
+  }
+}
+
 /* `[data-theme]` too: a custom property resolves its var() where it is declared, so a nested
    theme scope (theme swatch, Present view) must re-declare these to get its own values. */
 :root,

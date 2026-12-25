@@ -40,7 +40,6 @@ export type {
   DuplicatedDocument,
   DuplicateDocumentInput,
   ExportDocumentInput,
-  ExportFeedbackMode,
   ExportFormatDescriptor,
   ExportOperationOutcome,
   FavoriteToggleResult,
@@ -283,9 +282,7 @@ export function createDocumentOperations(
     async exportDocument({
       documentId,
       documentTitle,
-      format,
-      feedback = 'toast',
-      onStart
+      format
     }: ExportDocumentInput): Promise<ExportOperationOutcome> {
       if (isVisitor()) {
         const { openInlineSignInDialog } = await import('@utils/openInlineSignInDialog')
@@ -297,29 +294,21 @@ export function createDocumentOperations(
       const target = await pickExportTarget(format, documentTitle)
       if (!target) return { status: 'cancelled' }
 
-      onStart?.()
-      const toastId =
-        feedback === 'toast' ? toast.Loading(`Exporting ${exportFormatLabel(format)}…`) : undefined
+      const toastId = toast.Loading(`Exporting ${exportFormatLabel(format)}…`)
 
       try {
         const result = await apiExportDocument(documentId, format, target)
         if (result === 'cancelled') {
-          if (toastId) hotToast.dismiss(toastId)
+          hotToast.dismiss(toastId)
           return { status: 'cancelled' }
         }
-        if (feedback === 'toast') {
-          toast.Success(result === 'shared' ? 'Shared' : `Downloaded ${target.filename}`, {
-            id: toastId
-          })
-        } else if (result === 'shared') {
-          toast.Success('Shared')
-        }
+        toast.Success(result === 'shared' ? 'Shared' : `Downloaded ${target.filename}`, {
+          id: toastId
+        })
         return { status: result, filename: target.filename }
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Export failed.'
-        if (feedback === 'toast') {
-          toast.Error(message, { id: toastId })
-        }
+        toast.Error(message, { id: toastId })
         return { status: 'error', message }
       }
     }

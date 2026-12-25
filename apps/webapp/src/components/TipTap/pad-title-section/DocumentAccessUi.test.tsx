@@ -52,7 +52,7 @@ describe('DocumentAccessWell, header access chips, and Invite only gate copy', (
     useStore.setState({ settings: initialWorkspace })
   })
 
-  it('retires binary Private/Read-only switches, shows General access + Open Share, and keeps Follow on Invite only and Can view docs', () => {
+  it('retires binary Private/Read-only switches and shows General access + Open Share', () => {
     const onOpenShare = jest.fn()
 
     const inviteRows = documentSettingsRows({
@@ -67,43 +67,12 @@ describe('DocumentAccessWell, header access chips, and Invite only gate copy', (
         ownerProfile: { id: OWNER_ID, full_name: 'Alice Owner', display_name: 'Alice Owner' }
       }
     })
-    expect(inviteRows.showFollow).toBe(true)
-
-    const viewRows = documentSettingsRows({
-      userId: OWNER_ID,
-      isAuthServiceAvailable: true,
-      metadata: {
-        documentId: 'doc-1',
-        ownerId: OWNER_ID,
-        isPrivate: false,
-        readOnly: true,
-        generalAccess: 'view'
-      }
-    })
-    expect(viewRows.showFollow).toBe(true)
-
-    const commentRows = documentSettingsRows({
-      userId: OWNER_ID,
-      isAuthServiceAvailable: true,
-      metadata: {
-        documentId: 'doc-1',
-        ownerId: OWNER_ID,
-        isPrivate: false,
-        readOnly: true,
-        generalAccess: 'comment'
-      }
-    })
-    expect(commentRows.showFollow).toBe(true)
-
     render(
       <>
         <Popover open={false} onOpenChange={(next) => next && onOpenShare()}>
           <PadPopoverSurfaceHost surface="share" />
         </Popover>
-        <DocumentAccessWell
-          rows={inviteRows}
-          follow={{ checked: true, disabled: false, onChange: jest.fn() }}
-        />
+        <DocumentAccessWell rows={inviteRows} />
       </>
     )
 
@@ -111,8 +80,6 @@ describe('DocumentAccessWell, header access chips, and Invite only gate copy', (
     expect(screen.getByText('Invite only')).toBeInTheDocument()
     expect(screen.queryByText(/^Private$/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/^Read-only$/i)).not.toBeInTheDocument()
-    expect(screen.getByRole('checkbox', { name: /Follow/i })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Notification settings' })).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Open Share' }))
     expect(onOpenShare).toHaveBeenCalledTimes(1)

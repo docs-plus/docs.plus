@@ -2,11 +2,12 @@ import { SheetFooter } from '@components/SheetFooter'
 import TableOfContentsLoader from '@components/skeleton/TableOfContentsLoader'
 import { indicatorDotClassName } from '@components/TipTap/toolbar/indicatorDot'
 import { TocHeader, TocMobile } from '@components/toc'
-import Button from '@components/ui/Button'
 import CloseButton from '@components/ui/CloseButton'
 import { useModal } from '@components/ui/ModalDrawer'
 import { ScrollArea } from '@components/ui/ScrollArea'
+import { openOverlayHash } from '@hooks/useHashOverlay'
 import { DocsPlusIcon, Icons } from '@icons'
+import { consumeHistoryDismissEntry } from '@services/historyDismiss'
 import {
   selectInProgressBookmarkCount,
   selectIsSignedIn,
@@ -19,34 +20,62 @@ import {
   withInProgressBookmarks
 } from '@stores'
 import Link from 'next/link'
-import { useCallback } from 'react'
+import { type ReactNode, useCallback } from 'react'
 import type { IconType } from 'react-icons'
 
-type TocModalIconButtonProps = {
-  'aria-label': string
-  disabled?: boolean
-  onClick: () => void
-  startIcon: IconType
-}
-
-function TocModalIconButton({
+/**
+ * A footer button: a 20px icon over its name. The buttons share the row equally, but none
+ * gets narrower than its name: at 320px an equal share makes the two long names overlap.
+ */
+function TocModalTab({
   'aria-label': ariaLabel,
   disabled,
-  onClick,
-  startIcon
-}: TocModalIconButtonProps) {
+  dot,
+  icon: Icon,
+  label,
+  onClick
+}: {
+  'aria-label'?: string
+  disabled?: boolean
+  dot?: ReactNode
+  icon: IconType
+  label: string
+  onClick: () => void
+}) {
   return (
-    <Button
+    <button
+      type="button"
       aria-label={ariaLabel}
       disabled={disabled}
-      variant="ghost"
-      size="sm"
-      shape="square"
-      iconSize={20}
-      className="text-base-content/70 hover:text-base-content hover:bg-base-300 rounded-field focus-visible:ring-primary disabled:text-base-content/40 focus-visible:ring-2 focus-visible:outline-none"
       onClick={onClick}
-      startIcon={startIcon}
-    />
+      className="rounded-field text-base-content hover:bg-base-200 focus-visible:ring-primary disabled:text-base-content/40 flex h-14 flex-1 flex-col items-center justify-center gap-1 px-1 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none">
+      <span className="relative flex w-8 justify-center">
+        <Icon size={20} className={disabled ? undefined : 'text-base-content/70'} aria-hidden />
+        {dot}
+      </span>
+      {label}
+    </button>
+  )
+}
+
+function TocModalRow({
+  label,
+  icon: Icon,
+  onClick
+}: {
+  label: string
+  icon: IconType
+  onClick: () => void
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="rounded-field text-base-content hover:bg-base-200 focus-visible:ring-primary flex min-h-11 w-full items-center gap-2.5 px-2.5 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none">
+      <Icon size={18} className="text-base-content/70 shrink-0" aria-hidden />
+      <span className="flex-1 text-left">{label}</span>
+      <Icons.chevronRight size={16} className="text-base-content/50 shrink-0" aria-hidden />
+    </button>
   )
 }
 
@@ -74,6 +103,12 @@ const TocModal = () => {
     [closeModal]
   )
 
+  // The drawer's Back entry pops after this tap, and a hash written before it lands is lost.
+  const openDocuments = () => {
+    closeModal?.()
+    void consumeHistoryDismissEntry().then(() => openOverlayHash('settings', 'documents'))
+  }
+
   const showLoader = loading || !hasEditor || providerSyncing
 
   return (
@@ -88,33 +123,25 @@ const TocModal = () => {
             <span className="text-base-content mt-1.5 font-bold">docs.plus</span>
           </Link>
 
-          <div className="bg-base-200 rounded-box flex items-center gap-1.5 p-1">
-            <TocModalIconButton
-              aria-label="View history"
-              onClick={() => {
-                closeModal?.()
-                window.location.hash = 'history'
-              }}
-              startIcon={Icons.history}
-            />
-            <CloseButton
-              aria-label="Close sidebar"
-              onClick={() => closeModal?.()}
-              size="sm"
-              iconSize={20}
-            />
-          </div>
+          <CloseButton
+            aria-label="Close sidebar"
+            onClick={() => closeModal?.()}
+            size="sm"
+            iconSize={20}
+          />
         </header>
 
         <div className="border-base-300 bg-base-100 shrink-0 border-b px-3 py-2">
-          <button
-            type="button"
+          <TocModalRow
+            label="Jump to"
+            icon={Icons.search}
+            onClick={() => closeTocThen(() => openSheet('commandJump'))}
+          />
+          <TocModalRow
+            label="Share"
+            icon={Icons.share}
             onClick={() => closeTocThen(() => openSheet('share'))}
-            className="rounded-field text-base-content hover:bg-base-200 focus-visible:ring-primary flex min-h-11 w-full items-center gap-2.5 px-2.5 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none">
-            <Icons.share size={18} className="text-base-content/70 shrink-0" aria-hidden />
-            <span className="flex-1 text-left">Share</span>
-            <Icons.chevronRight size={16} className="text-base-content/50 shrink-0" aria-hidden />
-          </button>
+          />
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--pad-well)]">
@@ -128,55 +155,56 @@ const TocModal = () => {
           </ScrollArea>
         </div>
 
-        <SheetFooter>
-          <div className="bg-base-200 rounded-box flex w-full items-center justify-evenly gap-1 p-0">
+        <SheetFooter className="px-1 pt-1">
+          <div className="flex w-full">
             {findAllowed && (
-              <TocModalIconButton
+              <TocModalTab
+                label="Find"
                 aria-label="Find in document"
-                // Disabled, not hidden, so the tray does not shift when the editor arrives.
+                icon={Icons.search}
+                // Disabled, not hidden, so the row does not shift when the editor arrives.
                 disabled={!hasEditor}
                 onClick={() =>
                   closeTocThen(() =>
                     useStore.getState().settings.editor.instance?.commands.openCaretFind()
                   )
                 }
-                startIcon={Icons.search}
               />
             )}
-            <div className="relative">
-              <TocModalIconButton
-                aria-label={hasActiveFilters ? 'Open filters (active)' : 'Open filters'}
-                onClick={() => closeTocThen(() => openSheet('filters'))}
-                startIcon={Icons.filter}
-              />
-              {hasActiveFilters && (
-                <span
-                  data-testid="filter-active-indicator-mobile"
-                  className={indicatorDotClassName('ring-base-200')}
-                  aria-hidden
-                />
-              )}
-            </div>
-            <TocModalIconButton
-              aria-label="Details"
-              onClick={() => closeTocThen(() => openSheet('documentSettings'))}
-              startIcon={Icons.info}
-            />
-            {isSignedIn && (
-              <div className="relative">
-                <TocModalIconButton
-                  aria-label={withInProgressBookmarks('Bookmarks', inProgressBookmarks)}
-                  onClick={() => closeTocThen(() => openSheet('bookmarks'))}
-                  startIcon={Icons.bookmark}
-                />
-                {inProgressBookmarks > 0 && (
+            <TocModalTab
+              label="Filter"
+              aria-label={hasActiveFilters ? 'Open filters (active)' : 'Open filters'}
+              icon={Icons.filter}
+              onClick={() => closeTocThen(() => openSheet('filters'))}
+              dot={
+                hasActiveFilters && (
                   <span
-                    data-testid="bookmarks-in-progress-indicator-mobile"
-                    className={indicatorDotClassName('ring-base-200')}
+                    data-testid="filter-active-indicator-mobile"
+                    className={indicatorDotClassName('ring-base-100')}
                     aria-hidden
                   />
-                )}
-              </div>
+                )
+              }
+            />
+            {isSignedIn && (
+              <>
+                <TocModalTab
+                  label="Bookmarks"
+                  aria-label={withInProgressBookmarks('Bookmarks', inProgressBookmarks)}
+                  icon={Icons.bookmark}
+                  onClick={() => closeTocThen(() => openSheet('bookmarks'))}
+                  dot={
+                    inProgressBookmarks > 0 && (
+                      <span
+                        data-testid="bookmarks-in-progress-indicator-mobile"
+                        className={indicatorDotClassName('ring-base-100')}
+                        aria-hidden
+                      />
+                    )
+                  }
+                />
+                <TocModalTab label="Documents" icon={Icons.documents} onClick={openDocuments} />
+              </>
             )}
           </div>
         </SheetFooter>

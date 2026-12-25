@@ -7,14 +7,17 @@ import { NotificationPanelSkeleton } from '@components/notificationPanel/compone
 import { useFadeAfterFirstSync } from '@components/pages/document/hooks/useFadeAfterFirstSync'
 import { useSettingsOpener } from '@components/settings/hooks/useSettingsOpener'
 import { SettingsTakeover } from '@components/settings/SettingsTakeover'
+import { PadPopoverSurfaceHost } from '@components/TipTap/PadPopoverSurfaceHost'
 import { Avatar } from '@components/ui/Avatar'
 import Button from '@components/ui/Button'
+import { FoldedFocusReturn, FoldedPopoverAnchor } from '@components/ui/FoldedPopover'
 import {
   Popover,
   PopoverContent,
   popoverPanelClassName,
   PopoverTrigger
 } from '@components/ui/Popover'
+import { useHeaderCollapsed } from '@hooks/useHeaderCollapsed'
 import { DocsPlusIcon, Icons } from '@icons'
 import { useNotificationCounts } from '@services/notifications'
 import { selectDocumentId, selectIsSignedIn, useAuthStore, useStore, useThemeStore } from '@stores'
@@ -25,6 +28,7 @@ import Link from 'next/link'
 import React, { useCallback, useState } from 'react'
 
 import DocTitle from '../DocTitle'
+import { DocumentSettingsSkeleton } from '../toolbar/desktop/DocumentSettingsSkeleton'
 import { DocumentTitleMenu } from './components/DocumentTitleMenu'
 import { ShareSplitButton } from './components/ShareSplitButton'
 import { DocumentAccessIndicator } from './DocumentAccessIndicator'
@@ -37,6 +41,12 @@ const NotificationPanel = dynamic(
     import('@components/notificationPanel/NotificationPanel').then((mod) => mod.NotificationPanel),
   { loading: (p) => <ChunkLoadFallback {...p} skeleton={<NotificationPanelSkeleton />} /> }
 )
+
+const DocumentSettingsPanel = dynamic(() => import('../toolbar/desktop/DocumentSettingsPanel'), {
+  loading: (p) => <ChunkLoadFallback {...p} skeleton={<DocumentSettingsSkeleton />} />
+})
+
+const HEADER_ICON_SIZE = 16
 
 interface DesktopNotificationBellProps {
   open: boolean
@@ -54,11 +64,16 @@ const DesktopNotificationBell = ({ open, onOpenChange }: DesktopNotificationBell
       <PopoverTrigger asChild>
         <Button
           variant="ghost"
-          shape="circle"
+          size="sm"
+          shape="square"
           className="relative"
           onClick={() => onOpenChange(!open)}
           aria-label={notificationBellAriaLabel(workspace.direct, workspace.passive)}>
-          <Icons.notifications size={20} className="text-base-content/70" aria-hidden="true" />
+          <Icons.notifications
+            size={HEADER_ICON_SIZE}
+            className="text-base-content/70"
+            aria-hidden="true"
+          />
           <NotificationBellBadge
             direct={workspace.direct}
             passive={workspace.passive}
@@ -84,6 +99,9 @@ const PadTitle = () => {
   const isAuthServiceAvailable = useStore((state) => state.settings.isAuthServiceAvailable)
   const fullRead = useStore((state) => state.settings.fullRead)
   const [isNotificationsOpen, setNotificationsOpen] = useState(false)
+  const collapsed = useHeaderCollapsed()
+  const [actionsElement, setActionsElement] = useState<HTMLDivElement | null>(null)
+  const [titleMenuElement, setTitleMenuElement] = useState<HTMLButtonElement | null>(null)
 
   const openNotifications = useCallback(() => setNotificationsOpen(true), [])
   const settings = useSettingsOpener({ hashIntake: { notifications: openNotifications } })
@@ -96,6 +114,7 @@ const PadTitle = () => {
           fullRead
             ? 'hidden'
             : 'border-base-300 bg-base-100 relative z-30 flex h-14 w-full shrink-0 items-center gap-3 border-b px-3',
+          'line-icons',
           !fullRead && fadeIn && 'motion-safe:animate-[doc-region-in_220ms_ease-out_both]'
         )}>
         <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -109,7 +128,7 @@ const PadTitle = () => {
           <div className="flex min-w-0 items-center gap-2">
             <div className="flex min-w-0 items-center gap-0.5">
               <DocTitle />
-              <DocumentTitleMenu />
+              <DocumentTitleMenu onElement={setTitleMenuElement} />
             </div>
             <ProviderSyncStatus />
             <FilterBar displayResetButton={true} />
@@ -118,51 +137,82 @@ const PadTitle = () => {
           <DocumentAccessIndicator />
         </div>
 
-        <div className="flex shrink-0 items-center gap-3">
+        <div ref={setActionsElement} className="flex shrink-0 items-center gap-3">
           {isAuthServiceAvailable && <PresentUsers />}
 
           <ShareSplitButton />
 
-          {/* History is readable without a session. */}
-          <Button
-            variant="ghost"
-            shape="circle"
-            onClick={() => (window.location.hash = 'history')}
-            tooltip="Version history"
-            tooltipPlacement="bottom"
-            aria-label="Version history">
-            <Icons.history size={20} className="text-base-content/70" />
-          </Button>
+          {/* Below `md` the Title menu holds both, and the Details panel hangs off this group. */}
+          <div className="flex items-center gap-1 max-md:hidden">
+            {/* History is readable without a session. */}
+            <Button
+              variant="ghost"
+              size="sm"
+              shape="square"
+              onClick={() => (window.location.hash = 'history')}
+              tooltip="Version history"
+              tooltipPlacement="bottom"
+              aria-label="Version history">
+              <Icons.history size={HEADER_ICON_SIZE} className="text-base-content/70" />
+            </Button>
 
-          {isAuthServiceAvailable && isSignedIn && (
-            <DesktopNotificationBell
-              open={isNotificationsOpen}
-              onOpenChange={setNotificationsOpen}
-            />
-          )}
+            <Popover placement="bottom-end">
+              <PopoverTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  shape="square"
+                  tooltip="Details"
+                  tooltipPlacement="bottom"
+                  aria-label="Details">
+                  <Icons.info size={HEADER_ICON_SIZE} className="text-base-content/70" />
+                </Button>
+              </PopoverTrigger>
+              <FoldedPopoverAnchor element={collapsed ? actionsElement : null} />
+              <PopoverContent className={popoverPanelClassName}>
+                <DocumentSettingsPanel />
+                {collapsed && <FoldedFocusReturn element={titleMenuElement} />}
+              </PopoverContent>
+              <PadPopoverSurfaceHost surface="documentSettings" />
+            </Popover>
+          </div>
 
           {isAuthServiceAvailable && (
             <>
-              {user ? (
-                <Button
-                  variant="ghost"
-                  shape="circle"
-                  size="lg"
-                  className="border-0 p-0"
-                  onClick={() => settings.open()}
-                  aria-label="Profile"
-                  tooltip="Profile"
-                  tooltipPlacement="bottom">
-                  <Avatar face={user} clickable={false} size="lg" className="pointer-events-none" />
-                </Button>
-              ) : isSignedIn ? (
-                <div className="skeleton size-12 shrink-0 rounded-full" aria-hidden />
+              {isSignedIn ? (
+                <div className="flex items-center gap-3">
+                  <DesktopNotificationBell
+                    open={isNotificationsOpen}
+                    onOpenChange={setNotificationsOpen}
+                  />
+                  {user ? (
+                    <Button
+                      variant="ghost"
+                      shape="circle"
+                      size="sm"
+                      className="border-0 p-0"
+                      onClick={() => settings.open()}
+                      aria-label="Profile"
+                      tooltip="Profile"
+                      tooltipPlacement="bottom">
+                      <Avatar
+                        face={user}
+                        clickable={false}
+                        size="sm"
+                        className="pointer-events-none"
+                      />
+                    </Button>
+                  ) : (
+                    <div className="skeleton size-8 shrink-0 rounded-full" aria-hidden />
+                  )}
+                </div>
               ) : (
-                <>
+                <div className="flex items-center gap-2">
                   {/* A signed-out reader cannot open Settings, so cycle light, dark, system here. */}
                   <Button
                     variant="ghost"
-                    shape="circle"
+                    size="sm"
+                    shape="square"
                     onClick={() => {
                       const order = ['light', 'dark', 'system'] as const
                       const next =
@@ -173,17 +223,17 @@ const PadTitle = () => {
                     tooltipPlacement="bottom"
                     aria-label={`Theme: ${themePreference}. Click to change.`}>
                     {themePreference === 'dark' ? (
-                      <Icons.moon size={20} className="text-base-content/70" />
+                      <Icons.moon size={HEADER_ICON_SIZE} className="text-base-content/70" />
                     ) : themePreference === 'system' ? (
-                      <Icons.monitor size={20} className="text-base-content/70" />
+                      <Icons.monitor size={HEADER_ICON_SIZE} className="text-base-content/70" />
                     ) : (
-                      <Icons.sun size={20} className="text-base-content/70" />
+                      <Icons.sun size={HEADER_ICON_SIZE} className="text-base-content/70" />
                     )}
                   </Button>
-                  <Button variant="neutral" size="sm" onClick={() => openInlineSignInDialog()}>
+                  <Button variant="cancel" size="sm" onClick={() => openInlineSignInDialog()}>
                     Sign in
                   </Button>
-                </>
+                </div>
               )}
             </>
           )}

@@ -7,6 +7,9 @@ const DocumentStructure = {
 }
 
 describe('Bullet List', { testIsolation: false }, () => {
+  // The toolbar folds tools into More on a narrow window.
+  beforeEach(() => cy.viewport(1280, 800))
+
   before(() => {
     cy.visitEditor({ persist: true, docName: 'bullet-list-doc' })
   })

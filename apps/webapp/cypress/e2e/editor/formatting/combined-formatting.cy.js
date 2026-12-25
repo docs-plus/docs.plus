@@ -37,6 +37,8 @@ const selectTarget = (text, start, end) =>
 
 describe('Combined Formatting', () => {
   beforeEach(() => {
+    // The toolbar folds tools into More on a narrow window.
+    cy.viewport(1280, 800)
     cy.visitEditor({ persist: false, clearDoc: true, docName: 'combined-formatting' })
     cy.wait(150)
   })

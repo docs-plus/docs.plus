@@ -10,32 +10,27 @@ describe('parseCommandJumpQuery', () => {
   it('parses #, @, >, and ? scope prefixes with optional spacing', () => {
     expect(parseCommandJumpQuery('# architecture')).toEqual({
       scope: 'headings',
-      raw: '# architecture',
       query: 'architecture'
     })
     expect(parseCommandJumpQuery('@unread')).toEqual({
       scope: 'channels',
-      raw: '@unread',
       query: 'unread'
     })
     expect(parseCommandJumpQuery('  > theme  ')).toEqual({
       scope: 'commands',
-      raw: '> theme',
       query: 'theme'
     })
     expect(parseCommandJumpQuery('? roadmap')).toEqual({
       scope: 'filter',
-      raw: '? roadmap',
       query: 'roadmap'
     })
   })
 
   it('defaults to all scope for plain and empty queries', () => {
-    expect(parseCommandJumpQuery('')).toEqual({ scope: 'all', raw: '', query: '' })
-    expect(parseCommandJumpQuery('   ')).toEqual({ scope: 'all', raw: '', query: '' })
+    expect(parseCommandJumpQuery('')).toEqual({ scope: 'all', query: '' })
+    expect(parseCommandJumpQuery('   ')).toEqual({ scope: 'all', query: '' })
     expect(parseCommandJumpQuery('sprint plan')).toEqual({
       scope: 'all',
-      raw: 'sprint plan',
       query: 'sprint plan'
     })
   })

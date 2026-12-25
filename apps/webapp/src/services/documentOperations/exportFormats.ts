@@ -3,7 +3,7 @@ import { Icons } from '@icons'
 import type { ExportFormatDescriptor } from './types'
 
 /**
- * Canonical export format list shared across `ImportExportSection` and `documentActions`.
+ * Canonical export format list for `documentActions`.
  * Kept in a zero-Supabase / zero-transport leaf so `documentActions` (imported by `CommandJump`
  * on Home `/`) never pulls document REST or export modules into the initial Home bundle.
  */

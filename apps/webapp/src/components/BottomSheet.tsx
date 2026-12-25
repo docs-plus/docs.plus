@@ -50,6 +50,14 @@ const BookmarkPanel = dynamic(
   }
 )
 
+const DocumentActionsSheet = dynamic(
+  () => import('@components/TipTap/pad-title-section/DocumentActionsSheet'),
+  {
+    ssr: false,
+    loading: (p) => <ChunkLoadFallback {...p} skeleton={<SheetBodySkeleton />} />
+  }
+)
+
 const DocumentSettingsPanel = dynamic(
   () => import('@components/TipTap/toolbar/desktop/DocumentSettingsPanel'),
   {
@@ -87,6 +95,21 @@ const MediaInsertSheet = dynamic(() => import('./TipTap/mediaPopovers/MediaInser
 })
 
 const SlashMenuSheet = dynamic(() => import('./TipTap/slash/SlashMenuSheet'), {
+  ssr: false,
+  loading: (p) => <ChunkLoadFallback {...p} skeleton={<SheetBodySkeleton />} />
+})
+
+const BlockStyleSheet = dynamic(() => import('./TipTap/toolbar/mobile/BlockStyleSheet'), {
+  ssr: false,
+  loading: (p) => <ChunkLoadFallback {...p} skeleton={<SheetBodySkeleton />} />
+})
+
+const InsertSheet = dynamic(() => import('./TipTap/toolbar/mobile/InsertSheet'), {
+  ssr: false,
+  loading: (p) => <ChunkLoadFallback {...p} skeleton={<SheetBodySkeleton />} />
+})
+
+const CommandJumpSheet = dynamic(() => import('./commandJump/CommandJumpSheet'), {
   ssr: false,
   loading: (p) => <ChunkLoadFallback {...p} skeleton={<SheetBodySkeleton />} />
 })
@@ -136,6 +159,8 @@ type SheetEntry<K extends keyof SheetDataMap> = {
   render: (data: SheetDataMap[K]) => React.ReactNode
   /** False when the body owns Escape, so one key press closes one layer. */
   escapeKey?: false
+  /** False when the body scrolls, so a content drag cannot take the swipe. The grabber drags. */
+  contentDrag?: false
 } & (
   | { trapFocus?: true; ariaLabel: string }
   | {
@@ -165,6 +190,13 @@ const SHEETS: { [K in keyof SheetDataMap]: SheetEntry<K> } = {
     ariaLabel: 'Bookmarks',
     detent: 'default',
     render: () => <BookmarkPanel variant="sheet" />
+  },
+  documentActions: {
+    id: 'document_actions_sheet',
+    ariaLabel: 'Document actions',
+    detent: 'content',
+    contentDrag: false,
+    render: () => <DocumentActionsSheet />
   },
   documentSettings: {
     id: 'document_settings_sheet',
@@ -199,7 +231,7 @@ const SHEETS: { [K in keyof SheetDataMap]: SheetEntry<K> } = {
   },
   mediaInsert: {
     id: 'media_insert_sheet',
-    ariaLabel: 'Insert media',
+    ariaLabel: 'Media',
     detent: 'content',
     render: (data) => <MediaInsertSheet data={data} />
   },
@@ -209,6 +241,26 @@ const SHEETS: { [K in keyof SheetDataMap]: SheetEntry<K> } = {
     // The query is typed in the editor, so focus must stay there.
     trapFocus: false,
     render: (data) => <SlashMenuSheet data={data} />
+  },
+  blockStyle: {
+    id: 'block_style_sheet',
+    ariaLabel: 'Block style',
+    detent: 'content',
+    contentDrag: false,
+    render: (data) => <BlockStyleSheet data={data} />
+  },
+  insert: {
+    id: 'insert_sheet',
+    ariaLabel: 'Insert',
+    detent: 'content',
+    render: (data) => <InsertSheet data={data} />
+  },
+  commandJump: {
+    id: 'command_jump_sheet',
+    ariaLabel: 'Jump to',
+    detent: 'default',
+    contentDrag: false,
+    render: () => <CommandJumpSheet />
   },
   historyCompare: {
     id: 'history_compare_sheet',
@@ -385,6 +437,7 @@ const BottomSheet = () => {
       trapFocus: _trapFocus,
       ariaLabel: _ariaLabel,
       escapeKey: _escapeKey,
+      contentDrag: _contentDrag,
       ...props
     } = SHEETS[activeSheet]
     return props
@@ -421,7 +474,9 @@ const BottomSheet = () => {
           className="outline-none">
           {/* Empty Header mounts the library DragIndicator. Do not add a house grabber. */}
           <Sheet.Header />
-          <Sheet.Content disableScroll>{content}</Sheet.Content>
+          <Sheet.Content disableScroll disableDrag={activeEntry?.contentDrag === false}>
+            {content}
+          </Sheet.Content>
         </Sheet.Container>
       </FloatingFocusManager>
       {/* The library renders a nameless `<button>` here. Tap is its only job, so hide it from Tab and readers. */}

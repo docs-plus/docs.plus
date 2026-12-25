@@ -5,8 +5,8 @@ import { create } from 'zustand'
 import { subscribeWithSelector } from 'zustand/middleware'
 
 /**
- * Animation breather between `closeSheet` and the queued `openSheet`
- * triggered by `switchSheet`. Matches react-modal-sheet's default exit
+ * Animation breather between `closeSheet` and the run queued by
+ * `closeSheetThen` (and so by `switchSheet`). Matches react-modal-sheet's default exit
  * transition; bumping it would let the user briefly see no sheet.
  */
 const SHEET_TRANSITION_DELAY_MS = 250
@@ -15,6 +15,8 @@ export interface SheetDataMap {
   notifications: Record<string, never>
   filters: Record<string, never>
   bookmarks: Record<string, never>
+  /** Phone list of document actions, opened from the pad title. */
+  documentActions: Record<string, never>
   documentSettings: Record<string, never>
   /** Mobile Share sheet with in-sheet drill-ins (zero nested floating dropdowns). */
   share: Record<string, never>
@@ -59,6 +61,16 @@ export interface SheetDataMap {
   slashMenu: {
     editor: Editor
   }
+  /** Phone Block style list, opened from the keyboard bar. */
+  blockStyle: {
+    editor: Editor
+  }
+  /** Phone Insert list: Media, Table, Divider, Diagram. */
+  insert: {
+    editor: Editor
+  }
+  /** Phone Command jump, opened from the TOC drawer. */
+  commandJump: Record<string, never>
   /** Mobile history compare picker. A is chosen here; B stays the viewed version. */
   historyCompare: Record<string, never>
   /** Mobile reaction picker. Selection reads `emojiPicker` in the chat store. */
@@ -85,13 +97,15 @@ interface SheetStore {
 
   openSheet: <K extends keyof SheetDataMap>(sheet: K, data?: SheetDataMap[K]) => void
   closeSheet: () => void
+  /** Closes the sheet, then runs `run` once its exit has ended. */
+  closeSheetThen: (run: () => void) => void
   switchSheet: <K extends keyof SheetDataMap>(sheet: K, data?: SheetDataMap[K]) => void
 }
 
-// Visibility and the queued open are mechanism for switchSheet alone. They
-// live here, not in the store, so no caller can read or write them.
+// Visibility and the queued follow-up are mechanism for closeSheetThen alone.
+// They live here, not in the store, so no caller can read or write them.
 let isSheetVisible = false
-let queuedOpen: (() => void) | null = null
+let queuedRun: (() => void) | null = null
 
 export const useSheetStore = create<SheetStore>()(
   subscribeWithSelector((set, get) => ({
@@ -110,17 +124,13 @@ export const useSheetStore = create<SheetStore>()(
         sheetData: {} as SheetData
       }),
 
-    switchSheet: (sheet, data) => {
-      const { openSheet, closeSheet } = get()
+    closeSheetThen: (run) => {
+      get().closeSheet()
+      if (isSheetVisible) queuedRun = run
+      else run()
+    },
 
-      if (!isSheetVisible) {
-        openSheet(sheet, data)
-        return
-      }
-
-      closeSheet()
-      queuedOpen = () => openSheet(sheet, data)
-    }
+    switchSheet: (sheet, data) => get().closeSheetThen(() => get().openSheet(sheet, data))
   }))
 )
 
@@ -131,10 +141,10 @@ export const sheetTransitionHandlers = {
   },
   onCloseEnd: () => {
     isSheetVisible = false
-    const open = queuedOpen
-    if (!open) return
-    queuedOpen = null
+    const run = queuedRun
+    if (!run) return
+    queuedRun = null
     // Let the DOM clean up before re-mounting a new sheet.
-    setTimeout(open, SHEET_TRANSITION_DELAY_MS)
+    setTimeout(run, SHEET_TRANSITION_DELAY_MS)
   }
 }

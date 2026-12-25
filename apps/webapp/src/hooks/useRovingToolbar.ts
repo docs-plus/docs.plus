@@ -112,6 +112,9 @@ export function useRovingToolbar(syncKey?: string) {
     if (!root) return
     const active = document.activeElement
     if (!(active instanceof HTMLButtonElement) || !root.contains(active)) return
+    // An open combobox keeps focus on its trigger and owns these keys.
+    if (event.defaultPrevented) return
+    if (active.getAttribute('role') === 'combobox' && active.ariaExpanded === 'true') return
 
     const visible = getVisibleToolbarButtons(root)
     const currentIndex = visible.indexOf(active)

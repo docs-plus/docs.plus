@@ -12,7 +12,6 @@ export type CommandJumpScopePrefix = 'all' | 'headings' | 'channels' | 'commands
 
 export interface ParsedCommandJumpQuery {
   scope: CommandJumpScopePrefix
-  raw: string
   query: string
 }
 
@@ -65,11 +64,35 @@ export interface PlaceContext {
   navigate: (path: string) => void
 }
 
+export type JumpSectionId =
+  | 'exit'
+  | 'recent'
+  | 'top'
+  | 'filter'
+  | 'headings'
+  | 'documents'
+  | 'thisDocument'
+  | 'commands'
+  | 'goTo'
+  | 'actions'
+
 export interface JumpItem {
   key: string
+  /** A Recent row's own key is prefixed; this is the key of the row it repeats. */
+  sourceKey?: string
   label: string
   subtitle?: string
-  icon: IconType
+  icon?: IconType
+  /** A short Go to or Commands list does not open on this row. */
+  searchOnly?: boolean
+  /** Shown as the context of a Recent or Top result row that has no subtitle. */
+  kind?: 'Heading' | 'Channel' | 'Document'
+  /** Picking runs `run` and leaves Command jump open. */
+  keepOpen?: boolean
+  /** See `DocumentActionItem.needsTap`. */
+  needsTap?: boolean
+  /** An "All …" row: the group it opens in place, and the row to pick after. */
+  expands?: { section: JumpSectionId; revealKey: string }
   variant?: ContextMenuRowVariant
   shortcut?: ShortcutChord
   favorite?: boolean
@@ -83,8 +106,14 @@ export interface JumpItem {
 }
 
 export interface JumpSection {
+  id: JumpSectionId
   label: string
   items: JumpItem[]
+  hint?: string
+  /** Documents are loading: paint bones where the rows will land. */
+  pending?: boolean
+  /** A disabled row that says why the group has no rows. */
+  note?: string
 }
 
 export interface BuildCommandJumpSectionsInput {
@@ -99,23 +128,37 @@ export interface BuildCommandJumpSectionsInput {
   fullRead: boolean
   isMobile: boolean
   navigate: (path: string) => void
+  expanded: ReadonlySet<JumpSectionId>
+  pickedKey: string | null
+  docsPending: boolean
+  docsError: boolean
+  signedOut: boolean
+  retryDocs: () => void
 }
+
+export type CommandJumpVariant = 'dialog' | 'sheet'
 
 export interface CommandJumpPanelProps {
   surface: CommandJumpSurface
-  onPick: (run: () => void) => void
+  onPick: (run: () => void, needsTap?: boolean) => void
+  /** `sheet` is the phone host: scope chips, 48px rows, no footer. */
+  variant?: CommandJumpVariant
 }
 
 export interface CommandJumpResultsProps {
   baseId: string
   listId: string
+  variant: CommandJumpVariant
   sections: readonly JumpSection[]
-  totalItems: number
-  docItemCount: number
+  resultCount: number
   activeIndex: number
-  isSearchingDocs: boolean
+  /** "No matches …" line, shown above Actions. */
+  message: string | null
+  /** What the live region says when there is no result. */
   emptyStatus: string
   loadErrorMessage: string | null
+  hasText: boolean
+  hasScope: boolean
   platform: ShortcutPlatform
   optionId: (index: number) => string
   onHoverIndex: (index: number) => void

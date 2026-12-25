@@ -101,6 +101,7 @@ export function ShareSplitButton() {
 
         <DropdownMenu
           placement="bottom-end"
+          className="line-icons"
           onOpenChange={handleQuickMenuOpenChange}
           trigger={({ ref, getProps }) => (
             <button
@@ -115,7 +116,7 @@ export function ShareSplitButton() {
                   : 'hover:bg-primary-content/10 active:bg-primary-content/15'
               )}>
               <Icons.chevronDown
-                size={15}
+                size={14}
                 aria-hidden
                 className={twMerge(
                   'transition-transform duration-150',

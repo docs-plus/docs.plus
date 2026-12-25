@@ -292,18 +292,13 @@ describe('createDocumentOperations (in-memory port)', () => {
     })
     ;(apiExportDocument as jest.Mock).mockResolvedValueOnce('saved')
 
-    const onStart = jest.fn()
     const promise = ops.exportDocument({
       documentId: 'd1',
       documentTitle: 'Spec',
-      format: 'docx',
-      feedback: 'inline',
-      onStart
+      format: 'docx'
     })
     expect(pickerCalledSynchronously).toBe(true)
     expect(await promise).toEqual({ status: 'saved', filename: 'spec.docx' })
-    expect(onStart).toHaveBeenCalledTimes(1)
-    expect(toast.Loading).not.toHaveBeenCalled()
   })
 
   it('softDelete removes optimistically, resyncs trash, and rolls back with onRollback + error toast on failure', async () => {

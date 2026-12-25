@@ -309,9 +309,9 @@ const ProviderSyncStatus = ({
     return (
       <>
         <Tooltip title="Loading the latest version of this document…" placement="bottom">
-          <div className="text-base-content/70 hover:bg-base-200 rounded-field flex h-7 shrink-0 cursor-default items-center gap-1.5 px-3 py-1 text-sm font-medium whitespace-nowrap transition-colors">
+          <div className="text-base-content/70 hover:bg-base-200 rounded-field flex h-7 shrink-0 cursor-default items-center gap-1.5 px-3 py-1 text-sm font-medium whitespace-nowrap transition-colors max-md:min-w-7 max-md:justify-center max-md:px-1.5">
             <Icons.sync className="animate-spin" size={18} aria-hidden />
-            <span>Connecting</span>
+            <span className="max-md:sr-only">Connecting</span>
           </div>
         </Tooltip>
         {warning}
@@ -335,6 +335,8 @@ const ProviderSyncStatus = ({
   const triggerClassName = twMerge(
     'rounded-field hover:bg-base-200 focus-visible:ring-primary flex h-7 shrink-0 cursor-pointer items-center gap-1.5 py-1 text-sm font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:outline-none',
     config.text ? 'px-2.5' : 'min-w-7 justify-center px-1.5',
+    // The folded desktop header shows the icon only; `aria-label` keeps the full name.
+    config.text && !compact && 'max-md:min-w-7 max-md:justify-center max-md:px-1.5',
     config.className,
     entryClassName
   )
@@ -348,7 +350,9 @@ const ProviderSyncStatus = ({
         className={triggerClassName}
         {...getReferenceProps({ onClick: handleClick })}>
         {config.icon}
-        {config.text && <span>{config.text}</span>}
+        {config.text && (
+          <span className={compact ? undefined : 'max-md:hidden'}>{config.text}</span>
+        )}
       </button>
       {isMounted && (
         <FloatingPortal>

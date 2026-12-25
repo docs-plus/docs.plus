@@ -64,8 +64,8 @@ const afterKey = (chord: string, blocks: Block[]) => {
 describe('phone indent and outdent', () => {
   test('the buttons show only when the caret is in a list', async () => {
     const editor = mount(p('te|xt'), ul(li('one'), li('two')))
-    expect(button('Indent list item')).toBeNull()
-    expect(button('Outdent list item')).toBeNull()
+    expect(button('Indent')).toBeNull()
+    expect(button('Outdent')).toBeNull()
 
     act(() => {
       let two = 0
@@ -75,8 +75,8 @@ describe('phone indent and outdent', () => {
       editor.commands.setTextSelection(two)
     })
     // The toolbar re-renders after a short throttle.
-    await waitFor(() => expect(button('Indent list item')).toBeEnabled())
-    expect(button('Outdent list item')).toBeEnabled()
+    await waitFor(() => expect(button('Indent')).toBeEnabled())
+    expect(button('Outdent')).toBeEnabled()
   })
 
   test.each<[string, Block[]]>([
@@ -87,7 +87,7 @@ describe('phone indent and outdent', () => {
     const expected = afterKey('Tab', blocks)
     const editor = mount(...blocks)
 
-    expect(tap('Indent list item')).toBe(true)
+    expect(tap('Indent')).toBe(true)
 
     expect(show(editor)).toBe(expected)
   })
@@ -100,7 +100,7 @@ describe('phone indent and outdent', () => {
     expect(afterKey('Shift-Tab', blocks)).toBe(expected)
     const editor = mount(...blocks)
 
-    expect(tap('Outdent list item')).toBe(true)
+    expect(tap('Outdent')).toBe(true)
 
     expect(show(editor)).toBe(expected)
   })
@@ -108,20 +108,20 @@ describe('phone indent and outdent', () => {
   test('the buttons keep their places, so the row does not move under a finger', () => {
     mount(p('te|xt'))
 
-    expect(document.querySelector('[aria-label="Indent list item"]')).not.toBeNull()
-    expect(document.querySelector('[aria-label="Outdent list item"]')).not.toBeNull()
+    expect(document.querySelector('[aria-label="Indent"]')).not.toBeNull()
+    expect(document.querySelector('[aria-label="Outdent"]')).not.toBeNull()
   })
 
   test('no button shows in a table inside a list item, where neither can act', () => {
     mount(ul(li('a'), li('b', table(tr(cell('c|'))))))
 
-    expect(button('Indent list item')).toBeNull()
-    expect(button('Outdent list item')).toBeNull()
+    expect(button('Indent')).toBeNull()
+    expect(button('Outdent')).toBeNull()
   })
 
   test('Indent is off on a first item, which has nothing to go under', () => {
     mount(ul(li('on|e'), li('two')))
 
-    expect(button('Indent list item')).toBeDisabled()
+    expect(button('Indent')).toBeDisabled()
   })
 })

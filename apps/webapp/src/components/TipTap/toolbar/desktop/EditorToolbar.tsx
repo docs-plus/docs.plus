@@ -6,6 +6,8 @@ import ToolbarSkeleton from '@components/skeleton/ToolbarSkeleton'
 import { PadPopoverSurfaceHost } from '@components/TipTap/PadPopoverSurfaceHost'
 import { ContextMenuRow, MenuItem, useContextMenuContext } from '@components/ui/ContextMenu'
 import { DropdownMenu } from '@components/ui/DropdownMenu'
+import { FoldedFocusReturn, FoldedPopoverAnchor } from '@components/ui/FoldedPopover'
+import { MenuArrow } from '@components/ui/MenuArrow'
 import {
   Popover,
   PopoverContent,
@@ -13,13 +15,10 @@ import {
   PopoverTrigger
 } from '@components/ui/Popover'
 import useReRenderOnEditorTransaction from '@hooks/useReRenderOnEditorTransaction'
+import { useRovingToolbar } from '@hooks/useRovingToolbar'
 import { useShortcutPlatform } from '@hooks/useShortcutHint'
 import { Icons } from '@icons'
-import {
-  canDesktopEditorBeEditable,
-  selectIsDesktopViewingMode,
-  setDesktopPadMode
-} from '@services/desktopReadingMode'
+import { selectIsDesktopViewingMode, setDesktopPadMode } from '@services/desktopReadingMode'
 import { padOverlays } from '@services/padOverlays'
 import {
   type PadMode,
@@ -36,28 +35,40 @@ import {
   canCommentInDocument,
   selectCallerUserId,
   selectCanComment,
-  selectDocumentEditingLocked
+  selectDocumentEditingLocked,
+  selectDocumentEffectiveRole
 } from '@utils/documentAccessPolicy'
 import { ariaKeyShortcuts, formatShortcut, matchesShortcut, SHORTCUTS } from '@utils/shortcuts'
 import { twMerge } from '@utils/twMerge'
 import dynamic from 'next/dynamic'
-import React, { useEffect, useMemo } from 'react'
+import React, { useEffect, useState } from 'react'
 
 import MediaInsertPanelSkeleton from '../../mediaPopovers/MediaInsertPanelSkeleton'
 import { indicatorDotClassName } from '../indicatorDot'
 import ToolbarButton from '../ToolbarButton'
 import ToolbarDivider from '../ToolbarDivider'
+import { isRowDisabled, type ToolbarMenuRow } from '../ToolbarMenuRows'
 import ToolbarSelect from '../ToolbarSelect'
-import { DocumentSettingsSkeleton } from './DocumentSettingsSkeleton'
+import { useUndoRedoState } from '../useUndoRedoState'
 import { FilterSkeleton } from './FilterSkeleton'
+import { MoreFormattingMenu } from './MoreFormattingMenu'
 import StyleSelect from './StyleSelect'
+import {
+  clearRow,
+  codeRows,
+  historyRows,
+  indentRows,
+  insertRows,
+  listRows,
+  markRows,
+  quoteRow,
+  runEditCommand,
+  tableGroups
+} from './toolbarRows'
+import { type ToolbarStage, useToolbarStage } from './toolbarStages'
 
 const MediaInsertPanel = dynamic(() => import('../../mediaPopovers/MediaInsertPanel'), {
   loading: (p) => <ChunkLoadFallback {...p} skeleton={<MediaInsertPanelSkeleton />} />
-})
-
-const DocumentSettingsPanel = dynamic(() => import('./DocumentSettingsPanel'), {
-  loading: (p) => <ChunkLoadFallback {...p} skeleton={<DocumentSettingsSkeleton />} />
 })
 
 const BookmarkPanel = dynamic(
@@ -71,53 +82,11 @@ const FilterPanel = dynamic(() => import('./FilterPanel'), {
 
 const ICON_SIZE = 16
 
-const runEditCommand = (command: () => void) => {
-  if (!canDesktopEditorBeEditable()) return
-  command()
-}
-
-const MARK_BUTTONS = [
-  {
-    type: 'bold',
-    testId: 'toolbar-bold',
-    tooltip: 'Bold',
-    shortcut: SHORTCUTS.bold,
-    icon: Icons.bold,
-    run: (editor: Editor) => editor.chain().focus().toggleBold().run()
-  },
-  {
-    type: 'italic',
-    testId: 'toolbar-italic',
-    tooltip: 'Italic',
-    shortcut: SHORTCUTS.italic,
-    icon: Icons.italic,
-    run: (editor: Editor) => editor.chain().focus().toggleItalic().run()
-  },
-  {
-    type: 'underline',
-    testId: 'toolbar-underline',
-    tooltip: 'Underline',
-    shortcut: SHORTCUTS.underline,
-    icon: Icons.underline,
-    run: (editor: Editor) => editor.chain().focus().toggleUnderline().run()
-  },
-  {
-    type: 'strike',
-    testId: 'toolbar-strike',
-    tooltip: 'Strikethrough',
-    shortcut: SHORTCUTS.strike,
-    icon: Icons.strikethrough,
-    run: (editor: Editor) => editor.chain().focus().toggleStrike().run()
-  },
-  {
-    type: 'highlight',
-    testId: 'toolbar-highlight',
-    tooltip: 'Highlight',
-    shortcut: SHORTCUTS.highlight,
-    icon: Icons.highlight,
-    run: (editor: Editor) => editor.chain().focus().toggleHighlight().run()
-  }
-] as const
+/** One command for a role that cannot edit, so the reader knows why the tools are gone. */
+const ACCESS_CHIPS = {
+  view: { label: 'View only', icon: Icons.bookOpen },
+  comment: { label: 'Comment only', icon: Icons.comment }
+} as const
 
 const CommentToolbarButton = ({ editor, canComment }: { editor: Editor; canComment: boolean }) => (
   <ToolbarButton
@@ -129,6 +98,25 @@ const CommentToolbarButton = ({ editor, canComment }: { editor: Editor; canComme
     <Icons.comment size={ICON_SIZE} />
   </ToolbarButton>
 )
+
+/** A command drawn in the bar; More draws the same row once the command folds. */
+const RowButton = ({ row, locked }: { row: ToolbarMenuRow; locked: boolean }) => {
+  const toggles = row.role !== 'menuitem'
+  return (
+    <ToolbarButton
+      data-testid={row.testId}
+      isActive={toggles ? row.checked : undefined}
+      aria-pressed={toggles ? row.checked : undefined}
+      disabled={locked || isRowDisabled(row)}
+      // A one-shot command must not take the caret from the pad.
+      onMouseDown={toggles ? undefined : (event) => event.preventDefault()}
+      onClick={row.action}
+      tooltip={row.label}
+      shortcut={row.shortcut}>
+      <row.icon size={ICON_SIZE} />
+    </ToolbarButton>
+  )
+}
 
 const PAD_MODE_OPTIONS = [
   {
@@ -182,12 +170,14 @@ const PadModeMenuItems = ({ padMode }: { padMode: PadMode }) => {
   })
 }
 
-const PadModeMenu = ({ padMode }: { padMode: PadMode }) => {
+const PadModeMenu = ({ padMode, compact }: { padMode: PadMode; compact: boolean }) => {
   const isViewing = padMode === 'viewing'
+  const ModeIcon = isViewing ? Icons.bookOpen : Icons.pencil
 
   return (
     <DropdownMenu
       placement="bottom-end"
+      className="line-icons"
       trigger={({ ref, getProps }) => (
         <ToolbarButton
           ref={ref}
@@ -198,16 +188,12 @@ const PadModeMenu = ({ padMode }: { padMode: PadMode }) => {
           aria-label={isViewing ? 'Viewing mode' : 'Editing mode'}
           tooltip={isViewing ? 'Viewing mode' : 'Editing mode'}
           className={twMerge(
-            'text-meta gap-1.5 px-2 font-medium',
+            'text-meta gap-1 px-2 font-medium',
             isViewing && 'text-[var(--primary-ink)]'
           )}>
-          {isViewing && <Icons.bookOpen size={ICON_SIZE} aria-hidden />}
-          <span>{isViewing ? 'Viewing' : 'Editing'}</span>
-          <Icons.chevronDown
-            size={12}
-            className="stroke-currentColor fill-none opacity-60"
-            aria-hidden
-          />
+          {(isViewing || compact) && <ModeIcon size={ICON_SIZE} aria-hidden />}
+          {!compact && <span>{isViewing ? 'Viewing' : 'Editing'}</span>}
+          <MenuArrow />
         </ToolbarButton>
       )}>
       <PadModeMenuItems padMode={padMode} />
@@ -220,118 +206,69 @@ const FormattingControls = React.memo(function FormattingControls({
   editor,
   editingLocked,
   canComment,
-  isHidden
+  isHidden,
+  stage
 }: {
   editor: Editor
   editingLocked: boolean
   canComment: boolean
   isHidden: boolean
+  stage: ToolbarStage
 }) {
   useReRenderOnEditorTransaction(isHidden ? null : editor)
+  const { canUndo, canRedo } = useUndoRedoState(editor)
+  const [moreElement, setMoreElement] = useState<HTMLElement | null>(null)
+  const [insertElement, setInsertElement] = useState<HTMLElement | null>(null)
 
-  const listItems = useMemo(
-    () => [
-      {
-        value: 'bulletList',
-        label: 'Bullet list',
-        shortcut: SHORTCUTS.bulletList,
-        icon: Icons.bulletList,
-        action: () => runEditCommand(() => editor.chain().focus().toggleBulletList().run()),
-        testId: 'toolbar-bullet-list'
-      },
-      {
-        value: 'orderedList',
-        label: 'Ordered list',
-        shortcut: SHORTCUTS.orderedList,
-        icon: Icons.orderedList,
-        action: () => runEditCommand(() => editor.chain().focus().toggleOrderedList().run()),
-        testId: 'toolbar-ordered-list'
-      },
-      {
-        value: 'taskList',
-        label: 'Task list',
-        shortcut: SHORTCUTS.taskList,
-        icon: Icons.taskList,
-        action: () => runEditCommand(() => editor.chain().focus().toggleTaskList().run()),
-        testId: 'toolbar-task-list'
-      }
-    ],
-    [editor]
-  )
+  const history = historyRows(editor, { editingLocked, canUndo, canRedo })
+  const lists = listRows(editor)
+  const indents = indentRows(editor)
+  const quote = quoteRow(editor)
+  const code = codeRows(editor)
+  const clear = clearRow(editor)
+  const inserts = insertRows(editor)
+  const inTable = editor.isActive('table')
+  const tables = tableGroups(editor)
 
-  const codeItems = useMemo(
-    () => [
-      {
-        value: 'codeBlock',
-        attrs: { language: /^(?!mermaid$)/ },
-        label: 'Code block',
-        shortcut: SHORTCUTS.codeBlock,
-        icon: Icons.codeBlock,
-        // toggleCodeBlock on a diagram would make a paragraph.
-        action: () =>
-          runEditCommand(() =>
-            editor.isActive('codeBlock', { language: 'mermaid' })
-              ? editor.chain().focus().updateAttributes('codeBlock', { language: null }).run()
-              : editor.chain().focus().toggleCodeBlock().run()
-          ),
-        testId: 'toolbar-code-block'
-      },
-      {
-        value: 'inlineCode',
-        label: 'Inline code',
-        shortcut: SHORTCUTS.inlineCode,
-        icon: Icons.code,
-        action: () => runEditCommand(() => editor.chain().focus().toggleInlineCode().run()),
-        testId: 'toolbar-inline-code'
-      },
-      {
-        value: 'codeBlock',
-        attrs: { language: 'mermaid' },
-        label: 'Diagram',
-        icon: Icons.diagram,
-        // insertMermaid refuses inside a code block, so this row does nothing there (#521).
-        action: () => runEditCommand(() => editor.chain().focus().insertMermaid().run()),
-        testId: 'toolbar-diagram'
-      }
-    ],
-    [editor]
-  )
+  // One command, one place: in the bar below its fold stage, in More from that stage on.
+  const blocksFolded = stage >= 1
+  const listsFolded = stage >= 2
+  const insertFolded = stage >= 3
+  const historyFolded = stage >= 4
+  const tableFolded = stage >= 4
+  const marks = markRows(editor, stage)
+
+  const moreGroups: ToolbarMenuRow[][] = [
+    historyFolded ? history : [],
+    marks.folded,
+    listsFolded ? [...lists, ...indents] : [],
+    insertFolded ? inserts : [],
+    ...(tableFolded && inTable ? tables : []),
+    blocksFolded ? [quote, ...code, clear] : []
+  ].filter((rows) => rows.length > 0)
+
+  const mediaAnchor = insertFolded ? moreElement : insertElement
 
   return (
     <>
-      <StyleSelect editor={editor} disabled={editingLocked} />
+      {!historyFolded && (
+        <>
+          {history.map((row) => (
+            <RowButton key={row.label} row={row} locked={editingLocked} />
+          ))}
+          <ToolbarDivider />
+        </>
+      )}
+
+      <StyleSelect editor={editor} disabled={editingLocked} compact={stage >= 3} />
 
       <ToolbarDivider />
 
-      {MARK_BUTTONS.map(({ type, testId, tooltip, shortcut, icon: Icon, run }) => (
-        <ToolbarButton
-          key={type}
-          editor={editor}
-          type={type}
-          data-testid={testId}
-          disabled={editingLocked}
-          onClick={() => runEditCommand(() => run(editor))}
-          tooltip={tooltip}
-          shortcut={shortcut}>
-          <Icon size={ICON_SIZE} />
-        </ToolbarButton>
+      {marks.inBar.map((row) => (
+        <RowButton key={row.label} row={row} locked={editingLocked} />
       ))}
 
-      <ToolbarDivider />
-
-      <Popover placement="bottom-start">
-        <PopoverTrigger asChild>
-          <ToolbarButton disabled={editingLocked} tooltip="Insert media">
-            <Icons.image size={ICON_SIZE} />
-          </ToolbarButton>
-        </PopoverTrigger>
-        <PopoverContent className={popoverPanelClassName}>
-          <MediaInsertPanel />
-        </PopoverContent>
-        {!editingLocked && <PadPopoverSurfaceHost surface="insertMedia" />}
-      </Popover>
-
-      <CommentToolbarButton editor={editor} canComment={canComment} />
+      {marks.inBar.length > 0 && <ToolbarDivider />}
 
       {/* No focus(): click blurs the pad, so focus() would steal caret back from URL field. */}
       <ToolbarButton
@@ -342,56 +279,120 @@ const FormattingControls = React.memo(function FormattingControls({
         onClick={() =>
           runEditCommand(() => editor.chain().scrollIntoView().openCreateHyperlinkPopover().run())
         }
-        tooltip="Hyperlink"
+        tooltip="Link"
         shortcut={SHORTCUTS.link}>
         <Icons.link size={ICON_SIZE} />
       </ToolbarButton>
 
+      <CommentToolbarButton editor={editor} canComment={canComment} />
+
+      {!insertFolded && (
+        <ToolbarSelect
+          groups={[inserts]}
+          tooltip="Insert"
+          text="Insert"
+          icon={Icons.plus}
+          testId="toolbar-insert"
+          disabled={editingLocked}
+          onElement={setInsertElement}
+        />
+      )}
+
+      {/* The media panel hangs off a button that never shows, so folding keeps it mounted
+          and slash Media still opens it. */}
+      <Popover placement="bottom-start">
+        <PopoverTrigger asChild>
+          <button type="button" hidden tabIndex={-1} />
+        </PopoverTrigger>
+        <FoldedPopoverAnchor element={mediaAnchor} />
+        <PopoverContent className={popoverPanelClassName}>
+          <MediaInsertPanel />
+          <FoldedFocusReturn element={mediaAnchor} />
+        </PopoverContent>
+        {!editingLocked && <PadPopoverSurfaceHost surface="insertMedia" />}
+      </Popover>
+
+      {inTable && !tableFolded && (
+        <ToolbarSelect
+          groups={tables}
+          tooltip="Table"
+          icon={Icons.table}
+          testId="toolbar-table"
+          disabled={editingLocked}
+          className="min-w-52"
+        />
+      )}
+
       <ToolbarDivider />
 
-      <ToolbarSelect
-        editor={editor}
-        disabled={editingLocked}
-        fallbackIcon={Icons.bulletList}
-        tooltip="Lists"
-        testId="toolbar-lists"
-        items={listItems}
-      />
+      {!listsFolded && (
+        <ToolbarSelect
+          groups={[lists, indents]}
+          tooltip="Lists"
+          icon={Icons.bulletList}
+          testId="toolbar-lists"
+          disabled={editingLocked}
+          className="min-w-52"
+        />
+      )}
 
-      <ToolbarButton
-        editor={editor}
-        type="blockquote"
-        data-testid="toolbar-blockquote"
-        disabled={editingLocked}
-        onClick={() => runEditCommand(() => editor.chain().focus().toggleBlockquote().run())}
-        tooltip="Blockquote"
-        shortcut={SHORTCUTS.blockquote}>
-        <Icons.blockquote size={ICON_SIZE} />
-      </ToolbarButton>
+      {!blocksFolded && (
+        <>
+          <RowButton row={quote} locked={editingLocked} />
 
-      <ToolbarSelect
-        editor={editor}
-        disabled={editingLocked}
-        fallbackIcon={Icons.code}
-        tooltip="Code"
-        testId="toolbar-code"
-        items={codeItems}
-      />
+          <ToolbarSelect
+            groups={[code]}
+            tooltip="Code"
+            icon={Icons.code}
+            testId="toolbar-code"
+            disabled={editingLocked}
+          />
 
-      <ToolbarDivider />
+          <ToolbarDivider />
 
-      <ToolbarButton
-        data-testid="toolbar-clear-formatting"
-        disabled={editingLocked || !editor.can().clearFormatting()}
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={() => runEditCommand(() => editor.chain().focus().clearFormatting().run())}
-        tooltip="Clear formatting"
-        shortcut={SHORTCUTS.clearFormatting}>
-        <Icons.clearFormatting size={ICON_SIZE} />
-      </ToolbarButton>
+          <RowButton row={clear} locked={editingLocked} />
+        </>
+      )}
+
+      {moreGroups.length > 0 && (
+        <MoreFormattingMenu
+          groups={moreGroups}
+          disabled={editingLocked}
+          isActive={moreGroups.flat().some((row) => row.checked)}
+          onElement={setMoreElement}
+        />
+      )}
     </>
   )
 })
+
+/** The loaded row. Its own component, so both hooks mount after the skeleton leaves. */
+const ToolbarRow = ({
+  label,
+  children
+}: {
+  label: string
+  children: (stage: ToolbarStage) => React.ReactNode
+}) => {
+  const { toolbarRef, onKeyDown, onFocusCapture } = useRovingToolbar()
+  const stage = useToolbarStage(toolbarRef)
+
+  return (
+    // Pad shell borders: PadTitle `border-b`; this row `border-b` only (never `border-t`).
+    <div
+      ref={toolbarRef}
+      role="toolbar"
+      aria-label={label}
+      onKeyDown={onKeyDown}
+      onFocusCapture={onFocusCapture}
+      className={twMerge(
+        'tiptap__toolbar border-base-300 bg-base-100 flex min-w-0 flex-row items-center justify-between gap-0.5 border-b px-3 py-1.5 sm:justify-start',
+        'line-icons'
+      )}>
+      {children(stage)}
+    </div>
+  )
+}
 
 interface EditorToolbarProps {
   /** The pad fills it; the `/editor` playground has no pad well, so it gets no QR toggle. */
@@ -417,6 +418,11 @@ const EditorToolbar = ({ qr, isHidden = false }: EditorToolbarProps) => {
     selectDocumentEditingLocked(state.settings, callerUserId)
   )
   const isViewing = useStore((state) => selectIsDesktopViewingMode(state.settings, callerUserId))
+  const role = useStore((state) => selectDocumentEffectiveRole(state.settings, callerUserId))
+  // A sync fault or removed access keeps the disabled tools; the chip is only for a role.
+  const hasFault = useStore(
+    (state) => state.settings.providerStatus === 'error' || Boolean(state.settings.accessRemoved)
+  )
   const canComment = useStore((state) => selectCanComment(state.settings, callerUserId))
   const inProgressBookmarks = useChatStore(selectInProgressBookmarkCount)
   const settings = useSettingsOpener()
@@ -457,133 +463,134 @@ const EditorToolbar = ({ qr, isHidden = false }: EditorToolbarProps) => {
     )
 
   const showAuthTools = isAuthServiceAvailable && isSignedIn
+  const chip = !hasFault && (role === 'view' || role === 'comment') ? ACCESS_CHIPS[role] : null
 
   return (
     <>
-      {/* Pad shell borders: PadTitle `border-b`; this row `border-b` only (never `border-t`). */}
-      <div
-        role="toolbar"
-        aria-label={isViewing ? 'Viewing' : 'Formatting'}
-        className="tiptap__toolbar border-base-300 bg-base-100 flex min-w-0 flex-row items-center justify-between gap-0.5 border-b px-3 py-1.5 sm:justify-start">
-        {isViewing ? (
-          <div className="flex min-w-0 items-center gap-2">
-            <span
-              data-testid="toolbar-viewing-indicator"
-              className="text-meta text-base-content/60 truncate">
-              Viewing — typing is off
-            </span>
-            <ToolbarDivider />
-            <CommentToolbarButton editor={editor} canComment={canComment} />
-          </div>
-        ) : (
-          <FormattingControls
-            editor={editor}
-            editingLocked={editingLocked}
-            canComment={canComment}
-            isHidden={isHidden}
-          />
-        )}
-
-        {/* Right-side actions */}
-
-        <div className="!ml-auto flex items-center gap-0.5">
-          {showModeSwitch && (
-            <>
-              <PadModeMenu padMode={padMode} />
-              <ToolbarDivider />
-            </>
-          )}
-          <ToolbarButton
-            onClick={() =>
-              window.open('https://discord.gg/25JPG38J59', '_blank', 'noopener,noreferrer')
-            }
-            tooltip="Join Discord community">
-            <Icons.discord size={ICON_SIZE} className="text-[#5865F2]" />
-          </ToolbarButton>
-
-          <ToolbarDivider />
-
-          {showAuthTools && (
-            <ToolbarButton onClick={() => settings.open('documents')} tooltip="Documents">
-              <Icons.documents size={ICON_SIZE} />
-            </ToolbarButton>
-          )}
-
-          {showAuthTools && <ToolbarDivider />}
-
-          {showAuthTools && (
-            <Popover placement="bottom-end">
-              <PopoverTrigger asChild>
-                <ToolbarButton
-                  tooltip="Bookmarks"
-                  aria-label={withInProgressBookmarks('Bookmarks', inProgressBookmarks)}
-                  className="relative">
-                  <Icons.bookmark size={ICON_SIZE} />
-                  {inProgressBookmarks > 0 && (
-                    <span
-                      data-testid="bookmarks-in-progress-indicator"
-                      className={indicatorDotClassName('ring-base-100')}
-                      aria-hidden
-                    />
-                  )}
-                </ToolbarButton>
-              </PopoverTrigger>
-              <PopoverContent className={popoverPanelClassName}>
-                <BookmarkPanel />
-              </PopoverContent>
-              <PadPopoverSurfaceHost surface="bookmarks" />
-            </Popover>
-          )}
-
-          <Popover placement="bottom-end">
-            <PopoverTrigger asChild>
-              <ToolbarButton
-                tooltip={hasActiveFilters ? 'Filter (active)' : 'Filter'}
-                aria-label="Filter"
-                className="relative">
-                <Icons.filter size={ICON_SIZE} />
-                {hasActiveFilters && (
-                  <span
-                    data-testid="filter-active-indicator"
-                    className={indicatorDotClassName('ring-base-100')}
-                    aria-hidden
-                  />
+      <ToolbarRow label={chip?.label ?? (isViewing ? 'Viewing' : 'Formatting')}>
+        {(stage) => (
+          <>
+            {chip ? (
+              <div className="flex min-w-0 items-center">
+                <span
+                  data-testid="toolbar-access-chip"
+                  className="border-base-300 rounded-field text-base-content/70 inline-flex h-7 shrink-0 items-center gap-1.5 border px-2 text-xs font-medium whitespace-nowrap">
+                  <chip.icon size={14} aria-hidden />
+                  {chip.label}
+                </span>
+                {role === 'comment' && (
+                  <>
+                    <ToolbarDivider />
+                    <CommentToolbarButton editor={editor} canComment={canComment} />
+                  </>
                 )}
+              </div>
+            ) : isViewing ? (
+              <div className="flex min-w-0 items-center gap-2">
+                <span
+                  data-testid="toolbar-viewing-indicator"
+                  className="text-meta text-base-content/60 truncate">
+                  Viewing — typing is off
+                </span>
+                <ToolbarDivider />
+                <CommentToolbarButton editor={editor} canComment={canComment} />
+              </div>
+            ) : (
+              <FormattingControls
+                editor={editor}
+                editingLocked={editingLocked}
+                canComment={canComment}
+                isHidden={isHidden}
+                stage={stage}
+              />
+            )}
+
+            {/* Right-side actions */}
+
+            <div className="!ml-auto flex items-center gap-0.5">
+              {showModeSwitch && (
+                <>
+                  <PadModeMenu padMode={padMode} compact={stage >= 2} />
+                  <ToolbarDivider />
+                </>
+              )}
+              {qr && (
+                <ToolbarButton
+                  data-testid="toolbar-qr"
+                  tooltip="Document QR code"
+                  isActive={qr.shown}
+                  aria-pressed={qr.shown}
+                  disabled={qr.disabled}
+                  onClick={qr.onToggle}>
+                  <Icons.qrCode size={ICON_SIZE} />
+                </ToolbarButton>
+              )}
+
+              <ToolbarButton
+                onClick={() =>
+                  window.open('https://discord.gg/25JPG38J59', '_blank', 'noopener,noreferrer')
+                }
+                tooltip="Join Discord community">
+                <Icons.discord size={ICON_SIZE} className="text-[#5865F2]" />
               </ToolbarButton>
-            </PopoverTrigger>
-            <PopoverContent className={popoverPanelClassName}>
-              <FilterPanel />
-            </PopoverContent>
-            <PadPopoverSurfaceHost surface="filter" />
-          </Popover>
 
-          {qr && (
-            <ToolbarButton
-              data-testid="toolbar-qr"
-              tooltip="Document QR code"
-              isActive={qr.shown}
-              aria-pressed={qr.shown}
-              disabled={qr.disabled}
-              onClick={qr.onToggle}>
-              <Icons.qrCode size={ICON_SIZE} />
-            </ToolbarButton>
-          )}
+              <ToolbarDivider />
 
-          <ToolbarDivider />
+              {showAuthTools && (
+                <ToolbarButton onClick={() => settings.open('documents')} tooltip="Documents">
+                  <Icons.documents size={ICON_SIZE} />
+                </ToolbarButton>
+              )}
 
-          <Popover placement="bottom-end">
-            <PopoverTrigger asChild>
-              <ToolbarButton tooltip="Details" tooltipPlacement="left">
-                <Icons.info size={ICON_SIZE} />
-              </ToolbarButton>
-            </PopoverTrigger>
-            <PopoverContent className={popoverPanelClassName}>
-              <DocumentSettingsPanel />
-            </PopoverContent>
-            <PadPopoverSurfaceHost surface="documentSettings" />
-          </Popover>
-        </div>
-      </div>
+              {showAuthTools && (
+                <Popover placement="bottom-end">
+                  <PopoverTrigger asChild>
+                    <ToolbarButton
+                      tooltip="Bookmarks"
+                      aria-label={withInProgressBookmarks('Bookmarks', inProgressBookmarks)}
+                      className="relative">
+                      <Icons.bookmark size={ICON_SIZE} />
+                      {inProgressBookmarks > 0 && (
+                        <span
+                          data-testid="bookmarks-in-progress-indicator"
+                          className={indicatorDotClassName('ring-base-100')}
+                          aria-hidden
+                        />
+                      )}
+                    </ToolbarButton>
+                  </PopoverTrigger>
+                  <PopoverContent className={popoverPanelClassName}>
+                    <BookmarkPanel />
+                  </PopoverContent>
+                  <PadPopoverSurfaceHost surface="bookmarks" />
+                </Popover>
+              )}
+
+              <Popover placement="bottom-end">
+                <PopoverTrigger asChild>
+                  <ToolbarButton
+                    tooltip={hasActiveFilters ? 'Filter (active)' : 'Filter'}
+                    aria-label="Filter"
+                    className="relative">
+                    <Icons.filter size={ICON_SIZE} />
+                    {hasActiveFilters && (
+                      <span
+                        data-testid="filter-active-indicator"
+                        className={indicatorDotClassName('ring-base-100')}
+                        aria-hidden
+                      />
+                    )}
+                  </ToolbarButton>
+                </PopoverTrigger>
+                <PopoverContent className={popoverPanelClassName}>
+                  <FilterPanel />
+                </PopoverContent>
+                <PadPopoverSurfaceHost surface="filter" />
+              </Popover>
+            </div>
+          </>
+        )}
+      </ToolbarRow>
 
       <SettingsTakeover {...settings.takeover} />
     </>

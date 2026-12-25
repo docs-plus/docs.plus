@@ -107,31 +107,27 @@ const WarningList = ({
   </Banner>
 )
 
-export interface ReplaceDocumentFlowProps {
+interface ReplaceDocumentFlowProps {
   editor: Editor | null | undefined
   documentId: string
   editingLocked: boolean
   isOwner: boolean
   userId?: string
-  isSheet?: boolean
 }
 
-/**
- * Shared replace-with-a-file stage flow used by `ReplaceDocumentModal` (desktop `Title ▾` and
- * `CommandJump`) and `ImportExportSection` (mobile `Details` sheet).
- */
-export function ReplaceDocumentFlow({
+/** The replace-with-a-file stages inside `ReplaceDocumentModal`. */
+function ReplaceDocumentFlow({
   editor,
   documentId,
   editingLocked,
   isOwner,
-  userId,
-  isSheet = false
+  userId
 }: ReplaceDocumentFlowProps) {
   const [stage, setStage] = useState<ImportStage>({ step: 'idle' })
   const isViewing = useStore((state) => selectIsDesktopViewingMode(state.settings, userId))
-  const canReplace = !editingLocked && (isSheet || !isViewing)
-  const touchHeight = isSheet ? 'min-h-11' : ''
+  const canReplace = !editingLocked && !isViewing
+  const isMobile = useStore((state) => state.settings.editor.isMobile)
+  const touchHeight = isMobile ? 'min-h-11' : ''
 
   const convert = async (file: File) => {
     setStage({ step: 'converting', filename: file.name })
@@ -161,6 +157,8 @@ export function ReplaceDocumentFlow({
   const pickFile = () => {
     if (!canDesktopEditorBeEditable()) return
     if (isVisitor()) {
+      // The phone signs in from a sheet, which this dialog would block.
+      useStore.getState().closeDialog()
       openInlineSignInDialog()
       return
     }

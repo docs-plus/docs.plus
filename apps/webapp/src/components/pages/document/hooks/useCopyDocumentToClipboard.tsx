@@ -19,9 +19,10 @@ export async function copyDocumentAsRichText(
 
     const success = await copyRichContentToClipboard(htmlContent, textContent)
 
+    // It already tried plain text, so there is nothing left to fall back to.
     if (!success) {
-      editor.commands.selectAll()
-      document.execCommand('copy')
+      toast.Error('Failed to copy document')
+      return false
     }
 
     if (options?.notifySuccess) toast.Success('Copied as rich text')
@@ -30,7 +31,7 @@ export async function copyDocumentAsRichText(
     console.error('Failed to copy document to clipboard:', error)
     try {
       const textContent = editor.getText()
-      await copyToClipboard(textContent)
+      if (!(await copyToClipboard(textContent))) throw new Error('Plain-text copy failed')
       if (options?.notifySuccess) toast.Success('Copied document text')
       return true
     } catch {

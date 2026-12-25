@@ -25,6 +25,8 @@ const DeepHierarchyDocument = {
 
 describe('List Edge Cases', () => {
   beforeEach(() => {
+    // The toolbar folds tools into More on a narrow window.
+    cy.viewport(1280, 800)
     cy.visitEditor({ persist: false, clearDoc: true, docName: 'list-edge-cases' })
   })
 

@@ -34,15 +34,11 @@ export function documentSettingsRows({
 }: DocumentSettingsRowsArgs) {
   const generalAccess = resolveGeneralAccess(metadata)
   const isOpenDocument = metadata.documentId != null && !metadata.ownerId
-  // Collaborators can hold edit grants on Invite only, Can view, and Can comment documents,
-  // so Follow stays available to every signed-in member including the owner.
-  const showFollow = Boolean(isAuthServiceAvailable && userId)
   // A signed-out visitor of a public pad gets one quiet row that leads to sign-in.
   const showVisitorFollow = Boolean(isAuthServiceAvailable && !userId && generalAccess !== 'invite')
   return {
     generalAccess,
     isOpenDocument,
-    showFollow,
     showVisitorFollow,
     identity: isAuthServiceAvailable ? metadata.ownerProfile : undefined
   }

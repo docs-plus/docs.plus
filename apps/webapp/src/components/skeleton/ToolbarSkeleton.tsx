@@ -1,9 +1,16 @@
+import { SKELETON_FOLD } from '@components/TipTap/toolbar/desktop/toolbarStages'
 import ToolbarDivider from '@components/TipTap/toolbar/ToolbarDivider'
+import { twMerge } from '@utils/twMerge'
 
-const ButtonBone = () => <div className="skeleton rounded-field size-8 shrink-0" />
-const SelectBone = () => <div className="skeleton rounded-field h-8 w-[42px] shrink-0" />
+const ButtonBone = ({ className }: { className?: string }) => (
+  <div className={twMerge('skeleton rounded-field size-8 shrink-0', className)} />
+)
+const SelectBone = ({ className }: { className?: string }) => (
+  <div className={twMerge('skeleton rounded-field h-8 w-12 shrink-0', className)} />
+)
 
-// Mirrors EditorToolbar control for control, so the swap moves no pixel.
+// Mirrors EditorToolbar control for control and fold for fold, so the swap moves no pixel.
+// Container queries fold the bones, so the server render does not shift.
 const ToolbarSkeleton = ({
   isSignedIn,
   hasQr,
@@ -13,54 +20,67 @@ const ToolbarSkeleton = ({
   hasQr: boolean
   showModeSwitch?: boolean
 }) => {
-  return (
-    <div className="tiptap__toolbar border-base-300 bg-base-100 flex min-w-0 flex-row items-center justify-between gap-0.5 border-b px-3 py-1.5 sm:justify-start">
-      <div className="skeleton rounded-field h-8 w-40 shrink-0" />
-      <ToolbarDivider />
-      {/* Bold, Italic, Underline, Strike, Highlight */}
-      <ButtonBone />
-      <ButtonBone />
-      <ButtonBone />
-      <ButtonBone />
-      <ButtonBone />
-      <ToolbarDivider />
-      {/* Media, Comment, Link */}
-      <ButtonBone />
-      <ButtonBone />
-      <ButtonBone />
-      <ToolbarDivider />
-      {/* Lists, Blockquote, Code */}
-      <SelectBone />
-      <ButtonBone />
-      <SelectBone />
-      <ToolbarDivider />
-      {/* Clear formatting */}
-      <ButtonBone />
+  const { 1: fold1, 2: fold2, 3: fold3, 4: fold4 } = SKELETON_FOLD
 
-      <div className="!ml-auto flex items-center gap-0.5">
-        {showModeSwitch && (
-          <>
-            {/* Mode switcher (Editing / Viewing) */}
-            <div className="skeleton rounded-field h-8 w-[84px] shrink-0" />
-            <ToolbarDivider />
-          </>
-        )}
-        {/* Discord */}
-        <ButtonBone />
+  return (
+    <div className="@container/toolbar">
+      <div className="tiptap__toolbar border-base-300 bg-base-100 flex min-w-0 flex-row items-center justify-between gap-0.5 border-b px-3 py-1.5 sm:justify-start">
+        {/* Undo, Redo */}
+        <ButtonBone className={fold4.hidden} />
+        <ButtonBone className={fold4.hidden} />
+        <ToolbarDivider className={fold4.hidden} />
+        {/* Block style */}
+        <div className={twMerge('skeleton rounded-field h-8 w-40 shrink-0', fold3.blockStyle)} />
         <ToolbarDivider />
-        {isSignedIn && (
-          <>
-            {/* Documents, then Bookmarks */}
-            <ButtonBone />
-            <ToolbarDivider />
-            <ButtonBone />
-          </>
-        )}
-        {/* Filter, QR, then Details */}
+        {/* Bold, Italic, Underline, Strike, Highlight */}
+        <ButtonBone className={fold4.hidden} />
+        <ButtonBone className={fold4.hidden} />
+        <ButtonBone className={fold4.hidden} />
+        <ButtonBone className={fold2.hidden} />
+        <ButtonBone className={fold2.hidden} />
+        <ToolbarDivider className={fold4.hidden} />
+        {/* Link, Comment, Insert */}
         <ButtonBone />
-        {hasQr && <ButtonBone />}
+        <ButtonBone />
+        <ButtonBone className={twMerge('w-[92px]', fold3.hidden)} />
         <ToolbarDivider />
-        <ButtonBone />
+        {/* Lists, Blockquote, Code */}
+        <SelectBone className={fold2.hidden} />
+        <ButtonBone className={fold1.hidden} />
+        <SelectBone className={fold1.hidden} />
+        <ToolbarDivider className={fold1.hidden} />
+        {/* Clear formatting */}
+        <ButtonBone className={fold1.hidden} />
+        {/* More */}
+        <ButtonBone className={fold1.shown} />
+
+        <div className="!ml-auto flex items-center gap-0.5">
+          {showModeSwitch && (
+            <>
+              {/* Mode switcher (Editing / Viewing) */}
+              <div
+                className={twMerge(
+                  'skeleton rounded-field h-8 w-[79px] shrink-0',
+                  fold2.modeSwitch
+                )}
+              />
+              <ToolbarDivider />
+            </>
+          )}
+          {/* QR, Discord */}
+          {hasQr && <ButtonBone />}
+          <ButtonBone />
+          <ToolbarDivider />
+          {/* Documents, Bookmarks */}
+          {isSignedIn && (
+            <>
+              <ButtonBone />
+              <ButtonBone />
+            </>
+          )}
+          {/* Filter */}
+          <ButtonBone />
+        </div>
       </div>
     </div>
   )

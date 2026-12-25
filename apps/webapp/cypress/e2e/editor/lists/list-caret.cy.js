@@ -96,6 +96,8 @@ const walkBack = (lines) =>
 
 describe('Caret around mixed lists', () => {
   beforeEach(() => {
+    // The toolbar folds tools into More on a narrow window.
+    cy.viewport(1280, 800)
     cy.visitEditor({ persist: true, clearDoc: true, docName: 'list-caret' })
   })
 

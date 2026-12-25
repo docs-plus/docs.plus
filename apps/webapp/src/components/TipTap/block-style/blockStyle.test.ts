@@ -1,4 +1,4 @@
-import { blockStyleOf, headingStepHonesty } from './blockStyle'
+import { blockStyleOf } from './blockStyle'
 
 describe('blockStyleOf', () => {
   it('treats the first line as Title even when the node is a heading', () => {
@@ -17,33 +17,5 @@ describe('blockStyleOf', () => {
 
   it('reads a body heading', () => {
     expect(blockStyleOf(false, 'heading', { level: 2 })).toEqual({ kind: 'heading', level: 2 })
-  })
-})
-
-describe('headingStepHonesty', () => {
-  it('mutes both ends on Title, Subtitle, and Normal', () => {
-    expect(headingStepHonesty({ kind: 'title' })).toEqual({
-      canStepDown: false,
-      canStepUp: false
-    })
-    expect(headingStepHonesty({ kind: 'subtitle' })).toEqual({
-      canStepDown: false,
-      canStepUp: false
-    })
-    expect(headingStepHonesty({ kind: 'normal' })).toEqual({
-      canStepDown: false,
-      canStepUp: false
-    })
-  })
-
-  it('mutes minus on H1 and plus on H6', () => {
-    expect(headingStepHonesty({ kind: 'heading', level: 1 })).toEqual({
-      canStepDown: false,
-      canStepUp: true
-    })
-    expect(headingStepHonesty({ kind: 'heading', level: 6 })).toEqual({
-      canStepDown: true,
-      canStepUp: false
-    })
   })
 })

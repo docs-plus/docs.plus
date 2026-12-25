@@ -58,7 +58,8 @@ describe('buildDocumentActions', () => {
     useStore.setState({ settings: initialWorkspace })
   })
 
-  it('excludes Share actions from Title menu while exposing them in CommandJump', () => {
+  it('excludes header and Share actions from Title menu while exposing them in CommandJump', () => {
+    registerPadSurfaceHost('documentSettings', jest.fn())
     const settings = makeSettings()
 
     const menuIds = buildDocumentActions({
@@ -71,13 +72,14 @@ describe('buildDocumentActions', () => {
     expect(menuIds).toContain('rename')
     expect(menuIds).toContain('favorite')
     expect(menuIds).toContain('follow')
-    expect(menuIds).toContain('version-history')
+    expect(menuIds).not.toContain('details')
+    expect(menuIds).not.toContain('version-history')
     expect(menuIds).toContain('make-a-copy')
     expect(menuIds).toContain('download')
     expect(menuIds).toContain('replace-with-file')
     expect(menuIds).toContain('copy-rich-text')
     expect(menuIds).toContain('print')
-    expect(menuIds).toContain('pad-mode-viewing')
+    expect(menuIds).not.toContain('pad-mode-viewing')
     expect(menuIds).toContain('read-full-screen')
     expect(menuIds).toContain('move-to-trash')
     expect(menuIds).not.toContain('copy-link')
@@ -93,25 +95,37 @@ describe('buildDocumentActions', () => {
       })
     )
     const jumpIds = jumpActions.map((item) => item.id)
+    expect(jumpIds).toEqual(
+      expect.arrayContaining(['details', 'version-history', 'pad-mode-viewing'])
+    )
     expect(jumpIds).toContain('copy-link')
     expect(jumpIds).toContain('download-docx')
     expect(jumpIds).toContain('download-md')
     expect(jumpIds).toContain('download-odt')
     expect(jumpIds).not.toContain('download')
     expect(jumpActions.filter((a) => a.featuredInCommandJump).length).toBeLessThanOrEqual(4)
+
+    // The folded header has no buttons for them, so the Title menu takes them back.
+    const foldedIds = buildDocumentActions({
+      surface: 'titleMenu',
+      settings,
+      callerUserId: OWNER_ID,
+      isMobile: false,
+      headerCollapsed: true
+    }).map((item) => item.id)
+    expect(foldedIds).toEqual(expect.arrayContaining(['details', 'version-history']))
+    expect(foldedIds).not.toContain('pad-mode-viewing')
   })
 
   it('blocks Replace with a file in Viewing mode while keeping mode switch active', () => {
     const settings = makeSettings({ padMode: 'viewing' })
-    const ids = buildDocumentActions({
-      surface: 'titleMenu',
-      settings,
-      callerUserId: OWNER_ID,
-      isMobile: false
-    }).map((item) => item.id)
+    const build = (surface: 'titleMenu' | 'commandJump') =>
+      buildDocumentActions({ surface, settings, callerUserId: OWNER_ID, isMobile: false }).map(
+        (item) => item.id
+      )
 
-    expect(ids).not.toContain('replace-with-file')
-    expect(ids).toContain('pad-mode-editing')
+    expect(build('titleMenu')).not.toContain('replace-with-file')
+    expect(build('commandJump')).toContain('pad-mode-editing')
   })
 
   it('allows Favorite for active grantees, hides Rename and Move to trash, and hides Favorite for pure Joined visitors', () => {
@@ -191,8 +205,14 @@ describe('buildDocumentActions', () => {
     }).map((item) => item.id)
 
     expect(viewIds).not.toContain('replace-with-file')
-    expect(viewIds).not.toContain('pad-mode-viewing')
-    expect(viewIds).not.toContain('pad-mode-editing')
+    const viewJumpIds = buildDocumentActions({
+      surface: 'commandJump',
+      settings: viewOnlySettings,
+      callerUserId: GRANTEE_ID,
+      isMobile: false
+    }).map((item) => item.id)
+    expect(viewJumpIds).not.toContain('pad-mode-viewing')
+    expect(viewJumpIds).not.toContain('pad-mode-editing')
     // Read full screen is available to all desktop readers, including Can view.
     expect(viewIds).toContain('read-full-screen')
 
@@ -216,6 +236,28 @@ describe('buildDocumentActions', () => {
     expect(activeFullReadIds).not.toContain('rename')
     expect(activeFullReadIds).not.toContain('replace-with-file')
     expect(activeFullReadIds).not.toContain('pad-mode-viewing')
+  })
+
+  it('offers Replace on the phone only with body edit permission', () => {
+    const phoneIds = (role: 'edit' | 'comment' | 'view') =>
+      buildDocumentActions({
+        surface: 'titleMenu',
+        settings: makeSettings({
+          metadata: {
+            ...makeSettings().metadata,
+            generalAccess: role,
+            effectiveRole: role,
+            storedGrantRole: null
+          },
+          editor: { ...makeSettings().editor, isMobile: true }
+        }),
+        callerUserId: GRANTEE_ID,
+        isMobile: true
+      }).map((item) => item.id)
+
+    expect(phoneIds('edit')).toContain('replace-with-file')
+    expect(phoneIds('comment')).not.toContain('replace-with-file')
+    expect(phoneIds('view')).not.toContain('replace-with-file')
   })
 
   it('gates Details and Show QR code through padSurfaceOpener (blocking QR on Invite only pads)', () => {

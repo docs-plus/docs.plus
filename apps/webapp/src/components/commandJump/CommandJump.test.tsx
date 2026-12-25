@@ -7,7 +7,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { isApplePlatform } from '@utils/platform'
 
 import { CommandJump } from './CommandJump'
-import { resetCommandJumpRecents } from './commandJumpSearch'
+import { recordCommandJumpRecent, resetCommandJumpRecents } from './commandJumpSearch'
 
 const mockPush = jest.fn()
 const mockExitFullReadMode = jest.fn()
@@ -185,7 +185,7 @@ describe('CommandJump', () => {
     expect(within(docsGroup).getByLabelText('Invite only')).toBeInTheDocument()
   })
 
-  it('navigates when selecting a Shared or Joined document and surfaces load errors', async () => {
+  it('navigates when selecting a Shared or Joined document and retries a failed load', async () => {
     render(<CommandJump surface="home" />)
 
     openWithModShiftK()
@@ -194,14 +194,18 @@ describe('CommandJump', () => {
 
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/team-spec'))
 
+    const refetch = jest.fn()
     mockUseOwnerDocuments.mockReturnValue({
       data: undefined,
       isLoading: false,
-      isError: true
+      isError: true,
+      refetch
     })
 
     openWithModShiftK()
-    expect(await screen.findByText('Could not load documents.')).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('option', { name: /Could not load documents\./ }))
+    expect(refetch).toHaveBeenCalled()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
 
   it('context-smart Mod+K opens outside editable targets and yields to inputs, editable editors, and defaultPrevented', async () => {
@@ -386,15 +390,19 @@ describe('CommandJump', () => {
     openWithModShiftK()
 
     const input = await screen.findByRole('combobox', { name: 'Jump to' })
-    expect(screen.queryByRole('group', { name: 'Documents' })).not.toBeInTheDocument()
+    expect(
+      within(screen.getByRole('group', { name: 'Documents' })).getByRole('option')
+    ).toHaveTextContent('Sign in to search your documents')
     expect(screen.queryByText('Notifications')).not.toBeInTheDocument()
 
     fireEvent.change(input, { target: { value: '> theme' } })
+    fireEvent.click(screen.getByRole('option', { name: 'Show all' }))
     const themeLabels = screen.getAllByRole('option').map((el) => el.textContent)
     expect(themeLabels.some((text) => text?.includes('Flip light / dark theme'))).toBe(true)
     expect(themeLabels.some((text) => text?.includes('Theme: Graphite Dark'))).toBe(true)
 
-    fireEvent.change(input, { target: { value: '> shortcuts' } })
+    // The `>` is now a chip, so the next text is the query alone.
+    fireEvent.change(input, { target: { value: 'shortcuts' } })
     const shortcutLabels = screen.getAllByRole('option').map((el) => el.textContent)
     expect(shortcutLabels.some((text) => text?.includes('Keyboard shortcuts'))).toBe(true)
   })
@@ -534,5 +542,117 @@ describe('CommandJump', () => {
     fireEvent.change(input, { target: { value: '' } })
     expect(screen.getByRole('group', { name: 'Documents' })).toBeInTheDocument()
     expect(screen.queryByText('Searching…')).not.toBeInTheDocument()
+  })
+
+  it('keeps the picked row when a late Recent row lands above it', async () => {
+    let docs: OwnedDocument[] = []
+    mockUseOwnerDocuments.mockImplementation(() => ({
+      data: { pages: [{ docs }] },
+      isLoading: false,
+      isError: false
+    }))
+    recordCommandJumpRecent('pad:own-1')
+    const view = render(<CommandJump surface="home" />)
+    openWithModShiftK()
+
+    const input = await screen.findByRole('combobox', { name: 'Jump to' })
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    const picked = screen.getByRole('option', { selected: true }).textContent
+
+    docs = [ownedDoc]
+    view.rerender(<CommandJump surface="home" />)
+
+    expect(screen.getByRole('group', { name: 'Recent' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent(picked!)
+  })
+
+  const manyDocs = Array.from({ length: 7 }, (_, index) => ({
+    ...ownedDoc,
+    documentId: `doc-${index}`,
+    slug: `plan-${index}`,
+    title: `Plan ${index}`
+  }))
+  const useManyDocs = () =>
+    mockUseOwnerDocuments.mockReturnValue({
+      data: { pages: [{ docs: manyDocs }] },
+      isLoading: false,
+      isError: false
+    })
+  const optionsIn = (name: string) =>
+    within(screen.getByRole('group', { name }))
+      .getAllByRole('option')
+      .map((option) => option.textContent)
+
+  it('starts short, keeps Recent rows out of the groups, and opens All rows in place', async () => {
+    useManyDocs()
+    recordCommandJumpRecent('pad:doc-1')
+    render(<CommandJump surface="home" />)
+    openWithModShiftK()
+    await screen.findByRole('combobox', { name: 'Jump to' })
+
+    expect(optionsIn('Recent')).toEqual(['Plan 1Document'])
+    expect(optionsIn('Documents')).toEqual([
+      'Plan 0',
+      'Plan 2',
+      'Plan 3',
+      'Plan 4',
+      'Plan 5',
+      'All documents'
+    ])
+    expect(optionsIn('Go to')).toEqual(['New document', 'Settings', 'All places'])
+    expect(screen.queryByText('Theme: Graphite Dark')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('option', { name: 'All documents' }))
+    expect(optionsIn('Documents')).toHaveLength(6)
+    // The row that took the place of "All documents" is the picked one.
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent('Plan 6')
+
+    fireEvent.click(screen.getByRole('option', { name: 'All commands' }))
+    expect(screen.getByText('Theme: Graphite Dark')).toBeInTheDocument()
+  })
+
+  it('puts a label-prefix match on top and cuts each typed group at five rows', async () => {
+    useManyDocs()
+    render(<CommandJump surface="home" />)
+    openWithModShiftK()
+
+    const input = await screen.findByRole('combobox', { name: 'Jump to' })
+    fireEvent.change(input, { target: { value: 'plan' } })
+
+    expect(optionsIn('Top result')).toEqual(['Plan 0Document'])
+    await waitFor(() => expect(optionsIn('Documents')).toHaveLength(6))
+    expect(optionsIn('Documents').at(-1)).toBe('Show all')
+
+    fireEvent.change(input, { target: { value: 'zzz' } })
+    await waitFor(() =>
+      expect(screen.getAllByText('No matches for “zzz”.').length).toBeGreaterThan(0)
+    )
+    expect(optionsIn('Actions')).toEqual(['New document'])
+  })
+
+  it('turns a prefix into a chip, and Escape clears before it closes', async () => {
+    render(<CommandJump surface="home" />)
+    openWithModShiftK()
+
+    const input = await screen.findByRole('combobox', { name: 'Jump to' })
+    fireEvent.change(input, { target: { value: '>' } })
+    expect(input).toHaveValue('')
+    expect(screen.getByTestId('command-jump-scope')).toHaveTextContent('Commands')
+
+    fireEvent.keyDown(input, { key: 'Backspace' })
+    expect(screen.queryByTestId('command-jump-scope')).not.toBeInTheDocument()
+
+    fireEvent.change(input, { target: { value: '#' } })
+    fireEvent.click(screen.getByTestId('command-jump-scope'))
+    expect(screen.queryByTestId('command-jump-scope')).not.toBeInTheDocument()
+
+    fireEvent.change(input, { target: { value: '> theme' } })
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(input).toHaveValue('')
+    expect(screen.queryByTestId('command-jump-scope')).not.toBeInTheDocument()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+    fireEvent.keyDown(input, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 })

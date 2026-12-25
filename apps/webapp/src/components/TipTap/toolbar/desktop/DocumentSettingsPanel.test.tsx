@@ -13,15 +13,6 @@ jest.mock('@hooks/useDismissPanel', () => ({
   useDismissPanel: () => jest.fn()
 }))
 
-jest.mock('@services/documentFollow', () => ({
-  useDocumentFollow: () => ({
-    following: false,
-    canToggle: true,
-    toggle: jest.fn(),
-    readPending: false
-  })
-}))
-
 jest.mock('@utils/supabase', () => ({
   supabaseClient: {
     auth: {
@@ -365,53 +356,6 @@ describe('DocumentSettingsPanel About autosave and People', () => {
     shouldFail = false
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     await waitFor(() => expect(screen.getByText('People · 0')).toBeInTheDocument())
-  })
-
-  it('keeps Follow and Import & export in mobile sheet while hiding them in desktop Details popover', async () => {
-    useAuthStore.setState({
-      loading: false,
-      profileError: false,
-      profile: { id: MEMBER_ID } as typeof initialAuth.profile,
-      session: { id: MEMBER_ID } as typeof initialAuth.session
-    })
-    seedWorkspace({
-      isPrivate: true,
-      generalAccess: 'invite',
-      storedGrantRole: 'edit',
-      effectiveRole: 'edit'
-    })
-
-    global.fetch = jest.fn(async () => ({
-      ok: true,
-      json: async () => ({
-        success: true,
-        data: { lastEdit: null, editors: [], visitorCount: 0 }
-      })
-    })) as unknown as typeof fetch
-
-    const desktop = renderPanel('popover')
-    expect(screen.getByText('Details')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Duplicate/ })).not.toBeInTheDocument()
-    expect(screen.queryByText('Notify me when this document changes.')).not.toBeInTheDocument()
-    desktop.unmount()
-
-    const sheet = renderPanel('sheet')
-    expect(screen.getByText('Details')).toBeInTheDocument()
-    expect(screen.getByText('Notify me when this document changes.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Duplicate/ })).toBeEnabled()
-    sheet.unmount()
-
-    // #832: Can view on Invite only with disableViewerExport hides both Duplicate and Export a copy.
-    seedWorkspace({
-      isPrivate: true,
-      generalAccess: 'invite',
-      storedGrantRole: 'view',
-      effectiveRole: 'view',
-      disableViewerExport: true
-    })
-    renderPanel('sheet')
-    expect(screen.queryByRole('button', { name: /Duplicate/ })).not.toBeInTheDocument()
-    expect(screen.queryByText('Export a copy')).not.toBeInTheDocument()
   })
 
   it('preserves failed About field state across sibling success and resyncs read view when not editing', async () => {

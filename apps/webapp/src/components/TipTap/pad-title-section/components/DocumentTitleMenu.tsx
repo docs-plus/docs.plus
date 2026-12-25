@@ -1,71 +1,28 @@
 import { ContextMenuDivider, ContextMenuRow, MenuItem } from '@components/ui/ContextMenu'
 import { DropdownMenu, DropdownSubmenu, useDropdownMenuClose } from '@components/ui/DropdownMenu'
+import { MenuArrow } from '@components/ui/MenuArrow'
 import { Tooltip } from '@components/ui/Tooltip'
-import { useOpenPadMembership } from '@hooks/useOpenPadMembership'
+import { useMergeRefs } from '@floating-ui/react'
+import { useHeaderCollapsed } from '@hooks/useHeaderCollapsed'
 import { useShortcutPlatform } from '@hooks/useShortcutHint'
 import { Icons } from '@icons'
-import { selectDocumentId, useAuthStore, useStore } from '@stores'
-import { QueryClientContext } from '@tanstack/react-query'
-import { canFavoriteDocument, selectCallerUserId } from '@utils/documentAccessPolicy'
 import { ariaKeyShortcuts, formatShortcut } from '@utils/shortcuts'
 import { twMerge } from '@utils/twMerge'
-import React, { Fragment, useContext, useState } from 'react'
+import React, { Fragment, useState } from 'react'
 
-import { buildDocumentActions, type DocumentActionItem } from '../documentActions'
+import type { DocumentActionItem } from '../documentActions'
+import { useDocumentActions } from '../hooks/useDocumentActions'
 
 const ICON_SIZE = 16
 
 function DocumentTitleMenuItems() {
   const closeMenu = useDropdownMenuClose()
   const platform = useShortcutPlatform()
-  const queryClient = useContext(QueryClientContext)
-
-  // Leaf selectors only (no `(state) => state.settings`).
-  const callerUserId = useAuthStore(selectCallerUserId)
-  const documentId = useStore(selectDocumentId) ?? ''
-  const metadata = useStore((state) => state.settings.metadata)
-  const isAuthServiceAvailable = useStore((state) => state.settings.isAuthServiceAvailable)
-  const workspaceJoin = useStore((state) => state.settings.workspaceJoin)
-  // Subscribe to editability & mode fields so the open menu stays reactive.
-  useStore((state) => state.settings.padMode)
-  useStore((state) => state.settings.providerStatus)
-  useStore((state) => state.settings.accessRemoved)
-  useStore((state) => state.settings.authorizedScope)
-  useStore((state) => state.settings.editor.instance)
-
-  const canFavorite = canFavoriteDocument({ isAuthServiceAvailable, metadata }, callerUserId)
-  const canFollow = Boolean(isAuthServiceAvailable && callerUserId && documentId)
-
-  const {
-    isFavorite,
-    favoritePending,
-    toggleFavorite,
-    isFollowing,
-    canToggleFollow,
-    toggleFollow
-  } = useOpenPadMembership({
-    documentId,
-    userId: callerUserId,
-    listEnabled: canFavorite && Boolean(queryClient),
-    followEnabled: canFollow && workspaceJoin === 'joined'
-  })
-
-  const actions = buildDocumentActions({
+  const headerCollapsed = useHeaderCollapsed()
+  const { actions } = useDocumentActions({
     surface: 'titleMenu',
-    settings: useStore.getState().settings,
-    callerUserId,
     isMobile: false,
-    queryClient,
-    isFavorite,
-    favoriteDisabled: favoritePending,
-    onToggleFavorite: () => {
-      void toggleFavorite()
-    },
-    isFollowing,
-    canToggleFollow: workspaceJoin === 'joined' && canToggleFollow,
-    onToggleFollow: () => {
-      void toggleFollow()
-    }
+    headerCollapsed
   })
 
   const renderTrailing = (action: DocumentActionItem) => {
@@ -107,7 +64,8 @@ function DocumentTitleMenuItems() {
           key={action.id}
           label={action.label}
           icon={iconEl}
-          disabled={action.disabled}>
+          disabled={action.disabled}
+          className="line-icons">
           {action.children.map((child) => {
             const ChildIcon = child.icon
             return (
@@ -172,37 +130,56 @@ function DocumentTitleMenuItems() {
   )
 }
 
+const TitleMenuButton = React.forwardRef<
+  HTMLButtonElement,
+  React.ButtonHTMLAttributes<HTMLButtonElement> & {
+    onElement?: (element: HTMLButtonElement | null) => void
+  }
+>(({ onElement, ...props }, ref) => (
+  <button
+    {...props}
+    ref={useMergeRefs([ref, onElement])}
+    type="button"
+    data-testid="document-title-menu-trigger"
+    aria-label="Document actions"
+  />
+))
+TitleMenuButton.displayName = 'TitleMenuButton'
+
 /**
  * Desktop `Title ▾` document menu mounted beside `DocTitle` in `PadTitle`.
  * Shares its action list with `CommandJump` via `buildDocumentActions()`.
  */
-export function DocumentTitleMenu({ className }: { className?: string }) {
+export function DocumentTitleMenu({
+  className,
+  onElement
+}: {
+  className?: string
+  /** Hands the trigger out, so the header can return focus to it. */
+  onElement?: (element: HTMLButtonElement | null) => void
+}) {
   const [open, setOpen] = useState(false)
 
   return (
     <DropdownMenu
       placement="bottom-start"
       onOpenChange={setOpen}
-      className="min-w-[14rem]"
+      className="line-icons min-w-[14rem]"
       trigger={({ ref, getProps }) => (
         <Tooltip title="Document actions" placement="bottom" open={open ? false : undefined}>
-          <button
+          <TitleMenuButton
             ref={ref}
-            type="button"
-            data-testid="document-title-menu-trigger"
-            aria-label="Document actions"
+            onElement={onElement}
             {...getProps()}
             className={twMerge(
-              'text-base-content/70 hover:bg-base-200 hover:text-base-content rounded-field focus-visible:ring-primary inline-flex size-7 shrink-0 cursor-pointer items-center justify-center transition-colors focus-visible:ring-2 focus-visible:outline-none',
-              open && 'bg-base-200 text-base-content',
+              'hover:bg-base-200 rounded-field focus-visible:ring-primary inline-flex size-8 shrink-0 cursor-pointer items-center justify-center transition-colors focus-visible:ring-2 focus-visible:outline-none',
+              open && 'bg-base-200',
               className
             )}>
-            <Icons.chevronDown
-              size={15}
-              aria-hidden
+            <MenuArrow
               className={twMerge('transition-transform duration-150', open && 'rotate-180')}
             />
-          </button>
+          </TitleMenuButton>
         </Tooltip>
       )}>
       <DocumentTitleMenuItems />

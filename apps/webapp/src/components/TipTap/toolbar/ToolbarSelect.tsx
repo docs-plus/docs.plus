@@ -1,115 +1,63 @@
-import { ContextMenuRow, MenuItem, useContextMenuContext } from '@components/ui/ContextMenu'
 import { DropdownMenu } from '@components/ui/DropdownMenu'
-import { useShortcutPlatform } from '@hooks/useShortcutHint'
-import { Icons } from '@icons'
-import type { Editor } from '@tiptap/core'
-import { ariaKeyShortcuts, formatShortcut, type ShortcutChord } from '@utils/shortcuts'
+import { MenuArrow } from '@components/ui/MenuArrow'
+import { twMerge } from '@utils/twMerge'
 import type { IconType } from 'react-icons'
 
-import ToolbarButton from './ToolbarButton'
-
-export interface ToolbarSelectItem {
-  value: string
-  /** Narrows `isActive` when two rows share one node name. */
-  attrs?: Record<string, unknown>
-  label: string
-  /** Optional shortcut chord shown as a trailing `<kbd>` hint and exposed via `aria-keyshortcuts`. */
-  shortcut?: ShortcutChord
-  icon: IconType
-  action: () => void
-  /** Kebab-case, like every other toolbar id. `value` is a Tiptap node name. */
-  testId: string
-}
+import AnchorToolbarButton from './AnchorToolbarButton'
+import { type ToolbarMenuRow, ToolbarMenuRows } from './ToolbarMenuRows'
 
 interface ToolbarSelectProps {
-  editor: Editor
-  items: ToolbarSelectItem[]
+  groups: ToolbarMenuRow[][]
   /** Also the trigger's accessible name, which names the menu too. */
   tooltip: string
-  fallbackIcon: IconType
+  /** The trigger glyph while no radio row is checked. */
+  icon: IconType
+  /** Makes a text button. It drops the tooltip, which would only repeat the text. */
+  text?: string
   /** Specs select the trigger by this, never by its user-facing label. */
   testId: string
   disabled?: boolean
-}
-
-const ToolbarSelectItems = ({
-  items,
-  editor,
-  disabled
-}: {
-  items: ToolbarSelectItem[]
-  editor: Editor
-  disabled?: boolean
-}) => {
-  const { setIsOpen } = useContextMenuContext()
-  const platform = useShortcutPlatform()
-
-  return items.map((item) => {
-    const active = editor.isActive(item.value, item.attrs)
-    const hint = item.shortcut ? formatShortcut(item.shortcut, platform) : undefined
-    return (
-      <MenuItem
-        key={item.testId}
-        role="menuitemradio"
-        aria-checked={active}
-        aria-keyshortcuts={item.shortcut ? ariaKeyShortcuts(item.shortcut, platform) : undefined}
-        data-testid={item.testId}
-        onClick={() => {
-          if (disabled) return
-          item.action()
-          setIsOpen(false)
-        }}>
-        <ContextMenuRow
-          icon={<item.icon size={16} className="stroke-currentColor fill-none" />}
-          trailing={
-            (hint || active) && (
-              <span className="flex items-center gap-2">
-                {hint && (
-                  <kbd aria-hidden="true" className="text-base-content/70 font-mono text-xs">
-                    {hint}
-                  </kbd>
-                )}
-                {active && <Icons.check size={16} className="text-primary" aria-hidden />}
-              </span>
-            )
-          }>
-          {item.label}
-        </ContextMenuRow>
-      </MenuItem>
-    )
-  })
+  /** Merged onto the panel, such as its width. */
+  className?: string
+  onElement?: (element: HTMLButtonElement | null) => void
 }
 
 const ToolbarSelect = ({
-  editor,
-  items,
+  groups,
   tooltip,
-  fallbackIcon: FallbackIcon,
+  icon,
+  text,
   testId,
-  disabled = false
+  disabled = false,
+  className,
+  onElement
 }: ToolbarSelectProps) => {
-  const activeItem = items.find((item) => editor.isActive(item.value, item.attrs))
-  const TriggerIcon = activeItem?.icon ?? FallbackIcon
+  const activeRow = groups.flat().find((row) => row.role === 'menuitemradio' && row.checked)
+  const TriggerIcon = activeRow?.icon ?? icon
 
   return (
     <DropdownMenu
       placement="bottom-start"
+      className={twMerge('line-icons', className)}
       disabled={disabled}
       trigger={({ ref, getProps }) => (
-        <ToolbarButton
+        <AnchorToolbarButton
           ref={ref}
           {...getProps()}
+          onElement={onElement}
           disabled={disabled}
-          isActive={!!activeItem}
-          tooltip={tooltip}
+          isActive={!!activeRow}
+          tooltip={text ? undefined : tooltip}
+          aria-label={tooltip}
           data-testid={testId}
           shape={null}
-          className="gap-0.5 px-1.5">
+          className={text ? 'text-meta gap-1 px-2 font-medium' : 'gap-1 px-1.5'}>
           <TriggerIcon size={16} className="stroke-currentColor fill-none" />
-          <Icons.chevronDown size={10} className="stroke-currentColor fill-none opacity-40" />
-        </ToolbarButton>
+          {text && <span>{text}</span>}
+          <MenuArrow />
+        </AnchorToolbarButton>
       )}>
-      <ToolbarSelectItems items={items} editor={editor} disabled={disabled} />
+      <ToolbarMenuRows groups={groups} />
     </DropdownMenu>
   )
 }

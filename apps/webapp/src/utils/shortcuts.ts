@@ -95,6 +95,8 @@ export const SHORTCUTS = {
   fullReadStep: ['Left', 'Right'] as readonly ShortcutChord[],
 
   // Formatting
+  undo: 'Mod+Z',
+  redo: 'Mod+Shift+Z',
   bold: 'Mod+B',
   italic: 'Mod+I',
   underline: 'Mod+U',
@@ -186,6 +188,8 @@ export const SHORTCUT_HELP_GROUPS: readonly ShortcutHelpGroup[] = [
     id: 'formatting',
     title: 'Formatting',
     items: [
+      { id: 'undo', label: 'Undo' },
+      { id: 'redo', label: 'Redo' },
       { id: 'bold', label: 'Bold' },
       { id: 'italic', label: 'Italic' },
       { id: 'underline', label: 'Underline' },
@@ -205,7 +209,7 @@ export const SHORTCUT_HELP_GROUPS: readonly ShortcutHelpGroup[] = [
       { id: 'bulletList', label: 'Bullet list' },
       { id: 'orderedList', label: 'Numbered list' },
       { id: 'taskList', label: 'Task list' },
-      { id: 'blockquote', label: 'Blockquote' },
+      { id: 'blockquote', label: 'Quote' },
       { id: 'link', label: 'Insert or edit link' },
       { id: 'comment', label: 'Comment on selection' }
     ]

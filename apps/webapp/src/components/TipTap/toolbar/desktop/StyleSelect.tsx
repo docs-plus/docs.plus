@@ -1,7 +1,7 @@
 import {
   applyBlockStyle,
-  type BlockStyle,
-  isHeadingLevel,
+  BLOCK_STYLES,
+  blockStyleLabel,
   readBlockStyle
 } from '@components/TipTap/block-style/blockStyle'
 import Select, { type SelectOption } from '@components/ui/Select'
@@ -16,54 +16,39 @@ import { useCallback, useMemo } from 'react'
 interface StyleSelectProps {
   editor: Editor
   disabled?: boolean
+  /** The narrow slot of a folded toolbar. */
+  compact?: boolean
 }
 
-const buildBodyStyleOptions = (platform: ShortcutPlatform): SelectOption[] => [
-  { value: 'p', label: 'Normal text', hint: formatShortcut(SHORTCUTS.normalText, platform) },
-  { value: 'subtitle', label: 'Subtitle' },
-  { value: '1', label: 'Heading 1', hint: formatShortcut(SHORTCUTS.heading1, platform) },
-  { value: '2', label: 'Heading 2', hint: formatShortcut(SHORTCUTS.heading2, platform) },
-  { value: '3', label: 'Heading 3', hint: formatShortcut(SHORTCUTS.heading3, platform) },
-  { value: '4', label: 'Heading 4', hint: formatShortcut(SHORTCUTS.heading4, platform) },
-  { value: '5', label: 'Heading 5', hint: formatShortcut(SHORTCUTS.heading5, platform) },
-  { value: '6', label: 'Heading 6', hint: formatShortcut(SHORTCUTS.heading6, platform) }
-]
-
-const TITLE_OPTIONS = [{ value: 'title', label: 'Document title' }]
-
-const selectValue = (style: Exclude<BlockStyle, { kind: 'title' }>): string => {
-  switch (style.kind) {
-    case 'subtitle':
-      return 'subtitle'
-    case 'heading':
-      return String(style.level)
-    case 'normal':
-      return 'p'
-    default: {
-      const _exhaustive: never = style
-      return _exhaustive
+const buildStyleOptions = (platform: ShortcutPlatform): SelectOption[] =>
+  BLOCK_STYLES.map(({ style, icon }) => {
+    const label = blockStyleLabel(style)
+    const chord =
+      style.kind === 'heading'
+        ? SHORTCUTS[`heading${style.level}`]
+        : style.kind === 'normal'
+          ? SHORTCUTS.normalText
+          : undefined
+    return {
+      value: label,
+      label,
+      icon,
+      disabled: style.kind === 'title',
+      dividerBefore: style.kind === 'normal',
+      hint: chord && formatShortcut(chord, platform)
     }
-  }
-}
+  })
 
-const StyleSelect = ({ editor, disabled = false }: StyleSelectProps) => {
+const StyleSelect = ({ editor, disabled = false, compact = false }: StyleSelectProps) => {
   const style = readBlockStyle(editor)
   const platform = useShortcutPlatform()
-  const bodyStyleOptions = useMemo(() => buildBodyStyleOptions(platform), [platform])
+  const styleOptions = useMemo(() => buildStyleOptions(platform), [platform])
 
   const handleChange = useCallback(
     (value: string) => {
       if (disabled || !canDesktopEditorBeEditable()) return
-      if (value === 'p') {
-        applyBlockStyle(editor, { kind: 'normal' })
-        return
-      }
-      if (value === 'subtitle') {
-        applyBlockStyle(editor, { kind: 'subtitle' })
-        return
-      }
-      const level = Number(value)
-      if (isHeadingLevel(level)) applyBlockStyle(editor, { kind: 'heading', level })
+      const next = BLOCK_STYLES.find(({ style }) => blockStyleLabel(style) === value)?.style
+      if (next && next.kind !== 'title') applyBlockStyle(editor, next)
     },
     [disabled, editor]
   )
@@ -72,11 +57,11 @@ const StyleSelect = ({ editor, disabled = false }: StyleSelectProps) => {
   const isDisabled = isTitle || disabled
 
   // Fixed width, so the slot does not grow with the label (Normal text vs Heading 1).
-  // The first line is always the Title: a disabled one-option Select shows the lock.
+  // The first line is always the Title: a disabled Select shows the lock.
   // Select takes no ref, so the span is the Tooltip anchor. On the Title line or when
   // editing is locked the disabled trigger drops pointer events, so hover reaches the span.
   return (
-    <div className="w-40 max-w-40 min-w-0 shrink-0">
+    <div className={twMerge('w-40 max-w-40 min-w-0 shrink-0', compact && 'w-32 max-w-32')}>
       <Tooltip
         title={
           isTitle
@@ -86,18 +71,28 @@ const StyleSelect = ({ editor, disabled = false }: StyleSelectProps) => {
         placement="top">
         <span className="block w-full min-w-0">
           <Select
-            value={isTitle ? 'title' : selectValue(style)}
+            value={blockStyleLabel(style)}
             onChange={handleChange}
-            options={isTitle ? TITLE_OPTIONS : bodyStyleOptions}
+            options={styleOptions}
             disabled={isDisabled}
             ghost
             size="sm"
+            maxHeight={360}
+            // `size-3.5` is the 14px menu arrow; the Select draws 16px.
+            arrowClassName="text-base-content/60 size-3.5 shrink-0 in-disabled:text-inherit"
+            // Grows past 200px when a Windows hint would cut the label.
+            dropdownClassName="line-icons !min-w-50"
             aria-label="Block style"
             wrapperClassName={twMerge(
               'w-full min-w-0 max-w-full',
               isDisabled && 'pointer-events-none'
             )}
-            className={twMerge('min-w-0', style.kind !== 'normal' && 'is-active')}
+            // The narrow slot cuts "Document title" at the default padding.
+            className={twMerge(
+              'min-w-0 gap-1',
+              compact && 'px-2',
+              style.kind !== 'normal' && 'is-active'
+            )}
           />
         </span>
       </Tooltip>

@@ -1,6 +1,7 @@
 import EditorContentSkeleton from '@components/skeleton/EditorContentSkeleton'
 import TableOfContentsLoader from '@components/skeleton/TableOfContentsLoader'
 import ToolbarSkeleton from '@components/skeleton/ToolbarSkeleton'
+import { MenuArrow } from '@components/ui/MenuArrow'
 import { DocsPlusIcon } from '@icons'
 import {
   clampTocWidth,
@@ -55,28 +56,41 @@ const DesktopSkeleton = ({ isAuthed }: { isAuthed: boolean }) => {
           </div>
           <div className="flex min-w-0 items-center gap-2">
             {/* DocTitle's box: a 1px border and px-1 around a text-lg line. */}
-            <div className="border border-transparent px-1">
-              <div className="flex h-7 items-center">
-                <div className="skeleton h-5 w-40" />
+            <div className="flex min-w-0 items-center gap-0.5">
+              <div className="border border-transparent px-1">
+                <div className="flex h-7 items-center">
+                  <div className="skeleton h-5 w-40" />
+                </div>
               </div>
+              {/* DocumentTitleMenu */}
+              <div className="skeleton rounded-field size-8 shrink-0" />
             </div>
-            {/* The pre-sync Connecting chip of ProviderSyncStatus. */}
-            <div className="flex items-center gap-1.5 px-3 py-1">
+            {/* The pre-sync Connecting chip of ProviderSyncStatus: icon only below `md`. */}
+            <div className="flex items-center gap-1.5 px-3 py-1 max-md:px-1.5">
               <div className="skeleton size-[18px] rounded-full" />
-              <div className="flex h-5 items-center">
+              <div className="flex h-5 items-center max-md:hidden">
                 <div className="skeleton h-3.5 w-[71px]" />
               </div>
             </div>
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-3">
-          <div className="skeleton rounded-field h-8 w-[112px]" />
-          <div className="skeleton size-10 rounded-full" />
-          <div className="skeleton size-10 rounded-full" />
+          <div className="skeleton rounded-field h-8 w-[116px]" />
+          {/* Version history, Details */}
+          <div className="flex items-center gap-1 max-md:hidden">
+            <div className="skeleton rounded-field size-8" />
+            <div className="skeleton rounded-field size-8" />
+          </div>
           {isAuthed ? (
-            <div className="skeleton size-12 rounded-full" />
+            <div className="flex items-center gap-3">
+              <div className="skeleton rounded-field size-8" />
+              <div className="skeleton size-8 rounded-full" />
+            </div>
           ) : (
-            <div className="skeleton rounded-field h-8 w-[72px]" />
+            <div className="flex items-center gap-2">
+              <div className="skeleton rounded-field size-8" />
+              <div className="skeleton rounded-field h-8 w-[65px]" />
+            </div>
           )}
         </div>
       </header>
@@ -112,16 +126,17 @@ const MobileSkeleton = ({ isAuthed }: { isAuthed: boolean }) => (
         <div className="flex w-full items-center justify-between gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-1">
             <div className="skeleton rounded-field size-8" />
-            <div className="flex h-7 items-center">
+            <div className="flex h-8 items-center gap-1 px-1">
               <div className="skeleton h-5 w-40" />
+              <MenuArrow />
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1">
             <div className="skeleton rounded-field size-8" />
             {isAuthed ? (
               <>
-                <div className="skeleton rounded-field min-h-11 min-w-11" />
-                <div className="skeleton size-10 rounded-full" />
+                <div className="skeleton rounded-field size-8" />
+                <div className="skeleton size-8 rounded-full" />
               </>
             ) : (
               <div className="skeleton rounded-field h-8 w-16" />

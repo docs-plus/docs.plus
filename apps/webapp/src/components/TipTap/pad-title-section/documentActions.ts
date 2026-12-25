@@ -1,3 +1,4 @@
+import { isVisitor } from '@components/auth/isVisitor'
 import { copyDocumentAsRichText } from '@components/pages/document/hooks/useCopyDocumentToClipboard'
 import * as toast from '@components/toast'
 import { openConfirmDialog } from '@components/ui/dialogs/ConfirmDialog'
@@ -58,6 +59,8 @@ export interface DocumentActionItem {
   keywords?: readonly string[]
   /** Nested submenu children (`DropdownSubmenu` in `Title ▾`; flattened in `CommandJump`). */
   children?: readonly DocumentActionItem[]
+  /** The clipboard and the save picker need the tap itself, so a host cannot delay `run`. */
+  needsTap?: boolean
   run?: () => void
 }
 
@@ -66,6 +69,10 @@ export interface BuildDocumentActionsContext {
   settings: Workspace
   callerUserId?: string
   isMobile: boolean
+  /** The folded desktop header and the phone header hide Details and Version history. */
+  headerCollapsed?: boolean
+  /** The phone renames in a dialog. Without it, Rename focuses the desktop header title. */
+  onRename?: () => void
   queryClient?: QueryClient
   isFavorite?: boolean
   favoriteDisabled?: boolean
@@ -161,19 +168,26 @@ export function buildDocumentActions(ctx: BuildDocumentActionsContext): Document
   const isFavorite = Boolean(ctx.isFavorite)
   const isFollowing = Boolean(ctx.isFollowing)
 
+  // The header has its own buttons for both, unless it is folded.
+  const headerSurfaces: readonly DocumentActionSurface[] | undefined = ctx.headerCollapsed
+    ? undefined
+    : ['commandJump']
+
   const all: DocumentActionItem[] = []
 
-  // Group 1 — Identity, subscriptions & document details
-  if (canRename && !isMobile && !isFullRead) {
+  // Group 1 — Identity & subscriptions
+  if (canRename && (ctx.onRename || !isMobile) && !isFullRead) {
     all.push({
       id: 'rename',
       group: 1,
       label: 'Rename',
       icon: Icons.pencilLine,
       keywords: ['rename', 'title', 'name', 'document'],
-      run: () => {
-        window.setTimeout(focusDocTitle, 0)
-      }
+      run:
+        ctx.onRename ??
+        (() => {
+          window.setTimeout(focusDocTitle, 0)
+        })
     })
   }
 
@@ -237,9 +251,10 @@ export function buildDocumentActions(ctx: BuildDocumentActionsContext): Document
   if (canOpenPadSurface('documentSettings')) {
     all.push({
       id: 'details',
-      group: 1,
+      group: 2,
       label: 'Details',
       icon: Icons.info,
+      surfaces: headerSurfaces,
       featuredInCommandJump: true,
       keywords: ['details', 'info', 'about', 'people', 'metadata', 'settings', 'document settings'],
       run: () => {
@@ -248,13 +263,14 @@ export function buildDocumentActions(ctx: BuildDocumentActionsContext): Document
     })
   }
 
-  // Group 2 — Version history
+  // Group 2 — Document details & version history
   if (documentId) {
     all.push({
       id: 'version-history',
       group: 2,
       label: 'Version history',
       icon: Icons.history,
+      surfaces: headerSurfaces,
       featuredInCommandJump: true,
       keywords: ['history', 'version', 'versions', 'revisions', 'restore'],
       run: () => {
@@ -303,6 +319,8 @@ export function buildDocumentActions(ctx: BuildDocumentActionsContext): Document
         icon: entry.icon,
         disabled: !canExport,
         keywords: entry.keywords,
+        // A visitor's download only opens sign-in, which must wait for the host to close.
+        needsTap: !isVisitor(),
         run: () => {
           void import('@services/documentOperations').then(({ documentOperations }) =>
             documentOperations.exportDocument({
@@ -316,7 +334,7 @@ export function buildDocumentActions(ctx: BuildDocumentActionsContext): Document
     })
   }
 
-  if (hasEditor && canEditBody && !isMobile) {
+  if (hasEditor && canEditBody) {
     all.push({
       id: 'replace-with-file',
       group: 3,
@@ -343,6 +361,7 @@ export function buildDocumentActions(ctx: BuildDocumentActionsContext): Document
       label: 'Copy as rich text',
       icon: Icons.clipboard,
       keywords: ['copy', 'clipboard', 'rich text', 'html', 'copy document'],
+      needsTap: true,
       run: () => {
         const liveEditor = useStore.getState().settings.editor.instance
         void copyDocumentAsRichText(liveEditor, { notifySuccess: true })
@@ -369,6 +388,8 @@ export function buildDocumentActions(ctx: BuildDocumentActionsContext): Document
       group: 4,
       label: isViewing ? 'Switch to Editing mode' : 'Switch to Viewing mode',
       icon: isViewing ? Icons.pencil : Icons.bookOpen,
+      // The toolbar's Editing menu is its home in the header area.
+      surfaces: ['commandJump'],
       featuredInCommandJump: true,
       shortcut: isViewing ? SHORTCUTS.editingMode : SHORTCUTS.viewingMode,
       keywords: isViewing
@@ -407,11 +428,12 @@ export function buildDocumentActions(ctx: BuildDocumentActionsContext): Document
       icon: Icons.copy,
       surfaces: ['commandJump'],
       keywords: ['share', 'link', 'url', 'copy'],
+      needsTap: true,
       run: () => {
         const url = padUrl.link({ kind: 'document' })
-        void copyToClipboard(url).then(
-          () => toast.Success('Link copied!'),
-          () => toast.Error('Couldn’t copy link')
+        // copyToClipboard resolves false on failure; it does not reject.
+        void copyToClipboard(url).then((copied) =>
+          copied ? toast.Success('Link copied!') : toast.Error('Couldn’t copy link')
         )
       }
     })
@@ -424,6 +446,7 @@ export function buildDocumentActions(ctx: BuildDocumentActionsContext): Document
         icon: Icons.link,
         surfaces: ['commandJump'],
         keywords: ['share', 'invite', 'link', 'url', 'copy'],
+        needsTap: true,
         run: () => {
           void import('./hooks/useDocumentInvites').then(({ copyOrCreateDocumentInviteLink }) =>
             copyOrCreateDocumentInviteLink(queryClient, {
