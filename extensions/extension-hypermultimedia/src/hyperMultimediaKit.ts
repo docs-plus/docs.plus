@@ -5,6 +5,7 @@ import { MediaResizeControls } from './extensions/mediaResizeControls'
 import { MediaResizeGripper } from './extensions/mediaResizeGripper'
 import { HYPER_MULTIMEDIA_KIT_EXTENSION_NAME } from './kitStorage'
 import type { MediaLoadingShellOption } from './loading'
+import { createMediaDocumentMarkdownExtension } from './markdown/mediaDocumentMarkdown'
 import { createDisabledMediaMarkdownExtension } from './markdown/typedMediaMarkdown'
 import { Audio, AudioOptions } from './nodes/audio/audio'
 import { Image } from './nodes/image/image'
@@ -98,12 +99,15 @@ export const HyperMultimediaKit = Extension.create<HyperMultimediaKitOptions>({
     const extensions = []
     const resizableMedia: string[] = []
     const mediaNodeNames: string[] = []
+    const blockMedia: string[] = []
+    const inlineMedia: string[] = []
     const disabledMedia: string[] = []
 
     const addMediaExtension = (media: MediaExtension, mediaOptions: any) => {
       if (mediaOptions !== false) {
         mediaNodeNames.push(media.name)
         extensions.push(media.configure(mediaOptions))
+        ;(mediaOptions?.inline ? inlineMedia : blockMedia).push(media.name)
 
         // X embeds use oEmbed maxwidth presets in the toolbar, not drag handles.
         if (mediaOptions?.resizeGripper !== false && media.name !== 'x') {
@@ -138,6 +142,7 @@ export const HyperMultimediaKit = Extension.create<HyperMultimediaKitOptions>({
         })
       )
       extensions.push(MediaDeleteKeys.configure({ mediaNodes: mediaNodeNames }))
+      extensions.push(createMediaDocumentMarkdownExtension(blockMedia, inlineMedia))
     }
 
     if (disabledMedia.length > 0) {

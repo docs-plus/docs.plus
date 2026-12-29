@@ -31,6 +31,24 @@ With `@tiptap/markdown` loaded, every media node round-trips through typed `![al
 | `loom`       | `![loom](src)`         |
 | `x`          | `![x](src)`            |
 
+### Media beside other content
+
+Every media node is a block, except `image` with `Image: { inline: true }`. So import moves media out of text and gives it its own block:
+
+- **In a sentence, heading, bold text or link**, the media becomes a block of its own. The text before and after it stays, in the same order. A heading with media in the middle becomes two headings. The link around an image is dropped.
+- **At the start of a list item**, the item gets an empty first paragraph, because a list item must start with one.
+- **In a task item**, the media needs `TaskItem.configure({ nested: true })`. With the default `nested: false`, a task item takes only paragraphs, so the import gives an invalid document.
+
+To use only some of the nodes, keep `HyperMultimediaKit` and set the others to `false`. The package does not export single nodes.
+
+Before version 3.35.3, `@tiptap/markdown` adds its tokenizers to the shared `marked` instance. If your app also calls `marked.parse()`, that call then throws for text that holds `![`. Upgrade to 3.35.3, or give the editor its own instance:
+
+```ts
+import { Marked } from 'marked'
+
+Markdown.configure({ marked: new Marked() })
+```
+
 ### Caption and options
 
 Two optional parts follow the URL. Write them in this order:

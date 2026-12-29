@@ -48,6 +48,19 @@ describe('promoteImportedMedia via importMarkdown', () => {
     expect(encode(content).ok).toBe(true)
   })
 
+  // Before #981 the server refused both imports with `invalid-content`.
+  test.each([
+    ['in a sentence', 'before MEDIA after', ['heading', 'paragraph', 'youtube', 'paragraph']],
+    ['in a list item', '- MEDIA', ['heading', 'bulletList']]
+  ])('accepts a typed block embed %s', (_name, line, expected) => {
+    const media = '![youtube](https://www.youtube.com/watch?v=aqz-KE-bpKQ)'
+    const { content } = importMarkdown(`# Probe\n\n${line.replace('MEDIA', media)}\n`, 'Fallback')
+
+    expect(types(content.content)).toEqual(expected)
+    expect(JSON.stringify(content)).toContain('"type":"youtube"')
+    expect(encode(content).ok).toBe(true)
+  })
+
   test('lifts a typed block embed out of its paragraph', () => {
     const { content } = importMarkdown(
       '# Probe\n\n![youtube](https://www.youtube.com/watch?v=aqz-KE-bpKQ)\n',

@@ -30,6 +30,28 @@ function markdownAltForNode(node: MediaNode): string {
   return node === 'image' ? 'Alt text' : node
 }
 
+const YOUTUBE = MARKDOWN_SYNTAX.youtube(FIXTURES.youtube)
+const IMAGE = MARKDOWN_SYNTAX.image(FIXTURES.image)
+
+// `setContent` does not check the document, so an invalid one stays silent until a peer drops it.
+const expectValidDoc = (): void => {
+  cy.getEditor().then((editor) => {
+    expect(() => editor.state.doc.check()).not.to.throw()
+  })
+}
+
+// Top-level shape, such as `paragraph:before | youtube | paragraph:after`.
+const blockShape = (): Cypress.Chainable<string> =>
+  cy.getEditor().then((editor) => {
+    const blocks: string[] = []
+    editor.state.doc.forEach((node) => {
+      const text = node.textContent
+      if (node.type.name === 'paragraph' && node.childCount === 0) return
+      blocks.push(text ? `${node.type.name}:${text}` : node.type.name)
+    })
+    return blocks.join(' | ')
+  })
+
 describe('Markdown import/export — all media nodes', () => {
   beforeEach(() => {
     cy.intercept('GET', 'https://publish.x.com/oembed*', {
@@ -46,6 +68,7 @@ describe('Markdown import/export — all media nodes', () => {
         const md = MARKDOWN_SYNTAX[node](FIXTURES[node])
         cy.setMarkdown(md)
         cy.nodeCount(node).should('eq', 1)
+        expectValidDoc()
         cy.get('#editor a').should('not.exist')
         cy.getMarkdown().then((exported) => {
           expect(exported).to.include(`![${markdownAltForNode(node)}]`)
@@ -73,6 +96,57 @@ describe('Markdown import/export — all media nodes', () => {
       cy.getMarkdown().then((exported) => {
         expect(exported).to.include(`![video](${FIXTURES.video}){width=400 height=300}`)
       })
+    })
+  })
+
+  describe('media beside other content (#981)', () => {
+    const ROWS = [
+      ['in a sentence', `before ${YOUTUBE} after`, 'paragraph:before | youtube | paragraph:after'],
+      ['two on one line', `${IMAGE} ${YOUTUBE}`, 'image | youtube'],
+      ['in a heading', `# Title ${IMAGE}`, 'heading:Title | image'],
+      ['alone in a heading', `# ${IMAGE}`, 'image'],
+      ['in a link', `[${IMAGE}](https://example.com)`, 'image'],
+      ['in a bullet', `- ${YOUTUBE}`, 'bulletList'],
+      ['between words in a bullet', `- one ${YOUTUBE} two`, 'bulletList:onetwo'],
+      ['in a nested bullet', `- one\n  - ${IMAGE}`, 'bulletList:one'],
+      ['in an ordered list', `1. ${YOUTUBE}\n2. two`, 'orderedList:two']
+    ] as const
+
+    ROWS.forEach(([name, md, shape]) => {
+      it(`gives a valid document for media ${name}, also on the second import`, () => {
+        cy.setMarkdown(md)
+        expectValidDoc()
+        blockShape().should('eq', shape)
+        cy.getMarkdown().then((exported) => {
+          cy.setMarkdown(exported)
+          expectValidDoc()
+          blockShape().should('eq', shape)
+          cy.getMarkdown().should('eq', exported)
+        })
+      })
+    })
+
+    it('inserts media in a sentence at the caret without a throw', () => {
+      cy.getEditor().then((editor) => {
+        editor.commands.insertContent(`a ${YOUTUBE} b`, { contentType: 'markdown' })
+      })
+      expectValidDoc()
+      cy.nodeCount('youtube').should('eq', 1)
+    })
+
+    it('keeps `![` in code as text', () => {
+      cy.setMarkdown(`\`${IMAGE}\`\n\n\`\`\`\n${YOUTUBE}\n\`\`\``)
+      expectValidDoc()
+      cy.nodeCount('image').should('eq', 0)
+      cy.nodeCount('youtube').should('eq', 0)
+    })
+
+    // Tiptap exports a node through the first handler for its name, so a claim on `paragraph`
+    // or `heading` in the kit would drop their text.
+    it('exports the full text of a document with no media', () => {
+      const md = '# Title\n\nhello **world**\n\n- item'
+      cy.setMarkdown(md)
+      cy.getMarkdown().then((exported) => expect(exported.trimEnd()).to.eq(md))
     })
   })
 
