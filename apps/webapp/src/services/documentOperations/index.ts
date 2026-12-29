@@ -278,7 +278,8 @@ export function createDocumentOperations(
     async exportDocument({
       documentId,
       documentTitle,
-      format
+      format,
+      beforeFetch
     }: ExportDocumentInput): Promise<void> {
       if (isVisitor()) {
         const { openInlineSignInDialog } = await import('@utils/openInlineSignInDialog')
@@ -293,6 +294,7 @@ export function createDocumentOperations(
       const toastId = toast.Loading(`Exporting ${exportFormatLabel(format)}…`)
 
       try {
+        await beforeFetch?.()
         const result = await apiExportDocument(documentId, format, target)
         if (result === 'cancelled') {
           hotToast.dismiss(toastId)

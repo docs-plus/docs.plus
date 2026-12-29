@@ -59,14 +59,6 @@ function DocumentTitleMenuItems() {
           disabled={action.disabled}
           className="line-icons">
           {action.children.map(renderAction)}
-          {action.note && (
-            // `w-0 min-w-full` wraps the note at the width of the rows.
-            <li
-              role="presentation"
-              className="text-base-content/60 text-meta w-0 min-w-full px-2.5 py-1.5">
-              {action.note}
-            </li>
-          )}
         </DropdownSubmenu>
       )
     }

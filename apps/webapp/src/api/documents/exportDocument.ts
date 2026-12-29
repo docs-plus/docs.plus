@@ -81,8 +81,8 @@ export const pickExportTarget = async (
 }
 
 /**
- * Exports the document in `format` to `target`. Renders from the last saved snapshot,
- * not the live editor. Rejects with a message written for the person who clicked.
+ * Exports the document in `format` to `target`. Reads the live room snapshot on the server
+ * when loaded, falling back to Postgres. Rejects with a message written for the person who clicked.
  */
 export const exportDocument = async (
   documentId: string,

@@ -31,6 +31,7 @@ import {
 } from '@utils/documentAccessPolicy'
 import { plainTitle } from '@utils/plainTitle'
 import { printPadDocument } from '@utils/printDocument'
+import { isProviderDisconnected } from '@utils/providerCollabStatus'
 import { type ShortcutChord, SHORTCUTS } from '@utils/shortcuts'
 import { createElement } from 'react'
 import type { IconType } from 'react-icons'
@@ -61,8 +62,6 @@ export interface DocumentActionItem {
   keywords?: readonly string[]
   /** Nested submenu children (`DropdownSubmenu` in `Title ▾`; flattened in `CommandJump`). */
   children?: readonly DocumentActionItem[]
-  /** A quiet line under the children, in `Title ▾` and the phone sheet. */
-  note?: string
   /** The clipboard and the save picker need the tap itself, so a host cannot delay `run`. */
   needsTap?: boolean
   run?: () => void
@@ -114,6 +113,64 @@ function openMoveToTrashConfirm(args: { documentId: string; title?: string }): v
       window.setTimeout(() => {
         window.location.assign('/')
       }, 400)
+    }
+  })
+}
+
+const EXPORT_SYNC_WAIT_MS = 2_000
+
+/**
+ * Waits briefly for pending local Yjs updates to reach the WS room before export.
+ * Resolves right away when already synced, disconnected, or after `timeoutMs`.
+ */
+export function waitForProviderSync(
+  provider:
+    | {
+        hasUnsyncedChanges?: boolean
+        unsyncedChanges?: number
+        on?: (event: string, listener: (payload?: { number?: number }) => void) => void
+        off?: (event: string, listener: (payload?: { number?: number }) => void) => void
+      }
+    | null
+    | undefined,
+  providerStatus: Workspace['providerStatus'] | undefined,
+  timeoutMs = EXPORT_SYNC_WAIT_MS
+): Promise<void> {
+  if (!provider) return Promise.resolve()
+  const hasPending =
+    Boolean(provider.hasUnsyncedChanges) ||
+    (typeof provider.unsyncedChanges === 'number' && provider.unsyncedChanges > 0)
+  if (!hasPending) return Promise.resolve()
+  if (providerStatus && isProviderDisconnected(providerStatus)) return Promise.resolve()
+  if (typeof provider.on !== 'function' || typeof provider.off !== 'function') {
+    return Promise.resolve()
+  }
+
+  return new Promise<void>((resolve) => {
+    let settled = false
+    const finish = () => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      provider.off?.('unsyncedChanges', onUnsyncedChanges)
+      provider.off?.('disconnect', finish)
+      provider.off?.('destroy', finish)
+      resolve()
+    }
+    const onUnsyncedChanges = (payload?: { number?: number }) => {
+      if (
+        payload?.number === 0 ||
+        (!provider.hasUnsyncedChanges && (provider.unsyncedChanges ?? 0) === 0)
+      ) {
+        finish()
+      }
+    }
+    const timer = setTimeout(finish, Math.max(0, timeoutMs))
+    provider.on?.('unsyncedChanges', onUnsyncedChanges)
+    provider.on?.('disconnect', finish)
+    provider.on?.('destroy', finish)
+    if (!provider.hasUnsyncedChanges && (provider.unsyncedChanges ?? 0) === 0) {
+      finish()
     }
   })
 }
@@ -278,8 +335,6 @@ export function buildDocumentActions(ctx: BuildDocumentActionsContext): Document
       label: 'Download',
       icon: Icons.download,
       disabled: !canExport,
-      // The export reads the saved row, which trails typing by the server's save delay.
-      note: 'Your last few seconds of typing may be missing.',
       keywords: ['download', 'export', 'word', 'markdown', 'opendocument'],
       children: EXPORT_FORMATS.map((entry) => ({
         id: `download-${entry.format}`,
@@ -297,7 +352,11 @@ export function buildDocumentActions(ctx: BuildDocumentActionsContext): Document
             documentOperations.exportDocument({
               documentId,
               documentTitle: rawTitle,
-              format: entry.format
+              format: entry.format,
+              beforeFetch: () => {
+                const { hocuspocusProvider, providerStatus } = useStore.getState().settings
+                return waitForProviderSync(hocuspocusProvider, providerStatus)
+              }
             })
           )
         }

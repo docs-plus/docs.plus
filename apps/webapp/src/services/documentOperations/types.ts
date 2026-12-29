@@ -158,6 +158,8 @@ export interface ExportDocumentInput {
   documentId: string
   documentTitle: string
   format: ExportFormat
+  /** Optional hook awaited after the save picker resolves and before fetching the export. */
+  beforeFetch?: () => Promise<void>
 }
 
 export interface DocumentOperations {

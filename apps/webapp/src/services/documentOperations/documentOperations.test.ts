@@ -301,6 +301,68 @@ describe('createDocumentOperations (in-memory port)', () => {
     expect(toast.Success).toHaveBeenCalledWith('Downloaded spec.docx', expect.anything())
   })
 
+  it('runs pickExportTarget synchronously before beforeFetch, shows loading, and skips beforeFetch when picker is cancelled', async () => {
+    const ops = createDocumentOperations(createInMemoryPort())
+    const order: string[] = []
+    let releaseSync!: () => void
+    const syncGate = new Promise<void>((resolve) => {
+      releaseSync = resolve
+    })
+    const beforeFetch = jest.fn(() => {
+      order.push('beforeFetch:start')
+      return syncGate.then(() => {
+        order.push('beforeFetch:done')
+      })
+    })
+
+    ;(pickExportTarget as jest.Mock).mockImplementationOnce(() => {
+      order.push('picker')
+      return Promise.resolve({ filename: 'spec.docx' })
+    })
+    ;(apiExportDocument as jest.Mock).mockImplementationOnce(async () => {
+      order.push('fetch')
+      return 'saved'
+    })
+
+    const pending = ops.exportDocument({
+      documentId: 'd1',
+      documentTitle: 'Spec',
+      format: 'docx',
+      beforeFetch
+    })
+
+    // Picker runs synchronously before any await or beforeFetch.
+    expect(order).toEqual(['picker'])
+    expect(beforeFetch).not.toHaveBeenCalled()
+
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(toast.Loading).toHaveBeenCalledWith('Exporting Word…')
+    expect(beforeFetch).toHaveBeenCalledTimes(1)
+    expect(apiExportDocument).not.toHaveBeenCalled()
+
+    releaseSync()
+    await pending
+    expect(order).toEqual(['picker', 'beforeFetch:start', 'beforeFetch:done', 'fetch'])
+    expect(toast.Success).toHaveBeenCalledWith('Downloaded spec.docx', expect.anything())
+
+    // Cancelling the save picker skips loading, beforeFetch, and apiExportDocument.
+    jest.clearAllMocks()
+    const cancelledBeforeFetch = jest.fn(async () => undefined)
+    ;(pickExportTarget as jest.Mock).mockResolvedValueOnce(null)
+
+    await ops.exportDocument({
+      documentId: 'd1',
+      documentTitle: 'Spec',
+      format: 'docx',
+      beforeFetch: cancelledBeforeFetch
+    })
+
+    expect(toast.Loading).not.toHaveBeenCalled()
+    expect(cancelledBeforeFetch).not.toHaveBeenCalled()
+    expect(apiExportDocument).not.toHaveBeenCalled()
+  })
+
   it('softDelete removes optimistically, resyncs trash, and rolls back with onRollback + error toast on failure', async () => {
     const trashKey = makeTrashKey('u1')
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })

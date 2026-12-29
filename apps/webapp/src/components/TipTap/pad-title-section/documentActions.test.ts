@@ -2,7 +2,11 @@ import { padSurfaceOpener, registerPadSurfaceHost } from '@services/padSurfaceOp
 import { useStore, type Workspace } from '@stores'
 import type { Editor } from '@tiptap/core'
 
-import { buildDocumentActions, flattenDocumentActions } from './documentActions'
+import {
+  buildDocumentActions,
+  flattenDocumentActions,
+  waitForProviderSync
+} from './documentActions'
 
 const OWNER_ID = '11111111-1111-4111-8111-111111111111'
 const GRANTEE_ID = '22222222-2222-4222-8222-222222222222'
@@ -411,5 +415,94 @@ describe('buildDocumentActions', () => {
     expect(noCopyIds).toContain('download')
     expect(noCopyIds).toContain('copy-rich-text')
     expect(noCopyIds).toContain('print')
+  })
+})
+
+describe('waitForProviderSync (#967)', () => {
+  type Listener = (payload?: { number?: number }) => void
+
+  const makeMockProvider = (unsynced: number) => {
+    const listeners = new Map<string, Set<Listener>>()
+    const provider = {
+      unsyncedChanges: unsynced,
+      get hasUnsyncedChanges() {
+        return provider.unsyncedChanges > 0
+      },
+      on: jest.fn((event: string, listener: Listener) => {
+        const set = listeners.get(event) ?? new Set<Listener>()
+        set.add(listener)
+        listeners.set(event, set)
+      }),
+      off: jest.fn((event: string, listener: Listener) => {
+        listeners.get(event)?.delete(listener)
+      }),
+      emit(event: string, payload?: { number?: number }) {
+        for (const fn of [...(listeners.get(event) ?? [])]) fn(payload)
+      },
+      listenerCount(event: string) {
+        return listeners.get(event)?.size ?? 0
+      }
+    }
+    return provider
+  }
+
+  it('resolves right away without subscribing when synced or disconnected', async () => {
+    const synced = makeMockProvider(0)
+    await waitForProviderSync(synced, 'saved', 500)
+    expect(synced.on).not.toHaveBeenCalled()
+
+    const offline = makeMockProvider(2)
+    await waitForProviderSync(offline, 'offline', 500)
+    expect(offline.on).not.toHaveBeenCalled()
+  })
+
+  it('waits until unsyncedChanges drops to zero and unsubscribes all listeners', async () => {
+    const provider = makeMockProvider(2)
+    let resolved = false
+    const pending = waitForProviderSync(provider, 'saving', 1_000).then(() => {
+      resolved = true
+    })
+
+    await Promise.resolve()
+    expect(resolved).toBe(false)
+
+    provider.unsyncedChanges = 1
+    provider.emit('unsyncedChanges', { number: 1 })
+    await Promise.resolve()
+    expect(resolved).toBe(false)
+
+    provider.unsyncedChanges = 0
+    provider.emit('unsyncedChanges', { number: 0 })
+    await pending
+
+    expect(resolved).toBe(true)
+    expect(provider.listenerCount('unsyncedChanges')).toBe(0)
+    expect(provider.listenerCount('disconnect')).toBe(0)
+    expect(provider.listenerCount('destroy')).toBe(0)
+  })
+
+  it('bounds the wait by timeoutMs and unsubscribes when sync stalls', async () => {
+    jest.useFakeTimers()
+    try {
+      const provider = makeMockProvider(1)
+      let resolved = false
+      const pending = waitForProviderSync(provider, 'saving', 250).then(() => {
+        resolved = true
+      })
+
+      jest.advanceTimersByTime(249)
+      await Promise.resolve()
+      expect(resolved).toBe(false)
+
+      jest.advanceTimersByTime(1)
+      await pending
+
+      expect(resolved).toBe(true)
+      expect(provider.listenerCount('unsyncedChanges')).toBe(0)
+      expect(provider.listenerCount('disconnect')).toBe(0)
+      expect(provider.listenerCount('destroy')).toBe(0)
+    } finally {
+      jest.useRealTimers()
+    }
   })
 })
