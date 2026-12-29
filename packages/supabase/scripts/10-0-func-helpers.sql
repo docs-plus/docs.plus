@@ -583,21 +583,23 @@ CREATE OR REPLACE FUNCTION internal.notification_salience(
 )
 RETURNS text
 LANGUAGE sql
-IMMUTABLE
+STABLE
 PARALLEL SAFE
 SET search_path = ''
 AS $$
-  SELECT CASE p_type
-    WHEN 'mention'::public.notification_category THEN 'direct'
-    WHEN 'reply'::public.notification_category THEN 'direct'
-    WHEN 'channel_event'::public.notification_category THEN 'direct'
-    WHEN 'system_alert'::public.notification_category THEN 'direct'
-    WHEN 'direct_message'::public.notification_category THEN 'direct'
-    WHEN 'invitation'::public.notification_category THEN 'direct'
-    WHEN 'access_request'::public.notification_category THEN 'direct'
-    WHEN 'content_change'::public.notification_category THEN 'passive'
-    WHEN 'reaction'::public.notification_category THEN 'passive'
-    WHEN 'message'::public.notification_category THEN 'passive'
+  SELECT CASE p_type::text
+    WHEN 'mention' THEN 'direct'
+    WHEN 'reply' THEN 'direct'
+    WHEN 'channel_event' THEN 'direct'
+    WHEN 'system_alert' THEN 'direct'
+    WHEN 'direct_message' THEN 'direct'
+    WHEN 'invitation' THEN 'direct'
+    WHEN 'access_request' THEN 'direct'
+    WHEN 'content_change' THEN 'passive'
+    WHEN 'reaction' THEN 'passive'
+    WHEN 'message' THEN 'passive'
+    -- Legacy prod-only enum value (0 rows; omitted from scripts/01-enum.sql).
+    WHEN 'thread_message' THEN 'passive'
     ELSE NULL
   END;
 $$;
