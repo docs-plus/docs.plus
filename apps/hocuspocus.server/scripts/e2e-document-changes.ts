@@ -858,11 +858,11 @@ try {
   // assertions use, and the exit code has one source.
   check(false, 'the run completed without throwing')
 } finally {
-  await deleteTestUser(actor, SERVICE_KEY)
-  await cleanup()
   servers.kill()
   await worker.close()
   await closeQueues()
+  await deleteTestUser(actor, SERVICE_KEY)
+  await cleanup()
   await prisma.$disconnect()
   await disconnectRedis()
 }

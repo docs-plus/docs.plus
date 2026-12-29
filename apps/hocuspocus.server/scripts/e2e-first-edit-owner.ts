@@ -181,15 +181,15 @@ try {
   console.error('\nE2E aborted:', error)
   check(false, 'the run completed')
 } finally {
+  servers.kill()
+  await worker.close()
+  await closeQueues()
   await prisma.documentMetadata.deleteMany({
     where: {
       OR: [{ slug: { startsWith: PREFIX } }, { documentId: { in: createdDocumentIds } }]
     }
   })
   await deleteTestUser(user, SERVICE_KEY)
-  servers.kill()
-  await worker.close()
-  await closeQueues()
   await prisma.$disconnect()
   await disconnectRedis()
 }

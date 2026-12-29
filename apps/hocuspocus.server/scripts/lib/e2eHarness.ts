@@ -116,8 +116,8 @@ export const spawnServers = (extraEnv: Record<string, string> = {}): Servers => 
   const ws = spawn('src/hocuspocus.server.ts')
   const rest = spawn('src/index.ts')
   const kill = () => {
-    ws.kill()
-    rest.kill()
+    ws.kill('SIGKILL')
+    rest.kill('SIGKILL')
   }
   // An early process.exit or an uncaught throw must not orphan the child processes.
   process.once('exit', kill)

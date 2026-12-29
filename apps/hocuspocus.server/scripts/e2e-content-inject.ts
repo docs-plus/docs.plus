@@ -281,10 +281,10 @@ try {
   console.error('\nE2E aborted:', error)
   check(false, 'the run completed')
 } finally {
-  await cleanup()
   servers.kill()
   await worker.close()
   await closeQueues()
+  await cleanup()
   await prisma.$disconnect()
   await disconnectRedis()
 }

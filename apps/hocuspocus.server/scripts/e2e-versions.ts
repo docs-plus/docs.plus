@@ -877,14 +877,14 @@ try {
   console.error('\nE2E aborted:', error)
   check(false, 'the run completed')
 } finally {
+  killServers()
+  await worker.close()
   await getStoreDocumentQueue()
     .resume()
     .catch(() => {})
+  await closeQueues()
   await deleteTestUser(actor, SERVICE_KEY)
   await cleanup()
-  killServers()
-  await worker.close()
-  await closeQueues()
   await prisma.$disconnect()
   await disconnectRedis()
 }

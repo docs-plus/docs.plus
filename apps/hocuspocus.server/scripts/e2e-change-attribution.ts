@@ -399,11 +399,11 @@ try {
   console.error('\nE2E aborted:', error)
   failed += 1
 } finally {
-  for (const actor of [alpha, beta]) await deleteTestUser(actor, SERVICE_KEY)
-  await cleanup()
   killServers()
   await worker.close()
   await closeQueues()
+  for (const actor of [alpha, beta]) await deleteTestUser(actor, SERVICE_KEY)
+  await cleanup()
   await prisma.$disconnect()
   await disconnectRedis()
 }
