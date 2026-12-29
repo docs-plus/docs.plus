@@ -1230,7 +1230,7 @@ Renders the document to a file. Query: `format` = `docx` (default), `md`, or `od
 
 The `200` body is the raw file, not the house envelope; errors still carry it. `Content-Disposition` is `attachment` with the slugified title. It falls back to the slug and then the `documentId`, so a title that slugifies to nothing — all emoji — cannot produce a bare `.docx`.
 
-**Staleness.** Export reads the persisted head, the same snapshot `GET /content` serves, so it trails an actively edited document by the store debounce — 10 s idle, 60 s maximum.
+**Staleness.** Export reads the live WebSocket room snapshot when loaded and falls back to Postgres `Documents` when cold or unreachable. Active edits export right away without waiting for the store debounce.
 
 A document whose metadata exists but has no snapshot yet exports as an empty file, not a `404`.
 
@@ -1261,7 +1261,7 @@ The unpacked cap is the same for the owner. The `word/*.xml` parts together may 
 
 **The body limit follows the caller.** The server reads the document's owner before it reads the body, then limits the body to that caller's cap. It reads `Content-Length` when the request has one. A chunked body is counted as it arrives and refused at the cap.
 
-**Nine different `413`s.**
+**Ten different `413`s.**
 
 - `PAYLOAD_TOO_LARGE`: the upload is over the caller's cap. Nobody's body is read past their own cap.
 - `PAYLOAD_TOO_LARGE`: a `.docx` that really unpacks past 40 MiB is refused before the converter opens it. A zip bounds its compressed size, never its inflated one, and 200 KiB of deflated padding reaches 200 MiB.
@@ -1792,7 +1792,7 @@ Both ghost-account delete routes check each id again before they delete. They re
 
 ## Push notifications
 
-There is **no HTTP push endpoint** — `/api/push` was removed. Push delivery runs through pgmq the same way email does. A Supabase trigger enqueues to pgmq, and the worker polls it and delivers via BullMQ and the Web Push API. Devices register through Supabase RPCs:
+There is **no HTTP push endpoint** — `/api/push` was removed. Push delivery runs through pgmq the same way email does. A Supabase trigger enqueues to pgmq, and the worker polls it and delivers directly via the Web Push API. Devices register through Supabase RPCs:
 
 ```javascript
 await supabase.rpc('register_push_subscription', {
@@ -1818,7 +1818,7 @@ Accepts anonymous Core Web Vitals beacons (`LCP`, `INP`, `CLS`, `FCP`, `TTFB`) f
 
 ## Rate limiting
 
-Seven Redis-backed IP limiters (`src/middleware/index.ts`) cover non-`OPTIONS` requests except `/health`, `/health/*`, and verified `/api/mcp` calls. All seven are keyed on client IP alone, and **when Redis is unavailable, rate limiting is disabled** (requests pass). User-Agent is not part of the key: a client that varied that header earned a fresh budget on every request. Requests with no `x-forwarded-for` and no `x-real-ip` (direct/internal traffic) skip all seven.
+Nine edge Redis-backed IP limiters (`src/middleware/index.ts`) cover non-`OPTIONS` requests except `/health`, `/health/*`, `/api/admin/*`, `POST /api/web-vitals`, and verified `/api/mcp` calls. `POST /api/email/validate` adds a tenth IP limiter (`email-validate`, `10` per `60` s per IP). All are keyed on client IP alone, and **when Redis is unavailable, these IP limiters fail open**. User-Agent is not part of the key: a client that varied that header earned a fresh budget on every request. Requests with no `x-forwarded-for` and no `x-real-ip` (direct/internal traffic) skip them.
 
 The global limit is `RATE_LIMIT_MAX` requests (default `100`) per 15-minute window. Production runs `500`. Service-role callers share this per-IP REST rate limiter with browsers, with no separate per-role exemption ([#166](https://github.com/docs-plus/docs.plus/issues/166), ruled no for now). Direct internal calls without `x-forwarded-for` or `x-real-ip` bypass IP limiting as noted above.
 
@@ -1832,13 +1832,25 @@ The global limit is `RATE_LIMIT_MAX` requests (default `100`) per 15-minute wind
 
 **Public Markdown reads have a sixth budget.** `GET` and `HEAD` on `/api/documents/:slug/markdown` are charged to `doc-markdown` (`60` requests per `60` seconds per IP), separate from the global pool.
 
-**A verified `/api/mcp` call skips the global limiter** (#551, #811). It must be a `POST`, `GET` or `DELETE` on `/api/mcp` whose bearer token the MCP transport accepts. Supabase Auth must verify the token. It must carry a `client_id` claim and no past `exp`. It spends `mcp-req` (300 requests a minute per person) once at the transport gate, ahead of `Origin` and body-size checks. Tool calls also spend `mcp-sub` (60 calls a minute per person). A missing, fake, invalid, or browser-session token, and the `.well-known/oauth-protected-resource` routes still spend the global budget. A Supabase Auth outage (`503`) on `/api/mcp` charges a seventh short-window limiter (`mcp-auth-503`, `100` requests per `60` seconds per IP). It never charges the global 15-minute IP budget. A hosted AI app sends many people from one address, so the person is the fair unit. The server checks the token only while the address has global budget left. So a call from a spent address gets a `429` before its token is checked, even a token that would pass. That keeps a spent address from making Supabase Auth calls. A token with no `client_id` claim or a past `exp` is refused before the Auth call.
+**Email edge routes have dedicated IP budgets.** `/api/email/webhooks/*` charges `email-webhook` (`120/60 s/IP`). `/api/email/unsubscribe` charges `email-unsubscribe` (`30/60 s/IP`). `POST /api/email/validate` charges `email-validate` (`10/60 s/IP`).
+
+**A verified `/api/mcp` call skips the global limiter** (#551, #811). It must be a `POST`, `GET` or `DELETE` on `/api/mcp` whose bearer token the MCP transport accepts. Supabase Auth must verify the token. It must carry a `client_id` claim and no past `exp`. It spends `mcp-req` (300 requests a minute per person) once at the transport gate, ahead of `Origin` and body-size checks. Tool calls also spend `mcp-sub` (60 calls a minute per person). A missing, fake, invalid, or browser-session token, and the `.well-known/oauth-protected-resource` routes still spend the global budget. A Supabase Auth outage (`503`) on `/api/mcp` charges a separate short-window limiter (`mcp-auth-503`, `100` requests per `60` seconds per IP). It never charges the global 15-minute IP budget. A hosted AI app sends many people from one address, so the person is the fair unit. The server checks the token only while the address has global budget left. So a call from a spent address gets a `429` before its token is checked, even a token that would pass. That keeps a spent address from making Supabase Auth calls. A token with no `client_id` claim or a past `exp` is refused before the Auth call.
 
 Four routes enforce extra per-user buckets (`userId`) after `requireUser`. `GET /api/connected-apps/clients/:clientId/redirects` applies `mcp-client-redirects` (`30` per `60` s), and `POST /api/documents/:documentId/duplicate` applies `doc-duplicate` (`10` per `15` min). `GET /api/documents/:documentId/slug/check` applies `doc-slug-check` (`60` per `60` s), and `PUT /api/documents/:documentId/slug` applies `doc-slug-rename` (`10` per `60` min).
 
-**Admin routes (`/api/admin/*`)** bypass the global IP limiter and enforce per-admin Redis buckets inside `adminAuthMiddleware`: `300` reads per 15 minutes (`rl-admin-read`) and `60` mutations per 15 minutes (`rl-admin-write`, failing closed with `503` when Redis is unavailable in production). `POST /api/admin/audit/ghost-accounts/:id/resend-confirmation` adds a fail-closed `5` requests per 15 minutes per-admin bucket (`rl-admin-resend`).
+**Admin routes (`/api/admin/*`)** bypass the global IP limiter and enforce buckets in `adminAuthMiddleware`. `rl-admin-read` allows `300/15 min/admin`. `rl-admin-write` allows `60/15 min/admin` and fails closed (`503`) in production. `rl-admin-auth-fail` allows `60/15 min/IP` for pre-auth failed attempts only; valid calls spend zero points, and Redis outages fail open. `POST /api/admin/audit/ghost-accounts/:id/resend-confirmation` adds a fail-closed `5/15 min/admin` bucket (`rl-admin-resend`).
 
-**Invite routes and Web Vitals** declare explicit policies through `src/lib/rateLimitPolicy.ts`. Invite limiters fail closed (`503`) on Redis outages: `preview` (`30/min/IP`), `redeem` (`10/min/user`), `reset` (`10/hr/doc`), `email` (`30` recipients `/hr/caller`), and `resend` (`1/5 min/invite`). `POST /api/web-vitals` enforces `30/min/IP` (`204` on drop), failing closed on Redis outages and using a bounded in-memory limiter when Redis is unconfigured.
+**Sharing, invite, and Web Vitals routes** declare policies in `src/lib/rateLimitPolicy.ts`. Sharing limiters fail closed (`503`) on Redis outages:
+
+- `preview`: `30/min/IP`
+- `redeem`: `10/min/user`
+- `reset`: `10/hr/doc`
+- `email`: `30` recipients `/hr/caller`
+- `resend`: `1/5 min/invite`
+- `access-requests` (`rl-doc-access-request`): `10/hr/user`
+- `ownership-transfer` (`rl-doc-owner-transfer`): `5/hr/user`
+
+`POST /api/web-vitals` enforces `30/min/IP` (`204` on drop). It fails closed on Redis outages and uses a bounded in-memory limiter when Redis is unconfigured.
 
 A response that a limiter charges carries `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset` (ISO timestamp). A verified `/api/mcp` call carries none of them. A media read, an icon read, a link-preview read and a card read report their own limiter's numbers in those headers. On `429`, the body is the house envelope with code `RATE_LIMIT_EXCEEDED`, and a `Retry-After` header carries the seconds until the window resets.
 

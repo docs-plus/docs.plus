@@ -76,29 +76,40 @@ Indent.configure({ allowedIndentContexts: [] })
 
 ## Commands
 
-The extension registers `indent()` and `outdent()` on `editor.commands`. Both run the same `enabled`, `indentChars` and context gate as the Tab key. This extension's own handler runs the list sink and the table move before `indent()`, so a toolbar button covers contexts Tab does not.
+The extension registers five commands on `editor.commands`. `indent()` and `outdent()` run the `enabled`, `indentChars`, and context gate. The three list commands handle list items directly. This extension's Tab handler runs the list sink and the table move before `indent()`, so a toolbar button covers contexts Tab does not.
 
 ```ts
 editor.chain().focus().indent().run()
 editor.chain().focus().outdent().run()
+editor.chain().focus().indentListItems().run()
+editor.chain().focus().outdentListItems().run()
+editor.chain().focus().outdentEmptyListItem().run()
 ```
 
 Any non-empty selection indents at each line start, and it never replaces the selected text. See [Multiline selections](./guide.md#multiline-selections).
 
-`editor.can()` runs the context gate without dispatching a transaction. Use it for the disabled state of a toolbar button:
+`editor.can()` checks each command without dispatching a transaction. Use it for toolbar disabled states:
 
 ```ts
 const canIndent = editor.can().indent()
 const canOutdent = editor.can().outdent()
+const canIndentList = editor.can().indentListItems()
+const canOutdentList = editor.can().outdentListItems()
 ```
 
-Both commands return `true` only when they change the document. They return `false` in these cases:
+`indent()` and `outdent()` return `true` only when they change the document. They return `false` in these cases:
 
 - `enabled` is `false`, or `indentChars` is an empty string.
 - The caret sits in a context no rule allows.
 - A selection covers at least one line in a context no rule allows. The command rejects the whole run and leaves the document unchanged. See [Multiline selections](./guide.md#multiline-selections).
 - A selection covers no line at all. A `NodeSelection` on a leaf block, such as a horizontal rule, lands here.
 - `outdent()` finds no `indentChars` to remove. See [Outdent at the caret](./guide.md#outdent-at-the-caret) for the caret rules.
+
+The three list commands (added in the upcoming `2.5.0` release):
+
+- `indentListItems()` sinks every selected list item by one level. It returns `false` when no selected item can sink.
+- `outdentListItems()` lifts every selected list item by one level across mixed item types (`listItem` and `taskItem`). Nested items lift first.
+- `outdentEmptyListItem()` turns an empty line ending a nested item into an item of the parent list.
 
 ## Keyboard shortcuts
 
@@ -127,7 +138,7 @@ A list keeps Tab inside the editor. In a table cell, a first item moves to the n
 
 `@tiptap/extension-table` adds cell navigation. `@tiptap/extension-list` gives the `listItem` and `taskItem` nodes. `taskItem` can nest only when `TaskItem` runs `nested: true`. `@tiptap/starter-kit` already ships `listItem`.
 
-The `indentListItems()`, `outdentListItems()` and `outdentEmptyListItem()` commands run the Tab, Shift-Tab and Enter list actions, for a toolbar button or a custom Enter handler. `indentListItems()` returns `false` when no selected item can sink.
+See [Commands](#commands) for `indentListItems()`, `outdentListItems()`, and `outdentEmptyListItem()`.
 
 ## Caveats
 
@@ -135,7 +146,7 @@ Literal indent is text, not a node attribute, and Tab is a shared key. Both fact
 
 - Two leading spaces can disappear on screen. The browser paints a whitespace run as one space, unless `white-space` on the editor element keeps the run. `@tiptap/core` injects that rule by default. So the indent collapses only when you pass `injectCSS: false` or override the rule. See [Styling](./guide.md#styling).
 - Headings, code blocks and every textblock outside the allowlist ignore Tab. The extension leaves the key alone there, so the browser moves focus out of the editor. Shift-Tab with no indent to remove does the same. Add one rule for each textblock and parent you need.
-- In a list item, Tab sinks the item and Shift-Tab lifts it. The first item of any list, nested or not, cannot sink, and Tab does nothing there. A `{ textblock: 'paragraph', parent: 'listItem' }` rule makes Tab insert a literal indent there. Items that can sink still sink with the rule present. Shift-Tab still lifts the item and keeps the indent, so call `editor.commands.outdent()` from a toolbar button instead. Task items need their own rule, `{ textblock: 'paragraph', parent: 'taskItem' }`. See [List item paragraphs](#allowedindentcontexts).
+- In a list item, Tab sinks the item and Shift-Tab lifts it. In a table cell, a first item moves to the next cell. Outside a table, Tab stays in the editor with no sink. Press Escape and then Tab to leave. A `{ textblock: 'paragraph', parent: 'listItem' }` rule makes Tab insert a literal indent there. Items that can sink still sink with the rule present. Shift-Tab still lifts the item and keeps the indent, so call `editor.commands.outdent()` from a toolbar button instead. Task items need their own rule, `{ textblock: 'paragraph', parent: 'taskItem' }`. See [List item paragraphs](#allowedindentcontexts).
 - `configure({ allowedIndentContexts })` replaces the default allowlist instead of merging into it. Passing one rule drops both defaults, so list every rule you keep.
 - Tab in a table cell never inserts an indent, whatever your allowlist holds. `@tiptap/extension-table` binds Tab at priority `100` and claims the key. It moves to the next cell, and in the last cell it adds a row. Call `editor.commands.indent()` from a toolbar button instead. The command needs a `{ textblock: 'paragraph', parent: 'tableCell' }` rule, and a `tableHeader` rule for header cells. Without them it returns `false`.
 - `CodeBlock` with `enableTabIndentation: true` inserts its own spaces, not `indentChars`. It binds Tab at priority `100`, and it sizes the indent from its own `tabSize`. To use `indentChars` there, keep the option `false` and add a `codeBlock` rule. For a top-level code block, that rule is `{ textblock: 'codeBlock', parent: 'doc' }`.
@@ -149,8 +160,8 @@ Four named exports, and nothing else:
 
 - **Extension** — `Indent`. Its registered name is `'indent'`. `editor.extensionManager` looks it up under that name, and a preset excludes it by that name.
 - **Types** — `IndentOptions` (the resolved option object) and `IndentContextRule` (`{ textblock: string; parent: string }`).
-- **Function** — `restoreLineSelection(before, tr)`. `before` holds the `doc` and `selection` from before a change. It puts the selection on the same line and offset in `tr`, for a change that keeps every line in order.
+- **Function** — `restoreLineSelection(before, tr)` (upcoming `2.5.0`). `before` holds the `doc` and `selection` from before a change. It keeps the selection on the same line and offset in `tr`.
 
-`indent` and `outdent` are declared on the Tiptap `Commands` interface. So `editor.commands.indent()` and `editor.chain().indent()` type-check after the import.
+`indent`, `outdent`, `indentListItems`, `outdentListItems`, and `outdentEmptyListItem` are declared on the Tiptap `Commands` interface. So `editor.commands.*` and `editor.chain().*` type-check after the import.
 
 `IndentContext` is not exported from the package root.

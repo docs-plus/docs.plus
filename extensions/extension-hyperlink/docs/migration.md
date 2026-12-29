@@ -2,8 +2,15 @@
 
 Part of the [`@docs.plus/extension-hyperlink` README](../README.md).
 
+- [Upcoming (unreleased)](#upcoming-unreleased)
 - [Migrating from 2.2 to 2.3](#migrating-from-22-to-23)
 - [Migrating from 1.x](#migrating-from-1x)
+
+## Upcoming (unreleased)
+
+Not published on npm yet. The current npm `latest` release is `2.4.0`.
+
+- **`buildPreviewOptionsFromAnchor` returns `nodePos: -1` for a lost link.** It no longer falls back to the caller's passed `nodePos`. This stops preview or edit popovers from targeting a different link with the same URL after a co-editor removes the original link. Check any custom caller that assumes `nodePos` is always non-negative.
 
 ## Migrating from 2.2 to 2.3
 

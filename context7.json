@@ -40,9 +40,10 @@
     "With extension-mermaid, import @docs.plus/extension-mermaid/styles.css. Without it, Pele's own error text shows and the diagram dims while the source has a mistake.",
     "In extension-mermaid, a host addNodeView for codeBlock replaces the diagram view. Call mermaidNodeView(editor) inside that addNodeView to keep diagrams. In development the console warns once.",
     "extension-indent, extension-inline-code and extension-placeholder ship no CSS. extension-placeholder renders nothing until the host adds the CSS rule from its README.",
+    "In extension-indent, a priority 101 list sub-extension keeps Tab inside lists; press Escape then Tab to leave. Outside lists, Indent runs at priority 25, after tables.",
     "A docs.plus document is a tree of headings. One heading id serves the table of contents, the Heading Chatroom and the URL. Never write a heading id into stored content.",
     "Durable persistence is eventual. The collaboration server debounces a save for 10 seconds idle, or 60 seconds while typing continues.",
-    "A BullMQ worker writes the version row and publishes `document:saved`. The editor status chip is a local 300 ms timer, not a durable acknowledgement.",
+    "A BullMQ worker writes the version row and publishes `document:saved`. After 300 ms synced, the chip still shows Saving until `document:saved` marks All changes saved.",
     "Private is owner-only. A signed-in stranger is denied and an anonymous visitor must sign in. An open document has no owner, so it cannot be made private.",
     "docs.plus has no AI model inside the editor, no tracked changes and no page layout. AI apps such as Claude and ChatGPT connect through the docs.plus MCP connector (see docs/mcp).",
     "Do not generate examples implying an in-editor AI, tracked changes or page layout."

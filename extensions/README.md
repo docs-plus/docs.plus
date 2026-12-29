@@ -64,7 +64,7 @@ Three of these entries are required, not optional: two packages replace a Starte
 - **Inline code + StarterKit — required.** `StarterKit.configure({ code: false })`. Both marks render `<code>` and both bind `Mod-e`.
 - **Placeholder + the Tiptap built-in — required.** Remove the built-in from the extensions array. Both register the name `placeholder`, so both decorate the document.
 - **Hyperlink + hypermultimedia.** `Hyperlink.configure({ shouldAutoLink: (url) => !isMediaUrl(url) })`, so a pasted media URL becomes a media node instead of a link. `isMediaUrl` matches every provider whatever the kit configuration holds, so compose the veto from the per-provider validators when you disable providers. Each package also owns its own popover controller, so opening a popover in one never dismisses the popover of the other.
-- **Indent + lists and tables.** `@tiptap/extension-list` and `@tiptap/extension-table` bind Tab at the Tiptap default `priority: 100`. `extension-indent` registers at `25`, so it sees Tab last, and literal indent runs only where list and table both return `false`.
+- **Indent + lists and tables.** `@tiptap/extension-list` and `@tiptap/extension-table` bind Tab at `priority: 100`. `extension-indent` adds a list sub-extension at `priority: 101`, so list keys run first. Outside lists, `extension-indent` runs at `priority: 25`, after tables.
 
 ## Using these packages with AI coding agents
 

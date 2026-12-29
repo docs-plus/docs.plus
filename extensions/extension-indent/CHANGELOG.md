@@ -6,21 +6,21 @@ All notable changes to `@docs.plus/extension-indent` are documented here. The fo
 
 ### Added
 
-- `indentListItems()`, `outdentListItems()` and `outdentEmptyListItem()` commands.
-- `restoreLineSelection(before, tr)` export. It keeps a selection on the same line after a change that rebuilds nodes but keeps the line order.
+- `indentListItems()`, `outdentListItems()` and `outdentEmptyListItem()` commands ([#940](https://github.com/docs-plus/docs.plus/issues/940), [#942](https://github.com/docs-plus/docs.plus/issues/942)).
+- `restoreLineSelection(before, tr)` export. It keeps a selection on the same line after a change that rebuilds nodes but keeps the line order ([#940](https://github.com/docs-plus/docs.plus/issues/940)).
 
 ### Changed
 
-- `Tab` in a list item now stays in the editor, also on a first item. Press Escape and then `Tab` to move focus out.
+- `Tab` in a list item now stays in the editor, also on a first item. Press Escape and then `Tab` to move focus out ([#940](https://github.com/docs-plus/docs.plus/issues/940)).
 
 ### Fixed
 
-- `Tab` and `Shift-Tab` inside a table cell now sink and lift list items. A first item and a top-level item still move between cells.
-- `Enter` on an empty nested item now gives an item of the parent list, not a line with no marker.
-- `Backspace` at the start of a nested item of another kind now lifts it into the parent list. It takes the type of the parent item, so a task loses its checkbox.
-- `Shift-Tab` over a selection no longer lifts a parent item whose first line was not selected.
-- A range that reaches several items now keeps its selection after `Tab` and `Shift-Tab`.
-- `Tab` in a task list with `TaskItem` `nested: false` no longer throws `TransformError`.
+- `Tab` and `Shift-Tab` inside a table cell now sink and lift list items. A first item and a top-level item still move between cells ([#940](https://github.com/docs-plus/docs.plus/issues/940)).
+- `Enter` on an empty nested item now gives an item of the parent list, not a line with no marker ([#940](https://github.com/docs-plus/docs.plus/issues/940)).
+- `Backspace` at the start of a nested item of another kind now lifts it into the parent list. It takes the type of the parent item, so a task loses its checkbox ([#940](https://github.com/docs-plus/docs.plus/issues/940)).
+- `Shift-Tab` over a selection no longer lifts a parent item whose first line was not selected ([#940](https://github.com/docs-plus/docs.plus/issues/940), [#942](https://github.com/docs-plus/docs.plus/issues/942)).
+- A range that reaches several items now keeps its selection after `Tab` and `Shift-Tab` ([#940](https://github.com/docs-plus/docs.plus/issues/940), [#942](https://github.com/docs-plus/docs.plus/issues/942)).
+- `Tab` in a task list with `TaskItem` `nested: false` no longer throws `TransformError` ([#940](https://github.com/docs-plus/docs.plus/issues/940)).
 
 ## [2.4.0] — 2026-12-11
 

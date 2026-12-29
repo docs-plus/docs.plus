@@ -64,11 +64,11 @@ Read these before you start. Each one has caught somebody.
 
 **Local disk storage does not work in production.** The template stores uploads on local disk. The REST API runs two replicas with no shared volume, so an upload lands in one container and disappears on the next deploy. Next step: configure object storage before you let anybody upload. [Template values to fix before you deploy](configuration.md#template-values-to-fix-before-you-deploy) names the value to change.
 
-**The Traefik hostnames are hard-coded.** Eight label lines in `docker-compose.prod.yml` name `docs.plus`, `prodback.docs.plus`, and `admin.docs.plus`. The webapp line also names the alias `new.docs.plus`. No environment variable covers them. The shipped Traefik folder also routes `tiny.docs.plus`, `ws.tiny.docs.plus` (`dynamic/tiny.yml`), and `www.docs.plus` (`dynamic/redirects.yml`). Next step: edit those eight lines to your own domains, delete the alias, and remove `tiny.yml` and `redirects.yml`, or nothing routes cleanly. [Install, step 4](install.md#4-point-your-domains-at-the-server) has every step.
+**The Traefik hostnames are hard-coded.** Nine label lines in `docker-compose.prod.yml` name `docs.plus`, `prodback.docs.plus`, and `admin.docs.plus`. The webapp line also names the alias `new.docs.plus`. No environment variable covers them. The shipped Traefik folder also routes `tiny.docs.plus`, `ws.tiny.docs.plus` (`dynamic/tiny.yml`), and `www.docs.plus` (`dynamic/redirects.yml`). Next step: edit those nine lines to your own domains, delete the alias, and remove `tiny.yml` and `redirects.yml`, or nothing routes cleanly. [Install, step 4](install.md#4-point-your-domains-at-the-server) has every step.
 
 **Values starting with `NEXT_PUBLIC_` are build arguments, not runtime settings.** Changing one in your environment file does nothing until you rebuild the images. Next step: set them correctly before `make build`.
 
-**Supabase SQL is applied by hand.** The files are under `packages/supabase/scripts/`, and there is no deploy pipeline. Order matters. Next step: follow the order in [Install](install.md), and skip the three files that are not schema.
+**Supabase SQL is applied by hand.** The files are under `packages/supabase/scripts/`, and there is no deploy pipeline. Order matters. Next step: follow the order in [Install](install.md), and skip the four files that are not schema.
 
 ## Back up your data
 

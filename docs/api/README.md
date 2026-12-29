@@ -73,7 +73,7 @@ Three route groups still answer with older shapes:
 
 - `{ "error": "..." }` from the email handlers, the admin routes' auth check, an upload with no file, and a media file read.
 - `{ "success": false, "code": "...", "message": "..." }` from `/api/metadata`, with `code` and `message` at the top level.
-- The email `send-*` and `bounce` successes, which carry their own fields with no `data` wrapper.
+- The email `bounce` success body, which carries its own fields with no `data` wrapper.
 
 Next step: read the [response envelope](../../apps/hocuspocus.server/API.md#response-envelope) section of `apps/hocuspocus.server/API.md` before you write a client that parses errors.
 
@@ -102,25 +102,29 @@ A `422` on a content write usually means a contract rule, not a malformed body. 
 
 ## Rate limiting
 
-Five shared IP limiters cover most requests except `/health`, `/health/*` and a verified `/api/mcp` call, alongside three route-specific limiters added for Markdown reads, duplication, and redirect lookups.
+Edge IP limiters cover most requests except `/health`, `/health/*`, `/api/admin/*`, `POST /api/web-vitals`, and verified `/api/mcp` calls. Dedicated route limiters cover document sharing, slugs, admin, and Web Vitals.
 
 - The global limit is [`RATE_LIMIT_MAX`](../../apps/hocuspocus.server/ENV.md#security) requests per 15 minutes, and the code default is `100`. Your server may set another value, so read `X-RateLimit-Limit` rather than assume 100.
-- Public media reads have their own budget, ten times the global one. It covers every `GET` under `/api/plugins/hypermultimedia/`.
-- Favicons have their own budget, ten times the global one. It covers every request to `/api/metadata/icon`.
-- Link previews have their own budget, ten times the global one. It covers every request to `/api/metadata`, `/api/metadata/image` and `/api/metadata/archive`.
-- The social card has its own budget, four times the global one. It covers every request to `/api/documents/:documentId/card.png`, so crawlers never spend a reader's budget.
-- Dedicated route limiters cover `GET /api/documents/:slug/markdown` (`60` requests per minute per IP), `POST /api/documents/:documentId/duplicate` (`10` requests per 15 minutes per user), and `GET /api/connected-apps/clients/:clientId/redirects` (`30` requests per minute per user).
-- Fail-closed invite limiters return `503` when Redis is unavailable: `preview` (`30/min/IP`), `redeem` (`10/min/user`), `reset` (`10/hr/doc`), `email` (`30` recipients `/hr/caller`), and `resend` (`1/5 min/invite`).
-- `POST /api/web-vitals` enforces `30` beacons per minute per IP (`204` on drop), failing closed on Redis outages and falling back to a bounded in-memory limiter when Redis is unconfigured.
-- Every other route spends from the global budget, and that includes the upload `POST` on the same media path.
-- An `/api/mcp` call with an accepted OAuth token spends no global budget. Its tool calls spend a per-person budget instead (see the [MCP reference](../mcp/reference.md)). A request without an accepted token still spends it. When an address has no budget left, every `/api/mcp` call from it gets a `429`, an accepted one too.
-- The media, favicon, link-preview and card multipliers are fixed in the source. No environment variable changes them.
-- All five limiters key on the client address alone. The user agent is not part of it.
+- Public media reads (`GET /api/plugins/hypermultimedia/*`), favicons (`/api/metadata/icon`), and link previews (`/api/metadata`, `/api/metadata/image`, `/api/metadata/archive`) each get ten times the global budget.
+- The social card (`/api/documents/:documentId/card.png`) gets four times the global budget, so crawlers never spend a reader's budget.
+- Public Markdown reads (`GET /api/documents/:slug/markdown`) get `60/min/IP` (`doc-markdown`).
+- Email edge routes get separate IP buckets: `email-webhook` (`120/min/IP`), `email-unsubscribe` (`30/min/IP`), and `email-validate` (`10/min/IP` on `POST /api/email/validate`).
+- Per-user route limiters cover `POST /api/documents/:documentId/duplicate` (`doc-duplicate`, `10/15 min/user`), `GET /api/documents/:documentId/slug/check` (`doc-slug-check`, `60/min/user`), `PUT /api/documents/:documentId/slug` (`doc-slug-rename`, `10/hr/user`), and `GET /api/connected-apps/clients/:clientId/redirects` (`mcp-client-redirects`, `30/min/user`).
+- Fail-closed sharing limiters return `503` when Redis is unavailable.
+  - `preview` (`30/min/IP`), `redeem` (`10/min/user`), and `reset` (`10/hr/doc`).
+  - `email` (`30` recipients `/hr/caller`) and `resend` (`1/5 min/invite`).
+  - `access-requests` (`10/hr/user`) and `ownership-transfer` (`5/hr/user`).
+- Admin routes (`/api/admin/*`) enforce `rl-admin-read` (`300/15 min/admin`) and `rl-admin-write` (`60/15 min/admin`, fails closed in production). `rl-admin-resend` allows `5/15 min/admin` and fails closed. `rl-admin-auth-fail` allows `60/15 min/IP` for failed auth only; valid calls spend zero points.
+- `POST /api/web-vitals` enforces `30` beacons per minute per IP (`204` on drop). It fails closed on Redis outages and uses a bounded in-memory limiter when Redis is unconfigured.
+- Every other route spends from the global budget, including upload `POST` calls on the media path.
+- A verified `/api/mcp` call skips the global budget and spends a per-person budget (see [MCP reference](../mcp/reference.md)). A request without an accepted token still spends the global budget. A Supabase Auth outage (`503`) on `/api/mcp` charges `mcp-auth-503` (`100/min/IP`) instead.
+- The media, favicon, link-preview, and card multipliers are fixed in source. No environment variable changes them.
+- All IP limiters key on the client address alone. The user agent is not part of the key.
 - There is no separate allowance for a service-role caller.
 
 Every response that a limiter charges carries `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset`. A `429` also carries `Retry-After`, in seconds.
 
-Two behaviours to plan for. A request that arrives with neither `x-forwarded-for` nor `x-real-ip` skips the five shared IP limiters, which is why a direct local call is never limited. When Redis is unavailable, those shared IP limiters fail open, while admin mutations, invite routes, and `POST /api/web-vitals` fail closed.
+Two behaviours to plan for. A request with neither `x-forwarded-for` nor `x-real-ip` skips IP limiters, so direct local calls are not limited. When Redis is unavailable, edge IP limiters, `rl-admin-read`, and `rl-admin-auth-fail` fail open. Admin mutations, admin resend, sharing/invite/access-request/ownership-transfer limiters, and `POST /api/web-vitals` fail closed.
 
 The limit is low for bulk work. Next step: prefer one large write over many small ones, and read [Quickstart](quickstart.md) before importing.
 
