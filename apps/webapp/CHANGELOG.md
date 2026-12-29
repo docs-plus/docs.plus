@@ -111,6 +111,7 @@ plus the house order in [`RELEASE_POLICY.md`](../../RELEASE_POLICY.md).
 - Fixes submenu arrow keys and `Escape` focus (`ui/ContextMenu.tsx`), and keeps tall dropdown menus on the screen (`ui/DropdownMenu.tsx`).
 - Lets **Details** take keyboard focus the first time it opens (`PanelSurfaceSkeleton.tsx`).
 - Stops **Edit link** and **Remove link** from changing another link with the same address (`@docs.plus/extension-hyperlink`) ([#948](https://github.com/docs-plus/docs.plus/issues/948)).
+- Lets `Backspace` and `Delete` remove the last letter of a link that shows an icon (`@docs.plus/extension-hyperlink`) ([#983](https://github.com/docs-plus/docs.plus/issues/983)).
 - Hides the typed-address row in the link box until the address is complete.
 - Opens the phone media sheet for an uploaded file, which had no media id (`uploadMediaFile.ts`).
 - Waits up to `2,000 ms` for pending local Yjs updates via `beforeFetch` (`waitForProviderSync`) in `documentActions.ts` and `services/documentOperations/index.ts` before requesting export. Invokes `pickExportTarget` synchronously first so save pickers keep user activation and cancels skip waiting. Removes the stopgap `"Your last few seconds of typing may be missing."` note from `DocumentTitleMenu.tsx` and `DocumentActionsSheet.tsx` ([#967](https://github.com/docs-plus/docs.plus/issues/967)).

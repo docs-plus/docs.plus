@@ -31,6 +31,10 @@ The extension's major version tracks the docs.plus product line. `1.x` correspon
 - A host click handler that runs first and returns `false` no longer blocks the preview ([#980](https://github.com/docs-plus/docs.plus/issues/980)).
 - `Backspace` and `Delete` can remove the last letter of a link that shows a `linkIcon`. Before, the letter came back ([#983](https://github.com/docs-plus/docs.plus/issues/983)).
 
+### Documentation
+
+- The migration guide names two click changes to check: a host click handler that returns `false`, and a read-only node view that stops click propagation.
+
 ### Internal
 
 - Raised `starterKitAppGz` in `scripts/bench/bytes-budget.json` from `26,040 B` to `26,600 B`. The co-editor popover fixes had already passed the old limit, and the #980 and #983 fixes add 9 B.

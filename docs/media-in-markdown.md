@@ -43,6 +43,8 @@ When the URL does not match the name, docs.plus imports a picture instead.
 
 For `video` and `audio`, the URL must end in the file extension. Before the extension, the path may hold only letters, digits, `_`, `-` and `/`. So `clip.mp4?token=1` and `/v1.2/clip.mp4` import as a picture.
 
+A player always gets its own line. When you write one inside a sentence, docs.plus puts the text before it and after it in separate paragraphs. A picture stays in its sentence.
+
 ## Add a caption
 
 Put the caption in quotes after the URL. It works on a picture and on every player:

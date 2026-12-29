@@ -4,8 +4,19 @@ Part of the [`@docs.plus/extension-hypermultimedia` README](../README.md).
 
 Pick the section for the version you upgrade from:
 
+- [Upgrading from 2.4.0](#upgrading-from-240) to 2.5.0. A minor release: nothing was removed, but Markdown import gives a different document.
 - [Upgrading from 2.2.0](#upgrading-from-220) to 2.3.0. A minor release: nothing was removed, but the Markdown and HTML output changed.
 - [Migrating from 1.x](#migrating-from-1x) to 2.0.0. A major release: node types and exports were renamed.
+
+## Upgrading from 2.4.0
+
+Version 2.5.0 removes no export and no option. Stored JSON and Yjs documents need no migration. Markdown export is unchanged. Markdown import changes in three ways ([#981](https://github.com/docs-plus/docs.plus/issues/981)):
+
+- **Media leaves the text around it.** `before ![youtube](…) after` now gives a paragraph, a `youtube` node and a paragraph. Before, the `youtube` node sat inside one paragraph, which the schema forbids. Update any test or code that reads the old shape. [Media beside other content](./paste-and-import.md#media-beside-other-content) lists each case.
+- **`insertContent` no longer throws for such Markdown**, except in the cases that the [Caveats](./api.md#caveats) name.
+- **`editor.markdown.instance` gives one `hm_media_document` token** when the source holds `![`. Code that reads its tokens must look inside that token.
+
+Check documents that you imported with an older version in a collaborative editor. A paragraph that held media can be gone, with its text. This release cannot bring it back.
 
 ## Upgrading from 2.2.0
 
