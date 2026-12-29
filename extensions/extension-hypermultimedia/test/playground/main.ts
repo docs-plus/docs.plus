@@ -21,14 +21,19 @@ const element = setupPlayground({
 const params = new URLSearchParams(window.location.search)
 const loadingShell = params.get('loadingShell') !== 'false'
 const lazyMedia = params.get('lazy') === 'true'
-const lazyEmbedOption = lazyMedia
-  ? {
-      HTMLAttributes: {
+const configuredEmbedTitle = params.get('iframeTitle')?.trim()
+const embedHTMLAttributes = {
+  ...(lazyMedia
+    ? {
         loading: 'lazy',
         'data-disabled-flag': false,
         onclick: 'alert(1)'
       }
-    }
+    : {}),
+  ...(configuredEmbedTitle ? { title: configuredEmbedTitle } : {})
+}
+const lazyEmbedOption = Object.keys(embedHTMLAttributes).length
+  ? { HTMLAttributes: embedHTMLAttributes }
   : true
 const lazyHtmlMediaOption = lazyMedia
   ? {

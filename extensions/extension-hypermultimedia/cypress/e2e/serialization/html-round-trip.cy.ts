@@ -169,6 +169,51 @@ describe('HTML copy/paste round-trip (getHTML → setContent)', () => {
     cy.get('#editor iframe').should('have.attr', 'src').and('include', 'loom.com/embed')
   })
 
+  it('gives every iframe embed a provider title in the live DOM and HTML export', () => {
+    const providers = [
+      ['youtube', 'YouTube'],
+      ['vimeo', 'Vimeo'],
+      ['soundcloud', 'SoundCloud'],
+      ['spotify', 'Spotify'],
+      ['loom', 'Loom']
+    ] as const
+
+    for (const [node, provider] of providers) {
+      insertMediaNode(node)
+      cy.get('#editor iframe').should('have.attr', 'title', `${provider} video`)
+      cy.getEditor().then((editor) => {
+        expect(editor.getHTML()).to.contain(`title="${provider} video"`)
+      })
+      cy.setEditorContent('<p></p>')
+    }
+  })
+
+  it('uses a caption and host title for accessibility while keeping Vimeo title option separate', () => {
+    insertMediaNode('youtube')
+    setCaption('youtube', 'Talk introduction')
+    cy.get('#editor iframe').should('have.attr', 'title', 'Talk introduction')
+    cy.getEditor().then((editor) => {
+      expect(editor.getHTML()).to.contain('title="Talk introduction"')
+    })
+
+    cy.visitPlayground('iframeTitle=Custom%20player')
+    cy.getEditor().then((editor) => {
+      editor.commands.setVimeo({ src: FIXTURES.vimeo, title: false })
+    })
+    cy.get('#editor iframe')
+      .should('have.attr', 'title', 'Custom player')
+      .and('have.attr', 'src')
+      .and('include', 'title=0')
+      .and('not.include', 'title="false"')
+    cy.getEditor().then((editor) => {
+      const html = editor.getHTML()
+      expect(html).to.contain('title="Custom player"')
+      expect(html).to.not.contain('title="false"')
+      editor.commands.setContent(html)
+    })
+    cy.nodeAttr('vimeo', 'title').should('eq', false)
+  })
+
   it('round-trips x and keeps the normalized status URL', () => {
     insertMediaNode('x')
     cy.nodeCount('x').should('eq', 1)
