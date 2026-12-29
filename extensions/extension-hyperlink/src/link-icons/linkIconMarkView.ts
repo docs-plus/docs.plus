@@ -63,7 +63,11 @@ export function linkIconMarkView(linkIcon?: LinkIconResolver): MarkViewRenderer 
     // Move stray text into contentDOM. insertBefore resets a caret inside it (DOM remove steps), so put it back.
     const sweep = () => {
       if (!hole.isConnected) return
-      if (contentDOM.parentNode !== hole) hole.append(contentDOM) // a native edit removed the span
+      if (contentDOM.parentNode !== hole) {
+        // Chrome deletes the last letter by removing the span with the letter still inside.
+        contentDOM.replaceChildren()
+        hole.append(contentDOM)
+      }
       const ds = (view.root as Document).getSelection()
       let a = ds?.anchorNode,
         ao = ds?.anchorOffset ?? 0,

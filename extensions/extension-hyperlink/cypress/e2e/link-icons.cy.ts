@@ -164,6 +164,25 @@ describe('link icons — linkIcon option (icons=element)', () => {
     cy.get('#editor a').should('have.text', 'id')
   })
 
+  ;(['Backspace', 'Delete'] as const).forEach((key) => {
+    it(`removes the last letter of a link with ${key}, and undo brings it back (#983)`, () => {
+      cy.getEditor().then((editor) => {
+        const html = '<p>pre <a href="https://a.example">m</a> post</p>'
+        editor.chain().setMeta('addToHistory', false).setContent(html).run()
+        const { from, to } = linkRange(editor)
+        pressAt(key === 'Delete' ? from : to, key)
+      })
+      docText().should('eq', 'pre  post')
+      cy.get('#editor a').should('not.exist')
+      cy.getEditor().then((editor) => {
+        editor.commands.undo()
+      })
+      docText().should('eq', 'pre m post')
+      cy.get(ICON).should('have.length', 1)
+      cy.get('#editor a').should('have.text', 'm')
+    })
+  })
+
   const orderFixtures = [
     { name: 'a block-start link', html: BLOCK_START, text: 'xyzmid post' },
     { name: 'a mid-paragraph link', html: MID, text: 'pre xyzmid post' }
