@@ -22,7 +22,7 @@ A user token can go in `Authorization: Bearer <jwt>` or in a `token` header. Bot
 
 ## Keep the service-role key on a server
 
-On the routes it can call, the service-role key passes every document, public and private. The slug read is the one exception: see [Private documents are owner-only](#private-documents-are-owner-only). The key is not scoped, and it cannot be narrowed. Treat it the way you treat a database password.
+On the routes it can call, the service-role key passes every document, public and private. The slug read is the one exception: see [Invite only documents admit the owner and active grantees](#invite-only-documents-admit-the-owner-and-active-grantees). The key is not scoped, and it cannot be narrowed. Treat it the way you treat a database password.
 
 Never ship it to a browser, a mobile application, or any client you do not control. Next step: put every service-role call behind your own backend, and let your backend hold the key.
 
