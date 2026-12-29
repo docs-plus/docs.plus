@@ -27,6 +27,7 @@ description: Publish or cut a release of the @docs.plus/extension-* packages —
   1. Copy the repo outside the working tree. Raise every Tiptap and ProseMirror pin to the npm versions together, and drop the `@tiptap/core` and `@tiptap/extension-list` patches. Then run all six browser suites. A mix of old and new ProseMirror packages gives false failures.
   2. Pack the six packages, install them with npm in an empty project, and click a link in Chrome.
 - **After `bun publish`, check npm through the registry, not by hand-built URLs.** `dist-tags.latest` updates within about a minute, but the tarball can answer 404 on the CDN for about three more minutes. Read `versions[X].dist.tarball` from `https://registry.npmjs.org/@docs.plus%2F<pkg>` and wait for a 200 before you inspect the published files.
+- **The Extension Lab shows the published packages, so update it after each publish.** Its code is in the repo `HMarzban/tiptap-editor-demo`, and it installs from npm, not from this workspace. Raise the six versions there, run `bun install` and `bun run ci`, and try the changed features. A push to its `main` deploys it. Its example files are copied by users and AI agents, so change them when an option they use changes. Link to a package as `https://lab.docs.plus/<extension>/`, for example `https://lab.docs.plus/hyperlink/`.
 - `prepublishOnly` runs `release-preflight`; it asserts:
   - publisher user-agent is `bun/*`;
   - every `dist/...` path in the consumer's `exports` map exists on disk;
