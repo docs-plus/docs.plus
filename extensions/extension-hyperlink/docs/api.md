@@ -30,12 +30,14 @@ These option shapes need an example:
 ```ts
 Hyperlink.configure({
   protocols: ['ftp', { scheme: 'tel', optionalSlashes: true }],
-  isAllowedUri: (uri, ctx) => ctx.defaultValidate(uri) && !uri.includes('blocked.example'),
+  isAllowedUri: (uri) => URL.parse(uri, location.href)?.hostname !== 'blocked.example',
   shouldAutoLink: (uri) => !uri.startsWith('@')
 })
 ```
 
 `LinkProtocolOptions` is `{ scheme: string; optionalSlashes?: boolean }`.
+
+To block a site, compare the `hostname`, not the whole URL text. A text search such as `uri.includes('blocked.example')` misses `https://BLOCKED.example/`. It also blocks a good link that only names the site in its query. The rule above matches one host. Add a check for `.blocked.example` at the end of the `hostname` to block its subdomains too.
 
 ### `validate` vs `isAllowedUri`
 
