@@ -1,4 +1,3 @@
-import { blockStyleLabel, readBlockStyle } from '@components/TipTap/block-style/blockStyle'
 import useReRenderOnEditorTransaction from '@hooks/useReRenderOnEditorTransaction'
 import { Icons } from '@icons'
 import { selectPadOwnsKeyboard, useChatWindowsStore, useSheetStore, useStore } from '@stores'
@@ -8,6 +7,7 @@ import React, { useEffect, useRef, useState } from 'react'
 
 import ToolbarButton from '../ToolbarButton'
 import FormatSelection from './FormatSelection'
+import HeadingSelection from './HeadingSelection'
 
 const FORMAT_PANEL_ID = 'mobile-format-panel'
 
@@ -42,15 +42,10 @@ const ToolbarMobile = () => {
 
   if (!editor || !isEditable || !isKeyboardOpen || !padOwnsKeyboard) return null
 
-  const blockStyle = readBlockStyle(editor)
-  const isTitle = blockStyle.kind === 'title'
-  // The full name does not fit the 112px picker.
-  const blockStyleName = isTitle ? 'Title' : blockStyleLabel(blockStyle)
-
   // The keyboard closes; the sheet brings edit mode back at the same selection.
-  const openEditorSheet = (sheet: 'blockStyle' | 'insert') => {
+  const openInsertSheet = () => {
     releasePadEditMode()
-    useSheetStore.getState().openSheet(sheet, { editor })
+    useSheetStore.getState().openSheet('insert', { editor })
   }
 
   const toggleFormatSelection = (event: React.TouchEvent | React.MouseEvent) => {
@@ -97,20 +92,8 @@ const ToolbarMobile = () => {
       />
       <div
         ref={mainRowRef}
-        className="tiptap-toolbar-mobile__main bg-base-100 relative z-10 flex h-14 items-center justify-around gap-1">
-        <ToolbarButton
-          shape={null}
-          aria-label={`Block style: ${blockStyleName}`}
-          aria-haspopup="dialog"
-          disabled={isTitle}
-          className="h-11 min-h-11 w-28 touch-manipulation gap-1 px-0 text-sm font-medium [--btn-rest-fg:var(--color-base-content)]"
-          onPress={(e) => {
-            e.stopPropagation()
-            openEditorSheet('blockStyle')
-          }}>
-          <span className="truncate">{blockStyleName}</span>
-          <Icons.chevronDown size={14} className="shrink-0" aria-hidden />
-        </ToolbarButton>
+        className="tiptap-toolbar-mobile__main bg-base-100 relative z-10 flex h-14 items-center justify-around">
+        <HeadingSelection editor={editor} />
 
         <ToolbarButton
           aria-label="Text formatting"
@@ -150,7 +133,7 @@ const ToolbarMobile = () => {
           className={MAIN_ROW_BTN}
           onPress={(e) => {
             e.stopPropagation()
-            openEditorSheet('insert')
+            openInsertSheet()
           }}>
           <Icons.plus size={20} className="stroke-[1.75]" />
         </ToolbarButton>

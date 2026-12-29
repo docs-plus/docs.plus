@@ -99,11 +99,6 @@ const SlashMenuSheet = dynamic(() => import('./TipTap/slash/SlashMenuSheet'), {
   loading: (p) => <ChunkLoadFallback {...p} skeleton={<SheetBodySkeleton />} />
 })
 
-const BlockStyleSheet = dynamic(() => import('./TipTap/toolbar/mobile/BlockStyleSheet'), {
-  ssr: false,
-  loading: (p) => <ChunkLoadFallback {...p} skeleton={<SheetBodySkeleton />} />
-})
-
 const InsertSheet = dynamic(() => import('./TipTap/toolbar/mobile/InsertSheet'), {
   ssr: false,
   loading: (p) => <ChunkLoadFallback {...p} skeleton={<SheetBodySkeleton />} />
@@ -241,13 +236,6 @@ const SHEETS: { [K in keyof SheetDataMap]: SheetEntry<K> } = {
     // The query is typed in the editor, so focus must stay there.
     trapFocus: false,
     render: (data) => <SlashMenuSheet data={data} />
-  },
-  blockStyle: {
-    id: 'block_style_sheet',
-    ariaLabel: 'Block style',
-    detent: 'content',
-    contentDrag: false,
-    render: (data) => <BlockStyleSheet data={data} />
   },
   insert: {
     id: 'insert_sheet',

@@ -61,10 +61,6 @@ export interface SheetDataMap {
   slashMenu: {
     editor: Editor
   }
-  /** Phone Block style list, opened from the keyboard bar. */
-  blockStyle: {
-    editor: Editor
-  }
   /** Phone Insert list: Media, Table, Divider, Diagram. */
   insert: {
     editor: Editor

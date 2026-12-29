@@ -64,10 +64,36 @@ export function readBlockStyle(editor: Editor): BlockStyle {
   return blockStyleOf(isTitleSelected(editor), $from.parent.type.name, $from.parent.attrs)
 }
 
+export function headingStepHonesty(style: BlockStyle): {
+  canStepDown: boolean
+  canStepUp: boolean
+} {
+  if (style.kind !== 'heading') return { canStepDown: false, canStepUp: false }
+  return {
+    canStepDown: style.level > 1,
+    canStepUp: style.level < 6
+  }
+}
+
 export function applyBlockStyle(editor: Editor, next: BlockStyleApply): boolean {
   if (isTitleSelected(editor)) return false
   if (next.kind === 'heading') {
     return editor.chain().focus().setHeading({ level: next.level }).run()
   }
   return editor.commands.setParagraphStyle(next.kind === 'subtitle' ? 'subtitle' : 'normal')
+}
+
+export function stepHeadingLevel(editor: Editor, delta: number): boolean {
+  const style = readBlockStyle(editor)
+  if (style.kind !== 'heading') return false
+  const next = style.level + delta
+  if (!isHeadingLevel(next)) return false
+  return applyBlockStyle(editor, { kind: 'heading', level: next })
+}
+
+export function toggleHeadingParagraph(editor: Editor, rememberedLevel: HeadingLevel): boolean {
+  const style = readBlockStyle(editor)
+  if (style.kind === 'title') return false
+  if (style.kind === 'heading') return applyBlockStyle(editor, { kind: 'normal' })
+  return applyBlockStyle(editor, { kind: 'heading', level: rememberedLevel })
 }

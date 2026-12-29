@@ -1,6 +1,6 @@
 import { useStore } from '@stores'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import type { Editor } from '@tiptap/core'
+import { type Editor, Extension } from '@tiptap/core'
 
 import { ClearFormatting } from '../../clearFormatting'
 import {
@@ -8,6 +8,7 @@ import {
   cell,
   createPeer,
   destroyPeers,
+  h,
   li,
   load,
   ol,
@@ -25,6 +26,60 @@ import ToolbarMobile from './ToolbarMobile'
 
 jest.mock('@utils/supabase', () => ({ supabaseClient: {} }))
 
+/** Adds `setParagraphStyle` without duplicating StarterKit's `paragraph` node in `listHarness`. */
+const TestParagraphStyle = Extension.create({
+  name: 'testParagraphStyle',
+  addGlobalAttributes() {
+    return [{ types: ['paragraph'], attributes: { paragraphStyle: { default: null } } }]
+  },
+  addCommands() {
+    return {
+      setParagraphStyle:
+        (style: 'normal' | 'subtitle') =>
+        ({ chain, editor }) => {
+          const paragraphStyle = style === 'subtitle' ? 'subtitle' : null
+          if (editor.isActive('paragraph')) {
+            return chain().focus().updateAttributes('paragraph', { paragraphStyle }).run()
+          }
+          return chain()
+            .focus()
+            .setParagraph()
+            .updateAttributes('paragraph', { paragraphStyle })
+            .run()
+        }
+    }
+  }
+})
+
+const originalRangeGetClientRects = Range.prototype.getClientRects
+const originalRangeGetBoundingClientRect = Range.prototype.getBoundingClientRect
+
+beforeAll(() => {
+  if (!Range.prototype.getClientRects) {
+    Range.prototype.getClientRects = () =>
+      ({ length: 0, item: () => null }) as unknown as DOMRectList
+  }
+  if (!Range.prototype.getBoundingClientRect) {
+    Range.prototype.getBoundingClientRect = () =>
+      ({
+        top: 0,
+        right: 0,
+        bottom: 0,
+        left: 0,
+        width: 0,
+        height: 0,
+        x: 0,
+        y: 0,
+        toJSON: () => ({})
+      }) as DOMRect
+  }
+})
+
+afterAll(() => {
+  Range.prototype.getClientRects = originalRangeGetClientRects
+  Range.prototype.getBoundingClientRect = originalRangeGetBoundingClientRect
+})
+
 afterEach(() => {
   cleanup()
   destroyPeers()
@@ -32,8 +87,8 @@ afterEach(() => {
 
 /** The phone toolbar with the keyboard up and the format panel open. */
 const mount = (...blocks: Block[]): Editor => {
-  // The format panel also holds Clear formatting.
-  const { editor } = createPeer(undefined, [ClearFormatting])
+  // The format panel also holds Clear formatting, and HeadingSelection toggles paragraph styles.
+  const { editor } = createPeer(undefined, [ClearFormatting, TestParagraphStyle])
   load(editor, ...blocks)
   useStore.setState((state) => ({
     isKeyboardOpen: true,
@@ -123,5 +178,74 @@ describe('phone indent and outdent', () => {
     mount(ul(li('on|e'), li('two')))
 
     expect(button('Indent')).toBeDisabled()
+  })
+})
+
+describe('phone heading stepper', () => {
+  test('renders Title in one active join frame with all three buttons disabled', () => {
+    // No caret mark puts the selection in the Title line.
+    mount(p('body'))
+
+    const group = screen.getByRole('group', { name: 'Heading level' })
+    expect(group).toHaveClass('headingSelection', 'join', 'is-active')
+    expect(group.querySelectorAll('.join-item')).toHaveLength(3)
+
+    const labelBtn = button('Document title. First line. Cannot change.')
+    expect(labelBtn).toHaveTextContent('Title')
+    expect(labelBtn).toBeDisabled()
+    expect(button('Decrease heading level')).toBeDisabled()
+    expect(button('Increase heading level')).toBeDisabled()
+  })
+
+  test('renders N when idle, promotes to H1, steps levels, and remembers the last level', async () => {
+    const editor = mount(p('te|xt'))
+
+    const group = screen.getByRole('group', { name: 'Heading level' })
+    expect(group).not.toHaveClass('is-active')
+    expect(button('Block type: N. Change.')).toHaveTextContent('N')
+    expect(button('Decrease heading level')).toBeDisabled()
+    expect(button('Increase heading level')).toBeDisabled()
+
+    expect(tap('Block type: N. Change.')).toBe(true)
+    expect(show(editor)).toBe('h1"te|xt"')
+    await waitFor(() => expect(button('Block type: H1. Change.')).toBeEnabled())
+    expect(group).toHaveClass('is-active')
+    expect(button('Decrease heading level')).toBeDisabled()
+    expect(button('Increase heading level')).toBeEnabled()
+
+    expect(tap('Increase heading level')).toBe(true)
+    expect(show(editor)).toBe('h2"te|xt"')
+    await waitFor(() => expect(button('Block type: H2. Change.')).toBeEnabled())
+    expect(button('Decrease heading level')).toBeEnabled()
+
+    // Toggling off and back on restores the remembered H2 level.
+    expect(tap('Block type: H2. Change.')).toBe(true)
+    expect(show(editor)).toBe('"te|xt"')
+    await waitFor(() => expect(button('Block type: N. Change.')).toBeEnabled())
+
+    expect(tap('Block type: N. Change.')).toBe(true)
+    expect(show(editor)).toBe('h2"te|xt"')
+  })
+
+  test('mutes plus on H6 and steps down to H5 on minus', async () => {
+    const editor = mount(h(6, 'de|ep'))
+
+    expect(button('Block type: H6. Change.')).toHaveTextContent('H6')
+    expect(button('Decrease heading level')).toBeEnabled()
+    expect(button('Increase heading level')).toBeDisabled()
+
+    expect(tap('Decrease heading level')).toBe(true)
+    expect(show(editor)).toBe('h5"de|ep"')
+    await waitFor(() => expect(button('Increase heading level')).toBeEnabled())
+  })
+
+  test('keeps Text formatting, Link, Comment, and Insert on the main row without Block style', () => {
+    mount(p('te|xt'))
+
+    expect(screen.queryByRole('button', { name: /Block style/i })).toBeNull()
+    expect(button('Text formatting')).toBeEnabled()
+    expect(button('Link')).toBeEnabled()
+    expect(button('Comment')).toBeEnabled()
+    expect(button('Insert')).toBeEnabled()
   })
 })
