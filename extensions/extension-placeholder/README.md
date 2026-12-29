@@ -17,6 +17,8 @@ Tiptap placeholder extension that shows hint text in the empty textblock at the 
 
 A textblock is a node that holds inline text, such as a paragraph or a heading.
 
+Try it live in the [Extension Lab](https://lab.docs.plus/#placeholder). You can read the output and copy the code there.
+
 [![Open in StackBlitz](https://developer.stackblitz.com/img/open_in_stackblitz.svg)](https://stackblitz.com/github/docs-plus/docs.plus/tree/main/extensions/extension-placeholder/examples/vanilla?file=main.ts)
 
 ## Why use it

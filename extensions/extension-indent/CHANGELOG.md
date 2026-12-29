@@ -28,6 +28,10 @@ All notable changes to `@docs.plus/extension-indent` are documented here. The fo
 - A range that reaches several items now keeps its selection after `Tab` and `Shift-Tab` ([#940](https://github.com/docs-plus/docs.plus/issues/940), [#942](https://github.com/docs-plus/docs.plus/issues/942)).
 - `Tab` in a task list with `TaskItem` `nested: false` no longer throws `TransformError` ([#940](https://github.com/docs-plus/docs.plus/issues/940)).
 
+### Documentation
+
+- The README links to the [Extension Lab](https://lab.docs.plus/#indent), where you can try the package live.
+
 ## [2.4.0] — 2026-12-11
 
 ### Changed

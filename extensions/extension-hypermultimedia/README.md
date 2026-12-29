@@ -15,6 +15,8 @@
 
 Tiptap extension for embedding media in the editor: images, audio, video, and provider embeds (YouTube, Vimeo, SoundCloud, Spotify, X, Loom).
 
+Try it live in the [Extension Lab](https://lab.docs.plus/#hypermultimedia). You can read the output and copy the code there.
+
 [![Open in StackBlitz](https://developer.stackblitz.com/img/open_in_stackblitz.svg)](https://stackblitz.com/github/docs-plus/docs.plus/tree/main/extensions/extension-hypermultimedia/examples/vanilla?file=main.ts)
 
 ## Why use it

@@ -8,6 +8,10 @@ All notable changes to `@docs.plus/extension-placeholder` are documented here. T
 
 Aligned to docs.plus 2.5.0 family release. No behavioral changes since 2.4.0.
 
+### Documentation
+
+- The README links to the [Extension Lab](https://lab.docs.plus/#placeholder), where you can try the package live.
+
 ## [2.4.0] — 2026-12-11
 
 ### Changed

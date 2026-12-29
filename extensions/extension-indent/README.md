@@ -15,6 +15,8 @@
 
 Tiptap extension for literal indent: Tab inserts an indent string at the caret or at each selected line start, and Shift-Tab removes it. The indent is plain text in the document, not a node attribute or CSS.
 
+Try it live in the [Extension Lab](https://lab.docs.plus/#indent). You can read the output and copy the code there.
+
 [![Open in StackBlitz](https://developer.stackblitz.com/img/open_in_stackblitz.svg)](https://stackblitz.com/github/docs-plus/docs.plus/tree/main/extensions/extension-indent/examples/vanilla?file=main.ts)
 
 ## Why use it

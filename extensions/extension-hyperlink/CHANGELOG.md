@@ -33,6 +33,7 @@ The extension's major version tracks the docs.plus product line. `1.x` correspon
 
 ### Documentation
 
+- The README links to the [Extension Lab](https://lab.docs.plus/#hyperlink), where you can try the package live.
 - The migration guide names two click changes to check: a host click handler that returns `false`, and a read-only node view that stops click propagation.
 
 ### Internal
