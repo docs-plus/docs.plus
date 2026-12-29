@@ -4,6 +4,10 @@ All notable changes to `@docs.plus/extension-mermaid` are documented here. The f
 
 ## [Unreleased]
 
+## [2.5.0] — 2026-12-30
+
+Aligned to docs.plus 2.5.0 family release. No behavioral changes since 2.4.0.
+
 ### Internal
 
 - Raised `starterKitAppGz` in `scripts/bench/bytes-budget.json` from `5,330 B` to `5,346 B` to match the CI StarterKit gzip measurement after the `@tiptap/core` patch ([#723](https://github.com/docs-plus/docs.plus/issues/723)).

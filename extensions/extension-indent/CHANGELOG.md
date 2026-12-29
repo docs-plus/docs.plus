@@ -4,6 +4,12 @@ All notable changes to `@docs.plus/extension-indent` are documented here. The fo
 
 ## [Unreleased]
 
+## [2.5.0] — 2026-12-30
+
+### Highlights
+
+- List keys now stay in the list. `Tab` never leaves the editor from a list item, and list keys work inside table cells ([#940](https://github.com/docs-plus/docs.plus/issues/940)).
+
 ### Added
 
 - `indentListItems()`, `outdentListItems()` and `outdentEmptyListItem()` commands ([#940](https://github.com/docs-plus/docs.plus/issues/940), [#942](https://github.com/docs-plus/docs.plus/issues/942)).

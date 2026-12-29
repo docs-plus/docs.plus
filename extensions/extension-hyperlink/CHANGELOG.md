@@ -10,6 +10,12 @@ The extension's major version tracks the docs.plus product line. `1.x` correspon
 
 ## [Unreleased]
 
+## [2.5.0] — 2026-12-30
+
+### Highlights
+
+- A click on a link opens the preview again with `prosemirror-view` 1.45.0 and later. A fresh npm install gets such a version since 2026-12-22, so upgrade from 2.4.0 ([#980](https://github.com/docs-plus/docs.plus/issues/980)).
+
 ### Changed
 
 - `buildPreviewOptionsFromAnchor` returns `nodePos: -1` for a lost link. It no longer returns the `nodePos` that the caller passed.
@@ -20,6 +26,14 @@ The extension's major version tracks the docs.plus product line. `1.x` correspon
 - A preview or edit popover no longer changes a different link after a co-editor removes its link. Remove and Apply act on the chosen link, not on the caret.
 - The edit popover stays open while it holds focus and a co-editor removes its link, so typed text is not lost without warning. A custom form can report the refusal.
 - The create popover no longer opens invisible when the caret is at the left edge of a scroll box, such as in an empty composer.
+- A click on a link opens the preview with `prosemirror-view` 1.45.0 and later. Our guard against browser navigation ran first and marked the click as prevented, and the new version skips such a click. The guard now runs after ProseMirror ([#980](https://github.com/docs-plus/docs.plus/issues/980)).
+- One tap on a link opens it once with `prosemirror-view` 1.44.4 and later. That version listens to `touchend` passively, so the browser added a second click ([#980](https://github.com/docs-plus/docs.plus/issues/980)).
+- A host click handler that runs first and returns `false` no longer blocks the preview ([#980](https://github.com/docs-plus/docs.plus/issues/980)).
+- `Backspace` and `Delete` can remove the last letter of a link that shows a `linkIcon`. Before, the letter came back ([#983](https://github.com/docs-plus/docs.plus/issues/983)).
+
+### Internal
+
+- Raised `starterKitAppGz` in `scripts/bench/bytes-budget.json` from `26,040 B` to `26,600 B`. The co-editor popover fixes had already passed the old limit, and the #980 and #983 fixes add 9 B.
 
 ## [2.4.0] — 2026-12-11
 

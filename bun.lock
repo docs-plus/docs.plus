@@ -271,7 +271,7 @@
     },
     "extensions/extension-hyperlink": {
       "name": "@docs.plus/extension-hyperlink",
-      "version": "2.4.0",
+      "version": "2.5.0",
       "dependencies": {
         "@floating-ui/dom": "^1.8.0",
         "linkifyjs": "^4.4.0",
@@ -306,7 +306,7 @@
     },
     "extensions/extension-hypermultimedia": {
       "name": "@docs.plus/extension-hypermultimedia",
-      "version": "2.4.0",
+      "version": "2.5.0",
       "dependencies": {
         "@floating-ui/dom": "^1.8.0",
       },
@@ -334,7 +334,7 @@
     },
     "extensions/extension-indent": {
       "name": "@docs.plus/extension-indent",
-      "version": "2.4.0",
+      "version": "2.5.0",
       "devDependencies": {
         "@docs.plus/playground": "workspace:*",
         "@docs.plus/release-tooling": "workspace:*",
@@ -354,7 +354,7 @@
     },
     "extensions/extension-inline-code": {
       "name": "@docs.plus/extension-inline-code",
-      "version": "2.4.0",
+      "version": "2.5.0",
       "devDependencies": {
         "@docs.plus/playground": "workspace:*",
         "@docs.plus/release-tooling": "workspace:*",
@@ -376,7 +376,7 @@
     },
     "extensions/extension-mermaid": {
       "name": "@docs.plus/extension-mermaid",
-      "version": "2.4.0",
+      "version": "2.5.0",
       "dependencies": {
         "pele": "1.13.0",
       },
@@ -403,7 +403,7 @@
     },
     "extensions/extension-placeholder": {
       "name": "@docs.plus/extension-placeholder",
-      "version": "2.4.0",
+      "version": "2.5.0",
       "devDependencies": {
         "@docs.plus/playground": "workspace:*",
         "@docs.plus/release-tooling": "workspace:*",

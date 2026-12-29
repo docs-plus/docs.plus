@@ -105,7 +105,7 @@ const canOutdentList = editor.can().outdentListItems()
 - A selection covers no line at all. A `NodeSelection` on a leaf block, such as a horizontal rule, lands here.
 - `outdent()` finds no `indentChars` to remove. See [Outdent at the caret](./guide.md#outdent-at-the-caret) for the caret rules.
 
-The three list commands (added in the upcoming `2.5.0` release):
+The three list commands (added in `2.5.0`):
 
 - `indentListItems()` sinks every selected list item by one level. It returns `false` when no selected item can sink.
 - `outdentListItems()` lifts every selected list item by one level across mixed item types (`listItem` and `taskItem`). Nested items lift first.
@@ -160,7 +160,7 @@ Four named exports, and nothing else:
 
 - **Extension** — `Indent`. Its registered name is `'indent'`. `editor.extensionManager` looks it up under that name, and a preset excludes it by that name.
 - **Types** — `IndentOptions` (the resolved option object) and `IndentContextRule` (`{ textblock: string; parent: string }`).
-- **Function** — `restoreLineSelection(before, tr)` (upcoming `2.5.0`). `before` holds the `doc` and `selection` from before a change. It keeps the selection on the same line and offset in `tr`.
+- **Function** — `restoreLineSelection(before, tr)` (added in `2.5.0`). `before` holds the `doc` and `selection` from before a change. It keeps the selection on the same line and offset in `tr`.
 
 `indent`, `outdent`, `indentListItems`, `outdentListItems`, and `outdentEmptyListItem` are declared on the Tiptap `Commands` interface. So `editor.commands.*` and `editor.chain().*` type-check after the import.
 

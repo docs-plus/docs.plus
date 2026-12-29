@@ -8,6 +8,39 @@ historical Conventional Commits format. The project adheres to
 
 ## [Unreleased]
 
+## [2.5.0] — 2026-12-30
+
+### Highlights
+
+- Markdown import now always gives a valid document for media. Before, a collaborative editor could
+  delete the paragraph around the media, with its text ([#981](https://github.com/docs-plus/docs.plus/issues/981)).
+
+### Changed
+
+- Markdown import moves media out of sentences, headings, bold text and links into its own block.
+  The text around it stays, in order. A list item that starts with media gets an empty first
+  paragraph ([#981](https://github.com/docs-plus/docs.plus/issues/981)).
+- With `@tiptap/markdown` before 3.35.3, all editors and the app share one `marked`. A direct
+  `marked.parse()` call now throws for any text that holds `![`. Before, it threw only for typed
+  media. The [import guide](docs/paste-and-import.md#media-beside-other-content) gives the fix.
+
+### Fixed
+
+- Importing `![youtube](…)`, or any other typed media, put the block node inside a paragraph, which
+  the schema forbids. `setContent` stayed silent, and `insertContent` threw. In a collaborative
+  editor, the next client deleted that paragraph. Text already lost does not come back
+  ([#981](https://github.com/docs-plus/docs.plus/issues/981)).
+
+### Documentation
+
+- The import guide says where media goes beside other content, what a task item needs, and how to
+  use only some of the nodes.
+
+### Internal
+
+- Raised `starterKitAppGz` in `scripts/bench/bytes-budget.json` from `37,190 B` to `37,930 B`. The
+  Markdown fix adds 733 B gzip to a StarterKit app ([#981](https://github.com/docs-plus/docs.plus/issues/981)).
+
 ## [2.4.0] — 2026-12-11
 
 ### Added

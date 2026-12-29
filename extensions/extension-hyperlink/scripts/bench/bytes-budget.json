@@ -1,5 +1,5 @@
 {
-  "note": "Gzip byte limits for head, set to the measured head on 2026-11-13 by maintainer ruling (2.3.0 plus #770-#780). Raise a limit only on purpose, in the same change. null means no limit.",
-  "starterKitAppGz": 26040,
+  "note": "Gzip byte limits for head, set to the measured head on 2026-11-13 by maintainer ruling (2.3.0 plus #770-#780). starterKitAppGz raised on 2026-12-29 by maintainer ruling for 2.5.0. Raise a limit only on purpose, in the same change. null means no limit.",
+  "starterKitAppGz": 26600,
   "helperOnlyGz": 9862
 }

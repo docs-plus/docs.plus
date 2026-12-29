@@ -4,6 +4,10 @@ All notable changes to `@docs.plus/extension-inline-code` are documented here. T
 
 ## [Unreleased]
 
+## [2.5.0] — 2026-12-30
+
+Aligned to docs.plus 2.5.0 family release. No behavioral changes since 2.4.0.
+
 ## [2.4.0] — 2026-12-11
 
 ### Highlights
