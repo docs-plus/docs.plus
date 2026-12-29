@@ -28,6 +28,16 @@ describe('previewHyperlinkPopover + editHyperlinkPopover — prebuilt preview / 
         })
     })
 
+    // ProseMirror skips our click handler when the click is already prevented. With this host
+    // handler the pinned prosemirror-view does so too, as 1.45.0 and later do for every click.
+    it('opens on click when a host click handler runs first (#980)', () => {
+      cy.getEditor().then((editor) => {
+        editor.setOptions({ editorProps: { handleDOMEvents: { click: () => false } } })
+      })
+      cy.get('#editor a').click()
+      cy.get(PREVIEW).should('be.visible')
+    })
+
     it('does not leak the host page origin into the displayed href (relative-href regression)', () => {
       // Direct parse of `<a href="google.com">` bypasses write-side
       // normalization the way pasted HTML would. The preview must show the

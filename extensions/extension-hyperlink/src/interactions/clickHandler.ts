@@ -129,10 +129,9 @@ export function createClickHandlerInteraction(ctx: LinkContext): Plugin {
   return new Plugin({
     key: new PluginKey('hyperlinkClickHandler'),
 
-    // Three capture-phase listeners (mousedown / click / auxclick) intercept
-    // ProseMirror's default link-handling. The listeners own the click semantics,
-    // prevent default navigation (tabnabbing, `javascript:`), and route
-    // middle-click through the navigation gate.
+    // Capture phase: `mousedown` and `auxclick` must win over ProseMirror. Bubble phase: `click`
+    // and `touchend` only stop the browser default, after the `handleDOMEvents` below have run.
+    // prosemirror-view 1.45.0 and later drops a click that is already prevented (#980).
     view(editorView) {
       const preventMouseDown = (event: MouseEvent) => {
         if (event.button !== 0) return
@@ -148,6 +147,12 @@ export function createClickHandlerInteraction(ctx: LinkContext): Plugin {
         if (link) event.preventDefault()
       }
 
+      // Newer prosemirror-view listens to `touchend` passively, so its handlers cannot cancel it.
+      // Without this listener the browser adds a click, and one tap opens the link twice.
+      const preventTouchEnd = (event: TouchEvent) => {
+        if (findLinkFromEvent(event, editorView.dom)) event.preventDefault()
+      }
+
       const handleAuxClick = (event: MouseEvent) => {
         // Middle-button only (button === 2 = right; let the native context menu fire).
         if (event.button !== 1) return
@@ -159,13 +164,15 @@ export function createClickHandlerInteraction(ctx: LinkContext): Plugin {
       }
 
       editorView.dom.addEventListener('mousedown', preventMouseDown, true)
-      editorView.dom.addEventListener('click', preventClick, true)
+      editorView.dom.addEventListener('click', preventClick)
+      editorView.dom.addEventListener('touchend', preventTouchEnd)
       editorView.dom.addEventListener('auxclick', handleAuxClick, true)
       const detachModCursor = attachModCursor(editorView.dom.ownerDocument)
       return {
         destroy() {
           editorView.dom.removeEventListener('mousedown', preventMouseDown, true)
-          editorView.dom.removeEventListener('click', preventClick, true)
+          editorView.dom.removeEventListener('click', preventClick)
+          editorView.dom.removeEventListener('touchend', preventTouchEnd)
           editorView.dom.removeEventListener('auxclick', handleAuxClick, true)
           detachModCursor()
         }
@@ -180,7 +187,6 @@ export function createClickHandlerInteraction(ctx: LinkContext): Plugin {
           const link = findLinkFromEvent(event, view.dom)
           if (!link) return false
 
-          event.preventDefault()
           const { clientX, clientY } = event.changedTouches[0]
           const pos = isOnLinkIcon(link, event.target, clientX, clientY)
             ? view.posAtDOM(link, 0)

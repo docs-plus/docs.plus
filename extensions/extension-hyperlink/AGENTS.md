@@ -22,7 +22,7 @@ Persistent memory for AI agents working inside this package. Covers schema, comm
 - ProseMirror has two click paths: DOM `click` through `handleDOMEvents.click`, and `mouseup`-based `handleSingleClick` that tracks `mousedown` position before DOM `click`.
 - To prevent editable-mode navigation:
   - Capture-phase `mousedown`: `preventDefault + stopPropagation` to block ProseMirror mousedown tracking.
-  - Capture-phase `click`: `preventDefault` only, so the event still bubbles to `handleDOMEvents.click` for popover display.
+  - Bubble-phase `click` and `touchend`: `preventDefault` only, after `handleDOMEvents` ran. Never move `click` back to the capture phase: `prosemirror-view` 1.45.0 and later skips a click that is already prevented. It also listens to `touchend` passively, so the prop cannot cancel the tap (#980).
 - Call `options.popover(...)` **before** `editor.chain().focus(clickPos).setTextSelection(pos).run()`.
 - If the popover returns `null`, skip the focus call entirely. `null` is the host opt-out signal, especially for mobile sheets. Desktop popovers still set focus/selection after content exists so edit/remove actions target the right mark.
 - **Mod-click** (Cmd on macOS, Ctrl elsewhere, `hasMod` in `interactions/modKey.ts`) opens the link in a new tab through `openLink`, with no preview. It runs in `handleDOMEvents.click`, before the preview path. Shift or Alt with Mod still counts. A refused href swallows the click on purpose. Read-only mode makes exactly one open.
