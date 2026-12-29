@@ -27,7 +27,7 @@ import { closeEmailQueue, getEmailQueueHealth } from './lib/email/queue'
 import { AppError, getErrorResponse } from './lib/errors'
 import { createInFlightRoutes } from './lib/inFlightRoutes'
 import { captureHttpError } from './lib/instrument'
-import { configureDefaultLiveSnapshotRegistry } from './lib/liveSnapshotClient'
+import { configureDefaultLiveSnapshotRegistry, readLiveSnapshot } from './lib/liveSnapshotClient'
 import { conversionLogger, logger, restApiLogger } from './lib/logger'
 import { mediaCookieHeader } from './lib/mediaSession'
 import { httpMetricsMiddleware, metricsContentType, metricsText } from './lib/metrics/registry'
@@ -223,7 +223,8 @@ const documentConversionModule = documentConversion.init({
   // content, and `X-Forwarded-Host` is client-settable. Unset drops imported
   // images with a warning rather than storing an origin nobody can resolve.
   mediaPublicBaseUrl: config.app.publicUrl,
-  mediaCookieFor: (uid) => mediaCookieHeader(uid, config.storage.mediaCookieSecret)
+  mediaCookieFor: (uid) => mediaCookieHeader(uid, config.storage.mediaCookieSecret),
+  readLiveSnapshot
 })
 app.route('/api/documents', documentConversionModule.router)
 const documentSharingModule = documentSharing.init({

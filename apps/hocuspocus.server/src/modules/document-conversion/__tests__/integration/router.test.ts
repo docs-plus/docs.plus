@@ -541,6 +541,137 @@ describe('GET /api/documents/:documentId/export — large decode gate', () => {
       await holdDone
     }
   })
+
+  test('gates large live snapshots through largeDecodeGate and returns 503 when busy', async () => {
+    const prisma = createMockPrisma() as any
+    prisma.documentMetadata.findUnique = async () => ({ ...privateMeta, isPrivate: false })
+    let dbReads = 0
+    prisma.documents.findFirst = async () => {
+      dbReads += 1
+      return null
+    }
+
+    const app = new Hono()
+    app.route(
+      '/api/documents',
+      createRouter({
+        prisma,
+        logger: silentLogger,
+        mediaPublicBaseUrl: null,
+        mediaCookieFor: () => null,
+        largeDecodeWaitMs: 25,
+        readLiveSnapshot: async () => new Uint8Array(LARGE_DECODE_BYTES)
+      })
+    )
+    const server = new TestServer(app)
+
+    let release!: () => void
+    let holdDone!: Promise<unknown>
+    const holdReady = new Promise<void>((resolveReady) => {
+      holdDone = largeDecodeGate.runAsync(
+        { bytes: LARGE_DECODE_BYTES, route: 'export', waitMs: 0 },
+        () => {
+          resolveReady()
+          return new Promise<void>((resolveHold) => {
+            release = resolveHold
+          })
+        }
+      )
+    })
+    await holdReady
+    try {
+      const response = await server.get(`/api/documents/${DOCUMENT_ID}/export?format=md`, OWNER)
+      expect(response.status).toBe(503)
+      expect(response.headers.get('Retry-After')).toBe('10')
+      expect((await response.json()).error).toHaveProperty('code', 'SERVICE_UNAVAILABLE')
+      expect(dbReads).toBe(0)
+    } finally {
+      release()
+      await holdDone
+    }
+  })
+})
+
+describe('GET /api/documents/:documentId/export — live room snapshot (#967)', () => {
+  test('exports live snapshot bytes when readLiveSnapshot returns a loaded room without querying Postgres head', async () => {
+    const prisma = createMockPrisma() as any
+    prisma.documentMetadata.findUnique = async () => ({ ...privateMeta, isPrivate: false })
+    let dbReads = 0
+    prisma.documents.findFirst = async () => {
+      dbReads += 1
+      return { version: 1, data: makeSnapshot('Stale Title', 'Old stored body') }
+    }
+
+    const liveBytes = makeSnapshot('Fresh Live Title', 'Just typed in the room.')
+    const seenIds: string[] = []
+    const app = new Hono()
+    app.route(
+      '/api/documents',
+      createRouter({
+        prisma,
+        logger: silentLogger,
+        mediaPublicBaseUrl: null,
+        mediaCookieFor: () => null,
+        readLiveSnapshot: async (docId) => {
+          seenIds.push(docId)
+          return liveBytes
+        }
+      })
+    )
+    const server = new TestServer(app)
+
+    const response = await server.get(`/api/documents/${DOCUMENT_ID}/export?format=md`, OWNER)
+    const text = await response.text()
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get('Content-Disposition')).toBe(
+      'attachment; filename="fresh-live-title.md"'
+    )
+    expect(text).toContain('# Fresh Live Title')
+    expect(text).toContain('Just typed in the room.')
+    expect(text).not.toContain('Old stored body')
+    expect(seenIds).toEqual([DOCUMENT_ID])
+    expect(dbReads).toBe(0)
+  })
+
+  test('falls back to Postgres head when readLiveSnapshot returns null or rejects', async () => {
+    const storedBytes = makeSnapshot('Persisted Title', 'From Postgres head.')
+    for (const readLiveSnapshot of [
+      async () => null,
+      async () => {
+        throw new Error('ws hop failed')
+      }
+    ]) {
+      const prisma = createMockPrisma() as any
+      prisma.documentMetadata.findUnique = async () => ({ ...privateMeta, isPrivate: false })
+      let dbReads = 0
+      prisma.documents.findFirst = async () => {
+        dbReads += 1
+        return { version: 2, data: storedBytes }
+      }
+
+      const app = new Hono()
+      app.route(
+        '/api/documents',
+        createRouter({
+          prisma,
+          logger: silentLogger,
+          mediaPublicBaseUrl: null,
+          mediaCookieFor: () => null,
+          readLiveSnapshot
+        })
+      )
+      const server = new TestServer(app)
+
+      const response = await server.get(`/api/documents/${DOCUMENT_ID}/export?format=md`, OWNER)
+      const text = await response.text()
+
+      expect(response.status).toBe(200)
+      expect(text).toContain('# Persisted Title')
+      expect(text).toContain('From Postgres head.')
+      expect(dbReads).toBe(1)
+    }
+  })
 })
 
 describe('disableViewerExport & alias lookup on export and public markdown', () => {

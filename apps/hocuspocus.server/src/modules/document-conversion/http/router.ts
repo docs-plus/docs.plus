@@ -5,6 +5,7 @@ import type { Logger } from 'pino'
 import { requireServiceRoleOrUser } from '../../../api/middleware/auth'
 import type { PrismaClient } from '../../../generated/prisma/client'
 import { houseEnvelopeHook } from '../../../http/envelope'
+import type { ReadLiveSnapshot } from '../../../lib/liveSnapshotClient'
 import { documentIdParamSchema } from '../../document-content/http/schema'
 import {
   createGetExportHandler,
@@ -26,6 +27,7 @@ export interface RouterDeps {
   mediaPublicBaseUrl: string | null
   mediaCookieFor: (uid: string) => string | null
   largeDecodeWaitMs?: number
+  readLiveSnapshot?: ReadLiveSnapshot
 }
 
 /**
@@ -54,7 +56,8 @@ export const createRouter = (deps: RouterDeps): Hono => {
       logger: deps.logger,
       mediaPublicBaseUrl: deps.mediaPublicBaseUrl,
       mediaCookieFor: deps.mediaCookieFor,
-      largeDecodeWaitMs: deps.largeDecodeWaitMs
+      largeDecodeWaitMs: deps.largeDecodeWaitMs,
+      readLiveSnapshot: deps.readLiveSnapshot
     })
   )
 

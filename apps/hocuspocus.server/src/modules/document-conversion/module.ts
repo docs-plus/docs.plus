@@ -2,6 +2,7 @@ import type { Hono } from 'hono'
 import type { Logger } from 'pino'
 
 import type { PrismaClient } from '../../generated/prisma/client'
+import type { ReadLiveSnapshot } from '../../lib/liveSnapshotClient'
 import { createRouter } from './http/router'
 
 export interface InitDeps {
@@ -14,6 +15,8 @@ export interface InitDeps {
   mediaPublicBaseUrl: string | null
   /** A `Cookie` header that lets DOCX export load a Private document's media as `uid`. */
   mediaCookieFor: (uid: string) => string | null
+  /** Reads live WS room bytes when loaded; export falls back to Postgres when omitted or `null`. */
+  readLiveSnapshot?: ReadLiveSnapshot
 }
 
 export interface InitResult {

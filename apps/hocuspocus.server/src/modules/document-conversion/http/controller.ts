@@ -19,6 +19,7 @@ import {
   LARGE_DECODE_WAIT_MS,
   largeDecodeGate
 } from '../../../lib/largeDecodeGate'
+import type { ReadLiveSnapshot } from '../../../lib/liveSnapshotClient'
 import { ydocToPmJson } from '../../../lib/nested-flat-migration'
 import { createSingleFlight } from '../../../lib/singleFlight'
 import { resolveDocumentBySlug } from '../../../lib/slug'
@@ -182,6 +183,7 @@ export interface ExportControllerDeps {
   mediaPublicBaseUrl: string | null
   mediaCookieFor: (uid: string) => string | null
   largeDecodeWaitMs?: number
+  readLiveSnapshot?: ReadLiveSnapshot
 }
 
 const EXPORT_BUSY_RETRY_SECONDS = '10'
@@ -197,12 +199,25 @@ export const createGetExportHandler =
     const denied = await deny(c, deps.prisma, documentId, meta, 'export')
     if (denied) return denied
 
-    const head = await findHeadRow(deps.prisma, documentId)
+    // Prefer live room Yjs bytes over Postgres so recent edits inside the store
+    // debounce window export immediately (#967). Fails open to stored head.
+    const requestId = c.get('requestId') as string | undefined
+    let liveBytes: Uint8Array | null = null
+    if (deps.readLiveSnapshot) {
+      const candidate = await deps.readLiveSnapshot(documentId, requestId).catch(() => null)
+      if (candidate && candidate.byteLength > 0) {
+        liveBytes = candidate
+      }
+    }
+
+    const head = liveBytes ? null : await findHeadRow(deps.prisma, documentId)
+    const snapshotBytes = liveBytes ?? head?.data ?? null
+    const snapshotSource = liveBytes ? 'live' : 'stored'
     // Metadata without a snapshot is a document nobody has persisted yet, which
     // exports as an empty file rather than a 404 — same rule as GET /content.
     const gated = await largeDecodeGate.runAsync(
       {
-        bytes: head?.data.byteLength ?? 0,
+        bytes: snapshotBytes?.byteLength ?? 0,
         route: 'export',
         waitMs: deps.largeDecodeWaitMs ?? LARGE_DECODE_WAIT_MS
       },
@@ -210,11 +225,16 @@ export const createGetExportHandler =
         { ok: true; bytes: Uint8Array; title: string } | { ok: false; response: Response }
       > => {
         let doc: TiptapDocJson = { type: 'doc', content: [] }
-        if (head) {
-          const decoded = ydocToPmJson(head.data)
+        if (snapshotBytes) {
+          const decoded = ydocToPmJson(snapshotBytes)
           if (!decoded.ok) {
             deps.logger.error(
-              { err: decoded.error, documentId, version: head.version },
+              {
+                err: decoded.error,
+                documentId,
+                source: snapshotSource,
+                ...(head ? { version: head.version } : {})
+              },
               'Snapshot decode failed'
             )
             return {
@@ -257,7 +277,12 @@ export const createGetExportHandler =
 
     if (!gated.ok) {
       deps.logger.warn(
-        { documentId, headBytes: head?.data.byteLength ?? 0, format },
+        {
+          documentId,
+          snapshotBytes: snapshotBytes?.byteLength ?? 0,
+          source: snapshotSource,
+          format
+        },
         'Export refused: large decode slot busy'
       )
       c.header('Retry-After', EXPORT_BUSY_RETRY_SECONDS)
