@@ -345,7 +345,12 @@ export function ShareSheet() {
               {useInviteLinkPrimaryCta ? (
                 <Button
                   variant={inviteLink.copied ? 'success' : 'primary'}
-                  startIcon={inviteLink.copied ? Icons.check : Icons.link}
+                  startIcon={
+                    <span className={`swap ${inviteLink.copied ? 'swap-active' : ''}`} aria-hidden>
+                      <Icons.check size={18} className="swap-on stroke-[1.75]" />
+                      <Icons.link size={18} className="swap-off stroke-[1.75]" />
+                    </span>
+                  }
                   loading={inviteLink.isCreating}
                   onClick={() => void inviteLink.copy()}
                   className="min-h-12 flex-1 text-base font-semibold">
@@ -354,7 +359,12 @@ export function ShareSheet() {
               ) : (
                 <Button
                   variant={doc.copyLinkVariant}
-                  startIcon={doc.linkCopied ? Icons.check : Icons.copy}
+                  startIcon={
+                    <span className={`swap ${doc.linkCopied ? 'swap-active' : ''}`} aria-hidden>
+                      <Icons.check size={18} className="swap-on stroke-[1.75]" />
+                      <Icons.copy size={18} className="swap-off stroke-[1.75]" />
+                    </span>
+                  }
                   onClick={doc.copyLink}
                   className="min-h-12 flex-1 text-base font-semibold">
                   {doc.linkCopied ? 'Copied' : 'Copy link'}

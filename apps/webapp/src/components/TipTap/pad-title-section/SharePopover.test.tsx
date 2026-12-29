@@ -271,7 +271,14 @@ describe('SharePopover', () => {
     // Switch to Publish tab and open lifted Present QR dialog.
     fireEvent.click(screen.getByRole('tab', { name: 'Publish' }))
     expect(screen.getByText('Send link to…')).toBeInTheDocument()
+    expect(screen.getByText('Can edit')).toBeInTheDocument()
+    expect(screen.getByText('docs.plus/test-doc')).toBeInTheDocument()
     expect(container.querySelectorAll('.btn-primary')).toHaveLength(1)
+
+    const copyBtn = screen.getByRole('button', { name: 'Copy link' })
+    expect(copyBtn.querySelector('.swap')).toBeInTheDocument()
+    fireEvent.click(copyBtn)
+    await waitFor(() => expect(copyBtn.querySelector('.swap-active')).toBeInTheDocument())
 
     fireEvent.click(screen.getByRole('button', { name: 'Present full screen' }))
     expect(onClose).toHaveBeenCalledTimes(1)

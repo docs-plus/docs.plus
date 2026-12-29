@@ -369,4 +369,56 @@ describe('ShareSheet overview and drill-in subviews', () => {
     expect(screen.getByRole('button', { name: 'Copy link' }).className).toContain('btn-primary')
     expect(container.querySelectorAll('.btn-primary')).toHaveLength(1)
   })
+
+  it('renders mobile Publish tab with link strip, access badge, copy swap, and omits duplicate More options when footer Share is present', async () => {
+    const shareDescriptor = Object.getOwnPropertyDescriptor(navigator, 'share')
+    const nativeShareMock = jest.fn(async () => {})
+    Object.defineProperty(navigator, 'share', {
+      configurable: true,
+      writable: true,
+      value: nativeShareMock
+    })
+
+    try {
+      seedUser(COLLAB_ID)
+      seedDoc({
+        generalAccess: 'edit',
+        isPrivate: false,
+        effectiveRole: 'edit',
+        storedGrantRole: 'edit'
+      })
+
+      global.fetch = jest.fn(async () => ({
+        ok: true,
+        json: async () => ({
+          success: true,
+          data: makePeoplePayload({
+            generalAccess: 'edit',
+            effectiveRole: 'edit'
+          })
+        })
+      })) as unknown as typeof fetch
+
+      const { container } = renderWithProviders(<ShareSheet />)
+      await waitFor(() => expect(screen.getByText('People with access · 2')).toBeInTheDocument())
+
+      fireEvent.click(screen.getByRole('tab', { name: 'Publish' }))
+      expect(screen.getByText('Can edit')).toBeInTheDocument()
+      expect(screen.getByText('docs.plus/test-doc')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'More options' })).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Share' })).toBeInTheDocument()
+      expect(container.querySelectorAll('.btn-primary')).toHaveLength(1)
+
+      const copyBtn = screen.getByRole('button', { name: 'Copy link' })
+      expect(copyBtn.querySelector('.swap')).toBeInTheDocument()
+      fireEvent.click(copyBtn)
+      await waitFor(() => expect(copyBtn.querySelector('.swap-active')).toBeInTheDocument())
+    } finally {
+      if (shareDescriptor) {
+        Object.defineProperty(navigator, 'share', shareDescriptor)
+      } else {
+        delete (navigator as { share?: unknown }).share
+      }
+    }
+  })
 })

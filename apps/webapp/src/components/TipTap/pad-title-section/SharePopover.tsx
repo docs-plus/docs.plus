@@ -95,7 +95,12 @@ export function SharePopover({ onClose, onPresentQr }: SharePopoverProps) {
           <Button
             variant={document.copyLinkVariant}
             size="sm"
-            startIcon={document.linkCopied ? Icons.check : Icons.copy}
+            startIcon={
+              <span className={`swap ${document.linkCopied ? 'swap-active' : ''}`} aria-hidden>
+                <Icons.check size={16} className="swap-on stroke-[1.75]" />
+                <Icons.copy size={16} className="swap-off stroke-[1.75]" />
+              </span>
+            }
             onClick={document.copyLink}>
             {document.linkCopied ? 'Copied' : 'Copy link'}
           </Button>

@@ -1,5 +1,6 @@
 import Button from '@components/ui/Button'
 import TextInput from '@components/ui/TextInput'
+import { Icons } from '@icons'
 import { RestApiError } from '@services/restApi'
 import {
   MAX_SLUG_LENGTH,
@@ -222,31 +223,32 @@ export function LinkNameEditorRow({
       : activeStatus.kind === 'taken' ||
           activeStatus.kind === 'reserved' ||
           activeStatus.kind === 'error'
-        ? 'text-error'
+        ? 'text-[var(--error-ink)]'
         : 'text-base-content/60'
 
   return (
-    <div className="border-base-300 flex flex-col gap-2 border-t pt-4">
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <p className="text-base-content text-sm font-semibold">Link name</p>
-          <p className="text-base-content/60 text-meta">Old links keep working if you rename it.</p>
-        </div>
-        {!editing ? (
-          <Button
-            variant="cancel"
-            size="sm"
-            className={twMerge('shrink-0', isSheet && 'min-h-11')}
-            onClick={openEditor}>
-            Edit link name
-          </Button>
-        ) : null}
-      </div>
-
+    <div className="border-base-300 bg-base-100 flex flex-col gap-1.5 border-t px-3.5 py-2.5">
       {!editing ? (
-        <p className="text-base-content/80 bg-base-200/70 rounded-field truncate px-2.5 py-1.5 font-mono text-xs">
-          docs.plus/{currentSlug}
-        </p>
+        <>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <Icons.link size={14} className="text-base-content/50 shrink-0" aria-hidden />
+              <p
+                title={`docs.plus/${currentSlug}`}
+                className="text-base-content min-w-0 flex-1 truncate font-mono text-xs select-all">
+                docs.plus/{currentSlug}
+              </p>
+            </div>
+            <Button
+              variant="quiet"
+              aria-label="Edit link name"
+              className={twMerge('shrink-0', isSheet && 'min-h-11 px-1')}
+              onClick={openEditor}>
+              Edit
+            </Button>
+          </div>
+          <p className="text-base-content/60 text-meta">Old links keep working if you rename it.</p>
+        </>
       ) : (
         <form onSubmit={(e) => void submitRename(e)} className="flex flex-col gap-2">
           <TextInput
@@ -261,6 +263,7 @@ export function LinkNameEditorRow({
             autoComplete="off"
             autoCorrect="off"
             spellCheck={false}
+            autoFocus
             disabled={isRenaming}
             onChange={(e) => setDraft(normalizeLinkNameInput(e.target.value))}
             onKeyDown={handleInputKeyDown}
@@ -306,7 +309,7 @@ export function LinkNameEditorRow({
       )}
 
       {!editing && undoPreviousSlug ? (
-        <div className="bg-base-200 rounded-field flex items-center justify-between gap-2 px-3 py-2">
+        <div className="bg-base-200 rounded-field mt-1 flex items-center justify-between gap-2 px-3 py-2">
           <p role="status" className="text-meta text-base-content min-w-0 flex-1">
             Renamed. docs.plus/{undoPreviousSlug} still opens it.
           </p>
@@ -315,6 +318,7 @@ export function LinkNameEditorRow({
             variant="quiet"
             size="xs"
             loading={isRenaming}
+            className={isSheet ? 'min-h-11 shrink-0' : 'shrink-0'}
             onClick={() => void handleUndo()}>
             Undo
           </Button>
@@ -322,7 +326,7 @@ export function LinkNameEditorRow({
       ) : null}
 
       {undoError ? (
-        <p role="status" className="text-meta text-error">
+        <p role="status" className="text-meta text-[var(--error-ink)]">
           {undoError}
         </p>
       ) : null}
