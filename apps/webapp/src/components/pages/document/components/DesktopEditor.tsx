@@ -180,7 +180,7 @@ const DesktopEditor = () => {
             ? 'hidden'
             : 'toolbars bg-base-100 border-base-300 fixed bottom-0 z-[9] h-auto w-full border-t sm:relative sm:block sm:border-t-0'
         }>
-        <EditorToolbar qr={qr} isHidden={isToolbarHidden} />
+        <EditorToolbar qr={qr} showMenus isHidden={isToolbarHidden} />
       </div>
 
       <div

@@ -14,10 +14,12 @@ const SelectBone = ({ className }: { className?: string }) => (
 const ToolbarSkeleton = ({
   isSignedIn,
   hasQr,
+  showMenus = false,
   showModeSwitch = true
 }: {
   isSignedIn: boolean
   hasQr: boolean
+  showMenus?: boolean
   showModeSwitch?: boolean
 }) => {
   const { 1: fold1, 2: fold2, 3: fold3, 4: fold4 } = SKELETON_FOLD
@@ -25,6 +27,12 @@ const ToolbarSkeleton = ({
   return (
     <div className="@container/toolbar">
       <div className="tiptap__toolbar border-base-300 bg-base-100 flex min-w-0 flex-row items-center justify-between gap-0.5 border-b px-3 py-1.5 sm:justify-start">
+        {/* Menus (Command jump) */}
+        {showMenus && (
+          <div
+            className={twMerge('skeleton rounded-field mr-1 h-8 w-[82px] shrink-0', fold2.menus)}
+          />
+        )}
         {/* Undo, Redo */}
         <ButtonBone className={fold4.hidden} />
         <ButtonBone className={fold4.hidden} />
@@ -57,13 +65,8 @@ const ToolbarSkeleton = ({
         <div className="!ml-auto flex items-center gap-0.5">
           {showModeSwitch && (
             <>
-              {/* Mode switcher (Editing / Viewing) */}
-              <div
-                className={twMerge(
-                  'skeleton rounded-field h-8 w-[79px] shrink-0',
-                  fold2.modeSwitch
-                )}
-              />
+              {/* Mode switcher (icon + chevron) */}
+              <SelectBone />
               <ToolbarDivider />
             </>
           )}
