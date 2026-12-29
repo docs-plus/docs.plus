@@ -17,7 +17,7 @@ Tiptap mark for inline code (`` `code` ``).
 
 It takes the place of `@tiptap/extension-code` and StarterKit's `code` mark, with the same `<code>` tag and the same `Mod-e` key. `Mod` is Cmd on macOS and Ctrl elsewhere. The names differ: the mark is `inlineCode`, and the commands are `setInlineCode()`, `toggleInlineCode()` and `unsetInlineCode()`.
 
-Try it live in the [Extension Lab](https://lab.docs.plus/#inline-code). You can read the output and copy the code there.
+Try it live in the [Extension Lab](https://lab.docs.plus/inline-code/). You can read the output and copy the code there.
 
 [![Open in StackBlitz](https://developer.stackblitz.com/img/open_in_stackblitz.svg)](https://stackblitz.com/github/docs-plus/docs.plus/tree/main/extensions/extension-inline-code/examples/vanilla?file=main.ts)
 

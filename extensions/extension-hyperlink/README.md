@@ -17,7 +17,7 @@ Tiptap hyperlink mark with optional prebuilt popovers for creating, previewing, 
 
 It replaces the `@tiptap/extension-link` mark that StarterKit v3 bundles.
 
-Try it live in the [Extension Lab](https://lab.docs.plus/#hyperlink). You can read the output and copy the code there.
+Try it live in the [Extension Lab](https://lab.docs.plus/hyperlink/). You can read the output and copy the code there.
 
 [![Open in StackBlitz](https://developer.stackblitz.com/img/open_in_stackblitz.svg)](https://stackblitz.com/github/docs-plus/docs.plus/tree/main/extensions/extension-hyperlink/examples/vanilla?file=main.ts)
 

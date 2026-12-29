@@ -30,7 +30,7 @@ All notable changes to `@docs.plus/extension-indent` are documented here. The fo
 
 ### Documentation
 
-- The README links to the [Extension Lab](https://lab.docs.plus/#indent), where you can try the package live.
+- The README links to the [Extension Lab](https://lab.docs.plus/indent/), where you can try the package live.
 
 ## [2.4.0] — 2026-12-11
 

@@ -17,7 +17,7 @@ Tiptap extension that draws Mermaid code blocks as live SVG diagrams. The source
 
 Diagrams are drawn by [Pele](https://pele.run), the Mermaid renderer by Steph Ango ([@kepano](https://x.com/kepano)), CEO of Obsidian. MIT licence.
 
-Try it live in the [Extension Lab](https://lab.docs.plus/#mermaid). You can read the output and copy the code there.
+Try it live in the [Extension Lab](https://lab.docs.plus/mermaid/). You can read the output and copy the code there.
 
 [![Open in StackBlitz](https://developer.stackblitz.com/img/open_in_stackblitz.svg)](https://stackblitz.com/github/docs-plus/docs.plus/tree/main/extensions/extension-mermaid/examples/vanilla?file=main.ts)
 

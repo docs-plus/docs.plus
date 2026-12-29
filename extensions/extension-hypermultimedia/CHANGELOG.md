@@ -33,7 +33,7 @@ historical Conventional Commits format. The project adheres to
 
 ### Documentation
 
-- The README links to the [Extension Lab](https://lab.docs.plus/#hypermultimedia), where you can try the package live.
+- The README links to the [Extension Lab](https://lab.docs.plus/hypermultimedia/), where you can try the package live.
 - The import guide says where media goes beside other content, what a task item needs, and how to
   use only some of the nodes.
 - The migration guide has a section for 2.4.0 to 2.5.0.

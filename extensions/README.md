@@ -4,7 +4,7 @@ Six publishable Tiptap extensions for [docs.plus](https://docs.plus). The six pa
 
 ## Choose an extension
 
-Pick the package for the job, install it, and run its Quickstart. To try all six live first, open the [Extension Lab](https://lab.docs.plus).
+Pick the package for the job, install it, and run its Quickstart. To try all six live first, open the [Extension Lab](https://lab.docs.plus/).
 
 | Package                                                     | What it does for you                                                                                                          |
 | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |

@@ -10,7 +10,7 @@ Aligned to docs.plus 2.5.0 family release. No behavioral changes since 2.4.0.
 
 ### Documentation
 
-- The README links to the [Extension Lab](https://lab.docs.plus/#mermaid), where you can try the package live.
+- The README links to the [Extension Lab](https://lab.docs.plus/mermaid/), where you can try the package live.
 
 ### Internal
 
