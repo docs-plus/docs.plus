@@ -36,6 +36,13 @@ if [ "${#media_secret}" -lt 32 ]; then
   exit 1
 fi
 
+# Role-scoped invite links (dpi_) and email invites (dpe_) fail closed without it (#829). Never print the value.
+invite_secret=$(grep -E '^INVITE_LINK_SECRET=' "${ENV_FILE}" | tail -n 1 | cut -d= -f2- | tr -d "\"'[:space:]" || true)
+if [ "${#invite_secret}" -lt 32 ]; then
+  echo "::error::INVITE_LINK_SECRET is missing or shorter than 32 characters in ${ENV_SOURCE}. Without it, invite links fail with 503 and invite emails dead-letter. Set a unique secret (openssl rand -hex 32), then redeploy."
+  exit 1
+fi
+
 # Redis runs with --requirepass (#438). Never print the value.
 redis_password=$(grep -E '^REDIS_PASSWORD=' "${ENV_FILE}" | head -1 | cut -d= -f2- | tr -d "\"'" || true)
 if [ "${#redis_password}" -lt 32 ]; then

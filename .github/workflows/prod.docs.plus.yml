@@ -906,32 +906,89 @@ jobs:
             # and `docker ps --filter com.docker.compose.service=` also matches an
             # identically-named service in any other compose project on the host.
             mapfile -t OLD_IDS < <("${COMPOSE[@]}" ps -q "${SERVICE}")
-            local SCALE_UP=$(( ${#OLD_IDS[@]} + TARGET ))
-            # Clamp to one spare generation. A rollback over a half-failed forward
-            # deploy sees TARGET stale replicas already running and would otherwise
-            # ask for 3x the footprint on a host that is already unhealthy. If the
-            # clamp bites, no new container appears and the NEW_IDS check below
-            # fails loudly instead of the host running out of memory quietly.
-            local MAX_SCALE=$(( TARGET * 2 ))
-            if [ "${SCALE_UP}" -gt "${MAX_SCALE}" ]; then
-              echo "::warning::${SERVICE} already runs ${#OLD_IDS[@]} replicas (target ${TARGET}); capping scale at ${MAX_SCALE}. Retire strays before redeploying."
-              SCALE_UP=${MAX_SCALE}
-            fi
 
             echo ""
             echo "📦 Deploying ${SERVICE} (running: ${#OLD_IDS[@]}, target: ${TARGET})..."
 
-            # --no-recreate is load-bearing. DEPLOY_TAG changes the service config
-            # hash, so a plain `up --scale` recreates the replicas that are
-            # currently serving and takes the fleet to zero before the new ones bind.
-            echo "⬆️  Starting ${TARGET} new replicas alongside the old (scale ${SCALE_UP})..."
-            "${COMPOSE[@]}" up -d --no-deps --no-recreate --scale "${SERVICE}=${SCALE_UP}" "${SERVICE}"
+            # Hocuspocus major upgrades (e.g. 3.4.4 <-> 4.11.0) change Redis
+            # pub/sub reply channels (#702). Mixed replicas drop live edits.
+            # Stop all old replicas first when the major version changes; keep
+            # zero-downtime overlap when the major version matches.
+            local STOP_FIRST=0
+            if [ "${SERVICE}" = "hocuspocus-server" ] && [ "${#OLD_IDS[@]}" -gt 0 ]; then
+              local hp_ver_js='const fs=require("fs");for(const p of["/app/apps/hocuspocus.server/node_modules/@hocuspocus/server/package.json","/app/node_modules/@hocuspocus/server/package.json"]){if(fs.existsSync(p)){console.log(JSON.parse(fs.readFileSync(p,"utf8")).version);process.exit(0)}}process.exit(1)'
+              local target_img="docsplus-hocuspocus:${DEPLOY_TAG}"
+              local new_ver new_major old_ver old_major old_img detected_old=""
+              new_ver=$(docker run --rm --entrypoint bun "${target_img}" -e "${hp_ver_js}" 2>/dev/null | tr -d '\r\n ' || true)
+              new_major="${new_ver%%.*}"
+              if [[ "${new_major}" =~ ^[0-9]+$ ]]; then
+                for id in "${OLD_IDS[@]}"; do
+                  old_ver=$(timeout 10 docker exec "${id}" bun -e "${hp_ver_js}" 2>/dev/null | tr -d '\r\n ' || true)
+                  if [ -z "${old_ver}" ]; then
+                    old_img=$(docker inspect -f '{{.Image}}' "${id}" 2>/dev/null || true)
+                    if [ -n "${old_img}" ]; then
+                      old_ver=$(docker run --rm --entrypoint bun "${old_img}" -e "${hp_ver_js}" 2>/dev/null | tr -d '\r\n ' || true)
+                    fi
+                  fi
+                  old_major="${old_ver%%.*}"
+                  if [[ "${old_major}" =~ ^[0-9]+$ ]]; then
+                    detected_old="${old_ver}"
+                    if [ "${old_major}" != "${new_major}" ]; then
+                      STOP_FIRST=1
+                      echo "⚠️  @hocuspocus/server major version change (${old_ver} -> ${new_ver}); stopping old replicas first (#702)."
+                      break
+                    fi
+                  else
+                    echo "::warning::Could not read @hocuspocus/server version from running container ${id}."
+                  fi
+                done
+                if [ "${STOP_FIRST}" -eq 0 ] && [ -n "${detected_old}" ]; then
+                  echo "ℹ️  @hocuspocus/server major version unchanged (${detected_old} -> ${new_ver}); keeping zero-downtime overlap."
+                fi
+              else
+                echo "::warning::Could not read @hocuspocus/server version from ${target_img}; keeping standard overlap."
+              fi
+            fi
+
+            if [ "${STOP_FIRST}" -eq 1 ]; then
+              echo "🛑 Stopping ${#OLD_IDS[@]} old ${SERVICE} replicas before starting ${TARGET} new ones..."
+              for id in "${OLD_IDS[@]}"; do
+                name=$(docker inspect -f '{{.Name}}' "${id}" 2>/dev/null || echo "${id}")
+                echo "🛑 Retiring ${name}..."
+                docker stop "${id}" >/dev/null || true
+                docker rm "${id}" >/dev/null || true
+              done
+              OLD_IDS=()
+              echo "⬆️  Starting ${TARGET} new ${SERVICE} replicas..."
+              "${COMPOSE[@]}" up -d --no-deps --scale "${SERVICE}=${TARGET}" "${SERVICE}"
+            else
+              local SCALE_UP=$(( ${#OLD_IDS[@]} + TARGET ))
+              # Clamp to one spare generation. A rollback over a half-failed forward
+              # deploy sees TARGET stale replicas already running and would otherwise
+              # ask for 3x the footprint on a host that is already unhealthy. If the
+              # clamp bites, no new container appears and the NEW_IDS check below
+              # fails loudly instead of the host running out of memory quietly.
+              local MAX_SCALE=$(( TARGET * 2 ))
+              if [ "${SCALE_UP}" -gt "${MAX_SCALE}" ]; then
+                echo "::warning::${SERVICE} already runs ${#OLD_IDS[@]} replicas (target ${TARGET}); capping scale at ${MAX_SCALE}. Retire strays before redeploying."
+                SCALE_UP=${MAX_SCALE}
+              fi
+
+              # --no-recreate is load-bearing. DEPLOY_TAG changes the service config
+              # hash, so a plain `up --scale` recreates the replicas that are
+              # currently serving and takes the fleet to zero before the new ones bind.
+              echo "⬆️  Starting ${TARGET} new replicas alongside the old (scale ${SCALE_UP})..."
+              "${COMPOSE[@]}" up -d --no-deps --no-recreate --scale "${SERVICE}=${SCALE_UP}" "${SERVICE}"
+            fi
 
             for id in $("${COMPOSE[@]}" ps -q "${SERVICE}"); do
-              case " ${OLD_IDS[*]} " in
-                *" ${id} "*) ;;
-                *) NEW_IDS+=("${id}") ;;
-              esac
+              [ -n "${id}" ] || continue
+              if [ "${#OLD_IDS[@]}" -gt 0 ]; then
+                case " ${OLD_IDS[*]} " in
+                  *" ${id} "*) continue ;;
+                esac
+              fi
+              NEW_IDS+=("${id}")
             done
             cleanup_new() {
               if [ "${#NEW_IDS[@]}" -eq 0 ]; then return 0; fi
@@ -945,7 +1002,11 @@ jobs:
             }
 
             if [ "${#NEW_IDS[@]}" -ne "${TARGET}" ]; then
-              echo "::error::Expected ${TARGET} new ${SERVICE} containers, found ${#NEW_IDS[@]}. Retiring nothing."
+              if [ "${STOP_FIRST}" -eq 1 ]; then
+                echo "::error::Expected ${TARGET} new ${SERVICE} containers during stop-first cutover, found ${#NEW_IDS[@]}."
+              else
+                echo "::error::Expected ${TARGET} new ${SERVICE} containers, found ${#NEW_IDS[@]}. Retiring nothing."
+              fi
               "${COMPOSE[@]}" ps "${SERVICE}"
               cleanup_new
               return 1
@@ -966,7 +1027,11 @@ jobs:
               sleep 2
             done
             if [ "${READY}" -ne 1 ]; then
-              echo "::error::New ${SERVICE} replicas never reported healthy after 120s. Old replicas left running — no traffic was drained."
+              if [ "${STOP_FIRST}" -eq 1 ]; then
+                echo "::error::New ${SERVICE} replicas never reported healthy after 120s during stop-first cutover."
+              else
+                echo "::error::New ${SERVICE} replicas never reported healthy after 120s. Old replicas left running — no traffic was drained."
+              fi
               "${COMPOSE[@]}" ps "${SERVICE}"
               cleanup_new
               return 1
@@ -992,13 +1057,15 @@ jobs:
             # A bare `docker stop` honours the container's StopTimeout, which
             # compose sets from stop_grace_period — 150s for the worker (its
             # jobs need it), 30s elsewhere. A flat --time would SIGKILL the worker.
-            for id in "${OLD_IDS[@]}"; do
-              name=$(docker inspect -f '{{.Name}}' "${id}" 2>/dev/null || echo "${id}")
-              echo "🛑 Retiring ${name}..."
-              docker stop "${id}" >/dev/null || true
-              docker rm "${id}" >/dev/null || true
-              sleep 2
-            done
+            if [ "${#OLD_IDS[@]}" -gt 0 ]; then
+              for id in "${OLD_IDS[@]}"; do
+                name=$(docker inspect -f '{{.Name}}' "${id}" 2>/dev/null || echo "${id}")
+                echo "🛑 Retiring ${name}..."
+                docker stop "${id}" >/dev/null || true
+                docker rm "${id}" >/dev/null || true
+                sleep 2
+              done
+            fi
           }
           DEPLOY_SVC
 
@@ -1110,11 +1177,12 @@ jobs:
           # shape before a producer emits it. Workers before servers for the job
           # shape (compose declares 2 worker replicas — a scale of 1 silently
           # halved the fleet on every deploy); hocuspocus-server before rest-api
-          # because REST forwards content applies to its internal :4003 endpoint.
+          # because REST forwards content applies to its internal :4003 endpoint;
+          # backend before webapp and admin-dashboard so new UI never calls old APIs.
           deploy_service "hocuspocus-worker" 2
-          deploy_service "webapp" 2
           deploy_service "hocuspocus-server" 2
           deploy_service "rest-api" 2
+          deploy_service "webapp" 2
           deploy_service "admin-dashboard" 1
 
           echo ""
@@ -1360,12 +1428,14 @@ jobs:
 
           # Keep going past a failed service so the rest still get their old
           # image back; the smoke tests below decide the step's exit code.
+          # Reverse of forward order (callers before callees), so new UI never
+          # calls old APIs while rolling back.
           ROLLBACK_OK=1
-          rollback_service "hocuspocus-worker" 2 || ROLLBACK_OK=0
-          rollback_service "webapp" 2 || ROLLBACK_OK=0
-          rollback_service "hocuspocus-server" 2 || ROLLBACK_OK=0
-          rollback_service "rest-api" 2 || ROLLBACK_OK=0
           rollback_service "admin-dashboard" 1 || ROLLBACK_OK=0
+          rollback_service "webapp" 2 || ROLLBACK_OK=0
+          rollback_service "rest-api" 2 || ROLLBACK_OK=0
+          rollback_service "hocuspocus-server" 2 || ROLLBACK_OK=0
+          rollback_service "hocuspocus-worker" 2 || ROLLBACK_OK=0
 
           # Post-rollback verification (A3). Give containers a moment to bind
           # ports + pass first healthcheck, then run the same internal smoke
