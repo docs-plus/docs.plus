@@ -39,6 +39,8 @@ historical Conventional Commits format. The project adheres to
 - The migration guide has a section for 2.4.0 to 2.5.0.
 - Three new caveats cover media beside text, media in a task item, and a linked image with
   `Image: false` ([#985](https://github.com/docs-plus/docs.plus/issues/985)).
+- A new caveat covers an image without a size, which is stretched to 320 × 240. This is not new in
+  2.5.0, and it is not fixed yet ([#1005](https://github.com/docs-plus/docs.plus/issues/1005)).
 
 ### Internal
 
