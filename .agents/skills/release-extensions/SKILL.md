@@ -23,6 +23,9 @@ description: Publish or cut a release of the @docs.plus/extension-* packages —
 - Adding any root re-export through `src/index.ts` or `src/utils/index.ts` is a minor release, not a patch.
 - Resolve `[Unreleased]` to a real version before `bun run build`, `bun pm pack`, and `bun publish`.
 - **Re-record the README demo GIF before a publish that adds visible features.** npm freezes the README text and its alt text at publish; the GIF itself loads from `main`. Run `bun run docs:gif` (hyperlink, hypermultimedia, mermaid). The hyperlink story uses the playground's `?demo=on` mode and draws each shortcut on screen. On 2.3.0, recording the full story found a real bug: an edit that renamed an address-text link removed the link (`51fab3ed3`).
+- **Test on the versions that npm users get, not only on our pins.** Root `overrides` hold `prosemirror-view` at `1.42.6`, but a fresh npm install takes the newest version that `@tiptap/pm` allows. #980 broke every link click for new users while all our tests passed. Before a family publish, do both steps by hand until #982 adds a check:
+  1. Copy the repo outside the working tree. Raise every Tiptap and ProseMirror pin to the npm versions together, and drop the `@tiptap/core` and `@tiptap/extension-list` patches. Then run all six browser suites. A mix of old and new ProseMirror packages gives false failures.
+  2. Pack the six packages, install them with npm in an empty project, and click a link in Chrome.
 - **After `bun publish`, check npm through the registry, not by hand-built URLs.** `dist-tags.latest` updates within about a minute, but the tarball can answer 404 on the CDN for about three more minutes. Read `versions[X].dist.tarball` from `https://registry.npmjs.org/@docs.plus%2F<pkg>` and wait for a 200 before you inspect the published files.
 - `prepublishOnly` runs `release-preflight`; it asserts:
   - publisher user-agent is `bun/*`;

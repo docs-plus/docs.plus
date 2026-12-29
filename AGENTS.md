@@ -432,6 +432,7 @@ Inbox only. New workspace facts go into the topical section that owns the subjec
 - Keep all `@tiptap` package versions aligned. Bump them in one change.
 - TipTap 3.32 inserts a zero-size image inside a link. Linked-image checks must ignore `img.ProseMirror-separator`.
 - That tree pins `prosemirror-model` `1.25.12`, `prosemirror-transform` `1.12.2`, and `prosemirror-view` `1.42.6`. `prosemirror-changeset` stays `2.4.1`.
+- Those pins hide faults that npm users meet (#980). The [release-extensions](.agents/skills/release-extensions/SKILL.md) skill says how to test on the npm versions before a family publish.
 - `@tiptap/pm` 3.33.1 asks for `prosemirror-changeset` `^2.4.4`. Do not take `2.4.2` or later. It halves `MAX_DIFF_SIZE`.
 - `@sentry/bun` is `11.14.0` in that tree. `@sentry/nextjs` is pinned at `11.10.0` (#807, see the reject list above). Load `withSentryConfig` from `@sentry/nextjs/config`.
 - `disableLogger` is gone. Use `bundleSizeOptimizations.excludeDebugStatements`.
