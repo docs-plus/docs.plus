@@ -1,11 +1,6 @@
 /**
- * Pure, zero-dependency ranked fuzzy matcher and highlight range slicer shared by
- * Command Jump (`Mod+K` / `Mod+Shift+K`) and hyperlink suggestion filtering.
- *
- * Precedence (highest to lowest):
- * 6. Exact (`910–1000`) · 5. Prefix (`782–880`) · 4. Word-start (`650–760`, separators + camelCase)
- * 3. Contiguous substring (`520–630`) · 2. Multi-token all-match (`350–480`)
- * 1. Ordered subsequence (`120–300`, acronym first, then compact bounded by `maxSpan`)
+ * Shared by Command jump, the link picker and the slash menu. Tiers never overlap: exact, prefix,
+ * word start, substring, every word somewhere, then the letters in order.
  */
 
 export type MatchRange = [number, number]

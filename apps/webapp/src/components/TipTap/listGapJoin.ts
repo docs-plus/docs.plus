@@ -1,11 +1,11 @@
-import { Extension, isList } from '@tiptap/core'
+import { Extension } from '@tiptap/core'
 import { autoJoin } from '@tiptap/pm/commands'
 import type { Node as PMNode, ResolvedPos } from '@tiptap/pm/model'
 import { type Command, Selection } from '@tiptap/pm/state'
 import { TIPTAP_NODES } from '@types'
 
 import { joinKeys } from './joinKeys'
-import { sameKind } from './listItems'
+import { isListName, sameKind } from './listItems'
 
 type Direction = -1 | 1
 
@@ -23,7 +23,7 @@ export const ListGapJoin = Extension.create({
 
   addKeyboardShortcuts() {
     const isListNode = (node: PMNode | null | undefined): node is PMNode =>
-      !!node && isList(node.type.name, this.editor.extensionManager.extensions)
+      !!node && isListName(node.type.name)
 
     const isCompatibleList = (a: PMNode, b: PMNode) => isListNode(a) && sameKind(a, b)
 

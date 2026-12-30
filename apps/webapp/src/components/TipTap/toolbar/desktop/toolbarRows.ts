@@ -202,7 +202,7 @@ export const insertRows = (editor: Editor): ToolbarMenuRow[] => [
     action: () => openPadSurface('insertMedia')
   },
   ...INSERT_BLOCKS.map(({ id, label, icon }): ToolbarMenuRow => ({
-    testId: id === 'diagram' ? 'toolbar-diagram' : `toolbar-insert-${id}`,
+    testId: `toolbar-insert-${id}`,
     label,
     icon,
     role: 'menuitem',

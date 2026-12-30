@@ -6,10 +6,24 @@ import { canJoin, ReplaceAroundStep } from '@tiptap/pm/transform'
 export const ITEMS = ['listItem', 'taskItem']
 export const LISTS = ['bulletList', 'orderedList', 'taskList']
 
+export const isListName = (name: string) => LISTS.includes(name)
+export const isListOrItemName = (name: string) => isListName(name) || ITEMS.includes(name)
+
 // `type="1"` and no `type` are the same numbering, as in the private areListTypesCompatible
 // in @tiptap/core src/commands/toggleList.ts.
 export const sameKind = (a: PMNode, b: PMNode) =>
   a.type === b.type && (a.attrs.type || '1') === (b.attrs.type || '1')
+
+/** Splits a list between two items. The second half goes on counting. */
+export const splitListAt = (tr: Transaction, pos: number) => {
+  const $pos = tr.doc.resolve(pos)
+  const { attrs } = $pos.parent
+  const index = $pos.index()
+  tr.split(pos)
+  if (attrs.start != null) {
+    tr.setNodeMarkup(pos + 1, null, { ...attrs, start: attrs.start + index })
+  }
+}
 
 export type ListKind = {
   list: NodeType
@@ -29,11 +43,7 @@ export const retypeItem = (tr: Transaction, itemPos: number, kind: ListKind) => 
   let listPos = $item.before()
 
   if (index < list.childCount - 1) {
-    const end = itemPos + tr.doc.nodeAt(itemPos)!.nodeSize
-    tr.split(end)
-    if (list.attrs.start != null) {
-      tr.setNodeMarkup(end + 1, null, { ...list.attrs, start: list.attrs.start + index + 1 })
-    }
+    splitListAt(tr, itemPos + tr.doc.nodeAt(itemPos)!.nodeSize)
   }
   if (index > 0) {
     tr.split(itemPos)

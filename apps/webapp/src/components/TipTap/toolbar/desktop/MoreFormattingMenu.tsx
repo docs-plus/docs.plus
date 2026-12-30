@@ -17,7 +17,6 @@ export const MoreFormattingMenu = ({
 }) => (
   <DropdownMenu
     placement="bottom-start"
-    // At stage 4 in a table the rows are taller than a small window.
     className="line-icons min-w-58"
     disabled={disabled}
     trigger={({ ref, getProps }) => (

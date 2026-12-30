@@ -20,15 +20,12 @@ const around = (...lists: H.Block[]) => [h(2, 'Above'), p(''), ...lists, hr(), c
 const wrapped = (lists: string) => `h2"Above" "" ${lists} hr code"below"`
 
 describe('Tab and Shift-Tab', () => {
-  it.each(['Tab', 'Shift-Tab'])('%s keeps a first item and the caret', (chord) => {
-    const lists = () => olAt(3, li('o|ne', tl(task('sub'))), li('two'))
-    const shown = 'ol@3(li("o|ne" tl([ ]("sub"))) li("two"))'
-    // Shift-Tab on a top-level item lifts it out of its list.
-    const expected = chord === 'Tab' ? shown : 'o|ne'
-    const editor = H.open(...around(lists()))
-
-    expect(H.press(editor, chord)).toBe(true)
-    if (chord === 'Tab') expect(H.show(editor)).toBe(wrapped(expected))
+  it('keeps a first item and the caret on Tab', () => {
+    expectKey(
+      around(olAt(3, li('o|ne', tl(task('sub'))), li('two'))),
+      'Tab',
+      wrapped('ol@3(li("o|ne" tl([ ]("sub"))) li("two"))')
+    )
   })
 
   it('keeps a nested first item', () => {

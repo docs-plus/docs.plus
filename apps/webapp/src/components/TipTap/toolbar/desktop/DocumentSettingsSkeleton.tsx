@@ -51,5 +51,3 @@ export const DocumentSettingsSkeleton = () => {
     </PanelSurfaceSkeleton>
   )
 }
-
-export default DocumentSettingsSkeleton

@@ -54,11 +54,8 @@ export async function updateDocumentFollow(
 }
 
 /**
- * Follow state for one document. Lazily imports `@api` inside `queryFn` / `updateDocumentFollow`
- * so self-hosted installs and tests without `NEXT_PUBLIC_SUPABASE_URL` stay safe at import time.
- * The read answers `null` when the caller has no membership row. `typeof data === 'boolean'`
- * treats that null and a still-pending read alike, so the caller gates the read on membership,
- * not on sign-in.
+ * `@api` loads on use, so an install or test without the Supabase env can import this module.
+ * A caller with no membership row reads `null`, so gate the read on membership, not on sign-in.
  */
 export function useDocumentFollow(args: {
   documentId: string
@@ -70,7 +67,7 @@ export function useDocumentFollow(args: {
   const userId = args.userId !== undefined ? args.userId : (authUserId ?? null)
   const { queryClient, contextClient, hasProvider } = useOptionalQueryClient()
 
-  const { data, isLoading } = useQuery(
+  const { data } = useQuery(
     {
       queryKey: documentFollowKey(userId ?? 'anon', documentId),
       // Both follow RPCs are revoked from `anon`, so an unguarded read 403s.
@@ -114,12 +111,10 @@ export function useDocumentFollow(args: {
     }
   }, [contextClient, userId, documentId, isMember, isPending, following, mutateAsync])
 
-  // In flight only: a disabled or paused read is not loading, so no caller waits on it forever.
   return {
     following,
     isMember,
     canToggle: hasProvider && isMember && !isPending,
-    toggle,
-    readPending: isLoading
+    toggle
   }
 }

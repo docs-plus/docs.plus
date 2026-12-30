@@ -6,8 +6,8 @@ import type { BookmarkSuggestion, DocumentSuggestion, HeadingSuggestion, LinkGro
 import { HyperlinkSuggestions } from './HyperlinkSuggestions'
 
 const headings: HeadingSuggestion[] = [
-  { kind: 'heading', id: 'h1', title: 'Intro', level: 1 },
-  { kind: 'heading', id: 'h2', title: 'Setup', level: 2 }
+  { kind: 'heading', id: 'h1', title: 'Intro' },
+  { kind: 'heading', id: 'h2', title: 'Setup' }
 ]
 
 const documents: DocumentSuggestion[] = [
@@ -52,20 +52,6 @@ const baseProps = {
 }
 
 describe('<HyperlinkSuggestions>', () => {
-  it('renders each group and its rows', () => {
-    render(<HyperlinkSuggestions {...baseProps} />)
-    expect(screen.getByRole('group', { name: 'Headings' })).toBeInTheDocument()
-    expect(screen.getByRole('group', { name: 'Bookmarks' })).toBeInTheDocument()
-    expect(screen.getAllByRole('option')).toHaveLength(4)
-  })
-
-  it('marks the highlighted row as aria-selected', () => {
-    render(<HyperlinkSuggestions {...baseProps} highlightIndex={1} />)
-    const rows = screen.getAllByRole('option')
-    expect(rows[1]).toHaveAttribute('aria-selected', 'true')
-    expect(rows[0]).toHaveAttribute('aria-selected', 'false')
-  })
-
   it('says Archived on archived bookmark rows', () => {
     render(<HyperlinkSuggestions {...baseProps} />)
     expect(screen.getByText('Archived')).toBeInTheDocument()

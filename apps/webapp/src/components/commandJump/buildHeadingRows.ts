@@ -23,16 +23,12 @@ function buildParentBreadcrumb(
   byId: ReadonlyMap<string, TocOutlineNode>
 ): string | undefined {
   const trail: string[] = []
-  let parentId = node.parentId
-  let guard = 0
-  while (parentId && guard < 6) {
-    guard += 1
-    const parent = byId.get(parentId)
-    if (!parent || parent.isTitle) break
-    trail.push(headingLabel({ text: parent.text, level: parent.level }))
-    parentId = parent.parentId
+  let parent = node.parentId ? byId.get(node.parentId) : undefined
+  while (parent && !parent.isTitle && trail.length < 2) {
+    trail.unshift(headingLabel({ text: parent.text, level: parent.level }))
+    parent = parent.parentId ? byId.get(parent.parentId) : undefined
   }
-  return trail.length > 0 ? trail.reverse().slice(-2).join(' › ') : undefined
+  return trail.length > 0 ? trail.join(' › ') : undefined
 }
 
 function openChannel(headingId: string, unfoldAncestors: boolean): void {

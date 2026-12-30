@@ -3,13 +3,8 @@ import type { Mark } from '@tiptap/pm/model'
 import type { EditorState, Transaction } from '@tiptap/pm/state'
 
 /**
- * Logical bounded inline-mark families in exit-priority order.
- *
- * Bounded inline marks are spans users enter briefly (highlights, text color, inline code,
- * superscript, subscript) and expect to exit on `Escape`, boundary arrows, `Enter`, or a
- * contextual Slash exit item. Standard prose marks (`bold`, `italic`, `underline`, `strike`)
- * stay sticky across arrows and `Enter`, and link marks (`hyperlink`, `link`) keep their own
- * `exitable` handling and stay preserved by `ClearFormatting` (`#392`).
+ * Short spans that Escape, a boundary arrow, Enter or a Slash exit item ends, in exit order.
+ * Prose marks (bold, italic) stay sticky, and links keep their own exit (#392).
  */
 export const BOUNDED_INLINE_MARK_KINDS = [
   'highlight',
@@ -22,7 +17,7 @@ export const BOUNDED_INLINE_MARK_KINDS = [
 export type BoundedInlineMarkKind = (typeof BOUNDED_INLINE_MARK_KINDS)[number]
 
 /** Schema mark names belonging to each logical bounded inline-mark family. */
-export const BOUNDED_MARK_NAMES_BY_KIND = {
+const BOUNDED_MARK_NAMES_BY_KIND = {
   highlight: ['highlight'],
   textColor: ['textStyle'],
   inlineCode: ['inlineCode', 'code'],
@@ -30,30 +25,22 @@ export const BOUNDED_MARK_NAMES_BY_KIND = {
   subscript: ['subscript']
 } as const satisfies Record<BoundedInlineMarkKind, readonly string[]>
 
-export type BoundedInlineMarkName =
-  (typeof BOUNDED_MARK_NAMES_BY_KIND)[BoundedInlineMarkKind][number]
+type BoundedInlineMarkName = (typeof BOUNDED_MARK_NAMES_BY_KIND)[BoundedInlineMarkKind][number]
 
-export const BOUNDED_INLINE_MARKS: readonly BoundedInlineMarkName[] =
-  BOUNDED_INLINE_MARK_KINDS.flatMap((kind) => BOUNDED_MARK_NAMES_BY_KIND[kind])
-
-const BOUNDED_MARK_SETS_BY_KIND: Readonly<Record<BoundedInlineMarkKind, ReadonlySet<string>>> = {
-  highlight: new Set(BOUNDED_MARK_NAMES_BY_KIND.highlight),
-  textColor: new Set(BOUNDED_MARK_NAMES_BY_KIND.textColor),
-  inlineCode: new Set(BOUNDED_MARK_NAMES_BY_KIND.inlineCode),
-  superscript: new Set(BOUNDED_MARK_NAMES_BY_KIND.superscript),
-  subscript: new Set(BOUNDED_MARK_NAMES_BY_KIND.subscript)
-}
+const BOUNDED_INLINE_MARKS: readonly BoundedInlineMarkName[] = BOUNDED_INLINE_MARK_KINDS.flatMap(
+  (kind) => BOUNDED_MARK_NAMES_BY_KIND[kind]
+)
 
 const BOUNDED_INLINE_MARK_SET: ReadonlySet<string> = new Set(BOUNDED_INLINE_MARKS)
 
-export function isBoundedInlineMarkName(name: string): name is BoundedInlineMarkName {
+function isBoundedInlineMarkName(name: string): name is BoundedInlineMarkName {
   return BOUNDED_INLINE_MARK_SET.has(name)
 }
 
 /** Link mark names preserved by `ClearFormatting` (#392) and blocked by Slash trigger rules. */
-export const LINK_MARK_NAMES = ['hyperlink', 'link'] as const
+const LINK_MARK_NAMES = ['hyperlink', 'link'] as const
 
-export type LinkMarkName = (typeof LINK_MARK_NAMES)[number]
+type LinkMarkName = (typeof LINK_MARK_NAMES)[number]
 
 const LINK_MARK_SET: ReadonlySet<string> = new Set(LINK_MARK_NAMES)
 
@@ -67,15 +54,11 @@ export type ActiveBoundedMarkSummary = {
   inlineCode: boolean
   superscript: boolean
   subscript: boolean
-  inLink: boolean
 }
 
 /**
- * Position-safe reader for active marks (`storedMarks` vs `$pos.marks()`).
- *
- * Trusts `state.storedMarks` only when the collapsed selection actually sits at the inspected
- * position, so chained inline commands (`/redbg` -> `/blue`) and post-`Escape` empty `storedMarks`
- * are preserved while programmatic reads at another position never inherit unrelated caret marks.
+ * `storedMarks` belong to the caret, so a read at another position must not inherit them.
+ * An empty list is an answer too: Escape has just ended the marks there.
  */
 export function readActiveMarksAt(state: EditorState, pos?: number): readonly Mark[] {
   const targetPos =
@@ -104,7 +87,6 @@ export function readActiveBoundedMarkSummary(
   let inlineCode = false
   let superscript = false
   let subscript = false
-  let inLink = false
 
   for (const mark of activeMarks) {
     const { name } = mark.type
@@ -124,8 +106,6 @@ export function readActiveBoundedMarkSummary(
       superscript = true
     } else if (name === 'subscript') {
       subscript = true
-    } else if (isLinkMarkName(name)) {
-      inLink = true
     }
   }
 
@@ -134,35 +114,19 @@ export function readActiveBoundedMarkSummary(
     textColor,
     inlineCode,
     superscript,
-    subscript,
-    inLink
+    subscript
   }
 }
 
-export function isBoundedMarkKindActive(
+export const isBoundedMarkKindActive = (
   summary: ActiveBoundedMarkSummary,
   kind: BoundedInlineMarkKind
-): boolean {
-  switch (kind) {
-    case 'highlight':
-      return summary.highlight !== null
-    case 'textColor':
-      return summary.textColor !== null
-    case 'inlineCode':
-      return summary.inlineCode
-    case 'superscript':
-      return summary.superscript
-    case 'subscript':
-      return summary.subscript
-  }
-}
+): boolean => Boolean(summary[kind])
 
-export function clearBoundedStoredMarks(tr: Transaction, marks: readonly Mark[]): boolean {
-  if (marks.length === 0) return false
+export function clearBoundedStoredMarks(tr: Transaction, marks: readonly Mark[]): void {
   for (const mark of marks) {
     tr.removeStoredMark(mark.type)
   }
-  return true
 }
 
 export function clearActiveBoundedMarks(
@@ -177,7 +141,7 @@ export function clearActiveBoundedMarks(
     options?.marks ??
     (kind
       ? readActiveMarksAt(editor.state).filter((mark) =>
-          BOUNDED_MARK_SETS_BY_KIND[kind].has(mark.type.name)
+          (BOUNDED_MARK_NAMES_BY_KIND[kind] as readonly string[]).includes(mark.type.name)
         )
       : readActiveBoundedMarks(editor.state))
 

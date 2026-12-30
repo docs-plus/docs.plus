@@ -2,7 +2,7 @@ import type { DocumentRowAccessBadge, OwnedDocument } from '@components/settings
 import type { DocumentActionItem } from '@components/TipTap/pad-title-section/documentActions'
 import type { ContextMenuRowVariant } from '@components/ui/ContextMenu'
 import type { Editor } from '@tiptap/core'
-import type { FuzzyMatchResult, MatchRange } from '@utils/fuzzySearch'
+import type { MatchRange } from '@utils/fuzzySearch'
 import type { ShortcutChord, ShortcutPlatform } from '@utils/shortcuts'
 import type { IconType } from 'react-icons'
 
@@ -21,8 +21,6 @@ export interface CommandJumpSearchTarget {
   slug?: string
   subtitle?: string | null
 }
-
-export type CommandJumpMatchResult = FuzzyMatchResult
 
 export interface PlaceRow {
   id: string
@@ -98,7 +96,6 @@ export interface JumpItem {
   variant?: ContextMenuRowVariant
   shortcut?: ShortcutChord
   favorite?: boolean
-  roleLabel?: string | null
   accessBadge?: DocumentRowAccessBadge
   unreadCount?: number
   ranges?: readonly MatchRange[]

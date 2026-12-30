@@ -6,6 +6,7 @@ import { headingChat } from '@services/headingChat'
 import { canOpenPadSurface, openPadSurface } from '@services/padSurfaceOpener'
 import type { Editor } from '@tiptap/core'
 import { Selection } from '@tiptap/pm/state'
+import { SHORTCUTS } from '@utils/shortcuts'
 import type { IconType } from 'react-icons'
 import { LuSubscript, LuSuperscript } from 'react-icons/lu'
 
@@ -75,18 +76,17 @@ const exitBoundedMark = (editor: Editor, kind: BoundedInlineMarkKind): void => {
   editor.commands.focus()
 }
 
-const getAfterEnclosingBlockPos = (editor: Editor): number => {
-  const { $from } = editor.state.selection
-  return $from.depth >= 1 ? $from.after(1) : editor.state.doc.content.size
-}
-
-const insertParagraphBelow = (editor: Editor) => {
-  const afterPos = getAfterEnclosingBlockPos(editor)
+/** Puts one block of each type under the caret's top-level block, and the caret in the last. */
+const insertBelow = (editor: Editor, ...types: string[]) => {
+  const pos = editor.state.selection.$from.after(1)
   return editor
     .chain()
     .focus()
-    .insertContentAt(afterPos, { type: 'paragraph' })
-    .setTextSelection(afterPos + 1)
+    .insertContentAt(
+      pos,
+      types.map((type) => ({ type }))
+    )
+    .setTextSelection(pos + types.length)
 }
 
 // Table, code block and diagram take the caret's line only when it is empty and not a heading.
@@ -98,36 +98,8 @@ const dividerGoesBelow = (context: SlashContext): boolean =>
 const notInTableCell = (context: SlashContext): string | null =>
   context.inTable ? 'Not in a table cell' : null
 
-function insertBlockBelow(
-  editor: Editor,
-  kind: 'divider' | 'table' | 'codeBlock' | 'diagram'
-): void {
-  const afterPos = getAfterEnclosingBlockPos(editor)
-  if (kind === 'divider') {
-    editor
-      .chain()
-      .focus()
-      .insertContentAt(afterPos, [{ type: 'horizontalRule' }, { type: 'paragraph' }])
-      .setTextSelection(afterPos + 2)
-      .run()
-    return
-  }
-  if (kind === 'codeBlock') {
-    editor
-      .chain()
-      .focus()
-      .insertContentAt(afterPos, { type: 'codeBlock' })
-      .setTextSelection(afterPos + 1)
-      .run()
-    return
-  }
-  const chain = insertParagraphBelow(editor)
-  if (kind === 'table') {
-    chain.insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
-  } else {
-    chain.insertMermaid().run()
-  }
-}
+const lineFor = (editor: Editor, context: SlashContext) =>
+  takesOwnLine(context) ? insertBelow(editor, 'paragraph') : editor.chain().focus()
 
 const TABLE_ACTION_SPECS = [
   [
@@ -227,7 +199,7 @@ const HEADING_ITEMS: SlashCatalogItem[] = ([1, 2, 3, 4, 5, 6] as const).map((lev
   group: 'blocks',
   icon: Icons[`heading${level}`],
   markdownHint: '#'.repeat(level),
-  shortcut: `Mod+Alt+${level}`,
+  shortcut: SHORTCUTS[`heading${level}`],
   aliases: [`h${level}`, `heading${level}`, ...(level >= 4 ? [String(level)] : [])],
   keywords: ['heading', 'section', 'title', ...(level >= 4 ? ['h'] : [])],
   searchOnly: level >= 4,
@@ -250,7 +222,7 @@ const LIST_ITEMS: SlashCatalogItem[] = (
       'Bullet list',
       Icons.bulletList,
       '-',
-      'Mod+Shift+8',
+      SHORTCUTS.bulletList,
       'ul bullet bullets list',
       'dots items'
     ],
@@ -259,7 +231,7 @@ const LIST_ITEMS: SlashCatalogItem[] = (
       'Numbered list',
       Icons.orderedList,
       '1.',
-      'Mod+Shift+7',
+      SHORTCUTS.orderedList,
       'ol numbered num ordered',
       'numbers list steps'
     ],
@@ -268,7 +240,7 @@ const LIST_ITEMS: SlashCatalogItem[] = (
       'Task list',
       Icons.taskList,
       '[]',
-      'Mod+Shift+9',
+      SHORTCUTS.taskList,
       'todo task check checkbox',
       'checklist tasks done'
     ]
@@ -435,7 +407,7 @@ const INLINE_AND_ACTION_ITEMS: SlashCatalogItem[] = [
     icon: Icons.code,
     searchOnly: true,
     markdownHint: '`',
-    shortcut: 'Mod+E',
+    shortcut: SHORTCUTS.inlineCode,
     aliases: words('inlinecode inline mono backtick code'),
     keywords: words('monospace span command'),
     inline: true,
@@ -443,11 +415,7 @@ const INLINE_AND_ACTION_ITEMS: SlashCatalogItem[] = [
       !context.activeMarks.inlineCode &&
       Boolean(editor.schema.marks.inlineCode || editor.schema.marks.code),
     run: (editor) => {
-      if (typeof editor.commands.setInlineCode === 'function') {
-        editor.chain().focus().setInlineCode().run()
-      } else {
-        editor.chain().focus().setCode().run()
-      }
+      editor.chain().focus().setInlineCode().run()
     }
   },
   {
@@ -552,7 +520,7 @@ const BLOCK_AND_MEDIA_ITEMS: SlashCatalogItem[] = [
     label: 'Normal text',
     group: 'blocks',
     icon: Icons.normalText,
-    shortcut: 'Mod+Alt+0',
+    shortcut: SHORTCUTS.normalText,
     aliases: words('p text paragraph normal'),
     keywords: words('body plain'),
     can: (editor, context) =>
@@ -575,7 +543,7 @@ const BLOCK_AND_MEDIA_ITEMS: SlashCatalogItem[] = [
     group: 'blocks',
     icon: Icons.blockquote,
     markdownHint: '>',
-    shortcut: 'Mod+Shift+B',
+    shortcut: SHORTCUTS.blockquote,
     aliases: words('quote blockquote callout'),
     keywords: words('citation excerpt'),
     blockedReason: (context) => (context.inHeading ? 'Not in a heading' : null),
@@ -599,24 +567,20 @@ const BLOCK_AND_MEDIA_ITEMS: SlashCatalogItem[] = [
     run: (editor, context) => {
       const { $from } = editor.state.selection
       if (dividerGoesBelow(context) || $from.depth > 1) {
-        insertBlockBelow(editor, 'divider')
+        insertBelow(editor, 'horizontalRule', 'paragraph').run()
         return
       }
       // Explicit `[horizontalRule, paragraph]` replace avoids StarterKit's `TitleDocument` ghost H1.
-      if ($from.depth === 1) {
-        const blockPos = $from.before(1)
-        editor
-          .chain()
-          .focus()
-          .insertContentAt({ from: blockPos, to: $from.after(1) }, [
-            { type: 'horizontalRule' },
-            { type: 'paragraph' }
-          ])
-          .setTextSelection(blockPos + 2)
-          .run()
-      } else {
-        editor.chain().focus().setHorizontalRule().run()
-      }
+      const blockPos = $from.before(1)
+      editor
+        .chain()
+        .focus()
+        .insertContentAt({ from: blockPos, to: $from.after(1) }, [
+          { type: 'horizontalRule' },
+          { type: 'paragraph' }
+        ])
+        .setTextSelection(blockPos + 2)
+        .run()
     }
   },
   {
@@ -635,8 +599,7 @@ const BLOCK_AND_MEDIA_ITEMS: SlashCatalogItem[] = [
         editor.can().insertTable?.({ rows: 3, cols: 3, withHeaderRow: true })
       ),
     run: (editor, context) => {
-      if (takesOwnLine(context)) insertBlockBelow(editor, 'table')
-      else editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
+      lineFor(editor, context).insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
     }
   },
   {
@@ -659,7 +622,7 @@ const BLOCK_AND_MEDIA_ITEMS: SlashCatalogItem[] = [
     label: 'Link',
     group: 'atCursor',
     icon: Icons.link,
-    shortcut: 'Mod+K',
+    shortcut: SHORTCUTS.link,
     aliases: words('link url section href'),
     keywords: words('anchor bookmark hyperlink'),
     inline: true,
@@ -679,7 +642,7 @@ const BLOCK_AND_MEDIA_ITEMS: SlashCatalogItem[] = [
     placesBelow: takesOwnLine,
     can: (editor) => Boolean(editor.schema.nodes.codeBlock),
     run: (editor, context) => {
-      if (takesOwnLine(context)) insertBlockBelow(editor, 'codeBlock')
+      if (takesOwnLine(context)) insertBelow(editor, 'codeBlock').run()
       else editor.chain().focus().toggleCodeBlock().run()
     }
   },
@@ -693,8 +656,7 @@ const BLOCK_AND_MEDIA_ITEMS: SlashCatalogItem[] = [
     placesBelow: takesOwnLine,
     can: (editor) => Boolean(editor.can().insertMermaid?.()),
     run: (editor, context) => {
-      if (takesOwnLine(context)) insertBlockBelow(editor, 'diagram')
-      else editor.chain().focus().insertMermaid().run()
+      lineFor(editor, context).insertMermaid().run()
     }
   }
 ]

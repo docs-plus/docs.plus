@@ -35,8 +35,6 @@ export interface OpenPadMembership {
   isFollowing: boolean
   /** True when the user has confirmed membership and no follow mutation is in flight. */
   canToggleFollow: boolean
-  /** True while the initial Follow read is in flight. */
-  followReadPending: boolean
   /** Optimistically toggles follow via lazily imported `@api`. */
   toggleFollow: () => Promise<void>
 }
@@ -107,8 +105,7 @@ export function useOpenPadMembership({
   const {
     following: isFollowing,
     canToggle: canToggleFollow,
-    toggle: toggleFollow,
-    readPending: followReadPending
+    toggle: toggleFollow
   } = useDocumentFollow({
     documentId: docId,
     userId: uid || null,
@@ -141,7 +138,6 @@ export function useOpenPadMembership({
     toggleFavorite,
     isFollowing,
     canToggleFollow,
-    followReadPending,
     toggleFollow
   }
 }

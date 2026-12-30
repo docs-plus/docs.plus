@@ -14,7 +14,6 @@ declare module '@tiptap/core' {
   interface Commands<ReturnType> {
     textColor: {
       setTextColor: (color: SemanticDocColor) => ReturnType
-      unsetTextColor: () => ReturnType
     }
   }
 }
@@ -82,11 +81,7 @@ export const TextColor = Mark.create<TextColorOptions>({
         ({ commands }) => {
           if (!isSemanticDocColor(color)) return false
           return commands.setMark(this.name, { color })
-        },
-      unsetTextColor:
-        () =>
-        ({ commands }) =>
-          commands.unsetMark(this.name)
+        }
     }
   }
 })

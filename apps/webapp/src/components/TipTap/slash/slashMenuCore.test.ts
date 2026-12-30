@@ -1,8 +1,6 @@
 import { ClearFormatting } from '@components/TipTap/clearFormatting'
 import {
   clearActiveBoundedMarks,
-  isBoundedInlineMarkName,
-  isLinkMarkName,
   readActiveBoundedMarks,
   readActiveBoundedMarkSummary,
   readActiveMarksAt
@@ -23,7 +21,7 @@ import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { Subscript } from '@tiptap/extension-subscript'
 import { Superscript } from '@tiptap/extension-superscript'
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table'
-import { DOMParser, DOMSerializer, Schema } from '@tiptap/pm/model'
+import { DOMParser, DOMSerializer, type Node as ProseMirrorNode, Schema } from '@tiptap/pm/model'
 import { EditorState, Plugin, TextSelection } from '@tiptap/pm/state'
 import { EditorView } from '@tiptap/pm/view'
 import StarterKit from '@tiptap/starter-kit'
@@ -43,7 +41,6 @@ import {
   canInsertBlock,
   canOpenSlashMenu,
   clearSlashSession,
-  evaluateSlashQuery,
   executeSlashItem,
   filterSlashItems,
   getSlashSession,
@@ -221,6 +218,19 @@ function setEditableWorkspace(): void {
   })
 }
 
+function markedSpans(block: ProseMirrorNode): Array<{ text: string; marks: string[] }> {
+  return block.children.map((child) => ({
+    text: child.text ?? '',
+    marks: child.marks.map((m) => `${m.type.name}:${String(m.attrs.color ?? '')}`).sort()
+  }))
+}
+
+function pressKey(editor: Editor, key: string): KeyboardEvent {
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+  editor.view.dom.dispatchEvent(event)
+  return event
+}
+
 function posOfText(editor: Editor, needle: string, at: 'start' | 'end' = 'end'): number {
   let found = -1
   editor.state.doc.descendants((node, pos) => {
@@ -334,17 +344,6 @@ describe('slashMenuCore context (#332, #346)', () => {
 
 describe('boundedInlineMarks position-safe policy', () => {
   it('isolates caret storedMarks from reads at other positions and clears bounded mark kinds selectively', () => {
-    expect(isLinkMarkName('hyperlink')).toBe(true)
-    expect(isLinkMarkName('link')).toBe(true)
-    expect(isLinkMarkName('highlight')).toBe(false)
-    expect(isBoundedInlineMarkName('highlight')).toBe(true)
-    expect(isBoundedInlineMarkName('textStyle')).toBe(true)
-    expect(isBoundedInlineMarkName('inlineCode')).toBe(true)
-    expect(isBoundedInlineMarkName('code')).toBe(true)
-    expect(isBoundedInlineMarkName('superscript')).toBe(true)
-    expect(isBoundedInlineMarkName('subscript')).toBe(true)
-    expect(isBoundedInlineMarkName('bold')).toBe(false)
-
     const editor = createPadTestEditor({
       type: 'doc',
       content: [
@@ -397,8 +396,7 @@ describe('boundedInlineMarks position-safe policy', () => {
         textColor: null,
         inlineCode: false,
         superscript: false,
-        subscript: false,
-        inLink: true
+        subscript: false
       })
 
       // Empty-string highlight color normalizes to `'default'` instead of `''`.
@@ -406,15 +404,11 @@ describe('boundedInlineMarks position-safe policy', () => {
       editor.view.dispatch(editor.state.tr.setStoredMarks([emptyColorMark]))
       expect(readActiveBoundedMarkSummary(editor.state).highlight).toBe('default')
 
-      // evaluateSlashQuery returns matching context + items in one pass.
       editor.view.dispatch(
         editor.state.tr.setStoredMarks([editor.schema.marks.textStyle.create({ color: 'blue' })])
       )
-      const evalResult = evaluateSlashQuery(editor, '')
-      expect(evalResult.context.isTopLevelParagraph).toBe(true)
-      expect(evalResult.context.activeMarks.textColor).toBe('blue')
-      expect(evalResult.context.activeMarks.highlight).toBeNull()
-      expect(evalResult.items[0]?.id).toBe('active-textColor-default')
+      expect(readSlashContext(editor).activeMarks.textColor).toBe('blue')
+      expect(filterSlashItems(editor, '')[0]?.id).toBe('active-textColor-default')
     } finally {
       destroyPadTestEditor(editor)
     }
@@ -798,15 +792,7 @@ describe('6-context Smart Slash ranking, execution, and forward-only colors + ex
 
       const hlPara = editor.state.doc.child(2)
       expect(hlPara.textContent).toBe('Hello urgent')
-      const hlSpans: Array<{ text: string; marks: string[] }> = []
-      hlPara.forEach((child) => {
-        if (child.isText) {
-          hlSpans.push({
-            text: child.text ?? '',
-            marks: child.marks.map((m) => `${m.type.name}:${String(m.attrs.color ?? '')}`)
-          })
-        }
-      })
+      const hlSpans = markedSpans(hlPara)
       expect(hlSpans).toEqual([
         { text: 'Hello ', marks: [] },
         { text: 'urgent', marks: ['highlight:red'] }
@@ -820,15 +806,7 @@ describe('6-context Smart Slash ranking, execution, and forward-only colors + ex
 
       const bluePara = editor.state.doc.child(3)
       expect(bluePara.textContent).toBe('Prefix note')
-      const blueSpans: Array<{ text: string; marks: string[] }> = []
-      bluePara.forEach((child) => {
-        if (child.isText) {
-          blueSpans.push({
-            text: child.text ?? '',
-            marks: child.marks.map((m) => `${m.type.name}:${String(m.attrs.color ?? '')}`)
-          })
-        }
-      })
+      const blueSpans = markedSpans(bluePara)
       expect(blueSpans).toEqual([
         { text: 'Prefix ', marks: [] },
         { text: 'note', marks: ['textStyle:blue'] }
@@ -894,15 +872,7 @@ describe('6-context Smart Slash ranking, execution, and forward-only colors + ex
       expect(recentAfterStop).toEqual(['recent-highlight-red'])
       editor.view.dispatch(editor.state.tr.insertText('plain'))
 
-      const spans: Array<{ text: string; marks: string[] }> = []
-      editor.state.doc.child(1).forEach((child) => {
-        if (child.isText) {
-          spans.push({
-            text: child.text ?? '',
-            marks: child.marks.map((m) => `${m.type.name}:${String(m.attrs.color ?? '')}`)
-          })
-        }
-      })
+      const spans = markedSpans(editor.state.doc.child(1))
       expect(spans).toEqual([
         { text: 'Prefix ', marks: [] },
         { text: 'alert ', marks: ['highlight:red'] },
@@ -1018,12 +988,6 @@ describe('6-context Smart Slash ranking, execution, and forward-only colors + ex
       ]
     })
 
-    const pressKey = (key: string): KeyboardEvent => {
-      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
-      editor.view.dom.dispatchEvent(event)
-      return event
-    }
-
     const storedMarkNames = (): string[] => (editor.state.storedMarks ?? []).map((m) => m.type.name)
 
     try {
@@ -1031,10 +995,10 @@ describe('6-context Smart Slash ranking, execution, and forward-only colors + ex
       editor.commands.setTextSelection(posOfText(editor, 'hello', 'end'))
       editor.setEditable(false)
       try {
-        expect(pressKey('Escape').defaultPrevented).toBe(false)
-        expect(pressKey('ArrowRight').defaultPrevented).toBe(false)
+        expect(pressKey(editor, 'Escape').defaultPrevented).toBe(false)
+        expect(pressKey(editor, 'ArrowRight').defaultPrevented).toBe(false)
         editor.commands.setTextSelection(posOfText(editor, 'mid', 'start'))
-        expect(pressKey('ArrowLeft').defaultPrevented).toBe(false)
+        expect(pressKey(editor, 'ArrowLeft').defaultPrevented).toBe(false)
       } finally {
         editor.setEditable(true)
       }
@@ -1043,16 +1007,16 @@ describe('6-context Smart Slash ranking, execution, and forward-only colors + ex
       editor.commands.setTextSelection(posOfText(editor, 'hello', 'end'))
       const unregisterOverlay = overlayRegistry.register({ layer: 'popover' })
       try {
-        expect(pressKey('Escape').defaultPrevented).toBe(false)
+        expect(pressKey(editor, 'Escape').defaultPrevented).toBe(false)
       } finally {
         unregisterOverlay()
       }
       const unregisterMenu = overlayRegistry.register({ layer: 'menu' })
       try {
-        expect(pressKey('ArrowRight').defaultPrevented).toBe(false)
+        expect(pressKey(editor, 'ArrowRight').defaultPrevented).toBe(false)
         expect(editor.state.storedMarks).toBeNull()
         editor.commands.setTextSelection(posOfText(editor, 'mid', 'start'))
-        expect(pressKey('ArrowLeft').defaultPrevented).toBe(false)
+        expect(pressKey(editor, 'ArrowLeft').defaultPrevented).toBe(false)
       } finally {
         unregisterMenu()
       }
@@ -1060,53 +1024,53 @@ describe('6-context Smart Slash ranking, execution, and forward-only colors + ex
       // 3. Offset 0 of a marked block after toggling bold: ArrowRight walks into the mark (no misfire)
       editor.commands.setTextSelection(posOfText(editor, 'mid', 'start'))
       editor.commands.toggleBold()
-      expect(pressKey('ArrowRight').defaultPrevented).toBe(false)
+      expect(pressKey(editor, 'ArrowRight').defaultPrevented).toBe(false)
 
       // 4. Escape clears BOTH highlight & textStyle atomically while PRESERVING bold
       editor.commands.setTextSelection(posOfText(editor, 'hello', 'end'))
-      expect(pressKey('Escape').defaultPrevented).toBe(true)
+      expect(pressKey(editor, 'Escape').defaultPrevented).toBe(true)
       expect(storedMarkNames()).toEqual(['bold'])
-      expect(pressKey('Escape').defaultPrevented).toBe(false)
+      expect(pressKey(editor, 'Escape').defaultPrevented).toBe(false)
 
       // 5. ArrowRight inside `hel|lo`, `fo|o`, and `1|2` does NOT intercept (walks letter-by-letter)
       editor.commands.setTextSelection(posOfText(editor, 'hello', 'start') + 3)
-      expect(pressKey('ArrowRight').defaultPrevented).toBe(false)
+      expect(pressKey(editor, 'ArrowRight').defaultPrevented).toBe(false)
       editor.commands.setTextSelection(posOfText(editor, 'foo', 'start') + 2)
-      expect(pressKey('ArrowRight').defaultPrevented).toBe(false)
+      expect(pressKey(editor, 'ArrowRight').defaultPrevented).toBe(false)
       editor.commands.setTextSelection(posOfText(editor, '12', 'start') + 1)
-      expect(pressKey('ArrowRight').defaultPrevented).toBe(false)
+      expect(pressKey(editor, 'ArrowRight').defaultPrevented).toBe(false)
 
       // 6. ArrowRight at end of NON-last paragraph exits highlight+textStyle (keeping bold) on 1st press, passes on 2nd
       editor.commands.setTextSelection(posOfText(editor, 'hello', 'end'))
-      expect(pressKey('ArrowRight').defaultPrevented).toBe(true)
+      expect(pressKey(editor, 'ArrowRight').defaultPrevented).toBe(true)
       expect(storedMarkNames()).toEqual(['bold'])
-      expect(pressKey('ArrowRight').defaultPrevented).toBe(false)
+      expect(pressKey(editor, 'ArrowRight').defaultPrevented).toBe(false)
 
       // 7. ArrowRight exits inlineCode, superscript, and subscript at end of non-last paragraphs
       editor.commands.setTextSelection(posOfText(editor, 'foo', 'end'))
-      expect(pressKey('ArrowRight').defaultPrevented).toBe(true)
+      expect(pressKey(editor, 'ArrowRight').defaultPrevented).toBe(true)
       expect(storedMarkNames()).toEqual([])
-      expect(pressKey('ArrowRight').defaultPrevented).toBe(false)
+      expect(pressKey(editor, 'ArrowRight').defaultPrevented).toBe(false)
 
       editor.commands.setTextSelection(posOfText(editor, '12', 'end'))
-      expect(pressKey('ArrowRight').defaultPrevented).toBe(true)
+      expect(pressKey(editor, 'ArrowRight').defaultPrevented).toBe(true)
       expect(storedMarkNames()).toEqual([])
 
       editor.commands.setTextSelection(posOfText(editor, '20', 'end'))
-      expect(pressKey('Escape').defaultPrevented).toBe(true)
+      expect(pressKey(editor, 'Escape').defaultPrevented).toBe(true)
       expect(storedMarkNames()).toEqual([])
 
       // 8. ArrowRight at right edge before plain text (`[mid]| plain`) exits on 1st press, passes on 2nd
       editor.commands.setTextSelection(posOfText(editor, 'mid', 'end'))
-      expect(pressKey('ArrowRight').defaultPrevented).toBe(true)
+      expect(pressKey(editor, 'ArrowRight').defaultPrevented).toBe(true)
       expect(storedMarkNames()).toEqual([])
-      expect(pressKey('ArrowRight').defaultPrevented).toBe(false)
+      expect(pressKey(editor, 'ArrowRight').defaultPrevented).toBe(false)
 
       // 9. ArrowLeft at offset 0 of a highlighted line exits on 1st press, passes on 2nd
       editor.commands.setTextSelection(posOfText(editor, 'mid', 'start'))
-      expect(pressKey('ArrowLeft').defaultPrevented).toBe(true)
+      expect(pressKey(editor, 'ArrowLeft').defaultPrevented).toBe(true)
       expect(storedMarkNames()).toEqual([])
-      expect(pressKey('ArrowLeft').defaultPrevented).toBe(false)
+      expect(pressKey(editor, 'ArrowLeft').defaultPrevented).toBe(false)
 
       // 10. Enter (`splitBlock` with keepMarks) at end of bold+highlighted paragraph strips highlight/textStyle while preserving bold
       editor.commands.setTextSelection(posOfText(editor, 'hello', 'end'))
@@ -1155,12 +1119,6 @@ describe('6-context Smart Slash ranking, execution, and forward-only colors + ex
       ]
     })
 
-    const pressKey = (key: string): KeyboardEvent => {
-      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
-      editor.view.dom.dispatchEvent(event)
-      return event
-    }
-
     try {
       // 1. Chained `/redbg` -> `/blue` before typing text keeps BOTH highlight:red and textStyle:blue
       const redEnd = posOfText(editor, ' /redbg', 'end')
@@ -1173,15 +1131,7 @@ describe('6-context Smart Slash ranking, execution, and forward-only colors + ex
       executeSlashItem(editor, { from: blueStart, to: blueStart + 5 }, blueItem)
       editor.view.dispatch(editor.state.tr.insertText('combo'))
 
-      const comboSpans: Array<{ text: string; marks: string[] }> = []
-      editor.state.doc.child(1).forEach((child) => {
-        if (child.isText) {
-          comboSpans.push({
-            text: child.text ?? '',
-            marks: child.marks.map((m) => `${m.type.name}:${String(m.attrs.color ?? '')}`).sort()
-          })
-        }
-      })
+      const comboSpans = markedSpans(editor.state.doc.child(1))
       expect(comboSpans).toEqual([
         { text: 'Prefix ', marks: [] },
         { text: 'combo', marks: ['highlight:red', 'textStyle:blue'] }
@@ -1189,7 +1139,7 @@ describe('6-context Smart Slash ranking, execution, and forward-only colors + ex
 
       // 2. Exiting `<mark>alert </mark>|` via Escape, then running `/blue` or `/today`, never resurrects highlight:red
       editor.commands.setTextSelection(posOfText(editor, 'alert ', 'end'))
-      expect(pressKey('Escape').defaultPrevented).toBe(true)
+      expect(pressKey(editor, 'Escape').defaultPrevented).toBe(true)
 
       const afterEscPos = editor.state.selection.from
       editor.view.dispatch(editor.state.tr.insertText('/blue'))
@@ -1197,21 +1147,13 @@ describe('6-context Smart Slash ranking, execution, and forward-only colors + ex
       editor.view.dispatch(editor.state.tr.insertText('clean '))
 
       // Now Escape again and run `/today` — date must be plain (zero highlight/textStyle)
-      expect(pressKey('Escape').defaultPrevented).toBe(true)
+      expect(pressKey(editor, 'Escape').defaultPrevented).toBe(true)
       const todayPos = editor.state.selection.from
       editor.view.dispatch(editor.state.tr.insertText('/today'))
       const todayItem = filterSlashItems(editor, 'today').find((i) => i.id === 'today')!
       executeSlashItem(editor, { from: todayPos, to: todayPos + 6 }, todayItem)
 
-      const postEscSpans: Array<{ text: string; marks: string[] }> = []
-      editor.state.doc.child(2).forEach((child) => {
-        if (child.isText) {
-          postEscSpans.push({
-            text: child.text ?? '',
-            marks: child.marks.map((m) => `${m.type.name}:${String(m.attrs.color ?? '')}`).sort()
-          })
-        }
-      })
+      const postEscSpans = markedSpans(editor.state.doc.child(2))
       expect(postEscSpans[0]).toEqual({ text: 'alert ', marks: ['highlight:red'] })
       expect(postEscSpans[1]).toEqual({ text: 'clean ', marks: ['textStyle:blue'] })
       expect(postEscSpans[2]?.marks).toEqual([])
@@ -1477,68 +1419,21 @@ describe('slashMenuCore executeSlashItem undo boundary (#332)', () => {
     }
   })
 
-  it('is a safe no-op when yUndoPlugin is absent or the editor is destroyed', () => {
-    const state = stateAtText(
-      { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'a' }] }] },
-      'a'
-    )
-    let ran = 0
-    const makeEditor = (destroyed: boolean) =>
-      ({
-        state,
-        isDestroyed: destroyed,
-        isEditable: true,
-        chain() {
-          return {
-            focus() {
-              return this
-            },
-            deleteRange() {
-              return {
-                setTextSelection() {
-                  return this
-                },
-                run: () => true
-              }
-            }
-          }
-        }
-      }) as unknown as Editor
+  it('survives a pick that destroys the editor, then refuses the destroyed editor', () => {
+    const editor = createPadTestEditor({
+      type: 'doc',
+      content: [
+        { type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: 'Title' }] },
+        { type: 'paragraph', content: [{ type: 'text', text: '/x' }] }
+      ]
+    })
+    const to = posOfText(editor, '/x')
+    const range = { from: to - 2, to }
+    const run = jest.fn(destroyPadTestEditor)
 
-    const liveEditor = makeEditor(false)
-    const destroyedEditor = makeEditor(true)
-    const destroyingEditor = makeEditor(false)
-    const range = { from: 1, to: 2 }
-
-    expect(
-      executeSlashItem(
-        liveEditor,
-        range,
-        makeTestSlashItem('non-yjs', () => {
-          ran += 1
-        })
-      )
-    ).toBe(true)
-    expect(
-      executeSlashItem(
-        destroyedEditor,
-        range,
-        makeTestSlashItem('already-destroyed', () => {
-          ran += 1
-        })
-      )
-    ).toBe(false)
-    expect(
-      executeSlashItem(
-        destroyingEditor,
-        range,
-        makeTestSlashItem('destroys-mid-run', () => {
-          ran += 1
-          ;(destroyingEditor as { isDestroyed: boolean }).isDestroyed = true
-        })
-      )
-    ).toBe(true)
-    expect(ran).toBe(2)
+    expect(executeSlashItem(editor, range, makeTestSlashItem('destroys', run))).toBe(true)
+    expect(executeSlashItem(editor, range, makeTestSlashItem('late', run))).toBe(false)
+    expect(run).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -1561,10 +1456,6 @@ describe('slashMenuCore session', () => {
     expect(shouldAutoDismissSlashQuery('hzzzz', 0)).toBe(true)
 
     expect(moveSlashSelection(2)).toBe(true)
-    expect(getSlashSession()?.selectedIndex).toBe(2)
-
-    // Loading pass before items resolve must not drop the highlight.
-    syncSlashSession({ query: 'h', items: [], pick, loading: true })
     expect(getSlashSession()?.selectedIndex).toBe(2)
 
     // Same query after a remote range shift preserves the active row (and clamps if shorter).

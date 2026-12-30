@@ -63,10 +63,8 @@ export function syncSlashSession({
   query,
   items,
   pick,
-  loading,
   context = null
 }: SlashSessionSyncInput): void {
-  if (loading) return
   if (items.length > 0) {
     lastMatchedQueryLength = query.length
   } else if (query.length < lastMatchedQueryLength) {

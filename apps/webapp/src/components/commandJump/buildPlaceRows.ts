@@ -27,8 +27,6 @@ import type { IconType } from 'react-icons'
 import { buildDesktopPadRows, makePlaceRow } from './buildDesktopPadRows'
 import type { PlaceContext, PlaceRow } from './types'
 
-export type { CommandJumpSurface } from './types'
-
 const THEME_KEYWORDS: Partial<Record<ThemePreference, readonly string[]>> = {
   light: ['bright', 'day'],
   dark: ['night'],

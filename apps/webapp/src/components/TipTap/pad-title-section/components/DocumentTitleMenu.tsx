@@ -125,10 +125,8 @@ TitleMenuButton.displayName = 'TitleMenuButton'
  * Shares its action list with `CommandJump` via `buildDocumentActions()`.
  */
 export function DocumentTitleMenu({
-  className,
   onElement
 }: {
-  className?: string
   /** Hands the trigger out, so the header can return focus to it. */
   onElement?: (element: HTMLButtonElement | null) => void
 }) {
@@ -147,8 +145,7 @@ export function DocumentTitleMenu({
             {...getProps()}
             className={twMerge(
               'hover:bg-base-200 rounded-field focus-visible:ring-primary inline-flex size-8 shrink-0 cursor-pointer items-center justify-center transition-colors focus-visible:ring-2 focus-visible:outline-none',
-              open && 'bg-base-200',
-              className
+              open && 'bg-base-200'
             )}>
             <MenuArrow
               className={twMerge('transition-transform duration-150', open && 'rotate-180')}
@@ -160,5 +157,3 @@ export function DocumentTitleMenu({
     </DropdownMenu>
   )
 }
-
-export default DocumentTitleMenu

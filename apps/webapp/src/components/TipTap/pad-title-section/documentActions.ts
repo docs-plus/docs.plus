@@ -36,8 +36,9 @@ import { type ShortcutChord, SHORTCUTS } from '@utils/shortcuts'
 import { createElement } from 'react'
 import type { IconType } from 'react-icons'
 
-export type DocumentActionGroup = 1 | 2 | 3 | 4 | 5
-export type DocumentActionSurface = 'titleMenu' | 'commandJump'
+/** 1 identity and follow, 2 details and history, 3 file, 4 reading modes, 5 delete. */
+type DocumentActionGroup = 1 | 2 | 3 | 4 | 5
+type DocumentActionSurface = 'titleMenu' | 'commandJump'
 
 export interface DocumentActionItem {
   id: string
@@ -126,52 +127,33 @@ const EXPORT_SYNC_WAIT_MS = 2_000
 export function waitForProviderSync(
   provider:
     | {
-        hasUnsyncedChanges?: boolean
-        unsyncedChanges?: number
-        on?: (event: string, listener: (payload?: { number?: number }) => void) => void
-        off?: (event: string, listener: (payload?: { number?: number }) => void) => void
+        readonly hasUnsyncedChanges: boolean
+        on: (event: string, listener: () => void) => unknown
+        off: (event: string, listener: () => void) => unknown
       }
     | null
     | undefined,
   providerStatus: Workspace['providerStatus'] | undefined,
   timeoutMs = EXPORT_SYNC_WAIT_MS
 ): Promise<void> {
-  if (!provider) return Promise.resolve()
-  const hasPending =
-    Boolean(provider.hasUnsyncedChanges) ||
-    (typeof provider.unsyncedChanges === 'number' && provider.unsyncedChanges > 0)
-  if (!hasPending) return Promise.resolve()
+  if (!provider?.hasUnsyncedChanges) return Promise.resolve()
   if (providerStatus && isProviderDisconnected(providerStatus)) return Promise.resolve()
-  if (typeof provider.on !== 'function' || typeof provider.off !== 'function') {
-    return Promise.resolve()
-  }
 
   return new Promise<void>((resolve) => {
-    let settled = false
     const finish = () => {
-      if (settled) return
-      settled = true
       clearTimeout(timer)
-      provider.off?.('unsyncedChanges', onUnsyncedChanges)
-      provider.off?.('disconnect', finish)
-      provider.off?.('destroy', finish)
+      provider.off('unsyncedChanges', finishWhenSynced)
+      provider.off('disconnect', finish)
+      provider.off('destroy', finish)
       resolve()
     }
-    const onUnsyncedChanges = (payload?: { number?: number }) => {
-      if (
-        payload?.number === 0 ||
-        (!provider.hasUnsyncedChanges && (provider.unsyncedChanges ?? 0) === 0)
-      ) {
-        finish()
-      }
+    const finishWhenSynced = () => {
+      if (!provider.hasUnsyncedChanges) finish()
     }
-    const timer = setTimeout(finish, Math.max(0, timeoutMs))
-    provider.on?.('unsyncedChanges', onUnsyncedChanges)
-    provider.on?.('disconnect', finish)
-    provider.on?.('destroy', finish)
-    if (!provider.hasUnsyncedChanges && (provider.unsyncedChanges ?? 0) === 0) {
-      finish()
-    }
+    const timer = setTimeout(finish, timeoutMs)
+    provider.on('unsyncedChanges', finishWhenSynced)
+    provider.on('disconnect', finish)
+    provider.on('destroy', finish)
   })
 }
 
@@ -229,7 +211,6 @@ export function buildDocumentActions(ctx: BuildDocumentActionsContext): Document
 
   const all: DocumentActionItem[] = []
 
-  // Group 1 — Identity & subscriptions
   if (canRename && (ctx.onRename || !isMobile) && !isFullRead) {
     all.push({
       id: 'rename',
@@ -289,7 +270,6 @@ export function buildDocumentActions(ctx: BuildDocumentActionsContext): Document
     })
   }
 
-  // Group 2 — Document details & version history
   if (documentId) {
     all.push({
       id: 'version-history',
@@ -305,7 +285,6 @@ export function buildDocumentActions(ctx: BuildDocumentActionsContext): Document
     })
   }
 
-  // Group 3 — File & clipboard operations
   if (canDuplicate) {
     all.push({
       id: 'make-a-copy',
@@ -411,7 +390,6 @@ export function buildDocumentActions(ctx: BuildDocumentActionsContext): Document
     })
   }
 
-  // Group 4 — Personal reading modes (desktop only)
   if (!isMobile && !editingLocked && !isFullRead && (hasEditor || isViewing)) {
     all.push({
       id: isViewing ? 'pad-mode-editing' : 'pad-mode-viewing',
@@ -503,7 +481,6 @@ export function buildDocumentActions(ctx: BuildDocumentActionsContext): Document
     }
   }
 
-  // Group 5 — Destructive (owner-only on persisted owned documents)
   if (isOwner && documentId) {
     all.push({
       id: 'move-to-trash',

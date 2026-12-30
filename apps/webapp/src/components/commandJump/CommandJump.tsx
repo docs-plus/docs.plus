@@ -6,7 +6,7 @@ import { isEditableShortcutTarget, matchesShortcut, SHORTCUTS } from '@utils/sho
 import dynamic from 'next/dynamic'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 
-import type { CommandJumpSurface } from './buildPlaceRows'
+import type { CommandJumpSurface } from './types'
 
 function CommandJumpLoadingSkeleton() {
   return (
@@ -52,26 +52,20 @@ export function CommandJump({ surface }: { surface: CommandJumpSurface }) {
   const [open, setOpen] = useState(false)
   const pickRef = useRef<(() => void) | null>(null)
 
-  usePadSurfaceHost('commandJump', () => {
-    if (open) {
-      setOpen(false)
-      return
-    }
-    if (!padOverlays.canRun('command-jump')) return
-    setOpen(true)
-  })
+  const toggle = useCallback(
+    (event?: KeyboardEvent) => {
+      if (!open && !padOverlays.canRun('command-jump')) return
+      event?.preventDefault()
+      if (open || !event?.repeat) setOpen(!open)
+    },
+    [open]
+  )
+
+  usePadSurfaceHost('commandJump', () => toggle())
 
   useEffect(() => {
     const onCaptureKeyDown = (event: KeyboardEvent) => {
-      if (!matchesShortcut(event, SHORTCUTS.commandJump)) return
-      if (open) {
-        event.preventDefault()
-        setOpen(false)
-        return
-      }
-      if (!padOverlays.canRun('command-jump')) return
-      event.preventDefault()
-      if (!event.repeat) setOpen(true)
+      if (matchesShortcut(event, SHORTCUTS.commandJump)) toggle(event)
     }
 
     // Bubble phase: ProseMirror's `Mod-k` hyperlink handler runs first and sets
@@ -79,15 +73,8 @@ export function CommandJump({ surface }: { surface: CommandJumpSurface }) {
     const onBubbleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat) return
       if (!matchesShortcut(event, SHORTCUTS.link)) return
-      if (open) {
-        event.preventDefault()
-        setOpen(false)
-        return
-      }
-      if (isEditableShortcutTarget(event.target, { includeAriaWidgets: true })) return
-      if (!padOverlays.canRun('command-jump')) return
-      event.preventDefault()
-      setOpen(true)
+      if (!open && isEditableShortcutTarget(event.target, { includeAriaWidgets: true })) return
+      toggle(event)
     }
 
     window.addEventListener('keydown', onCaptureKeyDown, true)
@@ -96,7 +83,7 @@ export function CommandJump({ surface }: { surface: CommandJumpSurface }) {
       window.removeEventListener('keydown', onCaptureKeyDown, true)
       window.removeEventListener('keydown', onBubbleKeyDown, false)
     }
-  }, [open])
+  }, [open, toggle])
 
   const onPick = useCallback((run: () => void) => {
     pickRef.current = run
@@ -117,5 +104,3 @@ export function CommandJump({ surface }: { surface: CommandJumpSurface }) {
     </Modal>
   )
 }
-
-export default CommandJump

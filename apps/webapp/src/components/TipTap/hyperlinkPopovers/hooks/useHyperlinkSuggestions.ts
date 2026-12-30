@@ -17,7 +17,6 @@ import { useEffect, useMemo, useState } from 'react'
 import type {
   BookmarkSuggestion,
   DocumentSuggestion,
-  HeadingLevel,
   HeadingSuggestion,
   UseHyperlinkSuggestionsArgs,
   UseHyperlinkSuggestionsResult
@@ -42,7 +41,6 @@ function readHeadingSuggestions(editor: Editor): HeadingSuggestion[] {
       kind: 'heading',
       id: entry.id,
       title,
-      level: entry.level as HeadingLevel,
       parentTitle: entry.parentId ? titles.get(entry.parentId) : undefined
     })
   }

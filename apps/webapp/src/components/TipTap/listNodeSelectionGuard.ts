@@ -1,12 +1,12 @@
-import { type AnyExtension, Extension, isList } from '@tiptap/core'
+import { Extension } from '@tiptap/core'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { NodeSelection, Plugin, PluginKey } from '@tiptap/pm/state'
 
-import { ITEMS } from './listItems'
+import { isListOrItemName } from './listItems'
 
 /** A list, an item, or a block that holds a list, such as a quote. */
-const takesListWithIt = (node: PMNode, extensions: AnyExtension[]) => {
-  const inList = ({ type }: PMNode) => ITEMS.includes(type.name) || isList(type.name, extensions)
+const takesListWithIt = (node: PMNode) => {
+  const inList = ({ type }: PMNode) => isListOrItemName(type.name)
   let found = inList(node)
   node.descendants((child) => {
     if (inList(child)) found = true
@@ -24,8 +24,6 @@ export const ListNodeSelectionGuard = Extension.create({
   name: 'listNodeSelectionGuard',
 
   addProseMirrorPlugins() {
-    const { extensions } = this.editor.extensionManager
-
     return [
       new Plugin({
         key: new PluginKey('listNodeSelectionGuard'),
@@ -34,7 +32,7 @@ export const ListNodeSelectionGuard = Extension.create({
           if (tr.docChanged || !tr.selectionSet || !(tr.selection instanceof NodeSelection)) {
             return true
           }
-          return !takesListWithIt(tr.selection.node, extensions)
+          return !takesListWithIt(tr.selection.node)
         }
       })
     ]

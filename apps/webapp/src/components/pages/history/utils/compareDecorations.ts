@@ -3,7 +3,7 @@ import type {
   CompareChangeStep,
   CompareDecorationsResult
 } from '@components/pages/history/types'
-import { ITEMS, LISTS } from '@components/TipTap/listItems'
+import { isListName, isListOrItemName } from '@components/TipTap/listItems'
 import {
   collectCompleteMermaidBlocks,
   collectTouchedMermaidBlocks,
@@ -111,7 +111,7 @@ function wrapRemovalWidget($pos: ResolvedPos, delEl: HTMLElement): HTMLElement {
     td.appendChild(delEl)
     return td
   }
-  if (LISTS.includes(parentName)) {
+  if (isListName(parentName)) {
     const li = document.createElement('li')
     li.className = 'history-diff-removed-item'
     li.appendChild(delEl)
@@ -298,8 +298,6 @@ const textblocksIn = (doc: PMNode, { from, to }: Span): Textblock[] => {
   return blocks
 }
 
-const isListNode = (name: string) => LISTS.includes(name) || ITEMS.includes(name)
-
 const ancestorNames = ({ levels }: Textblock) => levels.slice(0, -1).map(({ name }) => name)
 
 /** How many levels of `block` also hold `pos`. */
@@ -404,7 +402,7 @@ function findRestructuredBlocks(
     const namesB = ancestorNames(block)
     const blockA = pairs.get(start)
     if (!blockA) {
-      if (node.content.size || !namesB.some(isListNode)) continue
+      if (node.content.size || !namesB.some(isListOrItemName)) continue
       if (spareEmpty > 0) spareEmpty -= 1
       // A new item has no old place, so only its place in B says which part changed.
       else moved.set(start, { block, fromA: Infinity })
@@ -417,7 +415,7 @@ function findRestructuredBlocks(
       !!previous &&
       !previous.moved &&
       sharedDepth(blockA, previous.a) !== sharedDepth(block, previous.b)
-    const changed = (rewrapped || parted) && [...namesA, ...namesB].some(isListNode)
+    const changed = (rewrapped || parted) && [...namesA, ...namesB].some(isListOrItemName)
     if (changed) moved.set(start, { block, fromA: blockA.start })
     previous = { a: blockA.start, b: start, moved: rewrapped }
   }
@@ -432,7 +430,7 @@ function findRestructuredBlocks(
   for (const { block, fromA } of moved.values()) {
     const { levels } = block
     let d = levels.length - 1
-    while (d > 0 && isListNode(levels[d - 1].name) && !kept.has(levels[d - 1].from)) d -= 1
+    while (d > 0 && isListOrItemName(levels[d - 1].name) && !kept.has(levels[d - 1].from)) d -= 1
     const from = levels[d].from - 1
     if (!blocks.has(from)) blocks.set(from, { from, to: levels[d].to + 1, fromA })
   }
@@ -456,6 +454,8 @@ function buildDecorationsForChanges(
   const rawSteps: CompareChangeStep[] = []
   const decoratedMermaidPositions = new Set<number>()
   let hasFlatChange = false
+  const touchesFlat = (fromA: number, fromB: number) =>
+    flatBounds != null && (fromA < flatBounds.endA || fromB < flatBounds.endB)
 
   for (const change of changes) {
     const beforeCount = decorations.length
@@ -488,9 +488,7 @@ function buildDecorationsForChanges(
       decorations.push(Decoration.inline(change.fromB, change.toB, { class: 'history-diff-mark' }))
       pushTouchedMermaidDecorations(docB, stepFrom, stepTo, decoratedMermaidPositions, decorations)
       rawSteps.push({ from: stepFrom, to: stepTo })
-      if (flatBounds && (change.fromA < flatBounds.endA || change.fromB < flatBounds.endB)) {
-        hasFlatChange = true
-      }
+      if (touchesFlat(change.fromA, change.fromB)) hasFlatChange = true
       continue
     }
 
@@ -537,9 +535,7 @@ function buildDecorationsForChanges(
 
     if (decorations.length > beforeCount) {
       rawSteps.push({ from: stepFrom, to: stepTo })
-      if (flatBounds && (change.fromA < flatBounds.endA || change.fromB < flatBounds.endB)) {
-        hasFlatChange = true
-      }
+      if (touchesFlat(change.fromA, change.fromB)) hasFlatChange = true
     }
   }
 
@@ -554,7 +550,7 @@ function buildDecorationsForChanges(
     if (isMarked(docB, decorations, { from, to })) continue
     decorations.push(Decoration.node(from, to, { class: 'history-diff-attr' }))
     rawSteps.push({ from, to })
-    if (flatBounds && (fromA < flatBounds.endA || from < flatBounds.endB)) hasFlatChange = true
+    if (touchesFlat(fromA, from)) hasFlatChange = true
   }
 
   return {

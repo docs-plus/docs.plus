@@ -87,12 +87,10 @@ function createSlashMenuRenderer(pluginKey: PluginKey<SlashPluginState>) {
   }
 
   const syncSession = (props: SlashSuggestionProps) => {
-    if (props.loading) return
     syncSlashSession({
       query: props.query,
       items: props.items,
       pick: (item) => props.command(item),
-      loading: props.loading,
       context: readSlashContext(props.editor, props.range)
     })
   }
@@ -101,8 +99,6 @@ function createSlashMenuRenderer(pluginKey: PluginKey<SlashPluginState>) {
     onStart: (props: SlashSuggestionProps) => {
       teardownHost()
       editor = props.editor
-      // Never auto-dismiss in onStart: @tiptap/suggestion fires onStart before items resolve.
-      syncSession(props)
       editor.view.dom.setAttribute('aria-controls', SLASH_LISTBOX_ID)
 
       if (isSlashPhone()) {

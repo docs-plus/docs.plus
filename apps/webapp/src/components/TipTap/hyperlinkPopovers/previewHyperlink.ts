@@ -27,8 +27,6 @@ import {
   renderMetadataInto
 } from './previewShared'
 
-export { dismissSoftKeyboard }
-
 /**
  * Mobile opens the React `linkPreview` sheet and returns `null`. The extension's
  * clickHandler reads `null` as "no popover, just hide the toolbar". That bypass

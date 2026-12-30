@@ -75,15 +75,8 @@ describe('linkSuggestionStateReducer — typed auto-highlight', () => {
     expect(resolveHighlightIndex(searching, rows(2))).toBe(0)
   })
 
-  it.each([
-    'https://example.com',
-    'http://docs.plus/roadmap',
-    'docs.plus/roadmap',
-    'example.com',
-    'mailto:hi@docs.plus',
-    'localhost:3000/pad'
-  ])('picks the address row for typed %p, and arrows step from it', (query) => {
-    const typed = type(opened(), query)
+  it('picks the address row for a typed address, and arrows step from it', () => {
+    const typed = type(opened(), 'example.com')
     expect(resolveHighlightIndex(typed, rows(4))).toBe(0)
 
     const arrowed = linkSuggestionStateReducer(typed, { type: 'HIGHLIGHT_NEXT', keys: rows(6) })

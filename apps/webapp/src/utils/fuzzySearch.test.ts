@@ -54,7 +54,7 @@ describe('sliceHighlightSegments', () => {
   })
 })
 
-describe('scoreFuzzyText & scoreMultiFieldMatch (Q3=A unified precedence)', () => {
+describe('scoreFuzzyText & scoreMultiFieldMatch', () => {
   it('enforces exact > prefix > word-start (separator & camelCase) > contiguous substring > multi-token > subsequence', () => {
     const exact = scoreFuzzyText('case', 'Case')
     const prefix = scoreFuzzyText('case', 'Case study')

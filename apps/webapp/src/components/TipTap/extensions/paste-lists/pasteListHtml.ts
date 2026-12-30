@@ -289,22 +289,18 @@ const toTaskItem = (li: Element, box: Box) => {
  * numbered checklist either: a box wins over its number, and the plain items keep theirs.
  */
 const convertChecklist = (list: Element): boolean => {
-  // Google Docs puts a sub-list beside its item, not inside it. A stray `br` must not stop that.
-  const nestStrays = () => {
-    for (const child of childrenOf(list)) {
-      const previous = child.previousElementSibling
-      if (child.tagName === 'BR') child.remove()
-      else if (/^[OU]L$/.test(child.tagName) && previous?.tagName === 'LI') previous.append(child)
-    }
-  }
-
   const items = childrenOf(list).filter((child) => child.tagName === 'LI')
   let boxes = items.map(readBox)
   // Brackets alone count only when the whole list has boxes.
   if (!boxes.every(Boolean)) boxes = boxes.map((box) => (box?.fromText ? null : box))
   if (!boxes.some(Boolean)) return false
 
-  nestStrays()
+  // Google Docs puts a sub-list beside its item, not inside it. A stray `br` must not stop that.
+  for (const child of childrenOf(list)) {
+    const previous = child.previousElementSibling
+    if (child.tagName === 'BR') child.remove()
+    else if (/^[OU]L$/.test(child.tagName) && previous?.tagName === 'LI') previous.append(child)
+  }
   const doc = list.ownerDocument
   const start = Number(list.getAttribute('start') ?? 1)
   const parts: ChildNode[] = []

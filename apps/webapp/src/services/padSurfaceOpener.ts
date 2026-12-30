@@ -45,16 +45,6 @@ export interface PadSurfaceOpener {
   resetHosts: () => void
 }
 
-const PAD_SURFACE_IDS: readonly PadSurfaceId[] = [
-  'commandJump',
-  'insertMedia',
-  'filter',
-  'bookmarks',
-  'documentSettings',
-  'share',
-  'presentQr'
-]
-
 const isPublicDocument = (): boolean =>
   resolveGeneralAccess(useStore.getState().settings.metadata) !== 'invite'
 
@@ -107,15 +97,6 @@ export function createPadSurfaceOpener(deps: PadSurfaceOpenerDeps = {}): PadSurf
   const open: PadSurfaceOpener['open'] = (surface, payload) => {
     // Command jump opens over Read full screen and Full Chat Mode without stepping either down.
     if (surface === 'commandJump') {
-      if (isMobileViewport()) {
-        const sheetState = useSheetStore.getState()
-        if (sheetState.activeSheet !== null) {
-          sheetState.switchSheet('commandJump')
-        } else {
-          sheetState.openSheet('commandJump')
-        }
-        return true
-      }
       const host = hosts.commandJump
       if (!host) return false
       host(undefined)
@@ -190,7 +171,7 @@ export function createPadSurfaceOpener(deps: PadSurfaceOpenerDeps = {}): PadSurf
     open,
     registerHost,
     resetHosts: () => {
-      for (const surface of PAD_SURFACE_IDS) {
+      for (const surface of Object.keys(hosts) as PadSurfaceId[]) {
         delete hosts[surface]
       }
     }

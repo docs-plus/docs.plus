@@ -10,10 +10,10 @@ import {
 } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
 
-import { ITEMS, LISTS, sameKind } from '../../listItems'
+import { isListName, ITEMS, sameKind, splitListAt } from '../../listItems'
 import { normalizePastedListHtml } from './pasteListHtml'
 
-const isList = (node: PMNode) => LISTS.includes(node.type.name)
+const isList = (node: PMNode) => isListName(node.type.name)
 
 /** One plain item with one line is a copied line, so it still joins the line it lands in. */
 const isLine = ({ childCount, firstChild }: Fragment) =>
@@ -175,12 +175,8 @@ export const pasteListBlocks = (
       if (index === 0) from -= 1
       else if (index === $at.parent.childCount) from += 1
       else {
-        tr.split(from)
+        splitListAt(tr, from)
         from += 1
-        const { start } = $at.parent.attrs
-        if (start != null) {
-          tr.setNodeMarkup(from, null, { ...$at.parent.attrs, start: start + index })
-        }
       }
       to = from
     }

@@ -242,7 +242,7 @@ describe('padSurfaceOpener', () => {
     expect(opener.open('bookmarks')).toBe(false)
   })
 
-  it('opens commandJump without exiting fullRead or revealing document on desktop, and switches sheet on mobile', () => {
+  it('opens commandJump without exiting fullRead or revealing document', () => {
     const exitFullRead = jest.fn(() => true)
     const revealDocument = jest.fn((afterReveal: () => void) => afterReveal())
     const opener = createPadSurfaceOpener({ exitFullRead, revealDocument })
@@ -257,10 +257,5 @@ describe('padSurfaceOpener', () => {
     expect(exitFullRead).not.toHaveBeenCalled()
     expect(revealDocument).not.toHaveBeenCalled()
     expect(onCommandJump).toHaveBeenCalledTimes(1)
-
-    useStore.getState().setWorkspaceEditorSetting('isMobile', true)
-    useSheetStore.getState().openSheet('filters')
-    expect(opener.open('commandJump')).toBe(true)
-    expect(useSheetStore.getState().activeSheet).toBe('commandJump')
   })
 })

@@ -1,7 +1,6 @@
 import { createMediaToolbar, type MediaToolbarFactory } from '@docs.plus/extension-hypermultimedia'
 import { type SheetDataMap, useSheetStore } from '@stores'
-
-import { dismissSoftKeyboard } from '../hyperlinkPopovers/previewHyperlink'
+import { dismissSoftKeyboard } from '@utils/releasePadEditMode'
 
 /** Desktop floating toolbar; mobile opens `mediaControls` sheet and returns `null`. */
 export const getMediaToolbarFactory = (isMobile: boolean): MediaToolbarFactory => {

@@ -5,7 +5,6 @@ import { createSessionRecents } from '@utils/sessionRecents'
 import {
   type ActiveBoundedMarkSummary,
   BOUNDED_INLINE_MARK_KINDS,
-  type BoundedInlineMarkKind,
   isBoundedMarkKindActive
 } from '../extensions/boundedInlineMarks'
 import {
@@ -17,17 +16,10 @@ import {
   TABLE_ACTION_IDS,
   TEXT_COLOR_ITEMS
 } from './catalog'
-import { readSlashContext, resolveSlashRangeFromQuery } from './context'
-import type {
-  SlashCatalogItem,
-  SlashContext,
-  SlashGroup,
-  SlashItem,
-  SlashQueryResult
-} from './types'
+import { readSlashContext } from './context'
+import type { SlashCatalogItem, SlashContext, SlashGroup, SlashItem } from './types'
 
 const MAX_RECENT_SLASH_ITEMS = 3
-const HIGHLIGHT_GENERIC_QUERIES = new Set(['highlight', 'hl', 'bg', 'background', 'mark'])
 
 const squash = (value: string): string => value.toLowerCase().replace(/\s+/g, '')
 
@@ -59,7 +51,6 @@ const INDEXED_SLASH_ITEMS: readonly IndexedSlashCatalogItem[] = SLASH_ITEMS.map(
 const recentSlashItems = createSessionRecents(MAX_RECENT_SLASH_ITEMS)
 
 export function recordRecentSlashItem(id: string): void {
-  if (id.startsWith('active-')) return
   const canonicalId = id.startsWith('recent-') ? id.slice('recent-'.length) : id
   const item = SLASH_ITEMS_BY_ID.get(canonicalId)
   if (!item || item.exitKind) return
@@ -70,23 +61,9 @@ export function resetRecentSlashItems(): void {
   recentSlashItems.reset()
 }
 
-function activeItemIdForKind(
-  kind: BoundedInlineMarkKind,
-  activeMarks: ActiveBoundedMarkSummary
-): string | null {
-  switch (kind) {
-    case 'highlight':
-      return activeMarks.highlight ? `highlight-${activeMarks.highlight}` : null
-    case 'textColor':
-      return activeMarks.textColor ? `textColor-${activeMarks.textColor}` : null
-    case 'inlineCode':
-      return activeMarks.inlineCode ? 'inlineCode' : null
-    case 'superscript':
-      return activeMarks.superscript ? 'superscript' : null
-    case 'subscript':
-      return activeMarks.subscript ? 'subscript' : null
-  }
-}
+const isActiveSwatch = ({ swatch }: SlashItem, activeMarks: ActiveBoundedMarkSummary): boolean =>
+  swatch?.color != null &&
+  swatch.color === (swatch.kind === 'text' ? activeMarks.textColor : activeMarks.highlight)
 
 /**
  * Matches word-initial acronyms (e.g. `cb` -> `Code block`, `cf` -> `Clear formatting`)
@@ -189,10 +166,6 @@ function scoreSlashItem(
     if (!context.isEmptyBlock && item.id === 'inlineCode') score += 30
   }
 
-  if (HIGHLIGHT_GENERIC_QUERIES.has(qSq) && item.id === 'highlight-yellow') {
-    score += 35
-  }
-
   if (item.exitKind && isBoundedMarkKindActive(context.activeMarks, item.exitKind)) {
     score += item.exitKind === 'textColor' ? 60 : 65
   }
@@ -206,11 +179,8 @@ function scoreSlashItem(
 
 function browseSlashItems(editor: Editor, context: SlashContext): SlashItem[] {
   const items: SlashItem[] = []
-  const suppressedIds = new Set<string>()
 
   for (const kind of BOUNDED_INLINE_MARK_KINDS) {
-    const activeId = activeItemIdForKind(kind, context.activeMarks)
-    if (activeId) suppressedIds.add(activeId)
     if (!isBoundedMarkKindActive(context.activeMarks, kind)) continue
     const exitItem = BOUNDED_EXIT_ITEMS_BY_KIND[kind]
     if (!isSlashItemAvailable(exitItem, editor, context)) continue
@@ -222,9 +192,9 @@ function browseSlashItems(editor: Editor, context: SlashContext): SlashItem[] {
   const recentIds = new Set<string>()
   if (context.isTopLevelParagraph) {
     for (const id of recentSlashItems.list()) {
-      if (suppressedIds.has(id)) continue
       const item = SLASH_ITEMS_BY_ID.get(id)
       if (!item || item.searchOnly || !isSlashItemAvailable(item, editor, context)) continue
+      if (isActiveSwatch(item, context.activeMarks)) continue
       recentIds.add(id)
       // Prefix with `recent-` (CSS-selector safe) to avoid duplicate React keys & DOM IDs.
       items.push(materializeItem(editor, item, context, { id: `recent-${id}`, group: 'recent' }))
@@ -242,11 +212,8 @@ function browseSlashItems(editor: Editor, context: SlashContext): SlashItem[] {
   return items
 }
 
-function filterSlashItemsWithContext(
-  editor: Editor,
-  query: string,
-  context: SlashContext
-): SlashItem[] {
+export function filterSlashItems(editor: Editor, query: string, range?: Range): SlashItem[] {
+  const context = readSlashContext(editor, range)
   const q = query.trim().toLowerCase()
   const qSq = squash(q)
   if (!qSq) return browseSlashItems(editor, context)
@@ -280,21 +247,4 @@ function filterSlashItemsWithContext(
     const reason = match.item.blockedReason?.(context)
     return reason ? [toRow(match.item, reason)] : []
   })
-}
-
-/**
- * Evaluates a Slash menu query in one pass: reads `SlashContext` once and returns both
- * the filtered/ranked items and that snapshot.
- */
-export function evaluateSlashQuery(editor: Editor, query: string, range?: Range): SlashQueryResult {
-  const effectiveRange = range ?? resolveSlashRangeFromQuery(editor.state, query)
-  const context = readSlashContext(editor, effectiveRange)
-  return {
-    context,
-    items: filterSlashItemsWithContext(editor, query, context)
-  }
-}
-
-export function filterSlashItems(editor: Editor, query: string, range?: Range): SlashItem[] {
-  return evaluateSlashQuery(editor, query, range).items
 }

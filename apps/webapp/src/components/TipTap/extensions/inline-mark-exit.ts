@@ -9,8 +9,6 @@ import {
   readActiveBoundedMarks
 } from './boundedInlineMarks'
 
-export const INLINE_MARK_EXIT_PLUGIN_KEY = new PluginKey('inlineMarkExit')
-
 function canExitBoundedMark(editor: Editor, blockingLayers: readonly OverlayLayer[]): boolean {
   if (!editor.isEditable || !editor.state.selection.empty) return false
   return !(overlayRegistry.hasActiveModal() || overlayRegistry.hasLayer(...blockingLayers))
@@ -33,12 +31,8 @@ function isAtRightExitBoundary(state: EditorState, activeMarks: readonly Mark[])
 }
 
 /**
- * Unified mark-exit extension for all bounded inline marks (`highlight`, `textStyle`,
- * `inlineCode`/`code`, `superscript`, `subscript`).
- *
- * Priority `105`: below `SlashMenu` (`200`) so Escape closes an open slash menu first, and
- * above `TextColor` (`104`), `Highlight` (`103`), `Superscript`/`Subscript` (`102`), and
- * `InlineCode` (`101`).
+ * Priority 105: an open slash menu (200) takes Escape first, and this runs before the
+ * keymaps of the marks it exits (101 to 104).
  */
 export const InlineMarkExit = Extension.create({
   name: 'inlineMarkExit',
@@ -72,7 +66,7 @@ export const InlineMarkExit = Extension.create({
     const editor = this.editor
     return [
       new Plugin({
-        key: INLINE_MARK_EXIT_PLUGIN_KEY,
+        key: new PluginKey('inlineMarkExit'),
         appendTransaction(transactions, oldState, newState) {
           if (!editor.isEditable) return null
           if (!transactions.some((tr) => tr.docChanged)) return null
@@ -83,11 +77,8 @@ export const InlineMarkExit = Extension.create({
           if ($newFrom.depth === 0 || $oldFrom.depth === 0) return null
           if ($newFrom.parentOffset !== 0 || $newFrom.parent.content.size !== 0) return null
 
-          // Map the previous block start forward with left bias (-1):
-          // - Splitting (`Enter` / `splitListItem`) keeps mappedOldStart on the old block,
-          //   so `$newFrom.start() > mappedOldStart`.
-          // - Same-block edits (arming `/red` on an empty block) and remote inserts above
-          //   keep `$newFrom.start() === mappedOldStart`.
+          // Left bias keeps the mapped start on the old block after a split, so only a new block
+          // passes. Same-block edits and remote inserts above leave the two starts equal.
           let mappedOldStart = $oldFrom.start()
           for (const tr of transactions) {
             mappedOldStart = tr.mapping.map(mappedOldStart, -1)

@@ -105,11 +105,5 @@ export type SlashSessionSyncInput = {
   query: string
   items: SlashItem[]
   pick: (item: SlashItem) => void
-  loading?: boolean
   context?: SlashContext | null
-}
-
-export type SlashQueryResult = {
-  items: SlashItem[]
-  context: SlashContext
 }

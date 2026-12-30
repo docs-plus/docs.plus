@@ -1,7 +1,7 @@
 export { canInsertBlock, INSERT_BLOCKS, insertBlock, TABLE_ACTIONS } from './catalog'
 export { canOpenSlashMenu, isSlashPhone, readSlashContext } from './context'
 export { executeSlashItem } from './execute'
-export { evaluateSlashQuery, filterSlashItems, resetRecentSlashItems } from './ranking'
+export { filterSlashItems, resetRecentSlashItems } from './ranking'
 export {
   clearSlashSession,
   closeSlashSwatches,

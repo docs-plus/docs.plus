@@ -18,12 +18,8 @@ const parseHighlightColor = (value: unknown): string | null => {
 }
 
 /**
- * docs.plus Highlight: semantic multi-color highlights plus `==text==` and
- * `<mark data-color="<hue>">text</mark>` markdown import/export (shared with server
- * `markdownExport.ts` via `createSemanticMarkdownHooks`). Semantic keys render as
- * `<mark data-color="<hue>">` with zero inline `style` so theme tokens (`--prose-bg-<hue>`)
- * adapt across all themes and print; `null` and unknown legacy values render bare `<mark>`
- * (default warm accent tint) and fail closed to `==text==` in Markdown.
+ * Semantic keys render with no inline `style`, so theme tokens recolor them in each theme and print.
+ * Unknown legacy values fail closed to a bare `<mark>`, and to `==text==` in Markdown.
  */
 export const Highlight = BaseHighlight.extend({
   // The server stores `color`. Upstream adds it only with multicolor on.

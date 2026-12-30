@@ -107,7 +107,7 @@ const WarningList = ({
   </Banner>
 )
 
-export function ReplaceDocumentModal() {
+function ReplaceDocumentModal() {
   const closeDialog = useStore((state) => state.closeDialog)
   const userId = useAuthStore(selectCallerUserId)
   const editor = useStore((state) => state.settings.editor.instance)

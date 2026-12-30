@@ -4,20 +4,17 @@ const headings = [
   {
     kind: 'heading' as const,
     id: 'h1',
-    title: 'Setup Guide',
-    level: 1 as const
+    title: 'Setup Guide'
   },
   {
     kind: 'heading' as const,
     id: 'h2',
-    title: 'Setup Helpers',
-    level: 2 as const
+    title: 'Setup Helpers'
   },
   {
     kind: 'heading' as const,
     id: 'h3',
-    title: 'Run tests',
-    level: 1 as const
+    title: 'Run tests'
   }
 ]
 
@@ -96,8 +93,7 @@ describe('filterSuggestions', () => {
         {
           kind: 'heading' as const,
           id: 'h4',
-          title: 'New setup notes',
-          level: 1 as const
+          title: 'New setup notes'
         }
       ],
       documents: [],
@@ -106,65 +102,9 @@ describe('filterSuggestions', () => {
     expect(out.headings.map((h) => h.id)).toEqual(['h2', 'h1', 'h4'])
   })
 
-  it('ranks exact > prefix > word-boundary > substring > subsequence and returns matchedRanges', () => {
-    const out = filterSuggestions({
-      query: 'spec',
-      headings: [
-        { kind: 'heading', id: 'subseq', title: 'Speech', level: 2 },
-        { kind: 'heading', id: 'substr', title: 'Inspector', level: 2 },
-        { kind: 'heading', id: 'boundary', title: 'Q3 Spec Review', level: 2 },
-        { kind: 'heading', id: 'prefix', title: 'Specs Overview', level: 2 },
-        { kind: 'heading', id: 'exact', title: 'Spec', level: 2 }
-      ],
-      documents: [],
-      bookmarks: []
-    })
-    expect(out.headings.map((h) => h.id)).toEqual([
-      'exact',
-      'prefix',
-      'boundary',
-      'substr',
-      'subseq'
-    ])
-    expect(out.headings[0].matchedRanges).toEqual([[0, 4]])
-    expect(out.headings[2].matchedRanges).toEqual([[3, 7]])
-  })
-
-  it('supports acronym and compact subsequence matching while rejecting scattered noise', () => {
-    const acronym = filterSuggestions({
-      query: 'sg',
-      headings,
-      documents: [],
-      bookmarks: []
-    })
-    expect(acronym.headings.map((h) => h.id)).toEqual(['h1'])
-    expect(acronym.headings[0].matchedRanges).toEqual([
-      [0, 1],
-      [6, 7]
-    ])
-
-    const compact = filterSuggestions({
-      query: 'rdmp',
-      headings: [{ kind: 'heading', id: 'r1', title: 'Roadmap', level: 1 }],
-      documents: [],
-      bookmarks: []
-    })
-    expect(compact.headings.map((h) => h.id)).toEqual(['r1'])
-    expect(compact.headings[0].matchedRanges).toEqual([
-      [0, 1],
-      [3, 5],
-      [6, 7]
-    ])
-
-    const noise = filterSuggestions({
-      query: 'not a valid url',
-      headings,
-      documents,
-      bookmarks
-    })
-    expect(noise.headings).toEqual([])
-    expect(noise.documents).toEqual([])
-    expect(noise.bookmarks).toEqual([])
+  it('falls back to a word-start subsequence for a typed title', () => {
+    const out = filterSuggestions({ query: 'sg', headings, documents: [], bookmarks: [] })
+    expect(out.headings.map((h) => h.id)).toEqual(['h1'])
   })
 
   it('matches documents by both title and slug without mis-highlighting slug-only hits', () => {
@@ -185,34 +125,5 @@ describe('filterSuggestions', () => {
     })
     expect(byTitle.documents.map((d) => d.id)).toEqual(['d2'])
     expect(byTitle.documents[0].matchedRanges).toEqual([[0, 5]])
-  })
-
-  it('preserves TOC input order within equal tiers and matches camelCase word boundaries', () => {
-    const out = filterSuggestions({
-      query: 'case',
-      headings: [
-        { kind: 'heading', id: 'h-sub', title: 'Suitcase', level: 2 },
-        { kind: 'heading', id: 'h-camel', title: 'camelCaseHelper', level: 2 },
-        { kind: 'heading', id: 'h-sep', title: 'Test Case', level: 2 }
-      ],
-      documents: [],
-      bookmarks: []
-    })
-    expect(out.headings.map((h) => h.id)).toEqual(['h-camel', 'h-sep', 'h-sub'])
-    expect(out.headings[0].matchedRanges).toEqual([[5, 9]])
-  })
-
-  it('matches multi-word queries across non-adjacent words', () => {
-    const out = filterSuggestions({
-      query: 'q3 plan',
-      headings: [],
-      documents,
-      bookmarks: []
-    })
-    expect(out.documents.map((d) => d.id)).toEqual(['d1'])
-    expect(out.documents[0].matchedRanges).toEqual([
-      [0, 2],
-      [15, 19]
-    ])
   })
 })

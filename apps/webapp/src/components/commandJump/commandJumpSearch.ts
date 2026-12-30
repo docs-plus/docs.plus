@@ -7,26 +7,16 @@ import {
   type FuzzySearchField,
   type MatchRange,
   type RankedFuzzyItem,
-  rankFuzzyItems,
-  scoreMultiFieldMatch
+  rankFuzzyItems
 } from '@utils/fuzzySearch'
 import { createSessionRecents } from '@utils/sessionRecents'
 
 import type {
-  CommandJumpMatchResult,
   CommandJumpScopePrefix,
   CommandJumpSearchTarget,
   JumpItem,
   ParsedCommandJumpQuery
 } from './types'
-
-export type {
-  CommandJumpMatchResult,
-  CommandJumpScopePrefix,
-  CommandJumpSearchTarget,
-  MatchRange,
-  ParsedCommandJumpQuery
-}
 
 const SCOPE_PREFIX_MAP: Record<string, CommandJumpScopePrefix> = {
   '#': 'headings',
@@ -38,7 +28,6 @@ const SCOPE_PREFIX_MAP: Record<string, CommandJumpScopePrefix> = {
 const recentKeys = createSessionRecents(3)
 
 export const recordCommandJumpRecent = (key: string): void => recentKeys.record(key)
-export const getCommandJumpRecents = (): readonly string[] => recentKeys.list()
 export const resetCommandJumpRecents = (): void => recentKeys.reset()
 
 export function resolveCommandJumpRecents(
@@ -63,7 +52,7 @@ export function parseCommandJumpQuery(input: string): ParsedCommandJumpQuery {
   return scope ? { scope, query: trimmed.slice(1).trim() } : { scope: 'all', query: trimmed }
 }
 
-export function targetToFuzzyFields(target: CommandJumpSearchTarget): FuzzySearchField[] {
+function targetToFuzzyFields(target: CommandJumpSearchTarget): FuzzySearchField[] {
   const fields: FuzzySearchField[] = [
     { text: target.label, penalty: 0, highlight: true, fuzzy: true }
   ]
@@ -74,12 +63,6 @@ export function targetToFuzzyFields(target: CommandJumpSearchTarget): FuzzySearc
   if (target.subtitle) fields.push({ text: target.subtitle, penalty: 85 })
   return fields
 }
-
-/** Multi-field Command Jump matcher backed by `@utils/fuzzySearch` (unified Q3=A precedence). */
-export const scoreCommandJumpMatch = (
-  query: string,
-  target: CommandJumpSearchTarget
-): CommandJumpMatchResult | null => scoreMultiFieldMatch(query, targetToFuzzyFields(target))
 
 export function rankCommandJumpEntries<T>(
   entries: readonly T[],

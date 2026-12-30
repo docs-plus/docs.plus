@@ -43,7 +43,7 @@ export function isPrecededBySpace(state: EditorState, pos: number): boolean {
  * URLs (`https://`), dates (`12/21`), fractions (`1/2`), inline leaves (`<img>`), and
  * formatted-span boundaries (bold text immediately followed by `/`).
  */
-export function canTriggerSlashAt(state: EditorState, from: number): boolean {
+function canTriggerSlashAt(state: EditorState, from: number): boolean {
   if (from < 0 || from > state.doc.content.size) return false
   const $from = state.doc.resolve(from)
   if ($from.depth === 0) return false
@@ -78,21 +78,6 @@ export function canOpenSlashMenu(
   if (querySlice.slice(1).includes('/')) return false
 
   return true
-}
-
-export function resolveSlashRangeFromQuery(state: EditorState, query: string): Range {
-  const { $from, from, to } = state.selection
-  if ($from.depth > 0) {
-    const needle = `/${query}`
-    const candidateFrom = from - needle.length
-    if (
-      candidateFrom >= $from.start() &&
-      state.doc.textBetween(candidateFrom, from, '\ufffc') === needle
-    ) {
-      return { from: candidateFrom, to: from }
-    }
-  }
-  return { from, to }
 }
 
 /** Derives the 6-context snapshot used to order, filter, and label Slash commands. */
