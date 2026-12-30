@@ -60,6 +60,27 @@ describe('findLiveEquivalentAnchor', () => {
     })
   }
 
+  it('refuses a link that stands alone in its line once the chosen line is gone', () => {
+    const editor = makeEditor(`<p>${a('alpha')}</p><p>${a('beta')}</p>`)
+    const chosen = links(editor)[0]
+    rememberAnchor(editor, chosen)
+
+    remove(editor, posOf(editor, 'alpha') - 1, 'alpha'.length + 2)
+
+    expect(links(editor).map((link) => link.textContent)).toEqual(['beta'])
+    expect(findLiveEquivalentAnchor(editor, chosen)).toBeNull()
+  })
+
+  it('keeps the chosen link when a co-editor renames it beside a link with the old text', () => {
+    const editor = makeEditor(`<p>one ${a('here')}</p><p>two ${a('here')}</p>`)
+    const chosen = links(editor)[0]
+    rememberAnchor(editor, chosen)
+
+    type(editor, posOf(editor, 'here') + 1, 'x')
+
+    expect(findLiveEquivalentAnchor(editor, chosen)?.textContent).toBe('hxere')
+  })
+
   it('keeps the chosen link when a link with other text and the same URL goes', () => {
     const editor = makeEditor(`<p>${a('alpha')} one</p><p>${a('beta')} two</p>`)
     const chosen = links(editor)[0]

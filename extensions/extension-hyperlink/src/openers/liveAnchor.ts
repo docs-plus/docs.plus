@@ -9,6 +9,8 @@ interface LinkIdentity {
   around: { before: string; after: string } | null
   /** Links on the page with this `href` and text. */
   twins: number
+  /** Links on the page with this `href`, whatever their text. */
+  total: number
 }
 
 // An old `<a>` and its replacements share one record, so a caller can keep the element it has.
@@ -50,7 +52,8 @@ function readLinks(editor: Editor, href: string | null) {
   }
   const identify = (link: HTMLAnchorElement): LinkIdentity => {
     const text = textOf(editor, link)
-    return { href, text, around: aroundOf(editor, link), twins: counts.get(text) ?? 0 }
+    const twins = counts.get(text) ?? 0
+    return { href, text, around: aroundOf(editor, link), twins, total: links.length }
   }
   return { links, identify }
 }
@@ -64,11 +67,11 @@ export function rememberAnchor(editor: Editor, link: HTMLAnchorElement): void {
   identities.set(link, readLinks(editor, link.getAttribute('href')).identify(link))
 }
 
-// Two of text, before and after must survive: one co-editor change keeps two, a neighbour link does not.
+// Two of text, before and after must survive: one co-editor change keeps two.
 function isSameLink(known: LinkIdentity, found: LinkIdentity): boolean {
-  // A look-alike is gone, and it can be the chosen one.
-  if (found.twins < known.twins) return false
   const sameText = known.text === found.text
+  // A look-alike is gone, and it can be the chosen one. For a link with other text, every link counts.
+  if (sameText ? found.twins < known.twins : found.total < known.total) return false
   if (!known.around || !found.around) return sameText
   const sameBefore = known.around.before === found.around.before
   const sameAfter = known.around.after === found.around.after
