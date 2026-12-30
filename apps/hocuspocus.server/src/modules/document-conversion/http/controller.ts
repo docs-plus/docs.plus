@@ -202,16 +202,9 @@ export const createGetExportHandler =
     // Prefer live room Yjs bytes over Postgres so recent edits inside the store
     // debounce window export immediately (#967). Fails open to stored head.
     const requestId = c.get('requestId') as string | undefined
-    let liveBytes: Uint8Array | null = null
-    if (deps.readLiveSnapshot) {
-      const candidate = await deps.readLiveSnapshot(documentId, requestId).catch(() => null)
-      if (candidate && candidate.byteLength > 0) {
-        liveBytes = candidate
-      }
-    }
-
+    const liveBytes = await deps.readLiveSnapshot?.(documentId, requestId).catch(() => null)
     const head = liveBytes ? null : await findHeadRow(deps.prisma, documentId)
-    const snapshotBytes = liveBytes ?? head?.data ?? null
+    const snapshotBytes = liveBytes ?? head?.data
     const snapshotSource = liveBytes ? 'live' : 'stored'
     // Metadata without a snapshot is a document nobody has persisted yet, which
     // exports as an empty file rather than a 404 — same rule as GET /content.

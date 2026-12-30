@@ -99,13 +99,7 @@ export const duplicateDocument = async (
   try {
     // Prefer live room Yjs bytes over Postgres so newly typed edits inside the store
     // debounce window (especially on Open documents) copy intact. Fails open to DB.
-    let bytes: Uint8Array | null = null
-    if (readLiveSnapshot) {
-      const liveBytes = await readLiveSnapshot(sourceDocumentId).catch(() => null)
-      if (liveBytes && liveBytes.byteLength > 0) {
-        bytes = liveBytes
-      }
-    }
+    let bytes = (await readLiveSnapshot?.(sourceDocumentId).catch(() => null)) ?? null
     if (!bytes) {
       // Strictly version desc — served top-1 by the (documentId, version) unique
       // index. Leading on createdAt walked Documents_createdAt_idx backwards past

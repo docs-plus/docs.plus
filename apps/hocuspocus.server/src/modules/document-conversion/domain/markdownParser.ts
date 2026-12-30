@@ -3,7 +3,7 @@ import { MARKDOWN_PARSE_LIMIT_MS, type TiptapDocJson } from '../types'
 import { MarkdownTooDeepError } from './markdownImport'
 
 // Longer than the limit, so a caller behind one slow file still gets its turn.
-export const MARKDOWN_PARSE_WAIT_MS = 15_000
+const MARKDOWN_PARSE_WAIT_MS = 15_000
 const PARSER_START_LIMIT_MS = 30_000
 
 export class MarkdownTooSlowError extends Error {

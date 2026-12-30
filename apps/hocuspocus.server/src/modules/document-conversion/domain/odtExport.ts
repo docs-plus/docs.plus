@@ -7,11 +7,9 @@ import {
 
 import { isRecord } from '../../../lib/isRecord'
 import { MAX_TABLE_SPAN, type TiptapDocJson } from '../types'
-import { childrenOf, toStart } from './mapNodes'
+import { childrenOf, type JsonNode, toStart } from './mapNodes'
 import { toPortableJson } from './portableJson'
 import { createZip } from './zipWriter'
-
-type JsonNode = Record<string, unknown>
 
 const MIMETYPE = 'application/vnd.oasis.opendocument.text'
 const XML_DECLARATION = '<?xml version="1.0" encoding="UTF-8"?>'

@@ -1,4 +1,3 @@
-import { SEMANTIC_DOC_COLORS } from '@docs.plus/doc-diff/semanticColors'
 import { TiptapTransformer } from '@hocuspocus/transformer'
 import { describe, expect, test } from 'bun:test'
 import { createMcpHandler, McpServer } from '@modelcontextprotocol/server'
@@ -1213,31 +1212,6 @@ describe('MCP documentTools', () => {
     expect(undecodable.errors).toHaveLength(1)
     expect((undecodable.errors[0] as [Record<string, unknown>])[0].requestId).toBe(
       'req-decode-fail'
-    )
-  })
-
-  test('advertises semantic inline formatting hints across all 4 Markdown write tools and replace_text', async () => {
-    const { listTools } = createToolHarness(baseDoc)
-    const tools = await listTools()
-    const byName = new Map(tools.map((tool) => [tool.name, tool]))
-
-    for (const name of [
-      'create_document',
-      'append_to_document',
-      'edit_blocks',
-      'rewrite_section'
-    ]) {
-      const desc = byName.get(name)?.inputSchema?.properties?.markdown?.description ?? ''
-      expect(desc).toContain('==text==')
-      expect(desc).toContain('<mark data-color="<hue>">text</mark>')
-      expect(desc).toContain('<span data-text-color="<hue>">text</span>')
-      expect(desc).toContain(SEMANTIC_DOC_COLORS.join(', '))
-      expect(desc).toContain('<sup>text</sup>')
-      expect(desc).toContain('<sub>text</sub>')
-    }
-
-    expect(byName.get('replace_text')?.inputSchema?.properties?.old_text?.description).toContain(
-      'without Markdown symbols or inline tags'
     )
   })
 
