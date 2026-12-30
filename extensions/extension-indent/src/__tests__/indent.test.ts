@@ -438,6 +438,16 @@ describe('@docs.plus/extension-indent', () => {
     expect(editor.getText()).toBe('  Hi')
   })
 
+  it('enabled: false leaves Tab to the list keymap after Escape', () => {
+    const editor = track(
+      createEditor('<ul><li><p>a</p></li><li><p>b</p></li></ul>', { enabled: false })
+    )
+    editor.commands.setTextSelection(8)
+    keydown(editor, 'Escape', 27)
+    expect(tab(editor)).toBe(true)
+    expect(editor.state.doc.firstChild!.childCount).toBe(1)
+  })
+
   it('indent prefixes each line across paragraphs', () => {
     const doc: JSONContent = {
       type: 'doc',

@@ -671,7 +671,7 @@ export const Indent = Extension.create<IndentOptions>({
   },
 
   addProseMirrorPlugins() {
-    return [tabEscapePlugin()]
+    return this.options.enabled ? [tabEscapePlugin()] : []
   },
 
   addKeyboardShortcuts() {
