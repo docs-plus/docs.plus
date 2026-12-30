@@ -31,6 +31,7 @@
     "Read each extension's README and package.json for its version and Tiptap peer requirements. Resolve catalog references from the root package.json.",
     "With extension-hyperlink set `StarterKit.configure({ link: false })`. StarterKit v3 bundles its own link mark claiming the same commands. The command clash is silent. The a[href] parse rule is not: Hyperlink parses at priority 51 and wins.",
     "With extension-hyperlink set `popovers.previewHyperlink`, for example to `previewHyperlinkPopover`. With that slot empty, a click on a link opens no popover.",
+    "In extension-hyperlink, autolink and paste skip bare names that end in .md, .sh, .py, .rs, .zip, .mov, .pl, .ps or .so, real sites included. No option changes this. Add `https://`, `www.` or a path to get a link.",
     "With extension-hyperlink and extension-hypermultimedia together, set `Hyperlink.configure({ shouldAutoLink: (url) => !isMediaUrl(url) })`, importing `isMediaUrl` from the hypermultimedia package. Otherwise a pasted media URL becomes a link.",
     "Before writing setup code or Markdown for an extension, read its README Caveats. They list every setup mistake that fails with no error, and everything that Markdown drops.",
     "With extension-inline-code set `StarterKit.configure({ code: false })`. Both marks render <code> and both bind Mod-e. The clash is silent.",

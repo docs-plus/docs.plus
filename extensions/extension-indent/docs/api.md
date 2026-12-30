@@ -107,7 +107,7 @@ const canOutdentList = editor.can().outdentListItems()
 
 The three list commands (added in `2.5.0`):
 
-- `indentListItems()` sinks every selected list item by one level. It returns `false` when no selected item can sink.
+- `indentListItems()` sinks every selected list item by one level. It returns `false` when no selected item can sink. Selected neighbors in one list move together, so none of them moves when the first item of the list is one of them.
 - `outdentListItems()` lifts every selected list item by one level across mixed item types (`listItem` and `taskItem`). Nested items lift first.
 - `outdentEmptyListItem()` turns an empty line ending a nested item into an item of the parent list.
 
@@ -128,13 +128,13 @@ An item is selected when the selection reaches its first line. An item moves wit
 
 The `Backspace` action also runs for `Mod-Backspace` and `Shift-Backspace`, and on Apple devices for `Ctrl-h` and `Alt-Backspace`.
 
-**The list keys** register at priority `101`, above the Tiptap default `100`. So they run before the keys of `@tiptap/extension-list` and `@tiptap/extension-table`. Each one returns `false` when it has nothing to do in a list, and the next keymap gets the key.
+**The list keys** register at priority `101`, above the Tiptap default `100`. So they run before the keys of `@tiptap/extension-list` and `@tiptap/extension-table`. `Enter` and `Backspace` return `false` when they have nothing to do in a list, and the next keymap gets the key. In a list outside a table, `Tab` and `Shift-Tab` always take the key, even when no item moves.
 
 **The other keys** register at priority `25`. Tiptap sorts extensions by descending priority, so other extensions claim Tab first. A handler that returns `false` lets the key fall through to the browser default. Tab focus navigation keeps working outside a list.
 
 ### Lists and tables
 
-A list keeps Tab inside the editor. In a table cell, a first item moves to the next cell, and Shift-Tab on a top-level item moves to the previous cell. To leave the editor from a list, press Escape and then Tab.
+A list keeps Tab inside the editor. In a table cell, a first item moves to the next cell, and Shift-Tab on a top-level item moves to the previous cell. To leave the editor from any place, press Escape and then Tab or Shift-Tab. That one press skips every Tab binding, also those of other extensions. Another key or a click cancels it. If another extension handles the Escape, the exit does not start.
 
 `@tiptap/extension-table` adds cell navigation. `@tiptap/extension-list` gives the `listItem` and `taskItem` nodes. `taskItem` can nest only when `TaskItem` runs `nested: true`. `@tiptap/starter-kit` already ships `listItem`.
 

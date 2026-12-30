@@ -22,12 +22,13 @@ The extension's major version tracks the docs.plus product line. `1.x` correspon
 ### Changed
 
 - `buildPreviewOptionsFromAnchor` returns `nodePos: -1` for a lost link. It no longer returns the `nodePos` that the caller passed.
+- In a read-only editor, a node view that stops click propagation must now handle its own links. Our guard no longer sees that click, so the browser follows the link ([#980](https://github.com/docs-plus/docs.plus/issues/980)).
 
 ### Fixed
 
 - Skips bare filename-like tokens (such as `SKILL.md` or `archive.zip`) in both write-time autolink decisions and `detect()`, so editing a scheme away removes the link mark ([#632](https://github.com/docs-plus/docs.plus/issues/632)).
-- A preview or edit popover no longer changes a different link after a co-editor removes its link. Remove and Apply act on the chosen link, not on the caret. This also holds for two links with the same URL that each stand alone in a line ([#1007](https://github.com/docs-plus/docs.plus/issues/1007)).
-- The edit popover stays open while it holds focus and a co-editor removes its link, so typed text is not lost without warning. A custom form can report the refusal.
+- A preview or edit popover no longer changes a different link after a co-editor removes its link. Remove and Apply act on the chosen link, not on the caret. This also holds for two links with the same URL that each stand alone in a line ([#1007](https://github.com/docs-plus/docs.plus/issues/1007)). The fix is in the prebuilt popovers. In a custom popover, call `buildPreviewOptionsFromAnchor` with the chosen link first. Stop when `nodePos` is `-1`, or else select that link before you change it.
+- The edit popover stays open while it holds focus and a co-editor removes its link. Apply then changes nothing and closes the prebuilt form with no message. A custom form can show its own message.
 - The create popover no longer opens invisible when the caret is at the left edge of a scroll box, such as in an empty composer.
 - A click on a link opens the preview with `prosemirror-view` 1.45.0 and later. Our guard against browser navigation ran first and marked the click as prevented, and the new version skips such a click. The guard now runs after ProseMirror ([#980](https://github.com/docs-plus/docs.plus/issues/980)).
 - One tap on a link opens it once with `prosemirror-view` 1.44.4 and later. That version listens to `touchend` passively, so the browser added a second click ([#980](https://github.com/docs-plus/docs.plus/issues/980)).

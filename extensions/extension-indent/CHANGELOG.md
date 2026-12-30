@@ -20,7 +20,7 @@ All notable changes to `@docs.plus/extension-indent` are documented here. The fo
 
 ### Changed
 
-- `Tab` in a list item now stays in the editor, also on a first item. Press Escape and then `Tab` to move focus out ([#940](https://github.com/docs-plus/docs.plus/issues/940)). With `enabled: false`, the extension takes no key at all ([#1008](https://github.com/docs-plus/docs.plus/issues/1008)).
+- `Tab` in a list item now stays in the editor, also on a first item. Press Escape and then `Tab` to move focus out ([#940](https://github.com/docs-plus/docs.plus/issues/940)). This works from every place in the editor. After Escape, the next `Tab` or `Shift-Tab` skips every `Tab` binding, also those of other extensions. With `enabled: false`, the extension takes no key at all ([#1008](https://github.com/docs-plus/docs.plus/issues/1008)).
 
 ### Fixed
 
