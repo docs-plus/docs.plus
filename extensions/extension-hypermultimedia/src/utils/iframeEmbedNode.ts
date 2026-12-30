@@ -134,13 +134,16 @@ function writeIframeAttributes(
   embedUrl: string,
   iframeAttrs: Record<string, string | number | boolean>,
   htmlAttributes: Record<string, unknown> | undefined,
-  nodeName: string
+  nodeName: string,
+  caption: string | null,
+  provider: string | undefined
 ): void {
   // Apply host HTMLAttributes (such as `loading="lazy"`) and policy before `src`,
   // because browsers evaluate them when `src` is assigned.
+  const hostAttributes = sanitizeHostHtmlAttributes(htmlAttributes)
   writeMediaElementAttrs(
     iframe,
-    mergeAttributes(sanitizeHostHtmlAttributes(htmlAttributes), {
+    mergeAttributes(hostAttributes, {
       'data-node-name': nodeName,
       // Document Referrer-Policy is same-origin (no Referer cross-origin), which makes
       // YouTube/Vimeo reject the embed; element-level policy still sends the origin.
@@ -149,7 +152,21 @@ function writeIframeAttributes(
     })
   )
 
+  iframe.setAttribute('title', resolveIframeAccessibleTitle(hostAttributes, caption, provider))
+
   iframe.setAttribute('src', embedUrl)
+}
+
+/** The iframe title is separate from provider player options such as Vimeo's `title`. */
+export function resolveIframeAccessibleTitle(
+  hostAttributes: Record<string, unknown> | undefined,
+  caption: string | null,
+  provider: string | undefined
+): string {
+  const hostTitle = hostAttributes?.title
+  if (typeof hostTitle === 'string' && hostTitle.trim()) return hostTitle.trim()
+  if (caption?.trim()) return caption.trim()
+  return provider ? `${provider} video` : 'Embedded media'
 }
 
 export function createIframeEmbedNodeView<TOptions extends IframeEmbedNodeOptions>(
@@ -182,7 +199,15 @@ export function createIframeEmbedNodeView<TOptions extends IframeEmbedNodeOption
       dims.height
     )
 
-    writeIframeAttributes(iframe, embedUrl, resolvedAttrs, options.HTMLAttributes, name)
+    writeIframeAttributes(
+      iframe,
+      embedUrl,
+      resolvedAttrs,
+      options.HTMLAttributes,
+      name,
+      typeof node.attrs.caption === 'string' ? node.attrs.caption : null,
+      config.loadingProvider
+    )
 
     content.append(iframe)
     const syncLoadingHost = bindIframeSyncLoadingHost(config, node.attrs, options)
@@ -224,6 +249,16 @@ export function createIframeEmbedNodeView<TOptions extends IframeEmbedNodeOption
             iframe,
             syncLoadingHost: bindIframeSyncLoadingHost(config, updatedNode.attrs, options)
           })
+        }
+        if (updatedNode.attrs.caption !== prevAttrs.caption) {
+          iframe.setAttribute(
+            'title',
+            resolveIframeAccessibleTitle(
+              sanitizeHostHtmlAttributes(options.HTMLAttributes),
+              typeof updatedNode.attrs.caption === 'string' ? updatedNode.attrs.caption : null,
+              config.loadingProvider
+            )
+          )
         }
         return embedAttrsEqual(updatedNode.attrs, prevAttrs, config.embedAttrKeys)
       }
@@ -267,8 +302,17 @@ export function renderIframeEmbedHTML<TOptions extends IframeEmbedNodeOptions>(
 
   const iframeAttrs = config.resolveIframeAttributes(node.attrs, options, width, height)
   // The node attr is folded into `allow`; emitting it too makes Chrome warn.
+  // `title` is a Vimeo player option in node attrs, never the iframe's accessible name.
+  // The latter is added below from host attributes, caption, or provider.
   const nodeHTMLAttributes = { ...HTMLAttributes }
+  delete nodeHTMLAttributes.title
   delete nodeHTMLAttributes.allowfullscreen
+  const hostAttributes = sanitizeHostHtmlAttributes(options.HTMLAttributes)
+  const accessibleTitle = resolveIframeAccessibleTitle(
+    hostAttributes,
+    caption,
+    config.loadingProvider
+  )
 
   const rendered: DOMOutputSpec = [
     'div',
@@ -280,6 +324,7 @@ export function renderIframeEmbedHTML<TOptions extends IframeEmbedNodeOptions>(
           // Match the live node-view: element-level policy overrides the document's
           // same-origin Referrer-Policy so YouTube/Vimeo accept the serialized embed.
           referrerpolicy: 'strict-origin-when-cross-origin',
+          title: accessibleTitle,
           src: embedUrl,
           ...iframeAttrs
         })

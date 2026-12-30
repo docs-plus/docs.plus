@@ -76,7 +76,24 @@ export const Vimeo = Node.create<VimeoOptions>({
       start: { default: 0 },
       caption: captionAttribute(),
       ...layoutAttrDefaults(this.options),
-      ...kitAttrDefaults(this.options, VIMEO_PLAYER_KIT_DEFAULTS)
+      ...kitAttrDefaults(this.options, VIMEO_PLAYER_KIT_DEFAULTS),
+      // The iframe's accessible `title` is independent from Vimeo's player option.
+      // Read the latter back from the widget URL so HTML round-trips keep false too.
+      title: {
+        default: this.options.title,
+        parseHTML: (element) => {
+          const src = element.getAttribute('src')
+          if (!src) return this.options.title
+          try {
+            const value = new URL(src).searchParams.get('title')
+            if (value === '0') return false
+            if (value === '1') return true
+          } catch {
+            // Keep the schema default for malformed or non-widget URLs.
+          }
+          return this.options.title
+        }
+      }
     }
   },
 
