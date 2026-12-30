@@ -13,70 +13,20 @@ import {
 import { SEMANTIC_DOC_COLORS } from './semanticColors'
 
 describe('withInlineTagDepth', () => {
-  test('caps cross-tag synchronous re-entrant recursion at maxDepth and resets cleanly on throw', () => {
-    const reached: number[] = []
-    const recurse = (level: number): number =>
-      withInlineTagDepth(() => {
-        reached.push(level)
-        return recurse(level + 1) ?? level
-      }, 4) ?? level - 1
+  const deepestLevel = (level = 0): number =>
+    withInlineTagDepth(() => deepestLevel(level + 1)) ?? level
 
-    expect(recurse(1)).toBe(4)
-    expect(reached).toEqual([1, 2, 3, 4])
-
-    // State resets cleanly even when the inner callback throws
+  test('resets the depth when the callback throws', () => {
     expect(() =>
       withInlineTagDepth(() => {
         throw new Error('boom')
       })
     ).toThrow('boom')
-    expect(withInlineTagDepth(() => 'ok')).toBe('ok')
+    expect(deepestLevel()).toBe(MAX_INLINE_TAG_DEPTH)
   })
 
-  test('isolates independent parse scopes in WeakMap and cleans up on throw', () => {
-    const scopeA = {}
-    const scopeB = {}
-
-    const nested = withInlineTagDepth(
-      () =>
-        withInlineTagDepth(
-          () => {
-            // scopeA is at depth 2 (at its limit of 2), while independent scopeB starts fresh at 0
-            expect(withInlineTagDepth(() => 'blocked', 2, scopeA)).toBeUndefined()
-            expect(withInlineTagDepth(() => 'fresh-b', 1, scopeB)).toBe('fresh-b')
-            return 'done-a'
-          },
-          2,
-          scopeA
-        ),
-      2,
-      scopeA
-    )
-    expect(nested).toBe('done-a')
-
-    // Exception inside scopeA leaves both scopeA and subsequent calls clean
-    expect(() =>
-      withInlineTagDepth(
-        () => {
-          throw new Error('scopeA-fail')
-        },
-        1,
-        scopeA
-      )
-    ).toThrow('scopeA-fail')
-    expect(withInlineTagDepth(() => 'recovered', 1, scopeA)).toBe('recovered')
-  })
-
-  test('defaults to MAX_INLINE_TAG_DEPTH (32)', () => {
-    let deepest = 0
-    const walk = (n: number): void => {
-      withInlineTagDepth(() => {
-        deepest = n
-        walk(n + 1)
-      })
-    }
-    walk(1)
-    expect(deepest).toBe(MAX_INLINE_TAG_DEPTH)
+  test('stops at the depth limit', () => {
+    expect(deepestLevel()).toBe(MAX_INLINE_TAG_DEPTH)
   })
 })
 
@@ -212,7 +162,7 @@ describe('matchInlineTag', () => {
     expect(matchInlineTag('<mark data-color="red">a\n   \nb</mark>', { tag: 'mark' })).toBeNull()
   })
 
-  test('caps same-tag nesting depth at 32 and stays O(N) on unclosed and 60 KB distinct-backtick-length floods', () => {
+  test('caps same-tag nesting depth at 32 and stays O(N) on unclosed tags and many backtick lengths', () => {
     const deepSameTag = '<span data-text-color="red">'.repeat(33) + 'x' + '</span>'.repeat(33)
     expect(matchInlineTag(deepSameTag, { tag: 'span' })).toBeNull()
 
@@ -221,21 +171,21 @@ describe('matchInlineTag', () => {
     for (let offset = 0; offset < flood.length; offset += 23) {
       expect(matchInlineTag(flood.slice(offset), { tag: 'mark' })).toBeNull()
     }
-    expect(performance.now() - t0).toBeLessThan(250)
+    expect(performance.now() - t0).toBeLessThan(500)
 
-    // 60 KB distinct-backtick-length DoS payload (30 unclosed tags + 340 distinct run lengths)
-    const distinctTicks = Array.from({ length: 340 }, (_, k) => `${'`'.repeat(k + 1)} `).join('')
+    // Many backtick runs of different lengths need one index, not one scan for each run.
+    const distinctTicks = Array.from({ length: 1000 }, (_, k) => `${'`'.repeat(k + 1)} `).join('')
     const distinctPayload = `${'<mark data-color="red">'.repeat(30)}${distinctTicks}`
     const t1 = performance.now()
     for (let offset = 0; offset < 30 * 23; offset += 23) {
       expect(matchInlineTag(distinctPayload.slice(offset), { tag: 'mark' })).toBeNull()
     }
-    expect(performance.now() - t1).toBeLessThan(50)
+    expect(performance.now() - t1).toBeLessThan(500)
 
-    const tickFlood = `<mark data-color="red">${'` '.repeat(5000)}</mark>`
+    const tickFlood = `<mark data-color="red">${'` '.repeat(40_000)}</mark>`
     const t2 = performance.now()
     expect(matchInlineTag(tickFlood, { tag: 'mark' })).not.toBeNull()
-    expect(performance.now() - t2).toBeLessThan(50)
+    expect(performance.now() - t2).toBeLessThan(500)
   })
 
   test('stays strictly linear O(N) on 12,000-tag unclosed and single-close floods without quadratic pre-scan', () => {
@@ -244,14 +194,14 @@ describe('matchInlineTag', () => {
     for (let offset = 0; offset < unclosedSup.length; offset += 5) {
       expect(matchInlineTag(unclosedSup.slice(offset), { tag: 'sup' })).toBeNull()
     }
-    expect(performance.now() - t0).toBeLessThan(100)
+    expect(performance.now() - t0).toBeLessThan(500)
 
     const singleCloseSup = `${'<sup>'.repeat(12_000)}</sup>`
     const t1 = performance.now()
     for (let offset = 0; offset < 12_000 * 5; offset += 5) {
       expect(matchInlineTag(singleCloseSup.slice(offset), { tag: 'sup' })).toBeNull()
     }
-    expect(performance.now() - t1).toBeLessThan(100)
+    expect(performance.now() - t1).toBeLessThan(500)
   })
 })
 

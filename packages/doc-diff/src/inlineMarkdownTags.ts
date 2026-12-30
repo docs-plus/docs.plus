@@ -1,22 +1,13 @@
-/**
- * Cross-package zero-dependency codec for allowlisted semantic inline Markdown
- * marks (`<span data-text-color="...">`, `<mark data-color="...">` / `==text==`,
- * `<sup>`, `<sub>`), canonical mark priorities, per-parse depth tracking, and
- * safe `Marked` inline-HTML suppression.
- *
- * Kept strictly zero-dependency (besides `./semanticColors`) so any workspace
- * package — including Home `/` and headless server routes — can import it
- * without pulling Yjs, TipTap, ProseMirror, or `marked`.
- */
+// Keep this file free of dependencies besides `./semanticColors`. Home `/` and the headless server
+// routes import it, and they must not load Yjs, TipTap, ProseMirror or `marked`.
 
 import { isSemanticDocColor, SEMANTIC_DOC_COLORS, type SemanticDocColor } from './semanticColors'
 
 export const MAX_INLINE_TAG_DEPTH = 32
 
 /**
- * Canonical TipTap Markdown nesting priorities (higher nests outside lower),
- * sitting below `Hyperlink` (1000) and `InlineMarkExit` (105), and above
- * `InlineCode` (101 client / 99 server) and `Bold`/`Italic` (100).
+ * Higher nests outside lower. These sit below `Hyperlink` (1000) and `InlineMarkExit` (105), and
+ * above `InlineCode` (101 client, 99 server) and bold and italic (100).
  */
 export const INLINE_MARKDOWN_PRIORITIES = {
   textStyle: 104,
@@ -31,7 +22,6 @@ export type SafeMarkedBlockHtmlMode = 'suppress-all' | 'allowlisted-prefixes-onl
 
 export interface MatchInlineTagOptions {
   tag: InlineMarkdownTagName
-  maxDepth?: number
 }
 
 export interface InlineTagMatch {
@@ -182,42 +172,16 @@ export function isAllowlistedInlineTagLine(line: string): boolean {
 const earliestIndex = (a: number, b: number): number =>
   a === -1 ? b : b === -1 ? a : Math.min(a, b)
 
-const depthByScope = new WeakMap<object, number>()
-let activeImplicitScope: object | null = null
+let inlineTagDepth = 0
 
-/**
- * Bounds synchronous re-entrant tokenization across all inline HTML tag extensions
- * (e.g. alternating `<sup><sub><sup><sub>...`) per parse scope via a `WeakMap` so
- * total cross-tag nesting caps at `maxDepth`, independent parse scopes stay isolated,
- * and state always resets cleanly via `try/finally` even when `fn` throws.
- *
- * When `scope` is omitted (e.g. inside `@tiptap/markdown`'s `tokenize`, which allocates a
- * fresh helper object per recursive call), a fresh per-root-parse scope token is bound for
- * the synchronous duration of the root call and deleted from the `WeakMap` on unwind.
- */
-export function withInlineTagDepth<T>(
-  fn: () => T,
-  maxDepth: number = MAX_INLINE_TAG_DEPTH,
-  scope?: object
-): T | undefined {
-  if (maxDepth < 1) return undefined
-
-  const targetScope = scope ?? activeImplicitScope ?? {}
-  const current = depthByScope.get(targetScope) ?? 0
-  if (current >= maxDepth) return undefined
-
-  const prevImplicit = activeImplicitScope
-  depthByScope.set(targetScope, current + 1)
-  if (!scope) activeImplicitScope = targetScope
+/** Stops alternating tags such as `<sup><sub>…` from recursing without a limit. */
+export function withInlineTagDepth<T>(fn: () => T): T | undefined {
+  if (inlineTagDepth >= MAX_INLINE_TAG_DEPTH) return undefined
+  inlineTagDepth += 1
   try {
     return fn()
   } finally {
-    if (!scope) activeImplicitScope = prevImplicit
-    if (current === 0) {
-      depthByScope.delete(targetScope)
-    } else {
-      depthByScope.set(targetScope, current)
-    }
+    inlineTagDepth -= 1
   }
 }
 
@@ -261,10 +225,8 @@ function isBlankLineBreak(src: string, pos: number): boolean {
 type BacktickRunIndex = Map<number, { ends: number[]; cursor: number }>
 
 /**
- * Single-pass lazy index of every backtick run from `startOffset` up to the next blank line,
- * grouped by run length. Closing backticks inside CommonMark code spans are never backslash-
- * escaped, so indexing raw runs lets every opening backtick advance monotonically in amortized
- * O(1) — preventing O(N^(3/2)) rescans on payloads with hundreds of distinct backtick lengths.
+ * Ends of the backtick runs up to the next blank line, by run length. Each opening run then moves
+ * forward only, so many different run lengths cannot cause repeated scans.
  */
 function indexBacktickRunEnds(src: string, startOffset: number): BacktickRunIndex {
   const runs: BacktickRunIndex = new Map()
@@ -300,20 +262,12 @@ function matchAllowlistedOpen(
 }
 
 /**
- * Matches one strictly allowlisted inline HTML tag at offset `0` of `src` with:
- * - balanced same-tag nesting capped at `maxDepth` (ignoring prefix lookalikes like `<spanish>`),
- * - O(N) lazy-indexed inline backtick code-span skipping (exact backtick run length),
- * - blank-line termination (`\n\n` / `\r\n\r\n`), and
- * - empty-body rejection (`inner.length === 0`).
- *
- * Intentionally avoids an upfront full-string `indexOf(closeTag)` scan: an unclosed flood
- * like `'<sup>'.repeat(100_000)` bails as soon as `depth > maxDepth` or a blank line arrives.
+ * Matches one allowlisted tag at the start of `src`. A closing tag inside a code span does not
+ * count, and a blank line ends the search. It does not look for the closing tag first, because
+ * that makes a long run of unclosed tags quadratic.
  */
-export function matchInlineTag(
-  src: string,
-  { tag, maxDepth = MAX_INLINE_TAG_DEPTH }: MatchInlineTagOptions
-): InlineTagMatch | null {
-  if (maxDepth < 1 || src.length === 0 || src.charCodeAt(0) !== 60 /* < */) return null
+export function matchInlineTag(src: string, { tag }: MatchInlineTagOptions): InlineTagMatch | null {
+  if (src.length === 0 || src.charCodeAt(0) !== 60 /* < */) return null
 
   const open = matchAllowlistedOpen(src, tag)
   if (!open) return null
@@ -384,7 +338,7 @@ export function matchInlineTag(
         isTagOpenDelimiter(src.charCodeAt(i + openPrefix.length))
       ) {
         depth += 1
-        if (depth > maxDepth) return null
+        if (depth > MAX_INLINE_TAG_DEPTH) return null
         i += openPrefix.length
         continue
       }
@@ -396,11 +350,7 @@ export function matchInlineTag(
   return null
 }
 
-/**
- * Builds canonical TipTap-compatible Markdown hooks (`priority`, `markdownTokenName`,
- * `markdownTokenizer`, `parseMarkdown`, `renderMarkdown`) for one of the four allowlisted
- * inline marks, shared verbatim by server `markdownExport.ts` and webapp editor extensions.
- */
+/** One set of Markdown hooks for the server export and the editor, so the two cannot drift. */
 export function createSemanticMarkdownHooks<Name extends SemanticMarkdownMarkName>(name: Name) {
   const spec = INLINE_MARK_SPECS[name]
 
@@ -414,8 +364,6 @@ export function createSemanticMarkdownHooks<Name extends SemanticMarkdownMarkNam
         spec.plainHighlight
           ? earliestIndex(src.indexOf('=='), src.indexOf(spec.startPrefix))
           : src.indexOf(spec.startPrefix),
-      // `@tiptap/markdown` allocates a fresh `lexer` helper on every recursive call, so
-      // omit explicit `scope` and rely on `withInlineTagDepth`'s per-root-parse scope token.
       tokenize: (
         src: string,
         _tokens: MarkdownTokenLike[],
@@ -467,13 +415,8 @@ export function createSemanticMarkdownHooks<Name extends SemanticMarkdownMarkNam
 }
 
 /**
- * Configures a caller-supplied `Marked` instance to convert non-allowlisted inline HTML
- * tags into literal `text` tokens (preserving `<https://...>` autolinks and closing
- * `@tiptap/markdown`'s O(N^2) inline HTML lookahead on unclosed short-tag floods), with
- * explicit browser vs server block-HTML handling:
- * - `'suppress-all'` (browser): suppresses block `html` completely so `DOMParser` never runs.
- * - `'allowlisted-prefixes-only'` (server): yields block `html` only on the 4 allowlisted
- *   inline-tag prefixes while preserving CommonMark HTML blocks for nesting-guard checks.
+ * Turns other inline HTML into text, and keeps `<https://…>` autolinks. The browser drops block
+ * HTML too, so `DOMParser` never runs. The server keeps it, because the nesting check reads it.
  */
 export function applySafeMarked<T extends MarkedLike>(
   instance: T,

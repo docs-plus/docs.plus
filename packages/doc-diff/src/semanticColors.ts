@@ -1,10 +1,4 @@
-/**
- * Shared semantic text-color and highlight palette for editor marks and server
- * document conversion (DOCX, ODT, HTML round-trip, print).
- *
- * Kept strictly zero-dependency so lightweight consumers (e.g. Home `/`) never
- * pull Yjs or ProseMirror through `@docs.plus/doc-diff`.
- */
+// Keep this file free of dependencies. Home `/` imports it and must not load Yjs or ProseMirror.
 
 export const SEMANTIC_DOC_COLORS = [
   'gray',
