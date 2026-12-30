@@ -37,6 +37,21 @@ Try the things it describes as you read them.
 ![Three headings, three chatrooms, one page](/demo-assets/d1-idea.png)
 _The chatroom for a passage sits beside the passage, not at the bottom of the page._
 
+## Read it your way
+
+These tools change only your own view of a page.
+
+| To do this                          | Press or choose                                                                                            |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Read in full screen on desktop      | **Read full screen** in the title menu — try it here                                                       |
+| See all shortcuts                   | ⌘+/ (Ctrl+/) — try it here                                                                                 |
+| Switch between light and dark       | ⌘+⇧+L (Ctrl+Shift+L) — try it here                                                                         |
+| Turn on **Viewing mode** on desktop | ⌥+⇧+⌘+C (Ctrl+Alt+Shift+C), or the pencil icon on the right of the toolbar — needs a document you can edit |
+| Edit again                          | ⌥+⇧+⌘+Z (Ctrl+Alt+Shift+Z) — needs a document you can edit                                                 |
+
+- **Full screen.** The ← and → keys move between sections, and Escape leaves. The bar at the top changes the text size and the theme. Edits from other people still appear.
+- **Viewing mode.** Typing is off, so you cannot change your own document by accident. This device keeps your choice for each document. Chat and comments still work.
+
 Filtered to this section? [Show the whole document](/demo).
 
 # 💬 A chatroom on every heading
@@ -80,7 +95,9 @@ Click the quoted block on a comment — try it here. The document scrolls to tha
 
 When the passage can no longer be found, the jump lands on the heading instead.
 
-A comment starts in the document body. It posts into the chatroom of the heading that holds it — needs a document you can edit.
+A comment starts in the document body. On a computer, select some text and click the comment button beside it, or press ⌘+⌥+M (Ctrl+Alt+M) — try it here. On a phone, select text and tap **Comment** above the keyboard — needs a document you can edit.
+
+The comment posts into the chatroom of the heading that holds the text. You can send one on any **Can edit** or **Can comment** document — needs an account.
 
 ## Who is in the chatroom
 
@@ -110,6 +127,8 @@ On a **Can comment** document like this page, the lock **stops at the document b
 - [x] The message arrives for anyone who has that chatroom open.
 
 > The text is fixed. The talk is not.
+
+On desktop, the toolbar says **Comment only** here, in place of the editing tools. On a **Can view** document, it says **View only**.
 
 The table of contents has no drag grip and no Delete section here, because a locked page refuses both. Both need a document you can edit.
 
@@ -168,7 +187,7 @@ _A chatroom takes what the page takes, inside a fixed set of caps._
 
 A bookmark saves a message to your own list, and a second tap takes it back off. The message keeps a Bookmarked tag in the chatroom — needs an account.
 
-The list opens from the bookmark icon in the document toolbar, in three tabs: in progress, archive, and read.
+The list opens from the bookmark icon in the document toolbar. On a phone, open the table of contents and tap **Bookmarks**. The list has three tabs: in progress, archive, and read.
 
 View on a row opens that heading's chatroom at the message — needs an account.
 
@@ -193,23 +212,31 @@ _A typed name matches in full, or sends no alert._
 
 ### Alerts, and how loud they are
 
-A bell in the document header holds the list: mentions, replies, reactions, thread messages, channel events, direct messages, invitations and system alerts. The bell is hidden until you sign in.
+A bell in the document header holds the list: mentions, replies, reactions, thread messages, channel events, invitations, access requests, document changes and system alerts. The bell is hidden until you sign in.
 
-View on a row opens that heading's chatroom at the message, and Mark all read clears the list — needs an account.
+**View** on a chat alert opens that heading's chatroom at the message. **Review** on an access request opens Share. **Open** on an approval opens the document. **Mark all read** clears the list — needs an account.
 
-![The alert list, with View on every row](/demo-assets/d13-notify.png)
+![The alert list under the bell, with View on a mention, Review on an access request, and Review changes on a document change](/demo-assets/d13-notify.png)
 _Tap View. Land on the message._
 
-Every heading has its own chatroom, so **every heading has its own level**. One bell in the chatroom header cycles through three levels:
+Every heading has its own chatroom, so **every heading has its own level**. The bell in the chatroom header opens a menu with three choices for notifications — needs an account:
 
-1. All notifications
-2. Mentions only
-3. Muted
+1. **All messages** alerts you to every message in that chat.
+2. **Mentions only** alerts you to @mentions and direct replies.
+3. **Muted** silences the bell, push and email.
 
-There is no menu — needs an account.
-
-![One bell cycling three levels across three headings](/demo-assets/d14-level.png)
+![Three headings, each with its own alert level, and the bell menu open on All messages, Mentions only and Muted](/demo-assets/d14-level.png)
 _Mute one section and keep the next one loud._
+
+### Keep a chat friendly
+
+The owner and people with **Full access** can act on another person's message from its menu — needs an account:
+
+- **Delete message** removes it for good. You cannot undo this.
+- **Remove from chat** means that person cannot post or react in this document's chats. They can still read the document.
+- **Restore** lets them back in. Open **Share** and find them under **Removed from chat**.
+
+Nobody can do this to the owner. An **Invite only** document has no **Remove from chat**, so remove the person's access in **Share** instead.
 
 ## Move a message into the page
 
@@ -220,7 +247,7 @@ Two message controls carry talk into the document:
 | Copy to doc     | **Writes the message into the document**, under the heading that owns the chatroom. The line it leaves is dated and links back to the message. The message's files come with it — needs a document you can edit |
 | Reply in thread | Does the other half. It **turns a message into a new heading** in the document, then opens that heading's chatroom — needs a document you can edit                                                              |
 
-Both controls stay visible on this page, and the server refuses both writes.
+You see neither control on this page, because you cannot edit it. The server refuses both writes too.
 
 Copy link on a message works here. It puts a link to that message on your clipboard, and its icon turns into a check — try it here.
 
@@ -342,7 +369,7 @@ One of the two sections `spotify` keeps is `▶️ Embeds`. The other is this on
 
 **Every word in this document** is a filter term. Try [/demo/account](/demo/account) next. It keeps every claim that needs one, and this section again.
 
-You do not have to use the links above. The **filter button in the toolbar** opens a search box — try it here:
+You do not have to use the links above. The **filter button in the toolbar** opens a search box. On a phone, open the table of contents and tap **Filter** — try it here:
 
 1. Press the filter button. The search box opens.
 2. Type any word on this page. The box counts the matching sections as you type, and the rest fold away.
@@ -357,7 +384,7 @@ You do not have to use the links above. The **filter button in the toolbar** ope
 
 Naming `?mode=or` changes nothing, because it is the default. The `and` result is always a subset of the `or` result, because an intersection cannot return more.
 
-Two sections hold both words: this one, and `A section is a range`. Their parent headings stay open above them.
+Three sections hold both words: this one, `A section is a range`, and `Enhancements and fixes` under 2.4.0. Their parent headings stay open above them.
 
 ## The URL is the state
 
@@ -384,7 +411,20 @@ How it differs from the filter:
 
 On a phone, Find is a docked row, and the table of contents drawer offers it too.
 
-Press ⌘+⇧+K (Ctrl+Shift+K) for the jump list — try it here. On this page it offers History, Filter, Find in document, New document, Demo and Connect AI app (MCP). Type to narrow the list. Your Settings, alerts and documents join it once you sign in — needs an account.
+Press ⌘+⇧+K (Ctrl+Shift+K) for **Command jump** — try it here. When you are not typing, ⌘+K (Ctrl+K) opens it too. It lists the headings of this page, places to go such as **New document**, and commands. From here you can download or print the document, open the chat, or change the theme. Your last 3 picks stay at the top until you reload the page.
+
+Type a few letters to narrow the list, or start with a sign:
+
+| Start with | You search                 |
+| ---------- | -------------------------- |
+| `#`        | Headings                   |
+| `@`        | Chats                      |
+| `>`        | Commands                   |
+| `?`        | This document, as a filter |
+
+Your own documents join the list once you sign in — needs an account. Headings with unread messages come first.
+
+The first Escape clears what you typed, and the second closes the box. Backspace in the empty field removes the sign. On a phone, **Jump to** in the table of contents drawer opens the same box. There, buttons take the place of the signs.
 
 Filtered to this section? [Show the whole document](/demo).
 
@@ -509,6 +549,8 @@ The card's title is itself a link, so one click on the title goes there — try 
 | Escape, in that card                   | Takes you back to the same spot — needs a document you can edit |
 | Alt+Enter, caret inside a link         | Opens the link — needs a document you can edit                  |
 
+To make a new link, press ⌘+K (Ctrl+K) anywhere else in the text — needs a document you can edit. On a phone, tap **Link** above the keyboard. The box lists the headings of the page, your documents and your bookmarks. Type to search them, or paste an address. **Link text** holds the words that readers see.
+
 On a document you can edit, a link shows the hand cursor only while you hold ⌘ or Ctrl. On this page, links always show it.
 
 ## When a page shares nothing
@@ -528,7 +570,7 @@ Two more kinds of link change the card:
 - **A link to a file.** The file name is the title, and [a sample PDF](https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf) says it is a PDF file — try it here. The card knows PDFs, documents, spreadsheets, slides, archives, pictures, audio and video.
 - **A link that names one site but opens another.** ==The card warns you.== This link reads [github.com](https://github-login.example.net/session) but opens another site — try it here.
 
-On mobile the card is a bottom sheet instead. Its four rows are Open link, Copy link, Edit link and Remove link. The first two work with no sign-in — try it here.
+On mobile the card is a bottom sheet instead. Its four rows are Open link, Copy link, Edit link and Remove link. For a link into this document, the first row reads Go to destination. The first two work with no sign-in — try it here.
 
 ## Paste a link, get its name
 
@@ -625,7 +667,7 @@ _Clip credits: the video is Big Buck Bunny, © Blender Foundation, CC BY 3.0. Th
 
 Neither is built by pasting an address, the way the embeds are:
 
-- **Both arrive through the insert panel** — needs a document you can edit.
+- **Both arrive through the Media panel.** Open **Insert** and pick **Media**, or type `/media` — needs a document you can edit.
 - **A file uploaded there** can be up to 10,485,760 bytes.
 - **The upload needs an account.**
 
@@ -658,7 +700,16 @@ Filtered to this section? [Show the whole document](/demo).
 
 > Formatting shows a reader which decisions matter.
 
-Type `/` on an empty line for a list of blocks to insert, from headings to pictures — needs a document you can edit. Try it in [/new](/new).
+Type `/` on an empty line, or after a space, for a list of things to insert — needs a document you can edit. It runs from headings and pictures to text colors and table actions. The menu does not open in the title, a code block or a link. It closes when nothing matches, so a path such as `/usr/bin` stays as text. Try it in [/new](/new).
+
+- **Pick a row.** Type a few letters, then press `Enter` or `Tab`.
+- **Color.** Pick a color first, then type. `/red` gives red text, and `/redbg` gives a red highlight. The eight colors are gray, red, orange, yellow, green, blue, purple and pink.
+- **End a style.** Press Escape, or type `/` and pick **Stop highlighting** or **Default text**.
+- **Add a block.** `/table` adds a table with 3 rows and 3 columns, and `/divider` adds a line. `/video` and `/audio` open the **Media** panel.
+- **Date and chat.** `/date` adds today's date as text. `/comment` opens the chat of the section.
+- **Type these names.** `/h4`, `/h5`, `/h6`, `/inline`, `/superscript`, `/subscript` and `/clear` find commands that the open list does not show.
+
+On desktop, **Insert** in the toolbar holds media, tables and dividers too. A **Table** menu appears while you are inside a table. On a phone, the bar above the keyboard has the heading level, **Aa**, **Link**, **Comment** and **Insert** — needs a document you can edit.
 
 ## Marks that mean something
 
@@ -669,9 +720,12 @@ Reach for a mark when it changes meaning, not when a sentence feels flat. Each s
 ![Four marks, each on its own line](/demo-assets/d4-marks.png)
 _Bold, italic, strikethrough, highlight: four marks, four jobs._
 
-- **Keys.** Each mark has a toolbar button and a key — needs a document you can edit. The keys run from ⌘+B (Ctrl+B) for bold to ⌘+⇧+H (Ctrl+Shift+H) for highlight.
-- **Markdown.** Highlight also survives Markdown, as `==text==`.
-- **Clear formatting,** or `⌘+\` (`Ctrl+\`), takes the marks off and keeps headings and links — needs a document you can edit.
+- **Keys.** Each mark has a toolbar button and a key — needs a document you can edit. On a narrow window, some buttons move into **More formatting**. On a phone, tap **Aa** above the keyboard for marks, lists, quotes and code. On a heading, `−` and `+` change its level. The keys run from ⌘+B (Ctrl+B) for bold to ⌘+⇧+H (Ctrl+Shift+H) for highlight.
+- **Colors.** Type `/` and choose **Text color** or **Highlight**, with eight colors each. A color changes only the words you type next — needs a document you can edit.
+- **Leave a color.** Press Escape, or an arrow key at its edge, and the next words are plain again.
+- **Raised and lowered text.** Type `/superscript` or `/subscript`, or press ⌘+. (Ctrl+.) or ⌘+, (Ctrl+,) — needs a document you can edit.
+- **Markdown.** Highlight also survives Markdown, as `==text==`. One of the eight highlight colors travels as `<mark data-color="red">text</mark>`. Colored text travels as `<span data-text-color="red">text</span>`.
+- **Clear formatting,** or `⌘+\` (`Ctrl+\`), takes the marks off and keeps headings and links — needs a document you can edit. On Windows and Linux, `Ctrl+Space` does the same.
 
 There is a fifth mark, <u>underline</u>, and it is the one to reach for least. On a page full of links, an underlined word claims to be one. In Markdown it travels as `<u>text</u>`.
 
@@ -716,6 +770,16 @@ A **checkbox list** tracks work that is not finished. A tick is saved for everyo
 - [ ] Draw the version history picture
 - [x] Put every illustration in the page
 
+Change the shape of a list from the keyboard — needs a document you can edit:
+
+| You press or type                             | What happens                                     |
+| --------------------------------------------- | ------------------------------------------------ |
+| Tab, or Shift+Tab                             | The item moves one level in, or one level out    |
+| `[ ] `, `- ` or `1. ` at the start of an item | Only that item changes to the other kind of list |
+| Escape, then Tab                              | You leave the editor                             |
+
+**Indent** and **Outdent** do the same as Tab and Shift+Tab. They are in the **Lists** menu of the toolbar, and under **Aa** on a phone.
+
 A **quote** sets words apart from your own.
 
 > A section is not a container you put text into. It is a range the editor computes.
@@ -739,12 +803,12 @@ _The text is the diagram. Change a word and the picture follows._
 
 Start one in either of two ways — needs a document you can edit:
 
-- Type `/diagram` on an empty line.
-- Pick **Diagram** from the Insert menu in the toolbar.
+- Type `/diagram` on an empty line, or after a space.
+- Pick **Diagram** from the Insert menu in the toolbar. On a phone, tap **Insert** above the keyboard.
 
 Either way you get a small example to change. Try it in [/new](/new).
 
-On this read-only page each diagram starts with its text folded away. Hover a diagram for three buttons — try it here.
+On a computer, each diagram on this page starts with its text open. On a phone, the text starts folded away. Hover a diagram for three buttons — try it here. While the text is open, **Show source** reads **Hide source** and puts the text away.
 
 | Button          | What it does                  |
 | --------------- | ----------------------------- |
@@ -918,23 +982,24 @@ Filtered to this section? [Show the whole document](/demo).
 
 Every save is **a whole snapshot of the document**, with a rising version number. Typing is saved after 10 seconds of quiet, and forced after 60 seconds when you keep going.
 
-Open the history from the clock button in the document header. A public document does not need an account to read it.
+Open the history from the clock button in the document header. On desktop, the small cloud beside the title says when the last save happened, and a click on it opens the history too. A phone shows it only when something is wrong. On a phone or a narrow window, **Version history** is in the title menu. A public document does not need an account to read it.
 
 - **Sessions and days.** Versions arrive grouped into _sessions_, then into days titled Today, Yesterday, or a date. A session breaks after a gap of two minutes.
 - **Faces.** A row carries the faces of the people in that version.
-- **Badges.** A row also carries a badge naming where the version came from: API, Checkpoint, Restored, Pre-restore, Migration, or Connected app. Connected app marks a version that an AI app wrote. An ordinary live save gets no badge.
+- **Badges.** A row also carries a badge naming where the version came from: API, Checkpoint, Restored, Pre-restore or Migration. A version that an AI app wrote says `via Claude`, `via ChatGPT` or `via AI`. Every other AI app, such as Cursor or Claude Code, shows `via AI`. Chat messages from an AI app carry the same label. An ordinary live save gets no badge.
 - **The newest 50.** The list shows the newest 50 versions. When a document has more, Show older versions loads the next 50.
 
-![Saved versions grouped by day, with faces, badges, and no Restore on the newest](/demo-assets/d16-history.png)
+![Saved versions grouped by day, with faces and labels such as via Claude, and a Restore button for the older version that is open](/demo-assets/d16-history.png)
 
 Click a version and it renders in a read-only editor, so ==reading an old draft changes nothing==. Heading chat is hidden while you read one. Inside the view you can compare two versions, copy a link to one, and print the one you are reading.
 
-| In the view                                                  | How it shows                                     |
-| ------------------------------------------------------------ | ------------------------------------------------ |
-| Added text, in Compare                                       | Marked inline                                    |
-| Removed text, in Compare                                     | Kept as struck-through text                      |
-| A change to formatting only, such as bold or a heading level | An edge on its block                             |
-| The authors panel                                            | Each block coloured by whose text sits there now |
+| In the view                                                                  | How it shows                                     |
+| ---------------------------------------------------------------------------- | ------------------------------------------------ |
+| Added text, in Compare                                                       | Marked inline                                    |
+| Removed text, in Compare                                                     | Kept as struck-through text                      |
+| A change to formatting only, such as bold or a heading level                 | An edge on its block                             |
+| A list change, such as an item that moved out, changed type, split or joined | An edge on its block                             |
+| The authors panel                                                            | Each block coloured by whose text sits there now |
 
 **Restore puts an old version back for everybody.**
 
@@ -950,15 +1015,15 @@ A restore, an import, or an API write carries no author, so the badge names the 
 
 A signed-in rename of the Pad title posts a notice in the document chat. History paints the latest of those notices above the editor. That notice is not a version. A signed-out rename posts nothing.
 
-Signed in, you **follow** a document when you open it. Turn on email in Settings, and edits by other people arrive as a **change digest** email. It marks added and removed words under each changed heading — needs an account.
+Signed in, you **follow** a document once you edit it, chat in it, or react to a message. A visit alone follows nothing, but you can turn on **Follow changes** in the title menu. With email on in Settings, edits by other people arrive as a **change digest** email at 9:00 AM, daily or weekly. It marks added and removed words under each changed heading — needs an account.
 
-To stop that mail, turn **Follow changes** off in the title menu. On a phone, tap the title. In the alert list, View on a document change opens History with compare already open — needs an account.
+To stop that mail, turn **Follow changes** off in the title menu. On a phone, tap the title. In the alert list, **Review changes** on a document change opens History with compare already open — needs an account.
 
 Filtered to this section? [Show the whole document](/demo).
 
 # 📤 Import and export
 
-**Take a document out as PDF, Word, Markdown or OpenDocument, duplicate a public copy, and bring Word or Markdown back in.** These actions sit in the title menu beside the title. On a phone, tap the title. **Make a copy** works on any readable public or open page once you sign in. **Download** and **Print** export the page. **Replace with a file…** imports one of two formats. Public page links also answer with raw Markdown when a tool sends `Accept: text/markdown` (up to 1 MiB, 60/min per IP).
+**Take a document out as PDF, Word, Markdown or OpenDocument, duplicate a public copy, and bring Word or Markdown back in.** These actions sit in the title menu beside the title. On a phone, tap the title. Once you sign in, **Make a copy** works on any document you can edit. With `Can view` or `Can comment`, it works only on a public page, and only if the owner allows copies. **Download** and **Print** export the page. The copy opens in a new tab. **Copy as rich text** copies the whole page with its formatting. An owner can also turn off the export, print and copy buttons for readers. That stops **Make a copy** for them too. **Replace with a file…** imports one of two formats. Public page links also answer with raw Markdown when a tool sends `Accept: text/markdown` (up to 1 MiB, 60/min per IP). They refuse when the owner blocks export for readers.
 
 | Direction | Formats                                           | Before you start                             |
 | --------- | ------------------------------------------------- | -------------------------------------------- |
@@ -966,9 +1031,9 @@ Filtered to this section? [Show the whole document](/demo).
 | Export    | Word `.docx`, Markdown `.md`, OpenDocument `.odt` | Asks you to sign in first — needs an account |
 | Import    | `.docx` and `.md` only                            | Needs an account and a document you can edit |
 
-A Word file can be up to 40 MB for the document's owner, and 10 MB for anyone else. Markdown stops at 65,536 characters for everyone. An import that would be too large to open in a browser is refused before anything changes.
+A Word file can be up to 40 MB for the document's owner, and 10 MB for anyone else. Markdown stops at 65,536 characters for everyone, and a file that takes longer than 10 seconds to read is refused. An import that would be too large to open in a browser is refused before anything changes.
 
-Signed in, an export opens your browser's save picker where it has one, or the share sheet on iOS. An export is built from the last saved version, so a very recent edit may be missing from it.
+Signed in, an export opens your browser's save picker where it has one, or the share sheet on iOS. An export reads the live document first. It waits up to 2 seconds for your newest edits to reach the server. On a slow or lost connection, the file can still miss them.
 
 ==An import replaces the whole document== — needs an account and a document you can edit. Chatrooms follow these rules on a replace:
 
@@ -984,7 +1049,9 @@ A Markdown export keeps the **alt text, caption, size and placement** of every p
 
 ![A floated picture with a caption, and the one Markdown line that keeps them](/demo-assets/d24-media-markdown.png)
 
-A Word import accepts every tracked change, and says so — needs an account and a document you can edit.
+Lists keep their levels, numbers and checkboxes in Word, Markdown and OpenDocument files. In Word and OpenDocument, a checkbox shows as ☐ or ☑, not as a box you can click. A Word import turns it back into a checkbox. It warns you when a part of a list cannot stay — needs an account and a document you can edit.
+
+A Word import accepts every tracked change, and says so — needs an account and a document you can edit. It does not bring in text or highlight colors. Markdown keeps them both ways.
 
 Filtered to this section? [Show the whole document](/demo).
 
@@ -1002,15 +1069,15 @@ Every owned document has a **General access** level and a list of **People with 
 Each invited person also holds a personal role: **Full access**, **Can edit**, **Can comment**, or **Can view**.
 
 - **Effective access.** ==You always get the higher of General access and your personal role.== Lower personal roles stay saved if General access widens later.
-- **Full access.** Full access members edit, invite people, review requests, and manage roles up to Full access. They cannot change General access or delete the document.
-- **Timed access.** Managers can set access to expire in 7, 30, or 90 days. They can also pick a custom date up to 365 days ahead — needs an account.
+- **Full access.** Full access members edit, invite people, review requests, moderate chats, and manage roles up to Full access. They cannot change General access or delete the document.
+- **Timed access.** In **Share**, managers open the role menu beside a person, or tap the person on a phone. They can set access to expire in 7, 30, or 90 days. They can also pick a custom date up to 365 days ahead, or choose **Remove expiration**. Access ends at 11:59 PM on the last day, and then only General access applies — needs an account.
 
 Ownership follows these rules:
 
 - **No owner (Open document).** A document started signed out has no owner. Anyone with the link can edit or rename it. Access controls stay off on an Open document. Use **Make a copy to own** to create an owned copy.
 - **First touch.** A signed-in person who first clicks into, types in, or opens chat in a new document **becomes its owner**. Typing in an existing document never makes you its owner.
 - **Owner-only controls.** Only the owner can change **General access**, open **Sharing settings**, edit the link name, or delete the document. The Visitors list is **owner-only** too.
-- **Transfer ownership.** In **Sharing settings**, the owner can offer ownership to a collaborator or email. The owner keeps ownership until that person accepts, then keeps **Full access** — needs an account.
+- **Transfer ownership.** In **Sharing settings**, the owner can offer ownership to a collaborator or email. That person accepts or declines from the email or in **Share**, and the owner gets an email with the answer. The offer ends after 7 days, when the document goes to Trash, or when that person loses access. Only one can wait at a time. The owner keeps ownership until that person accepts, then keeps **Full access** — needs an account.
 - **This page** already has an owner, so only they can rename it or change General access.
 
 Restricted documents show one access chip in the header. Open **Details** from the header, or from the title menu on a narrow screen, to see the owner, the General access line, and **Open Share** — try it here.
@@ -1020,9 +1087,9 @@ Restricted documents show one access chip in the header. Open **Details** from t
 - **The whole document.** Share links to the whole document, never the heading or filter you are on. To share a filtered view, copy the address bar.
 - **People and email invites.** Managers click **Add people by email…** to invite up to 10 people at once with a role and note — needs an account.
 - **Expiring invite links.** Managers can copy an **Invite link** (`/invite#…`) for any role above General access. Invite links support `Can edit`, `Can comment`, or `Can view`, never `Full access`. Links expire after 1, 7, or 30 days, and **Reset link** stops the old link right away — needs an account.
-- **Access requests.** On an **Invite only** gate, signed-in visitors can pick a role and request access. On read-only documents, signed-in readers see **Request edit access** beside the header chip. On `Can view` documents, chat also offers **Ask to comment**. Managers approve or decline requests in **Share**, with a 7-day cooldown after a decline — needs an account.
-- **Publish tab and custom link names.** On public documents, **Publish** shows a scannable **QR code** and direct share links. Click the code or **Present full screen** for a full-screen view with a dark background button — try it here. Owners can edit the **Link name** with a 6-second Undo, and old links keep redirecting. Owners can also toggle **Allow visitors to make a copy**. **Invite only** documents turn off QR codes and public sharing.
-- **Sharing settings.** Inside **Share**, the owner's gear button opens **Sharing settings** — needs an account. Owners set **Connected AI apps**, block export, print, and copy for `Can view` and `Can comment`, or start **Transfer ownership**.
+- **Access requests.** On an **Invite only** gate, signed-in visitors can pick a role, add a short message, and request access. On read-only documents, signed-in readers see **Request edit access** beside the header chip. On `Can view` documents, chat also offers **Ask to comment**. The owner and everyone with **Full access** get a bell alert and an email. They can change the role, then approve or decline in **Share**, with a 7-day cooldown after a decline. The visitor gets an email with the answer, and the locked page shows when they can ask again — needs an account.
+- **Publish tab and custom link names.** On public documents, **Publish** shows a scannable **QR code** and direct share links. Click the code or **Present full screen** for a full-screen view with a dark background button — try it here. Owners can edit the **Link name** with a 6-second Undo. A name has 3 to 60 letters, numbers and dashes. Old links keep redirecting, and a document can hold 20 old names. **Allow visitors to make a copy** is on until the owner turns it off. It also turns off while export, print, and copy are blocked in **Sharing settings**. **Invite only** documents turn off QR codes and public sharing.
+- **Sharing settings.** Inside **Share**, the owner's gear button opens **Sharing settings** — needs an account. Owners set **Connected AI apps**, block export, print, and copy for `Can view` and `Can comment`, or start **Transfer ownership**. The block is off until the owner turns it on. It removes the buttons, but people can still select text or take screenshots.
 - **The toolbar QR card.** On desktop, the **Document QR code** button in the toolbar opens a resizable QR card (128px to 1024px) — try it here. A reload hides it.
 
 ## A card when you share this page
@@ -1055,8 +1122,9 @@ Everything above then runs the other way round. You can type, move a section, an
 
 Signed in, you get more:
 
-- **Connect an AI app,** such as Claude or ChatGPT (press ⌘+⇧+K and pick **Connect AI app (MCP)**, or point any tool at `/llms.txt`). A connected app can read this page and its chat, or create a new **Invite only** document directly. By default it edits only documents you own (owners can also allow editors' AI apps, set read-only, or block AI apps per document), so it cannot change this one. It can move a picture inside a section or rewrite a whole section, and it never deletes media — needs an account.
-- **Keep your documents close.** Your Documents list in Settings shows the documents you own and the ones you joined. Favorite a document you own to keep it at the top, and sort by Last opened — needs an account.
+- **Connect an AI app,** such as Claude or ChatGPT. Press ⌘+⇧+K (Ctrl+Shift+K), type `connect`, and pick **Connect AI app (MCP)**, or point any tool at `/llms.txt`. A connected app can read this page and its chat, or create a new **Invite only** document directly. By default it edits only documents you own (owners can also allow editors' AI apps, set read-only, or block AI apps per document), so it cannot change this one. It can move a picture inside a section or rewrite a whole section, and it never deletes media — needs an account.
+- **Choose what the AI labels say.** Edits and messages from your AI app carry a label, such as `via Claude`. Open **Settings › Connected apps** and find **AI labels**. One switch hides the labels for you. The other shows `via AI` to other people instead of your app's name, on past edits and messages too — needs an account.
+- **Keep your documents close.** Your Documents list in Settings shows the documents you own and the ones you joined. Favorite a document you own, or one shared with you, to keep it at the top. You can also choose **Favorite** in the title menu of the open document. Sort your own documents by Last opened — needs an account.
 
 The code is open: [https://github.com/docs-plus/docs.plus](https://github.com/docs-plus/docs.plus).
 
@@ -1065,6 +1133,237 @@ Filtered to this section? [Show the whole document](/demo).
 # 🆕 What's new
 
 The newest release comes first. Most parts end with a filter link to the place on this page that shows it.
+
+## docs.plus 2.5.0
+
+![docs.plus 2.5.0: Name it. Share it. Hand it over. A pad shows the redesigned toolbar, with a Publish card and its link name, an access request, an ownership transfer, the text color menu and a full-screen reading window in front](/demo-assets/release-2.5.0-banner.png)
+
+Released on 30 December 2026.
+
+This release puts you in control of who gets in, and gives you a calmer page to work on. Pick a name for your link, answer access requests, and hand a document to a new owner. The toolbar, the Slash menu and the link box have a new design. We closed 99 public issues in 19 days: 92 completed, 7 not planned.
+
+### Faster and steadier
+
+==The wait after you empty a Trash of 100 documents took 99 % less time: 3.55 ms, down from 457.23 ms, in a test on one laptop.==
+
+![The wait after you empty a Trash of 100 documents: 457.23 ms before, 3.55 ms now, in a test on one laptop](/demo-assets/d44-trash.png)
+
+We measured the old and the new the same way. Every number here comes from a test on one laptop, not from our live site.
+
+|                                                           | Before      | Now                 | Change                           | Measured on                                            |
+| --------------------------------------------------------- | ----------- | ------------------- | -------------------------------- | ------------------------------------------------------ |
+| The wait after you empty a Trash of 100 documents         | 457.23 ms   | **3.55 ms**         | **99 % less time**               | a test on one laptop, typical (middle) of 5 runs each  |
+| Updates to document details that skip extra database work | 0 of 14,000 | **7,190 of 14,000** | **51 % of updates** in this test | a test on one laptop, 5,000 document records           |
+| Space for the lookup lists of those records               | 1,220,608 B | **745,472 B**       | **38 % fewer bytes**             | the same test on one laptop, after 14,000 updates      |
+| Total space for those records                             | 3,080,192 B | **2,154,496 B**     | **30 % fewer bytes**             | the same test on one laptop, after 14,000 updates      |
+| Four admin dashboard requests at the same time            | 9.21 ms     | **5.06 ms**         | **45 % less time**               | a test on one laptop, typical (middle) of 11 runs each |
+| Time to refuse a broken admin sign-in                     | 0.51 ms     | **0.11 ms**         | **78 % less time**               | a test on one laptop, typical (middle) of 15 runs each |
+
+- **You no longer wait for a big Trash.** The list empties at once, you see **Emptying trash…**, and the server deletes the documents in the background. In the same test, all 100 were gone after 517.74 ms. If you clear the last document and something fails, you now see a message, and the document comes back to the list.
+- **Fewer failed connections while we update.** New visitors now go to another server first. The old server waits 6 seconds, and then closes its documents.
+- **Good news if you host docs.plus yourself.** The first row of the table is for everyone. The other rows mean less disk space and a faster admin dashboard for the people who run a server.
+
+On this page: [/demo/big Trash](/demo/big%20Trash).
+
+### Choose your own link name
+
+Give a document an address that people can remember.
+
+![The Publish card with a link name open for editing, and the message that the name is free](/demo-assets/d35-link-name.png)
+
+1. Open **Share**, then **Publish**, and choose **Edit**.
+2. Type 3 to 60 letters (a to z), numbers and dashes. The page tells you if the name is free, and suggests another if it is taken.
+3. Save it. You have 6 seconds to undo.
+
+Only the owner can do this, and not on an **Invite only** document. Old links still lead to your document, and open tabs follow the new name. The **Publish** tab now shows the scan code, the access level and the link on one card.
+
+On this page: [/demo/own link name](/demo/own%20link%20name).
+
+### Answer people who ask to come in
+
+A locked document used to be a dead end. Now a signed-in visitor can pick a role, add a short message and ask. You answer in one place, and you can give a different role.
+
+![An access request in Share with Approve and Decline, below an ownership transfer that waits for an answer](/demo-assets/d36-access-requests.png)
+
+```mermaid
+flowchart LR
+  V[Visitor] -->|Request access| B[Bell alert and email]
+  B --> S[You open Share]
+  S -->|Approve| I[They come in]
+  S -->|Decline| W[They wait 7 days to ask again]
+```
+
+The owner and everyone with **Full access** get each request, and any of them can answer it.
+
+| What you want                       | Where to find it                                                                                                                                    |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Ask for more**                    | Readers choose **Request edit access**, or **Ask to comment** in the chat. An email brings them the answer, and an approval also shows in the bell. |
+| **Hand a document over**            | Choose **Transfer ownership** in the sharing settings. You stay the owner until the other person accepts, and then you keep **Full access**.        |
+| **Give access that ends by itself** | In **Share**, open the role menu beside a person. Choose 7, 30 or 90 days, or a date up to 365 days away.                                           |
+| **Make it harder to take a copy**   | One switch removes export, print and copy buttons for **Can view** and **Can comment**. People can still select text or take screenshots.           |
+| **Keep a chat friendly**            | The owner and people with **Full access** can delete another person's message for good, or remove that person from the chat.                        |
+
+Good to know before you use them:
+
+- **An offer of ownership ends after 7 days.** Only one can wait at a time. Only the email address you chose can accept or decline it, from the email or in **Share**. You get an email with the answer. If you cancel the offer, or move the document to Trash, they get an email.
+- **Alerts open the right page.** The link in a request alert works also when you must sign in first.
+- **Timed access ends at 11:59 PM on the last day.** After that, the person has only what **General access** gives. An **Invite only** document closes for them.
+- **Visitors may copy a public document.** Readers and commenters can do this until you turn it off in **Publish**. The switch that removes the copy buttons stops their copies too.
+- **Invite only is stricter now.** Only people who can edit the document may use **Make a copy**.
+- **Removed from a chat.** That person can still read the document, but cannot write or react there. **Restore** in **Share** lets them back in. In an **Invite only** document, remove their access instead.
+
+On this page: [/demo/dead end](/demo/dead%20end).
+
+### Find every tool, on any window
+
+On a narrow window, some tools used to be cut off. Now they move into **More formatting**.
+
+![The new toolbar on a wide window, and the same tools inside More formatting on a narrow one](/demo-assets/d37-toolbar.png)
+
+- **New buttons.** **Undo** and **Redo** have their own buttons. **Insert** holds **Media**, **Table**, **Divider** and more. A **Table** menu appears when you are inside a table.
+- **Know your role.** If you cannot edit, the toolbar says **View only** or **Comment only** instead of showing tools that do nothing.
+- **Easier to find.** The toolbar button **Document settings** is now **Details**, beside **Share**. **History**, next to it, is now **Version history**. On a narrow window, both are in the menu behind the title. **Lists** holds **Indent** and **Outdent**.
+- **One menu behind the title.** Rename, copy, download, replace and print are together there. Download and replace are no longer in **Details**. The copy button left the toolbar, and is now **Copy as rich text** in this menu. When you are signed in, **Favorite** and **Follow changes** are there too. Only the owner can move the document to Trash.
+- **On a phone.** Tap the title for the same actions, and for **Version history** and **Details**. The keyboard bar has the heading buttons (`−` and `+` change the level), **Aa**, **Link**, **Comment** and **Insert**. **Insert** replaces the picture button, and it also adds tables, dividers and more.
+- **More under Aa.** On a phone, **Aa** now also has **Quote**, **Inline code** and **Code block**.
+- **In the table of contents on a phone.** The **Find**, **Filter** and **Bookmarks** buttons now show their names. When you are signed in, there is also a new **Documents** button. **Jump to** opens Command jump, with buttons in place of the signs.
+
+On this page: [/demo/cut off](/demo/cut%20off).
+
+### Add color, links and tables without leaving the keyboard
+
+Type `/` after a space, also in the middle of a line. The Slash menu now offers much more. Type a few letters, then press `Enter` or `Tab` to pick.
+
+![The Slash menu open on its color tiles in the middle of a line, beside the new link box](/demo-assets/d38-slash-colors.png)
+
+- **Color the words you type next.** Choose **Text color** or **Highlight**, with eight colors each. Pick the color first, then type. `/red` gives red text, and `/redbg` gives a red highlight. The colors stay when you download Markdown, Word or ODT, print, or copy text to another document. A Markdown import keeps them too, but a Word import does not.
+- **More to pick.** `/table` adds a table with 3 rows and 3 columns, and `/divider` adds a line. `/date` writes today's date, and `/comment` opens the section chat. There are table actions, and your recent picks come first.
+- **Commands you type by name.** The open list does not show `/superscript`, `/subscript`, `/h4` and `/clear`.
+- **Help where you need it.** If a command cannot work where you are, the menu says why. An empty line reminds you that `/` is there, until your first pick.
+- **Leave a style with one key.** Press `Escape`, or an arrow key at the edge, to end text color, highlight, inline code, superscript or subscript. A new line ends them too. On a phone, type `/` and pick a row such as **Stop highlighting**.
+- **Undo a pick once.** One undo now takes back one Slash pick. Before, it needed two.
+- **Plainer names.** **Picture** is now **Media**, **Hyperlink** is **Link**, **Blockquote** is **Quote**, and **Ordered list** is **Numbered list**. You can also type `/video`, `/audio` or `/youtube` to find **Media**. The menu also shows the typing shortcut for a block, where one exists.
+- **A link box that helps you.** Press `⌘+K` (`Ctrl+K`). It lists headings, your documents and your bookmarks, and searches titles as you type. Select words first, and up to 3 matches for them are at the top. Your documents and bookmarks show once you sign in. A new link has its own **Link text** field. When you edit a link, **Remove link** is in the same box.
+
+On this page: [/demo/recent picks](/demo/recent%20picks).
+
+### Go anywhere from one box
+
+Press `⌘+⇧+K` (`Ctrl+Shift+K`) for **Command jump** — try it here. When you are not typing, `⌘+K` (`Ctrl+K`) opens it too. A few letters of a name are enough.
+
+![Command jump open over a page, with headings, documents and commands in one list](/demo-assets/d39-command-jump.png)
+
+Start with `#` for headings, `@` for chats, `>` for commands, or `?` to filter the document.
+
+The same box does things too. Download, print or rename the document, change the theme, or search the page for your words. Your last 3 picks are at the top.
+
+On this page: [/demo/one box](/demo/one%20box).
+
+### Read without changing a word
+
+Read your own document without typing in it by accident, or fill the screen with it.
+
+![One section of a document in large text on a dark full screen, with the reading bar at the top](/demo-assets/d40-full-screen.png)
+
+| To do this                          | Press or choose                                                         |
+| ----------------------------------- | ----------------------------------------------------------------------- |
+| Read in **Viewing mode** on desktop | `⌥+⇧+⌘+C` (`Ctrl+Alt+Shift+C`), or the icon on the right of the toolbar |
+| Edit again                          | `⌥+⇧+⌘+Z` (`Ctrl+Alt+Shift+Z`)                                          |
+| **Read full screen** on desktop     | The title menu, then `←` and `→` to move between sections — try it here |
+| See all shortcuts                   | `⌘+/` (`Ctrl+/`), or Settings › Appearance — try it here                |
+| Switch between light and dark       | `⌘+⇧+L` (`Ctrl+Shift+L`) — try it here                                  |
+
+- **Viewing mode remembers.** This device keeps your choice for each document. Chat and comments stay open. You also cannot move, add or delete sections in the table of contents. If you try to type, a message says that Viewing mode is on.
+- **Full screen stays live.** Choose larger text and a light or dark theme. Edits from other people still appear, and you can show the scan code to a room.
+- **Full screen is quiet.** Chat and comments are hidden, and folded sections are open, until you press `Escape` to leave.
+- **See that your work is saved.** On desktop, point at the small cloud to check that your work is saved. After a save, it also shows how long ago that was. Click it to open **Version history**.
+- **Shortcuts that match your computer.** On a Mac, the Comment shortcut `⌘+⌥+M` did nothing. Now it works, and button hints show the right keys. On Windows and Linux, `Ctrl+Space` now clears formatting.
+- **A calmer page.** The text column is narrower and easier to read, with one clear font that also works offline. On a wide window, the text is a little larger, with more space between lines.
+- **A short hello.** On desktop, one line tells signed-out visitors that anyone with the link can edit, and why signing in helps. In a new document, it says to sign in first if you want to own it. You can close it.
+
+On this page: [/demo/without changing a word](/demo/without%20changing%20a%20word).
+
+### Edit lists that keep their shape
+
+Lists now keep their levels, numbers and checkboxes when you edit, paste, compare or download them.
+
+![A pasted checklist that keeps its boxes and levels, with a numbered list nested inside](/demo-assets/d41-lists.png)
+
+- **Tab stays in your list.** `Tab`, `Shift+Tab`, `Enter` and `Backspace` work in nested and mixed lists. `Delete` beside a nested list no longer selects the whole list, so a second press cannot remove it. Inside a table cell, `Tab` also indents a list item. To leave the editor with the keyboard, press `Escape` and then `Tab`.
+- **Pasted lists stay lists.** Checklists from GitHub, Notion and Google Docs keep their checkboxes. Lists from Word become real lists with levels. Lists in pasted Markdown keep their levels too.
+- **Change a list without losing its checks.** Nested lists keep their own type. A list button still changes the whole list, unless an item you did not select would lose its check mark. Type `[ ] `, `- ` or `1. ` at the start of an item to change just that item. A list button does nothing on a heading or a code block.
+- **Indent on a phone.** **Indent** and **Outdent** are now under **Aa** when the cursor is in a list.
+- **Files keep the structure.** Levels, numbers and checkboxes survive in Markdown and Word files, both ways, and in ODT downloads. In Word and ODT files, a checkbox shows as ☐ or ☑. You get a warning if a Word list part cannot stay.
+- **History shows list changes.** Compare marks items that moved out, changed type, split or joined.
+- **No more frozen page.** Two edits, or an undo, could leave a list, quote or table empty and lock the document. It now stays open for editing, and you can restore such a version. After an undo, the cursor also goes back to the place of the edit.
+- **Headings stay headings.** `Backspace` or `Delete` beside a heading could merge it into the line above. A heading with text now stays, with its section and chat. `Backspace` at its start moves the cursor up, and `Delete` at the end of the text above does nothing.
+
+On this page: [/demo/pasted lists](/demo/pasted%20lists).
+
+### Download your newest typing
+
+A download could miss the last words you typed. Now it reads the live document first, and waits up to 2 seconds for edits still on their way. On a slow or lost connection, the file can still miss them. A copy of an open document also holds the live text.
+
+![A page with a sentence just typed, and a downloaded file that already holds it](/demo-assets/d42-live-download.png)
+
+- **Markdown files with a video in a sentence now import.** The video gets its own line, and the text around it stays.
+- **A clear answer for a hard file.** If a Markdown file takes longer than 10 seconds to read, the import stops and tells you why.
+- **Cleaner Markdown.** A line that starts with a list or heading sign, such as `1.` or `#`, stays a line. A code block with a small indent no longer disappears.
+- **Your highlight color stays in Word files.** Before, a Word download lost it. Superscript and subscript now stay in Markdown files too, both ways.
+- **Tables copy correctly.** A backslash in a table cell no longer breaks the Markdown you copy.
+- **Word files keep repeated spaces.**
+- **Word and Markdown exports handle unusual whitespace faster.**
+
+On this page: [/demo/newest typing](/demo/newest%20typing).
+
+### See which AI app helped
+
+**Version history** and chat now say `via Claude`, `via ChatGPT` or `via AI`, so you know who wrote what. Every other AI app, such as Cursor or Claude Code, shows `via AI`.
+
+![Two switches for AI labels in Settings, both on, above a preview: you see via Claude, and others see via AI](/demo-assets/d43-ai-labels.png)
+
+- **You choose what others see.** Open **Settings** and find **AI labels**. One switch hides the labels for you. The other shows `via AI` to other people instead of your app's name, on past edits and messages too. Until you turn it on, other people see the name. A live preview shows both views.
+- **AI apps can use color too.** They read and write the same text colors, highlight colors, superscript and subscript as you. They also understand an escaped equals sign (`\=`).
+- **We say what our team can see.** Our [privacy page](https://docs.plus/privacy) now states that our admins can see which AI apps you connected.
+
+On this page: [/demo/which AI app](/demo/which%20AI%20app).
+
+### Enhancements and fixes
+
+- [x] **Your cursor stays in place.** It no longer moves when another person edits a block near you. Their edits also no longer open the Slash menu again.
+- [x] **Fewer wrong links.** A file name such as `SKILL.md` no longer turns into a web link. A real site with such an ending, such as `docs.rs`, now needs `https://` in front. You can delete the last letter of a link that shows an icon.
+- [x] **Safer link edits.** **Edit link** and **Remove link** no longer change a different link when someone else removes yours. If someone removes the link while you type, the box stays open. **Enter** in the link box picks the best match.
+- [x] **A link box that recovers.** If your documents or bookmarks fail to load, you see **Try again**. The box also waits for Chinese, Japanese and Korean input to finish.
+- [x] **X posts give up in time.** When X's script does not load, a post stops waiting for it after 10 seconds and shows its link. After that, later posts show their links at once.
+- [x] **Longer names on Home.** The name box on the Home page takes up to 60 characters. Before, it stopped at 30.
+- [x] **Small editor fixes.** A selected divider shows an outline. A picture or video that you add inside a heading goes below it, and the heading stays whole. A failed **Copy as rich text** tells you so.
+- [x] **Calmer phone panels.** Panels stay above the keyboard and scroll when you turn the phone sideways. The line you type stays in view, and **Find in document** opens the keyboard. Tap an uploaded picture to open its options. **Version history** stays closed after you close it.
+- [x] **Better comments and chat.** On a document you can comment on but not edit, the comment button on selected text could fail. Now it opens the chat. A comment jumps to its exact text, also when that text is partly bold or a link. "Typing…" ends after 8 seconds when the other person loses the connection. On Windows and Linux, `Ctrl+Enter` in a message now starts a new line, and `Enter` sends. `⌘+K` (`Ctrl+K`) adds a link from an empty message box, and a wrong address gets a clear message.
+- [x] **Right numbers.** The number on the bell also counts access requests and ownership offers. A numbered list in a message keeps its start number and type.
+- [x] **Emails that show the right change.** Text you kept no longer looks deleted when a heading is added or removed. The same is true when you ask an AI app what changed. Changes no longer go missing when we have no record of your last visit. An unread alert no longer holds back the next email. It still comes at 9:00 AM, daily or weekly, as you chose in Settings. You no longer count as a contributor in your own email.
+- [x] **Clearer errors.** If a document cannot be drawn, you get a card with a **Reload** button. A browser error now says **Something went wrong**, not a false **Server error**.
+- [x] **Clearer terms.** Our [terms page](https://docs.plus/terms) now explains who can open a document at each access level. It also gives our postal address.
+- [x] **Easier with a keyboard or a screen reader.** Button hints appear when you reach a button with the keyboard. Arrow keys and `Escape` work in nested menus. `Tab` now enters the toolbar once. Then press `←` or `→` to move between its buttons. Tall menus stay on the screen. Screen readers no longer read the status in the mention list twice.
+- [x] **Six extensions at 2.5.0.** Developers: upgrade `extension-hyperlink` if a click on a link does nothing. Names that end in `.md`, `.zip` and seven other endings no longer become links. Read [Migrating from 2.4 to 2.5](https://github.com/docs-plus/docs.plus/blob/main/extensions/extension-hyperlink/docs/migration.md#migrating-from-24-to-25). Check Markdown import in `extension-hypermultimedia` and list keys in `extension-indent`, which also changed.
+- [x] **If you host docs.plus yourself.** Stop every old live editing server before you start the new one. Follow [Upgrade to a new release](https://github.com/docs-plus/docs.plus/blob/main/docs/self-hosting/install.md#upgrade-to-a-new-release). Back up your data first. If you call our API, the request that empties the Trash now answers before the documents are gone. A new document with a reserved link name now gets a `409` answer. We also removed 15 routes that nothing called.
+- [x] **A better admin dashboard.** A new column shows the AI apps that each user connected. User lists sort correctly, and document counts include every document. Search finds a real `%` or `_`, and email opt-outs cover the last 7 days. An empty page offers a way back. A short sign-in problem shows a banner with a retry, not a sign-out.
+
+> **One changed emoji could put a broken character in your email.** A computer stores many emoji as two halves. When someone swapped one emoji for another, the email about changes could show half an emoji: �. Now both halves stay together, in the email and in **Version history**.
+
+### Safer by default
+
+- **Sharing limits hold on the server, not only in the buttons.** That covers downloads, **Make a copy**, and the people you remove from a chat.
+- **Your AI app name stays private if you ask.** The server hides the name before the history or the chat reaches anyone else.
+- **Deleted means deleted.** A late save can no longer bring back a document that you deleted forever.
+- **Private means private for old links too.** When you make a document private, the preview cards of its old link names go away.
+- **Invite only titles stay out of our mail.** When an AI app creates an **Invite only** document, our team no longer gets an email with its title.
+- **One difficult file cannot slow everyone down.** Markdown is now read in a separate process with a 10-second limit. A line with more than 32 quote marks in a row is refused.
+- **Crafted files and pasted code get less room.** Lists in a Word file now have a depth limit. Unknown HTML tags in Markdown stay plain text.
+- **The admin dashboard refuses bad sign-ins earlier.** Too many failed tries from one address are blocked, and a broken sign-in never reaches the sign-in service.
+- **Servers can limit a runaway connection.** People who host docs.plus can cap how much data one connection sends in a minute. It is off by default.
+- **Six libraries are updated** past known high-severity problems.
+
+Read every change in the [GitHub Release](https://github.com/docs-plus/docs.plus/releases/tag/v2.5.0) and the [CHANGELOG](https://github.com/docs-plus/docs.plus/blob/main/CHANGELOG.md).
 
 ## docs.plus 2.4.0
 
