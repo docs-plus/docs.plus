@@ -106,9 +106,11 @@ export function CommandJumpPanel({ surface, onPick, variant = 'dialog' }: Comman
     }
   }, [surface, signedIn, isHistory, isMobile, livePad, navigate])
 
-  const docsSource = signedIn
-    ? ((docSearchTerm ? searchedDocs.data?.pages[0]?.docs : undefined) ?? membership.docsList)
-    : EMPTY_DOCS
+  // The server search misses part words, slugs and other letter case, so it only adds rows.
+  const { docsList } = membership
+  const searchHits = (docSearchTerm && searchedDocs.data?.pages[0]?.docs) || EMPTY_DOCS
+  const newHits = searchHits.filter((hit) => !docsList.some((d) => d.documentId === hit.documentId))
+  const docsSource = signedIn ? [...docsList, ...newHits] : EMPTY_DOCS
 
   const docsQuery = docSearchTerm ? searchedDocs : membership.docsQuery
   const isSearchingDocs =
@@ -325,5 +327,3 @@ export function CommandJumpPanel({ surface, onPick, variant = 'dialog' }: Comman
     </>
   )
 }
-
-export default CommandJumpPanel

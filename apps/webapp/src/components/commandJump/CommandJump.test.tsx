@@ -630,6 +630,37 @@ describe('CommandJump', () => {
     expect(optionsIn('Actions')).toEqual(['New document'])
   })
 
+  it('keeps cached matches when the server title search answers with fewer rows', async () => {
+    const serverOnly = { ...ownedDoc, documentId: 'old-1', slug: 'old', title: 'Old roadmap' }
+    let found: OwnedDocument[] = []
+    mockUseOwnerDocuments.mockImplementation(({ searchQuery }: DocumentsListScope) => ({
+      data: { pages: [{ docs: searchQuery ? found : [ownedDoc, sharedDoc, joinedDoc] }] },
+      isLoading: false,
+      isError: false
+    }))
+    render(<CommandJump surface="home" />)
+    openWithModShiftK()
+
+    const input = await screen.findByRole('combobox', { name: 'Jump to' })
+    const search = async (value: string) => {
+      fireEvent.change(input, { target: { value } })
+      await waitFor(() =>
+        expect(mockUseOwnerDocuments).toHaveBeenCalledWith(
+          expect.objectContaining({ searchQuery: value }),
+          expect.anything()
+        )
+      )
+    }
+
+    await search('road')
+    expect(optionsIn('Documents')).toEqual(['My Roadmap'])
+
+    // A server row joins the cached ones, and a row in both lists shows once.
+    found = [ownedDoc, serverOnly]
+    await search('roadmap')
+    expect(optionsIn('Documents')).toEqual(['My Roadmap', 'Old roadmap'])
+  })
+
   it('turns a prefix into a chip, and Escape clears before it closes', async () => {
     render(<CommandJump surface="home" />)
     openWithModShiftK()
