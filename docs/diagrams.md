@@ -11,7 +11,7 @@ Diagrams are drawn by [Pele](https://pele.run), an open-source Mermaid renderer.
 Pick one of these.
 
 - Type `/` on an empty line, then choose **Diagram**. You can also type `/mermaid` or `/flowchart`. You get a small starter flowchart.
-- On a computer, open the **Insert** menu in the toolbar and choose **Diagram**. On a phone, tap the plus button on the keyboard toolbar. You get the same starter flowchart.
+- On a computer, open the **Insert** menu in the toolbar and choose **Diagram**. In a narrow window, **Diagram** is in the `⋯` **More formatting** menu. On a phone, tap the plus button on the keyboard toolbar. You get the same starter flowchart.
 - Type three backticks, the word `mermaid` and a space. You get an empty diagram block that shows the hint "Write a Mermaid diagram".
 
 The starter flowchart comes only from the slash item and these **Diagram** menu items. In each case the caret is in the text, so you can start editing at once.
@@ -31,7 +31,7 @@ The text sits on top, and the diagram sits below it. There is no edit mode to sw
 - docs.plus decides this when the diagram first appears. Turning on editing later does not unfold it. A phone opens a pad in read mode first, so diagrams there often start folded.
 - On a phone, the buttons always show.
 
-To turn a diagram back into plain code, open the **Code** menu and choose **Code block**.
+To turn a diagram back into plain code, open the **Code** menu and choose **Code block**. In a narrower window, **Code block** is in the `⋯` **More formatting** menu.
 
 Very large diagrams are not drawn. They show "This diagram is too large to draw." and name the limit they hit, for example "It has more than 250 arrows, and the limit is 250." Split them into smaller ones.
 

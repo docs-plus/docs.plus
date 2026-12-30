@@ -63,7 +63,7 @@ Uses the same env files as the main webapp. Key variables:
 
 - `NEXT_PUBLIC_SUPABASE_URL` — Supabase project URL.
 - `NEXT_PUBLIC_SUPABASE_ANON_KEY` — Supabase anonymous key (used only for Auth sign-in and `is_admin()`).
-- `NEXT_PUBLIC_API_URL` — hocuspocus REST origin (`https://<API_HOST>`, without `/api`).
+- `NEXT_PUBLIC_API_URL` — hocuspocus REST origin (`https://<API_HOST>` or the same-origin `https://<ADMIN_HOST>`, without `/api`).
 - `NEXT_PUBLIC_APP_URL` — main webapp URL for "open in app" document links.
 - `NEXT_PUBLIC_GRAFANA_URL`, `NEXT_PUBLIC_LOKI_URL`, `NEXT_PUBLIC_GLITCHTIP_URL` — optional telemetry links shown in the sidebar footer when set.
 

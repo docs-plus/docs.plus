@@ -13,6 +13,7 @@ Part of the [`@docs.plus/extension-hyperlink` README](../README.md).
 - **`buildPreviewOptionsFromAnchor` returns `nodePos: -1` for a lost link.** It no longer falls back to the caller's passed `nodePos`. This stops preview or edit popovers from targeting a different link with the same URL after a co-editor removes the original link. Check any custom caller that assumes `nodePos` is always non-negative.
 - **A host click handler that returns `false` no longer blocks the preview.** Before, the preview stayed closed when your `handleDOMEvents.click` ran first. To keep it closed, return `true` ([#980](https://github.com/docs-plus/docs.plus/issues/980)).
 - **A read-only node view that stops click propagation must handle its own links.** The guard against browser navigation now runs after ProseMirror, so it never sees that click. The browser then follows the link. Call `preventDefault()` in the node view, or let the click pass ([#980](https://github.com/docs-plus/docs.plus/issues/980)).
+- **Autolink and paste skip bare names that end in a common file extension.** The endings are `.md`, `.sh`, `.py`, `.rs`, `.zip`, `.mov`, `.pl`, `.ps` and `.so`. Real sites such as `docs.rs` are skipped too, and no option restores the old behaviour. To get a link, add `https://`, `www.` or a path, or use the link form ([#632](https://github.com/docs-plus/docs.plus/issues/632)).
 
 ## Migrating from 2.2 to 2.3
 

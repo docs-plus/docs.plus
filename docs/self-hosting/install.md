@@ -13,7 +13,7 @@ git clone https://github.com/docs-plus/docs.plus.git
 cd docs.plus
 ```
 
-The clone starts on `main`, which can hold changes that no release has yet. Install from the newest release tag instead. At the time of writing, that tag is `v2.4.0`.
+The clone starts on `main`, which can hold changes that no release has yet. Install from the newest release tag instead. At the time of writing, that tag is `v2.5.0`.
 
 At the root of the clone, list the tags, newest first, and check out the newest tag:
 
@@ -329,6 +329,8 @@ Release tags look like `v2.1.0`. `<OLD_TAG>` is the tag you run now, from step 1
 
    `.env.production` is not tracked, so the checkout does not touch it.
 
+   Then search `docker-compose.prod.yml` for `Host(` again, also when Git reports no conflict. A new tag can add a rule that still names a docs.plus host. `v2.5.0` adds one on line 243, `rest-api-admin-sameorigin`. Set it to `<ADMIN_HOST>`, as in [step 4](#4-point-your-domains-at-the-server).
+
    If `git stash pop` reports a conflict, Git keeps the stash and marks the file as unmerged. Open `docker-compose.prod.yml`, remove the conflict markers, and set the hostname lines again, as in step 4. Then, at the repository root:
 
    ```bash
@@ -373,7 +375,15 @@ Release tags look like `v2.1.0`. `<OLD_TAG>` is the tag you run now, from step 1
    docker compose -f docker-compose.prod.yml --env-file .env.production run --rm migrate
    ```
 
-10. At the repository root, restart the apps:
+10. If `<OLD_TAG>` is `v2.4.0` or older, stop the collaboration socket first. `v2.5.0` moves it from Hocuspocus 3.4.4 to 4.11.0. The two versions do not sync live edits with each other, so they must never run together. At the repository root:
+
+    ```bash
+    docker compose -f docker-compose.prod.yml --env-file .env.production stop hocuspocus-server
+    ```
+
+    A rollback to `v2.4.0` or older needs the same stop before the old version starts.
+
+    Then, at the repository root, restart the apps:
 
     ```bash
     docker compose -f docker-compose.prod.yml --env-file .env.production up -d --no-deps hocuspocus-worker hocuspocus-server rest-api webapp admin-dashboard

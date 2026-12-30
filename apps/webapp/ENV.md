@@ -17,6 +17,6 @@ See root `.env.example` for the complete list of environment variables.
 Key variables:
 
 - `NEXT_PUBLIC_SUPABASE_URL`
-- `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+- `NEXT_PUBLIC_SUPABASE_ANON_KEY`, or `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, which wins when both are set. The Docker build passes only the anon key.
 - `NEXT_PUBLIC_PROVIDER_URL`
 - `NEXT_PUBLIC_RESTAPI_URL`

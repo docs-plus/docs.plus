@@ -25,7 +25,7 @@ Eight services. Four of them run two replicas. The compose file starts them all.
 | `webapp`            | The editor people use                                     |
 | `admin-dashboard`   | Operator screens                                          |
 
-Traefik ends TLS with Let's Encrypt certificates and balances load across replicas. The REST API, collaboration socket, worker and webapp each run two replicas. The admin dashboard runs one. Traefik routes only to healthy containers. The upgrade in [Install](install.md#upgrade-to-a-new-release) recreates all replicas at once, so expect a short outage. Only an `up --no-recreate --scale` keeps the old replicas serving. To change the counts, see [Scaling past the defaults](configuration.md#scaling-past-the-defaults).
+Traefik ends TLS with Let's Encrypt certificates and balances load across replicas. The REST API, collaboration socket, worker and webapp each run two replicas. The admin dashboard runs one. Traefik routes only to healthy containers. The upgrade in [Install](install.md#upgrade-to-a-new-release) recreates all replicas at once, so expect a short outage. Only an `up --no-recreate --scale` keeps the old replicas serving. Never use it on `hocuspocus-server` when you upgrade from `v2.4.0` or older, because the old and new versions cannot run together. To change the counts, see [Scaling past the defaults](configuration.md#scaling-past-the-defaults).
 
 **The worker is not optional.** It owns document persistence. Without it, saves sit in Redis and expire after an hour. A running worker is part of the definition of "up".
 

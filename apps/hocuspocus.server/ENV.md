@@ -345,6 +345,14 @@ Production Compose fixes `HOCUSPOCUS_THROTTLE` to `true`; see [Loading](#loading
 
 `HOCUSPOCUS_THROTTLE_BANTIME` is in **minutes**: `@hocuspocus/extension-throttle` multiplies it by 60 × 1000, so `60000` bans an IP for about 41.7 days. Keep it small. `.env.production` on the server is source of truth and can override this — verify the running value with `docker compose -p docsplus -f docker-compose.prod.yml --env-file .env.production exec hocuspocus-server env | grep BANTIME`.
 
+## Sync byte budget
+
+| Variable               | Type   | Default |
+| ---------------------- | ------ | ------- |
+| `WS_SYNC_BUDGET_BYTES` | number | `0`     |
+
+Read by `hocuspocus-server`. It caps the sync bytes that one connection may send in 60 seconds. `0` only measures. An active budget must be at least `17825792` bytes, which is 1 MiB above the 16 MiB message limit. A lower value stops every backend process at boot. The first sync reply and the first update of each connection do not count. A connection over the budget closes with code `1008` ([#836](https://github.com/docs-plus/docs.plus/issues/836)).
+
 ## Logging
 
 | Variable    | Type                                                                     | Default                                      |

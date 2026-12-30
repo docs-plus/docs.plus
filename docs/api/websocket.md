@@ -72,6 +72,8 @@ Two custom close codes handle live access changes while a socket is open:
 - **`4409` (`Document access removed`):** Preceded by stateless `{ "type": "accessRemoved" }`. Sent when a document moves to Invite only without keeping the caller or when an Invite only grant is revoked. Clients stop reconnecting and wipe local IndexedDB state.
 - **`4410` (`Document access changed`):** Sent when a caller's role or general access changes without eviction. Clients reconnect, re-authenticate, and refresh document metadata.
 
+A server can also cap the sync bytes that one connection sends in 60 seconds. Over the cap, the socket closes with code `1008`. The cap is off unless the operator sets [`WS_SYNC_BUDGET_BYTES`](../../apps/hocuspocus.server/ENV.md#sync-byte-budget).
+
 Next step: read `generalAccess` and `effectiveRole` from the REST metadata response so your interface locks editing before anyone types.
 
 ## Version history messages

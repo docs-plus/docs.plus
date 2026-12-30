@@ -1876,6 +1876,8 @@ A signed-in socket closes with code `4408` at its access token's `exp`. A client
 
 One inbound message may be at most 16 MiB. A larger message closes the socket with code `1009` ([#651](https://github.com/docs-plus/docs.plus/issues/651)).
 
+When the server sets [`WS_SYNC_BUDGET_BYTES`](./ENV.md#sync-byte-budget), a connection that sends more sync bytes than that in 60 seconds closes with code `1008`. The budget is off by default ([#836](https://github.com/docs-plus/docs.plus/issues/836)).
+
 ### Document access and live close codes
 
 `onAuthenticate` loads `DocumentMetadata`, `DocumentPurgeTombstone`, and the caller's `DocumentGrant` in one SQL query (`src/lib/wsAccess.ts`). It computes `effectiveRole = max(generalAccess, personalGrant)`. It fails closed on lookup errors, deleted or purged documents, or Invite only documents with no active grant.
