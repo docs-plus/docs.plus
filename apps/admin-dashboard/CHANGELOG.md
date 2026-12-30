@@ -10,6 +10,8 @@ This app is private and ships inside docs.plus, so each heading names the docs.p
 
 ## [Unreleased]
 
+## [2.5.0] — 2026-12-30
+
 ### Added
 
 - Adds the **Connected apps** column to `UserDirectoryTab` and section to `UserDrawer`, backed by `GET /api/admin/users/connected-apps` ([#573](https://github.com/docs-plus/docs.plus/issues/573)). Reuses `lib/adminConnectedApps.ts`, `ConnectedAppsBadges` (`badges` and `list` variants), and `afterUserErased` cache invalidation.
@@ -36,6 +38,7 @@ This app is private and ships inside docs.plus, so each heading names the docs.p
 - Replaces `stores/uiStore.ts` with zero-Zustand `lib/adminTheme.ts` (`THEME_BOOT_SCRIPT`, `useAdminTheme` via `useSyncExternalStore`, cross-tab storage sync) and removes theme logic from `AuthGuard`.
 - Consolidates document lock rules, refusal copy, and `isPrivate` dialog notices into pure `lib/adminDocumentAccess.ts` (`projectAdminPadAccess`, `projectAdminFlagDialog`), and adds `"bun-types"` to `tsconfig.json` for `bun test src/`.
 - Parameterizes `lib/supabase.ts` with `Database` from `@docs.plus/supabase_back/types` and copies `packages/supabase/types` in `docker/Dockerfile.bun`.
+- Updates developer tools: `@types/react` `19.3.4` and `postcss` `8.5.35`.
 
 ## [2.4.0] — 2026-12-11
 

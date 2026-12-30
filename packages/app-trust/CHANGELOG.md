@@ -10,6 +10,8 @@ This package is private and ships inside docs.plus, so each heading names the do
 
 ## [Unreleased]
 
+## [2.5.0] — 2026-12-30
+
 ### Added
 
 - First version of `@docs.plus/app-trust`, a private zero-React TypeScript package shared by `@docs.plus/webapp` and `@docs.plus/hocuspocus` ([#573](https://github.com/docs-plus/docs.plus/issues/573), [#899](https://github.com/docs-plus/docs.plus/issues/899)).

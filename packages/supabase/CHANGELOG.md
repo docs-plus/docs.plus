@@ -10,6 +10,8 @@ This package is private and ships inside docs.plus, so each heading names the do
 
 ## [Unreleased]
 
+## [2.5.0] — 2026-12-30
+
 ### Added
 
 - `20261219100000_admin_user_connected_apps.sql` adds `service_role`-only `public.admin_get_user_connected_apps()` (`scripts/33-admin-connected-apps.sql`) returning active OAuth grants per user or `NULL` when OAuth tables are absent ([#573](https://github.com/docs-plus/docs.plus/issues/573)).
@@ -19,9 +21,10 @@ This package is private and ships inside docs.plus, so each heading names the do
 
 ### Fixed
 
-- `20261218075000_content_change_carrier_rearm.sql` updates `notify_document_content_change` (`scripts/10-func-notifications.sql`) to ignore unread `content_change` carriers whose `email_queue` row has left `pending`, enforces a 2-hour per-document floor in `queue_email_notification` (`scripts/07-5-email-notifications-pgmq.sql`), and regenerates `seed.sql` ([#451](https://github.com/docs-plus/docs.plus/issues/451)).
+- `20261218075000_content_change_carrier_rearm.sql` updates `notify_document_content_change` (`scripts/10-func-notifications.sql`). It now ignores unread `content_change` carriers whose `email_queue` row has left `pending`. It also sets a 2-hour floor for each document in `queue_email_notification` (`scripts/07-5-email-notifications-pgmq.sql`), and regenerates `seed.sql` ([#451](https://github.com/docs-plus/docs.plus/issues/451)).
 - `20261218100000_admin_user_list_and_anon_preview_fixes.sql` updates `public.list_admin_users` (`scripts/22-user-retention.sql`) to escape `\`, `%`, and `_` in search queries and match `email_bounces` with `eb.email = lower(u.email)`. Preserves deterministic outer `order by p.rn asc` after `left join push_flags`. Updates `public.list_ghost_accounts` (`scripts/28-ghost-accounts-audit.sql`) to support `p_ghost_type = 'all_anonymous'` covering both `anonymous_session` and `stale_anonymous` rows. Keeps `service_role`-only grants and regenerates `seed.sql` ([#894](https://github.com/docs-plus/docs.plus/issues/894)).
-- `20261219150000_consolidate_hydrated_messages_and_salience.sql` adds `internal.hydrated_messages` (`security_invoker = true`, initplan `(select auth.uid())`) across all five chat read RPCs. Drops `public.user_details_json(public.users)` after inlining `get_user_bookmarks` (removing the PostgREST `ComputedFields` `42501` leak), and adds `internal.notification_salience()` (`STABLE PARALLEL SAFE`, switching on `p_type::text`) mapping all 10 local `notification_category` values plus legacy production `'thread_message'` as `'passive'` (fixing `'direct_message'` unread counts).
+- `20261219150000_consolidate_hydrated_messages_and_salience.sql` adds `internal.hydrated_messages` (`security_invoker = true`, initplan `(select auth.uid())`) across all five chat read RPCs. It inlines `get_user_bookmarks` and drops `public.user_details_json(public.users)`, which removes the PostgREST `ComputedFields` `42501` leak.
+- The same migration adds `internal.notification_salience()` (`STABLE PARALLEL SAFE`, switching on `p_type::text`), which fixes `'direct_message'` unread counts. It maps all 10 local `notification_category` values, and the legacy production value `'thread_message'` as `'passive'`.
 
 ### Migration
 
@@ -31,6 +34,7 @@ This package is private and ships inside docs.plus, so each heading names the do
 ### Documentation
 
 - Codifies the four parked Supabase query optimizations (`cron-2`, `cron-4`, `RT-2`, `P2`) and measured do-not-repropose traps (`RT-4`, `P3`, `Q-1`) in `packages/supabase/CLAUDE.md` ([#326](https://github.com/docs-plus/docs.plus/issues/326)).
+- Adds the rule in `packages/supabase/CLAUDE.md` to change the Grafana cron alerts in the same change as a `pg_cron` schedule ([#938](https://github.com/docs-plus/docs.plus/issues/938)).
 
 ### Internal
 

@@ -10,15 +10,17 @@ This package is private and ships inside docs.plus, so each heading names the do
 
 ## [Unreleased]
 
+## [2.5.0] — 2026-12-30
+
 ### Added
 
 - Adds zero-dependency `./semanticColors` (`src/semanticColors.ts`): the 8-hue palette (`SEMANTIC_DOC_COLORS`, `SemanticDocColor`, `isSemanticDocColor`), DOCX/ODT export hex maps (`SEMANTIC_TEXT_COLOR_HEX`, `SEMANTIC_HIGHLIGHT_HEX`), and hex-to-hue converters (`hexToSemanticTextColor`, `hexToSemanticHighlight`).
-- Adds zero-dependency `./inlineMarkdownTags` (`src/inlineMarkdownTags.ts`): shared inline Markdown codec (`INLINE_MARKDOWN_PRIORITIES`, `createSemanticMarkdownHooks`, strictly O(N) backtick-indexed `matchInlineTag`, `WeakMap`-scoped 32-level `withInlineTagDepth`, CommonMark `0–3`-space `isAllowlistedInlineTagLine`, `SEMANTIC_COLOR_OPEN_TAG_RE`, and `applySafeMarked`). Both `@docs.plus/webapp` and `@docs.plus/hocuspocus` share it.
+- Adds zero-dependency `./inlineMarkdownTags` (`src/inlineMarkdownTags.ts`): shared inline Markdown codec (`INLINE_MARKDOWN_PRIORITIES`, `createSemanticMarkdownHooks`, strictly O(N) backtick-indexed `matchInlineTag`, 32-level `withInlineTagDepth`, CommonMark `0–3`-space `isAllowlistedInlineTagLine`, `SEMANTIC_COLOR_OPEN_TAG_RE`, and `applySafeMarked`). Both `@docs.plus/webapp` and `@docs.plus/hocuspocus` share it.
 
 ### Fixed
 
-- Keeps a code fence that is indented by 1 to 3 spaces, and parses a quote after a lettered or far indented list without an error (`inlineMarkdownTags.ts`).
-- Widens `diffDocRanges` spans off split UTF-16 surrogate boundaries on both simplified and raw paths, merges touching spans, and strips lone edge surrogates in `sanitizePlainText` so astral emoji stay whole in Change digest excerpts and History diffs ([#453](https://github.com/docs-plus/docs.plus/issues/453)).
+- Keeps a code fence that is indented by 1 to 3 spaces. Parses a quote after a lettered or far indented list without an error (`inlineMarkdownTags.ts`).
+- Keeps emoji whole in Change digest excerpts and History diffs. `diffDocRanges` widens spans that split a UTF-16 surrogate pair, on the simplified and raw paths, and merges spans that touch. `sanitizePlainText` removes lone surrogates at the edges ([#453](https://github.com/docs-plus/docs.plus/issues/453)).
 
 ## [2.4.0] — 2026-12-11
 

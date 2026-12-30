@@ -15,6 +15,9 @@ The extension's major version tracks the docs.plus product line. `1.x` correspon
 ### Highlights
 
 - A click on a link opens the preview again with `prosemirror-view` 1.45.0 and later. A fresh npm install gets such a version since 2026-12-22, so upgrade from 2.4.0 ([#980](https://github.com/docs-plus/docs.plus/issues/980)).
+- **Upgrading from 2.4.0.** No export or option was removed. Check these if your app depends on the old behaviour. [Migrating from 2.4 to 2.5](https://github.com/docs-plus/docs.plus/blob/main/extensions/extension-hyperlink/docs/migration.md#migrating-from-24-to-25) also covers two click changes.
+  - Autolink and paste no longer link a bare name that ends in `.md`, `.sh`, `.py`, `.rs`, `.zip`, `.mov`, `.pl`, `.ps` or `.so`. This stops links on file names such as `SKILL.md`, but it also skips real sites such as `docs.rs`. No option restores the old behaviour. To get a link, add `https://`, `www.` or a path, or use the link form ([#632](https://github.com/docs-plus/docs.plus/issues/632)).
+  - `buildPreviewOptionsFromAnchor` can return `nodePos: -1`. Check for it before you read the mark.
 
 ### Changed
 
@@ -23,7 +26,7 @@ The extension's major version tracks the docs.plus product line. `1.x` correspon
 ### Fixed
 
 - Skips bare filename-like tokens (such as `SKILL.md` or `archive.zip`) in both write-time autolink decisions and `detect()`, so editing a scheme away removes the link mark ([#632](https://github.com/docs-plus/docs.plus/issues/632)).
-- A preview or edit popover no longer changes a different link after a co-editor removes its link. Remove and Apply act on the chosen link, not on the caret.
+- A preview or edit popover no longer changes a different link after a co-editor removes its link. Remove and Apply act on the chosen link, not on the caret. This also holds for two links with the same URL that each stand alone in a line ([#1007](https://github.com/docs-plus/docs.plus/issues/1007)).
 - The edit popover stays open while it holds focus and a co-editor removes its link, so typed text is not lost without warning. A custom form can report the refusal.
 - The create popover no longer opens invisible when the caret is at the left edge of a scroll box, such as in an empty composer.
 - A click on a link opens the preview with `prosemirror-view` 1.45.0 and later. Our guard against browser navigation ran first and marked the click as prevented, and the new version skips such a click. The guard now runs after ProseMirror ([#980](https://github.com/docs-plus/docs.plus/issues/980)).
@@ -40,6 +43,7 @@ The extension's major version tracks the docs.plus product line. `1.x` correspon
 ### Internal
 
 - Raised `starterKitAppGz` in `scripts/bench/bytes-budget.json` from `26,040 B` to `26,600 B`. The co-editor popover fixes had already passed the old limit, and the #980 and #983 fixes add 9 B.
+- Raised `starterKitAppGz` again, to `26,665 B`. The CI machine measured `26,646 B` for the 2.5.0 build, and the [#1007](https://github.com/docs-plus/docs.plus/issues/1007) fix adds 19 B.
 
 ## [2.4.0] — 2026-12-11
 

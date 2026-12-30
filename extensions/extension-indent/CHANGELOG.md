@@ -9,6 +9,9 @@ All notable changes to `@docs.plus/extension-indent` are documented here. The fo
 ### Highlights
 
 - List keys now stay in the list. `Tab` never leaves the editor from a list item, and list keys work inside table cells ([#940](https://github.com/docs-plus/docs.plus/issues/940)).
+- **Upgrading from 2.4.0.** No export or option was removed, and the Tiptap range stays the same. Check these if your app depends on the old behaviour ([#940](https://github.com/docs-plus/docs.plus/issues/940)):
+  - Outside a table, `Tab` on a first list item no longer moves focus out of the editor. Tell keyboard users to press Escape and then `Tab`.
+  - `Tab` and `Shift-Tab` now run at priority `101` in every list item. In 2.4.0 they did so only where a task item and a list item were nested in each other. `Enter` on an empty line that ends a nested item also runs at `101`. So does `Backspace` at the start of a nested item of another kind. A binding of yours at the default priority `100` can lose the key in these places. Give your extension a priority above `101` to run first.
 
 ### Added
 
@@ -17,7 +20,7 @@ All notable changes to `@docs.plus/extension-indent` are documented here. The fo
 
 ### Changed
 
-- `Tab` in a list item now stays in the editor, also on a first item. Press Escape and then `Tab` to move focus out ([#940](https://github.com/docs-plus/docs.plus/issues/940)).
+- `Tab` in a list item now stays in the editor, also on a first item. Press Escape and then `Tab` to move focus out ([#940](https://github.com/docs-plus/docs.plus/issues/940)). With `enabled: false`, the extension takes no key at all ([#1008](https://github.com/docs-plus/docs.plus/issues/1008)).
 
 ### Fixed
 

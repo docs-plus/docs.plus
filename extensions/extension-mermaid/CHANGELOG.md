@@ -15,6 +15,7 @@ Aligned to docs.plus 2.5.0 family release. No behavioral changes since 2.4.0.
 ### Internal
 
 - Raised `starterKitAppGz` in `scripts/bench/bytes-budget.json` from `5,330 B` to `5,346 B` to match the CI StarterKit gzip measurement after the `@tiptap/core` patch ([#723](https://github.com/docs-plus/docs.plus/issues/723)).
+- Raised `starterKitAppGz` again, to `5,348 B`. The CI machine measures that size. The package code did not change.
 
 ## [2.4.0] — 2026-12-11
 

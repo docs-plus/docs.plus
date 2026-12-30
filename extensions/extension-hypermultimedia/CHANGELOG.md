@@ -23,6 +23,7 @@ historical Conventional Commits format. The project adheres to
 - With `@tiptap/markdown` before 3.35.3, all editors and the app share one `marked`. A direct
   `marked.parse()` call now throws for any text that holds `![`. Before, it threw only for typed
   media. The [import guide](docs/paste-and-import.md#media-beside-other-content) gives the fix.
+- Markdown export handles unusual whitespace in a caption faster.
 
 ### Fixed
 
@@ -30,6 +31,13 @@ historical Conventional Commits format. The project adheres to
   the schema forbids. `setContent` stayed silent, and `insertContent` threw. In a collaborative
   editor, the next client deleted that paragraph. Text already lost does not come back
   ([#981](https://github.com/docs-plus/docs.plus/issues/981)).
+- After X's script failed once, each later X post stayed hidden for 10 seconds, and the page never
+  asked for the script again. Now a later post shows its link at once and asks for the script again
+  ([#1000](https://github.com/docs-plus/docs.plus/issues/1000)).
+- The first X post of a visit kept its closed editor in memory. Now the script tag holds no editor
+  ([#1000](https://github.com/docs-plus/docs.plus/issues/1000)).
+- The first X post now waits at most 10 seconds for the script, and then shows its link. Before, it
+  had no time limit ([#1000](https://github.com/docs-plus/docs.plus/issues/1000)).
 
 ### Documentation
 
