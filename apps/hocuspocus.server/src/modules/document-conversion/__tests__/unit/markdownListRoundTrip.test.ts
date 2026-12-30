@@ -91,6 +91,13 @@ const expectExact = (source: TiptapDocJson) => {
 }
 
 const CODE = 'x = 1\n  y = 2\n\n- not a list\n1. nor this'
+const row = (...cells: Node[]): Node => ({
+  type: 'tableRow',
+  content: cells.map((cell) => ({ type: 'tableCell', content: [cell] }))
+})
+const rows = <T>(length: number, value: T): T[] => Array.from({ length }, () => value)
+const nested = (depth: number): Node =>
+  row(depth ? { type: 'table', content: [nested(depth - 1)] } : p('x'))
 const grid = () => table(['H', 'I'], ['1', '2'])
 
 const CASES: [string, Node[]][] = [
@@ -349,15 +356,65 @@ describe('Markdown lists', () => {
     expect(json).toContain('make run')
   })
 
+  const spaces = `a${' '.repeat(64_000)}b`
+  const manyMarks = Array.from({ length: 256 }, (_, i) =>
+    text(' '.repeat(250), i % 2 ? 'bold' : undefined)
+  )
+  const boldImage: Node = {
+    type: 'image',
+    attrs: { src: 'https://example.test/a.png' },
+    marks: [{ type: 'bold' }]
+  }
+  const link: Node = {
+    ...text('link'),
+    marks: [{ type: 'hyperlink', attrs: { href: 'https://example.test' } }]
+  }
+
   // Export has no size cap and import allows 64 KiB, so both must stay linear.
   test.each([
     ['a paragraph of dashes', () => exportMarkdown(doc(p(`${'-'.repeat(64_000)}x`)))],
     ['a task item of spaces', () => parseMarkdown(`- [ ] a${' '.repeat(65_500)}b`)],
-    ['a numbered item of spaces', () => parseMarkdown(`1. ${' '.repeat(65_500)}x\u2028y`)]
+    ['a numbered item of spaces', () => parseMarkdown(`1. ${' '.repeat(65_500)}x\u2028y`)],
+    ['a bold run of spaces', () => exportMarkdown(doc(p(text(spaces, 'bold'))))],
+    [
+      'spaces after a bold image',
+      () => exportMarkdown(doc(p(text('a', 'bold'), boldImage, spaces)))
+    ],
+    ['backslashes before a link', () => exportMarkdown(doc(p(`${'\\'.repeat(64_000)}x`, link)))],
+    ['a table cell of spaces', () => exportMarkdown(doc(table([spaces])))],
+    [
+      'a table cell of spaces under changing marks',
+      () => exportMarkdown(doc({ ...grid(), content: [row(p('a', ...manyMarks, 'b'))] }))
+    ],
+    [
+      'thirteen tables, one inside the other',
+      () => exportMarkdown(doc({ type: 'table', content: [nested(12)] }))
+    ]
   ])('%s takes no quadratic time', (_name, run) => {
     const start = performance.now()
     run()
     expect(performance.now() - start).toBeLessThan(500)
+  })
+
+  test.each([
+    [
+      'one long cell above many short rows',
+      [row(p('x'.repeat(50_000))), ...rows(2_000, row(p('y')))]
+    ],
+    [
+      'one wide row above many short rows',
+      [row(...rows(2_000, p('x'))), ...rows(2_000, row(p('y')))]
+    ]
+  ])('%s export without filler', (_name, content) => {
+    const source = doc({ type: 'table', content })
+    expect(exportMarkdown(source).length).toBeLessThan(500_000)
+  })
+
+  test('ordinary spaces and backslashes keep their count', () => {
+    const value = 'two  spaces, three   spaces and a \\\\ path'
+    const [first] = parseMarkdown(exportMarkdown(doc(p(value)))).content as unknown as Node[]
+    expect(first.content?.[0].text).toBe(value)
+    expect(exportMarkdown(doc(code(`a${' '.repeat(300)}b`)))).toContain(`a${' '.repeat(300)}b`)
   })
 
   test('a lettered list with a start of 0 exports from its first letter', () => {

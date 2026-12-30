@@ -39,7 +39,11 @@ export const exportDocx = async (
   const lists = toDocxLists(toPortableJson(doc))
   const rendered = await renderDocumentHtml(lists, title, mediaBaseUrl, mediaCookie)
   const html = toDocxListHtml(rendered).replace(DOCTYPE, '').replace(XML_CONTROL_CHARS, '')
-  const output = await HTMLtoDOCX(html, null, { title: toCorePropertyTitle(title) })
+  const output = await HTMLtoDOCX(html, null, {
+    title: toCorePropertyTitle(title),
+    // The bundled minifier joins repeated spaces, and it is slow.
+    preprocessing: { skipHTMLMinify: true }
+  })
   if (Buffer.isBuffer(output)) return output
 
   const bytes = output instanceof ArrayBuffer ? output : await output.arrayBuffer()

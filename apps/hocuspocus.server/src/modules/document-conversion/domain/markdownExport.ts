@@ -11,14 +11,12 @@ import { isRecord } from '../../../lib/isRecord'
 import { migrationExtensions } from '../../../lib/migration-extensions'
 import type { TiptapDocJson } from '../types'
 import { type JsonNode, mapNodes } from './mapNodes'
+import { renderMarkdownTable } from './markdownTable'
 import { toPortableJson } from './portableJson'
 
-// Mark nesting priority in `@tiptap/markdown` (higher nests outside lower),
-// aligned with client priorities via `INLINE_MARKDOWN_PRIORITIES` (below InlineMarkExit 105):
-// hyperlink (1000) > textStyle (104) > highlight (103) > sup/sub (102) > bold/italic (100) > inlineCode (99).
-// At 101, InlineCode would write `**` inside the backticks, so here it drops below the other marks.
-// StarterKit's `code` goes off so `codespan` still imports as `inlineCode`; `foldCodeMark`
-// exports stored `code` marks the same way.
+// A higher priority nests outside a lower one, and `INLINE_MARKDOWN_PRIORITIES` holds the shared
+// ones. InlineCode sits below bold (100), or `**` would land inside the backticks. StarterKit's
+// `code` goes off so `codespan` still imports as `inlineCode`.
 // `conversionSchema` swaps the HTML marks separately; keep both sets in step.
 const MARKDOWN_SWAPS: Partial<Record<string, (extension: AnyExtension) => Extensions>> = {
   hyperlink: () => [],
@@ -26,6 +24,7 @@ const MARKDOWN_SWAPS: Partial<Record<string, (extension: AnyExtension) => Extens
   highlight: (ext) => [ext.extend(createSemanticMarkdownHooks('highlight'))],
   superscript: (ext) => [ext.extend(createSemanticMarkdownHooks('superscript'))],
   subscript: (ext) => [ext.extend(createSemanticMarkdownHooks('subscript'))],
+  table: (ext) => [ext.extend({ renderMarkdown: renderMarkdownTable })],
   [InlineCode.name]: (ext) => [ext.extend({ priority: 99 })],
   starterKit: (ext) => [ext.configure({ code: false })]
 }
@@ -108,8 +107,24 @@ const createServerMarkdownManager = (): MarkdownManager => {
 export const getMarkdownManager = (): MarkdownManager =>
   (markdownManager ??= createServerMarkdownManager())
 
+// `@tiptap/markdown` is slow on long runs. Text in a code block keeps its full runs, because no
+// slow pattern reads it.
+const MAX_RUN = 256
+
+const capRuns = (node: JsonNode): JsonNode | null =>
+  node.type !== 'codeBlock' && Array.isArray(node.content)
+    ? {
+        ...node,
+        content: (node.content as JsonNode[]).map((child) =>
+          typeof child.text === 'string'
+            ? { ...child, text: child.text.replace(/\s+|\\+/g, (run) => run.slice(0, MAX_RUN)) }
+            : child
+        )
+      }
+    : null
+
 export const exportMarkdown = (doc: TiptapDocJson): string => {
-  const portable = toPortableJson(doc, { keepEmbeds: true })
+  const portable = mapNodes(toPortableJson(doc, { keepEmbeds: true }), capRuns)
   const sentinel = unusedCharacter(portable)
   const marked = mapNodes(
     portable,

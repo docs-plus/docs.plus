@@ -92,3 +92,14 @@ describe('exportDocx with a table that has no row', () => {
     expect((await mammoth.extractRawText({ buffer: docx })).value).toContain('after')
   })
 })
+
+test('exportDocx keeps repeated spaces, so the HTML minifier stays off', async () => {
+  const doc: TiptapDocJson = {
+    type: 'doc',
+    content: [{ type: 'paragraph', content: [{ type: 'text', text: 'a  b   c' }] }]
+  }
+
+  const docx = await exportDocx(doc, 'T', null, null)
+
+  expect((await mammoth.extractRawText({ buffer: docx })).value).toContain('a  b   c')
+})

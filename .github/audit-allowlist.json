@@ -1,3 +1,13 @@
 {
-  "$comment": "Advisories reviewed and accepted. A key is either a GHSA id (accepts that one advisory) or a package name (accepts every advisory in that package). Each needs a reason saying why it is not reachable here, and the date it was reviewed. An entry is a decision, not a snooze — re-check it when the dependency moves. Everything else fails the build; see .github/scripts/audit-gate.ts."
+  "$comment": "Advisories reviewed and accepted. A key is either a GHSA id (accepts that one advisory) or a package name (accepts every advisory in that package). Each needs a reason saying why it is not reachable here, and the date it was reviewed. An entry is a decision, not a snooze — re-check it when the dependency moves. Everything else fails the build; see .github/scripts/audit-gate.ts.",
+  "GHSA-8hjf-fpv2-qp3w": {
+    "severity": "high",
+    "reason": "html-minifier-terser through 8.0.0. No fixed release exists (checked 2026-12-30). @turbodocx/html-to-docx bundles a copy, so a version override changes nothing. The Word export sets skipHTMLMinify, so no request reaches the minifier. Every other path is a build or test tool that reads this repo's own files. Drop this entry when a fixed release is published.",
+    "reviewed": "2026-12-30"
+  },
+  "GHSA-fqqw-8w82-9whr": {
+    "severity": "high",
+    "reason": "html-minifier-terser through 8.0.0. No fixed release exists (checked 2026-12-30). The problem needs a template engine that reads the minified output, and no code here does that. The Word export also sets skipHTMLMinify. Drop this entry when a fixed release is published.",
+    "reviewed": "2026-12-30"
+  }
 }
