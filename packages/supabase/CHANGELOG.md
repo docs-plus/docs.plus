@@ -28,6 +28,7 @@ This package is private and ships inside docs.plus, so each heading names the do
 
 ### Migration
 
+- Read step 2 of the [hocuspocus 2.5.0 Migration](../../apps/hocuspocus.server/CHANGELOG.md#250--2026-12-30) before you push. While `config.toml` has `enabled = false` under `[db.migrations]`, a push skips every migration without an error. If you installed from `scripts/`, do not push. Apply each file by hand.
 - Push `20261218075000_content_change_carrier_rearm.sql` and `20261218100000_admin_user_list_and_anon_preview_fixes.sql` (`bunx supabase db push --linked`) and verify `packages/supabase/scripts/check-grants.sql` returns `0` rows before deploying the `@docs.plus/admin-dashboard` build that sends `ghostType: 'all_anonymous'` ([#451](https://github.com/docs-plus/docs.plus/issues/451), [#894](https://github.com/docs-plus/docs.plus/issues/894)).
 - Push `20261219100000` through `20261219150000` in timestamp order (`20261219130000` ahead of `20261219130100`). Verify `packages/supabase/scripts/check-grants.sql` returns `0` rows ([#573](https://github.com/docs-plus/docs.plus/issues/573), [#830](https://github.com/docs-plus/docs.plus/issues/830), [#832](https://github.com/docs-plus/docs.plus/issues/832), [#834](https://github.com/docs-plus/docs.plus/issues/834), [#899](https://github.com/docs-plus/docs.plus/issues/899)).
 
