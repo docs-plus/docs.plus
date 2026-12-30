@@ -172,7 +172,8 @@ function writeOptionBlock(
 /** The caption rides the CommonMark title slot: ` "My caption"`, or nothing. */
 function writeCaptionTitle(caption: unknown): string {
   if (typeof caption !== 'string' || !caption.trim()) return ''
-  const text = caption.trim().replace(/\s*\n\s*/g, ' ')
+  // One pass per run. A pattern with whitespace on both sides of the break is slow.
+  const text = caption.trim().replace(/\s+/g, (run) => (run.includes('\n') ? ' ' : run))
   return ` "${text.replace(/[\\"]/g, '\\$&')}"`
 }
 
