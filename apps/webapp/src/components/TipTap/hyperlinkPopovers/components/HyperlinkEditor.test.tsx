@@ -90,41 +90,6 @@ const renderWithClient = (ui: React.ReactElement) => {
 }
 
 describe('<HyperlinkEditor>', () => {
-  it('opens the create form with Link text, URL and the list in view', () => {
-    renderWithClient(
-      <HyperlinkEditor
-        mode="create"
-        variant="desktop"
-        editor={makeFakeEditor()}
-        initialHref=""
-        suggestionTargets={emptyTargets()}
-        onApply={() => undefined}
-        onClose={() => undefined}
-      />
-    )
-    expect(screen.getByRole('button', { name: /^apply$/i })).toBeInTheDocument()
-    expect(screen.getByLabelText('Link text')).toHaveValue('')
-    expect(screen.getByPlaceholderText('Paste a link or search')).toBeInTheDocument()
-    expect(screen.getByRole('listbox')).toBeInTheDocument()
-  })
-
-  it('renders both URL and Text inputs in edit mode', () => {
-    renderWithClient(
-      <HyperlinkEditor
-        mode="edit"
-        variant="desktop"
-        editor={makeFakeEditor()}
-        initialHref="https://example.com"
-        initialText="Example"
-        suggestionTargets={emptyTargets()}
-        onApply={() => undefined}
-        onClose={() => undefined}
-      />
-    )
-    expect(screen.getByDisplayValue('https://example.com')).toBeInTheDocument()
-    expect(screen.getByDisplayValue('Example')).toBeInTheDocument()
-  })
-
   it('auto-highlights top match on search and picks it on Enter instead of showing a URL error', () => {
     const targets: HyperlinkTargetSnapshot = {
       ...emptyTargets(),
@@ -164,7 +129,7 @@ describe('<HyperlinkEditor>', () => {
   it('submits URL-shaped inputs directly on Enter even when suggestions exist', () => {
     const targets: HyperlinkTargetSnapshot = {
       ...emptyTargets(),
-      headings: [{ kind: 'heading', id: 'h1', title: 'Example Setup', level: 2 }]
+      headings: [{ kind: 'heading', id: 'h1', title: 'Example Setup' }]
     }
     const onApply = jest.fn()
 
@@ -220,7 +185,7 @@ describe('<HyperlinkEditor>', () => {
 
   it('navigates across Headings → Documents → Bookmarks with ArrowDown and picks a document', () => {
     const targets: HyperlinkTargetSnapshot = {
-      headings: [{ kind: 'heading', id: 'h1', title: 'Intro', level: 1 }],
+      headings: [{ kind: 'heading', id: 'h1', title: 'Intro' }],
       documents: [{ kind: 'document', id: 'd1', slug: 'spec', title: 'Spec Doc' }],
       bookmarks: [
         {
@@ -263,7 +228,7 @@ describe('<HyperlinkEditor>', () => {
   it('flattens Escape during search to max 2 steps and stops propagation on every step', () => {
     const targets: HyperlinkTargetSnapshot = {
       ...emptyTargets(),
-      headings: [{ kind: 'heading', id: 'h1', title: 'Roadmap', level: 2 }]
+      headings: [{ kind: 'heading', id: 'h1', title: 'Roadmap' }]
     }
     const onClose = jest.fn()
     const parentKeyDown = jest.fn()
@@ -445,6 +410,41 @@ describe('<HyperlinkEditor>', () => {
     fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
     expect(onApply).not.toHaveBeenCalled()
   })
+
+  it('leaves Escape and arrows to an active IME composition', () => {
+    const onClose = jest.fn()
+    const parentKeyDown = jest.fn()
+    renderWithClient(
+      <div onKeyDown={parentKeyDown}>
+        <HyperlinkEditor
+          mode="create"
+          variant="desktop"
+          editor={makeFakeEditor(true)}
+          initialHref=""
+          suggestionTargets={{
+            ...emptyTargets(),
+            headings: [
+              { kind: 'heading', id: 'h1', title: 'Roadmap' },
+              { kind: 'heading', id: 'h2', title: 'Roadmap notes' }
+            ]
+          }}
+          onApply={() => undefined}
+          onClose={onClose}
+        />
+      </div>
+    )
+    const input = screen.getByTestId('hyperlink-editor-url')
+    fireEvent.change(input, { target: { value: 'roadmap' } })
+
+    fireEvent.keyDown(input, { key: 'ArrowDown', isComposing: true })
+    expect(screen.getAllByRole('option')[0]).toHaveAttribute('aria-selected', 'true')
+
+    fireEvent.keyDown(input, { key: 'Escape', isComposing: true })
+    expect(input).toHaveValue('roadmap')
+    expect(onClose).not.toHaveBeenCalled()
+    // The popover shell closes on an Escape that bubbles to it.
+    expect(parentKeyDown).not.toHaveBeenCalled()
+  })
 })
 
 describe('<HyperlinkEditor> picks and messages', () => {
@@ -610,6 +610,7 @@ describe('<HyperlinkEditor> link box states', () => {
       })
     )
 
+    expect(screen.getByLabelText('Link text')).toHaveValue('Old')
     expect(screen.queryByRole('option', { selected: true })).not.toBeInTheDocument()
     fireEvent.keyDown(urlField(), { key: 'Enter' })
     expect(onApply).toHaveBeenCalledWith({ href: 'https://old.example' })

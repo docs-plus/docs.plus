@@ -204,6 +204,11 @@ export function useHyperlinkEditorForm({
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     pointerPickRef.current = false
+    // These keys belong to the IME. The popover shell also closes on Escape, so stop them here.
+    if (event.nativeEvent.isComposing) {
+      event.stopPropagation()
+      return
+    }
     // Home and End stay with the caret unless they have a picked row to move.
     const movesPick = highlightIndex !== null && !isUrlShaped(href)
     if (event.key === 'ArrowDown') {
@@ -219,7 +224,6 @@ export function useHyperlinkEditorForm({
       event.preventDefault()
       dispatch({ type: 'HIGHLIGHT_LAST', keys })
     } else if (event.key === 'Enter') {
-      if (event.nativeEvent.isComposing) return
       event.preventDefault()
       if (highlighted?.kind === 'more') {
         keysBeforeShowAllRef.current = new Set(keys)
