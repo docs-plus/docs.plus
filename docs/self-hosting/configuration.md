@@ -171,7 +171,7 @@ Next step: read [`apps/hocuspocus.server/Readme.md`](../../apps/hocuspocus.serve
 
 Most misconfiguration here fails quietly rather than loudly. [Install](install.md) lists the silent ones together. Three are worth repeating here.
 
-**Redis unavailable affects rate limiters by surface.** Global IP limiters fail open so normal document reads keep working while Redis recovers. Abuse-sensitive routes fail closed (`503`) on Redis errors: admin mutations, ghost confirmation resends, invite preview/redeem/reset/email/resend, and `POST /api/web-vitals` (which uses a bounded in-memory fallback when Redis is unconfigured).
+**Redis unavailable affects rate limiters by surface.** Global IP limiters fail open so normal document reads keep working while Redis recovers. Abuse-sensitive routes fail closed (`503`) on Redis errors: admin mutations, ghost confirmation resends, invite preview/redeem/reset/email/resend, access requests, ownership transfers, `POST /api/documents/trash/purge`, and `POST /api/web-vitals` (which uses a bounded in-memory fallback when Redis is unconfigured).
 
 **An upload cap under 1 MB is ignored** and floored to 10 MB, with a warning at startup. Next step: read the startup log after a cap change.
 

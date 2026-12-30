@@ -72,6 +72,11 @@ Two custom close codes handle live access changes while a socket is open:
 - **`4409` (`Document access removed`):** Preceded by stateless `{ "type": "accessRemoved" }`. Sent when a document moves to Invite only without keeping the caller or when an Invite only grant is revoked. Clients stop reconnecting and wipe local IndexedDB state.
 - **`4410` (`Document access changed`):** Sent when a caller's role or general access changes without eviction. Clients reconnect, re-authenticate, and refresh document metadata.
 
+Two stateless messages do not close the socket:
+
+- **`settings`:** The owner changed a sharing switch. It carries `agentAccessPolicy`, `disableViewerExport` or `allowVisitorCopy`.
+- **`draftSlug`:** The link name of a new draft was taken, so the first edit saved another one. It carries the new `slug`.
+
 A server can also cap the sync bytes that one connection sends in 60 seconds. Over the cap, the socket closes with code `1008`. The cap is off unless the operator sets [`WS_SYNC_BUDGET_BYTES`](../../apps/hocuspocus.server/ENV.md#sync-byte-budget).
 
 Next step: read `generalAccess` and `effectiveRole` from the REST metadata response so your interface locks editing before anyone types.
@@ -93,7 +98,7 @@ A failure carries `error: 'history_failed'` and may carry `reason`. An unknown `
 
 On `history.revert`, `reason` is one of `unauthorized`, `read-only`, `not-found`, `invalid-content`, `persist-failed`, `draft-document` or `rate-limited`. Restore allows one call per document every 2 seconds. A call inside that window fails with `reason: 'rate-limited'`.
 
-`versions` is one page of 50, newest first. To read the next page, pass `nextBefore` back as `beforeVersion`. An older page also carries that `beforeVersion` inside `response`.
+`versions` is one page of 50, newest first. A row saved by a connected AI app has its name in `viaApp`, or `AI` when the author hides the name. To read the next page, pass `nextBefore` back as `beforeVersion`. An older page also carries that `beforeVersion` inside `response`.
 
 On a first page sent with `since`, `anchor` is the newest version at or before that instant, else the oldest version. It is not added to `versions`, but it can repeat a row that `versions` holds.
 

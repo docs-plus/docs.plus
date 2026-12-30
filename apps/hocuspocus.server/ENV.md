@@ -170,7 +170,7 @@ Read by `src/lib/prisma.ts` from the validated config only. There are no runtime
 | `DO_STORAGE_SECRET_ACCESS_KEY` | string  | `''`                     |                                                                                                             |
 | `DO_STORAGE_MAX_FILE_SIZE`     | number  | `10485760` (10 MB)       | Max upload size for hypermultimedia (`/api/plugins/hypermultimedia/:documentId`).                           |
 | `MEDIA_COOKIE_SECRET`          | string  | `''`                     | Signs the media cookie for Invite only documents. Empty, or 32 characters or more.                          |
-| `INVITE_LINK_SECRET`           | string  | `''`                     | Signs role-scoped invite links (`dpi_`) and direct email invites (`dpe_`). Empty, or 32 characters or more. |
+| `INVITE_LINK_SECRET`           | string  | `''`                     | Signs invite links (`dpi_`), email invites (`dpe_`) and ownership links (`dpt_`). Empty, or 32+ characters. |
 
 ### Private media
 
@@ -182,7 +182,7 @@ Read by `src/lib/prisma.ts` from the validated config only. There are no runtime
 
 ### Invite links and direct email invites
 
-`INVITE_LINK_SECRET` signs domain-separated HMAC-SHA256 tokens for role-scoped invite links (`dpi:`) and direct email invites (`dpe:`). Generate one with `openssl rand -hex 32`.
+`INVITE_LINK_SECRET` signs domain-separated HMAC-SHA256 tokens for role-scoped invite links (`dpi:`), direct email invites (`dpe:`) and ownership transfer links (`dpt:`). A changed secret breaks every open link. Generate one with `openssl rand -hex 32`.
 
 - **Unset fails closed.** The process boots, and invite routes and worker invite mail fail closed (`503`) until a secret of 32 characters or more is set.
 - **Provision identically on `rest-api` and `hocuspocus-worker`.** BullMQ carries `inviteId` only; the worker derives the `dpe_` HMAC token at send time, so a mismatch breaks email invite redemption. Never reuse `MEDIA_COOKIE_SECRET` or `EMAIL_UNSUBSCRIBE_SECRET` here.

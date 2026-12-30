@@ -71,7 +71,7 @@ When a request fails schema validation, the `400` (`VALIDATION_ERROR`) also carr
 
 Three route groups still answer with older shapes:
 
-- `{ "error": "..." }` from the email handlers, the admin routes' auth check, an upload with no file, and a media file read.
+- `{ "error": "..." }` from the email handlers, the admin routes' auth check, and a media file that storage cannot find or read.
 - `{ "success": false, "code": "...", "message": "..." }` from `/api/metadata`, with `code` and `message` at the top level.
 - The email `bounce` success body, which carries its own fields with no `data` wrapper.
 
@@ -85,7 +85,7 @@ Next step: read the [response envelope](../../apps/hocuspocus.server/API.md#resp
 | `401`  | `UNAUTHORIZED`                    | No credential, or one the server could not verify                                                                  |
 | `403`  | `FORBIDDEN`                       | A valid credential that is not allowed to do this                                                                  |
 | `404`  | `NOT_FOUND`                       | No such document, or it was deleted                                                                                |
-| `409`  | `CONFLICT`                        | The slug is taken, or the document already exists                                                                  |
+| `409`  | `CONFLICT`                        | The slug is taken or reserved, or the document already exists                                                      |
 | `413`  | `PAYLOAD_TOO_LARGE`               | Over a size cap                                                                                                    |
 | `415`  | `UNSUPPORTED_MEDIA_TYPE`          | A file type the converter refuses                                                                                  |
 | `422`  | `UNPROCESSABLE_ENTITY`            | Valid syntax, but the content breaks a contract rule                                                               |
@@ -95,6 +95,8 @@ Next step: read the [response envelope](../../apps/hocuspocus.server/API.md#resp
 | `503`  | `DOCUMENT_BUSY`                   | Another write to this document was still saving. Nothing was applied, so a retry after a few seconds is safe       |
 | `503`  | `SAVE_NOT_CONFIRMED`              | The write was applied but not yet confirmed as saved. Wait about a minute, then verify with `GET` before you retry |
 | `503`  | `AUTH_UNAVAILABLE`                | The server could not reach Supabase to verify your token                                                           |
+
+Some routes answer with a more exact code, such as `TOO_COMPLEX` (`413`), `SLUG_TAKEN` (`409`) or `COOLDOWN_ACTIVE` (`429`). The [contract document](../../apps/hocuspocus.server/API.md) lists them for each route.
 
 `AUTH_UNAVAILABLE` is worth handling separately. It means your credential may be fine and the check itself failed, so a retry can succeed. Next step: retry it with a backoff, and do not sign the user out.
 

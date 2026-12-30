@@ -381,7 +381,7 @@ Release tags look like `v2.1.0`. `<OLD_TAG>` is the tag you run now, from step 1
     docker compose -f docker-compose.prod.yml --env-file .env.production stop hocuspocus-server
     ```
 
-    A rollback to `v2.4.0` or older needs the same stop before the old version starts.
+    A rollback to `v2.4.0` or older needs the same stop before the old version starts. After it, a document with text color opens read-only until you upgrade again.
 
     Then, at the repository root, restart the apps:
 

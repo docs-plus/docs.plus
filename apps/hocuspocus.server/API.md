@@ -71,7 +71,7 @@ The documents controller emits this envelope on error and `{ "success": true, "d
 
 > **Known inconsistency — not yet wired globally.** Several handlers return ad-hoc shapes instead of the canonical envelope. Wiring `getErrorResponse` everywhere is a separate task. Until then expect these variants:
 >
-> - `{ "error": "..." }` — email handlers, admin middleware, the upload no-file 400 and media file reads.
+> - `{ "error": "..." }` — email handlers, admin middleware, and a media file that storage cannot find or read.
 > - `{ "success": false, "code": "...", "message": "..." }` (note `code`/`message` at top level, not nested) — `/api/metadata`; its `code` is `INVALID_URL` or `BLOCKED_URL`.
 > - Email `bounce` success bodies are `{ "success": true, ... }` with their own fields, not the `data` wrapper.
 
@@ -490,7 +490,7 @@ Two further fields are accepted **only** under the service-role key: `content` (
 
 ### PUT /api/documents/:docId
 
-Upsert document metadata by `documentId`. All fields optional: `title`, `description`, `keywords` (`string[]`), `readOnly` (`boolean`), `isPrivate` (`boolean`), `slug` (`string`). A stored `title` is plain text. The schema strips HTML tags. `slug` sets the row's slug only when this call creates the row. It is ignored on every update and never renames a live document.
+Upsert document metadata by `documentId`. All fields optional: `title`, `description`, `keywords` (`string[]`), `readOnly` (`boolean`), `isPrivate` (`boolean`), `slug` (`string`). A stored `title` is plain text. The schema strips HTML tags. `slug` sets the row's slug only when this call creates the row. It is ignored on every update and never renames a live document. A taken or reserved name is saved in a changed form, so read `slug` in the answer.
 
 A `docId` outside `[A-Za-z0-9_-]`, 1 to 100 characters, answers `400 VALIDATION_ERROR` with the house envelope.
 
@@ -675,7 +675,7 @@ Live and cold documents take the same path. If collaborators have the document o
 | `401`  | `UNAUTHORIZED`          | Missing, wrong, or user-JWT bearer; also when `SUPABASE_SERVICE_ROLE_KEY` is unset (fails closed)                                                                                                           |
 | `403`  | `FORBIDDEN`             | `content` or `ownerId` on `POST` without the service-role key                                                                                                                                               |
 | `404`  | `NOT_FOUND`             | No metadata row, or the document is soft-deleted. `PATCH` never creates — use `POST`                                                                                                                        |
-| `409`  | `CONFLICT`              | `POST` slug already taken                                                                                                                                                                                   |
+| `409`  | `CONFLICT`              | `POST` slug already taken, reserved, or an old link name of another document                                                                                                                                |
 | `413`  | `PAYLOAD_TOO_LARGE`     | Body over 5 MiB, on `PATCH` and `POST` alike                                                                                                                                                                |
 | `422`  | `UNPROCESSABLE_ENTITY`  | Unknown node or mark, a content-expression violation, a missing level-1 title heading, or over 50 000 nodes / 100 levels of nesting. Nothing is written                                                     |
 | `429`  | `RATE_LIMIT_EXCEEDED`   | Global rate limiter. The house envelope; the retry seconds ride the `Retry-After` header — see [Rate limiting](#rate-limiting)                                                                              |
