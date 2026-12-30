@@ -18,7 +18,6 @@ import { useRovingToolbar } from '@hooks/useRovingToolbar'
 import { Icons } from '@icons'
 import { selectIsDesktopViewingMode, setDesktopPadMode } from '@services/desktopReadingMode'
 import { padOverlays } from '@services/padOverlays'
-import { openPadSurface } from '@services/padSurfaceOpener'
 import {
   type PadMode,
   selectInProgressBookmarkCount,
@@ -117,23 +116,6 @@ const RowButton = ({ row, locked }: { row: ToolbarMenuRow; locked: boolean }) =>
     </ToolbarButton>
   )
 }
-
-const MenusToolbarButton = ({ compact }: { compact: boolean }) => (
-  <ToolbarButton
-    data-testid="toolbar-menus"
-    shape={compact ? 'square' : null}
-    aria-label="Search menus"
-    tooltip="Search menus"
-    shortcut={SHORTCUTS.commandJump}
-    onClick={() => openPadSurface('commandJump')}
-    className={twMerge(
-      'border-base-300 bg-base-200/80 hover:border-base-300 hover:bg-base-200 mr-1 border',
-      !compact && 'text-meta gap-1.5 px-2 font-medium'
-    )}>
-    <Icons.search size={ICON_SIZE} aria-hidden />
-    {!compact && <span>Menus</span>}
-  </ToolbarButton>
-)
 
 const PadModeMenu = ({ padMode }: { padMode: PadMode }) => {
   const isViewing = padMode === 'viewing'
@@ -355,13 +337,11 @@ const ToolbarRow = ({
 interface EditorToolbarProps {
   /** The pad fills it; the `/editor` playground has no pad well, so it gets no QR toggle. */
   qr?: { shown: boolean; disabled: boolean; onToggle: () => void }
-  /** Shows the left `Menus` button that opens Command jump. Omitted where `CommandJump` is not mounted. */
-  showMenus?: boolean
   /** True while desktop Full Chat Mode hides `.toolbars` — pauses transaction re-renders and `⌥⌘M`. */
   isHidden?: boolean
 }
 
-const EditorToolbar = ({ qr, showMenus = false, isHidden = false }: EditorToolbarProps) => {
+const EditorToolbar = ({ qr, isHidden = false }: EditorToolbarProps) => {
   const editor = useStore((state) => state.settings.editor.instance)
   const loading = useStore((state) => state.settings.editor.loading)
   const providerSyncing = useStore((state) => state.settings.editor.providerSyncing)
@@ -418,7 +398,6 @@ const EditorToolbar = ({ qr, showMenus = false, isHidden = false }: EditorToolba
       <ToolbarSkeleton
         isSignedIn={isSignedIn}
         hasQr={Boolean(qr)}
-        showMenus={showMenus}
         showModeSwitch={showModeSwitch}
       />
     )
@@ -431,10 +410,8 @@ const EditorToolbar = ({ qr, showMenus = false, isHidden = false }: EditorToolba
       <ToolbarRow label={chip?.label ?? (isViewing ? 'Viewing' : 'Formatting')}>
         {(stage) => (
           <>
-            {showMenus && <MenusToolbarButton compact={stage >= 2} />}
             {chip ? (
               <div className="flex min-w-0 items-center">
-                {showMenus && <ToolbarDivider className="mr-2 ml-0.5" />}
                 <span
                   data-testid="toolbar-access-chip"
                   className="border-base-300 rounded-field text-base-content/70 inline-flex h-7 shrink-0 items-center gap-1.5 border px-2 text-xs font-medium whitespace-nowrap">
@@ -450,7 +427,6 @@ const EditorToolbar = ({ qr, showMenus = false, isHidden = false }: EditorToolba
               </div>
             ) : isViewing ? (
               <div className="flex min-w-0 items-center gap-2">
-                {showMenus && <ToolbarDivider className="mx-0" />}
                 <span
                   data-testid="toolbar-viewing-indicator"
                   className="text-meta text-base-content/60 truncate">

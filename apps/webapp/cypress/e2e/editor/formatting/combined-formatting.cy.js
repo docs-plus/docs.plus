@@ -247,8 +247,6 @@ describe('Combined Formatting', () => {
         to: doc.content.size - 1
       })
     })
-    // At this window width the button is a row in the More formatting menu.
-    cy.get('[data-testid="toolbar-more"]').click()
     cy.get('[data-testid="toolbar-clear-formatting"]').should('not.be.disabled').click()
 
     cy.get(EDITOR).find('strong, em').should('not.exist')

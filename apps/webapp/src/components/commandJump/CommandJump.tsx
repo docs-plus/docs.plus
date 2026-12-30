@@ -1,7 +1,6 @@
 import { ChunkLoadFallback } from '@components/ChunkLoadFallback'
 import { Modal, ModalContent, ModalHeading } from '@components/ui/Dialog'
 import { padOverlays } from '@services/padOverlays'
-import { usePadSurfaceHost } from '@services/padSurfaceOpener'
 import { isEditableShortcutTarget, matchesShortcut, SHORTCUTS } from '@utils/shortcuts'
 import dynamic from 'next/dynamic'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
@@ -53,15 +52,13 @@ export function CommandJump({ surface }: { surface: CommandJumpSurface }) {
   const pickRef = useRef<(() => void) | null>(null)
 
   const toggle = useCallback(
-    (event?: KeyboardEvent) => {
+    (event: KeyboardEvent) => {
       if (!open && !padOverlays.canRun('command-jump')) return
-      event?.preventDefault()
-      if (open || !event?.repeat) setOpen(!open)
+      event.preventDefault()
+      if (open || !event.repeat) setOpen(!open)
     },
     [open]
   )
-
-  usePadSurfaceHost('commandJump', () => toggle())
 
   useEffect(() => {
     const onCaptureKeyDown = (event: KeyboardEvent) => {

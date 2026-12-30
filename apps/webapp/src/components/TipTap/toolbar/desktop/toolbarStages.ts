@@ -3,18 +3,16 @@ import { type RefObject, useLayoutEffect, useRef, useState } from 'react'
 /** 0 shows every tool. Each later stage folds one more group into More. */
 export type ToolbarStage = 0 | 1 | 2 | 3 | 4
 
-// Least toolbar-row width in px for stages 0 to 3: signed in, with Menus, QR, caret in a table.
+// Least toolbar-row width in px for stages 0 to 3: signed in, with QR, caret in a table.
 // SKELETON_FOLD repeats them: Tailwind reads only literal class names.
-// Baseline [1196, 1092, 948, 820] + Menus (82+4+2 = +88, folds to 32+4+2 = +38 at stage 2)
-// - icon-only mode trigger (79->48 = -31 at stages 0-1; 52->48 = -4 at stages 2-3), rounded up.
-const STAGE_MIN_WIDTH = [1256, 1152, 984, 856] as const
+const STAGE_MIN_WIDTH = [1168, 1064, 944, 816] as const
 
 /** Skeleton classes by stage. The bones' `@container/toolbar` parent is as wide as the row. */
 export const SKELETON_FOLD = {
-  1: { hidden: '@max-[1256px]/toolbar:hidden', shown: 'hidden @max-[1256px]/toolbar:block' },
-  2: { hidden: '@max-[1152px]/toolbar:hidden', menus: '@max-[1152px]/toolbar:w-8' },
-  3: { hidden: '@max-[984px]/toolbar:hidden', blockStyle: '@max-[984px]/toolbar:w-32' },
-  4: { hidden: '@max-[856px]/toolbar:hidden' }
+  1: { hidden: '@max-[1168px]/toolbar:hidden', shown: 'hidden @max-[1168px]/toolbar:block' },
+  2: { hidden: '@max-[1064px]/toolbar:hidden' },
+  3: { hidden: '@max-[944px]/toolbar:hidden', blockStyle: '@max-[944px]/toolbar:w-32' },
+  4: { hidden: '@max-[816px]/toolbar:hidden' }
 } as const
 
 function toolbarStageForWidth(width: number): ToolbarStage {

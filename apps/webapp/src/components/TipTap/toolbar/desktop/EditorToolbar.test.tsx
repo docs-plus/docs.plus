@@ -1,4 +1,3 @@
-import { padSurfaceOpener } from '@services/padSurfaceOpener'
 import { useAuthStore, useStore } from '@stores'
 import type { Editor } from '@tiptap/core'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
@@ -53,7 +52,6 @@ describe('EditorToolbar', () => {
   const initialSettings = useStore.getState().settings
 
   beforeEach(() => {
-    padSurfaceOpener.resetHosts()
     useAuthStore.setState({ profile: { id: OWNER_ID } as never, session: null })
     useStore.setState({
       settings: {
@@ -84,13 +82,12 @@ describe('EditorToolbar', () => {
 
   afterEach(() => {
     cleanup()
-    padSurfaceOpener.resetHosts()
     useAuthStore.setState(initialAuth)
     useStore.setState({ settings: initialSettings })
   })
 
   it('renders the mode switcher as icon + chevron only in editing and viewing modes while keeping menu labels', () => {
-    const { rerender } = render(<EditorToolbar showMenus />)
+    const { rerender } = render(<EditorToolbar />)
 
     const modeTrigger = screen.getByTestId('toolbar-pad-mode')
     expect(modeTrigger).toHaveAccessibleName('Editing mode')
@@ -103,53 +100,10 @@ describe('EditorToolbar', () => {
     act(() => {
       useStore.getState().setWorkspaceSetting('padMode', 'viewing')
     })
-    rerender(<EditorToolbar showMenus />)
+    rerender(<EditorToolbar />)
 
     const viewingTrigger = screen.getByTestId('toolbar-pad-mode')
     expect(viewingTrigger).toHaveAccessibleName('Viewing mode')
     expect(viewingTrigger.textContent).toBe('')
-  })
-
-  it('renders Menus before Undo when showMenus is set, keeps it in viewing and view-only modes, and opens commandJump', () => {
-    const openCommandJump = jest.fn()
-    padSurfaceOpener.registerHost('commandJump', openCommandJump)
-
-    const { rerender } = render(<EditorToolbar />)
-    expect(screen.queryByTestId('toolbar-menus')).not.toBeInTheDocument()
-
-    rerender(<EditorToolbar showMenus />)
-    const menusBtn = screen.getByTestId('toolbar-menus')
-    const undoBtn = screen.getByTestId('toolbar-undo')
-    expect(
-      menusBtn.compareDocumentPosition(undoBtn) & Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy()
-    expect(menusBtn).toHaveAccessibleName('Search menus')
-
-    fireEvent.click(menusBtn)
-    expect(openCommandJump).toHaveBeenCalledTimes(1)
-
-    act(() => {
-      useStore.getState().setWorkspaceSetting('padMode', 'viewing')
-    })
-    rerender(<EditorToolbar showMenus />)
-    expect(screen.getByTestId('toolbar-menus')).toBeInTheDocument()
-
-    act(() => {
-      useStore.setState((state) => ({
-        settings: {
-          ...state.settings,
-          padMode: 'editing',
-          authorizedScope: 'readonly',
-          metadata: {
-            ...state.settings.metadata,
-            ownerId: '22222222-2222-4222-8222-222222222222',
-            effectiveRole: 'view'
-          }
-        }
-      }))
-    })
-    rerender(<EditorToolbar showMenus />)
-    expect(screen.getByTestId('toolbar-access-chip')).toHaveTextContent('View only')
-    expect(screen.getByTestId('toolbar-menus')).toBeInTheDocument()
   })
 })

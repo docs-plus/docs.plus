@@ -8,16 +8,9 @@ import { PAD_MAIN_ID } from '@utils/resolveDesktopPadGeometry'
 import { useEffect, useRef } from 'react'
 
 export type PadSurfaceId =
-  | 'commandJump'
-  | 'insertMedia'
-  | 'filter'
-  | 'bookmarks'
-  | 'documentSettings'
-  | 'share'
-  | 'presentQr'
+  'insertMedia' | 'filter' | 'bookmarks' | 'documentSettings' | 'share' | 'presentQr'
 
 export interface PadSurfacePayloadMap {
-  commandJump: undefined
   insertMedia: { editor?: Editor | null } | undefined
   filter: undefined
   bookmarks: undefined
@@ -95,14 +88,6 @@ export function createPadSurfaceOpener(deps: PadSurfaceOpenerDeps = {}): PadSurf
   }
 
   const open: PadSurfaceOpener['open'] = (surface, payload) => {
-    // Command jump opens over Read full screen and Full Chat Mode without stepping either down.
-    if (surface === 'commandJump') {
-      const host = hosts.commandJump
-      if (!host) return false
-      host(undefined)
-      return true
-    }
-
     // Present QR stays atop Read full screen (never exits fullRead) and defaults
     // missing return-focus targets to `#pad-main` while `PadTitle` is hidden.
     if (surface === 'presentQr') {
