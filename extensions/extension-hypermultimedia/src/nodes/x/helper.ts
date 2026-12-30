@@ -36,7 +36,6 @@ interface TwttrWidgets {
 }
 
 interface Twttr {
-  ready: (callback: () => void) => void
   widgets: TwttrWidgets
 }
 
@@ -175,91 +174,59 @@ async function waitForXEmbedStable(wrapper: HTMLElement, signal?: AbortSignal): 
   await waitForStableSize(target, signal)
 }
 
-function whenTwttrReady(signal?: AbortSignal): Promise<Twttr> {
-  if (signal?.aborted) {
-    return Promise.reject(new DOMException('Aborted', 'AbortError'))
-  }
+const X_SCRIPT_SRC = 'https://platform.twitter.com/widgets.js'
 
-  const existing = getTwttr()
-  if (existing?.widgets) {
-    return Promise.resolve(existing)
-  }
+function getOrAddXScript(): HTMLScriptElement | null {
+  const existing = document.querySelector<HTMLScriptElement>(`script[src="${X_SCRIPT_SRC}"]`)
+  // The host page may bring its own `twttr` from another tag.
+  if (existing || getTwttr()) return existing
 
-  return new Promise((resolve, reject) => {
-    let pollId: ReturnType<typeof setInterval> | undefined
-    let timeoutId: ReturnType<typeof setTimeout> | undefined
-    let settled = false
-
-    const cleanup = () => {
-      if (pollId != null) clearInterval(pollId)
-      if (timeoutId != null) clearTimeout(timeoutId)
-      signal?.removeEventListener('abort', onAbort)
-    }
-
-    const finish = (fn: () => void) => {
-      if (settled) return
-      settled = true
-      cleanup()
-      fn()
-    }
-
-    const onAbort = () => finish(() => reject(new DOMException('Aborted', 'AbortError')))
-
-    timeoutId = setTimeout(() => {
-      finish(() => reject(new Error('X widgets script timed out')))
-    }, X_SCRIPT_TIMEOUT_MS)
-
-    signal?.addEventListener('abort', onAbort, { once: true })
-
-    const resolveIfReady = () => {
-      const twttr = getTwttr()
-      if (twttr?.widgets) {
-        finish(() => resolve(twttr))
-        return true
-      }
-      return false
-    }
-
-    if (resolveIfReady()) return
-
-    getTwttr()?.ready?.(() => {
-      if (signal?.aborted) {
-        finish(() => reject(new DOMException('Aborted', 'AbortError')))
-        return
-      }
-      if (!resolveIfReady()) {
-        finish(() => reject(new Error('X widgets script loaded without twttr.widgets')))
-      }
-    })
-
-    pollId = setInterval(() => {
-      resolveIfReady()
-    }, X_SCRIPT_POLL_MS)
-  })
+  const script = document.createElement('script')
+  script.src = X_SCRIPT_SRC
+  script.async = true
+  // A failed tag never loads again. Without it, the next post can add a new one.
+  script.addEventListener('error', () => script.remove())
+  document.head.append(script)
+  return script
 }
 
 function loadXScript(signal?: AbortSignal): Promise<Twttr> {
-  if (signal?.aborted) {
-    return Promise.reject(new DOMException('Aborted', 'AbortError'))
-  }
+  if (signal?.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'))
 
-  const existingScript = document.querySelector(
-    'script[src="https://platform.twitter.com/widgets.js"]'
-  )
+  const ready = getTwttr()
+  if (ready?.widgets) return Promise.resolve(ready)
 
-  if (existingScript || getTwttr()) {
-    return whenTwttrReady(signal)
-  }
+  const script = getOrAddXScript()
 
   return new Promise((resolve, reject) => {
-    const script = document.createElement('script')
-    script.src = 'https://platform.twitter.com/widgets.js'
-    script.async = true
-    script.onload = () => {
-      whenTwttrReady(signal).then(resolve).catch(reject)
+    const cleanup = () => {
+      clearInterval(pollId)
+      clearTimeout(timeoutId)
+      signal?.removeEventListener('abort', onAbort)
+      script?.removeEventListener('load', resolveIfReady)
+      script?.removeEventListener('error', onError)
     }
-    script.onerror = () => reject(new Error('Failed to load X widgets script'))
-    document.head.append(script)
+    const fail = (error: Error) => {
+      cleanup()
+      reject(error)
+    }
+    const resolveIfReady = () => {
+      const twttr = getTwttr()
+      if (!twttr?.widgets) return
+      cleanup()
+      resolve(twttr)
+    }
+    const onAbort = () => fail(new DOMException('Aborted', 'AbortError'))
+    const onError = () => fail(new Error('Failed to load X widgets script'))
+
+    const pollId = setInterval(resolveIfReady, X_SCRIPT_POLL_MS)
+    const timeoutId = setTimeout(
+      () => fail(new Error('X widgets script timed out')),
+      X_SCRIPT_TIMEOUT_MS
+    )
+    signal?.addEventListener('abort', onAbort, { once: true })
+    script?.addEventListener('load', resolveIfReady)
+    script?.addEventListener('error', onError)
   })
 }
 

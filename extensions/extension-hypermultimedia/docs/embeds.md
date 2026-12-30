@@ -33,5 +33,5 @@ Spotify builds `open.spotify.com/embed/{type}/{id}` from any `track`, `album`, `
 X sizes through the oEmbed `maxwidth` presets Compact `280`, Standard `400` and Wide `550`. The toolbar Post options menu switches both `maxwidth` and `theme`. `maxwidth` defaults to `400`. `theme` defaults to `'light'`, `lang` to `'en'`, `hide_media` and `hide_thread` to `false`. An X post reads its own `theme` attribute, not the page `color-scheme` — see [Theming](./styling.md#theming). `dnt` defaults to `true` and is a kit option only, because `AddXOptions` omits it. The `align` attribute is a schema attribute passed straight to oEmbed, with no kit option and no `setX` field. The `x` node has no drag-resize.
 
 When X's oEmbed endpoint fails, fallback markup keeps the configured widget options.
-If `widgets.js` also fails, a canonical post link stays visible.
+If `widgets.js` also fails, a canonical post link stays visible. The next X post asks for the script again.
 Keep browser CORS protection enabled; see [X network failures](https://github.com/docs-plus/docs.plus/tree/main/extensions/extension-hypermultimedia/src/nodes/x#network-failures).

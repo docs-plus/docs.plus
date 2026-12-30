@@ -4,7 +4,9 @@ const WRAPPER = '#editor .hypermultimedia--x__content'
 describe('X oEmbed failure', () => {
   beforeEach(() => {
     cy.intercept('GET', 'https://publish.x.com/oembed*', { forceNetworkError: true }).as('oembed')
-    cy.intercept('GET', 'https://platform.twitter.com/widgets.js', { forceNetworkError: true })
+    cy.intercept('GET', 'https://platform.twitter.com/widgets.js', { forceNetworkError: true }).as(
+      'widgets'
+    )
     cy.visitPlayground('xOptions=custom')
     cy.setEditorContent('<p></p>')
   })
@@ -35,6 +37,21 @@ describe('X oEmbed failure', () => {
         .and('have.text', STATUS_URL)
     })
   }
+
+  it('asks for widgets.js again after a failed load and shows the next link at once', () => {
+    cy.getEditor().then((editor) => editor.commands.setX({ src: STATUS_URL }))
+    cy.wait('@widgets')
+    cy.expectMediaLoadingReady()
+    cy.getEditor().then((editor) =>
+      editor.commands.insertContentAt(editor.state.doc.content.size, {
+        type: 'x',
+        attrs: { src: STATUS_URL }
+      })
+    )
+    cy.get(WRAPPER).should('have.length', 2)
+    cy.wait('@widgets')
+    cy.expectMediaLoadingReady()
+  })
 })
 
 export {}

@@ -131,7 +131,7 @@ HyperMultimediaKit.configure({
 
 If oEmbed fails, the node supplies a blockquote and canonical post link to `widgets.js`.
 That fallback keeps the theme, width, language, privacy, alignment, and hidden-content options.
-If the script also fails, the post link stays visible.
+If the script also fails, the post link stays visible. The next X post asks for the script again.
 
 Keep browser CORS protection enabled. The fallback needs no browser extension or unrestricted proxy.
 Your host controls CSP and WebView navigation permissions.
