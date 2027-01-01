@@ -507,6 +507,31 @@ describe('Documents API', () => {
       expect(all.total).toBe(2)
     })
 
+    test('search keeps vowel signs and joiners, but not a lone emoji mark', async () => {
+      const titled = [
+        row('hindi', { ownerId: ME, title: 'बैठक' }),
+        row('persian', { ownerId: ME, title: 'می\u200cشود' }),
+        row('thai-rice', { ownerId: ME, title: 'ข้าว' }),
+        row('thai-news', { ownerId: ME, title: 'ข่าว' }),
+        row('thai-white', { ownerId: ME, title: 'ขาว' }),
+        row('latin', { ownerId: ME, title: 'love' })
+      ]
+      const find = async (title: string) =>
+        slugs(
+          await searchDocuments(fakePrisma(titled), {
+            ownerId: ME,
+            requesterId: ME,
+            title,
+            limit: 10,
+            offset: 0
+          })
+        )
+      expect(await find('बैठक')).toEqual(['hindi'])
+      expect(await find('می\u200cشود')).toEqual(['persian'])
+      expect(await find('ข้าว')).toEqual(['thai-rice'])
+      expect(await find('\u2764\uFE0F love')).toEqual(['latin'])
+    })
+
     test("pins only the caller's favorites and strips owner fields from non-owned rows", async () => {
       const result = await list('all')
       expect(slugs(result)).toEqual([

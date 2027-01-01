@@ -10,6 +10,10 @@ This file is the operator and API changelog. The pad product lives in the [root 
 
 ## [Unreleased]
 
+### Fixed
+
+- Keeps vowel signs, combining marks and joiners in the pad search, so a Hindi, Thai or Persian title finds its pad ([#993](https://github.com/docs-plus/docs.plus/issues/993)).
+
 ## [2.5.0] — 2026-12-30
 
 The webapp and hocuspocus share `2.5.0`. Admin stays `1.0.0`. This package is private and is not published to npm.
