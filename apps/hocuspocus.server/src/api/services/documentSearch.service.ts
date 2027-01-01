@@ -276,16 +276,16 @@ export const searchDocuments = async (prisma: PrismaClient, params: SearchDocume
 
     let searchClauses: Prisma.DocumentMetadataWhereInput[] | null = null
     if (title || reqKeywords || description) {
-      // to_tsquery (the `search` clauses) throws a 500 on operator punctuation
-      // like `C++` or `foo)`. Reduce each token to bare word characters, so bad
-      // input returns no matches instead of crashing the endpoint. Hono already
-      // percent-decodes query params, so decodeURIComponent here would throw on `%`.
+      // to_tsquery throws a 500 on operators, as in `foo)`, so keep only word characters.
+      // Vowel signs and joiners are part of a word, but only after a letter or number:
+      // an emoji would leave an invisible token. Hono already decoded the query, so
+      // decodeURIComponent here would throw on `%`.
       const searchTokens = [
         ...(title ? title.split(' ') : []),
         ...(reqKeywords ? reqKeywords.split(' ') : []),
         ...(description ? description.split(' ') : [])
       ]
-        .map((t) => t.replace(/[^\p{L}\p{N}]+/gu, ''))
+        .map((t) => (t.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}\p{Join_Control}]*/gu) ?? []).join(''))
         .filter((x) => x && x !== 'undefined')
 
       if (searchTokens.length === 0) {

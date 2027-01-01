@@ -10,6 +10,10 @@ This file is the product changelog. Every app, package and extension keeps its o
 
 ## [Unreleased]
 
+### Fixed
+
+- The pad search keeps vowel signs, combining marks and joiners, so a Hindi, Thai or Persian title finds its pad ([#993](https://github.com/docs-plus/docs.plus/issues/993)).
+
 ## [2.5.0] — 2026-12-30
 
 This minor release is a SemVer exception. Its breaking changes touch only self-hosters and API callers, while the `2.x` pad product line is unchanged ([RELEASE_POLICY.md Status](RELEASE_POLICY.md#status)).
